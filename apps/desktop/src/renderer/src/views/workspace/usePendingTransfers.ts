@@ -52,8 +52,9 @@ export function usePendingTransfers(
               : { key, rows: pending },
           ),
         );
-      } catch {
-        // 补查失败不影响主窗口；下次对账重试。
+      } catch (error) {
+        if (!cancelled && selectionRef.current === selection)
+          console.warn('[pending-transfers] 私聊未接收文件补查失败', error);
       } finally {
         if (!cancelled) timer = setTimeout(read, 15000);
       }

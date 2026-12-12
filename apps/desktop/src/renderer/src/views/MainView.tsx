@@ -5577,6 +5577,8 @@ function MainWorkspace(): ReactElement {
     () => Symbol(),
     [messageGroupMembers, botUids, profileByUid],
   );
+  // 恢复缓存窗口时不会再切换 loading，补查前就要初始化本次会话的读取范围。
+  useMessageReadSelection(messageWindow, { selectedUid, isDirect, isGroup });
   const displayWires = usePendingTransfers(
     loadedMessageWires,
     messagesTabActive && isDirect && !messagesLoading ? selectedUid : undefined,
@@ -6491,8 +6493,6 @@ function MainWorkspace(): ReactElement {
     unreadSnapshotPendingRef.current = null;
     setMissingJumpSeq(null);
   }, [messageScope, unreadSelectionId, unreadSelectionChatType]);
-
-  useMessageReadSelection(messageWindow, { selectedUid, isDirect, isGroup });
 
   useEffect(() => {
     const conv = selectedConversation;
