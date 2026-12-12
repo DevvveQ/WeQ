@@ -342,18 +342,18 @@ export class DbExplorerService {
       const view = `__weq_explorer_q_${this.viewSeq++}`;
       const vq = quoteId(view);
       try {
-        await db.query(`DROP VIEW IF EXISTS ${vq}`);
+        await db.query(`DROP VIEW IF EXISTS temp.${vq}`);
         await db.query(`CREATE TEMP VIEW ${vq} AS ${trimmed}`);
         const info = await db.query(`PRAGMA table_info(${vq})`);
         const columns = info.map((r) => asText(r[1]) ?? '');
         const raw = await db.query(`SELECT * FROM ${vq} LIMIT ?`, [RUN_SQL_LIMIT + 1]);
-        await db.query(`DROP VIEW IF EXISTS ${vq}`);
+        await db.query(`DROP VIEW IF EXISTS temp.${vq}`);
         return packRows(columns, raw);
       } catch {
         // Read connection refused the TEMP VIEW (e.g. opened query-only) —
         // fall back to positional column names below. Best-effort cleanup.
         try {
-          await db.query(`DROP VIEW IF EXISTS ${vq}`);
+          await db.query(`DROP VIEW IF EXISTS temp.${vq}`);
         } catch {
           /* ignore */
         }

@@ -9,6 +9,7 @@ import { assertAccountToolScope, toolExecutionOptions } from './account_scope';
 import { capabilityAccount, FRONTEND_CAPABILITIES } from './frontend_capabilities';
 import {
   isCapabilityTool,
+  isExternalReadTool,
   isReadOnlyTool,
   isSandboxTool,
   MCP_WRITE_TOOLS,
@@ -68,8 +69,9 @@ function weqCapabilities() {
         tool.name === 'list_accounts'
       )
         return [];
-      const read =
-        isReadOnlyTool(tool.name) && (assistant ? isSandboxTool(tool.name) : !tool.assistantOnly);
+      const read = assistant
+        ? isReadOnlyTool(tool.name) && isSandboxTool(tool.name)
+        : options.externalMcp && isExternalReadTool(tool.name) && !tool.assistantOnly;
       if (!read && (!writes || !MCP_WRITE_TOOLS.has(tool.name))) return [];
       const restricted = !assistant || options.permissionMode !== 'unrestricted';
       const schema = restricted ? (tool.externalInput ?? tool.input) : tool.input;

@@ -5279,6 +5279,13 @@ export const AI_TOOLS: AiTool[] = [
 
   tool({
     name: 'execute_sql',
+    externalDescription:
+      '对当前授权账号的数据库执行单条只读 SELECT 或 WITH 查询，最多返回 1000 行。用 list_databases 查账号库名，使用 get_db_columns 查看字段。不支持全局登录库。',
+    externalInput: z.object({
+      dbName: z.string().min(1).describe('list_databases 中 kind 为 account 的文件名'),
+      table: z.string().min(1).optional().describe('可选的参考表名'),
+      sql: z.string().min(1).describe('单条只读 SELECT 或 WITH 查询'),
+    }),
     description:
       '在当前 QQ 账号本地数据库里执行一条 SQL 语句（SELECT / INSERT / UPDATE / DELETE / PRAGMA / DDL 等均可）。' +
       '`dbName` 是数据库文件名（如 `msg.db`、`login.db`、`bc_09.db`），可先用 list_databases 查；`table` 是参考用的表名，' +
@@ -5295,13 +5302,23 @@ export const AI_TOOLS: AiTool[] = [
       table: z.string().min(1).describe('参考用的表名（仅用于结果上下文，不参与 SQL 执行）'),
       sql: z.string().min(1).describe('要执行的 SQL 语句（可含多条，用 ; 分隔，末尾分号可省略）'),
     }),
-    run: async ({ dbName, sql }) => {
+    run: async ({ dbName, sql, table }) => {
       const dbExplorer = services().dbExplorer;
+      const external = toolExecutionOptions().externalMcp === true;
+      if (
+        external &&
+        (!/^\s*(select|with)\b/i.test(sql) || /[;\0]/.test(sql.trim().replace(/;$/, '')))
+      ) {
+        return { success: false, dbName, error: '外部 MCP 只允许单条只读 SELECT 或 WITH 查询。' };
+      }
 
       // 把数据库文件名解析成完整路径
       const databases = await dbExplorer.listDatabases();
       const dbFile = databases.find((d) => d.name.toLowerCase() === dbName.toLowerCase());
-      if (!dbFile) {
+      if (
+        !dbFile ||
+        (external && (dbFile.kind !== 'account' || /^login\.db$/i.test(dbFile.name)))
+      ) {
         return {
           success: false,
           dbName,
@@ -5310,12 +5327,12 @@ export const AI_TOOLS: AiTool[] = [
       }
 
       try {
-        const result = await dbExplorer.runSql(dbFile.path, sql);
+        const result = await dbExplorer.runSql(dbFile.path, sql, external);
         return {
           success: true,
           dbName: dbFile.name,
           dbPath: dbFile.path,
-          table: dbName,
+          table: table ?? dbName,
           result,
         };
       } catch (e) {
@@ -5324,7 +5341,7 @@ export const AI_TOOLS: AiTool[] = [
           success: false,
           dbName: dbFile.name,
           dbPath: dbFile.path,
-          table: dbName,
+          table: table ?? dbName,
           error: message,
         };
       }

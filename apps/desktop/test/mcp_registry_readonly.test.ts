@@ -17,12 +17,20 @@ const fake = vi.hoisted(() => ({
   mediaPage: vi.fn(),
   search: vi.fn(),
   global: vi.fn(),
+  runSql: vi.fn(),
 }));
 vi.mock('../src/main/context/app_context', () => {
   const ctx = {
     account: fake.account,
     bootstrap: { userConfig: { getSettings: () => ({ autoAttachQq: fake.attach }) } },
     services: {
+      dbExplorer: {
+        listDatabases: async () => [
+          { name: 'msg.db', kind: 'account', path: '/synthetic/msg.db' },
+          { name: 'login.db', kind: 'login', path: '/synthetic/login.db' },
+        ],
+        runSql: fake.runSql,
+      },
       accountConfig: {
         getRecord: () => ({ configId: 'fixture', qqPid: 10, qqOnline: fake.qqOnline }),
       },
@@ -67,13 +75,7 @@ it('lists the real registry without exposing SQL writes, messaging, wallet, cred
     const listed = (await client.listTools()).tools;
     const names = listed.map((tool) => tool.name);
     // 外部只读 MCP 工具描述与参数说明不得诱导调用外部不存在的幽灵工具，也不得泄露私密昵称。
-    const ghostTokens = [
-      'write_report',
-      'execute_sql',
-      'send_text_message',
-      'pack_red_bag',
-      '小枳壳',
-    ];
+    const ghostTokens = ['write_report', 'send_text_message', 'pack_red_bag', '小枳壳'];
     for (const tool of listed) {
       const serialized = JSON.stringify({
         description: tool.description,
@@ -105,6 +107,21 @@ it('lists the real registry without exposing SQL writes, messaging, wallet, cred
       expect(result.isError).not.toBe(true);
       return JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
     };
+    expect(names).toContain('execute_sql');
+    const query = { dbName: 'msg.db', sql: 'SELECT 1' };
+    fake.runSql.mockResolvedValue({ rows: [[1]] });
+    expect(await featureCall('execute_sql', query)).toMatchObject({ success: true });
+    expect(fake.runSql).toHaveBeenCalledWith('/synthetic/msg.db', 'SELECT 1', true);
+    await featureCall('call_capability', { name: 'execute_sql', arguments: query });
+    expect(fake.runSql).toHaveBeenCalledTimes(2);
+    for (const args of [
+      { ...query, dbName: 'login.db' },
+      { ...query, sql: 'DELETE FROM sample' },
+      { ...query, sql: 'SELECT 1; DELETE FROM sample' },
+    ]) {
+      expect(await featureCall('execute_sql', args)).toMatchObject({ success: false });
+    }
+    expect(fake.runSql).toHaveBeenCalledTimes(2);
     const candidates = await featureCall('list_capabilities', {
       query: 'search_global_content',
       limit: 1,
@@ -282,7 +299,6 @@ it('lists the real registry without exposing SQL writes, messaging, wallet, cred
     expect(names).toContain('list_accounts');
     expect(names).toContain('switch_account');
     for (const name of [
-      'execute_sql',
       'decode_db_blob',
       'query_sqlite_file',
       'decrypt_database',
