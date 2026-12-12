@@ -302,6 +302,20 @@ export class C2cMsgDb {
     return rows.map(rowToC2cMsg);
   }
 
+  /** 私聊未接收传输没有可用的会话序号。只走类型、子类型和好友联合索引。 */
+  async listPendingTransfers(sortNo: bigint, from: bigint, to: bigint): Promise<C2cMsg[]> {
+    const index = await this.qq.findIndexPrefix(this.table, ['40011', '40012', '40027']);
+    if (!index) return [];
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM ${this.table} INDEXED BY "${index.replaceAll('"', '""')}"
+       WHERE "40011" IN (21,27) AND "40012" = 0 AND "40027" = ?
+         AND "40050" BETWEEN ? AND ?
+       ORDER BY "40050" DESC, "40001" DESC LIMIT 100`,
+      [sortNo, from, to],
+    );
+    return rows.reverse().map(rowToC2cMsg);
+  }
+
   async listNewestHistory(part: C2cPartition, limit: number, before?: HistoryCursor) {
     if ('uid' in part && !(await this.qq.hasLeadingIndex(this.table, '40021'))) {
       const older = (row: SqlRow) => {

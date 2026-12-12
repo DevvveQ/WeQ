@@ -4403,6 +4403,29 @@ export const accountRouter = router({
       ),
     ),
 
+  pendingTransfers: procedure
+    .input(
+      messagePageInput.extend({
+        kind: z.literal('c2c'),
+        from: z.number().int().nonnegative(),
+        to: z.number().int().nonnegative(),
+      }),
+    )
+    .query(({ input }) =>
+      readMessageScope(
+        input,
+        async () => {
+          const rows = await requireServices().msgs.getPendingTransfers(
+            input.conv,
+            BigInt(input.from),
+            BigInt(input.to),
+          );
+          return rows.map(c2cMsgToWire);
+        },
+        'background',
+      ),
+    ),
+
   /** The page just older than `beforeSeq` (scroll up), newest-first. */
   listBefore: procedure
     .input(

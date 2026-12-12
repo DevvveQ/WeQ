@@ -425,6 +425,7 @@ export interface ServiceAccountSummaryWire {
 }
 
 export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
+  const pending = (m.msgType === 21n || m.msgType === 27n) && m.subType === 0n;
   return {
     kind: 'c2c',
     msgId: m.msgId.toString(),
@@ -435,7 +436,15 @@ export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
     senderUid: m.senderUid,
     senderUin: m.senderUin.toString(),
     sendTime: m.sendTime.toString(),
-    elements: sanitize(m.elements),
+    elements: sanitize(
+      pending
+        ? m.elements.map((element) =>
+            element.type === 'onlineFile' || element.type === 'onlineFolder'
+              ? { ...element, data: { ...element.data, pendingReceipt: true } }
+              : element,
+          )
+        : m.elements,
+    ),
     deletedKind: m.deletedKind,
     recall: m.recall,
     decoration: m.decoration,

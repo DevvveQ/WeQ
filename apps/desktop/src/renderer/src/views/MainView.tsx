@@ -3,6 +3,7 @@
  * 消息窗口、草稿、目录及 DTO 投影分别由 workspace/ 下的模块维护。
  */
 import type { ProfilePoint } from '../lib/profileCardMotion';
+import { usePendingTransfers } from './workspace/usePendingTransfers';
 import { useMessageWindowState } from './workspace/useMessageWindowState';
 import {
   useConversationWindowSelection,
@@ -5576,6 +5577,15 @@ function MainWorkspace(): ReactElement {
     () => Symbol(),
     [messageGroupMembers, botUids, profileByUid],
   );
+  const displayWires = usePendingTransfers(
+    loadedMessageWires,
+    messagesTabActive && isDirect && !messagesLoading ? selectedUid : undefined,
+    messageScope,
+    messageBindingRef,
+    selectionRef,
+    hasOlder,
+    anchoredToLatest,
+  );
   const templateMessages = useMemo(() => {
     if (!selectedConversation) return [];
     const mappingStarted = performance.now();
@@ -5624,7 +5634,7 @@ function MainWorkspace(): ReactElement {
         ? { ...mapped, outgoingId, timelineKey: timelineKey || undefined, qqElements: elements }
         : mapped;
     };
-    const real = loadedMessageWires
+    const real = displayWires
       .filter((message) => isRenderableMessage(message))
       .map((message) => {
         const cached = messageTemplateCache.get(message);
@@ -5719,7 +5729,7 @@ function MainWorkspace(): ReactElement {
   }, [
     showHistoricalNames,
     messageScope,
-    loadedMessageWires,
+    displayWires,
     selectedConversation,
     user,
     messageGroupMembers,

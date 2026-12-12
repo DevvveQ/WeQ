@@ -1195,6 +1195,13 @@ export class MsgService {
   }
 
   /** Newest N private-chat messages with one peer. */
+  async getPendingTransfers(uid: string, from: bigint, to: bigint) {
+    const sortNo = this.session.uidMap.sortNoByUid(uid);
+    if (sortNo === undefined || isDatalineUid(uid)) return [];
+    const rows = await this.session.c2cMsgs.listPendingTransfers(sortNo, from, to);
+    return rows.map((row) => this.renderC2cWithState(row));
+  }
+
   async getC2cLatest(
     targetUid: string,
     limit = 50,

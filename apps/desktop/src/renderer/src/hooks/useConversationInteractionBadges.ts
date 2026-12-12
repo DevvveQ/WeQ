@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { compareMessageOrder } from '@weq/codec';
+export { mergeUnsequencedInteractionRows } from '../views/workspace/pendingTransfers';
 import { client } from '../trpc/client';
 import {
   type ConversationInteraction,
@@ -144,25 +144,4 @@ export function useUnsequencedInteractionRows(
     };
   }, [scope, uin, configId, kind, conv, ids]);
   return snapshot?.scope === scope ? snapshot.rows : emptyRows;
-}
-
-export function mergeUnsequencedInteractionRows(
-  rows: MessageWire[],
-  unsequenced: MessageWire[],
-): MessageWire[] {
-  if (!unsequenced.length) return rows;
-  const compare = (a: MessageWire, b: MessageWire) =>
-    compareMessageOrder(
-      { msgSeq: '0', sendTime: a.sendTime, msgId: a.msgId },
-      { msgSeq: '0', sendTime: b.sendTime, msgId: b.msgId },
-    );
-  const existing = new Set(rows.map(({ msgId }) => msgId));
-  const extras = unsequenced.filter((row) => !existing.has(row.msgId)).sort(compare);
-  let i = 0;
-  const result: MessageWire[] = [];
-  for (const row of rows) {
-    while (i < extras.length && compare(extras[i]!, row) < 0) result.push(extras[i++]!);
-    result.push(row);
-  }
-  return [...result, ...extras.slice(i)];
 }
