@@ -56,7 +56,6 @@ import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
-import { messageNotificationSource } from '../../lib/notificationNavigation.shared';
 import { sendTargetOf } from '../../lib/conversationIdentity';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
@@ -3683,7 +3682,7 @@ function ChatPaneContent({
     };
   }
 
-  /** 撤回一条消息。不做乐观渲染，只把结果 toast 出来，等 QQ 同步翻新会话。 */
+  /** 撤回一条消息。不做乐观渲染，失败时提示，成功等 QQ 同步翻新会话并由消息下方撤回标记反馈。 */
   function recallMessageFor(
     message: Message,
     options?: {
@@ -3765,15 +3764,7 @@ function ChatPaneContent({
     return new Promise((resolve) => {
       recallMessage.mutate(params, {
         onSettled: finish,
-        onSuccess: () => {
-          pushToast({
-            tone: 'success',
-            title: '已提交撤回请求',
-            detail: '以 QQ 后续同步结果为准。',
-            source: messageNotificationSource(conversation, message, recallBinding ?? undefined),
-          });
-          resolve(true);
-        },
+        onSuccess: () => resolve(true),
         onError: (error) => {
           pushToast({
             tone: 'error',
@@ -3846,13 +3837,13 @@ function ChatPaneContent({
             selectionAnchor.current = null;
         }
       }
-      pushToast({
-        tone: failed ? 'warning' : 'success',
-        title: `已提交 ${processed.length} 条撤回请求${failed ? `，${failed} 条未完成` : ''}`,
-        detail: failed
-          ? `已停止后续提交，${messages.length - processed.length} 条消息保留在选区中，不会自动重试。以 QQ 后续同步结果为准。`
-          : '以 QQ 后续同步结果为准。',
-      });
+      if (failed) {
+        pushToast({
+          tone: 'warning',
+          title: `已提交 ${processed.length} 条撤回请求，${failed} 条未完成`,
+          detail: `已停止后续提交，${messages.length - processed.length} 条消息保留在选区中，不会自动重试。以 QQ 后续同步结果为准。`,
+        });
+      }
     } finally {
       if (recallRun.current === token) {
         recallRun.current = null;
