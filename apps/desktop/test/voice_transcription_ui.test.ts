@@ -253,7 +253,7 @@ describe('语音消息转换入口', () => {
     );
   });
 
-  it('未安装模型时仍可通过已就绪的 QQ 手动转写语音', async () => {
+  it('未安装模型时仍可通过已就绪的 QQ 手动与自动转写语音', async () => {
     state.model = '';
     state.voiceOnlineAvailable = true;
     await render();
@@ -262,6 +262,15 @@ describe('语音消息转换入口', () => {
     await act(async () => button?.click());
     await settle();
     expect(state.transcribe).toHaveBeenCalledWith(expect.objectContaining({ automatic: false }));
+
+    state.transcribe.mockClear();
+    state.automatic = true;
+    render({ identity: 'auto-online.silk' });
+    act(() => state.intersection?.([{ isIntersecting: true }]));
+    await settle();
+    expect(state.transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'auto-online.silk', automatic: true }),
+    );
   });
 
   it('默认不自动转换，开启后只转换进入视野且没有文字的语音', async () => {

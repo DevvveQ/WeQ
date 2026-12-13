@@ -69,10 +69,7 @@ export function useVoiceTranscription(input: VoiceTranscriptionInput, automatic 
     source?.expectedAccountConfigId === binding?.expectedAccountConfigId;
   const available = messageReady && Boolean(modelId || onlineReady);
   const shouldResume =
-    messageReady &&
-    Boolean(modelId) &&
-    automatic &&
-    Boolean(settings.data?.voiceTranscribe.autoTranscribe);
+    available && automatic && Boolean(settings.data?.voiceTranscribe.autoTranscribe);
   const queryKey = [...getQueryKey(trpc.account), 'voiceTranscription', binding, modelId, input];
   const query = useQuery<VoiceTranscriptionState>({
     queryKey,
@@ -80,8 +77,7 @@ export function useVoiceTranscription(input: VoiceTranscriptionInput, automatic 
       const auto = !manual.current;
       manual.current = false;
       return queueVoiceTranscription(signal!, async () => {
-        if (!binding || (auto ? !modelId : !available))
-          throw new Error('需要 QQ 在线或可用的本地语音模型');
+        if (!binding || !available) throw new Error('需要 QQ 在线或可用的本地语音模型');
         let result: VoiceTranscriptionResult;
         try {
           const reply = await client.account.transcribeVoice.mutate({

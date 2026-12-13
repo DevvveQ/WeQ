@@ -10455,8 +10455,11 @@ export const accountRouter = router({
           if (ctx.services !== services) throw new Error('账号已切换，已停止语音转写。');
           requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
         };
-        const recognizeOnline = async (): Promise<TranscribeResult> => {
+        const recognizeOnline = async (): Promise<TranscribeResult & { deferred?: boolean }> => {
           checkSource();
+          if (input.automatic && transferRestricted()) {
+            return { success: false, deferred: true, error: '省流量模式已暂缓自动转写' };
+          }
           const record = services.accountConfig.getRecord();
           const backendReady =
             probeCaptureBackend().available ||
@@ -10530,12 +10533,13 @@ export const accountRouter = router({
         };
 
         const order =
-          input.automatic || msgId === null
+          msgId === null
             ? (['local'] as const)
             : boot.userConfig.getSetting('voiceTranscribe').priority === 'qq'
               ? (['qq', 'local'] as const)
               : (['local', 'qq'] as const);
         const errors = [];
+        let deferredError: string | undefined;
         let source: 'local' | 'qq' = order[0];
         let result: TranscribeResult & { deferred?: boolean } = { success: false };
         for (const candidate of order) {
@@ -10546,12 +10550,18 @@ export const accountRouter = router({
               error: error instanceof Error ? error.message : String(error),
             }),
           );
-          if (result.deferred) return result;
+          if (result.deferred) {
+            deferredError ??= result.error;
+            continue;
+          }
           if (result.success) {
             source = candidate;
             break;
           }
           if (result.error) errors.push(result.error);
+        }
+        if (!result.success && deferredError) {
+          return { success: false, deferred: true, error: deferredError };
         }
         if (!result.success) return { success: false, error: errors.join('。') || '识别失败' };
         const text = result.text ?? '';
