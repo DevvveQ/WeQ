@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { resolveSubmoduleUrl } from './check-submodules.mjs';
 
 const root = process.cwd();
 function git(directory, ...args) {
@@ -23,7 +24,8 @@ try {
   const entry = git(root, 'ls-tree', tree, '--', 'docs');
   const sha = /^160000 commit ([a-f0-9]{40})\tdocs$/.exec(entry)?.[1];
   if (!sha) throw new Error(`主仓 ${target} 没有有效的 docs 子模块指针。`);
-  const url = git(root, 'config', '--blob', `${tree}:.gitmodules`, 'submodule.docs.url');
+  const rawUrl = git(root, 'config', '--blob', `${tree}:.gitmodules`, 'submodule.docs.url');
+  const url = resolveSubmoduleUrl(root, rawUrl);
   const temporary = mkdtempSync(join(tmpdir(), 'weq-docs-submodule-'));
   try {
     git(temporary, 'init', '--bare');

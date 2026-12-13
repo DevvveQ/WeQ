@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, posix } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 function runGit(directory, ...args) {
@@ -36,7 +36,7 @@ export function readSubmodulesFromTree(root, tree) {
   return [...byName.values()].filter((item) => item.path && item.url);
 }
 
-function resolveSubmoduleUrl(root, rawUrl) {
+export function resolveSubmoduleUrl(root, rawUrl) {
   if (!rawUrl.startsWith('./') && !rawUrl.startsWith('../')) return rawUrl;
   let originUrl = '';
   try {
@@ -51,13 +51,11 @@ function resolveSubmoduleUrl(root, rawUrl) {
     const resolved = posix.normalize(posix.join(baseDir, rawUrl));
     return `${prefix}:${resolved}`;
   }
-  try {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(originUrl)) {
     const base = new URL(originUrl.endsWith('/') ? originUrl : `${originUrl}/`);
-    // new URL('../WeqDocs.git', 'https://github.com/DevvveQ/WeQ/') -> https://github.com/DevvveQ/WeqDocs.git
     return new URL(rawUrl, base).href;
-  } catch {
-    return rawUrl;
   }
+  return resolve(originUrl, rawUrl);
 }
 
 /**
