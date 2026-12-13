@@ -27,7 +27,7 @@ import {
   renderProtocolMessageDecoration,
   type RenderElement,
 } from './msg_view';
-import { RoamMsgCacheDb, type SentFileRecord } from './roam_msg_cache';
+import { PROTOCOL_DECODE_VERSION, RoamMsgCacheDb, type SentFileRecord } from './roam_msg_cache';
 import type { UnreadSequenceRange } from './unread_info';
 import type { DeletedMsgStore } from './deleted_msgs';
 import { mediaElementFromRenderElement, type MediaElement } from './media_url';
@@ -50,6 +50,8 @@ const logger = getLogger().child({ scope: 'gap-history' });
 /** 一条拉取到的远端消息，形状与主时间线的 ChatMsgWire 对齐。 */
 export interface GapFetchedMessage {
   sourceFormat?: 'native' | 'protocol';
+  /** 协议解码器版本；旧缓存缺省或低于当前版本时，读库会按 protocolRaw 自动重解。 */
+  decodeVersion?: number;
   protocolRaw?: string;
   nativeRaw?: Record<string, unknown>;
   kind: 'c2c' | 'group';
@@ -158,6 +160,7 @@ export function toGapMessage(
   const decoration = renderProtocolMessageDecoration(dress);
   return {
     kind,
+    decodeVersion: PROTOCOL_DECODE_VERSION,
     msgId: String(head.msgId),
     msgSeq: String(head.sequence),
     ...(kind === 'c2c'

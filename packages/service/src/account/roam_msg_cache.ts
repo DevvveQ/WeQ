@@ -17,7 +17,7 @@ import { compareMessageOrder, FaceSubType } from '@weq/codec';
 import { QqDb, scheduleDatabase } from '@weq/db';
 import { decodeMessage } from '@weqbot/protocol';
 import type { GapFetchedMessage } from './gap_history';
-import { renderDecodedElements } from './msg_view';
+import { renderDecodedElements, renderProtocolMessageDecoration } from './msg_view';
 import { nativeHistoryElements } from './native_history_projection';
 import type { ProtocolHistoryObservation } from './sso_history_window';
 import type { UnreadSequenceRange } from './unread_info';
@@ -28,6 +28,8 @@ const NATIVE_TABLE = 'native_gap_msg';
 const PROTOCOL_TABLE = 'protocol_gap_msg';
 const OBSERVATION_TABLE = 'protocol_gap_observation';
 const SENT_FILE_TABLE = 'protocol_sent_file';
+/** 协议解码器版本：协议解码补齐新元素或修复误杀时递增，驱动旧缓存按 protocolRaw 自动重解。 */
+export const PROTOCOL_DECODE_VERSION = 2;
 const CONFIRMED_SENT =
   "json_extract(payload,'$.localSent')=1 AND (kind='group' OR nt_seq_verified=1)";
 
@@ -82,17 +84,16 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
         element.data.faceId = 0;
       }
     }
-  } else if (
-    message.kind === 'c2c' &&
-    message.protocolRaw &&
-    message.elements.some((element) => element.type === 'file' && element.data.subType === 1)
-  ) {
-    // 旧缓存将 fileType=1 的接收回执投影为普通文件。用保留的原包重新确认。
+  } else if (message.protocolRaw && (message.decodeVersion ?? 0) < PROTOCOL_DECODE_VERSION) {
+    // 旧版本缓存按保留的 protocolRaw 用最新解码器重解，统一修复历史空消息、丢图、私聊视频与回执投影。
     try {
-      const { elements } = decodeMessage(Buffer.from(message.protocolRaw, 'base64'));
-      if (elements.some((element) => element.kind === 'grayTipFileRecv')) {
-        message.elements = renderDecodedElements(elements);
+      const decoded = decodeMessage(Buffer.from(message.protocolRaw, 'base64'));
+      message.elements = renderDecodedElements(decoded.elements);
+      if (!message.decoration) {
+        const decoration = renderProtocolMessageDecoration(decoded.dress);
+        if (decoration) message.decoration = decoration;
       }
+      message.decodeVersion = PROTOCOL_DECODE_VERSION;
     } catch {
       // 原包不完整时继续使用已有投影。
     }

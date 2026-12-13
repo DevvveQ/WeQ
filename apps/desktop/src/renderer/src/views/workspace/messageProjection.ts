@@ -246,8 +246,12 @@ export function messageToTemplate(
   // peer (the only other party). Falls back to a generic label in the bubble.
   const recallRevokerName = resolveRecallRevokerName(message, conversation, memberMap, profiles);
   let body = messageBody(message.elements);
-  if (!body && message.sourceFormat)
-    body = showsRoamingSource(message) ? '[漫游空消息或未解析]' : '[消息内容暂未解析]';
+  if (!body && message.sourceFormat) {
+    body =
+      showsRoamingSource(message) && message.elements.length === 0
+        ? '[漫游空消息]'
+        : '[消息内容暂未解析]';
+  }
   return {
     id: timelineRowKey(message),
     sourceFormat: message.sourceFormat,
@@ -748,6 +752,7 @@ export function elementText(element: unknown): string {
     }
     case 'unknown':
       if ('nativeElement' in data) return '[未解析的原生消息]';
+      if ('protocolTag' in data) return '[暂未解析的协议元素]';
       console.warn('[unsupported-element] unknown element type encountered', data);
       return '';
     default:

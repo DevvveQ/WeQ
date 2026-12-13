@@ -592,6 +592,8 @@ export interface RenderUnknownElement {
   type: 'unknown';
   data: BaseRenderData & {
     elementType: number;
+    /** 纯协议解码器未适配的 Elem 标识（如 `common:99/7`）。 */
+    protocolTag?: string;
   };
 }
 
@@ -1286,10 +1288,12 @@ function mapGrayTipTempSession(el: GrayTipTempSessionElement): RenderGrayTipTemp
 }
 
 function mapUnknown(el: UnknownElement): RenderUnknownElement {
+  const protocolTag = (el as { protocolTag?: unknown }).protocolTag;
   return {
     type: 'unknown',
     data: {
       elementType: el.elementType,
+      ...(typeof protocolTag === 'string' && protocolTag ? { protocolTag } : {}),
       elementId: el.elementId,
       isSender: el.isSender,
       subType: el.subType,

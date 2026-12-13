@@ -89,6 +89,16 @@ it.each<{
   expect(content.includes('漫游')).toBe(showsRoaming);
   const unparsed = messageToTemplate(toMessageWire({ ...wire, elements: [] }), direct, user);
   expect(unparsed.body.includes('漫游')).toBe(showsRoaming);
+  if (showsRoaming) expect(unparsed.body).toBe('[漫游空消息]');
+  const unknownProtocol = messageToTemplate(
+    toMessageWire({
+      ...wire,
+      elements: [{ type: 'unknown', data: { elementType: 0, protocolTag: 'common:99/7' } }],
+    }),
+    direct,
+    user,
+  );
+  expect(unknownProtocol.body).toBe('[暂未解析的协议元素]');
 });
 
 describe('撤回灰条的精确身份', () => {
