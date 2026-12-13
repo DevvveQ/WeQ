@@ -4,6 +4,7 @@ import { QZONE_SHARE_CATEGORIES } from '@weqbot/protocol/web';
 import { z } from 'zod/v3';
 import { getAppContext } from '../context/app_context';
 import { assertAccountToolScope } from './account_scope';
+import { MCP_FRONTEND_LIST_MAX, MCP_QZONE_LIMIT_MAX } from './limits';
 
 export function capabilityAccount() {
   assertAccountToolScope();
@@ -69,7 +70,7 @@ export const FRONTEND_CAPABILITIES = [
         .max(3)
         .optional(),
       offset,
-      limit: z.number().int().min(1).max(20).default(10),
+      limit: z.number().int().min(1).max(MCP_FRONTEND_LIST_MAX).default(10),
     },
     ({ keyword, category, sources, offset, limit }) => {
       const { services } = capabilityAccount();
@@ -231,7 +232,7 @@ export const FRONTEND_CAPABILITIES = [
     'list_saved_analysis_reports',
     'analysis.saved-reports',
     '分页读取当前数据源已保存的分析报告摘要。',
-    { offset, limit: z.number().int().min(1).max(20).default(10) },
+    { offset, limit: z.number().int().min(1).max(MCP_FRONTEND_LIST_MAX).default(10) },
     async ({ offset, limit }) => {
       const account = capabilityAccount();
       const { accountRouter } = await import('../ipc/routers/account');
@@ -289,7 +290,7 @@ export const FRONTEND_CAPABILITIES = [
       hostUin,
       topicId: z.string().min(1).max(1024).describe('相册 ID（来自 list_qzone_albums）'),
       pageStart: z.number().int().min(0).max(100_000).default(0),
-      pageNum: z.number().int().min(1).max(100).default(30),
+      pageNum: z.number().int().min(1).max(MCP_QZONE_LIMIT_MAX).default(30),
     },
     async (input) => {
       const account = capabilityAccount();

@@ -1,10 +1,20 @@
 import { withDatabasePriority, withDatabaseWorkload } from '@weq/db';
+import {
+  DEFAULT_ANALYTICS_TIMEOUT_MS,
+  DEFAULT_ANALYZE_IMAGE_VISION_TIMEOUT_MS,
+  DEFAULT_SEARCH_TIMEOUT_MS,
+  getHeavyQueryConcurrency,
+  MAX_HEAVY_QUERY_TIMEOUT_MS,
+  MIN_HEAVY_QUERY_TIMEOUT_MS,
+} from './limits';
 
-export const MIN_HEAVY_QUERY_TIMEOUT_MS = 1_000;
-export const MAX_HEAVY_QUERY_TIMEOUT_MS = 120_000;
-export const DEFAULT_SEARCH_TIMEOUT_MS = 25_000;
-export const DEFAULT_ANALYTICS_TIMEOUT_MS = 35_000;
-export const DEFAULT_ANALYZE_IMAGE_VISION_TIMEOUT_MS = 25_000;
+export {
+  DEFAULT_ANALYTICS_TIMEOUT_MS,
+  DEFAULT_ANALYZE_IMAGE_VISION_TIMEOUT_MS,
+  DEFAULT_SEARCH_TIMEOUT_MS,
+  MAX_HEAVY_QUERY_TIMEOUT_MS,
+  MIN_HEAVY_QUERY_TIMEOUT_MS,
+};
 
 export interface HeavyQueryContext {
   /** 调用方取消信号与本查询时间预算的合并信号。 */
@@ -81,7 +91,7 @@ export function createHeavyQueryLimiter(maxConcurrent = 1): HeavyQueryLimiter {
   };
 }
 
-const defaultHeavyQueryLimiter = createHeavyQueryLimiter(1);
+const defaultHeavyQueryLimiter = createHeavyQueryLimiter(getHeavyQueryConcurrency());
 
 export function clampHeavyTimeoutMs(value: number | undefined, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -104,6 +114,10 @@ export function isBudgetTimeout(
 /**
  * 在后台批量优先级与并发限流下执行重型 MCP 查询，并绑定显式时间预算。
  * 让重型全表/多会话扫描让位于桌面端交互和普通点查，并在预算耗尽时可控收口。
+ *
+ * 关键修正：等位排队期间仅受调用方取消信号与独立等位超时保护，拿到执行槽位后
+ * 才启动本查询的 `timeoutMs` 预算计时器，避免模型并行发出多个重查询时排队耗时
+ * 偷吃执行预算导致级联超时。
  */
 export async function runHeavyMcpQuery<T>(
   options: {
@@ -117,35 +131,59 @@ export async function runHeavyMcpQuery<T>(
   const callerSignal = options.signal;
   callerSignal?.throwIfAborted();
 
-  const budgetController = new AbortController();
-  const startedAt = Date.now();
-  const timer = setTimeout(() => {
-    budgetController.abort(new DOMException(`查询超出时间预算（${timeoutMs} ms）`, 'TimeoutError'));
-  }, timeoutMs);
-  timer.unref();
-
-  const combinedSignal = callerSignal
-    ? AbortSignal.any([callerSignal, budgetController.signal])
-    : budgetController.signal;
-
   const limiter = options.limiter ?? defaultHeavyQueryLimiter;
-  const ctx: HeavyQueryContext = {
-    signal: combinedSignal,
-    budgetSignal: budgetController.signal,
-    remainingMs: () => Math.max(0, timeoutMs - (Date.now() - startedAt)),
-    timedOut: () => budgetController.signal.aborted && !callerSignal?.aborted,
-  };
+  // 等位保护上限：允许排队等待而不偷吃自身执行预算，同时防止极端异常下无限挂起。
+  const queueWaitBudgetMs = Math.min(MAX_HEAVY_QUERY_TIMEOUT_MS, Math.max(timeoutMs * 2, 30_000));
+  const queueController = new AbortController();
+  const queueTimer = setTimeout(() => {
+    queueController.abort(
+      new DOMException(`等待重型查询执行槽位超时（${queueWaitBudgetMs} ms）`, 'TimeoutError'),
+    );
+  }, queueWaitBudgetMs);
+  queueTimer.unref();
+
+  const acquireSignal = callerSignal
+    ? AbortSignal.any([callerSignal, queueController.signal])
+    : queueController.signal;
 
   let release: (() => void) | null = null;
   try {
-    release = await limiter.acquire(combinedSignal);
+    release = await limiter.acquire(acquireSignal);
+  } finally {
+    clearTimeout(queueTimer);
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    callerSignal?.throwIfAborted();
+
+    const budgetController = new AbortController();
+    const startedAt = Date.now();
+    timer = setTimeout(() => {
+      budgetController.abort(
+        new DOMException(`查询超出时间预算（${timeoutMs} ms）`, 'TimeoutError'),
+      );
+    }, timeoutMs);
+    timer.unref();
+
+    const combinedSignal = callerSignal
+      ? AbortSignal.any([callerSignal, budgetController.signal])
+      : budgetController.signal;
+
+    const ctx: HeavyQueryContext = {
+      signal: combinedSignal,
+      budgetSignal: budgetController.signal,
+      remainingMs: () => Math.max(0, timeoutMs - (Date.now() - startedAt)),
+      timedOut: () => budgetController.signal.aborted && !callerSignal?.aborted,
+    };
+
     return await withDatabasePriority(
       'background',
       () => withDatabaseWorkload('bulk', () => run(ctx)),
       combinedSignal,
     );
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     release?.();
   }
 }

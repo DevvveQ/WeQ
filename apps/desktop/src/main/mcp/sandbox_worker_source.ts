@@ -9,9 +9,12 @@ let finished = false;
 let vm;
 const deadline = Date.now() + cfg.limit;
 const stringify = (value) => JSON.stringify(value, (_k, v) => typeof v === 'bigint' ? String(v) : v);
+const maxLogLines = cfg.maxLogLines || 1000;
+const maxLogChars = cfg.maxLogChars || 100000;
+const maxResultChars = cfg.maxResultChars || 500000;
 function log(level, text) {
-  if (logs.length >= 200 || logChars >= 20000) return;
-  const line = ('[' + level + '] ' + text).slice(0, 20000 - logChars);
+  if (logs.length >= maxLogLines || logChars >= maxLogChars) return;
+  const line = ('[' + level + '] ' + text).slice(0, maxLogChars - logChars);
   logs.push(line); logChars += line.length;
 }
 function request(name, text) {
@@ -38,9 +41,9 @@ function finish(ok, resultText, error, unawaited = 0) {
   if (finished) return;
   finished = true;
   let truncated;
-  if (resultText && resultText.length > 40000) {
-    resultText = stringify({ preview: resultText.slice(0, 40000) });
-    truncated = 'result 超过 40000 字符已截断';
+  if (resultText && resultText.length > maxResultChars) {
+    resultText = stringify({ preview: resultText.slice(0, maxResultChars) });
+    truncated = 'result 超过 ' + maxResultChars + ' 字符已截断';
   }
   parentPort.postMessage({ kind: 'done', ok: ok && !unawaited, resultText, error, logs, unawaited, truncated,
     notes: unawaited ? ['脚本结束时仍有异步工作，请 await 所有 callTool / sleep。'] : undefined });
@@ -67,7 +70,7 @@ async function main() {
   const { getQuickJS } = require(cfg.quickjsPath);
   const QuickJS = await getQuickJS();
   vm = QuickJS.newContext();
-  vm.runtime.setMemoryLimit(32 * 1024 * 1024);
+  vm.runtime.setMemoryLimit(cfg.quickjsMemoryLimitBytes || 128 * 1024 * 1024);
   vm.runtime.setMaxStackSize(256 * 1024);
   vm.runtime.setInterruptHandler(() => Date.now() >= deadline);
   function pump() {

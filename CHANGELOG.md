@@ -6,7 +6,8 @@
 - **通话记录**：修复打过通话后，消息气泡里的通话记录因 CSS 类名与实时通话窗口样式冲突而显示成空白方块、且录音播放按钮尺寸被撑大的问题。
 - **群临时会话**：修复在群临时会话输入框打字时因自动上报好友输入状态而弹出「本地 uid 目录里没有 uid」错误提示的问题，同时将后台输入状态上报失败改为静默处理。
 - **MCP 检索与联系人查找**：修复 `find_contact`、`search_buddies` 与 `search_groups` 在超 200 最近会话或超 500 好友/群聊时的静默截断，并为 `list_conversations` 补充 `kind` 过滤与 `offset` 分页、`list_buddies` 补充昵称与备注；`search_messages`、`search_in_conversation` 与 `find_people_who_mentioned` 接入 SQL 层发送者（`mineOnly`/`sender`）、日期区间、多词 AND、会话集合与 `before` 游标翻页；`get_messages` 支持 `aroundMsgId` 上下文窗口跳转；`get_daily_digest` 改用全量 SQL 聚合统计、`rank_my_groups_by_activity` 超时保留阶段性结果。
-- **外部 MCP** 支持用 `execute_sql` 对已授权账号库执行只读查询，最多返回 1000 行。
+- **外部 MCP** 支持用 `execute_sql` 对已授权账号库执行只读查询（默认 1000 行，可按需通过 `maxRows` 调大至 50000 行）。
+- **MCP 与 OneBot 上限架构重构**：废除面向旧小上下文模型的低条数硬上限与 `call_capability` / OneBot 控制通道 128 KiB 抛错限制，改为单源 `limits` 配置（保留温和默认值、放开本地读与聚合上限并支持环境变量覆写）配合统一的响应字节预算与私有临时文件溢出落盘（超限时落盘并返回文件路径与完整分页游标，账号切换或关闭时自动清理）；修复重型查询全局并发锁死为 1 且排队耗时偷吃执行超时的问题、解除 FTS 搜索候选池 500 条隐式截断，同步放宽 `run_js` 沙箱预算、OneBot 历史分包请求预算、消息缓存容量（32K）与控制通道帧上限（16 MiB），并将 OneBot 能力调用超时透传至控制链路。
 
 - **私聊**：未接收的在线文件和文件夹会按发送时间出现在聊天记录中，卡片标明「未接收」。修复切回缓存会话时可能漏查的问题。
 
