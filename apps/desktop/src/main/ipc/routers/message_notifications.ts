@@ -23,7 +23,9 @@ const binding = z.object({
 });
 const shown = new Set<string>();
 export function createMessageNotificationsRouter(
-  resolve: (input: z.infer<typeof binding>) => unknown,
+  resolve: (
+    input: z.infer<typeof binding>,
+  ) => { inputStatus: { settings(uid: string): { system: boolean } } } | undefined,
 ) {
   return router({
     badge: procedure
@@ -64,19 +66,23 @@ export function createMessageNotificationsRouter(
           ),
       )
       .mutation(({ input }) => {
-        resolve(input);
+        const services = resolve(input);
         const values = globalClientState().snapshot().values;
-        const events =
-          requireBootstrap().userConfig.getSettings().notificationEvents ??
-          normalizeNotificationEvents(undefined, {
-            messageNotifications: values.messageNotifications,
-          });
-        if (
-          !(input.reasons ?? [input.kind === 'group' ? 'groupMessage' : 'directMessage']).some(
-            (event) => events[event].system && (event !== 'replyMe' || input.kind === 'group'),
+        if (input.inputStatus) {
+          if (!services?.inputStatus.settings(input.conv).system) return false;
+        } else {
+          const events =
+            requireBootstrap().userConfig.getSettings().notificationEvents ??
+            normalizeNotificationEvents(undefined, {
+              messageNotifications: values.messageNotifications,
+            });
+          if (
+            !(input.reasons ?? [input.kind === 'group' ? 'groupMessage' : 'directMessage']).some(
+              (event) => events[event].system && (event !== 'replyMe' || input.kind === 'group'),
+            )
           )
-        )
-          return false;
+            return false;
+        }
         const key = JSON.stringify([
           input.expectedAccountConfigId,
           input.kind,

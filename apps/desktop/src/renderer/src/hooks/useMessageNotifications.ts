@@ -86,7 +86,8 @@ export function useMessageNotifications(options: {
   const policies = useMemo(
     () =>
       new Map(
-        (enabled ? options.conversations : []).flatMap((conversation) => {
+        options.conversations.flatMap((conversation) => {
+          if (!enabled && conversation.type !== 'direct') return [];
           if (conversation.type !== 'direct' && conversation.type !== 'group') return [];
           const preference = {
             ...defaultConversationPreference,
@@ -402,9 +403,13 @@ export function useMessageNotifications(options: {
     return () => {
       generation.current++;
       subscription.unsubscribe();
-      channel.current?.close();
     };
   }, [scopeKey, enabled]);
+  useEffect(() => {
+    if (!scopeKey) return;
+    const notices = channel.current;
+    return () => notices?.close();
+  }, [scopeKey]);
   useEffect(() => {
     process.current();
   }, [policies]);
@@ -459,17 +464,9 @@ export function useMessageNotifications(options: {
 
   return (uid: string, expiresAt: number) => {
     const scope = accountBinding();
-    if (!scope || JSON.stringify(scope) !== scopeKey || !currentNoticeEvents().directMessage.system)
-      return;
+    if (!scope || JSON.stringify(scope) !== scopeKey) return;
     const peer = policyRef.current.get(`c2c:${uid}`);
-    if (
-      peer?.muted ||
-      latest.current.preferences[uid]?.muted ||
-      (document.visibilityState === 'visible' &&
-        document.hasFocus() &&
-        latest.current.foregroundConversation === uid)
-    )
-      return;
+    if (peer?.muted || latest.current.preferences[uid]?.muted) return;
     const hidden = latest.current.privacy;
     const title = hidden ? 'WeQ' : '输入状态';
     const body = hidden ? '收到新提醒' : `${peer?.name.trim() || '对方'}正在输入中`;

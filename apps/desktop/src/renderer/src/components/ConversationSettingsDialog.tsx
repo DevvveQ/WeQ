@@ -286,7 +286,7 @@ export function ConversationSettingsDialog({
           : [{ id: 'antirecall' as const, label: '防撤回', icon: <ShieldCheck size={16} /> }]),
         { id: 'notifications', label: '消息提醒', icon: <Bell size={16} /> },
         ...(kind === 'c2c' && conv.startsWith('u_')
-          ? [{ id: 'input-status' as const, label: '输入状态通知', icon: <Keyboard size={16} /> }]
+          ? [{ id: 'input-status' as const, label: '输入状态', icon: <Keyboard size={16} /> }]
           : []),
         ...(kind === 'group'
           ? [{ id: 'group-management' as const, label: '群管理', icon: <UsersRound size={16} /> }]

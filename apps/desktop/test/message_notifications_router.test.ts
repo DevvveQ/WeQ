@@ -64,6 +64,28 @@ it('私聊与群聊系统通知分别服从事件表，不再由旧总开关覆�
   expect(f.notify.mock.calls[0]?.[2]).toMatchObject({ kind: 'group', conv: '20001' });
 });
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+it('关闭普通私聊通知时只允许已开启输入提醒的联系人', async () => {
+  f.policy = normalizeNotificationEvents(undefined);
+  f.policy.directMessage.system = false;
+  const api = createMessageNotificationsRouter(() => ({
+    inputStatus: { settings: (uid) => ({ system: uid === 'peer' }) },
+  })).createCaller({});
+  const notice = {
+    ...binding,
+    messageId: 'input:peer:6000',
+    inputStatus: true,
+    kind: 'c2c',
+    conv: 'peer',
+    seq: '',
+    title: '输入状态',
+    body: '测试联系人正在输入中',
+    private: false,
+  } as const;
+  expect(await api.notify({ ...notice, conv: 'other' })).toBe(false);
+  expect(await api.notify(notice)).toBe(true);
+  expect(f.notify).toHaveBeenCalledOnce();
+  expect(f.notify.mock.calls[0]?.[0].body).toBe(notice.body);
+});
 it('私聊不能借用群友回复的系统通知开关', async () => {
   const api = createMessageNotificationsRouter(() => {}).createCaller({});
   const notice = {
