@@ -49,7 +49,7 @@ import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { WindowedList } from '../../components/WindowedList';
 import { observeConversationPaging } from '../../lib/conversationPaging';
 import { isDataline } from '../../lib/deviceAvatar';
-import { isDatalineUid } from '@weq/codec';
+import { isDatalineUid, isGroupTempChatType } from '@weq/codec';
 import { MessageImageProgress, MessageSelectionBar } from '../../components/MessageSelectionBar';
 import { MessageHistoryClosingContext } from '../../components/MessageHistorySurface.shared';
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
@@ -949,6 +949,11 @@ function ChatPaneContent({
     conversation?.type === 'direct' &&
       ((conversation.chatType !== undefined && isDataline(conversation.chatType)) ||
         isDatalineUid(conversation.id)),
+  );
+  const groupTemp = Boolean(
+    conversation?.type === 'direct' &&
+      ((conversation.chatType !== undefined && isGroupTempChatType(conversation.chatType)) ||
+        conversation.tempSourceGroupCode),
   );
   const exportSelection = conversationExportSelection(conversation);
   const qqUnavailable = restrictedSource ? `${sourceLabel}暂不支持此 QQ 功能` : undefined;
@@ -8106,7 +8111,7 @@ function ChatPaneContent({
                 <CirclePlus size={28} />
               </button>
             ) : null}
-            {conversation.type === 'direct' && !restrictedSource && !dataLine && (
+            {conversation.type === 'direct' && !restrictedSource && !dataLine && !groupTemp && (
               <TypingStatus
                 key={conversation.id}
                 uid={conversation.otherUser.id}

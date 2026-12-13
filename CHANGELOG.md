@@ -2,6 +2,7 @@
 
 ## Unreleased - 进行中
 
+- **群临时会话**：修复在群临时会话输入框打字时因自动上报好友输入状态而弹出「本地 uid 目录里没有 uid」错误提示的问题，同时将后台输入状态上报失败改为静默处理。
 - **MCP 检索与联系人查找**：修复 `find_contact`、`search_buddies` 与 `search_groups` 在超 200 最近会话或超 500 好友/群聊时的静默截断，并为 `list_conversations` 补充 `kind` 过滤与 `offset` 分页、`list_buddies` 补充昵称与备注；`search_messages`、`search_in_conversation` 与 `find_people_who_mentioned` 接入 SQL 层发送者（`mineOnly`/`sender`）、日期区间、多词 AND、会话集合与 `before` 游标翻页；`get_messages` 支持 `aroundMsgId` 上下文窗口跳转；`get_daily_digest` 改用全量 SQL 聚合统计、`rank_my_groups_by_activity` 超时保留阶段性结果。
 - **外部 MCP** 支持用 `execute_sql` 对已授权账号库执行只读查询，最多返回 1000 行。
 
