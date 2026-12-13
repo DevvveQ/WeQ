@@ -5,7 +5,11 @@ import { groupResourceWindowName } from '../../../shared/group_resource_window';
 import { useToolWindow } from './useCompositionWindow';
 import { RenderDocumentContext } from '../lib/renderDocument';
 import { useAppLock } from '../state/lock';
-import { GroupAlbumDialog, GroupFileDialog } from '../components/lazyMainPanels';
+import {
+  GroupAlbumDialog,
+  GroupFileDialog,
+  GroupLuckyWordDialog,
+} from '../components/lazyMainPanels';
 import { OverlayLayer } from '../components/OverlayLayer';
 import { TabActivity } from '../components/RetainedTabs';
 import { HoverTooltip } from '../components/HoverTooltip';
@@ -15,7 +19,9 @@ import type { Entry } from './useGroupResourceWindows.shared';
 
 export function GroupResourceWindow({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const { request } = entry;
-  const title = `${request.groupName || request.groupCode} · 群${request.kind === 'albums' ? '相册' : '文件'}`;
+  const title = `${request.groupName || request.groupCode} · 群${
+    request.kind === 'albums' ? '相册' : request.kind === 'files' ? '文件' : '幸运词'
+  }`;
   const locked = useAppLock((state) => state.locked);
   const tool = useToolWindow({
     name: groupResourceWindowName(entry.ownerKey, request.groupCode, request.kind),
@@ -45,6 +51,15 @@ export function GroupResourceWindow({ entry, onClose }: { entry: Entry; onClose:
           groupCode={request.groupCode}
           groupName={request.groupName}
           initialAlbumId={request.initialAlbumId}
+          onClose={onClose}
+        />
+      ) : request.kind === 'lucky-word' ? (
+        <GroupLuckyWordDialog
+          key={entry.locationRevision}
+          embedded
+          groupCode={request.groupCode}
+          groupName={request.groupName}
+          initialWordId={request.initialWordId}
           onClose={onClose}
         />
       ) : (

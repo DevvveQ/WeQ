@@ -11,6 +11,7 @@ import {
   ChevronRight,
   MoreHorizontal,
   Search,
+  Sparkles,
   RefreshCw,
   UserMinus,
   UserPlus,
@@ -245,6 +246,7 @@ export function GroupInfoPanel({
   onOpenAlbums,
   onOpenFiles,
   onOpenSign,
+  onOpenLuckyWord,
   activeFeature,
   onClose,
 }: {
@@ -306,6 +308,8 @@ export function GroupInfoPanel({
   onOpenAlbums?: (anchor: HTMLElement) => void;
   onOpenFiles?: (anchor: HTMLElement) => void;
   onOpenSign?: (anchor: HTMLElement) => void;
+  /** 群幸运词：独立窗口，不需要锚点。 */
+  onOpenLuckyWord?: () => void;
   activeFeature?: GroupSidebarFeature;
   onClose?: () => void;
 }) {
@@ -340,6 +344,11 @@ export function GroupInfoPanel({
       setVisible(false);
     };
   }, [active, groupId, onMemberVisibilityChange, suspended]);
+  const [contentMenu, setContentMenu] = useState<{
+    x: number;
+    y: number;
+    anchor: HTMLElement;
+  } | null>(null);
   const [memberMenu, setMemberMenu] = useState<{
     x: number;
     y: number;
@@ -550,20 +559,30 @@ export function GroupInfoPanel({
       ) : null}
     </section>
   ) : null;
+  // 一行放不下：打卡与幸运词收进「更多」，精华 / 相册 / 文件留在外面。
+  const moreActions: ConversationMenuAction[] = [];
+  if (onOpenSign)
+    moreActions.push({
+      label: '群打卡',
+      icon: <CalendarCheck size={15} />,
+      action: () => {
+        const anchor = contentMenu?.anchor;
+        setContentMenu(null);
+        if (anchor) onOpenSign(anchor);
+      },
+    });
+  if (onOpenLuckyWord)
+    moreActions.push({
+      label: '群幸运词',
+      icon: <Sparkles size={15} />,
+      action: () => {
+        setContentMenu(null);
+        onOpenLuckyWord();
+      },
+    });
   const contentActions =
-    onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign ? (
+    onOpenEssence || onOpenAlbums || onOpenFiles || moreActions.length > 0 ? (
       <nav className="weq-group-content-actions" aria-label="群内容">
-        {onOpenSign ? (
-          <button
-            type="button"
-            onClick={(event) => onOpenSign(event.currentTarget)}
-            aria-expanded={activeFeature === 'sign'}
-            title="群打卡"
-          >
-            <CalendarCheck size={17} />
-            <span>打卡</span>
-          </button>
-        ) : null}
         {onOpenEssence ? (
           <button
             type="button"
@@ -593,6 +612,23 @@ export function GroupInfoPanel({
           >
             <FEATURE_ICONS.groupFile size={17} aria-hidden />
             <span>文件</span>
+          </button>
+        ) : null}
+        {moreActions.length > 0 ? (
+          <button
+            type="button"
+            title="更多群内容"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(contentMenu)}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setContentMenu((current) =>
+                current ? null : { x: rect.right, y: rect.bottom + 4, anchor: event.currentTarget },
+              );
+            }}
+          >
+            <MoreHorizontal size={17} />
+            <span>更多</span>
           </button>
         ) : null}
       </nav>
@@ -801,13 +837,24 @@ export function GroupInfoPanel({
           !event.defaultPrevented &&
           onClose &&
           !activeFeature &&
-          !memberMenu
+          !memberMenu &&
+          !contentMenu
         ) {
           event.stopPropagation();
           onClose();
         }
       }}
     >
+      {contentMenu && active && !suspended ? (
+        <ConversationActionsMenu
+          x={contentMenu.x}
+          y={contentMenu.y}
+          dropdown
+          label="更多群内容"
+          actions={moreActions}
+          onClose={() => setContentMenu(null)}
+        />
+      ) : null}
       {memberMenu && active && !suspended ? (
         conversation.generated ? (
           <ConversationActionsMenu

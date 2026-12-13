@@ -62,6 +62,13 @@ import {
 } from './group_notice';
 import { fetchDaySignedList, dayYmd, type SignedListMember } from './group_signin';
 import {
+  drawGroupLuckyWord,
+  equipGroupLuckyWord,
+  fetchGroupLuckyWordList,
+  setGroupLuckyWordEnabled,
+  type GroupLuckyWordPage,
+} from './group_lucky_word';
+import {
   getGroupEssencePage,
   type GroupEssenceMessage,
   type GroupEssencePage,
@@ -1252,6 +1259,57 @@ export class WebQueryService {
     );
   }
 
+  /**
+   * 群幸运词列表（含默认词与点亮进度）。功能未开启时返回 `closed: true`。
+   *
+   * 读请求走换票重试；`start` 传上一次的 `nextPos` 续页。
+   */
+  async getGroupLuckyWordList(
+    groupCode: string,
+    options: { start?: number; limit?: number } = {},
+  ): Promise<GroupLuckyWordPage> {
+    return withRetry(this.creds, QUN_DOMAIN, (c) =>
+      fetchGroupLuckyWordList(c, {
+        groupCode,
+        ...(options.start !== undefined ? { start: options.start } : {}),
+        ...(options.limit !== undefined ? { limit: options.limit } : {}),
+      }),
+    );
+  }
+
+  /** 切换群默认幸运词（写操作，不重放）。 */
+  async equipGroupLuckyWord(
+    groupCode: string,
+    wordId: string,
+    beforeSend?: () => void,
+  ): Promise<void> {
+    return withRetry(
+      this.creds,
+      QUN_DOMAIN,
+      (c) => equipGroupLuckyWord(c, groupCode, wordId),
+      beforeSend,
+    );
+  }
+
+  /** 抽取一个新的群幸运词（写操作，不重放）。 */
+  async drawGroupLuckyWord(groupCode: string, beforeSend?: () => void) {
+    return withRetry(this.creds, QUN_DOMAIN, (c) => drawGroupLuckyWord(c, groupCode), beforeSend);
+  }
+
+  /** 启用 / 关闭群幸运词功能（写操作，不重放）。 */
+  async setGroupLuckyWordEnabled(
+    groupCode: string,
+    enabled = true,
+    beforeSend?: () => void,
+  ): Promise<void> {
+    return withRetry(
+      this.creds,
+      QUN_DOMAIN,
+      (c) => setGroupLuckyWordEnabled(c, groupCode, enabled),
+      beforeSend,
+    );
+  }
+
   /** 上传一张图片到群相册（写操作，不自动重试）。 */
   async uploadGroupAlbumImage(params: UploadGroupAlbumImageParams): Promise<{ session: string }> {
     return withRetry(
@@ -1377,6 +1435,27 @@ export type {
 } from './group_notice';
 export { fetchDaySignedList, mapDaySignedList, dayYmd } from './group_signin';
 export type { SignedListMember, FetchDaySignedListParams } from './group_signin';
+export {
+  drawGroupLuckyWord,
+  equipGroupLuckyWord,
+  fetchGroupLuckyWordList,
+  setGroupLuckyWordEnabled,
+  GroupLuckyWordError,
+  GROUP_LUCKY_WORD_IMAGE_PREFIX,
+  groupLuckyWordImageUrl,
+  mapGroupLuckyWordEntry,
+  mapGroupLuckyWordEquipped,
+} from './group_lucky_word';
+export type {
+  FetchGroupLuckyWordListParams,
+  GroupLuckyWordDrawResult,
+  GroupLuckyWordEntry,
+  GroupLuckyWordEquipped,
+  GroupLuckyWordInfo,
+  GroupLuckyWordLightUp,
+  GroupLuckyWordLightUpConfig,
+  GroupLuckyWordPage,
+} from './group_lucky_word';
 export { getGroupEssence } from './group_essence';
 export type { GroupEssenceMessage, GroupEssenceContent } from './group_essence';
 export { getGroupAlbumList, uploadGroupAlbumImage } from './group_album';

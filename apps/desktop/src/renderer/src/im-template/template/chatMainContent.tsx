@@ -107,6 +107,7 @@ export function ChatMainContent({
   groupSidebarFeature,
   onOpenGroupSign,
   onOpenGroupEssence,
+  onOpenGroupLuckyWord,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -211,6 +212,7 @@ export function ChatMainContent({
   | 'groupSidebarFeature'
   | 'onOpenGroupSign'
   | 'onOpenGroupEssence'
+  | 'onOpenGroupLuckyWord'
   | 'onOpenGroupInfoDetail'
   | 'onRenameGroupMember'
   | 'onChangeGroupMemberTitle'
@@ -429,6 +431,7 @@ export function ChatMainContent({
       groupSidebarFeature={groupSidebarFeature}
       onOpenGroupSign={onOpenGroupSign}
       onOpenGroupEssence={onOpenGroupEssence}
+      onOpenGroupLuckyWord={onOpenGroupLuckyWord}
       onOpenGroupInfoDetail={onOpenGroupInfoDetail}
       onRenameGroupMember={onRenameGroupMember}
       onChangeGroupMemberTitle={onChangeGroupMemberTitle}

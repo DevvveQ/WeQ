@@ -2514,6 +2514,20 @@ function MainWorkspace(): ReactElement {
     [toggleGroupSidebarPopover],
   );
 
+  /** 群幸运词和相册 / 文件一样开独立窗口；群名后的徽标会带上当前词 id。 */
+  const handleOpenGroupLuckyWord = useCallback(
+    (conversation: Extract<Conversation, { type: 'group' }>, initialWordId?: string) => {
+      setGroupSidebarPopover(null);
+      openGroupResourceWindow({
+        kind: 'lucky-word',
+        groupCode: conversation.id,
+        groupName: conversation.group.name,
+        ...(initialWordId ? { initialWordId } : {}),
+      });
+    },
+    [openGroupResourceWindow],
+  );
+
   // 群管理「修改群昵称」：从聊天页的头像菜单上报过来，弹窗 + 发包都在本层。
   const handleRenameGroupMember = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>, sender: User, targetUid: string) => {
@@ -12899,6 +12913,7 @@ function MainWorkspace(): ReactElement {
                             }
                             onOpenGroupSign={handleOpenGroupSign}
                             onOpenGroupEssence={handleOpenGroupEssence}
+                            onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
                             onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
                             onRenameGroupMember={handleRenameGroupMember}
                             onChangeGroupMemberTitle={handleChangeGroupMemberTitle}

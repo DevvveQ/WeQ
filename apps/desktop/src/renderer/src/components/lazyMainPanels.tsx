@@ -142,6 +142,12 @@ export const GroupFileDialog = lazyPanel<
   () => import('./GroupFileDialog').then((m) => ({ default: m.GroupFileDialog })),
   surfaceLoading('群文件', { presentation: 'sidecar' }),
 );
+export const GroupLuckyWordDialog = lazyPanel<
+  ComponentProps<typeof import('./GroupLuckyWordDialog').GroupLuckyWordDialog>
+>(
+  () => import('./GroupLuckyWordDialog').then((m) => ({ default: m.GroupLuckyWordDialog })),
+  surfaceLoading('群幸运词', { presentation: 'sidecar' }),
+);
 function ProfileLoading({
   onClose,
   anchor,

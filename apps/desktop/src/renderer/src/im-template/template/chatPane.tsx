@@ -715,6 +715,11 @@ export type ChatPaneProps = {
     conversation: Extract<Conversation, { type: 'group' }>,
     anchor: HTMLElement,
   ) => void;
+  /** 群幸运词独立窗口；群名后的徽标点击也走这里。 */
+  onOpenGroupLuckyWord?: (
+    conversation: Extract<Conversation, { type: 'group' }>,
+    initialWordId?: string,
+  ) => void;
   /** 群资料面板「群资料」入口：卡片本体在应用层（components/groupProfile/GroupProfileSurface）。 */
   onOpenGroupInfoDetail?: (
     conversation: Extract<Conversation, { type: 'group' }>,
@@ -889,6 +894,7 @@ function ChatPaneContent({
   groupSidebarFeature,
   onOpenGroupSign,
   onOpenGroupEssence,
+  onOpenGroupLuckyWord,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -6887,21 +6893,34 @@ function ChatPaneContent({
             {conversation.type === 'group' &&
             !conversation.generated &&
             conversation.group.luckyChar ? (
-              <img
-                className="lucky-char-badge"
-                src={dressUrl(
-                  `https://tianquan.gtimg.cn/groupluckyword/item/${conversation.group.luckyChar.id}/pic-${conversation.group.luckyChar.litCount}.png`,
-                )}
-                alt=""
-                title={`幸运字符 · 已点亮 ${conversation.group.luckyChar.litCount} 人`}
-                referrerPolicy="no-referrer"
-                onError={(event) => {
-                  event.currentTarget.hidden = true;
+              <button
+                type="button"
+                className="lucky-char-badge-button"
+                title={`幸运词 · 已点亮 ${conversation.group.luckyChar.litCount} 个字符，点击查看`}
+                aria-label="查看群幸运词"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenGroupLuckyWord?.(
+                    conversation,
+                    String(conversation.group.luckyChar?.id ?? ''),
+                  );
                 }}
-                onLoad={(event) => {
-                  event.currentTarget.hidden = false;
-                }}
-              />
+              >
+                <img
+                  className="lucky-char-badge"
+                  src={dressUrl(
+                    `https://tianquan.gtimg.cn/groupluckyword/item/${conversation.group.luckyChar.id}/pic-${conversation.group.luckyChar.litCount}.png`,
+                  )}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={(event) => {
+                    event.currentTarget.hidden = true;
+                  }}
+                  onLoad={(event) => {
+                    event.currentTarget.hidden = false;
+                  }}
+                />
+              </button>
             ) : null}
           </>
         }
@@ -7562,6 +7581,9 @@ function ChatPaneContent({
                 onOpenGroupEssence
                   ? (anchor) => onOpenGroupEssence(conversation, anchor)
                   : undefined
+              }
+              onOpenLuckyWord={
+                onOpenGroupLuckyWord ? () => onOpenGroupLuckyWord(conversation) : undefined
               }
               onOpenAlbums={onOpenGroupAlbums ? () => onOpenGroupAlbums(conversation) : undefined}
               onOpenFiles={onOpenGroupFiles ? () => onOpenGroupFiles(conversation) : undefined}
