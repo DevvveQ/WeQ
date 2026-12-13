@@ -82,6 +82,7 @@ describe('聊天 QQ 秀按需刷新', () => {
     { url: 'show:10001', displayStatus: 2 },
     { url: 'show:10001', displayStatus: null },
     { url: 'show:10001' },
+    { url: 'show:10001', displayStatus: 1, chatDisplayStatus: 2 },
     { url: '', displayStatus: 1 },
   ])('URL 或展示状态不满足条件时保留头像（%o）', async (show) => {
     query.mockResolvedValueOnce({

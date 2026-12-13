@@ -39,8 +39,10 @@ const MAX_ENTRIES = 5000;
 export interface QqShowResolved {
   hasShow: boolean;
   url: string;
-  /** 47237 的原始数值，服务端未返回时为 null，旧缓存没有这一字段。 */
+  /** 47237（SCENE_TOTAL）的原始数值，服务端未返回时为 null，旧缓存没有这一字段。 */
   displayStatus?: number | null;
+  /** 47257（SCENE_CHAT）的原始数值，服务端未返回时为 null，旧缓存没有这一字段；2 表示聊天场景关闭。 */
+  chatDisplayStatus?: number | null;
 }
 
 export interface QqShowCached extends QqShowResolved {
@@ -99,8 +101,8 @@ export class ChatQqShowService {
     const misses: string[] = [];
     for (const uin of unique) {
       const cached = this.cached(uin);
-      // 旧缓存的 URL 仍可用于主页，聊天查询时补取展示状态。
-      if (cached?.displayStatus !== undefined) {
+      // 旧缓存的 URL 仍可用于主页，聊天查询时补取总开关与聊天场景展示状态。
+      if (cached?.displayStatus !== undefined && cached?.chatDisplayStatus !== undefined) {
         out[uin] = cached;
         continue;
       }
@@ -177,7 +179,8 @@ export class ChatQqShowService {
 
   private async fetchOne(uin: string): Promise<QqShowResolved> {
     const cached = this.cached(uin);
-    if (cached?.displayStatus !== undefined) return cached;
+    if (cached?.displayStatus !== undefined && cached?.chatDisplayStatus !== undefined)
+      return cached;
     const running = this.pending.get(uin);
     if (running) return running;
     // 所有批次和个性主页共用队列，避免多个调用各自限流后叠加并发。
@@ -188,6 +191,7 @@ export class ChatQqShowService {
           hasShow: Boolean(info.hasShow && info.url),
           url: info.hasShow ? info.url : '',
           displayStatus: info.displayStatus ?? null,
+          chatDisplayStatus: info.chatDisplayStatus ?? null,
         };
         this.entries.set(uin, { ...resolved, fetchedAt: this.now() });
         this.consecutiveFailures = 0;
@@ -254,11 +258,15 @@ export class ChatQqShowService {
         const fetchedAt = Number(row.fetchedAt);
         const hasShow = row.hasShow === true && url !== '' && /^https:\/\//i.test(url);
         const displayStatus = row.displayStatus;
+        const chatDisplayStatus = row.chatDisplayStatus;
         if (!Number.isFinite(fetchedAt) || fetchedAt <= 0) continue;
         this.entries.set(uin, {
           hasShow,
           url: hasShow ? url : '',
           ...(displayStatus === null || Number.isInteger(displayStatus) ? { displayStatus } : {}),
+          ...(chatDisplayStatus === null || Number.isInteger(chatDisplayStatus)
+            ? { chatDisplayStatus }
+            : {}),
           fetchedAt,
         });
       }

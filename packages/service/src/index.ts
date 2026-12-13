@@ -118,7 +118,7 @@ export type {
 } from './bootstrap/user_config';
 export { AgentLabConfigService } from './bootstrap/agentlab_config';
 
-export { MediaCacheService } from './bootstrap/media_cache';
+export { MediaCacheService, ttlForSubdir } from './bootstrap/media_cache';
 export type {
   AvatarCacheService,
   AvatarBlob,
