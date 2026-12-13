@@ -273,23 +273,35 @@
 
 .weq-lucky-word-index {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  width: min(320px, 100%);
-  margin-top: 6px;
-  color: #8a6a42;
-  font-size: 11px;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 12px;
 }
 
-.weq-lucky-word-index input {
-  flex: 1;
-  accent-color: var(--weq-accent-effective);
-}
-
-.weq-lucky-word-index output {
-  min-width: 18px;
+.weq-lucky-word-index button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 5px;
+  border: 1px solid #dbc3a3;
+  border-radius: 6px;
+  background: #fffaf1;
+  color: inherit;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  cursor: pointer;
+}
+
+.weq-lucky-word-index button:hover {
+  border-color: currentColor;
+}
+
+.weq-lucky-word-index button[aria-pressed='true'] {
+  border-color: #805024;
+  background: #805024;
+  color: white;
+  font-weight: 600;
 }
 
 /* ── 群词列表 ── */
@@ -469,50 +481,6 @@
   width: 100%;
   height: 64px;
   object-fit: contain;
-}
-
-.weq-lucky-word-cell.is-skeleton {
-  border-style: dashed;
-  background: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--weq-fg-primary) 4%, transparent) 30%,
-    color-mix(in srgb, var(--weq-fg-primary) 9%, transparent) 50%,
-    color-mix(in srgb, var(--weq-fg-primary) 4%, transparent) 70%
-  );
-  background-size: 220% 100%;
-  animation: weq-lucky-word-shimmer 1.2s ease-in-out infinite;
-}
-
-@keyframes weq-lucky-word-shimmer {
-  from {
-    background-position: 120% 0;
-  }
-  to {
-    background-position: -20% 0;
-  }
-}
-
-.weq-lucky-word-sentinel {
-  height: 1px;
-}
-
-.weq-lucky-word-more {
-  justify-self: center;
-  padding: 6px 18px;
-  border: 1px solid var(--weq-border-subtle);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--weq-fg-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease;
-}
-
-.weq-lucky-word-more:hover {
-  border-color: var(--weq-accent-effective);
-  color: var(--weq-accent-ink);
 }
 
 /* ── 未启用 / 抽取浮层 ── */

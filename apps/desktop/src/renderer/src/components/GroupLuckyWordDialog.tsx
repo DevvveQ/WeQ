@@ -4,8 +4,7 @@
  * 数据来源分两类：
  *   - 群内已抽取的词：`group_lucky_word/word_list`，带名称、含义、字符数、点亮进度
  *     与当前默认词的抽取者 / 时间；
- *   - 全部幸运词：没有列表 cgi，按 id 扫 `pic-0.png`（见 `lib/luckyWordCatalog`），
- *     滚动一页探一页，字符数只在查看时探。
+ *   - 全部幸运词及预览范围来自本地 resources/lucky-words.json。
  *
  * 所有写操作（切换默认 / 抽取 / 启用）都走 QQ 写会话，失败只提示不重放。
  */
@@ -18,13 +17,7 @@ import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSessi
 import { useToastApi } from './Toast.shared';
 import { ProfileDetailSurface } from './ProfileDetailSurface';
 import { resourceUrl } from '../lib/resourceUrl';
-import {
-  LUCKY_WORD_PAGE_SIZE,
-  loadLuckyWordCatalogPage,
-  luckyWordCharCount,
-  luckyWordImageSrc,
-  type LuckyWordCatalogEntry,
-} from '../lib/luckyWordCatalog';
+import { luckyWordCatalog, luckyWordImageSrc } from '../lib/luckyWordCatalog';
 import '../styles/lucky-word.css';
 
 type Tab = 'group' | 'catalog';
@@ -36,14 +29,7 @@ interface GroupSnapshot {
   memberPrivilege: number;
 }
 
-const MAX_CHAR_INDEX = 16;
 const CARD_BACKGROUND = resourceUrl('lucky-word/bg-large-card.png');
-/** 骨架占位用固定 key，避免用数组下标当 key。 */
-const SKELETON_KEYS = Array.from(
-  { length: LUCKY_WORD_PAGE_SIZE },
-  (_, index) => `skeleton-${index}`,
-);
-
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -95,12 +81,8 @@ export function GroupLuckyWordDialog({
   );
   const [busy, setBusy] = useState<'equip' | 'draw' | 'enable' | null>(null);
 
-  const [catalog, setCatalog] = useState<LuckyWordCatalogEntry[]>([]);
-  const [catalogNext, setCatalogNext] = useState<number | null>(null);
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [catalogError, setCatalogError] = useState('');
-  const [selectedCatalogId, setSelectedCatalogId] = useState<number | null>(null);
-  const [catalogChars, setCatalogChars] = useState<number | null | undefined>(undefined);
+  const [catalogWord, setCatalogWord] = useState<(typeof luckyWordCatalog)[number] | null>(null);
+  const selectedCatalogId = catalogWord?.id;
   const [catalogIndex, setCatalogIndex] = useState(0);
   const [drawResult, setDrawResult] = useState<{
     wordId: string;
@@ -175,43 +157,6 @@ export function GroupLuckyWordDialog({
     void loadGroup();
   }, [bindingKey, loadGroup]);
 
-  // 全部幸运词：第一次切到该页才开爬。
-  const catalogStarted = useRef(false);
-  const catalogAbort = useRef<AbortController | null>(null);
-  const catalogBusy = useRef(false);
-
-  const loadCatalogPage = useCallback(async (start: number, reset: boolean) => {
-    if (catalogBusy.current) return;
-    catalogBusy.current = true;
-    setCatalogLoading(true);
-    setCatalogError('');
-    const controller = new AbortController();
-    catalogAbort.current = controller;
-    try {
-      const page = await loadLuckyWordCatalogPage(start, LUCKY_WORD_PAGE_SIZE, controller.signal);
-      if (page.cancelled) return;
-      setCatalog((current) => {
-        if (reset) return page.entries;
-        const seen = new Set(current.map((entry) => entry.id));
-        return [...current, ...page.entries.filter((entry) => !seen.has(entry.id))];
-      });
-      setCatalogNext(page.nextStart);
-    } catch (cause) {
-      setCatalogError(errorText(cause));
-    } finally {
-      catalogBusy.current = false;
-      setCatalogLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (tab !== 'catalog' || catalogStarted.current) return;
-    catalogStarted.current = true;
-    void loadCatalogPage(1, true);
-  }, [tab, loadCatalogPage]);
-
-  useEffect(() => () => catalogAbort.current?.abort(), []);
-
   const equipped = snapshot?.equipped ?? null;
   const words = useMemo(() => {
     const list = snapshot?.words ?? [];
@@ -224,31 +169,6 @@ export function GroupLuckyWordDialog({
     [words],
   );
 
-  // 选中目录里的词时才探字符数（最多 16 个索引）；群词表里已有的直接复用。
-  useEffect(() => {
-    if (selectedCatalogId == null) return;
-    const known = words.find((entry) => entry.word.wordId === String(selectedCatalogId));
-    if (known) {
-      setCatalogChars(known.word.charCount);
-      setCatalogIndex(
-        equipped?.word.wordId === known.word.wordId
-          ? Math.min(known.word.charCount, Math.max(0, known.lightUp.litCharCount))
-          : known.word.charCount,
-      );
-      return;
-    }
-    let alive = true;
-    setCatalogChars(undefined);
-    void luckyWordCharCount(selectedCatalogId).then((value) => {
-      if (!alive) return;
-      setCatalogChars(value);
-      setCatalogIndex(value ?? 0);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [selectedCatalogId, words, equipped]);
-
   const selectedEntry = useMemo(
     () => words.find((entry) => entry.word.wordId === selectedWordId) ?? null,
     [words, selectedWordId],
@@ -259,15 +179,6 @@ export function GroupLuckyWordDialog({
   const cardIndex = selectedEntry ? entryImageIndex(selectedEntry, equipped) : 0;
   const catalogGroupWord =
     selectedCatalogId == null ? undefined : groupWordById.get(String(selectedCatalogId));
-  const charCountForCard = selectedEntry
-    ? selectedEntry.word.charCount
-    : catalogGroupWord
-      ? catalogGroupWord.word.charCount
-      : selectedCatalogId
-        ? (catalogChars ?? 0)
-        : 0;
-  const maxIndex = Math.max(0, Math.min(MAX_CHAR_INDEX, charCountForCard));
-
   const pushError = (title: string, cause: unknown) => {
     const message = errorText(cause);
     toast.push({ tone: 'error', title, summary: message });
@@ -342,25 +253,6 @@ export function GroupLuckyWordDialog({
     }
   };
 
-  // 滚动到底部才探下一页。
-  const sentinel = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (tab !== 'catalog' || catalogNext == null) return;
-    const node = sentinel.current;
-    if (!node) return;
-    const view = node.ownerDocument.defaultView;
-    if (!view || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (records) => {
-        if (!records.some((record) => record.isIntersecting)) return;
-        if (!catalogBusy.current) void loadCatalogPage(catalogNext, false);
-      },
-      { root: bodyRef.current, rootMargin: '160px' },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [tab, catalogNext, loadCatalogPage]);
-
   return (
     <ProfileDetailSurface
       embedded={embedded}
@@ -408,16 +300,16 @@ export function GroupLuckyWordDialog({
         </nav>
 
         <div className="weq-lucky-word-body" ref={bodyRef}>
-          {!binding || !validGroup ? (
-            <p className="weq-lucky-word-status" role="status">
-              正在读取账号状态…
-            </p>
-          ) : !session.available && !session.availabilityPending ? (
-            <p className="weq-lucky-word-status" role="status">
-              QQ 在线能力未就绪，暂时无法读取群幸运词。
-            </p>
-          ) : tab === 'group' ? (
-            loading && !snapshot ? (
+          {tab === 'group' ? (
+            !binding || !validGroup ? (
+              <p className="weq-lucky-word-status" role="status">
+                正在读取账号状态…
+              </p>
+            ) : !session.available && !session.availabilityPending ? (
+              <p className="weq-lucky-word-status" role="status">
+                QQ 在线能力未就绪，暂时无法读取群幸运词。
+              </p>
+            ) : loading && !snapshot ? (
               <p className="weq-lucky-word-status" role="status">
                 <RefreshCw size={16} className="weq-lucky-word-spin" aria-hidden />{' '}
                 正在读取群幸运词…
@@ -565,63 +457,59 @@ export function GroupLuckyWordDialog({
                 }
                 desc={catalogGroupWord?.word.desc ?? ''}
                 meta={
-                  selectedCatalogId
-                    ? catalogChars === undefined
-                      ? ['正在探测字符数…']
-                      : catalogChars == null
-                        ? ['这个词暂时无法读取字符数']
-                        : [
-                            `字符数 ${catalogChars}`,
-                            `正在查看第 ${catalogIndex} 张`,
-                            ...(equipped?.word.wordId === String(selectedCatalogId)
-                              ? [
-                                  `群默认 · 已点亮 ${equipped.lightUp.litCharCount}/${equipped.word.charCount}`,
-                                ]
-                              : []),
-                          ]
+                  catalogWord
+                    ? [
+                        `字符数 ${catalogWord.charCount}`,
+                        ...(equipped?.word.wordId === String(catalogWord.id)
+                          ? [
+                              `群默认 · 已点亮 ${equipped.lightUp.litCharCount}/${catalogWord.charCount}`,
+                            ]
+                          : []),
+                      ]
                     : []
                 }
-                emptyHint="下面按 id 从小到大扫，滚一页加载一页。"
+                emptyHint="未选择幸运词"
                 extra={
-                  selectedCatalogId && maxIndex > 0 ? (
-                    <label className="weq-lucky-word-index">
-                      <span>查看进度</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={maxIndex}
-                        value={Math.min(catalogIndex, maxIndex)}
-                        onChange={(event) => setCatalogIndex(Number(event.target.value))}
-                      />
-                      <output>{Math.min(catalogIndex, maxIndex)}</output>
-                    </label>
-                  ) : null
+                  catalogWord && (
+                    <div className="weq-lucky-word-index" role="group" aria-label="预览点亮进度">
+                      <span>点亮预览</span>
+                      {Array.from(
+                        { length: catalogWord.charCount + 1 },
+                        (_, progress) => progress,
+                      ).map((progress) => (
+                        <button
+                          type="button"
+                          key={progress}
+                          aria-pressed={catalogIndex === progress}
+                          onClick={() => setCatalogIndex(progress)}
+                        >
+                          {progress}
+                        </button>
+                      ))}
+                    </div>
+                  )
                 }
               />
-
               <h3 className="weq-lucky-word-section-title">
-                全部的幸运词
-                <span>{catalog.length}</span>
+                全部幸运词
+                <span>{luckyWordCatalog.length}</span>
               </h3>
-              {catalogError ? (
-                <div className="weq-lucky-word-status" role="alert">
-                  <span>{catalogError}</span>
-                  <button
-                    type="button"
-                    onClick={() => void loadCatalogPage(catalogNext ?? 1, catalog.length === 0)}
-                  >
-                    重试
-                  </button>
-                </div>
-              ) : null}
               <ul className="weq-lucky-word-grid" aria-label="全部幸运词列表">
-                {catalog.map((entry) => (
+                {luckyWordCatalog.map((entry) => (
                   <li key={entry.id}>
                     <button
                       type="button"
                       className={`weq-lucky-word-cell${entry.id === selectedCatalogId ? ' is-selected' : ''}`}
                       aria-pressed={entry.id === selectedCatalogId}
-                      onClick={() => setSelectedCatalogId(entry.id)}
+                      onClick={() => {
+                        setCatalogWord(entry);
+                        setCatalogIndex(
+                          equipped?.word.wordId === String(entry.id)
+                            ? Math.min(entry.charCount, Math.max(0, equipped.lightUp.litCharCount))
+                            : entry.charCount,
+                        );
+                        bodyRef.current?.scrollTo({ top: 0 });
+                      }}
                     >
                       <img
                         src={luckyWordImageSrc(entry.id, 0)}
@@ -635,32 +523,7 @@ export function GroupLuckyWordDialog({
                     </button>
                   </li>
                 ))}
-                {catalogLoading
-                  ? SKELETON_KEYS.map((key) => (
-                      <li key={key}>
-                        <span className="weq-lucky-word-cell is-skeleton" aria-hidden="true" />
-                      </li>
-                    ))
-                  : null}
               </ul>
-              <div ref={sentinel} className="weq-lucky-word-sentinel" aria-hidden="true" />
-              {catalogNext != null && !catalogLoading ? (
-                <button
-                  type="button"
-                  className="weq-lucky-word-more"
-                  onClick={() => void loadCatalogPage(catalogNext, false)}
-                >
-                  加载更多
-                </button>
-              ) : null}
-              {catalogNext == null && !catalogLoading && catalog.length > 0 ? (
-                <p className="weq-lucky-word-status">已经到底了。</p>
-              ) : catalogNext == null &&
-                !catalogLoading &&
-                catalog.length === 0 &&
-                !catalogError ? (
-                <p className="weq-lucky-word-status">没有找到幸运词。</p>
-              ) : null}
             </>
           )}
         </div>
