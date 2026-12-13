@@ -5,6 +5,7 @@ import {
   Ellipsis,
   ListFilter,
   ListRestart,
+  Keyboard,
   ListX,
   MessageSquareText,
   MoreHorizontal,
@@ -40,6 +41,7 @@ const BackfillIcon = FEATURE_ICONS.backfill;
 export function ConversationMessageActions({
   conversation,
   onRoaming,
+  onInputHistory,
   onDeleted,
   onRecalled,
   onAdd,
@@ -56,6 +58,7 @@ export function ConversationMessageActions({
 }: {
   conversation: Conversation;
   onRoaming?: (conversation: Conversation) => void;
+  onInputHistory?: () => void;
   onDeleted?: (conversation: Conversation) => void;
   onRecalled?: (conversation: Conversation) => void;
   onAdd?: (conversation: Conversation) => void;
@@ -103,6 +106,12 @@ export function ConversationMessageActions({
       : []),
     ...(onDeleted && !generated
       ? [{ label: '已删除消息', icon: <ListX size={16} />, action: () => onDeleted(conversation) }]
+      : []),
+    ...(onInputHistory &&
+    !generated &&
+    conversation.type === 'direct' &&
+    conversation.id.startsWith('u_')
+      ? [{ label: '输入状态记录', icon: <Keyboard size={16} />, action: onInputHistory }]
       : []),
     ...(dismissJumpActions?.map(({ label, action }) => ({
       label,

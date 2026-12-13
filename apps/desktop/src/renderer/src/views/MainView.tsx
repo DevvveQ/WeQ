@@ -123,6 +123,7 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
+import { InputStatusHistory } from '../components/InputStatus';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
 import {
   useGroupNoticeInbox,
@@ -2410,7 +2411,9 @@ function MainWorkspace(): ReactElement {
   );
   const { conversation: deletedConv, rows: deletedWires, loading: deletedLoading } = deletions;
   const { conversation: recalledConv, rows: recalledWires, loading: recalledLoading } = recalls;
+  const [inputHistoryUid, setInputHistoryUid] = useState('');
   const closeConversationRecords = useCallback(() => {
+    setInputHistoryUid('');
     recalls.close('conversation');
     deletions.close();
   }, [recalls.close, deletions.close]);
@@ -2663,6 +2666,7 @@ function MainWorkspace(): ReactElement {
   const handleViewDeleted = useCallback(
     (conversation: Conversation) => {
       recalls.close('conversation');
+      setInputHistoryUid('');
       void deletions.open(conversation);
     },
     [recalls.close, deletions.open],
@@ -2671,6 +2675,7 @@ function MainWorkspace(): ReactElement {
   const handleViewRecalled = useCallback(
     (conversation: Conversation) => {
       deletions.close();
+      setInputHistoryUid('');
       void recalls.open(conversation);
     },
     [deletions.close, recalls.open],
@@ -3480,11 +3485,10 @@ function MainWorkspace(): ReactElement {
       ? deletedConversationsById.get(shell.activeConversationId)
       : undefined);
   const selectedUid = selectedConversation?.id ?? '';
-  const qqPeerTyping = useQqLiveBusiness(
-    pinSession.binding,
-    selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
-    user?.uid ?? '',
-  );
+  useEffect(() => {
+    if (inputHistoryUid && selectedUid !== inputHistoryUid) setInputHistoryUid('');
+  }, [selectedUid, inputHistoryUid]);
+
   const selectedUidRef = useRef(selectedUid);
   selectedUidRef.current = selectedUid;
   const messagesTabActive = shell.view === 'messages' && !arkFeedState && !specialChat;
@@ -7955,7 +7959,7 @@ function MainWorkspace(): ReactElement {
         jumpToNotificationMessage(
           notice.target.kind,
           notice.target.conv,
-          notice.target.seq,
+          notice.target.seq || undefined,
           notice.target.msgId,
         );
     };
@@ -10495,7 +10499,7 @@ function MainWorkspace(): ReactElement {
     () => countMessageBadgeUnread(conversationViews, conversationPrefs, unreadMarkers.aggregates),
     [conversationViews, conversationPrefs, unreadMarkers.aggregates],
   );
-  useMessageNotifications({
+  const notifyInput = useMessageNotifications({
     selfUin: user.identityValue,
     selfUid: user.uid,
     conversations,
@@ -10521,6 +10525,12 @@ function MainWorkspace(): ReactElement {
     foregroundConversation:
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
+  const qqPeerTyping = useQqLiveBusiness(
+    pinSession.binding,
+    selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
+    user?.uid ?? '',
+    notifyInput,
+  );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
       return undefined;
@@ -11542,7 +11552,10 @@ function MainWorkspace(): ReactElement {
       }}
     />
   ) : null;
-  const conversationRecords = !messagesTabActive ? null : deletedConv?.id === selectedUid ? (
+  const conversationRecords = !messagesTabActive ? null : inputHistoryUid &&
+    inputHistoryUid === selectedUid ? (
+    <InputStatusHistory uid={inputHistoryUid} onClose={closeConversationRecords} />
+  ) : deletedConv?.id === selectedUid ? (
     <DeletedMessagesModal
       key={deletedConv.id}
       conversation={deletedConv}
@@ -12929,6 +12942,10 @@ function MainWorkspace(): ReactElement {
                             onForwardMessages={(messages) =>
                               openSequentialForward(messages, selectedConversation ?? undefined)
                             }
+                            onInputHistory={() => {
+                              closeConversationRecords();
+                              setInputHistoryUid(selectedUid);
+                            }}
                             onViewDeleted={handleViewDeleted}
                             onViewRecalled={handleViewRecalled}
                             messageRecords={conversationRecords}

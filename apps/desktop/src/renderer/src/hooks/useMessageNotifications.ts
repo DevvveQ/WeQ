@@ -456,4 +456,47 @@ export function useMessageNotifications(options: {
       subscription.unsubscribe();
     };
   }, [scopeKey]);
+
+  return (uid: string, expiresAt: number) => {
+    const scope = accountBinding();
+    if (!scope || JSON.stringify(scope) !== scopeKey || !currentNoticeEvents().directMessage.system)
+      return;
+    const peer = policyRef.current.get(`c2c:${uid}`);
+    if (
+      peer?.muted ||
+      latest.current.preferences[uid]?.muted ||
+      (document.visibilityState === 'visible' &&
+        document.hasFocus() &&
+        latest.current.foregroundConversation === uid)
+    )
+      return;
+    const hidden = latest.current.privacy;
+    const title = hidden ? 'WeQ' : '输入状态';
+    const body = hidden ? '收到新提醒' : `${peer?.name.trim() || '对方'}正在输入中`;
+    const identity = `input:${uid}:${expiresAt}`;
+    const target = { kind: 'c2c' as const, conv: uid, seq: '' };
+    if (IS_WEB) {
+      channel.current?.show({
+        uin: scope.expectedAccountUin,
+        configId: scope.expectedAccountConfigId,
+        kind: 'message',
+        title,
+        body,
+        noticeIdentity: identity,
+        target,
+      });
+      return;
+    }
+    void client.account.messageNotifications.notify
+      .mutate({
+        ...scope,
+        ...target,
+        inputStatus: true,
+        messageId: identity,
+        title,
+        body,
+        private: hidden,
+      })
+      .catch((error: unknown) => console.warn('[message-notifications] 输入状态通知未提交', error));
+  };
 }

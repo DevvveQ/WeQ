@@ -124,8 +124,9 @@ const conversations = [
   { id: 'peer', type: 'direct', otherUser: { displayName: '测试联系人' } },
   { id: '10003', type: 'group', group: { name: '测试群' } },
 ] as unknown as Options['conversations'];
+let notifyInput: ReturnType<typeof useMessageNotifications>;
 function Probe(props: Partial<Options>) {
-  useMessageNotifications({
+  notifyInput = useMessageNotifications({
     selfUin: '10001',
     selfUid: 'self',
     conversations,
@@ -135,6 +136,40 @@ function Probe(props: Partial<Options>) {
   });
   return null;
 }
+it.each([false, true])('输入提醒沿用私聊开关、锁屏隐私和会话跳转（Web=%s）', async (web) => {
+  f.web = web;
+  const root = createRoot(document.createElement('div'));
+  const notify = web ? f.browserNotify : f.notify;
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    notifyInput('peer', 6000);
+    expect(notify).not.toHaveBeenCalled();
+    setMessageNotifications(true);
+    await act(async () => root.render(createElement(Probe)));
+    notifyInput('peer', 12000);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: '测试联系人正在输入中',
+        ...(web
+          ? { target: { kind: 'c2c', conv: 'peer', seq: '' } }
+          : { conv: 'peer', inputStatus: true, seq: '' }),
+      }),
+    );
+    f.locked = true;
+    await act(async () => root.render(createElement(Probe)));
+    notifyInput('peer', 18000);
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'WeQ', body: '收到新提醒' }),
+    );
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    await act(async () => root.render(createElement(Probe, { foregroundConversation: 'peer' })));
+    notifyInput('peer', 24000);
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 const batch = (id = '1', patch = {}) =>
   ({
     accountUin: '10001',

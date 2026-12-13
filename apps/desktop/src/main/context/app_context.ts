@@ -278,6 +278,7 @@ import { collectionItemToWire, collectionDetailToWire } from '../ipc/serde';
 import { mountGroupInfoWatch } from '../group_info_watch';
 import { mountContactNoticeWatch } from '../contact_notice_watch';
 import { CONTACT_NOTICE_LIMIT } from '../../shared/contact_notices';
+import { InputStatusStore } from '../input_status';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
 
@@ -1357,6 +1358,7 @@ export interface AccountServices {
   unreadInfo: UnreadInfoService;
   qqClientSync?: AccountQqSync;
   proxyReactions?: GroupReactionWatch;
+  inputStatus: InputStatusStore;
   interactionBadges: ConversationInteractionBadges;
   accountConfig: AccountConfigService;
   /** Manifest-first, compile-time annual report page service. */
@@ -2028,6 +2030,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.qqClientSync?.dispose();
       await this.services?.sentVoiceTranscripts?.dispose();
       await this.services?.antiRecall.dispose();
+      this.services?.inputStatus.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -2409,6 +2412,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           const at = Date.now();
           for (const { groupCode, directory } of groups)
             dbEventBus.emit('group-info-changed', { at, groupCode, directory });
+          for (const event of business) {
+            if (event.kind !== 'input-status') continue;
+            try {
+              this.services?.inputStatus.observe(event, at);
+            } catch (error) {
+              console.warn('[input-status] 无法处理输入状态', error);
+            }
+          }
           if (business.length)
             dbEventBus.emit('qq-live-business', session, {
               events: business,
@@ -2479,6 +2490,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           () => this.account === session,
         ),
         roamingBackfill,
+        inputStatus: new InputStatusStore(
+          join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'input-status.sqlite'),
+        ),
         interactionBadges: new ConversationInteractionBadges(
           session,
           join(
@@ -3296,6 +3310,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.qqClientSync?.dispose();
       await this.services?.sentVoiceTranscripts?.dispose();
       await this.services?.antiRecall.dispose();
+      this.services?.inputStatus.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -3569,6 +3584,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       this.services = {
         msgs,
         roamingBackfill,
+        inputStatus: new InputStatusStore(
+          join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'input-status.sqlite'),
+        ),
         interactionBadges: new ConversationInteractionBadges(
           session,
           join(
@@ -4258,6 +4276,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // 这里显式清掉只是不留悬挂的定时器）。
       cancelAnnualReportWarmup();
       unmountDbWatch();
+      this.services?.inputStatus.dispose();
       this.services?.interactionBadges.dispose();
       state.ssePush?.stop();
       state.ssePush = null;

@@ -35,26 +35,33 @@ export function createMessageNotificationsRouter(
       }),
     notify: procedure
       .input(
-        binding.extend({
-          messageId: z.string().min(1).max(128),
-          anchorId: z.string().min(1).max(128).optional(),
-          kind: z.enum(['c2c', 'group']),
-          conv: z.string().min(1),
-          seq: z.string().regex(/^[1-9]\d*$/),
-          title: z.string().max(512),
-          body: z.string().max(2048),
-          private: z.boolean(),
-          reasons: z
-            .array(
-              z.custom<NotificationEvent>(
-                (value) =>
-                  typeof value === 'string' &&
-                  NOTIFICATION_EVENTS.includes(value as NotificationEvent),
-              ),
-            )
-            .max(8)
-            .optional(),
-        }),
+        binding
+          .extend({
+            messageId: z.string().min(1).max(128),
+            anchorId: z.string().min(1).max(128).optional(),
+            kind: z.enum(['c2c', 'group']),
+            conv: z.string().min(1),
+            seq: z.string(),
+            inputStatus: z.literal(true).optional(),
+            title: z.string().max(512),
+            body: z.string().max(2048),
+            private: z.boolean(),
+            reasons: z
+              .array(
+                z.custom<NotificationEvent>(
+                  (value) =>
+                    typeof value === 'string' &&
+                    NOTIFICATION_EVENTS.includes(value as NotificationEvent),
+                ),
+              )
+              .max(8)
+              .optional(),
+          })
+          .refine((value) =>
+            value.inputStatus
+              ? value.kind === 'c2c' && !value.seq && !value.reasons && !value.anchorId
+              : /^[1-9]\d*$/.test(value.seq),
+          ),
       )
       .mutation(({ input }) => {
         resolve(input);
@@ -93,7 +100,7 @@ export function createMessageNotificationsRouter(
           configId: input.expectedAccountConfigId,
           kind: 'message',
           title: hide ? 'WeQ' : input.title,
-          body: hide ? '收到新消息' : input.body,
+          body: hide ? (input.inputStatus ? '收到新提醒' : '收到新消息') : input.body,
           target: { kind: input.kind, conv: input.conv, seq: input.seq, msgId: input.anchorId },
         };
         const supported =

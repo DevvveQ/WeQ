@@ -1445,7 +1445,29 @@ const noticeRead = createNoticeReadSync((input) => {
   };
 });
 
+const inputStatusPeer = exportAccountBindingInput.required().extend({
+  uid: z
+    .string()
+    .max(128)
+    .regex(/^u_[A-Za-z0-9_-]+$/),
+});
+function inputStatusStore(input: z.infer<typeof inputStatusPeer>) {
+  return requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId)
+    .inputStatus;
+}
+
 export const accountRouter = router({
+  inputStatus: router({
+    settings: procedure
+      .input(inputStatusPeer)
+      .query(({ input }) => inputStatusStore(input).settings(input.uid)),
+    set: procedure
+      .input(inputStatusPeer.extend({ key: z.enum(['record', 'system']), value: z.boolean() }))
+      .mutation(({ input }) => inputStatusStore(input).set(input.uid, input.key, input.value)),
+    history: procedure
+      .input(inputStatusPeer.extend({ cursor: z.number().int().positive().safe().optional() }))
+      .query(({ input }) => inputStatusStore(input).list(input.uid, input.cursor)),
+  }),
   outgoing: outgoingRouter,
   transfers: transferProgressRouter,
   groupJoinEffect: procedure
