@@ -506,13 +506,16 @@ describe('群资料面板', () => {
     expect(open).toHaveBeenCalledOnce();
     expect(open).toHaveBeenLastCalledWith(entry);
   });
-  it('群资料栏直接展示打卡入口，点击只打开页面，不直接写入', () => {
+  it('群资料栏把打卡入口收进更多菜单，点击只打开页面，不直接写入', () => {
     const open = vi.fn();
     mountPanel(undefined, open);
-    const entry = document.querySelector<HTMLButtonElement>('.weq-group-content-actions button')!;
-    expect(entry.textContent).toBe('打卡');
+    const more = document.querySelector<HTMLButtonElement>('.weq-group-content-actions button')!;
+    expect(more.textContent).toBe('更多');
+    act(() => more.click());
+    const entry = document.querySelector<HTMLButtonElement>('[role="menuitem"][title="群打卡"]')!;
+    expect(entry.textContent).toBe('群打卡');
     act(() => entry.click());
     expect(open).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenLastCalledWith(entry);
+    expect(open).toHaveBeenLastCalledWith(more);
   });
 });
