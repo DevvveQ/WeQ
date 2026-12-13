@@ -666,7 +666,16 @@ html[data-theme='dark'] .weq-cap {
   min-width: 0;
   min-height: 0;
 }
+.weq-cap-decoded-tag .weq-cap-seg {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.weq-cap-decoded-tag .weq-cap-seg-btn {
+  padding: 0 6px;
+  white-space: nowrap;
+}
 .weq-cap-decoded-tag {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -694,6 +703,7 @@ html[data-theme='dark'] .weq-cap {
   background: color-mix(in srgb, var(--cap-down) 10%, transparent);
 }
 .weq-cap-tree {
+  user-select: text;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -708,7 +718,14 @@ html[data-theme='dark'] .weq-cap {
 }
 
 /* 11px 是「16 字节 + 偏移 + ASCII」刚好塞进默认分栏宽度的字号；再大就要横向滚。 */
+.weq-cap-json {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .weq-cap-hexdump {
+  user-select: text;
   display: flex;
   flex-direction: column;
   flex: 1;
