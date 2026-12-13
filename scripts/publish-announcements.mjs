@@ -7,12 +7,14 @@ import { fileURLToPath } from 'node:url';
 import {
   ANNOUNCEMENT_ASSET,
   ANNOUNCEMENT_REPOSITORY,
+  ANNOUNCEMENT_SIGNING_REPOSITORY,
   MAX_ANNOUNCEMENT_BYTES,
   announcementReleaseUrl,
   signAnnouncementFeed,
   validateAnnouncementFeed,
   verifyAnnouncementFeed,
 } from '../packages/network/src/announcement_metadata.mjs';
+import { isSameLogicalRepository } from '../packages/network/src/repositories.mjs';
 import { FEED_TAG } from '../packages/network/src/release_metadata.mjs';
 import { extractSection } from './extract-changelog.mjs';
 import { versionInput } from './version-input.mjs';
@@ -28,7 +30,7 @@ function feed(entries, revision) {
   return validateAnnouncementFeed({
     schemaVersion: 1,
     kind: 'official-announcements',
-    repository: ANNOUNCEMENT_REPOSITORY,
+    repository: ANNOUNCEMENT_SIGNING_REPOSITORY,
     revision,
     entries,
   });
@@ -131,7 +133,7 @@ async function writeAnnouncements({ compose, signingKey, publicKeys, read, backu
 async function main() {
   const [action, file] = process.argv.slice(2);
   const automatic = action === 'publish-release' && file === undefined;
-  const repository = ANNOUNCEMENT_REPOSITORY;
+  const repository = process.env.GITHUB_REPOSITORY ?? ANNOUNCEMENT_REPOSITORY;
   const tag = process.env.GITHUB_REF_NAME;
   if (!automatic && (!file || !['check', 'publish'].includes(action)))
     throw new Error(
@@ -141,7 +143,7 @@ async function main() {
     automatic &&
     (process.env.GITHUB_ACTIONS !== 'true' ||
       process.env.GITHUB_EVENT_NAME !== 'push' ||
-      process.env.GITHUB_REPOSITORY !== repository ||
+      !isSameLogicalRepository(process.env.GITHUB_REPOSITORY, ANNOUNCEMENT_REPOSITORY) ||
       !tag?.startsWith('v') ||
       process.env.GITHUB_REF !== `refs/tags/${tag}` ||
       !process.env.WEQ_RELEASE_SIGNING_KEY)

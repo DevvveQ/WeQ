@@ -1,8 +1,10 @@
 import { createPrivateKey, sign, verify } from 'node:crypto';
 import semver from 'semver';
 import { FEED_TAG, releaseKeyId } from './release_metadata.mjs';
+import { LEGACY_SIGNING_REPOS, REPOS, isSameLogicalRepository } from './repositories.mjs';
 
-export const ANNOUNCEMENT_REPOSITORY = 'weq-devs/WeQ';
+export const ANNOUNCEMENT_REPOSITORY = REPOS.weq;
+export const ANNOUNCEMENT_SIGNING_REPOSITORY = LEGACY_SIGNING_REPOS.weq;
 export const ANNOUNCEMENT_ASSET = 'announcements-v1.json';
 export const ANNOUNCEMENT_URL = `https://github.com/${ANNOUNCEMENT_REPOSITORY}/releases/download/${FEED_TAG}/${ANNOUNCEMENT_ASSET}`;
 export const MAX_ANNOUNCEMENT_BYTES = 1024 * 1024;
@@ -34,7 +36,7 @@ export function validateAnnouncementFeed(feed) {
   if (
     feed?.schemaVersion !== 1 ||
     feed.kind !== 'official-announcements' ||
-    feed.repository !== ANNOUNCEMENT_REPOSITORY ||
+    !isSameLogicalRepository(feed.repository, ANNOUNCEMENT_REPOSITORY) ||
     !Number.isSafeInteger(feed.revision) ||
     feed.revision < 1 ||
     !Array.isArray(feed.entries) ||

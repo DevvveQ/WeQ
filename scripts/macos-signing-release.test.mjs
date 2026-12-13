@@ -114,7 +114,7 @@ test('安装说明固定到发布标签引用的独立文档提交，不链接�
   assert.ok(notes.includes(`DOCS_COMMIT=$(git rev-parse "\${TAG}:docs")`));
   assert.ok(
     notes.includes(
-      `https://github.com/weq-devs/WeqDocs/blob/\${DOCS_COMMIT}/guide/macos-install.md`,
+      `https://github.com/\${{ github.repository_owner }}/WeqDocs/blob/\${DOCS_COMMIT}/guide/macos-install.md`,
     ),
   );
   assert.ok(!notes.includes(`blob/\${TAG}/docs/guide/macos-install.md`));

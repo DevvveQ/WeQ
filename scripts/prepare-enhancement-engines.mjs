@@ -159,7 +159,7 @@ export async function prepareEnhancementEngines(options = {}) {
         runtime: ENHANCEMENT_RUNTIME[kind],
         minWeqVersion: recipe.minWeqVersion,
         target,
-        url: `https://github.com/weq-devs/WeQ/releases/download/${tag}/${asset}`,
+        url: `https://github.com/${process.env.GITHUB_REPOSITORY ?? 'DevvveQ/WeQ'}/releases/download/${tag}/${asset}`,
         sha256: await hashEnhancementFile(join(output, asset)),
         downloadBytes: (await stat(join(output, asset))).size,
         installedBytes: files.reduce((sum, file) => sum + (file.link ? 0 : file.size), 0),

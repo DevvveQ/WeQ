@@ -1,4 +1,5 @@
 import { networkFetch } from '@weq/network';
+import { REPOS } from '@weq/network/repositories';
 import semver from 'semver';
 import { z } from 'zod/v3';
 import { getReleaseFeed } from './release_feed';
@@ -33,7 +34,7 @@ export function selectUpdateRelease(data: unknown, includePrerelease: boolean, m
 }
 
 export async function resolveUpdateRelease(includePrerelease: boolean, manifest: string) {
-  const feed = getReleaseFeed('weq-devs/WeQ');
+  const feed = getReleaseFeed(REPOS.weq);
   const index = await feed.read();
   const release = index && feed.latest(includePrerelease, index);
   if (release)
@@ -51,7 +52,7 @@ export async function resolveUpdateRelease(includePrerelease: boolean, manifest:
       manifest,
     );
   const response = await networkFetch(
-    'https://api.github.com/repos/weq-devs/WeQ/releases?per_page=100',
+    `https://api.github.com/repos/${REPOS.weq}/releases?per_page=100`,
     {
       signal: AbortSignal.timeout(8000),
       redirect: 'error',

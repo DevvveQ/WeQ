@@ -27,7 +27,7 @@ import { bundleFeedbackFiles } from './help';
 
 const logger = getLogger().child({ scope: 'group-feedback' });
 
-const REPO = 'weq-devs/WeQ';
+const REPO = 'DevvveQ/WeQ';
 const GITHUB_API = `https://api.github.com/repos/${REPO}/issues`;
 
 export interface GithubIssueItem {

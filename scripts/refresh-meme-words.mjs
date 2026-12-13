@@ -43,7 +43,7 @@ const SOURCE_FILE = join(RESOURCE_DIR, 'source.json');
 /** 默认回看天数：覆盖「今天发的是前几天命名的文件」这种回填。 */
 const DEFAULT_LOOKBACK_DAYS = 7;
 const TIMEOUT_MS = 40_000;
-const USER_AGENT = 'WeQ-words-watch/1.0 (+https://github.com/weq-devs/WeQ)';
+const USER_AGENT = 'WeQ-words-watch/1.0 (+https://github.com/DevvveQ/WeQ)';
 
 /** CDN 上的 zip 地址。`date` 是 `YYYYMMDD`。 */
 export function wordsZipUrl(date) {

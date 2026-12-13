@@ -12,11 +12,12 @@ const directory = join(
   `${process.platform}-${process.arch}`,
 );
 const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
+const repository = process.env.GITHUB_REPOSITORY ?? 'DevvveQ/WeQ';
 const tag = process.env.GITHUB_REF_NAME;
 if (!tag?.startsWith('v')) throw new Error('缺少增强引擎发布标签');
 const release = await findReleaseByTag(tag, async (_method, path) =>
   JSON.parse(
-    execFileSync('gh', ['api', `repos/weq-devs/WeQ${path}`, '--jq', 'map({id,tag_name,draft})'], {
+    execFileSync('gh', ['api', `repos/${repository}${path}`, '--jq', 'map({id,tag_name,draft})'], {
       encoding: 'utf8',
       maxBuffer: 16 * 1024 * 1024,
     }),
@@ -33,7 +34,7 @@ const catalog = parseEnhancementCatalog({
 });
 const assets = [];
 for (const engine of manifest.engines) {
-  if (!engine.url.startsWith(`https://github.com/weq-devs/WeQ/releases/download/${tag}/`))
+  if (!engine.url.startsWith(`https://github.com/${repository}/releases/download/${tag}/`))
     throw new Error('增强引擎发布目标不匹配');
   const path = join(directory, basename(engine.url));
   if ((await hashEnhancementFile(path)) !== engine.sha256)

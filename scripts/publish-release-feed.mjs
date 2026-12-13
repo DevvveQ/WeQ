@@ -15,6 +15,11 @@ import {
   signReleaseIndex,
   verifyReleaseIndex,
 } from '../packages/network/src/release_metadata.mjs';
+import {
+  REPOS,
+  isSameLogicalRepository,
+  signingRepositoryFor,
+} from '../packages/network/src/repositories.mjs';
 import { extractSection } from './extract-changelog.mjs';
 
 const require = createRequire(new URL('../packages/network/package.json', import.meta.url));
@@ -112,17 +117,18 @@ export async function publishReleaseFeed({
   readChangelog,
   upload,
 }) {
+  const signingRepository = signingRepositoryFor(repository);
   // 缺签名密钥或与客户端公钥不匹配时，在任何远端写入之前失败。
   verifyReleaseIndex(
-    signReleaseIndex(mergeReleaseIndex(repository, null, []), privateKey),
-    repository,
+    signReleaseIndex(mergeReleaseIndex(signingRepository, null, []), privateKey),
+    signingRepository,
     publicKeys,
   );
   const releases = await api('GET', '/releases?per_page=100');
   const publishingResources = resourceTags !== undefined;
   if (
     publishingResources &&
-    (repository !== 'weq-devs/dress-resources' ||
+    (!isSameLogicalRepository(repository, REPOS.dressResources) ||
       !resourceTags.length ||
       resourceTags.some((tag) => !resourceTrack(tag)) ||
       new Set(resourceTags.map(resourceTrack)).size !== resourceTags.length)
@@ -182,7 +188,7 @@ export async function publishReleaseFeed({
     }
     descriptions.push(descriptor);
   }
-  const index = mergeReleaseIndex(repository, previous, descriptions);
+  const index = mergeReleaseIndex(signingRepository, previous, descriptions);
   if (
     publishingResources &&
     feed?.draft === false &&
@@ -192,7 +198,7 @@ export async function publishReleaseFeed({
     return previous;
 
   const signed = signReleaseIndex(index, privateKey);
-  verifyReleaseIndex(signed, repository, publicKeys);
+  verifyReleaseIndex(signed, signingRepository, publicKeys);
   const release =
     feed ??
     (await api('POST', '/releases', {
@@ -227,9 +233,10 @@ async function main() {
       'utf8',
     ));
   if (process.argv.includes('--check-key')) {
+    const signingRepository = signingRepositoryFor(repository);
     verifyReleaseIndex(
-      signReleaseIndex(mergeReleaseIndex(repository, null, []), privateKey),
-      repository,
+      signReleaseIndex(mergeReleaseIndex(signingRepository, null, []), privateKey),
+      signingRepository,
       publicKeys,
     );
     console.log('发布签名密钥与客户端公钥匹配');

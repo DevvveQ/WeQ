@@ -1,4 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
+import { REPOS, isSameLogicalRepository } from './repositories.mjs';
 
 export const FEED_TAG = 'weq-update-feed';
 export const MARKET_EMOJI_FEED_TAG = 'weq-market-emoji-feed';
@@ -23,8 +24,8 @@ export function validateReleaseIndex(value, repository) {
   if (
     value?.schemaVersion !== 1 ||
     (value.kind !== 'release-index' && !resourceFeed) ||
-    (resourceFeed && repository !== 'weq-devs/dress-resources') ||
-    value.repository !== repository ||
+    (resourceFeed && !isSameLogicalRepository(repository, REPOS.dressResources)) ||
+    !isSameLogicalRepository(value.repository, repository) ||
     !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
     !Number.isFinite(Date.parse(value.generatedAt)) ||
     !Array.isArray(value.releases) ||

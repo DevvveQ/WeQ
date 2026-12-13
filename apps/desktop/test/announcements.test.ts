@@ -233,7 +233,7 @@ describe('宿主官方公告', () => {
     await older.refresh();
     expect(await older.detail(important.id)).toMatchObject({
       body: important.body,
-      releasePageUrl: 'https://github.com/weq-devs/WeQ/releases/tag/v2.10.0',
+      releasePageUrl: 'https://github.com/DevvveQ/WeQ/releases/tag/v2.10.0',
     });
     expect(await older.detail(regular.id)).toMatchObject({ releasePageUrl: null });
     for (const version of ['2.10.0', '2.11.0']) {

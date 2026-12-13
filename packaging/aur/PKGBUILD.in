@@ -17,7 +17,7 @@ pkgver=@PKGVER@
 pkgrel=1
 pkgdesc="QQ NT 本地聊天记录解密、导出、查看与年度报告"
 arch=('x86_64' 'aarch64')
-url="https://github.com/weq-devs/WeQ"
+url="https://github.com/DevvveQ/WeQ"
 # 上游 LICENSE 是 CC BY-NC-SA 4.0（见仓库根目录 LICENSE）。
 license=('CC-BY-NC-SA-4.0')
 depends=(
@@ -47,12 +47,12 @@ install="${pkgname}.install"
 source_x86_64=(
   "weq.sh"
   "weq.desktop"
-  "https://github.com/weq-devs/WeQ/releases/download/v${pkgver}/weQ-${pkgver}-linux-x64.tar.gz"
+  "https://github.com/DevvveQ/WeQ/releases/download/v${pkgver}/weQ-${pkgver}-linux-x64.tar.gz"
 )
 source_aarch64=(
   "weq.sh"
   "weq.desktop"
-  "https://github.com/weq-devs/WeQ/releases/download/v${pkgver}/weQ-${pkgver}-linux-arm64.tar.gz"
+  "https://github.com/DevvveQ/WeQ/releases/download/v${pkgver}/weQ-${pkgver}-linux-arm64.tar.gz"
 )
 # sha256（GitHub Release API 的 digest），由 publish-aur.mjs 填入；
 # 本地两个辅助文件的哈希由脚本一并算好。

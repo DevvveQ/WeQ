@@ -54,9 +54,8 @@ export async function announceUpdateAvailable(version: string): Promise<void> {
   const docroot = join(assistantDir, 'docroot');
 
   // 更新检查已读取签名索引，摘要跟随目标版本，不依赖当前安装包里的日志。
-  const summary =
-    getReleaseFeed('weq-devs/WeQ').summary(v) ?? `WeQ ${v} 已发布，点击查看更新内容。`;
-  const releaseUrl = `https://github.com/weq-devs/WeQ/releases/tag/v${v}`;
+  const summary = getReleaseFeed('DevvveQ/WeQ').summary(v) ?? `WeQ ${v} 已发布，点击查看更新内容。`;
+  const releaseUrl = `https://github.com/DevvveQ/WeQ/releases/tag/v${v}`;
   const title = `WeQ ${v} 更新可用`;
   const input: ReleasePageInput = { version: v, title, summary, releaseUrl, slug: SLUG };
 

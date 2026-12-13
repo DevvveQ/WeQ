@@ -131,14 +131,41 @@ it('统一索引的两包分别校验资产和兼容身份', () => {
   };
   const read = (track: 'dress' | 'market-emoji', version = '2.8.0') =>
     resourceCatalogFor(index, track, version, 'darwin-arm64', false)?.packs[0];
-  expect(read('dress')).toEqual(dress);
-  expect(read('market-emoji')).toEqual(market);
+  const expectedDress = {
+    ...dress,
+    components: [
+      {
+        ...dress.components[0]!,
+        manifest: {
+          ...(dress.components[0] as Extract<(typeof dress.components)[0], { type: 'dress' }>)
+            .manifest,
+          baseUrl: `https://github.com/DevvveQ/dress-resources/releases/download/${dressTag}`,
+        },
+      },
+    ],
+  };
+  const expectedMarket = {
+    ...market,
+    components: [
+      {
+        ...market.components[0]!,
+        asset: {
+          ...(
+            market.components[0] as Extract<(typeof market.components)[0], { type: 'market-emoji' }>
+          ).asset,
+          url: `https://github.com/DevvveQ/dress-resources/releases/download/${marketTag}/market.csv.gz`,
+        },
+      },
+    ],
+  };
+  expect(read('dress')).toEqual(expectedDress);
+  expect(read('market-emoji')).toEqual(expectedMarket);
   expect(read('dress', '2.7.5')?.unavailable).toContain('2.8.0');
   expect(enhancementReleaseBlocker(dress, '2.8.0', 'b'.repeat(40), [keyId])).toBeNull();
   expect(enhancementReleaseBlocker(dress, '2.8.0', undefined, [])).toContain('原生模块');
   index.releases[0]!.assets[0]!.sha256 = sha('wrong');
   expect(() => read('dress')).toThrow('签名资产身份');
-  expect(read('market-emoji')).toEqual(market);
+  expect(read('market-emoji')).toEqual(expectedMarket);
 });
 
 it('商城目录更新失败保留旧版，删除会取消暂停的更新并清理任务和文件', async () => {
@@ -799,7 +826,13 @@ it('线上旧引擎清单可准备语音包，但拒绝清单中未实际发布�
   await packs.wait();
   expect(ensure).toHaveBeenCalledTimes(2);
   expect(select).toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'engine', artifact: manifest.engines[0] }),
+    expect.objectContaining({
+      type: 'engine',
+      artifact: {
+        ...manifest.engines[0],
+        url: 'https://github.com/DevvveQ/WeQ/releases/download/v2.7.0/sherpa-published.tar.gz',
+      },
+    }),
   );
   expect((await packs.list())[0]?.ready).toBe(true);
   assetNames.pop();

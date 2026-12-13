@@ -32,8 +32,9 @@ import { networkFetch } from '@weq/network';
 import semver from 'semver';
 import { resolveUpdateRelease } from './releases';
 import { orderSources, recordSourceHealth } from '@weq/network';
+import { GITHUB_ORG } from '@weq/network/repositories';
 
-export const REPO = { owner: 'weq-devs', repo: 'WeQ' } as const;
+export const REPO = { owner: GITHUB_ORG, repo: 'WeQ' } as const;
 
 /** GitHub "latest release download" directory, proxied through each mirror. */
 const GH_RELEASE_LATEST = `https://github.com/${REPO.owner}/${REPO.repo}/releases/latest/download`;

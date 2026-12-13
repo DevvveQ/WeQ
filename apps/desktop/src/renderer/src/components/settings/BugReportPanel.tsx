@@ -65,7 +65,7 @@ const DEFAULT_TEMPLATE = [
   '',
 ].join('\n');
 
-const REPO = 'weq-devs/WeQ';
+const REPO = 'DevvveQ/WeQ';
 const REPO_ISSUES = `https://github.com/${REPO}/issues`;
 
 interface HexdumpView {

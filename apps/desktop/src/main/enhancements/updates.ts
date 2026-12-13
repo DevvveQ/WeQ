@@ -6,6 +6,11 @@ import {
   type ReleaseIndex,
   type ResourceTrack,
 } from '@weq/network/release-metadata';
+import {
+  REPOS,
+  isOfficialReleaseDownloadBase,
+  normalizeGitHubReleaseUrl,
+} from '@weq/network/repositories';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import semver from 'semver';
@@ -72,7 +77,7 @@ const releaseList = z.array(
   }),
 );
 const CHECK_PAUSED = new Error('enhancement check paused');
-const RESOURCE_REPOSITORY = 'weq-devs/dress-resources';
+const RESOURCE_REPOSITORY = REPOS.dressResources;
 
 export function resourceCatalogFor(
   index: ReleaseIndex | null,
@@ -91,7 +96,6 @@ export function resourceCatalogFor(
   if (catalog.packs.length !== 1 || entry?.id !== track)
     throw new Error('统一发布索引的资源描述与对应增强包不匹配');
   if (entry.unavailable) return catalog;
-  const baseUrl = `https://github.com/${RESOURCE_REPOSITORY}/releases/download/${encodeURIComponent(release.tag)}`;
   const checkAsset = (name: string, size: number, sha256: string) => {
     if (
       !release.assets.some(
@@ -106,16 +110,28 @@ export function resourceCatalogFor(
     if (
       manifest.format !== 'ntdr-v2' ||
       manifest.tag !== release.tag ||
-      manifest.baseUrl !== baseUrl
+      !isOfficialReleaseDownloadBase(manifest.baseUrl, RESOURCE_REPOSITORY, release.tag)
     )
       throw new Error('统一发布索引中的装扮来源不匹配');
     for (const part of Object.values(manifest.parts))
       checkAsset(part.asset, part.size, part.sha256);
+    component.manifest = {
+      ...component.manifest,
+      baseUrl: normalizeGitHubReleaseUrl(manifest.baseUrl),
+    };
   } else if (component?.type === 'market-emoji') {
     const asset = component.asset;
-    if (asset.name !== 'market.csv.gz' || asset.url !== `${baseUrl}/${asset.name}`)
+    const expectedSuffix = `/${asset.name}`;
+    const assetBase = asset.url.endsWith(expectedSuffix)
+      ? asset.url.slice(0, -expectedSuffix.length)
+      : '';
+    if (
+      asset.name !== 'market.csv.gz' ||
+      !isOfficialReleaseDownloadBase(assetBase, RESOURCE_REPOSITORY, release.tag)
+    )
       throw new Error('统一发布索引中的商城表情目录来源不匹配');
     checkAsset(asset.name, asset.sizeBytes, asset.sha256);
+    asset.url = normalizeGitHubReleaseUrl(asset.url);
   }
   return catalog;
 }
@@ -543,11 +559,7 @@ export class EnhancementUpdateController {
           : Promise.resolve(null);
       const results = await Promise.allSettled([
         ids.some((id) => id !== 'dress' && id !== 'market-emoji')
-          ? this.fetchCatalog(
-              'weq-devs/WeQ',
-              `enhancement-packs-${this.target}.json`,
-              includePrerelease,
-            )
+          ? this.fetchCatalog(REPOS.weq, `enhancement-packs-${this.target}.json`, includePrerelease)
           : Promise.resolve(null),
         resourceCatalog('dress'),
         resourceCatalog('market-emoji'),
@@ -749,7 +761,7 @@ export class EnhancementUpdateController {
         if (isDress) {
           const manifest = parseDressIndexManifest(value);
           if (
-            manifest.baseUrl !== baseUrl ||
+            !isOfficialReleaseDownloadBase(manifest.baseUrl, repository, latest.tag_name) ||
             Object.values(manifest.parts).some(
               (part) => !latest.assets.some((item) => item.name === part.asset),
             )
@@ -758,18 +770,37 @@ export class EnhancementUpdateController {
           value = {
             schemaVersion: 1,
             target: this.target,
-            packs: [createRelease('dress', [{ type: 'dress', manifest }])],
+            packs: [
+              createRelease('dress', [
+                {
+                  type: 'dress',
+                  manifest: { ...manifest, baseUrl: normalizeGitHubReleaseUrl(manifest.baseUrl) },
+                },
+              ]),
+            ],
           };
         } else {
           const manifest = parseEnhancementEngineManifest(value);
           if (manifest.target !== this.target) throw new Error('增强包清单平台与当前宿主不匹配');
           if (
             manifest.engines.some(
-              (engine) => !latest.assets.some((item) => engine.url === `${baseUrl}/${item.name}`),
+              (engine) =>
+                !latest.assets.some(
+                  (item) => normalizeGitHubReleaseUrl(engine.url) === `${baseUrl}/${item.name}`,
+                ),
             )
           )
             throw new Error('在线引擎清单与已发布资产不匹配');
-          value = createEnhancementCatalog(manifest, this.options.legacyModels ?? []);
+          value = createEnhancementCatalog(
+            {
+              ...manifest,
+              engines: manifest.engines.map((engine) => ({
+                ...engine,
+                url: normalizeGitHubReleaseUrl(engine.url),
+              })),
+            },
+            this.options.legacyModels ?? [],
+          );
         }
       }
       const catalog = parseEnhancementCatalogForHost(
@@ -789,11 +820,12 @@ export class EnhancementUpdateController {
           const digest = published?.sha256 ?? published?.digest?.replace(/^sha256:/, '');
           if (
             !published ||
-            file.url !== `${baseUrl}/${file.name}` ||
+            normalizeGitHubReleaseUrl(file.url) !== `${baseUrl}/${file.name}` ||
             (published.size !== undefined && published.size !== file.sizeBytes) ||
             (digest !== undefined && digest !== file.sha256)
           )
             throw new Error('商城表情目录清单与已发布资产不匹配');
+          file.url = normalizeGitHubReleaseUrl(file.url);
         }
       }
       return catalog;

@@ -220,7 +220,7 @@ jobs:
           tag=$(node -e 'console.log(require("./native/pinned.json").tag)')
           echo "pinned=$tag"
           mkdir -p "$RUNNER_TEMP/native"
-          gh release download "$tag" --repo weq-devs/nt_helper_release \
+          gh release download "$tag" --repo "${{ github.repository_owner }}/nt_helper_release" \
             --pattern '${{ matrix.native }}' --dir "$RUNNER_TEMP/native"
           ls -lh "$RUNNER_TEMP/native"
 

@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 function runGit(directory, ...args) {
@@ -36,6 +36,30 @@ export function readSubmodulesFromTree(root, tree) {
   return [...byName.values()].filter((item) => item.path && item.url);
 }
 
+function resolveSubmoduleUrl(root, rawUrl) {
+  if (!rawUrl.startsWith('./') && !rawUrl.startsWith('../')) return rawUrl;
+  let originUrl = '';
+  try {
+    originUrl = runGit(root, 'remote', 'get-url', 'origin');
+  } catch {
+    return rawUrl;
+  }
+  const scpMatch = /^([^@]+@[^:]+):(.+)$/.exec(originUrl);
+  if (scpMatch) {
+    const [, prefix, repoPath] = scpMatch;
+    const baseDir = posix.dirname(repoPath.replace(/\/$/, ''));
+    const resolved = posix.normalize(posix.join(baseDir, rawUrl));
+    return `${prefix}:${resolved}`;
+  }
+  try {
+    const base = new URL(originUrl.endsWith('/') ? originUrl : `${originUrl}/`);
+    // new URL('../WeqDocs.git', 'https://github.com/DevvveQ/WeQ/') -> https://github.com/DevvveQ/WeqDocs.git
+    return new URL(rawUrl, base).href;
+  } catch {
+    return rawUrl;
+  }
+}
+
 /**
  * 校验目标树中指定（或全部）子模块的 commit 指针是否均可从远端实际拉取。
  */
@@ -65,9 +89,18 @@ export function checkSubmodules({ root = process.cwd(), target = 'HEAD', only = 
       throw new Error(`主仓 ${target} 没有有效的 ${sub.path} 子模块指针。`);
     }
     const temporary = mkdtempSync(join(tmpdir(), 'weq-submodule-check-'));
+    const remoteUrl = resolveSubmoduleUrl(root, sub.url);
     try {
       runGit(temporary, 'init', '--bare');
-      runGit(temporary, 'fetch', '--no-tags', '--depth=1', '--no-recurse-submodules', sub.url, sha);
+      runGit(
+        temporary,
+        'fetch',
+        '--no-tags',
+        '--depth=1',
+        '--no-recurse-submodules',
+        remoteUrl,
+        sha,
+      );
       if (runGit(temporary, 'rev-parse', 'FETCH_HEAD') !== sha) {
         throw new Error('拉取结果与主仓记录的指针不一致。');
       }

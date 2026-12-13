@@ -192,7 +192,7 @@ writeFileSync(
     `native/ 只含该平台的原生模块；助手资源服务随当前 Web 进程运行。`,
     '其它平台请下载对应的 weq-web-<版本>-<平台>.tar.gz。',
     '',
-    '完整说明： https://github.com/weq-devs/WeQ/blob/main/apps/web/README.md',
+    '完整说明： https://github.com/DevvveQ/WeQ/blob/main/apps/web/README.md',
   ].join('\n'),
 );
 
