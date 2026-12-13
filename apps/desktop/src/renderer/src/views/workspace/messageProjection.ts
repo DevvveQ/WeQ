@@ -34,6 +34,7 @@ export function toMessageWire(w: ChatMsgWire): MessageWire {
     sentFromWeq: w.sentFromWeq,
     livePush: w.livePush,
     sourceFormat: w.sourceFormat,
+    emptyKind: w.emptyKind,
     source: w.source,
     ntSeqVerified: w.ntSeqVerified,
     msgId: w.msgId,

@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import { resolveEmptyMessageSender } from '../src/renderer/src/components/EmptyMessageTip';
 import { messageGapCount } from '../src/renderer/src/im-template/template/messageGap.shared';
 import { grayTipOf } from '../src/renderer/src/im-template/template/messageRow.shared';
+import { SELF_LABEL } from '../src/renderer/src/lib/selfIdentity';
 import {
   isEmptyMessage,
   isRenderableMessage,
   resolveEmptyMessageKind,
+  toMessageWire,
 } from '../src/renderer/src/views/workspace/messageProjection';
-import type { Message } from '../src/renderer/src/im-template/template/types';
-import type { MessageWire } from '../src/renderer/src/views/workspace/types';
+import type {
+  DirectConversation,
+  GroupConversation,
+  Message,
+  User,
+} from '../src/renderer/src/im-template/template/types';
+import type { ChatMsgWire, MessageWire } from '../src/renderer/src/views/workspace/types';
 
 function makeMsg(seq: string): Message {
   return {
@@ -78,5 +86,158 @@ describe('empty messages display & false-gap suppression', () => {
       el: { type: 'emptyMessage', data: { emptyKind: 'placeholder' } },
     });
     expect(grayTipOf(makeMsg('20734'))).toBeNull();
+  });
+
+  it('preserves emptyKind in toMessageWire for deleted and recalled slots', () => {
+    const base: ChatMsgWire = {
+      kind: 'group',
+      conv: '938162139',
+      msgId: 'deleted-slot:639820',
+      msgSeq: '639820',
+      senderUid: '',
+      senderUin: '0',
+      sendTime: '0',
+      elements: [],
+      sourceFormat: 'protocol',
+      emptyKind: 'deleted',
+    };
+    expect(toMessageWire(base).emptyKind).toBe('deleted');
+    expect(toMessageWire({ ...base, emptyKind: 'recalled' }).emptyKind).toBe('recalled');
+  });
+
+  it('resolves empty message senders cleanly for group and direct chats', () => {
+    const selfUser: User = {
+      id: 'self:10001',
+      uid: 'u_self',
+      identityLabel: 'QQ',
+      identityValue: '10001',
+      username: '10001',
+      displayName: '我自己',
+    };
+    const directConv: DirectConversation = {
+      id: 'u_peer',
+      type: 'direct',
+      otherUser: {
+        id: 'u_peer',
+        uid: 'u_peer',
+        identityLabel: 'QQ',
+        identityValue: '20002',
+        username: '20002',
+        displayName: '好友备注',
+      },
+      unreadCount: 0,
+    };
+    const groupConv: GroupConversation = {
+      id: '938162139',
+      type: 'group',
+      group: {
+        id: '938162139',
+        identityLabel: '群号',
+        identityValue: '938162139',
+        name: '茉莉初雪',
+      },
+      members: [
+        {
+          id: 'u_alice',
+          uid: 'u_alice',
+          uin: '30003',
+          identityLabel: 'QQ',
+          identityValue: '30003',
+          username: '30003',
+          displayName: '爱丽丝',
+        },
+      ],
+      unreadCount: 0,
+    };
+
+    // 1. 群聊系统占位：QQ NT 把群号填进 senderUid、senderUin 为 0 → 不显示发送者
+    const groupSystemSlot: Message = {
+      ...makeMsg('74079'),
+      conversationId: '938162139',
+      senderId: '938162139',
+      senderUid: '938162139',
+      sender: {
+        id: '938162139',
+        identityLabel: 'UID',
+        identityValue: '938162139',
+        username: '938162139',
+        displayName: '938162139',
+      },
+      emptyKind: 'placeholder',
+    };
+    expect(
+      resolveEmptyMessageSender('placeholder', groupSystemSlot, groupConv, selfUser),
+    ).toBeNull();
+
+    // 2. 群聊未命中成员且只有裸 UID / Member → 兜底「某成员」，不暴露裸 UID 或英文 Member
+    const unknownMemberMsg: Message = {
+      ...makeMsg('74080'),
+      conversationId: '938162139',
+      senderId: 'u_gone',
+      senderUid: 'u_gone',
+      sender: {
+        id: 'u_gone',
+        identityLabel: 'UID',
+        identityValue: 'u_gone',
+        username: 'u_gone',
+        displayName: 'u_gone',
+      },
+      emptyKind: 'placeholder',
+    };
+    expect(resolveEmptyMessageSender('placeholder', unknownMemberMsg, groupConv, selfUser)).toEqual(
+      {
+        identities: ['u_gone'],
+        name: '某成员',
+      },
+    );
+
+    // 3. 仅有 senderUin 而无 senderUid 的群聊消息 → 能命中 conversation.members
+    const uinOnlyGroupMsg: Message = {
+      ...makeMsg('74081'),
+      conversationId: '938162139',
+      senderId: 'sender:30003',
+      senderUid: '',
+      sender: {
+        id: 'sender:30003',
+        identityLabel: 'QQ',
+        identityValue: '30003',
+        username: '30003',
+        displayName: '30003',
+      },
+      emptyKind: 'placeholder',
+    };
+    expect(resolveEmptyMessageSender('placeholder', uinOnlyGroupMsg, groupConv, selfUser)).toEqual({
+      identities: ['30003', 'u_alice'],
+      name: '爱丽丝',
+    });
+
+    // 4. 自己发送 → 统一使用 SELF_LABEL（“你”）
+    const selfMsg: Message = {
+      ...makeMsg('74082'),
+      conversationId: 'u_peer',
+      senderId: 'self:10001',
+      senderUid: 'u_self',
+      emptyKind: 'recalled',
+    };
+    expect(resolveEmptyMessageSender('recalled', selfMsg, directConv, selfUser)).toEqual({
+      identities: ['self:10001', '10001', 'u_self'],
+      name: SELF_LABEL,
+    });
+
+    // 5. 私聊对方发送，无 message.sender 时兜底 conversation.otherUser
+    const directPeerMsg: Message = {
+      ...makeMsg('74083'),
+      conversationId: 'u_peer',
+      senderId: 'u_peer',
+      senderUid: 'u_peer',
+      emptyKind: 'placeholder',
+    };
+    expect(resolveEmptyMessageSender('placeholder', directPeerMsg, directConv, selfUser)).toEqual({
+      identities: ['u_peer', '20002'],
+      name: '好友备注',
+    });
+
+    // 6. deleted 空槽不显示发送者
+    expect(resolveEmptyMessageSender('deleted', directPeerMsg, directConv, selfUser)).toBeNull();
   });
 });

@@ -104,10 +104,10 @@ export function isDeletedGroupObservationRaw(raw: Uint8Array): boolean {
   return Buffer.from(body.bytes).includes(DELETED_SLOT_BYTES);
 }
 
-/** 区分本地库 `elements` 为空的消息行：`40011=1, 40012=0` 为系统/信令空壳，其余为暂未解析。 */
+/** 区分本地库 `elements` 为空的消息行：`40011=1, 40012∈{0,1}` 为系统/事件占位空壳，其余为暂未解析。 */
 export function classifyLocalEmptyMessage(
   msgType?: bigint,
   subType?: bigint,
 ): 'placeholder' | 'unsupported' {
-  return msgType === 1n && subType === 0n ? 'placeholder' : 'unsupported';
+  return msgType === 1n && (subType === 0n || subType === 1n) ? 'placeholder' : 'unsupported';
 }
