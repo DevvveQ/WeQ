@@ -19,6 +19,7 @@ interface QqShowValue {
   hasShow: boolean;
   url: string;
   displayStatus?: number | null;
+  chatDisplayStatus?: number | null;
   expiresAt: number;
 }
 let emptyEntry: QqShowValue = { hasShow: false, url: '', expiresAt: 0 };
@@ -163,7 +164,9 @@ export function useChatQqShow(
     scheduleRefresh();
     return () => clearTimeout(refresh);
   }, [key, visible, entry]);
-  return entry?.displayStatus === 1 && entry.url ? entry : undefined;
+  return entry?.displayStatus === 1 && entry.chatDisplayStatus !== 2 && entry.url
+    ? entry
+    : undefined;
 }
 
 /** 测试 / 账号切换用：清空本次会话的请求状态。 */

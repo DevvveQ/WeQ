@@ -632,6 +632,12 @@ function mountDbWatch(session: AccountSession): void {
       },
     },
     {
+      kind: 'buddy' as const,
+      dbPath: session.profileInfo.dbPath,
+      notifyInitial: false,
+      read: () => session.buddies.listBuddies(),
+    },
+    {
       kind: 'group' as const,
       dbPath: session.groupMembers.dbPath,
       read: async () => {

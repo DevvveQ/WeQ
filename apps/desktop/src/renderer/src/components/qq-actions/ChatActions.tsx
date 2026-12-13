@@ -128,7 +128,7 @@ export function TypingStatus({
       void s.run(
         (b) => client.account.qqActions.inputStatus.mutate({ ...b, uid, eventType: 1 }),
         undefined,
-        { refreshCaches: false },
+        { refreshCaches: false, feedback: 'silent' },
       );
     };
     const nodes = refs.current.map((r) => r.current).filter((n): n is HTMLDivElement => Boolean(n));

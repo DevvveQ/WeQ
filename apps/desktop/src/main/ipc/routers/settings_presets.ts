@@ -41,6 +41,7 @@ const clientValues = {
   specialNumberFont: [false, true],
   showInteractionBadge: [false, true],
   groupConsecutiveMessages: [false, true],
+  showEmptyMessages: [false, true],
   showUnreadDivider: [false, true],
   mergeChatJumpButtons: [true, false],
   firstUnreadJumpMode: ['keep', 'keep'],

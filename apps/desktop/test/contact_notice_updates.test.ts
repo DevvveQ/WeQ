@@ -15,6 +15,9 @@ const f = vi.hoisted(() => ({
     account: {
       listBuddyRequests: { invalidate: vi.fn() },
       listGroupNotifies: { invalidate: vi.fn() },
+      listBuddies: { invalidate: vi.fn() },
+      getProfile: { invalidate: vi.fn() },
+      getProfilesByUids: { invalidate: vi.fn() },
       qqActions: { requestInbox: { invalidate: vi.fn(), setData: vi.fn() } },
     },
   },
@@ -62,10 +65,12 @@ function fixture(panel: 'friend' | 'group' | null = null) {
   const reads = {
     friend: vi.fn(async () => ['friend']),
     group: vi.fn(async () => ['group']),
+    buddy: vi.fn(async () => ['buddy']),
+    contactProfile: vi.fn(async () => ({ uid: 'u_new', isFriend: false })),
     online: vi.fn(async () => ['pending']),
   };
   const subscriptions: Array<{
-    onData: (data: { kind: 'friend' | 'group' }) => void;
+    onData: (data: { kind: 'friend' | 'group' | 'buddy' }) => void;
     unsubscribe: ReturnType<typeof vi.fn>;
   }> = [];
   f.subscribe.mockImplementation((_binding, handlers) => {
@@ -79,6 +84,11 @@ function fixture(panel: 'friend' | 'group' | null = null) {
   f.utils.account.listGroupNotifies.invalidate.mockImplementation(() =>
     queryClient.invalidateQueries(['local', 'group']),
   );
+  f.utils.account.listBuddies.invalidate.mockImplementation(() =>
+    queryClient.invalidateQueries(['local', 'buddy']),
+  );
+  f.utils.account.getProfile.invalidate.mockImplementation(() => Promise.resolve());
+  f.utils.account.getProfilesByUids.invalidate.mockImplementation(() => Promise.resolve());
   f.utils.account.qqActions.requestInbox.invalidate.mockImplementation(({ kind }) =>
     queryClient.invalidateQueries(['online', kind]),
   );
@@ -93,6 +103,12 @@ function fixture(panel: 'friend' | 'group' | null = null) {
     useContactNoticeUpdates(binding);
     useQuery(['local', 'friend'], reads.friend);
     useQuery(['local', 'group'], reads.group);
+    useQuery(['local', 'buddy'], reads.buddy);
+    useQuery(
+      ['contact-profile', binding?.expectedAccountUin, binding?.expectedAccountConfigId, 'u_new'],
+      reads.contactProfile,
+      { enabled: Boolean(binding) },
+    );
     return h(
       'div',
       null,
@@ -138,6 +154,13 @@ it('未打开联系人或通知面板也刷新对应本地列表，不读取在�
   subscriptions[0]!.onData({ kind: 'group' });
   await tick(1);
   expect(reads.group).toHaveBeenCalledTimes(2);
+  subscriptions[0]!.onData({ kind: 'buddy' });
+  await tick(1);
+  expect(reads.buddy).toHaveBeenCalledTimes(2);
+  expect(reads.contactProfile).toHaveBeenCalledTimes(2);
+  expect(f.utils.account.getProfile.invalidate).toHaveBeenCalledTimes(1);
+  expect(f.utils.account.getProfilesByUids.invalidate).toHaveBeenCalledTimes(1);
+  expect(reads.online).not.toHaveBeenCalled();
 });
 
 it('好友面板的在线补读合并重复事件并保留尾轮', async () => {

@@ -1,7 +1,7 @@
 import type { PreviewNode } from '../../lib/conversationPreview';
 import type { SetEmojiItem } from '@weq/codec';
 import type { ForwardCacheKind } from '@weq/db';
-import type { RecallInfo } from '@weq/service';
+import type { EmptyMessageKind, RecallInfo } from '@weq/service';
 import type { LocalMediaRef } from './composerSend';
 import type { RepeatElement } from '../../lib/messageRepeat';
 import type { GeneratedContentIdentity } from '../../../../shared/content_selection';
@@ -419,6 +419,7 @@ export type Message = {
   clientSeq?: string;
   source?: 'roaming';
   sourceFormat?: 'native' | 'protocol';
+  emptyKind?: EmptyMessageKind;
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;

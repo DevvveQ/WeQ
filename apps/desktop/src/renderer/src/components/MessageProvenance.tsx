@@ -51,11 +51,13 @@ export function SystemMessageContent({
   children,
   alwaysShowTime = false,
   alwaysShowDate = false,
+  showMetadata = false,
 }: {
   message: MessageMetadataSource;
   children?: ReactNode;
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
+  showMetadata?: boolean;
 }) {
   const showDate = useContext(ShowMessageDateContext);
   const showTime = useContext(ShowMessageTimeContext);
@@ -68,7 +70,7 @@ export function SystemMessageContent({
       {children}
       <MessageProvenance
         message={message}
-        system
+        system={!showMetadata}
         alwaysShowTime={alwaysShowTime}
         alwaysShowDate={alwaysShowDate}
       />

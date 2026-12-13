@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Check, X } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
 import type { NoticeOperation } from '../../lib/contactNotice';
@@ -9,6 +10,7 @@ import { useQQAction } from './shared.shared';
 export function RequestActions({ operation }: { operation: NoticeOperation }) {
   const a = useQQAction(`request:${operation.kind}:${operation.token}`);
   const utils = trpc.useUtils();
+  const queryClient = useQueryClient();
   const [handled, setHandled] = useState(false);
   const [reason, setReason] = useState('');
   return (
@@ -50,11 +52,43 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
                     await Promise.all([
                       utils.account.qqActions.requests.invalidate(binding),
                       utils.account.qqActions.requestInbox.invalidate(binding),
+                      ...(!operation.groupId && approve
+                        ? [
+                            utils.account.listBuddies.invalidate(),
+                            ...(operation.uid
+                              ? [
+                                  utils.account.getProfile.invalidate({ uid: operation.uid }),
+                                  queryClient.invalidateQueries({
+                                    queryKey: [
+                                      'contact-profile',
+                                      binding.expectedAccountUin,
+                                      binding.expectedAccountConfigId,
+                                      operation.uid,
+                                    ],
+                                  }),
+                                ]
+                              : []),
+                            ...(operation.uin
+                              ? [
+                                  queryClient.invalidateQueries({
+                                    queryKey: [
+                                      'contact-profile',
+                                      binding.expectedAccountUin,
+                                      binding.expectedAccountConfigId,
+                                      operation.uin,
+                                    ],
+                                  }),
+                                ]
+                              : []),
+                          ]
+                        : []),
                     ]);
                   },
                   `${approve ? '同意' : '拒绝'} ${operation.name}${operation.groupId ? ` 加入 ${operation.groupName}` : ' 的好友申请'}？`,
                   {
                     danger: approve ? undefined : 'outline',
+                    profileUid:
+                      !operation.groupId && approve ? operation.uid || undefined : undefined,
                     readback: async () => {
                       const rows = await client.account.qqActions.requests.query({
                         ...a.binding!,

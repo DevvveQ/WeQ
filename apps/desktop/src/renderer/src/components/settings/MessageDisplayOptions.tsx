@@ -100,6 +100,11 @@ export function MessageDisplayOptions() {
           desc="同一人的连续发言只在组首显示头像和发送者信息。"
           control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
         />
+        <Row
+          settingId="show-empty-messages"
+          desc="以居中灰条显示无正文占位、漫游已撤回或删除空槽及暂未解析的消息。"
+          control={<SharedDisplayToggle name="showEmptyMessages" label="显示无正文消息" />}
+        />
       </Card>
     </>
   );

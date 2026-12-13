@@ -23,6 +23,7 @@ export function messageGapCount(
   previous: Message | undefined,
   current: Message,
   includeSingle = false,
+  knownEmptySeqs?: ReadonlySet<string>,
 ): number {
   if (!previous) {
     return 0;
@@ -34,7 +35,23 @@ export function messageGapCount(
     return 0;
   }
 
-  const missing = currentSeq - previousSeq - 1n;
+  let missing = currentSeq - previousSeq - 1n;
+  if (missing <= 0n) {
+    return 0;
+  }
+  if (knownEmptySeqs && knownEmptySeqs.size > 0) {
+    let covered = 0n;
+    for (const raw of knownEmptySeqs) {
+      const seq = toSeq(raw);
+      if (seq !== null && seq > previousSeq && seq < currentSeq) {
+        covered += 1n;
+      }
+    }
+    missing -= covered;
+    if (missing <= 0n) {
+      return 0;
+    }
+  }
   return missing > (includeSingle ? 0n : 1n) ? Number(missing) : 0;
 }
 

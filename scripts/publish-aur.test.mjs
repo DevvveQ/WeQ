@@ -87,7 +87,7 @@ test('.SRCINFO 覆盖 AUR 需要的字段', () => {
   // makepkg --printsrcinfo 输出的是展开后的裸 URL（文件名由 makepkg 从末段取）。
   assert.match(
     srcinfo,
-    /^\tsource_x86_64 = https:\/\/github\.com\/weq-devs\/WeQ\/releases\/download\/v2\.6\.0\/weQ-2\.6\.0-linux-x64\.tar\.gz$/m,
+    /^\tsource_x86_64 = https:\/\/github\.com\/DevvveQ\/WeQ\/releases\/download\/v2\.6\.0\/weQ-2\.6\.0-linux-x64\.tar\.gz$/m,
   );
   assert.match(srcinfo, /^\tsource_x86_64 = weq\.sh$/m);
   assert.match(srcinfo, new RegExp(`^\\tsha256sums_aarch64 = ${HASHES.aarch64}$`, 'm'));

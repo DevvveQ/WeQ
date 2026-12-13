@@ -32,7 +32,7 @@ const PKGNAME = 'weq-bin';
 const PKGNAME_VAR = `\${pkgname}`;
 const PKGVER_VAR = `\${pkgver}`;
 const AUR_SSH = `ssh://aur@aur.archlinux.org/${PKGNAME}.git`;
-const REPO = { owner: 'weq-devs', repo: 'WeQ' };
+const REPO = { owner: 'DevvveQ', repo: 'WeQ' };
 
 /** 从 Release API 的资产列表里取两个架构 tar.gz 的 sha256。 */
 export function releaseHashes(assets, version) {

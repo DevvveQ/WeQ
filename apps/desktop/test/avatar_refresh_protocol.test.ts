@@ -132,3 +132,16 @@ it('WeQ 缓存比本地文件新 → 直接用缓存里的 CDN 头像（不强�
   expect(await response.text()).toBe('fresh');
   expect(mock.get).toHaveBeenCalledWith(upstream, 'avatar', undefined);
 });
+
+it('已过期的 WeQ 磁盘缓存即使晚于本地文件也不再覆盖本地头像', async () => {
+  mock.cachedAt.mockResolvedValue(Date.now() - 2 * 60 * 60 * 1000);
+  mock.localFile.mockResolvedValue({
+    path: bigPath,
+    variant: 'small',
+    stale: false,
+    mtimeMs: Date.now() - 24 * 60 * 60 * 1000,
+  });
+  const response = await handleMediaRequest(new Request(bridge));
+  expect(await response.text()).toBe('local-big');
+  expect(mock.get).not.toHaveBeenCalled();
+});

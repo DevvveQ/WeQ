@@ -12,6 +12,7 @@ import {
   type RenderElement,
 } from '@weq/service';
 import { formatResetValue } from '../src/renderer/src/lib/settingsResetPreview';
+import { DEFAULT_OCR_PREVIEW_CHARS } from '../src/main/mcp/limits';
 import { elementsToAiTextWithOcr, mediaForElement } from '../src/main/mcp/msg_rich';
 
 const mocks = vi.hoisted(() => ({
@@ -318,7 +319,8 @@ describe('MCP OCR 缓存读取与恢复默认预览', () => {
 
   it('elementsToAiTextWithOcr 附带截断摘要，mediaForElement 返回完整文本', async () => {
     const cache = new OcrResultCache(cacheDir);
-    const longText = '正文'.repeat(120); // 240 字
+    const repeatCount = Math.floor(DEFAULT_OCR_PREVIEW_CHARS / 2) + 50;
+    const longText = '正文'.repeat(repeatCount);
     await cache.putText(MD5_A, 'oidb', {
       text: longText,
       frame: { width: 1000, height: 800, variant: 'original' },
@@ -346,7 +348,7 @@ describe('MCP OCR 缓存读取与恢复默认预览', () => {
     };
     const preview = await elementsToAiTextWithOcr([pic], cache);
     expect(preview).toContain('| OCR: ');
-    expect(preview).toContain('共 240 字');
+    expect(preview).toContain(`共 ${longText.length} 字`);
 
     const media = await mediaForElement(
       { findFile: async () => ({ source: null, thumb: null }) },

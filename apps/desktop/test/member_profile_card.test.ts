@@ -879,9 +879,11 @@ describe('群成员资料卡浮层', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
-    expect(layer().querySelector('.weq-profile-avatar img')?.getAttribute('src')).toBe(
-      cachedAvatarUrl(avatarFromUin('10009')),
-    );
+    const resolvedSrc = layer().querySelector('.weq-profile-avatar img')?.getAttribute('src');
+    const resolvedUrl = new URL(resolvedSrc!);
+    expect(resolvedUrl.searchParams.get('_weq_avatar_remote')).toBeNull();
+    resolvedUrl.searchParams.delete('_weq_avatar_refresh');
+    expect(resolvedUrl.href).toBe(cachedAvatarUrl(avatarFromUin('10009')));
   });
 
   it('资料只有头像地址、没有有效 QQ 号时也显示头像并修复空尺寸参数', async () => {
@@ -904,16 +906,20 @@ describe('群成员资料卡浮层', () => {
     } as NonNullable<Awaited<ReturnType<typeof client.account.getProfile.query>>>);
     const avatarUrl = avatarFromUin('10001')!;
     await mountCard(() => {}, undefined, { ...MEMBER, avatarUrl });
-    expect(layer().querySelector('.weq-profile-avatar img')?.getAttribute('src')).toBe(
-      cachedAvatarUrl(avatarUrl),
-    );
+    const keptSrc = layer().querySelector('.weq-profile-avatar img')?.getAttribute('src');
+    const keptUrl = new URL(keptSrc!);
+    expect(keptUrl.searchParams.get('_weq_avatar_remote')).toBeNull();
+    keptUrl.searchParams.delete('_weq_avatar_refresh');
+    expect(keptUrl.href).toBe(cachedAvatarUrl(avatarUrl));
   });
 
   it('QQ 号入口未传头像且资料未缓存时仍可生成头像', async () => {
     await mountCard(() => {}, undefined, { ...MEMBER, id: '' });
-    expect(layer().querySelector('.weq-profile-avatar img')?.getAttribute('src')).toBe(
-      cachedAvatarUrl(avatarFromUin(MEMBER.identityValue)),
-    );
+    const generatedSrc = layer().querySelector('.weq-profile-avatar img')?.getAttribute('src');
+    const generatedUrl = new URL(generatedSrc!);
+    expect(generatedUrl.searchParams.get('_weq_avatar_remote')).toBeNull();
+    generatedUrl.searchParams.delete('_weq_avatar_refresh');
+    expect(generatedUrl.href).toBe(cachedAvatarUrl(avatarFromUin(MEMBER.identityValue)));
   });
 
   it('名片点击昵称复制并留在原处，展开按钮仍可进入详情', async () => {

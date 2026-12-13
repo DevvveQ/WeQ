@@ -24,7 +24,18 @@ const SELECT_COLUMNS = `"40001","40010","40021","40020","41701","40050","41702",
 
 const POOL_FACTOR = 20;
 const MIN_POOL = 100;
-const MAX_POOL = 500;
+const RELEVANCE_HARD_POOL_CAP = 10_000;
+const RECENT_HARD_POOL_CAP = 50_000;
+
+function relevancePoolSize(limit: number): number {
+  return Math.min(RELEVANCE_HARD_POOL_CAP, Math.max(limit * POOL_FACTOR, MIN_POOL));
+}
+
+function budgetedPoolSize(limit: number, sort: 'relevance' | 'recent'): number {
+  return sort === 'recent'
+    ? Math.min(RECENT_HARD_POOL_CAP, Math.max(limit, 64))
+    : relevancePoolSize(limit);
+}
 
 export interface GroupMsgFtsDbOptions {
   /** Absolute path to group_msg_fts.db. */
@@ -70,7 +81,7 @@ export class GroupMsgFtsDb {
     const needle = keyword.trim();
     if (!needle) return [];
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = relevancePoolSize(limit);
     const rows = await searchFtsContent(this.qq, {
       table: 'group_msg_fts',
       columns: SELECT_COLUMNS,
@@ -95,10 +106,7 @@ export class GroupMsgFtsDb {
     if (!needle) return { hits: [], timedOut: false };
 
     const sort = options.sort ?? 'relevance';
-    const poolSize =
-      sort === 'recent'
-        ? Math.min(MAX_POOL, Math.max(limit, 64))
-        : Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = budgetedPoolSize(limit, sort);
     const { rows, timedOut } = await searchFtsContentWithBudget(
       this.qq,
       {
@@ -129,7 +137,7 @@ export class GroupMsgFtsDb {
     const needle = keyword.trim();
     if (!needle) return [];
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = relevancePoolSize(limit);
     const rows = await searchFtsContent(this.qq, {
       table: 'group_msg_fts',
       columns: SELECT_COLUMNS,
@@ -156,10 +164,7 @@ export class GroupMsgFtsDb {
     if (!needle) return { hits: [], timedOut: false };
 
     const sort = options.sort ?? 'relevance';
-    const poolSize =
-      sort === 'recent'
-        ? Math.min(MAX_POOL, Math.max(limit, 64))
-        : Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = budgetedPoolSize(limit, sort);
     const { rows, timedOut } = await searchFtsContentWithBudget(
       this.qq,
       {
@@ -189,7 +194,7 @@ export class GroupMsgFtsDb {
     const needle = keyword.trim();
     if (!needle) return [];
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = relevancePoolSize(limit);
     const rows = await searchFtsContent(this.qq, {
       table: 'group_msg_fts',
       columns: SELECT_COLUMNS,

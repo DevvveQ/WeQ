@@ -67,6 +67,7 @@ import {
   mediaSignature,
   favoriteEmojiFileRevision,
   chatpicRelPaths,
+  ttlForSubdir,
   type AvatarLocalFile,
   type MediaElement,
 } from '@weq/service';
@@ -1443,16 +1444,20 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
           } else if (uin) {
             local = await services.avatarResource.resolveByUinFile(scope, uin, variant);
           }
-          // WeQ 磁盘缓存比本地文件新 ⇒ 上次回源时 CDN 上已经是更新的头像了。
-          // 本地没有文件时不必 stat 缓存 —— 直接回源即可。
+          // 仅当 WeQ 磁盘缓存仍在有效期内且比本地文件新（例如刚显式回源刷新）时，才优先使用缓存；
+          // 已过期的磁盘缓存不再反超本地文件，避免 CDN 边缘旧图覆盖 QQ 已更新的本地头像。
           const cachedAt =
             local && fb
               ? await getAppContext()
                   .bootstrap?.avatarCache.cachedAt(fb, 'avatar')
                   .catch(() => null)
               : null;
-          if (local && !local.stale && (cachedAt == null || cachedAt <= local.mtimeMs))
-            return serveLocalAvatar(local.path);
+          const cacheFresh =
+            local != null &&
+            cachedAt != null &&
+            cachedAt > local.mtimeMs &&
+            Date.now() - cachedAt <= ttlForSubdir('avatar');
+          if (local && !local.stale && !cacheFresh) return serveLocalAvatar(local.path);
 
           // 本地大图过期（只有缩略图是新的）或本地干脆没有 → 回源 CDN：它既比旧大图
           // 新，又比缩略图清晰。缓存比本地文件旧时强制重拉，否则直接用缓存字节。

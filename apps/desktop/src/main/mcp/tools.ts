@@ -62,6 +62,45 @@ import {
   isBudgetTimeout,
   runHeavyMcpQuery,
 } from './heavy_query_guard';
+import {
+  DEFAULT_COLLECTION_MAX_CHARS,
+  DEFAULT_DIGEST_SNIPPET_CHARS,
+  DEFAULT_MAIL_BODY_CHARS,
+  DEFAULT_MENTION_SAMPLE_CHARS,
+  DEFAULT_SAMPLE_BLOB_HEX_PREVIEW,
+  DEFAULT_SAMPLE_TEXT_PREVIEW,
+  HARD_COLLECTION_MAX_CHARS,
+  HARD_MAIL_BODY_CHARS,
+  HARD_MENTION_SAMPLE_CHARS,
+  HARD_SAMPLE_BLOB_HEX_PREVIEW,
+  HARD_SAMPLE_TEXT_PREVIEW,
+  MCP_BULLETIN_LIMIT_MAX,
+  MCP_CONTACT_LIMIT_MAX,
+  MCP_CONVERSATION_LIMIT_MAX,
+  MCP_DATE_MESSAGE_LIMIT_MAX,
+  MCP_DIGEST_LIMIT_MAX,
+  MCP_DIRECTORY_LIMIT_MAX,
+  MCP_EMOJI_LIMIT_MAX,
+  MCP_ESSENCE_LIMIT_MAX,
+  MCP_FORWARD_DEPTH_MAX,
+  MCP_FORWARD_LIMIT_MAX,
+  MCP_LOCAL_RESOURCE_LIMIT_MAX,
+  MCP_MAIL_LIST_MAX,
+  MCP_MENTION_SAMPLES_MAX,
+  MCP_MENTION_SCAN_DEFAULT,
+  MCP_MENTION_SCAN_MAX,
+  MCP_MESSAGE_CONTEXT_MAX,
+  MCP_MESSAGE_LIMIT_MAX,
+  MCP_QZONE_LIMIT_MAX,
+  MCP_RANK_LIMIT_MAX,
+  MCP_SAMPLE_ROWS_MAX,
+  MCP_SEARCH_CONVS_MAX,
+  MCP_SEARCH_EXTRA_KEYWORDS_MAX,
+  MCP_SEARCH_LIMIT_MAX,
+  MCP_SQL_DEFAULT_ROWS,
+  MCP_SQL_HARD_MAX_ROWS,
+  MCP_UNREAD_SCAN_LIMIT_MAX,
+} from './limits';
 import { listUnreadConversationsForTool } from './unread_tools';
 import { sampleDbTableForTool } from './db_sample_tool';
 import { nextAlbumMediaCursor } from '../account_resource_exports';
@@ -1146,7 +1185,13 @@ export const AI_TOOLS: AiTool[] = [
         .describe('邮箱搜索关键词；未传则列文件夹'),
       folderId: z.number().int().min(0).max(100_000).default(1).describe('文件夹 ID；默认收件箱'),
       page: z.number().int().min(0).max(100_000).default(0).describe('从 0 开始的页码'),
-      limit: z.number().int().min(1).max(50).default(20).describe('每页上限，最多 50'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_MAIL_LIST_MAX)
+        .default(20)
+        .describe(`每页上限（默认 20，最多 ${MCP_MAIL_LIST_MAX}）`),
     }),
     run: async ({ keyword, folderId, page, limit }) =>
       withMail(async (mail) => {
@@ -1177,15 +1222,28 @@ export const AI_TOOLS: AiTool[] = [
         .boolean()
         .default(false)
         .describe('是否允许调用完整正文接口（可能将未读邮件标为已读）；默认 false 仅做只读预览'),
+      maxChars: z
+        .number()
+        .int()
+        .min(0)
+        .max(HARD_MAIL_BODY_CHARS)
+        .default(DEFAULT_MAIL_BODY_CHARS)
+        .describe(
+          `正文返回字符上限（默认 ${DEFAULT_MAIL_BODY_CHARS}；0 表示不主动截断，受响应预算兜底）`,
+        ),
     }),
-    run: async ({ id, linkHosts, allowMarkRead }) =>
+    run: async ({ id, linkHosts, allowMarkRead, maxChars }) =>
       withMail(async (mail) => {
         const signal = toolExecutionOptions().signal;
         if (allowMarkRead) {
           const detail = await mail.read(id, signal, true);
-          return mailDetailForTool({ ...detail, bodyAvailable: !detail.thread }, linkHosts);
+          return mailDetailForTool(
+            { ...detail, bodyAvailable: !detail.thread },
+            linkHosts,
+            maxChars,
+          );
         }
-        return mailDetailForTool(await mail.preview(id, signal), linkHosts);
+        return mailDetailForTool(await mail.preview(id, signal), linkHosts, maxChars);
       }),
   }),
   tool({
@@ -1216,7 +1274,13 @@ export const AI_TOOLS: AiTool[] = [
       source: z.enum(['chatAttachment', 'groupFile', 'collection']),
       keyword: z.string().trim().min(1).max(200),
       offset: z.number().int().min(0).max(100_000).default(0),
-      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限（最多 50）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_LOCAL_RESOURCE_LIMIT_MAX)
+        .default(20)
+        .describe(`返回条数上限（默认 20，最多 ${MCP_LOCAL_RESOURCE_LIMIT_MAX}）`),
     }),
     run: async ({ source, keyword, offset, limit }) => {
       const { account, check } = accountReadScope();
@@ -1236,18 +1300,33 @@ export const AI_TOOLS: AiTool[] = [
     structuredResult: true,
     description:
       '按收藏 cid 读取本地收藏摘要和已有的正文，绝不联网补详情。cid 可从 search_local_resources 或 list_collections 取得。',
-    input: z.object({ cid: z.string().min(1).max(4096) }),
-    run: async ({ cid }) => {
+    input: z.object({
+      cid: z.string().min(1).max(4096),
+      maxChars: z
+        .number()
+        .int()
+        .min(0)
+        .max(HARD_COLLECTION_MAX_CHARS)
+        .default(DEFAULT_COLLECTION_MAX_CHARS)
+        .describe(
+          `正文字符上限（默认 ${DEFAULT_COLLECTION_MAX_CHARS}；0 表示不主动截断，受响应预算兜底）`,
+        ),
+    }),
+    run: async ({ cid, maxChars }) => {
       const { account, check } = accountReadScope();
       const item = await account.collection.readLocalItem(cid);
       check();
       if (!item) return { found: false, cid };
       const { text, ...summary } = collectionSearchDocument(item);
+      const cap =
+        maxChars <= 0
+          ? HARD_COLLECTION_MAX_CHARS
+          : Math.min(HARD_COLLECTION_MAX_CHARS, Math.max(1, maxChars));
       return {
         found: true,
         ...summary,
-        text: text.slice(0, 8000),
-        truncated: text.length > 8000,
+        text: text.slice(0, cap),
+        truncated: text.length > cap,
         hasCachedDetail: Boolean(item.cachedContent),
       };
     },
@@ -1263,13 +1342,13 @@ export const AI_TOOLS: AiTool[] = [
       keyword: z.string().min(1).describe('主搜索关键词'),
       extraKeywords: z
         .array(z.string().min(1))
-        .max(8)
+        .max(MCP_SEARCH_EXTRA_KEYWORDS_MAX)
         .optional()
         .describe('附加必含关键词（与主 keyword 在同一条消息内取 AND）'),
       scope: z.enum(['all', 'buddy', 'group']).default('all').describe('搜索范围'),
       convs: z
         .array(z.string().min(1))
-        .max(50)
+        .max(MCP_SEARCH_CONVS_MAX)
         .optional()
         .describe('可选：仅在这些会话中搜索（群聊传群号，私聊传 uid 或 QQ 号）'),
       mineOnly: z.boolean().default(false).describe('是否只搜索当前账号自己发送的消息'),
@@ -1286,7 +1365,13 @@ export const AI_TOOLS: AiTool[] = [
         .string()
         .default('')
         .describe('翻页游标：上一次返回的 nextBefore（仅 sort=recent 有效）'),
-      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限（最多 50）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_SEARCH_LIMIT_MAX)
+        .default(20)
+        .describe(`返回条数上限（默认 20，最多 ${MCP_SEARCH_LIMIT_MAX}）`),
       timeoutMs: z
         .number()
         .int()
@@ -1558,7 +1643,7 @@ export const AI_TOOLS: AiTool[] = [
       keyword: z.string().min(1).describe('主搜索关键词'),
       extraKeywords: z
         .array(z.string().min(1))
-        .max(8)
+        .max(MCP_SEARCH_EXTRA_KEYWORDS_MAX)
         .optional()
         .describe('附加必含关键词（与主 keyword 在同一条消息内取 AND）'),
       mineOnly: z.boolean().default(false).describe('是否只搜索当前账号自己发送的消息'),
@@ -1575,7 +1660,13 @@ export const AI_TOOLS: AiTool[] = [
         .string()
         .default('')
         .describe('翻页游标：上一次返回的 nextBefore（仅 sort=recent 有效）'),
-      limit: z.number().int().min(1).max(50).default(20).describe('返回条数上限（最多 50）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_SEARCH_LIMIT_MAX)
+        .default(20)
+        .describe(`返回条数上限（默认 20，最多 ${MCP_SEARCH_LIMIT_MAX}）`),
       timeoutMs: z
         .number()
         .int()
@@ -1706,13 +1797,13 @@ export const AI_TOOLS: AiTool[] = [
       '【按人聚合的关键词检索】搜某个关键词（如「吃饭」「借钱」「出去玩」），把命中**按发言人归类**，' +
       '数出「谁提得最多、最近一次什么时候提的」——直接回答「还有谁说过 X」「最近谁跟我约过 XX」。' +
       'scope: buddy=私聊里、group=群聊里、all=两者。days 限定最近 N 天，或用 startDate/endDate 精确限定；' +
-      'mineOnly=true 时在 SQL 层只筛当前账号自己的发言（不被热词 500 池截断），includeMe=true 连自己一起看。' +
-      '每条返回附 sampleConv/sampleKind/sampleMsgId 供直接跳转上下文；查自己全部原文建议配合 search_messages(mineOnly=true)。',
+      'mineOnly=true 时在 SQL 层只筛当前账号自己的发言，includeMe=true 连自己一起看。' +
+      '默认单侧扫描最多 20000 条命中再按人聚合（可调 scanLimit 至 50000，受时间预算保护），每条返回附 sampleConv/sampleKind/sampleMsgId 供直接跳转上下文。',
     input: z.object({
       keyword: z.string().min(1).describe('要检索的关键词/短语'),
       extraKeywords: z
         .array(z.string().min(1))
-        .max(8)
+        .max(MCP_SEARCH_EXTRA_KEYWORDS_MAX)
         .optional()
         .describe('附加必含关键词（同条消息内取 AND）'),
       scope: z.enum(['all', 'buddy', 'group']).default('all').describe('检索范围：私聊/群聊/两者'),
@@ -1723,22 +1814,48 @@ export const AI_TOOLS: AiTool[] = [
       mineOnly: z
         .boolean()
         .default(false)
-        .describe('是否只统计当前账号自己的发言（在索引查询前先按自己过滤，避免被 500 条池截断）'),
+        .describe('是否只统计当前账号自己的发言（在索引查询前先按自己过滤）'),
       samplesPerPerson: z
         .number()
         .int()
         .min(1)
-        .max(5)
+        .max(MCP_MENTION_SAMPLES_MAX)
         .default(1)
-        .describe('每人最多返回几条最近样例（1~5，默认 1）'),
-      limit: z.number().int().min(1).max(50).default(15).describe('返回前几名发言人（最多 50）'),
+        .describe(`每人最多返回几条最近样例（默认 1，最多 ${MCP_MENTION_SAMPLES_MAX}）`),
+      sampleMaxChars: z
+        .number()
+        .int()
+        .min(20)
+        .max(HARD_MENTION_SAMPLE_CHARS)
+        .default(DEFAULT_MENTION_SAMPLE_CHARS)
+        .describe(
+          `单条样例文本最大字符数（默认 ${DEFAULT_MENTION_SAMPLE_CHARS}，最多 ${HARD_MENTION_SAMPLE_CHARS}）`,
+        ),
+      scanLimit: z
+        .number()
+        .int()
+        .min(100)
+        .max(MCP_MENTION_SCAN_MAX)
+        .default(MCP_MENTION_SCAN_DEFAULT)
+        .describe(
+          `每个范围最多纳入聚合的命中条数（默认 ${MCP_MENTION_SCAN_DEFAULT}，最多 ${MCP_MENTION_SCAN_MAX}）`,
+        ),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_RANK_LIMIT_MAX)
+        .default(15)
+        .describe(`返回前几名发言人（默认 15，最多 ${MCP_RANK_LIMIT_MAX}）`),
       timeoutMs: z
         .number()
         .int()
         .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
         .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
         .optional()
-        .describe('可选时间预算（毫秒，默认 25000）；超时后按已命中的部分结果聚合返回'),
+        .describe(
+          `可选时间预算（毫秒，默认 ${DEFAULT_SEARCH_TIMEOUT_MS}）；超时后按已命中的部分结果聚合返回`,
+        ),
     }),
     run: async ({
       keyword,
@@ -1750,6 +1867,8 @@ export const AI_TOOLS: AiTool[] = [
       includeMe = false,
       mineOnly = false,
       samplesPerPerson = 1,
+      sampleMaxChars = DEFAULT_MENTION_SAMPLE_CHARS,
+      scanLimit = MCP_MENTION_SCAN_DEFAULT,
       limit = 15,
       timeoutMs,
     }) => {
@@ -1764,17 +1883,17 @@ export const AI_TOOLS: AiTool[] = [
         extraKeywords,
       });
       const allowMe = includeMe || mineOnly;
-      // FTS 末尾会 slice(0, POOL)，聚合要尽量多的命中垫底 → 顶到池上限 500；并把时间与 mineOnly 推入 SQL 先过滤。
-      const POOL = 500;
+      const poolLimit = Math.min(MCP_MENTION_SCAN_MAX, Math.max(100, scanLimit));
       const searchOpts = hasBounds
         ? { bounds, sort: 'recent' as const }
         : { sort: 'recent' as const };
-      const { raw, timedOutScopes } = await runHeavyMcpQuery(
+      const { raw, timedOutScopes, cappedScopes } = await runHeavyMcpQuery(
         { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
         async (ctx) => {
           const scopes: Array<'buddy' | 'group'> = scope === 'all' ? ['buddy', 'group'] : [scope];
           const collected: Awaited<ReturnType<typeof svc.msgSearch.searchBuddy>> = [];
           const expired: Array<'buddy' | 'group'> = [];
+          const capped: Array<'buddy' | 'group'> = [];
           const budget = { budgetSignal: ctx.budgetSignal, callerSignal };
           for (const part of scopes) {
             if (ctx.timedOut()) {
@@ -1784,9 +1903,20 @@ export const AI_TOOLS: AiTool[] = [
             try {
               const { hits: partHits, timedOut: partTimedOut } =
                 part === 'buddy'
-                  ? await svc.msgSearch.searchBuddyWithBudget(keyword, POOL, budget, searchOpts)
-                  : await svc.msgSearch.searchGroupWithBudget(keyword, POOL, budget, searchOpts);
+                  ? await svc.msgSearch.searchBuddyWithBudget(
+                      keyword,
+                      poolLimit,
+                      budget,
+                      searchOpts,
+                    )
+                  : await svc.msgSearch.searchGroupWithBudget(
+                      keyword,
+                      poolLimit,
+                      budget,
+                      searchOpts,
+                    );
               collected.push(...partHits);
+              if (partHits.length >= poolLimit) capped.push(part);
               if (partTimedOut) expired.push(part);
             } catch (error) {
               if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
@@ -1796,10 +1926,11 @@ export const AI_TOOLS: AiTool[] = [
               throw error;
             }
           }
-          return { raw: collected, timedOutScopes: expired };
+          return { raw: collected, timedOutScopes: expired, cappedScopes: capped };
         },
       );
       const timedOut = timedOutScopes.length > 0;
+      const scanCapped = cappedScopes.length > 0;
 
       const effectiveSelfUid = selfUid || (await currentSelfUid(svc));
       const hits = raw.filter((h) => {
@@ -1835,7 +1966,7 @@ export const AI_TOOLS: AiTool[] = [
           kind: kindScope,
           conv: h.targetUid,
           msgId: String(h.msgId),
-          text: h.content.slice(0, 120),
+          text: h.content.slice(0, sampleMaxChars),
         };
         const cur = byUid.get(h.senderUid);
         if (!cur) {
@@ -1878,6 +2009,7 @@ export const AI_TOOLS: AiTool[] = [
         coverage: RANK_COVERAGE,
         totalHits: hits.length,
         peopleCount: byUid.size,
+        ...(scanCapped ? { scanCapped: true, scanLimit: poolLimit, cappedScopes } : {}),
         ...(timedOut
           ? { timedOut: true, partial: true, timedOutScopes, timeoutMs: effectiveTimeoutMs }
           : {}),
@@ -1892,7 +2024,7 @@ export const AI_TOOLS: AiTool[] = [
             hits: r.hits,
             lastTime: fmtTime(r.lastSec),
             scope: [...r.scopes].join('+'),
-            sample: latest.text.slice(0, 80),
+            sample: latest.text.slice(0, sampleMaxChars),
             sampleKind: latest.kind,
             sampleConv: latest.conv,
             sampleMsgId: latest.msgId,
@@ -1909,8 +2041,8 @@ export const AI_TOOLS: AiTool[] = [
             : `按人检索超出 ${effectiveTimeoutMs} ms 时间预算；可限定 scope、换更具体的关键词或调大 timeoutMs。`
           : byUid.size === 0
             ? `没搜到含「${keyword}」的发言（这段时间内）；可换同义词、放宽日期、或设 includeMe=true / mineOnly=true。`
-            : raw.length >= POOL
-              ? `命中较多、已取最新 ${POOL} 条聚合；要查看某人完整逐条记录请用 search_messages（支持 mineOnly/sender/before 翻页）。`
+            : scanCapped
+              ? `命中较多、单范围已按上限 ${poolLimit} 条聚合；可调大 scanLimit 或用 search_messages（支持 mineOnly/sender/before 翻页）查看完整明细。`
               : '这是「谁提得多」的线索；可直接用 sampleKind + sampleConv + sampleMsgId 调 get_messages(aroundMsgId) 看前后上下文。',
       };
     },
@@ -1926,7 +2058,13 @@ export const AI_TOOLS: AiTool[] = [
         .enum(['all', 'c2c', 'group'])
         .default('all')
         .describe('会话类型过滤：all=全部，c2c=仅私聊，group=仅群聊'),
-      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限（最多 200）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_CONVERSATION_LIMIT_MAX)
+        .default(50)
+        .describe(`返回条数上限（默认 50，最多 ${MCP_CONVERSATION_LIMIT_MAX}）`),
       offset: z.number().int().min(0).default(0).describe('分页偏移（按过滤后条目计算）'),
     }),
     run: async ({ kind = 'all', limit = 50, offset = 0 }) => {
@@ -1971,16 +2109,16 @@ export const AI_TOOLS: AiTool[] = [
         .number()
         .int()
         .min(1)
-        .max(100)
+        .max(MCP_CONVERSATION_LIMIT_MAX)
         .default(30)
-        .describe('返回未读会话条数上限（最多 100）'),
+        .describe(`返回未读会话条数上限（默认 30，最多 ${MCP_CONVERSATION_LIMIT_MAX}）`),
       scanLimit: z
         .number()
         .int()
         .min(1)
-        .max(256)
+        .max(MCP_UNREAD_SCAN_LIMIT_MAX)
         .default(120)
-        .describe('从最近会话中扫描的上限（最多 256，默认 120）'),
+        .describe(`从最近会话中扫描的上限（默认 120，最多 ${MCP_UNREAD_SCAN_LIMIT_MAX}）`),
     }),
     run: async ({ scope, includeMuted, limit, scanLimit }) => {
       const { account, check } = accountReadScope();
@@ -2009,7 +2147,13 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
       conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_MESSAGE_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_MESSAGE_LIMIT_MAX}）`),
       before: z
         .string()
         .default('')
@@ -2023,9 +2167,11 @@ export const AI_TOOLS: AiTool[] = [
         .number()
         .int()
         .min(1)
-        .max(50)
+        .max(MCP_MESSAGE_CONTEXT_MAX)
         .default(15)
-        .describe('配合 aroundMsgId 使用：目标消息前后各取几条（默认 15，最多 50）'),
+        .describe(
+          `配合 aroundMsgId 使用：目标消息前后各取几条（默认 15，最多 ${MCP_MESSAGE_CONTEXT_MAX}）`,
+        ),
       includeIds: z
         .boolean()
         .default(false)
@@ -2214,7 +2360,13 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '列出当前账号加入的群聊（群号、群名、当前账号群内角色 selfRole 等）。用来枚举/挑群，或把群名对上群号（只找某一个群更快的是 find_contact / search_groups）。拿到群号后接 get_messages / get_group_activity / list_group_members 等。',
     input: z.object({
-      limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限（最多 500）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIRECTORY_LIMIT_MAX)
+        .default(100)
+        .describe(`返回条数上限（默认 100，最多 ${MCP_DIRECTORY_LIMIT_MAX}）`),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ limit, offset }) => {
@@ -2234,7 +2386,13 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '列出当前账号的 QQ 好友（uid、uin、昵称 nick、备注 remark、分组 categoryId / categoryName 等）。用来枚举好友或把昵称对上 uid（只找某一个人更快的是 find_contact / search_buddies）。拿到 uid 后接 get_messages / inspect_timeline / get_user_profile 等。想要「和谁聊得最多」的排行用 rank_friends_by_activity，别自己遍历。',
     input: z.object({
-      limit: z.number().int().min(1).max(500).default(100).describe('返回条数上限（最多 500）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIRECTORY_LIMIT_MAX)
+        .default(100)
+        .describe(`返回条数上限（默认 100，最多 ${MCP_DIRECTORY_LIMIT_MAX}）`),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ limit, offset }) => {
@@ -2272,7 +2430,13 @@ export const AI_TOOLS: AiTool[] = [
         .string()
         .default('')
         .describe('搜索关键词（昵称/备注/QID/QQ号，不区分大小写，空字符串=全部）'),
-      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限（最多 200）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIRECTORY_LIMIT_MAX)
+        .default(50)
+        .describe(`返回条数上限（默认 50，最多 ${MCP_DIRECTORY_LIMIT_MAX}）`),
     }),
     run: async ({ query = '', limit = 50 }) => {
       const svc = services();
@@ -2329,7 +2493,13 @@ export const AI_TOOLS: AiTool[] = [
         .string()
         .default('')
         .describe('搜索关键词（群名/备注/群号，不区分大小写，空字符串=全部）'),
-      limit: z.number().int().min(1).max(200).default(50).describe('返回条数上限（最多 200）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIRECTORY_LIMIT_MAX)
+        .default(50)
+        .describe(`返回条数上限（默认 50，最多 ${MCP_DIRECTORY_LIMIT_MAX}）`),
     }),
     run: async ({ query = '', limit = 50 }) => {
       const svc = services();
@@ -2491,7 +2661,13 @@ export const AI_TOOLS: AiTool[] = [
         .string()
         .min(1)
         .describe('要查找的名字、备注、群名或 QQ 号（部分匹配，大小写不敏感）'),
-      limit: z.number().int().min(1).max(30).default(10).describe('每类返回上限（最多 30）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_CONTACT_LIMIT_MAX)
+        .default(10)
+        .describe(`每类返回上限（默认 10，最多 ${MCP_CONTACT_LIMIT_MAX}）`),
       exactGroups: z
         .boolean()
         .optional()
@@ -2663,7 +2839,13 @@ export const AI_TOOLS: AiTool[] = [
         .enum(['default', 'level'])
         .default('default')
         .describe('排序方式：default=默认顺序；level=按群等级从高到低'),
-      limit: z.number().int().min(1).max(200).default(60).describe('返回条数上限（最多 200）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIRECTORY_LIMIT_MAX)
+        .default(60)
+        .describe(`返回条数上限（默认 60，最多 ${MCP_DIRECTORY_LIMIT_MAX}）`),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ group, orderBy, limit, offset }) => {
@@ -2692,7 +2874,7 @@ export const AI_TOOLS: AiTool[] = [
         .number()
         .int()
         .min(1)
-        .max(200)
+        .max(MCP_DIRECTORY_LIMIT_MAX)
         .default(30)
         .describe('返回条数上限（取亲密度最高的若干位）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移（翻看排行后段）'),
@@ -2804,7 +2986,13 @@ export const AI_TOOLS: AiTool[] = [
       '传 online=true 时调用 QQ 在线接口拉取实时精华分页与正文摘要（需要在线 QQ，返回 source="online"、complete 与 items）。',
     input: z.object({
       groupCode: z.string().min(1).describe('群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_ESSENCE_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_ESSENCE_LIMIT_MAX}）`),
       online: z
         .boolean()
         .default(false)
@@ -2871,7 +3059,13 @@ export const AI_TOOLS: AiTool[] = [
       '用来回答「群公告说了什么」「最新群公告」「进群须知」等。返回每条：text 公告正文、time 发布时间、publisherUid 发布者。',
     input: z.object({
       groupCode: z.string().min(1).describe('群号'),
-      limit: z.number().int().min(1).max(50).default(10).describe('返回条数上限（最多 50）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_BULLETIN_LIMIT_MAX)
+        .default(10)
+        .describe(`返回条数上限（默认 10，最多 ${MCP_BULLETIN_LIMIT_MAX}）`),
     }),
     run: async ({ groupCode, limit }) => {
       let gc: bigint;
@@ -2901,7 +3095,13 @@ export const AI_TOOLS: AiTool[] = [
       '返回每个群：groupCode 群号、groupName 群名、card 该用户在群里的名片、level 等级。',
     input: z.object({
       uid: z.string().min(1).describe('目标用户的 uid（可用 find_contact 把人名解析成 uid）'),
-      limit: z.number().int().min(1).max(200).default(100).describe('返回条数上限（最多 200）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIRECTORY_LIMIT_MAX)
+        .default(100)
+        .describe(`返回条数上限（默认 100，最多 ${MCP_DIRECTORY_LIMIT_MAX}）`),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ uid, limit, offset }) => {
@@ -2915,8 +3115,8 @@ export const AI_TOOLS: AiTool[] = [
           hint: '该用户不在你加入的任何群里，或 uid 不正确（可先用 find_contact 解析人名为 uid）。',
         };
       }
-      // 群名不在成员记录里，批量取一次群列表建 code→名 映射，避免逐群查询。
-      const allGroups = await svc.groupInfo.listAllGroups(500, 0);
+      // 群名不在成员记录里，全量取群列表建 code→名 映射，避免超 500 群时丢失群名。
+      const allGroups = await listAllGroupsUnbounded(svc);
       const nameByCode = new Map(allGroups.map((g) => [g.groupCode.toString(), g.groupName]));
       return {
         uid,
@@ -3147,7 +3347,13 @@ export const AI_TOOLS: AiTool[] = [
       '想深挖某人再用 get_buddy_analytics / get_messages。',
     input: z.object({
       days: z.number().int().min(0).max(3650).default(7).describe('统计最近 N 天；0=全部历史'),
-      limit: z.number().int().min(1).max(100).default(15).describe('返回前几名（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_RANK_LIMIT_MAX)
+        .default(15)
+        .describe(`返回前几名（默认 15，最多 ${MCP_RANK_LIMIT_MAX}）`),
       timeoutMs: z
         .number()
         .int()
@@ -3225,7 +3431,13 @@ export const AI_TOOLS: AiTool[] = [
         .enum(['me', 'all'])
         .default('me')
         .describe('me=按我的发言量排（我最活跃的群）；all=按群总消息量排（最热闹的群）'),
-      limit: z.number().int().min(1).max(100).default(15).describe('返回前几名（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_RANK_LIMIT_MAX)
+        .default(15)
+        .describe(`返回前几名（默认 15，最多 ${MCP_RANK_LIMIT_MAX}）`),
       timeoutMs: z
         .number()
         .int()
@@ -3323,9 +3535,9 @@ export const AI_TOOLS: AiTool[] = [
         .number()
         .int()
         .min(0)
-        .max(300)
+        .max(MCP_RANK_LIMIT_MAX)
         .default(60)
-        .describe('词云返回的热词数量；0=不算词云（省时）'),
+        .describe(`词云返回的热词数量（默认 60，最多 ${MCP_RANK_LIMIT_MAX}）；0=不算词云（省时）`),
       timeoutMs: z
         .number()
         .int()
@@ -3469,15 +3681,24 @@ export const AI_TOOLS: AiTool[] = [
       '按北京时间查询某天（date 默认今天，可传 YYYY-MM-DD）的活跃总览：包含 totals、逐小时分布、当天活跃群及私聊好友统计，附 coverage 覆盖范围说明。',
     input: z.object({
       date: z.string().default('').describe('某天 YYYY-MM-DD；空=今天'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIGEST_LIMIT_MAX)
+        .default(40)
+        .describe(`群聊与好友榜各最多返回条数（默认 40，最多 ${MCP_DIGEST_LIMIT_MAX}）`),
       timeoutMs: z
         .number()
         .int()
         .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
         .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
         .optional()
-        .describe('可选时间预算（毫秒，默认 35000）；超时后返回已扫描会话的部分汇总'),
+        .describe(
+          `可选时间预算（毫秒，默认 ${DEFAULT_ANALYTICS_TIMEOUT_MS}）；超时后返回已扫描会话的部分汇总`,
+        ),
     }),
-    run: async ({ date, timeoutMs }) => {
+    run: async ({ date, limit = 40, timeoutMs }) => {
       const svc = services();
       const { startSec, endSec, label } = dayWindow(date);
       const { signal: callerSignal } = toolExecutionOptions();
@@ -3506,8 +3727,8 @@ export const AI_TOOLS: AiTool[] = [
 
             const topGroups = [...stats.groups]
               .sort((a, b) => b.myCount - a.myCount || b.total - a.total)
-              .slice(0, 40);
-            const topFriends = [...stats.friends].sort((a, b) => b.total - a.total).slice(0, 40);
+              .slice(0, limit);
+            const topFriends = [...stats.friends].sort((a, b) => b.total - a.total).slice(0, limit);
 
             const snippets = new Map<string, string>();
             const targets: Array<{ kind: 'c2c' | 'group'; conv: string }> = [
@@ -3528,7 +3749,7 @@ export const AI_TOOLS: AiTool[] = [
                   if (messages.length > 0) {
                     snippets.set(
                       `${item.kind}:${item.conv}`,
-                      flattenElements(messages[0]!.elements).slice(0, 60),
+                      flattenElements(messages[0]!.elements).slice(0, DEFAULT_DIGEST_SNIPPET_CHARS),
                     );
                   }
                 }),
@@ -3595,8 +3816,9 @@ export const AI_TOOLS: AiTool[] = [
 
       // 兼容仅实现 browse 替身的最小单测桩。
       // 最近消息晚于目标日的会话也可能在当天发过消息。
-      const contacts = await svc.recentContacts.getRecentContact(200);
-      const CAP = 80;
+      const RECENT_FETCH = 1_000;
+      const contacts = await svc.recentContacts.getRecentContact(RECENT_FETCH);
+      const CAP = Math.max(limit * 2, 200);
       const touched = contacts
         .filter((c) => Number(c.sendTime) >= startSec)
         .map((c) => ({ c, wire: recentContactToWire(c), kind: convKindOf(c.chatType) }))
@@ -3606,16 +3828,16 @@ export const AI_TOOLS: AiTool[] = [
         );
       const capped = touched.slice(0, CAP);
 
-      // 群名映射：一次性建 code→名，避免逐群查询。
+      // 群名映射：一次性全量建 code→名，避免逐群查询或超 500 群丢名。
       const allGroups = capped.some((t) => t.kind === 'group')
-        ? await svc.groupInfo.listAllGroups(500, 0)
+        ? await listAllGroupsUnbounded(svc)
         : [];
       const groupNameByCode = new Map(allGroups.map((g) => [g.groupCode.toString(), g.groupName]));
 
-      // 2) 分批在后台 bulk 优先级与时间预算下读取，避免 80 路并发淹没交互查询队列。
-      const READ_GROUP = 800;
-      const READ_C2C = 500;
-      const BATCH_SIZE = 3;
+      // 2) 分批在后台 bulk 优先级与时间预算下读取，避免高并发淹没交互查询队列。
+      const READ_GROUP = 2_000;
+      const READ_C2C = 1_000;
+      const BATCH_SIZE = 4;
       const { perConv, scannedConversations, timedOut } = await runHeavyMcpQuery(
         { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
         async (ctx) => {
@@ -3682,7 +3904,9 @@ export const AI_TOOLS: AiTool[] = [
                   myFirstSec: myFirstSec === Infinity ? 0 : myFirstSec,
                   myLastSec,
                   lastSec,
-                  lastSnippet: day.length ? flattenElements(day[0]!.elements).slice(0, 60) : '',
+                  lastSnippet: day.length
+                    ? flattenElements(day[0]!.elements).slice(0, DEFAULT_DIGEST_SNIPPET_CHARS)
+                    : '',
                   hourly,
                   truncated: Boolean(nextBefore),
                 };
@@ -3721,7 +3945,7 @@ export const AI_TOOLS: AiTool[] = [
       const groups = perConv
         .filter((p) => p.kind === 'group')
         .sort((a, b) => b.myCount - a.myCount || b.total - a.total)
-        .slice(0, 40)
+        .slice(0, limit)
         .map((p) => ({
           groupCode: p.conv,
           groupName: p.name,
@@ -3734,7 +3958,7 @@ export const AI_TOOLS: AiTool[] = [
       const friends = perConv
         .filter((p) => p.kind === 'c2c')
         .sort((a, b) => b.total - a.total)
-        .slice(0, 40)
+        .slice(0, limit)
         .map((p) => ({
           uid: p.conv,
           name: p.name,
@@ -3767,7 +3991,7 @@ export const AI_TOOLS: AiTool[] = [
           scope: '本地最近会话',
           conversationsScanned: scannedConversations,
           totalCandidates: capped.length,
-          conversationsLimited: timedOut || touched.length > CAP || contacts.length >= 200,
+          conversationsLimited: timedOut || touched.length > CAP || contacts.length >= RECENT_FETCH,
           messagesLimited: perConv.some((p) => p.truncated),
         },
         hint: timedOut
@@ -3784,8 +4008,14 @@ export const AI_TOOLS: AiTool[] = [
     description:
       '账号级周报/月报总览：跨全部私聊与群汇总最近 days 天（默认 7）活跃度并自动与上一等长周期对比，返回 range、totals（含 delta 环比）、topFriends 与 topGroups。',
     input: z.object({
-      days: z.number().int().min(1).max(365).default(7).describe('周期天数：7=周报，30=月报'),
-      topN: z.number().int().min(1).max(30).default(8).describe('好友/群榜各取前几名'),
+      days: z.number().int().min(1).max(3650).default(7).describe('周期天数：7=周报，30=月报'),
+      topN: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_DIGEST_LIMIT_MAX)
+        .default(8)
+        .describe(`好友/群榜各取前几名（默认 8，最多 ${MCP_DIGEST_LIMIT_MAX}）`),
       timeoutMs: z
         .number()
         .int()
@@ -4215,9 +4445,11 @@ export const AI_TOOLS: AiTool[] = [
         .number()
         .int()
         .min(1)
-        .max(300)
+        .max(MCP_DATE_MESSAGE_LIMIT_MAX)
         .default(120)
-        .describe('返回条数上限（取当天最近的若干条，最多 300）'),
+        .describe(
+          `返回条数上限（取当天最近的若干条，默认 120，最多 ${MCP_DATE_MESSAGE_LIMIT_MAX}）`,
+        ),
       includeIds: z
         .boolean()
         .default(false)
@@ -4462,7 +4694,13 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
       conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_MESSAGE_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_MESSAGE_LIMIT_MAX}）`),
     }),
     run: async ({ kind, conv, limit }) => {
       const svc = services();
@@ -4530,7 +4768,13 @@ export const AI_TOOLS: AiTool[] = [
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
       conv: z.string().min(1).describe('私聊为对方 uid，群聊为群号'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_MESSAGE_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_MESSAGE_LIMIT_MAX}）`),
     }),
     run: async ({ kind, conv, limit }) => {
       const svc = services();
@@ -4585,16 +4829,16 @@ export const AI_TOOLS: AiTool[] = [
         .number()
         .int()
         .min(0)
-        .max(4)
+        .max(MCP_FORWARD_DEPTH_MAX)
         .default(2)
-        .describe('嵌套转发最多展开层数（0=只展开一层）'),
+        .describe(`嵌套转发最多展开层数（0=只展开一层，默认 2，最多 ${MCP_FORWARD_DEPTH_MAX}）`),
       limit: z
         .number()
         .int()
         .min(1)
-        .max(300)
+        .max(MCP_FORWARD_LIMIT_MAX)
         .default(100)
-        .describe('返回子消息条数上限（最多 300）'),
+        .describe(`返回子消息条数上限（默认 100，最多 ${MCP_FORWARD_LIMIT_MAX}）`),
     }),
     run: async ({ kind, conv, msgId, maxDepth, limit }) => {
       const { account: svc, check } = accountReadScope();
@@ -5624,7 +5868,13 @@ export const AI_TOOLS: AiTool[] = [
       '返回：conv（设备伪 uid，读消息时传给 get_dataline_messages）、device 设备名、lastTime、lastSeq。' +
       '直接查询本地数据线历史。回答「我和手机或电脑之间传过什么」时可先用它选会话。',
     input: z.object({
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_CONVERSATION_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_CONVERSATION_LIMIT_MAX}）`),
     }),
     run: async ({ limit }) => {
       const sessions = (await services().msgs.listDatalineConversations()).slice(0, limit);
@@ -5656,7 +5906,13 @@ export const AI_TOOLS: AiTool[] = [
       '只读本地 dataline_msg_table，不发网络。',
     input: z.object({
       conv: z.string().min(1).describe('数据线设备伪 uid（用 list_dataline_conversations 获得）'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_MESSAGE_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_MESSAGE_LIMIT_MAX}）`),
       before: z.string().default('').describe('翻页游标：上一次返回的 nextBefore；不传=最新一页'),
       includeIds: z
         .boolean()
@@ -5750,7 +6006,13 @@ export const AI_TOOLS: AiTool[] = [
       '只读本地 guild_msg_table，不发网络。',
     input: z.object({
       nodeId: z.string().min(1).describe('会话 node id（list_guild_direct_sessions 返回）'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_MESSAGE_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_MESSAGE_LIMIT_MAX}）`),
       before: z.string().default('').describe('翻页游标：上一次返回的 nextBefore；不传=最新一页'),
     }),
     run: async ({ nodeId, limit, before }) => {
@@ -5829,7 +6091,13 @@ export const AI_TOOLS: AiTool[] = [
         .max(8)
         .optional()
         .describe('按内容类型过滤：1=文本 2=链接 3=相册 4=语音 5=视频 6=文件 7=位置 8=富媒体'),
-      limit: z.number().int().min(1).max(100).default(30).describe('返回条数上限（最多 100）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_MESSAGE_LIMIT_MAX)
+        .default(30)
+        .describe(`返回条数上限（默认 30，最多 ${MCP_MESSAGE_LIMIT_MAX}）`),
       offset: z.number().int().min(0).default(0).describe('分页偏移'),
     }),
     run: async ({ type, limit, offset }) => {
@@ -6071,12 +6339,18 @@ export const AI_TOOLS: AiTool[] = [
 
   tool({
     name: 'execute_sql',
-    externalDescription:
-      '对当前授权账号的数据库执行单条只读 SELECT 或 WITH 查询，最多返回 1000 行。用 list_databases 查账号库名，使用 get_db_columns 查看字段。不支持全局登录库。',
+    externalDescription: `对当前授权账号的数据库执行单条只读 SELECT 或 WITH 查询（默认返回 ${MCP_SQL_DEFAULT_ROWS} 行，可用 maxRows 调大至 ${MCP_SQL_HARD_MAX_ROWS}）。用 list_databases 查账号库名，使用 get_db_columns 查看字段。不支持全局登录库。`,
     externalInput: z.object({
       dbName: z.string().min(1).describe('list_databases 中 kind 为 account 的文件名'),
       table: z.string().min(1).optional().describe('可选的参考表名'),
       sql: z.string().min(1).describe('单条只读 SELECT 或 WITH 查询'),
+      maxRows: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_SQL_HARD_MAX_ROWS)
+        .optional()
+        .describe(`最多返回行数（默认 ${MCP_SQL_DEFAULT_ROWS}，上限 ${MCP_SQL_HARD_MAX_ROWS}）`),
     }),
     description:
       '在当前 QQ 账号本地数据库里执行一条 SQL 语句（SELECT / INSERT / UPDATE / DELETE / PRAGMA / DDL 等均可）。' +
@@ -6093,8 +6367,17 @@ export const AI_TOOLS: AiTool[] = [
         .describe('数据库文件名（如 msg.db、login.db、bc_09.db），可通过 list_databases 获得'),
       table: z.string().min(1).describe('参考用的表名（仅用于结果上下文，不参与 SQL 执行）'),
       sql: z.string().min(1).describe('要执行的 SQL 语句（可含多条，用 ; 分隔，末尾分号可省略）'),
+      maxRows: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_SQL_HARD_MAX_ROWS)
+        .optional()
+        .describe(
+          `SELECT/WITH 最多返回行数（默认 ${MCP_SQL_DEFAULT_ROWS}，上限 ${MCP_SQL_HARD_MAX_ROWS}）`,
+        ),
     }),
-    run: async ({ dbName, sql, table }) => {
+    run: async ({ dbName, sql, table, maxRows }) => {
       const dbExplorer = services().dbExplorer;
       const external = toolExecutionOptions().externalMcp === true;
       if (
@@ -6119,7 +6402,10 @@ export const AI_TOOLS: AiTool[] = [
       }
 
       try {
-        const result = await dbExplorer.runSql(dbFile.path, sql, external);
+        const result =
+          maxRows !== undefined
+            ? await dbExplorer.runSql(dbFile.path, sql, external, { maxRows })
+            : await dbExplorer.runSql(dbFile.path, sql, external);
         return {
           success: true,
           dbName: dbFile.name,
@@ -6202,32 +6488,52 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'sample_db_table',
     description:
-      '面向本地排障的受控只读库表抽样：按数据库名与表名读取少量样本行（单次最多 50 行），支持按真实列名排序、列投影、游标翻页和轻量关键字筛选。' +
-      '不接收任意 SQL、绝不写库；长文本和 BLOB 自动截断预览，BLOB 可再交给 decode_blob。',
+      `面向本地排障的受控只读库表抽样：按数据库名与表名读取样本行（默认 20 行，最多 ${MCP_SAMPLE_ROWS_MAX} 行），支持按真实列名排序、列投影、游标翻页和轻量关键字筛选。` +
+      '不接收任意 SQL、绝不写库；长文本和 BLOB 默认截断预览（可用 maxTextChars/maxBlobHexChars 调大），BLOB 可再交给 decode_blob。',
     input: z.object({
       dbName: z.string().min(1).describe('数据库文件名（如 nt_msg.db），可用 list_databases 查'),
       table: z.string().min(1).describe('表名或视图名（用 list_db_tables 查询）'),
-      limit: z.number().int().min(1).max(50).default(20).describe('返回行数上限（最多 50）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_SAMPLE_ROWS_MAX)
+        .default(20)
+        .describe(`返回行数上限（默认 20，最多 ${MCP_SAMPLE_ROWS_MAX}）`),
       cursor: z.string().optional().describe('翻页游标（上一页返回的 nextCursor）'),
       orderBy: z.string().min(1).optional().describe('可选排序列名（须为真实列名）'),
       orderDir: z.enum(['asc', 'desc']).default('desc').describe('排序方向（默认 desc）'),
       search: z
         .string()
-        .max(120)
+        .max(512)
         .optional()
         .describe('可选轻量文本筛选（在大表上建议省略以免超时）'),
       columns: z
         .array(z.string().min(1))
-        .max(40)
+        .max(200)
         .optional()
         .describe('可选返回列名子集；省略返回全部列'),
+      maxTextChars: z
+        .number()
+        .int()
+        .min(0)
+        .max(HARD_SAMPLE_TEXT_PREVIEW)
+        .default(DEFAULT_SAMPLE_TEXT_PREVIEW)
+        .describe(`单列文本预览字符上限（默认 ${DEFAULT_SAMPLE_TEXT_PREVIEW}，0=不主动截断）`),
+      maxBlobHexChars: z
+        .number()
+        .int()
+        .min(0)
+        .max(HARD_SAMPLE_BLOB_HEX_PREVIEW)
+        .default(DEFAULT_SAMPLE_BLOB_HEX_PREVIEW)
+        .describe(`BLOB hex 预览字符上限（默认 ${DEFAULT_SAMPLE_BLOB_HEX_PREVIEW}，0=不主动截断）`),
       timeoutMs: z
         .number()
         .int()
         .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
         .max(MAX_HEAVY_QUERY_TIMEOUT_MS)
         .optional()
-        .describe('可选时间预算（毫秒，默认 25000）'),
+        .describe(`可选时间预算（毫秒，默认 ${DEFAULT_SEARCH_TIMEOUT_MS}）`),
     }),
     run: async ({
       dbName,
@@ -6238,6 +6544,8 @@ export const AI_TOOLS: AiTool[] = [
       orderDir,
       search,
       columns,
+      maxTextChars,
+      maxBlobHexChars,
       timeoutMs,
     }) => {
       const dbFile = await accountDbFile(dbName);
@@ -6259,6 +6567,8 @@ export const AI_TOOLS: AiTool[] = [
         orderDir,
         search,
         columns,
+        maxTextChars,
+        maxBlobHexChars,
         signal,
         timeoutMs,
       });
@@ -6319,10 +6629,20 @@ export const AI_TOOLS: AiTool[] = [
         .describe(
           '只读 SQL（SELECT / WITH / EXPLAIN；查表结构用 sqlite_master，查列用 pragma_table_info）',
         ),
+      maxRows: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_SQL_HARD_MAX_ROWS)
+        .optional()
+        .describe(`最多返回行数（默认 ${MCP_SQL_DEFAULT_ROWS}，上限 ${MCP_SQL_HARD_MAX_ROWS}）`),
     }),
-    run: async ({ path, sql }) => {
+    run: async ({ path, sql, maxRows }) => {
       try {
-        const result = await services().dbExplorer.queryPlainSqliteFile(path, sql);
+        const result =
+          maxRows !== undefined
+            ? await services().dbExplorer.queryPlainSqliteFile(path, sql, { maxRows })
+            : await services().dbExplorer.queryPlainSqliteFile(path, sql);
         return { ok: true, path, sql, result };
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
@@ -7448,7 +7768,13 @@ export const AI_TOOLS: AiTool[] = [
       targetUin: z.string().min(1).describe('目标 QQ 号（纯数字；不传查自己）').optional(),
       mode: z.enum(['msgs', 'albums']).default('msgs').describe('msgs=说说列表, albums=相册列表'),
       pos: z.number().int().min(0).default(0).describe('说说翻页偏移（mode=msgs）'),
-      num: z.number().int().min(1).max(50).default(10).describe('说说条数上限（mode=msgs）'),
+      num: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_QZONE_LIMIT_MAX)
+        .default(10)
+        .describe(`说说条数上限（mode=msgs，默认 10，最多 ${MCP_QZONE_LIMIT_MAX}）`),
     }),
     run: async ({ targetUin, mode, pos, num }) => {
       const svc = services().webQuery;
@@ -7620,7 +7946,13 @@ export const AI_TOOLS: AiTool[] = [
         .describe('rank=排行榜（离线可用）, search=搜索（需在线）'),
       keyword: z.string().default('').describe('搜索关键词（mode=search 时必填）'),
       pageIndex: z.number().int().min(1).default(1).describe('排行榜页码（从 1 起，mode=rank）'),
-      pageSize: z.number().int().min(1).max(50).default(20).describe('每页条数'),
+      pageSize: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_QZONE_LIMIT_MAX)
+        .default(20)
+        .describe(`每页条数（默认 20，最多 ${MCP_QZONE_LIMIT_MAX}）`),
     }),
     run: async ({ kind, mode, keyword, pageIndex, pageSize }): Promise<unknown> => {
       requireDevelopmentDressTools();
@@ -7732,7 +8064,13 @@ export const AI_TOOLS: AiTool[] = [
         .array(z.enum(['free', 'paid', 'vip', 'svip']))
         .default([])
         .describe('来源过滤（空=全部）'),
-      limit: z.number().int().min(1).max(200).default(30).describe('每页条数（最多 200）'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(MCP_EMOJI_LIMIT_MAX)
+        .default(30)
+        .describe(`每页条数（默认 30，最多 ${MCP_EMOJI_LIMIT_MAX}）`),
       cursor: z.string().default('').describe('翻页游标（上一页返回的 nextCursor）'),
     }),
     run: async ({ keyword, feeTypes, limit, cursor }) => {

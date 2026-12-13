@@ -1,4 +1,5 @@
-export const ANNOUNCEMENT_REPOSITORY: 'weq-devs/WeQ';
+export const ANNOUNCEMENT_REPOSITORY: 'DevvveQ/WeQ';
+export const ANNOUNCEMENT_SIGNING_REPOSITORY: 'weq-devs/WeQ';
 export const ANNOUNCEMENT_ASSET: 'announcements-v1.json';
 export const ANNOUNCEMENT_URL: string;
 export const MAX_ANNOUNCEMENT_BYTES: number;
@@ -21,7 +22,7 @@ export interface OfficialAnnouncement {
 export interface AnnouncementFeed {
   schemaVersion: 1;
   kind: 'official-announcements';
-  repository: typeof ANNOUNCEMENT_REPOSITORY;
+  repository: typeof ANNOUNCEMENT_REPOSITORY | typeof ANNOUNCEMENT_SIGNING_REPOSITORY;
   revision: number;
   entries: OfficialAnnouncement[];
 }

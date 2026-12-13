@@ -88,7 +88,24 @@ it.each<{
   expect(content).toContain('撤回了这条消息');
   expect(content.includes('漫游')).toBe(showsRoaming);
   const unparsed = messageToTemplate(toMessageWire({ ...wire, elements: [] }), direct, user);
-  expect(unparsed.body.includes('漫游')).toBe(showsRoaming);
+  expect(unparsed.emptyKind).toBe('placeholder');
+  expect(unparsed.body).toBe('[无正文占位]');
+  const unparsedContent = text(
+    renderToStaticMarkup(
+      createElement(MessageRow, { message: unparsed, conversation: direct, user }),
+    ),
+  );
+  expect(unparsedContent).toContain('无正文占位');
+  expect(unparsedContent.includes('漫游')).toBe(showsRoaming);
+  const unknownProtocol = messageToTemplate(
+    toMessageWire({
+      ...wire,
+      elements: [{ type: 'unknown', data: { elementType: 0, protocolTag: 'common:99/7' } }],
+    }),
+    direct,
+    user,
+  );
+  expect(unknownProtocol.body).toBe('[暂未解析的协议元素]');
 });
 
 describe('撤回灰条的精确身份', () => {

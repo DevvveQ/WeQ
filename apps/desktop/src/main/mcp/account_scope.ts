@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { clearMcpSpillFiles } from './response_budget';
 
 export interface ToolExecutionOptions {
   permissionMode?: 'sandbox' | 'unrestricted';
@@ -26,7 +27,10 @@ export function withToolExecutionOptions<T>(options: ToolExecutionOptions, run: 
 const closedAccounts = new WeakSet<object>();
 
 export function invalidateAccountTools(account: object | null): void {
-  if (account) closedAccounts.add(account);
+  if (account) {
+    closedAccounts.add(account);
+    void clearMcpSpillFiles();
+  }
 }
 
 export function assertAccountToolScope(): void {

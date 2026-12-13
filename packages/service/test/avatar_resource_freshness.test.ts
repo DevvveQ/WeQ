@@ -65,11 +65,12 @@ it('两者相差不到一天视为同一张图，仍取大图', async () => {
   expect(hit).toMatchObject({ path: big, variant: 'big', stale: false });
 });
 
-it('只请求缩略图时不会升级成大图', async () => {
+it('只请求缩略图时不会升级成大图，但沿用较新的本地大图时间戳', async () => {
   await put('b', mid);
   const small = await put('s', old);
   const hit = await service.resolveByUidFile('user', UID, 'small');
   expect(hit).toMatchObject({ path: small, variant: 'small', stale: false });
+  expect(hit!.mtimeMs).toBeCloseTo(mid.getTime(), -3);
 });
 
 it('请求的变体缺失时退回另一个，不算过期', async () => {

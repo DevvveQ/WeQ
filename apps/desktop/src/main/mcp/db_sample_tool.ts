@@ -1,10 +1,13 @@
 import type { DbCell } from '@weq/service';
 import type { AccountServices } from '../context/app_context';
 import { DEFAULT_SEARCH_TIMEOUT_MS, isBudgetTimeout, runHeavyMcpQuery } from './heavy_query_guard';
-
-const MAX_SAMPLE_ROWS = 50;
-const MAX_TEXT_PREVIEW = 240;
-const MAX_BLOB_HEX_PREVIEW = 128;
+import {
+  DEFAULT_SAMPLE_BLOB_HEX_PREVIEW,
+  DEFAULT_SAMPLE_TEXT_PREVIEW,
+  HARD_SAMPLE_BLOB_HEX_PREVIEW,
+  HARD_SAMPLE_TEXT_PREVIEW,
+  MCP_SAMPLE_ROWS_MAX,
+} from './limits';
 
 export interface SampleDbTableOptions {
   dbPath: string;
@@ -16,38 +19,52 @@ export interface SampleDbTableOptions {
   orderDir: 'asc' | 'desc';
   search?: string;
   columns?: string[];
+  maxTextChars?: number;
+  maxBlobHexChars?: number;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
 
-function summarizeCell(cell: DbCell): unknown {
+function summarizeCell(cell: DbCell, maxTextChars: number, maxBlobHexChars: number): unknown {
   if (cell === null) return null;
   if (typeof cell === 'number') return cell;
   if (typeof cell === 'string') {
-    return cell.length > MAX_TEXT_PREVIEW
-      ? `${cell.slice(0, MAX_TEXT_PREVIEW)}…（共 ${cell.length} 字）`
+    return maxTextChars > 0 && cell.length > maxTextChars
+      ? `${cell.slice(0, maxTextChars)}…（共 ${cell.length} 字）`
       : cell;
   }
   if (cell.t === 'int') return cell.v;
+  const truncated = maxBlobHexChars > 0 && cell.hex.length > maxBlobHexChars;
   return {
     type: 'blob',
     bytes: cell.bytes,
-    hexPreview:
-      cell.hex.length > MAX_BLOB_HEX_PREVIEW
-        ? `${cell.hex.slice(0, MAX_BLOB_HEX_PREVIEW)}…`
-        : cell.hex,
-    truncated: cell.hex.length > MAX_BLOB_HEX_PREVIEW,
+    hexPreview: truncated ? `${cell.hex.slice(0, maxBlobHexChars)}…` : cell.hex,
+    truncated,
   };
 }
 
 /**
  * 面向本地排障的受控只读库表抽样：
  * - 不接受任意 SQL，表名、排序列、筛选列全部对照实时 schema 校验；
- * - 强制行数上限（<= 50）与大文本/BLOB 截断；
+ * - 默认按温和预览截断大文本/BLOB，也允许调用方显式传更大 limit / maxTextChars / maxBlobHexChars；
  * - 在后台 bulk 优先级与时间预算内执行，不干扰桌面端交互。
  */
 export async function sampleDbTableForTool(svc: AccountServices, opts: SampleDbTableOptions) {
-  const limit = Math.min(MAX_SAMPLE_ROWS, Math.max(1, Math.floor(opts.limit)));
+  const limit = Math.min(MCP_SAMPLE_ROWS_MAX, Math.max(1, Math.floor(opts.limit)));
+  const maxTextChars =
+    opts.maxTextChars === 0
+      ? 0
+      : Math.min(
+          HARD_SAMPLE_TEXT_PREVIEW,
+          Math.max(1, Math.floor(opts.maxTextChars ?? DEFAULT_SAMPLE_TEXT_PREVIEW)),
+        );
+  const maxBlobHexChars =
+    opts.maxBlobHexChars === 0
+      ? 0
+      : Math.min(
+          HARD_SAMPLE_BLOB_HEX_PREVIEW,
+          Math.max(1, Math.floor(opts.maxBlobHexChars ?? DEFAULT_SAMPLE_BLOB_HEX_PREVIEW)),
+        );
   const timeoutMs = opts.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
 
   return runHeavyMcpQuery({ timeoutMs, signal: opts.signal }, async (ctx) => {
@@ -98,7 +115,7 @@ export async function sampleDbTableForTool(svc: AccountServices, opts: SampleDbT
         const record: Record<string, unknown> = {};
         for (const idx of selectedIndices) {
           const name = schemaColumns[idx]!.name;
-          record[name] = summarizeCell(cells[idx] ?? null);
+          record[name] = summarizeCell(cells[idx] ?? null, maxTextChars, maxBlobHexChars);
         }
         return record;
       });
@@ -115,7 +132,7 @@ export async function sampleDbTableForTool(svc: AccountServices, opts: SampleDbT
         hint:
           rows.length === 0
             ? '当前条件没有抽样到行数据。'
-            : '只读抽样（单次最多 50 行，长文本与 BLOB 已截断）；BLOB 如需解码请将 hexPreview 或原列交给 decode_blob。',
+            : '只读抽样（长文本与 BLOB 默认截断，可用 maxTextChars/maxBlobHexChars 调大）；BLOB 如需解码请将 hexPreview 或原列交给 decode_blob。',
       };
     } catch (error) {
       if (isBudgetTimeout(error, ctx.budgetSignal, opts.signal)) {

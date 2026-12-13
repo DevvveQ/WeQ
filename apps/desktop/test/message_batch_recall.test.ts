@@ -212,12 +212,7 @@ describe('消息多选撤回', () => {
     await clickText('撤回');
     expect(rpc.recall).toHaveBeenCalledTimes(1);
     expect(rpc.recall.mock.calls[0]![0]).toEqual(expect.objectContaining({ sequence: 42 }));
-    expect(useToast.getState().toasts).toEqual([
-      expect.objectContaining({
-        tone: 'success',
-        title: '已提交撤回请求',
-      }),
-    ]);
+    expect(useToast.getState().toasts).toEqual([]);
     expect(f.button()).toBeDefined();
     expect(f.state().ids).toEqual(['1', '2']);
   });
@@ -243,6 +238,7 @@ describe('消息多选撤回', () => {
     );
     expect(f.state().mode).toBe(false);
     expect(f.host.querySelector('[data-message-id="1"]')).not.toBeNull();
+    expect(useToast.getState().toasts).toEqual([]);
   });
   it('混合选区先说明不可撤回项，仅提交支持项并保留其余选择', async () => {
     const f = mount({ overrides: [{}, { senderId: 'u_peer' }] });

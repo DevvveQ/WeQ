@@ -2,9 +2,8 @@ import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { htmlPlainText } from '@weq/service';
 import type { MailDetail, MailSummary, QQMailService } from '@weq/service/mail';
 import { basename } from 'node:path';
+import { DEFAULT_MAIL_BODY_CHARS, DEFAULT_MAIL_MAX_LINKS, HARD_MAIL_BODY_CHARS } from './limits';
 
-const MAX_BODY_LENGTH = 24_000;
-const MAX_LINKS = 100;
 export const MCP_MAIL_ATTACHMENT_LIMIT = 64 * 1024 * 1024;
 export const MCP_MAIL_ATTACHMENT_ROUTE = '/mail/attachments/';
 const ignoredTags = new Set(['script', 'style', 'template', 'noscript', 'iframe', 'object', 'svg']);
@@ -27,7 +26,7 @@ function httpsLinks(html: string, hosts: string[]): string[] {
   const allowed = new Set(hosts.map((host) => host.toLowerCase()));
   const links = new Set<string>();
   function visit(node: DefaultTreeAdapterMap['node'], depth: number): void {
-    if (depth > 128 || links.size >= MAX_LINKS) return;
+    if (depth > 128 || links.size >= DEFAULT_MAIL_MAX_LINKS) return;
     if ('tagName' in node) {
       if (
         ignoredTags.has(node.tagName) ||
@@ -64,14 +63,19 @@ function httpsLinks(html: string, hosts: string[]): string[] {
 export function mailDetailForTool(
   detail: MailDetail & { bodyAvailable: boolean },
   linkHosts: string[],
+  maxChars = DEFAULT_MAIL_BODY_CHARS,
 ) {
   const text = detail.bodyAvailable ? htmlPlainText(detail.html) : '';
+  const limit =
+    maxChars <= 0
+      ? HARD_MAIL_BODY_CHARS
+      : Math.min(HARD_MAIL_BODY_CHARS, Math.max(1, Math.floor(maxChars)));
   return {
     ...mailSummaryForTool(detail),
     recipients: detail.to,
     bodyAvailable: detail.bodyAvailable,
-    text: text.slice(0, MAX_BODY_LENGTH),
-    truncated: text.length > MAX_BODY_LENGTH,
+    text: text.slice(0, limit),
+    truncated: text.length > limit,
     links: detail.bodyAvailable ? httpsLinks(detail.html, linkHosts) : [],
     attachments: detail.attachments.map(({ id, name, size, big, available }) => ({
       id,

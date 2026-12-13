@@ -8,21 +8,37 @@ import {
 import { avatarFetchUrl } from '../lib/resourceUrl';
 import { useDataSaver } from '../lib/dataSaver';
 
-const revisions = new Map<string, number>();
+interface AvatarRevision {
+  rev: number;
+  remote: boolean;
+  at: number;
+}
+
+const revisions = new Map<string, AvatarRevision>();
 const listeners = new Set<() => void>();
 let serial = Date.now();
+const REVALIDATE_COOLDOWN_MS = 30_000;
 
 export function refreshGroupAvatar(groupCode: string): void {
-  refreshAvatar(`group:${groupCode}`);
+  refreshAvatar(`group:${groupCode}`, true);
 }
 
 export function refreshUserAvatar(uin: string): void {
-  refreshAvatar(`user:${uin}`);
+  refreshAvatar(`user:${uin}`, true);
 }
 
-function refreshAvatar(key: string): void {
+/** 仅让已挂载的本地头像桥重新向主进程校验（不强制回源 CDN），同步名片与会话列表头像。 */
+export function revalidateUserAvatar(uin: string): void {
+  const key = qqAvatarIdentityForUin(uin);
+  if (!key) return;
+  const prev = revisions.get(key);
+  if (prev && Date.now() - prev.at < REVALIDATE_COOLDOWN_MS) return;
+  refreshAvatar(key, false);
+}
+
+function refreshAvatar(key: string, remote: boolean): void {
   revisions.delete(key);
-  revisions.set(key, ++serial);
+  revisions.set(key, { rev: ++serial, remote, at: Date.now() });
   if (revisions.size > 128) revisions.delete(revisions.keys().next().value!);
   for (const listener of listeners) listener();
 }
@@ -47,13 +63,16 @@ export function useAvatarUrl(
   // 立即重拼 URL；省流关闭时该开关不影响 URL，无需订阅。
   useDataSaver((state) => state.enabled && state.behavior.dataSaverAvatars);
   const key = qqAvatarIdentity(src) ?? qqAvatarIdentityForUin(uin);
-  const getSnapshot = () => (key ? (revisions.get(key) ?? 0) : 0);
+  const getSnapshot = () => (key ? revisions.get(key) : undefined);
   const revision = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   let resolved = wrap || key ? cachedAvatarUrl(src, limited ? 'small' : variant) : (src ?? null);
   if (!revision || !resolved) return resolved;
   // CDN 直连偏好下，显式修改后的这一次刷新仍经本地桥强制回源。
-  if (/^https?:/i.test(resolved)) resolved = avatarFetchUrl(resolved);
-  const url = new URL(refreshAvatarUrl(resolved, revision)!, 'https://weq.invalid');
+  if (revision.remote && /^https?:/i.test(resolved)) resolved = avatarFetchUrl(resolved);
+  const refreshed = refreshAvatarUrl(resolved, revision.rev);
+  if (!refreshed) return resolved;
+  if (!revision.remote) return refreshed;
+  const url = new URL(refreshed, 'https://weq.invalid');
   url.searchParams.set('_weq_avatar_remote', '1');
   return resolved.startsWith('/') ? `${url.pathname}${url.search}` : url.href;
 }

@@ -80,6 +80,7 @@ export const preferenceDefaults = {
   showMessageTime: false,
   showMessageDate: false,
   showMessageSeq: false,
+  showEmptyMessages: false,
   groupConsecutiveMessages: false,
   showUnreadDivider: false,
   showReadingPositionButton: true,

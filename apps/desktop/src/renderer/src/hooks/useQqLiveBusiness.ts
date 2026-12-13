@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { client, trpc } from '../trpc/client';
 import { essenceSource, useQQEssence } from '../state/qqEssence';
 import { useStableCallback } from './useStableCallback';
@@ -6,6 +7,7 @@ import type { QQWriteBinding } from './useQQWriteSession';
 
 export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, selfUid: string) {
   const utils = trpc.useUtils();
+  const queryClient = useQueryClient();
   const uin = binding?.expectedAccountUin;
   const configId = binding?.expectedAccountConfigId;
   const source = essenceSource(binding);
@@ -76,6 +78,9 @@ export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, 
               });
               queueRefresh(`friend:${event.uid}`, () => {
                 void utils.account.getProfile.invalidate({ uid: event.uid });
+                void queryClient.invalidateQueries({
+                  queryKey: ['contact-profile', uin, configId, event.uid],
+                });
                 void utils.account.getProfilesByUids.invalidate(binding, {
                   predicate(query) {
                     const key = query.queryKey[1] as { input?: { uids?: string[] } } | undefined;
@@ -161,7 +166,7 @@ export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, 
       clearTyping();
       sub.unsubscribe();
     };
-  }, [uin, configId, source, queryUtils, activePeer, currentUser]);
+  }, [uin, configId, source, queryClient, queryUtils, activePeer, currentUser]);
 
   useEffect(() => {
     if (!typingRef.current || typingRef.current.uid === peer) return;

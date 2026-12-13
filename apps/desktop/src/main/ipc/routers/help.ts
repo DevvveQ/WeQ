@@ -379,7 +379,7 @@ export const helpRouter = router({
           'issue',
           'create',
           '-R',
-          'weq-devs/WeQ',
+          'DevvveQ/WeQ',
           '--title',
           input.title,
           '--body-file',

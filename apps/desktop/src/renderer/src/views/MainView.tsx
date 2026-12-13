@@ -2734,17 +2734,33 @@ function MainWorkspace(): ReactElement {
               BigInt(row.msgSeq) <= BigInt(end),
           );
           if (rows.length > 0) {
-            setLoaded((current) =>
-              mergeRoamingTimeline(
-                kind,
-                current,
-                rows.map((row) => ({
-                  ...toMessageWire(row),
-                  source: 'roaming' as const,
-                })),
-              ),
-            );
-            return;
+            const incoming = rows.map((row) => ({
+              ...toMessageWire(row),
+              source: 'roaming' as const,
+            }));
+            setLoaded((current) => mergeRoamingTimeline(kind, current, incoming));
+            const hasVisible =
+              preferenceValue('showEmptyMessages') ||
+              incoming.some((row) => isRenderableMessage(row));
+            if (hasVisible) return;
+            if (result.nextStartSeq === null) {
+              setResolvedGaps((current) => {
+                const next = new Set(current);
+                next.add(`gap:${gap.previousSeq}:${gap.currentSeq}`);
+                return next;
+              });
+              if (!automatic) {
+                notify({
+                  tone: 'info',
+                  durationKind: 'success',
+                  message:
+                    '该缺口均为无正文或已删除记录，可在「外观 → 消息显示」开启「显示无正文消息」查看。',
+                });
+              }
+              return;
+            }
+            start = result.nextStartSeq;
+            continue;
           }
           if (result.messages.length > 0) {
             if (!automatic)
@@ -5090,6 +5106,7 @@ function MainWorkspace(): ReactElement {
       ? conversationDisplayKey(historicalNameTarget.kind, historicalNameTarget.conv)
       : undefined,
   );
+  const showEmptyMessages = usePreferenceValue('showEmptyMessages');
   const withRecordedSenderName = useRecordedSenderNameProjection(
     showHistoricalNames &&
       messagesTabActive &&
@@ -5637,7 +5654,7 @@ function MainWorkspace(): ReactElement {
         : mapped;
     };
     const real = displayWires
-      .filter((message) => isRenderableMessage(message))
+      .filter((message) => showEmptyMessages || isRenderableMessage(message))
       .map((message) => {
         const cached = messageTemplateCache.get(message);
         const hasReply = message.elements.some(
@@ -5730,6 +5747,7 @@ function MainWorkspace(): ReactElement {
     return mapped;
   }, [
     showHistoricalNames,
+    showEmptyMessages,
     messageScope,
     displayWires,
     selectedConversation,
@@ -5749,6 +5767,17 @@ function MainWorkspace(): ReactElement {
     messageReplyIndex,
     profileByUid,
   ]);
+
+  const knownEmptySeqs = useMemo(() => {
+    if (showEmptyMessages) return undefined;
+    const seqs = new Set<string>();
+    for (const message of displayWires) {
+      if (!isRenderableMessage(message) && message.msgSeq) {
+        seqs.add(message.msgSeq);
+      }
+    }
+    return seqs.size > 0 ? seqs : undefined;
+  }, [displayWires, showEmptyMessages]);
 
   useEffect(() => {
     if (!selectedConversation || !outgoingEchoes.size) return;
@@ -12915,6 +12944,7 @@ function MainWorkspace(): ReactElement {
                             onConsumeUnreadDock={onConsumeUnreadDock}
                             missingJumpSeq={missingJumpSeq}
                             resolvedGapIds={resolvedGaps}
+                            knownEmptySeqs={knownEmptySeqs}
                           />
                         </div>
                       </div>

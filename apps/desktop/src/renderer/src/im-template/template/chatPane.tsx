@@ -49,14 +49,13 @@ import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { WindowedList } from '../../components/WindowedList';
 import { observeConversationPaging } from '../../lib/conversationPaging';
 import { isDataline } from '../../lib/deviceAvatar';
-import { isDatalineUid } from '@weq/codec';
+import { isDatalineUid, isGroupTempChatType } from '@weq/codec';
 import { MessageImageProgress, MessageSelectionBar } from '../../components/MessageSelectionBar';
 import { MessageHistoryClosingContext } from '../../components/MessageHistorySurface.shared';
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
-import { messageNotificationSource } from '../../lib/notificationNavigation.shared';
 import { sendTargetOf } from '../../lib/conversationIdentity';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
@@ -806,6 +805,8 @@ export type ChatPaneProps = {
    * 记下来传进来，这里就不再渲染对应提示条；刷新 / 重开会话后重新判断。
    */
   resolvedGapIds?: ReadonlySet<string>;
+  /** 隐藏无正文消息时，已知已占位的空消息 seq，避免被误算成缺失消息。 */
+  knownEmptySeqs?: ReadonlySet<string>;
 };
 
 export function ChatPane(props: ChatPaneProps) {
@@ -921,6 +922,7 @@ function ChatPaneContent({
   onConsumeUnreadDock,
   missingJumpSeq,
   resolvedGapIds,
+  knownEmptySeqs,
   headerActions,
   peerTyping,
   settingsLabel = '会话设置',
@@ -950,6 +952,11 @@ function ChatPaneContent({
     conversation?.type === 'direct' &&
       ((conversation.chatType !== undefined && isDataline(conversation.chatType)) ||
         isDatalineUid(conversation.id)),
+  );
+  const groupTemp = Boolean(
+    conversation?.type === 'direct' &&
+      ((conversation.chatType !== undefined && isGroupTempChatType(conversation.chatType)) ||
+        conversation.tempSourceGroupCode),
   );
   const exportSelection = conversationExportSelection(conversation);
   const qqUnavailable = restrictedSource ? `${sourceLabel}暂不支持此 QQ 功能` : undefined;
@@ -1714,7 +1721,12 @@ function ChatPaneContent({
       const previousSeq = previous.msgSeq;
       const currentSeq = message.msgSeq;
       const deleted = hasHiddenDeletionBetween(previousSeq, currentSeq);
-      let count = messageGapCount(previous, message, selectionMode || deleted || autoFetchGaps);
+      let count = messageGapCount(
+        previous,
+        message,
+        selectionMode || deleted || autoFetchGaps,
+        knownEmptySeqs,
+      );
       // 跳转落在默认隐藏的单条缺口时，仍给这次跳转一个拉取入口。
       if (
         count === 0 &&
@@ -1746,6 +1758,7 @@ function ChatPaneContent({
     missingJumpSeq,
     canShowMissingJumpGap,
     resolvedGapIds,
+    knownEmptySeqs,
   ]);
   const unreadCount = conversation?.unreadCount;
   const { firstSeq, lastSeq } = unreadDividerRange ?? {};
@@ -3683,7 +3696,7 @@ function ChatPaneContent({
     };
   }
 
-  /** 撤回一条消息。不做乐观渲染，只把结果 toast 出来，等 QQ 同步翻新会话。 */
+  /** 撤回一条消息。不做乐观渲染，失败时提示，成功等 QQ 同步翻新会话并由消息下方撤回标记反馈。 */
   function recallMessageFor(
     message: Message,
     options?: {
@@ -3765,15 +3778,7 @@ function ChatPaneContent({
     return new Promise((resolve) => {
       recallMessage.mutate(params, {
         onSettled: finish,
-        onSuccess: () => {
-          pushToast({
-            tone: 'success',
-            title: '已提交撤回请求',
-            detail: '以 QQ 后续同步结果为准。',
-            source: messageNotificationSource(conversation, message, recallBinding ?? undefined),
-          });
-          resolve(true);
-        },
+        onSuccess: () => resolve(true),
         onError: (error) => {
           pushToast({
             tone: 'error',
@@ -3846,13 +3851,13 @@ function ChatPaneContent({
             selectionAnchor.current = null;
         }
       }
-      pushToast({
-        tone: failed ? 'warning' : 'success',
-        title: `已提交 ${processed.length} 条撤回请求${failed ? `，${failed} 条未完成` : ''}`,
-        detail: failed
-          ? `已停止后续提交，${messages.length - processed.length} 条消息保留在选区中，不会自动重试。以 QQ 后续同步结果为准。`
-          : '以 QQ 后续同步结果为准。',
-      });
+      if (failed) {
+        pushToast({
+          tone: 'warning',
+          title: `已提交 ${processed.length} 条撤回请求，${failed} 条未完成`,
+          detail: `已停止后续提交，${messages.length - processed.length} 条消息保留在选区中，不会自动重试。以 QQ 后续同步结果为准。`,
+        });
+      }
     } finally {
       if (recallRun.current === token) {
         recallRun.current = null;
@@ -8115,7 +8120,7 @@ function ChatPaneContent({
                 <CirclePlus size={28} />
               </button>
             ) : null}
-            {conversation.type === 'direct' && !restrictedSource && !dataLine && (
+            {conversation.type === 'direct' && !restrictedSource && !dataLine && !groupTemp && (
               <TypingStatus
                 key={conversation.id}
                 uid={conversation.otherUser.id}

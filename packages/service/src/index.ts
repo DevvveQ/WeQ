@@ -61,6 +61,12 @@ export {
   DebugReadUnavailableError,
 } from './common/credential_repair';
 export type { OnlineCredentialIssue } from './common/credential_repair';
+export {
+  classifyEmptyProtocolRaw,
+  classifyLocalEmptyMessage,
+  isDeletedGroupObservationRaw,
+} from './common/empty_message';
+export type { EmptyMessageKind } from './common/empty_message';
 
 export {
   UserConfigService,
@@ -112,7 +118,7 @@ export type {
 } from './bootstrap/user_config';
 export { AgentLabConfigService } from './bootstrap/agentlab_config';
 
-export { MediaCacheService } from './bootstrap/media_cache';
+export { MediaCacheService, ttlForSubdir } from './bootstrap/media_cache';
 export type {
   AvatarCacheService,
   AvatarBlob,

@@ -248,6 +248,6 @@ mac:
 # 只上传到草稿；全部平台及检查完成后由 release 工作流统一公开。
 publish:
   provider: github
-  owner: weq-devs
+  owner: DevvveQ
   repo: WeQ
   releaseType: draft
