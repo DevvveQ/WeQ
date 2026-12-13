@@ -4,6 +4,7 @@ import type { MfCardPreview } from '../../components/mergeForward/model';
 import type { MessageBubbleSkin, RecallInfo } from '@weq/service';
 import type { Message, ProfileExtInfo } from '../../im-template/template';
 import type { SetEmojiItem } from '@weq/codec';
+import type { EmptyMessageKind } from '@weq/service';
 
 export type RecentContactWire = {
   chatType: string | number;
@@ -121,6 +122,7 @@ export type MessageWire = {
   senderUin: string;
   sendTime: string;
   elements: unknown[];
+  emptyKind?: EmptyMessageKind;
   /** Sticker reactions (贴表情, column 40062); group-only, omitted when none. */
   setEmojiList?: SetEmojiItem[];
   /** Deleted origin: 'weq' (restorable) or 'qq' (native recall, not). */
@@ -160,6 +162,7 @@ export type ChatMsgWire = {
   senderUin: string;
   sendTime: string;
   elements: unknown[];
+  emptyKind?: EmptyMessageKind;
   setEmojiList?: SetEmojiItem[];
   deletedKind?: 'weq' | 'qq';
   recall?: RecallInfo;

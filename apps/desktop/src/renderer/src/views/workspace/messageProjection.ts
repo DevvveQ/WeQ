@@ -10,6 +10,8 @@ import { isFlashPhotoPlaceholderText } from '../../lib/flashPhoto';
 import { TipGroupElementType } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { seedMessageBubbles, messageBubble } from '../../lib/messageBubbles';
+import type { EmptyMessageKind } from '@weq/service';
+import { EMPTY_MESSAGE_LABELS } from '../../components/EmptyMessageTip';
 import type { Conversation, GroupMember, Message, User } from '../../im-template/template';
 import type { SetEmojiItem } from '@weq/codec';
 import { flashTransferTitle } from '../../components/QqFlashTransfer.shared';
@@ -245,16 +247,21 @@ export function messageToTemplate(
   // else's message (sameSender === false). Group → memberMap by uid; c2c → the
   // peer (the only other party). Falls back to a generic label in the bubble.
   const recallRevokerName = resolveRecallRevokerName(message, conversation, memberMap, profiles);
+  const emptyKind = isRenderableMessage(message) ? undefined : resolveEmptyMessageKind(message);
   let body = messageBody(message.elements);
-  if (!body && message.sourceFormat) {
+  if (emptyKind) {
+    body = `[${EMPTY_MESSAGE_LABELS[emptyKind]}]`;
+  } else if (!body && message.sourceFormat) {
     body =
       showsRoamingSource(message) && message.elements.length === 0
         ? '[漫游空消息]'
         : '[消息内容暂未解析]';
   }
+  const hasValidTime = Boolean(message.sendTime && message.sendTime !== '0');
   return {
     id: timelineRowKey(message),
     sourceFormat: message.sourceFormat,
+    ...(emptyKind ? { emptyKind } : {}),
     localSent: message.localSent,
     sentFromWeq: message.sentFromWeq,
     livePush: message.livePush,
@@ -269,7 +276,7 @@ export function messageToTemplate(
     // 闪照：本地库只剩一句兜底文案（元素本体从没落库）。打上标记，让聊天窗按需走
     // 协议拉取把真正的元素补回来；拉不到就继续显示这句话。
     ...(isFlashPhotoPlaceholder(message.elements) ? { flashPhotoPlaceholder: true } : {}),
-    createdAt: toIsoTime(message.sendTime),
+    createdAt: emptyKind === 'deleted' && !hasValidTime ? '' : toIsoTime(message.sendTime),
     // Raw render-view elements for the QQ face renderer (qqFaceMessageRenderer).
     // `body` stays the text fallback for previews and non-face messages.
     qqElements: elements,
@@ -538,8 +545,19 @@ export const RENDERABLE_ELEMENT_TYPES = new Set<string>([
  * skip the bubble entirely. (Note: messages with at least one renderable
  * element still pass even if other elements are unknown.)
  */
+export function resolveEmptyMessageKind(message: MessageWire): EmptyMessageKind {
+  if (message.emptyKind) return message.emptyKind;
+  const elements = message.elements ?? [];
+  if (elements.length === 0) return 'placeholder';
+  return 'unsupported';
+}
+
+export function isEmptyMessage(message: MessageWire): boolean {
+  return !isRenderableMessage(message);
+}
+
 export function isRenderableMessage(message: MessageWire): boolean {
-  if (message.sourceFormat) return true;
+  if (message.emptyKind) return false;
   const elements = message.elements ?? [];
   const hasRenderableElement = elements.some((el) => {
     const type = (el as RenderElementWire | null)?.type;
@@ -547,12 +565,6 @@ export function isRenderableMessage(message: MessageWire): boolean {
   });
   if (hasRenderableElement) return true;
   if (messageBody(elements) !== '') return true;
-  console.warn('[unsupported-message] dropping message with no renderable content', {
-    msgId: message.msgId,
-    msgSeq: message.msgSeq,
-    senderUid: message.senderUid,
-    elementTypes: elements.map((el) => (el as RenderElementWire | null)?.type ?? null),
-  });
   return false;
 }
 

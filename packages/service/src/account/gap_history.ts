@@ -40,6 +40,7 @@ import type { RecallInfo } from './msg';
 import type { RecallArchive } from './recall_archive';
 import { compareMessageOrder, isDatalineUid } from '@weq/codec';
 import { mergeRoamingTimeline } from '../common/roaming_timeline';
+import type { EmptyMessageKind } from '../common/empty_message';
 import type { RecallMessageParams } from './group_moderation';
 
 /** 单个物理请求的最大 seq 跨度，不是消息条数承诺。 */
@@ -74,6 +75,8 @@ export interface GapFetchedMessage {
   sendTime: string;
   /** 已提升为渲染视图（{ type, data }）的元素列表。 */
   elements: RenderElement[];
+  /** 无正文消息的类型标记（系统占位 / 已撤回空壳 / 群聊已删除槽 / 暂未解析）。 */
+  emptyKind?: EmptyMessageKind;
   /** 旧缓存中可能没有字体原值。 */
   decoration?: Pick<MsgDecoration, 'bubbleId' | 'fontId' | 'widgetId'> &
     Partial<Pick<MsgDecoration, 'fontId1Raw' | 'fontId2Raw' | 'fontSizeRaw'>>;
@@ -249,8 +252,14 @@ export class GapHistoryService {
       (await this.recallArchive?.query(kind, conv, startSeq, endSeq, limit, descending, cursor)) ??
       []
     ).filter((row) => !this.deleted?.isHiddenCached(row));
-    if (!archived.length) return rows;
-    return mergeRoamingTimeline(kind, [], [...archived, ...rows], {
+    const deletedSlots =
+      kind === 'group'
+        ? await this.cache.queryDeletedGroupSlots(conv, startSeq, endSeq, limit, descending)
+        : [];
+    const existingSeqs = new Set([...rows, ...archived].map((row) => row.msgSeq));
+    const extraSlots = deletedSlots.filter((slot) => !existingSeqs.has(slot.msgSeq));
+    if (!archived.length && !extraSlots.length) return rows;
+    return mergeRoamingTimeline(kind, [], [...archived, ...rows, ...extraSlots], {
       descending,
       limit,
       allowZeroSeq: startSeq === 0 && kind === 'c2c' && isDatalineUid(conv),
@@ -479,7 +488,21 @@ export class GapHistoryService {
     const windowEnd = Math.min(endSeq, startSeq + SERVER_MAX_WINDOW - 1);
     const specialMessage = options.specialMessage;
     const readCache = async () => {
-      if (!specialMessage) return this.cache.query(kind, conv, startSeq, windowEnd, kind === 'c2c');
+      if (!specialMessage) {
+        const rows = await this.cache.query(kind, conv, startSeq, windowEnd, kind === 'c2c');
+        if (kind !== 'group') return rows;
+        const deletedSlots = await this.cache.queryDeletedGroupSlots(
+          conv,
+          startSeq,
+          windowEnd,
+          SERVER_MAX_WINDOW,
+          false,
+        );
+        if (!deletedSlots.length) return rows;
+        const existingSeqs = new Set(rows.map((row) => row.msgSeq));
+        const extra = deletedSlots.filter((slot) => !existingSeqs.has(slot.msgSeq));
+        return extra.length ? [...rows, ...extra].sort(compareMessageOrder) : rows;
+      }
       const candidates = await this.cache.matchingMessage(kind, conv, startSeq, (row) =>
         projectSpecialMessage(row, specialMessage),
       );

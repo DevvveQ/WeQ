@@ -289,13 +289,14 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBe('friendly');
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(74);
+    expect(items).toHaveLength(75);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
     expect(config.getSetting('startupPage')).toBe('messages');
     await api.applyPreset({ preset: 'geek', revision });
     expect(await api.presetMatch()).toBe('geek');
     const result = config.getSettings();
     expect(result.sharedPreferences.client).toMatchObject({
+      showEmptyMessages: true,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
     });

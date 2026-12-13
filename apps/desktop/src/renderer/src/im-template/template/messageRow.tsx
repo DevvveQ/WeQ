@@ -19,6 +19,8 @@ import { GrayTipXmlMessage } from '../../components/GrayTipXmlMessage';
 import { GrayTipFileRecvMessage } from '../../components/GrayTipFileRecvMessage';
 import { GrayTipTempSessionMessage } from '../../components/GrayTipTempSessionMessage';
 import { GroupCallEndedMessage } from '../../components/GroupCallEndedMessage';
+import { EmptyMessageTip } from '../../components/EmptyMessageTip';
+import type { EmptyMessageKind } from '@weq/service';
 import { QqDynamic } from '../../components/QqDynamic';
 import { qqDynamicElementProps } from '../../components/QqDynamic.shared';
 import { SystemMessageContent } from '../../components/MessageProvenance';
@@ -96,6 +98,15 @@ export function GrayTipLine({
       return <GrayTipTempSessionMessage element={gt.el as never} conversation={conversation} />;
     case 'groupCallEnded':
       return <GroupCallEndedMessage element={gt.el as never} />;
+    case 'emptyMessage':
+      return (
+        <EmptyMessageTip
+          emptyKind={(gt.el.data?.emptyKind as EmptyMessageKind | undefined) ?? 'unsupported'}
+          message={message}
+          conversation={conversation}
+          user={user}
+        />
+      );
     case 'qqDynamic': {
       const d = (gt.el.data ?? {}) as Record<string, unknown>;
       return (
@@ -258,6 +269,7 @@ export const MessageRow = memo(function MessageRow({
           message={message}
           alwaysShowTime={alwaysShowTime}
           alwaysShowDate={alwaysShowDate}
+          showMetadata={gt.kind === 'emptyMessage'}
         >
           <GrayTipLine
             gt={gt}

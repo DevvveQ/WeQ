@@ -805,6 +805,8 @@ export type ChatPaneProps = {
    * 记下来传进来，这里就不再渲染对应提示条；刷新 / 重开会话后重新判断。
    */
   resolvedGapIds?: ReadonlySet<string>;
+  /** 隐藏无正文消息时，已知已占位的空消息 seq，避免被误算成缺失消息。 */
+  knownEmptySeqs?: ReadonlySet<string>;
 };
 
 export function ChatPane(props: ChatPaneProps) {
@@ -920,6 +922,7 @@ function ChatPaneContent({
   onConsumeUnreadDock,
   missingJumpSeq,
   resolvedGapIds,
+  knownEmptySeqs,
   headerActions,
   peerTyping,
   settingsLabel = '会话设置',
@@ -1718,7 +1721,12 @@ function ChatPaneContent({
       const previousSeq = previous.msgSeq;
       const currentSeq = message.msgSeq;
       const deleted = hasHiddenDeletionBetween(previousSeq, currentSeq);
-      let count = messageGapCount(previous, message, selectionMode || deleted || autoFetchGaps);
+      let count = messageGapCount(
+        previous,
+        message,
+        selectionMode || deleted || autoFetchGaps,
+        knownEmptySeqs,
+      );
       // 跳转落在默认隐藏的单条缺口时，仍给这次跳转一个拉取入口。
       if (
         count === 0 &&
@@ -1750,6 +1758,7 @@ function ChatPaneContent({
     missingJumpSeq,
     canShowMissingJumpGap,
     resolvedGapIds,
+    knownEmptySeqs,
   ]);
   const unreadCount = conversation?.unreadCount;
   const { firstSeq, lastSeq } = unreadDividerRange ?? {};

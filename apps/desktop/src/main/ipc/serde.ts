@@ -43,7 +43,11 @@ import {
   type RenderGuildDirectMsg,
 } from '@weq/service';
 import type { GroupNotice, GroupTodoView, HiddenSessionSummary } from '@weq/service';
-import { forwardCacheIdentity } from '@weq/service';
+import {
+  classifyLocalEmptyMessage,
+  forwardCacheIdentity,
+  type EmptyMessageKind,
+} from '@weq/service';
 
 export interface UserProfileWire {
   uid: string;
@@ -309,6 +313,8 @@ export interface ChatMsgWire {
   senderUin: string;
   sendTime: string;
   elements: unknown[];
+  /** 无正文消息的类型标记（系统占位 / 已撤回空壳 / 群聊已删除槽 / 暂未解析）。 */
+  emptyKind?: EmptyMessageKind;
   /** Sticker reactions (贴表情, column 40062); group-only, omitted when none. */
   setEmojiList?: SetEmojiItem[];
   /**
@@ -445,6 +451,9 @@ export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
           )
         : m.elements,
     ),
+    ...(m.elements.length === 0 && !m.deletedKind && !m.recall
+      ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType) }
+      : {}),
     deletedKind: m.deletedKind,
     recall: m.recall,
     decoration: m.decoration,
@@ -462,6 +471,9 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     senderUin: m.senderUin.toString(),
     sendTime: m.sendTime.toString(),
     elements: sanitize(m.elements),
+    ...(m.elements.length === 0 && !m.deletedKind && !m.recall
+      ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType) }
+      : {}),
     setEmojiList: m.setEmojiList,
     deletedKind: m.deletedKind,
     recall: m.recall,

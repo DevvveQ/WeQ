@@ -22,6 +22,7 @@ import { nativeHistoryElements } from './native_history_projection';
 import type { ProtocolHistoryObservation } from './sso_history_window';
 import type { UnreadSequenceRange } from './unread_info';
 import { verifiedTimelineIdentity } from '../common/roaming_timeline';
+import { classifyEmptyProtocolRaw, isDeletedGroupObservationRaw } from '../common/empty_message';
 
 const TABLE = 'gap_msg';
 const NATIVE_TABLE = 'native_gap_msg';
@@ -96,6 +97,13 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
       message.decodeVersion = PROTOCOL_DECODE_VERSION;
     } catch {
       // 原包不完整时继续使用已有投影。
+    }
+  }
+  if (message.elements.length === 0 && !message.emptyKind && message.protocolRaw) {
+    try {
+      message.emptyKind = classifyEmptyProtocolRaw(Buffer.from(message.protocolRaw, 'base64'));
+    } catch {
+      message.emptyKind = 'unsupported';
     }
   }
   return message;
@@ -464,6 +472,62 @@ export class RoamMsgCacheDb {
       .slice(0, Math.max(1, Math.min(2000, limit)));
     const ordered = descending ? messages.reverse() : messages;
     return metadataOnly ? ordered : this.markSentFiles(kind, conv, ordered);
+  }
+
+  /**
+   * 查询群聊 `protocol_gap_observation` 中已确认的 `[已删除]` 占位空槽，
+   * 仅用于时间线占位与「显示无正文消息」开关，不进入导出或统计。
+   */
+  async queryDeletedGroupSlots(
+    conv: string,
+    startSeq: number,
+    endSeq: number,
+    limit = 500,
+    descending = false,
+  ): Promise<GapFetchedMessage[]> {
+    if (!existsSync(this.dbPath)) return [];
+    await this.ensureSchema();
+    const direction = descending ? 'DESC' : 'ASC';
+    const rows = await scheduleDatabase(
+      this.dbPath,
+      () =>
+        this.nt.executeSql(
+          this.dbPath,
+          `SELECT msg_seq, protocol_raw FROM ${OBSERVATION_TABLE}
+           WHERE kind = 'group' AND conv = ? AND reason = 'missing_message_identity'
+             AND msg_seq BETWEEN ? AND ?
+           ORDER BY msg_seq ${direction} LIMIT ?`,
+          [conv, BigInt(startSeq), BigInt(endSeq), BigInt(Math.max(1, Math.min(2000, limit)))],
+        ),
+      this.nt,
+    );
+    const seen = new Set<string>();
+    const slots: GapFetchedMessage[] = [];
+    for (const row of rows) {
+      const seq = String(row[0] ?? '');
+      if (!seq || seq === '0' || seen.has(seq)) continue;
+      const rawB64 = String(row[1] ?? '');
+      if (!rawB64) continue;
+      try {
+        if (!isDeletedGroupObservationRaw(Buffer.from(rawB64, 'base64'))) continue;
+      } catch {
+        continue;
+      }
+      seen.add(seq);
+      slots.push({
+        kind: 'group',
+        conv,
+        msgId: `deleted-slot:${seq}`,
+        msgSeq: seq,
+        senderUid: '',
+        senderUin: '0',
+        sendTime: '0',
+        elements: [],
+        sourceFormat: 'protocol',
+        emptyKind: 'deleted',
+      });
+    }
+    return descending ? slots.reverse() : slots;
   }
 
   /** 只查日历当前范围内的会话，按现有索引判断有无缓存。 */

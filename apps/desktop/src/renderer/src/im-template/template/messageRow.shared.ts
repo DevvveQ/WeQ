@@ -57,6 +57,10 @@ export interface GrayTipMatch {
  * {@link GRAY_TIP_KINDS} 的顺序取第一个命中的元素），所以聊天区行为不变。
  */
 export function grayTipOf(message: unknown): GrayTipMatch | null {
+  const emptyKind = (message as { emptyKind?: string } | null)?.emptyKind;
+  if (emptyKind) {
+    return { kind: 'emptyMessage', el: { type: 'emptyMessage', data: { emptyKind } } };
+  }
   const els = messageElements(message);
   for (const kind of GRAY_TIP_KINDS) {
     const el = els.find((e) => e?.type === kind);

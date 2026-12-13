@@ -142,6 +142,7 @@ export function ChatMainContent({
   onConsumeUnreadDock,
   missingJumpSeq,
   resolvedGapIds,
+  knownEmptySeqs,
   onLoadOlder,
   onLoadNewer,
   hasOlder,
@@ -243,6 +244,7 @@ export function ChatMainContent({
   | 'onConsumeUnreadDock'
   | 'missingJumpSeq'
   | 'resolvedGapIds'
+  | 'knownEmptySeqs'
   | 'onLoadOlder'
   | 'onLoadNewer'
   | 'hasOlder'
@@ -460,6 +462,7 @@ export function ChatMainContent({
       onConsumeUnreadDock={onConsumeUnreadDock}
       missingJumpSeq={missingJumpSeq}
       resolvedGapIds={resolvedGapIds}
+      knownEmptySeqs={knownEmptySeqs}
       onLoadOlder={onLoadOlder}
       onLoadNewer={onLoadNewer}
       hasOlder={hasOlder}

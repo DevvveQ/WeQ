@@ -61,6 +61,12 @@ export {
   DebugReadUnavailableError,
 } from './common/credential_repair';
 export type { OnlineCredentialIssue } from './common/credential_repair';
+export {
+  classifyEmptyProtocolRaw,
+  classifyLocalEmptyMessage,
+  isDeletedGroupObservationRaw,
+} from './common/empty_message';
+export type { EmptyMessageKind } from './common/empty_message';
 
 export {
   UserConfigService,
