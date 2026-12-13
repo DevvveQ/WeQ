@@ -109,6 +109,7 @@ import {
 } from '../../../shared/roaming_timeline';
 import { SPECIAL_MESSAGE_KINDS } from '@weqbot/protocol/message-fallbacks';
 import { PROJECT_GROUP_CODE } from '../../../shared/project_groups';
+import type { ContactNoticeKind } from '../../../shared/contact_notices';
 import { observable } from '@trpc/server/observable';
 import {
   boundClientState,
@@ -6931,8 +6932,8 @@ export const accountRouter = router({
       input.expectedAccountConfigId,
     );
     const session = getAppContext().account;
-    return observable<{ kind: 'friend' | 'group' }>((emit) => {
-      const handler = (change: { session: typeof session; kind: 'friend' | 'group' }) => {
+    return observable<{ kind: ContactNoticeKind }>((emit) => {
+      const handler = (change: { session: typeof session; kind: ContactNoticeKind }) => {
         if (change.session === session && getAppContext().services === services)
           emit.next({ kind: change.kind });
       };

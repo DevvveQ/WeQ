@@ -24,7 +24,7 @@ beforeEach(() => {
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
 
 it('接入校准两类通知，变更只投递当前会话，换号与取消订阅后不再投递', async () => {
-  const received: Array<{ kind: 'friend' | 'group' }> = [];
+  const received: Array<{ kind: 'friend' | 'group' | 'buddy' }> = [];
   const before = dbEventBus.listenerCount('contact-notices-changed');
   const stream = await accountRouter.createCaller({}).onContactNoticesChanged(binding);
   const sub = stream.subscribe({ next: (change) => received.push(change) });
@@ -35,9 +35,12 @@ it('接入校准两类通知，变更只投递当前会话，换号与取消订�
     expect(received).toHaveLength(2);
     dbEventBus.emit('contact-notices-changed', { session, kind: 'group' });
     expect(received).toHaveLength(3);
+    dbEventBus.emit('contact-notices-changed', { session, kind: 'buddy' });
+    expect(received).toHaveLength(4);
+    expect(received[3]).toEqual({ kind: 'buddy' });
     f.switched = true;
     dbEventBus.emit('contact-notices-changed', { session, kind: 'friend' });
-    expect(received).toHaveLength(3);
+    expect(received).toHaveLength(4);
   } finally {
     sub.unsubscribe();
   }
