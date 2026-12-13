@@ -96,9 +96,9 @@ export function QqCall({
   const recording = useCallRecording(conv, sendTimeMs, msgId, connected);
 
   return (
-    <span className={`weq-call-card${connected ? '' : ' weq-call-failed'}`}>
-      <QqIcon className="weq-call-icon" name={icon} size={16} />
-      <span className="weq-call-text">{text}</span>
+    <span className={`weq-call-msg${connected ? '' : ' weq-call-msg-failed'}`}>
+      <QqIcon className="weq-call-msg-icon" name={icon} size={16} />
+      <span className="weq-call-msg-text">{text}</span>
       {recording ? (
         <CallRecordingButton id={recording.id} durationSec={recording.durationSec} />
       ) : null}
@@ -167,7 +167,7 @@ function CallRecordingButton({ id, durationSec }: { id: string; durationSec: num
   return (
     <button
       type="button"
-      className={`weq-call-recording-play${playing ? ' is-playing' : ''}`}
+      className={`weq-call-msg-recording-play${playing ? ' is-playing' : ''}`}
       onClick={toggle}
       title={`播放通话录音（${formatDuration(durationSec)}）`}
       aria-label="播放通话录音"
