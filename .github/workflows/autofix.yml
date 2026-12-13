@@ -13,6 +13,14 @@ name: Autofix
 on:
   push:
     branches: [dev]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - 'LICENSE'
+      - 'versions/**'
+      - 'resources/meme-suggest/**'
+      - '.github/**'
   workflow_dispatch:
 
 permissions:
