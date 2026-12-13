@@ -7322,11 +7322,18 @@ export const accountRouter = router({
    * 导出灯箱点「开启在线转录」时 arm：起一个网卡抓包会话（Linux 走提权子进程，
    * Windows 检查 Npcap），导出转录阶段据此发 `pttTrans` 请求并归集异步 push。
    */
-  onlineTranscribeStatus: procedure.query(() => {
+  onlineTranscribeStatus: procedure.query(async () => {
+    const account = getAppContext().account;
+    const syncAvailable = Boolean(
+      account &&
+        getAppContext().platform &&
+        (await onlineTranscriber.canUseQqSync(String(account.context.uin))) &&
+        account === getAppContext().account,
+    );
     const uin = onlineTranscriber.armedUin();
     const armed =
       onlineTranscriber.isArmed() && uin === String(getAppContext().account?.context.uin);
-    return { armed, uin: armed ? uin : null };
+    return { armed, uin: armed ? uin : null, syncAvailable };
   }),
 
   /**

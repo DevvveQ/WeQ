@@ -12,6 +12,7 @@ import { ExportLightbox } from '../src/renderer/src/views/export/ExportLightbox'
 import { BaselinePicker } from '../src/renderer/src/views/export/BaselinePicker';
 
 const f = vi.hoisted(() => ({
+  syncAvailable: false,
   armed: false,
   capture: { available: true, elevated: false, longTermAuthorized: false },
   access: {
@@ -51,7 +52,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     account: {
       getGroupAlbumAccessState: { query: async () => ({ ...f.access }) },
-      onlineTranscribeStatus: { query: async () => ({ armed: f.armed }) },
+      onlineTranscribeStatus: {
+        query: async () => ({ armed: f.armed, syncAvailable: f.syncAvailable }),
+      },
       onlineTranscribeArm: { mutate: f.arm },
       onlineTranscribeDisarm: { mutate: f.disarm },
       refreshRkeys: { mutate: f.refresh },
@@ -82,6 +85,7 @@ vi.mock('../src/renderer/src/components/OverlayLayer', () => ({
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   f.armed = false;
+  f.syncAvailable = false;
   f.capture = { available: true, elevated: false, longTermAuthorized: false };
   f.access = {
     qqOnline: true,
@@ -162,6 +166,38 @@ function click(host: HTMLElement, label: string) {
   expect(button).toBeDefined();
   act(() => button.click());
 }
+
+it.each([true, false])('同步代理就绪时直接准备官方转写，抓包可用性为 %s', async (available) => {
+  f.syncAvailable = true;
+  f.capture.available = available;
+  const ui = mount({ ...options(), voicePriority: 'qq', onlineTranscribe: false });
+  try {
+    await flush();
+    expect(ui.host.textContent).not.toContain('需要提权');
+    click(ui.host, '导出');
+    await flush();
+    expect(f.arm).toHaveBeenCalledOnce();
+    expect(ui.result).toHaveBeenCalledWith(expect.objectContaining({ onlineTranscribe: true }));
+  } finally {
+    ui.close();
+  }
+});
+
+it('确认导出前同步代理断开时重新检查抓包授权', async () => {
+  f.syncAvailable = true;
+  const ui = mount({ ...options(), voicePriority: 'qq' });
+  try {
+    await flush();
+    f.syncAvailable = false;
+    click(ui.host, '导出');
+    await flush();
+    expect(ui.host.textContent).toContain('官方语音转写抓包');
+    expect(f.arm).not.toHaveBeenCalled();
+    expect(ui.result).not.toHaveBeenCalled();
+  } finally {
+    ui.close();
+  }
+});
 
 it('受限漫游、抓包和 OCR 按实际凭据判断，跳过不修改原配置或本地导出', () => {
   const value = { ...options(), completeMessages: true, ocrImages: true, onlineOcr: true };
