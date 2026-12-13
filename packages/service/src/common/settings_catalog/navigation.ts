@@ -209,6 +209,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
     [
       'custom-message-display',
       'group-consecutive-messages',
+      'show-empty-messages',
       'message-seq',
       'message-date',
       'message-time',
@@ -1134,6 +1135,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
+      ['show-empty-messages', '显示无正文消息', '无正文占位', '空消息', '占位消息'],
       ['message-seq', '显示消息序号（seq）'],
       ['message-date', '显示发送日期'],
       ['message-time', '显示发送时间', '显示发送时间（精确到秒）'],

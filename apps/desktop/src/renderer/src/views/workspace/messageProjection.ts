@@ -11,7 +11,7 @@ import { TipGroupElementType } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
 import { seedMessageBubbles, messageBubble } from '../../lib/messageBubbles';
 import type { EmptyMessageKind } from '@weq/service';
-import { EMPTY_MESSAGE_LABELS } from '../../components/EmptyMessageTip';
+import { EMPTY_MESSAGE_LABELS } from '../../components/EmptyMessageTip.shared';
 import type { Conversation, GroupMember, Message, User } from '../../im-template/template';
 import type { SetEmojiItem } from '@weq/codec';
 import { flashTransferTitle } from '../../components/QqFlashTransfer.shared';

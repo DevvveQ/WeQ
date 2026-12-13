@@ -88,8 +88,15 @@ it.each<{
   expect(content).toContain('撤回了这条消息');
   expect(content.includes('漫游')).toBe(showsRoaming);
   const unparsed = messageToTemplate(toMessageWire({ ...wire, elements: [] }), direct, user);
-  expect(unparsed.body.includes('漫游')).toBe(showsRoaming);
-  if (showsRoaming) expect(unparsed.body).toBe('[漫游空消息]');
+  expect(unparsed.emptyKind).toBe('placeholder');
+  expect(unparsed.body).toBe('[无正文占位]');
+  const unparsedContent = text(
+    renderToStaticMarkup(
+      createElement(MessageRow, { message: unparsed, conversation: direct, user }),
+    ),
+  );
+  expect(unparsedContent).toContain('无正文占位');
+  expect(unparsedContent.includes('漫游')).toBe(showsRoaming);
   const unknownProtocol = messageToTemplate(
     toMessageWire({
       ...wire,

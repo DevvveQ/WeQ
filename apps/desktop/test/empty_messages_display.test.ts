@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveEmptyMessageSender } from '../src/renderer/src/components/EmptyMessageTip';
+import { resolveEmptyMessageSender } from '../src/renderer/src/components/EmptyMessageTip.shared';
 import { messageGapCount } from '../src/renderer/src/im-template/template/messageGap.shared';
 import { grayTipOf } from '../src/renderer/src/im-template/template/messageRow.shared';
 import { SELF_LABEL } from '../src/renderer/src/lib/selfIdentity';
