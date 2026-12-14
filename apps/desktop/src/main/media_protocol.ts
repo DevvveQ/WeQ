@@ -46,6 +46,7 @@ import { networkScope, scopedNetworkAllowed, transferBehavior } from '@weq/servi
 import { hostDataSaver } from './data_saver';
 import { chatStickerMd5 } from '../shared/chat_sticker';
 import { ManagedDownload } from '@weq/service/managed-download';
+import { flashCoverResponse } from './flash_cover';
 import { avatarResponse } from './avatar_response';
 import { aiImageAssetPath } from './ai_images';
 import { viewerMedia } from './export_viewer';
@@ -1566,6 +1567,25 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
         }
         case 'album': {
           return albumRemoteResponse(q.get('src') ?? '');
+        }
+        case 'flashcover': {
+          const root = getAppContext().bootstrap?.userConfig.cacheDir('media');
+          const account = services.accountConfig.getRecord()?.configId;
+          if (!root || !account) return notFound('flash cover cache unavailable');
+          return flashCoverResponse(
+            services.flashTransferFiles.client,
+            root,
+            account,
+            request,
+            () => {
+              mediaBinding.getStore()?.();
+              if (
+                getAppContext().services !== services ||
+                services.accountConfig.getRecord()?.configId !== account
+              )
+                throw new Error('闪传预览账号已切换');
+            },
+          );
         }
         case 'flashpic': {
           // 闪照：`token` 是老式 offpic 路径，`spec` 是 0/198/720 三档。

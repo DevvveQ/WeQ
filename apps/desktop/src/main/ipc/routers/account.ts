@@ -22,6 +22,7 @@ import { plainContentText } from '@weq/service/message-plain-text';
 import { setReactionWithRecent } from '../../recent_reactions';
 import { ChatFileForward } from '../../chat_file_forward';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
+import { saveFlashCover } from '../../flash_cover';
 import { FLASH_TRANSFER_MAX_FILES } from '../../../shared/flash_transfer';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import {
@@ -7836,6 +7837,7 @@ export const accountRouter = router({
       const record = services.accountConfig.getRecord();
 
       let coverPath: string | null = null;
+      let coverBytes: Buffer | undefined;
       if (input.coverBase64) {
         const bytes = Buffer.from(input.coverBase64.replace(/^data:[^,]*,/, ''), 'base64');
         if (bytes.byteLength === 0) throw new Error('封面图数据为空。');
@@ -7848,6 +7850,7 @@ export const accountRouter = router({
         if (type === null) throw new Error('封面只支持 PNG / JPEG 图片。');
         coverPath = join(tmpdir(), `weq-flash-cover-${randomUUID()}.${type}`);
         await writeFile(coverPath, bytes);
+        coverBytes = bytes;
       }
 
       const uploads = services.flashTransfer.sendFlashTransfer({
@@ -7874,6 +7877,19 @@ export const accountRouter = router({
         if (coverPath) {
           const path = coverPath;
           void result.uploaded.finally(() => unlink(path).catch(() => undefined));
+        }
+        // 真消息可能只回默认图。缓存本次实际上传的封面，缓存失败不能让已发送的消息变成失败。
+        if (coverBytes && record?.configId) {
+          try {
+            await saveFlashCover(
+              requireBootstrap().userConfig.cacheDir('media'),
+              record.configId,
+              result.filesetUuid,
+              coverBytes,
+            );
+          } catch {
+            // 预览服务不可用时沿用服务端返回的封面。
+          }
         }
         return { filesetUuid: result.filesetUuid, shareUrl: result.shareUrl };
       } catch (err) {

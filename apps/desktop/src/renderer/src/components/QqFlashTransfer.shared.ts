@@ -18,6 +18,8 @@
  * 元素、没有 filesetId，只有一条带分享短码的纯文本，不走浏览弹窗。
  */
 
+import { FLASH_PREVIEW_MAX_BYTES, isFlashPreviewImage } from '../../../shared/flash_transfer';
+
 // ---- parsing (ported from the demo) --------------------------------------
 
 /** Pull the `json` param out of the `[闪传](mqqapi://markdown/node?...)` link. */
@@ -94,19 +96,35 @@ export function flashTransferTitle(markdownContent: string): string | null {
 }
 
 /** 限定到卡片图片字段。文件下载链接、原片路径和文件 ID 都不能拿来作封面。 */
-export function flashCoverSources(view: FlashTransferView | null, info: Record<string, unknown>) {
+export function flashCoverSources(
+  view: FlashTransferView | null,
+  info: Record<string, unknown>,
+  preview?: (size: number) => string,
+) {
   const thumb = info.thumbAlt as { urlInfo?: { url?: unknown } } | undefined;
-  const candidates = [view?.coverImg, thumb?.urlInfo?.url, view?.failedSrc];
-  const images = new Set<string>();
-  for (const value of candidates) {
-    if (typeof value !== 'string') continue;
-    const src = value.trim();
-    if (
-      /^https?:\/\/[^\s]+$/i.test(src) ||
+  const validSource = (value: unknown) => {
+    const src = typeof value === 'string' ? value.trim() : '';
+    return /^https?:\/\/[^\s]+$/i.test(src) ||
       (src.length < 1500000 && /^data:image\/(?:png|jpeg);base64,[\w+/]+=*$/i.test(src))
-    )
-      images.add(src);
+      ? src
+      : '';
+  };
+  const images = new Set([view?.coverImg, thumb?.urlInfo?.url].map(validSource).filter(Boolean));
+  // QQ 可能把默认文件夹同时填入 image.src、thumbAlt 和 failedSrc。
+  // 占位图本身可以正常加载，不能等到 img.onerror 才去查文件集。
+  const placeholder = validSource(view?.failedSrc);
+  if (placeholder) images.delete(placeholder);
+  if (!images.size && preview) {
+    const name = String(info.thumbnailName || view?.title || '');
+    const size = Number(info.fileBytes);
+    const smallImage =
+      isFlashPreviewImage(name) &&
+      Number.isSafeInteger(size) &&
+      size > 0 &&
+      size <= FLASH_PREVIEW_MAX_BYTES;
+    if (placeholder || smallImage) images.add(preview(smallImage ? size : 0));
   }
+  if (placeholder) images.add(placeholder);
   const [cover = '', fallback = ''] = images;
   return { cover, fallback };
 }

@@ -19,6 +19,7 @@
  */
 
 import { useMemo, useState, type ReactElement } from 'react';
+import { mediaUrl } from '../lib/resourceUrl';
 import { cachedAvatarUrl } from '../lib/avatarCache';
 import { FlashShareDialog } from './FlashShareDialog';
 import { FlashTransferViewer } from './FlashTransferViewer';
@@ -147,7 +148,11 @@ export function QqFlashTransfer({
   if (!view && !filesetId) return null;
   const title = view?.title || '闪传文件';
   const desc = view?.descText || buildDesc(infoObj);
-  const { cover, fallback: fallbackCover } = flashCoverSources(view, infoObj);
+  const { cover, fallback: fallbackCover } = flashCoverSources(
+    view,
+    infoObj,
+    filesetId ? (size) => mediaUrl('flashcover', { id: filesetId, size }) : undefined,
+  );
   const tailIcon = view?.tailIcon ? (cachedAvatarUrl(view.tailIcon) ?? view.tailIcon) : '';
 
   /** 点击卡片：直接打开文件浏览弹窗。 */
