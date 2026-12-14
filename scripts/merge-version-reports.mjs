@@ -54,6 +54,7 @@ function main() {
     const list = supported.platforms[platform];
     const entry = {
       version: report.version,
+      url: report.url,
       verifiedAt: new Date().toISOString(),
       sign: {
         ok: true,
@@ -72,7 +73,7 @@ function main() {
     list.sort((a, b) => (a.version < b.version ? 1 : -1));
     // 只清掉**这一个**平台在这个版本上的 pending；别的平台原样保留。
     supported.pending = (supported.pending ?? []).filter(
-      (p) => !(p.platform === platform && p.version === entry.version),
+      (p) => !(p.platform === platform && p.version === entry.version && p.url === entry.url),
     );
   }
 

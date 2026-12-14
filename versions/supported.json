@@ -3,6 +3,7 @@
     "linux-arm64": [
       {
         "version": "3.2.36",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_arm64_01.deb",
         "verifiedAt": "2026-12-03T19:55:52.346Z",
         "sign": {
           "ok": true,
@@ -31,6 +32,7 @@
     "linux-x64": [
       {
         "version": "3.2.36",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_amd64_01.deb",
         "verifiedAt": "2026-12-03T19:55:52.346Z",
         "sign": {
           "ok": true,
@@ -59,6 +61,7 @@
     "macos-arm64": [
       {
         "version": "7.0.5",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
         "verifiedAt": "2026-12-03T19:55:52.346Z",
         "sign": {
           "ok": true,
@@ -87,6 +90,7 @@
     "macos-x64": [
       {
         "version": "7.0.5",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
         "verifiedAt": "2026-12-03T19:55:52.346Z",
         "sign": {
           "ok": true,
@@ -115,6 +119,7 @@
     "windows-x64": [
       {
         "version": "9.9.38",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/8742bdc3/QQ_9.9.38_261202_x64_01.exe",
         "verifiedAt": "2026-12-03T19:55:52.346Z",
         "sign": {
           "ok": true,
@@ -141,5 +146,12 @@
       }
     ]
   },
-  "pending": []
+  "pending": [
+    {
+      "platform": "windows-x64",
+      "version": "9.9.38",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/35c0ae46/QQ_9.9.38_261207_x64_01.exe",
+      "discoveredAt": "2026-12-14T01:08:59Z"
+    }
+  ]
 }
