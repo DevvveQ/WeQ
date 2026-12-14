@@ -11,6 +11,8 @@ import BalancedSequencer from './test/support/ci-sequencer.mjs';
  */
 export default defineConfig({
   plugins: [react()],
+  // Vitest --changed 遍历依赖时会去掉 ?raw，避免把 FAQ 等 Markdown 当成 JS 解析。
+  assetsInclude: ['**/*.md'],
   resolve: {
     // 渲染层源码用 `@renderer/*` 别名（见 electron.vite.config.ts），组件单测也得认。
     alias: {
