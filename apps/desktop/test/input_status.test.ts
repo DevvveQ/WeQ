@@ -17,6 +17,27 @@ afterEach(() => {
   store.dispose();
   rmSync(root, { recursive: true, force: true });
 });
+it('全开覆盖空名单和新联系人，重启仍有效，连续输入只提醒一次', () => {
+  expect(observe(1).notify).toBeFalsy();
+  store.setNotificationMode('all');
+  expect(observe(2).notify).toBe(true);
+  expect(observe(3).notify).toBeFalsy();
+  store.dispose();
+  expect(observe(4, false, 6004, 'u_other').notify).toBe(true);
+  expect(store.list('u_other').items).toEqual([]);
+});
+it('全关保留记录和联系人选择，切回按联系人恢复原名单', () => {
+  store.set(uid, 'system', true);
+  store.setNotificationMode('off');
+  store.set(uid, 'record', true);
+  store.dispose();
+  expect(observe(1)).toMatchObject({ notify: false, recorded: true });
+  store.setNotificationMode('all');
+  store.set('u_other', 'record', true);
+  store.setNotificationMode('contacts');
+  expect(observe(7000).notify).toBe(true);
+  expect(observe(7000, false, 13000, 'u_other')).toMatchObject({ notify: false, recorded: true });
+});
 it('默认关闭，通知独立启用，忽略讲话和过期事件', () => {
   expect(store.settings(uid)).toEqual({ record: false, system: false });
   expect(observe(1).notify).toBeFalsy();

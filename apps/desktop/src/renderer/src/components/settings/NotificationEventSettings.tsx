@@ -16,7 +16,8 @@ import { Card, Toggle, QueryError } from './controls';
 import { NotificationScopeEditor } from './NotificationScopeEditor';
 import { useNotificationPolicy } from '../../lib/notificationPolicy';
 import { IS_WEB } from '../../lib/target.shared';
-import { changePreference } from '../../lib/clientPreferences';
+import { accountBinding, changePreference } from '../../lib/clientPreferences';
+import { SegmentedControl } from '../SegmentedControl';
 import type { SettingsSearchTarget } from './searchTarget';
 import { resolveSettingsTarget } from './navigation';
 import { useExitMotion } from '../../hooks/useExitMotion';
@@ -80,6 +81,16 @@ export function NotificationEventSettings({
     refetchOnMount: 'always',
   });
   const mutation = trpc.bootstrap.setNotificationEvents.useMutation();
+  const binding = accountBinding();
+  const mode = trpc.account.inputStatus.mode.useQuery(
+    binding ?? { expectedAccountUin: '', expectedAccountConfigId: '' },
+    {
+      enabled: active && !!binding,
+      refetchOnMount: 'always',
+    },
+  );
+  const setMode = trpc.account.inputStatus.setMode.useMutation();
+  const inputDisabled = !binding || !mode.data || !!mode.error;
   const utils = trpc.useUtils();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [locatedGroup, setLocatedGroup] = useState<string>();
@@ -96,7 +107,9 @@ export function NotificationEventSettings({
     const group = NOTIFICATION_GROUPS.find((group) =>
       group.events.some(
         (event) =>
-          settingId === `notification-${event}` || settingId === NOTIFICATION_SETTING_IDS[event],
+          (event === 'recall' && settingId === 'input-status-notifications') ||
+          settingId === `notification-${event}` ||
+          settingId === NOTIFICATION_SETTING_IDS[event],
       ),
     );
     if (group) {
@@ -105,26 +118,42 @@ export function NotificationEventSettings({
       setExpanded((previous) => new Set([...previous, group.id]));
     }
   }, [target]);
+  const groupState = (events: readonly NotificationEvent[], channel: NotificationChannel) => {
+    const state = notificationGroupState(events, channel, values);
+    if (!binding || channel !== 'system' || !events.includes('recall')) return state;
+    return {
+      checked: state.checked && mode.data === 'all',
+      mixed: state.mixed || (state.checked ? mode.data !== 'all' : mode.data !== 'off'),
+    };
+  };
   const save = async (
     events: readonly NotificationEvent[],
     channel: NotificationChannel,
     enabled: boolean,
+    inputMode?: 'all' | 'off' | 'contacts',
   ) => {
     const permission =
       channel === 'system' && enabled && IS_WEB && typeof Notification !== 'undefined'
         ? Notification.requestPermission()
         : null;
     const supported = events.filter((event) => supportsNotificationChannel(event, channel));
-    if (saving || !supported.length) return;
+    if (saving || (!supported.length && !inputMode)) return;
     setSaving(true);
     setError('');
     try {
-      const next = await mutation.mutateAsync({ events: supported, channel, enabled });
-      useNotificationPolicy.getState().setEvents(next);
-      utils.bootstrap.getSettings.setData(undefined, (previous) =>
-        previous ? { ...previous, notificationEvents: next } : previous,
-      );
-      await utils.bootstrap.getSettings.invalidate();
+      if (inputMode && binding) {
+        const nextMode = await setMode.mutateAsync({ ...binding, mode: inputMode });
+        await utils.account.inputStatus.mode.cancel(binding);
+        utils.account.inputStatus.mode.setData(binding, nextMode);
+      }
+      if (supported.length) {
+        const next = await mutation.mutateAsync({ events: supported, channel, enabled });
+        useNotificationPolicy.getState().setEvents(next);
+        utils.bootstrap.getSettings.setData(undefined, (previous) =>
+          previous ? { ...previous, notificationEvents: next } : previous,
+        );
+        await utils.bootstrap.getSettings.invalidate();
+      }
       if (permission) {
         if ((await permission) === 'granted') await changePreference('webNotifications', true);
         else setError('当前浏览器未允许系统通知，事件设置已保存');
@@ -184,10 +213,29 @@ export function NotificationEventSettings({
                 {(['banner', 'system'] as const).map((channel) => (
                   <td key={channel}>
                     <Toggle
-                      {...notificationGroupState(group.events, channel, values)}
+                      {...groupState(group.events, channel)}
                       label={`${group.label}：${channel === 'banner' ? '应用内横幅通知' : '系统通知'}`}
-                      disabled={!query.data || Boolean(query.error) || saving}
-                      onChange={(enabled) => void save(group.events, channel, enabled)}
+                      disabled={
+                        !query.data ||
+                        Boolean(query.error) ||
+                        saving ||
+                        (!!binding &&
+                          group.id === 'activity' &&
+                          channel === 'system' &&
+                          inputDisabled)
+                      }
+                      onChange={(enabled) =>
+                        void save(
+                          group.events,
+                          channel,
+                          enabled,
+                          binding && group.id === 'activity' && channel === 'system'
+                            ? enabled
+                              ? 'all'
+                              : 'off'
+                            : undefined,
+                        )
+                      }
                     />
                   </td>
                 ))}
@@ -199,49 +247,97 @@ export function NotificationEventSettings({
             >
               {() =>
                 group.events.map((event) => (
-                  <tr
-                    key={event}
-                    data-setting-id={NOTIFICATION_SETTING_IDS[event] ?? `notification-${event}`}
-                    data-setting-fallback={`notification-${event}`}
-                    className="weq-notification-event"
-                  >
-                    <th scope="row">
-                      <div className="weq-disclosure-panel">
-                        <div>
-                          <span className="weq-notification-event-label">
-                            {NOTIFICATION_LABELS[event]}
-                            {isScopedNotificationEvent(event) ? (
-                              <NotificationScopeEditor event={event} />
-                            ) : event === 'recall' ? (
-                              recallScope
-                            ) : null}
-                          </span>
-                        </div>
-                      </div>
-                    </th>
-                    {(['banner', 'system'] as const).map((channel) => (
-                      <td key={channel}>
+                  <Fragment key={event}>
+                    <tr
+                      data-setting-id={NOTIFICATION_SETTING_IDS[event] ?? `notification-${event}`}
+                      data-setting-fallback={`notification-${event}`}
+                      className="weq-notification-event"
+                    >
+                      <th scope="row">
                         <div className="weq-disclosure-panel">
                           <div>
-                            {supportsNotificationChannel(event, channel) ? (
-                              <Toggle
-                                checked={values[event][channel]}
-                                label={`${NOTIFICATION_LABELS[event]}：${channel === 'banner' ? '应用内横幅通知' : '系统通知'}`}
-                                disabled={!query.data || Boolean(query.error) || saving}
-                                onChange={(enabled) => void save([event], channel, enabled)}
-                              />
-                            ) : null}
+                            <span className="weq-notification-event-label">
+                              {NOTIFICATION_LABELS[event]}
+                              {isScopedNotificationEvent(event) ? (
+                                <NotificationScopeEditor event={event} />
+                              ) : event === 'recall' ? (
+                                recallScope
+                              ) : null}
+                            </span>
                           </div>
                         </div>
-                      </td>
-                    ))}
-                  </tr>
+                      </th>
+                      {(['banner', 'system'] as const).map((channel) => (
+                        <td key={channel}>
+                          <div className="weq-disclosure-panel">
+                            <div>
+                              {supportsNotificationChannel(event, channel) ? (
+                                <Toggle
+                                  checked={values[event][channel]}
+                                  label={`${NOTIFICATION_LABELS[event]}：${channel === 'banner' ? '应用内横幅通知' : '系统通知'}`}
+                                  disabled={!query.data || Boolean(query.error) || saving}
+                                  onChange={(enabled) => void save([event], channel, enabled)}
+                                />
+                              ) : null}
+                            </div>
+                          </div>
+                        </td>
+                      ))}
+                    </tr>
+                    {event === 'recall' && (
+                      <tr
+                        className="weq-notification-event"
+                        data-setting-id="input-status-notifications"
+                      >
+                        <th scope="row">
+                          <div className="weq-disclosure-panel">
+                            <div>
+                              <span className="weq-notification-event-label">输入状态通知</span>
+                            </div>
+                          </div>
+                        </th>
+                        <td colSpan={2}>
+                          <div className="weq-disclosure-panel">
+                            <div>
+                              {binding ? (
+                                <SegmentedControl
+                                  label="输入状态通知：系统通知"
+                                  options={
+                                    [
+                                      { value: 'off', label: '全关' },
+                                      { value: 'contacts', label: '按联系人' },
+                                      { value: 'all', label: '全开' },
+                                    ] as const
+                                  }
+                                  value={mode.data ?? null}
+                                  disabled={inputDisabled || saving}
+                                  onChange={(value) => {
+                                    if (value !== mode.data)
+                                      void save([], 'system', value === 'all', value);
+                                  }}
+                                />
+                              ) : (
+                                <span>请先打开账号</span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))
               }
             </NotificationEventRows>
           </Fragment>
         ))}
       </table>
+      {binding && mode.error && (
+        <QueryError
+          message={mode.error.message}
+          retryLabel="重试读取输入状态通知"
+          onRetry={() => void mode.refetch()}
+        />
+      )}
       {query.error && (
         <QueryError
           message={query.error.message}

@@ -14,6 +14,13 @@ export function InputStatusSettings({ uid }: { uid: string }) {
     expectedAccountConfigId: binding?.expectedAccountConfigId ?? '',
   };
   const settings = trpc.account.inputStatus.settings.useQuery(input, { enabled: !!binding });
+  const mode = trpc.account.inputStatus.mode.useQuery(
+    {
+      expectedAccountUin: input.expectedAccountUin,
+      expectedAccountConfigId: input.expectedAccountConfigId,
+    },
+    { enabled: !!binding, refetchOnMount: 'always' },
+  );
   const utils = trpc.useUtils();
   const save = trpc.account.inputStatus.set.useMutation({
     onSuccess(data, variables) {
@@ -29,16 +36,31 @@ export function InputStatusSettings({ uid }: { uid: string }) {
       <Card title="输入状态通知" icon={<Keyboard size={15} />}>
         {(['record', 'system'] as const).map((key) => {
           const label = key === 'record' ? '本地记录' : '系统通知';
+          const overridden = key === 'system' && mode.data !== 'contacts';
           return (
             <Row
               key={key}
               label={label}
-              desc={key === 'record' ? '仅保存对方开始输入的时间' : '对方开始输入时发送私聊提醒'}
+              desc={
+                key === 'record'
+                  ? '仅保存对方开始输入的时间'
+                  : mode.error
+                    ? '读取通知范围失败'
+                    : overridden && mode.data
+                      ? `「通知与提醒」中已${mode.data === 'all' ? '全开' : '全关'}，切回「按联系人」后可单独设置`
+                      : '对方开始输入时发送私聊提醒'
+              }
               control={
                 <Toggle
                   label={label}
-                  checked={settings.data?.[key] ?? false}
-                  disabled={!settings.data || settings.isError || save.isLoading}
+                  checked={overridden ? mode.data === 'all' : (settings.data?.[key] ?? false)}
+                  disabled={
+                    !settings.data ||
+                    settings.isError ||
+                    save.isLoading ||
+                    overridden ||
+                    (key === 'system' && mode.isError)
+                  }
                   onChange={(value) => save.mutate({ ...input, key, value })}
                 />
               }

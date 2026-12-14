@@ -1305,6 +1305,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['anti-recall', 'chat-interaction', 'global'],
   },
   {
+    id: 'input-status-notifications',
+    section: 'global',
+    label: '输入状态通知',
+    aliases: ['对方正在输入', '私聊输入提醒'],
+    from: ['global'],
+  },
+  {
     id: 'web-notifications',
     section: 'global',
     label: '浏览器通知授权',

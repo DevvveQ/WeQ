@@ -1445,22 +1445,29 @@ const noticeRead = createNoticeReadSync((input) => {
   };
 });
 
-const inputStatusPeer = exportAccountBindingInput.required().extend({
+const inputStatusAccount = exportAccountBindingInput.required();
+const inputStatusPeer = inputStatusAccount.extend({
   uid: z
     .string()
     .max(128)
     .regex(/^u_[A-Za-z0-9_-]+$/),
 });
-function inputStatusStore(input: z.infer<typeof inputStatusPeer>) {
+function inputStatusStore(input: z.infer<typeof inputStatusAccount>) {
   return requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId)
     .inputStatus;
 }
 
 export const accountRouter = router({
   inputStatus: router({
+    mode: procedure
+      .input(inputStatusAccount)
+      .query(({ input }) => inputStatusStore(input).notificationMode()),
+    setMode: procedure
+      .input(inputStatusAccount.extend({ mode: z.enum(['off', 'contacts', 'all']) }))
+      .mutation(({ input }) => inputStatusStore(input).setNotificationMode(input.mode)),
     settings: procedure
       .input(inputStatusPeer)
-      .query(({ input }) => inputStatusStore(input).settings(input.uid)),
+      .query(({ input }) => inputStatusStore(input).contactSettings(input.uid)),
     set: procedure
       .input(inputStatusPeer.extend({ key: z.enum(['record', 'system']), value: z.boolean() }))
       .mutation(({ input }) => inputStatusStore(input).set(input.uid, input.key, input.value)),

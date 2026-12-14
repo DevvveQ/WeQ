@@ -447,6 +447,14 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('navigation-badges', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'poll-interval', 'mail-poll-interval', '邮箱查询间隔', 'runtime'),
+  field(
+    'notification-events',
+    'inputStatusMode',
+    'input-status-notifications',
+    '输入状态通知',
+    'runtime',
+    { scope: '当前账号' },
+  ),
   ...SCOPED_NOTIFICATION_EVENTS.map((event) =>
     field(
       'notification-scopes',
