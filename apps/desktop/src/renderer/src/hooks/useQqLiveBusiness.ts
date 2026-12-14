@@ -10,6 +10,7 @@ export function useQqLiveBusiness(
   peer: string,
   selfUid: string,
   notifyInput: (uid: string, expiresAt: number) => void,
+  recordInput?: (uid: string) => void,
 ) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
@@ -21,6 +22,7 @@ export function useQqLiveBusiness(
   const activePeer = useStableCallback(() => peer);
   const currentUser = useStableCallback(() => selfUid);
   const onInput = useStableCallback(notifyInput);
+  const onRecord = useStableCallback(recordInput);
   const queryUtils = useStableCallback(() => utils);
 
   useEffect(() => {
@@ -59,6 +61,8 @@ export function useQqLiveBusiness(
               if (event.recorded)
                 void utils.account.inputStatus.history.invalidate({ ...binding, uid: event.uid });
               if (event.expiresAt <= Date.now()) break;
+              if (event.recorded && !event.speaking && event.uid !== currentUser())
+                onRecord?.(event.uid);
               if (event.notify) onInput(event.uid, event.expiresAt);
               if (event.uid !== activePeer()) break;
               clearTimeout(typingExpiry);
@@ -176,7 +180,7 @@ export function useQqLiveBusiness(
       clearTyping();
       sub.unsubscribe();
     };
-  }, [uin, configId, source, queryClient, queryUtils, activePeer, currentUser, onInput]);
+  }, [uin, configId, source, queryClient, queryUtils, activePeer, currentUser, onInput, onRecord]);
 
   useEffect(() => {
     if (!typingRef.current || typingRef.current.uid === peer) return;

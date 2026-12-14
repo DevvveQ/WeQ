@@ -125,6 +125,7 @@ import {
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
 import { InputStatusHistory } from '../components/InputStatus';
+import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
 import {
   useGroupNoticeInbox,
@@ -10538,11 +10539,25 @@ function MainWorkspace(): ReactElement {
     foregroundConversation:
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
+  const inputBadges = useInputBadges(
+    showInteractionBadge ? messageScope : '',
+    interactionBadges.badgeConversations,
+    recentContactsByUid,
+    messagesTabActive &&
+      isDirect &&
+      !interactionViewportLocked &&
+      !settingsOpen &&
+      !dressUpOpen &&
+      !(mobileLayout && mobileConversationList)
+      ? selectedUid
+      : '',
+  );
   const qqPeerTyping = useQqLiveBusiness(
     pinSession.binding,
     selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
     user?.uid ?? '',
     notifyInput,
+    inputBadges.record,
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
@@ -14017,7 +14032,7 @@ function MainWorkspace(): ReactElement {
                             views: conversationViews,
                             rows: currentViewRows,
                             interactionBadges: showInteractionBadge
-                              ? interactionBadges.badgeConversations
+                              ? inputBadges.conversations
                               : undefined,
                             returnToRegular,
                             searchReturnView,

@@ -33,7 +33,7 @@ export function ConversationListBadgeRows() {
         name="showInteractionBadge"
         settingId="conversation-interaction-badge"
         label="会话互动红点"
-        desc="仅提示已读位置之后未查看的互动；有未读数字时优先显示数字。"
+        desc="提示撤回、拍一拍及已开启记录的私聊输入状态。收到消息后优先显示未读数字。"
         fallback={false}
       />
       {AGGREGATE_BADGE_SETTINGS.map(([, key, id, label]) => (
