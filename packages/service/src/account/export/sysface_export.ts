@@ -100,7 +100,7 @@ async function runWithConcurrency<T>(
  */
 export async function exportSysFaces(
   faceIds: Iterable<string>,
-  emojiRoot: string | null,
+  emojiRoot: string | readonly string[] | null,
   mediaRoot: string,
   onProgress?: StageProgress,
   concurrency = 8,
@@ -115,7 +115,11 @@ export async function exportSysFaces(
   let done = 0;
   await runWithConcurrency(ids, concurrency, async (id) => {
     try {
-      const src = await pickFaceImage(emojiRoot, id);
+      let src: string | null = null;
+      for (const root of typeof emojiRoot === 'string' ? [emojiRoot] : emojiRoot) {
+        src = await pickFaceImage(root, id);
+        if (src) break;
+      }
       if (src) {
         await copyFile(src, join(faceDir, `${id}.png`));
         result.ok += 1;

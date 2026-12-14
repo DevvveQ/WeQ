@@ -2281,6 +2281,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           resolvePid: resolveOnlinePid,
         },
         userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
+        userConfig.cacheDir('sysemoji'),
       );
       const favoriteImportFiles = new FileResourceService(
         session,
@@ -2300,6 +2301,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           if (!item) return null;
           return { id: item.qSid, staticUrl: item.url ?? '', apngUrl: item.advUrl ?? '' };
         },
+        emojiService,
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
       // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
@@ -2718,6 +2720,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // Built-in system-emoji resource dir — HTML export copies the 小黄脸
             // face images used by the conversation into the bundle so they render.
             emojiDir: platform.emojiResourceDir(session.context.uin),
+            emojiCacheDir: sysEmojiDownload.root(),
             // Platform-resolved nt_data (correct per-OS; linux has no `nt_qq`
             // middle segment). Preferred over deriving it from accountDir.
             ...(platform.ntDataDir(session.context.uin)
@@ -3514,6 +3517,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         staticPlatform,
         undefined,
         userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
+        userConfig.cacheDir('sysemoji'),
       );
       const favoriteImportFiles = new FileResourceService(
         session,
@@ -3527,6 +3531,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         staticPlatform,
         userConfig.cacheDir('sysemoji'),
+        undefined,
+        emojiService,
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库
       // （静态账号需要同一账号的 QQ 在线时才能拉取，与聊天页一致）。
@@ -3791,6 +3797,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // Built-in system-emoji resource dir (may be absent for a static
             // account — HTML export then skips face images gracefully).
             emojiDir: staticPlatform.emojiResourceDir(session.context.uin),
+            emojiCacheDir: sysEmojiDownload.root(),
             decodeSilk: (silk: string, dest: string) =>
               import('../voice').then((m) => m.decodeSilkToFile(silk, dest)),
             transcribe: transcribeSilk,

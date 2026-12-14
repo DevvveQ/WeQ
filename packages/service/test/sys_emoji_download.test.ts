@@ -75,7 +75,7 @@ describe('SysEmojiDownloadService 在线 0x9155_1 回退', () => {
 
   it('本地目录缺失时按需走在线查询拿到 advUrl 并解压落盘', async () => {
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const zipBytes = buildStoredZip('434/apng/434.png', pngBytes);
+    const zipBytes = buildStoredZip('990/apng/990.png', pngBytes);
     fetchMock.mockResolvedValue(
       new Response(new Uint8Array(zipBytes), {
         status: 200,
@@ -85,18 +85,18 @@ describe('SysEmojiDownloadService 在线 0x9155_1 回退', () => {
     const lookup = vi.fn(async (faceId: number) => ({
       id: String(faceId),
       staticUrl:
-        'https://wa.qq.com/qgif-web-permanent/sysemoji/v1/singleres/434_base_1740541498.zip',
-      apngUrl: 'https://wa.qq.com/qgif-web-permanent/sysemoji/v1/singleres/434_adv_1740541499.zip',
+        'https://wa.qq.com/qgif-web-permanent/sysemoji/v1/singleres/990_base_1740541498.zip',
+      apngUrl: 'https://wa.qq.com/qgif-web-permanent/sysemoji/v1/singleres/990_adv_1740541499.zip',
     }));
     const svc = createService(cacheRoot, lookup);
 
-    await expect(svc.ensure('434')).resolves.toBe('downloaded');
+    await expect(svc.ensure('990')).resolves.toBe('downloaded');
     expect(lookup).toHaveBeenCalledTimes(1);
-    expect(lookup).toHaveBeenCalledWith(434);
-    const outPath = join(cacheRoot, '434', 'apng', '434.png');
+    expect(lookup).toHaveBeenCalledWith(990);
+    const outPath = join(cacheRoot, '990', 'apng', '990.png');
     expect(existsSync(outPath)).toBe(true);
     expect(readFileSync(outPath)).toEqual(pngBytes);
-    await expect(svc.ensure('434')).resolves.toBe('cached');
+    await expect(svc.ensure('990')).resolves.toBe('cached');
   });
 
   it('服务端返回 OIDB 11000（cfg not found）后写入负缓存，不重复发包', async () => {
