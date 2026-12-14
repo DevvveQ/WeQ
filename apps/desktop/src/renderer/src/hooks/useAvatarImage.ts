@@ -16,6 +16,8 @@ import { MessageImageContext } from '../lib/messageImageContext';
 
 export const WebAvatarScope = createContext<string | null>(null);
 const noSubscription = () => () => {};
+// 提前一截（约 3~4 行高度）开始加载，滚动时减少白框/闪屏。
+const AVATAR_OBSERVER_OPTIONS: IntersectionObserverInit = { rootMargin: '200px 0px' };
 
 /** 头像缓存独立于页面与正文；屏外节点不发起图片请求。 */
 export function useAvatarImage(
@@ -165,7 +167,7 @@ export function useAvatarImage(
       ? new Observer((entries) => {
           visible = entries.some((entry) => entry.isIntersecting);
           refresh();
-        })
+        }, AVATAR_OBSERVER_OPTIONS)
       : null;
     observer?.observe(observed);
     doc.addEventListener('visibilitychange', refresh);

@@ -432,3 +432,72 @@ it('滚过长列表后淘汰屏外头像，但当前可见头像不被挤掉', a
   expect(oldest.dispose).toHaveBeenCalledTimes(1);
   deactivate();
 });
+
+it('装扮挂件不占满网络名额，可见缺图头像优先插队且使用高 fetch 优先级', async () => {
+  const f = fixture();
+  const host = 'https://tianquan.gtimg.cn';
+  const dressSources = Array.from(
+    { length: WEB_AVATAR_LIMITS.concurrent + 1 },
+    (_, i) =>
+      `/_media/dress?src=${encodeURIComponent(`${host}/faceAddon/item/${i + 1}/p.png`)}&_weq_dress_direct=1`,
+  );
+  const dressKeys = dressSources.map((src) => webAvatarKey('account-a', src)!);
+  const avatarSource = source.replace('10001', '20001');
+  const avatarKey = webAvatarKey('account-a', avatarSource)!;
+  const started: Array<{ src: string; priority?: string }> = [];
+  const gate = Promise.withResolvers<void>();
+  f.fetchImage.mockImplementation(async (src, init) => {
+    started.push({ src, priority: (init as RequestInit & { priority?: string }).priority });
+    if (src === avatarSource) return response('avatar');
+    await gate.promise;
+    return response('dress');
+  });
+
+  const dressLoads = dressSources.map((src, i) => f.cache.load(dressKeys[i]!, src));
+  await flush();
+  // 装扮挂件受 dressConcurrent 限制，最多只占 2 个并发位，且优先级为 low
+  expect(started).toHaveLength(WEB_AVATAR_LIMITS.dressConcurrent);
+  expect(started.every((item) => item.priority === 'low')).toBe(true);
+
+  const leave = f.cache.activate(avatarKey);
+  await f.cache.load(avatarKey, avatarSource);
+  expect(f.cache.peek(avatarKey)?.src).toBe('blob:avatar');
+  expect(started.find((item) => item.src === avatarSource)?.priority).toBe('high');
+  leave();
+
+  gate.resolve();
+  await Promise.all(dressLoads);
+});
+
+it('离屏取消仍在排队的普通任务，已在途请求继续完成', async () => {
+  const f = fixture();
+  const gate = Promise.withResolvers<void>();
+  const started: string[] = [];
+  f.fetchImage.mockImplementation(async (src) => {
+    started.push(src);
+    await gate.promise;
+    return response(src);
+  });
+
+  const count = WEB_AVATAR_LIMITS.concurrent + 2;
+  const items = Array.from({ length: count }, (_, i) => {
+    const src = source.replace('10001', String(30000 + i));
+    return { src, key: webAvatarKey('account-a', src)! };
+  });
+  const leaves = items.map((item) => f.cache.activate(item.key));
+  const loads = items.map((item) => f.cache.load(item.key, item.src));
+  await flush();
+  expect(started).toHaveLength(WEB_AVATAR_LIMITS.concurrent);
+
+  // 让第 1 个（已在途）和最后一个（仍在排队）同时离屏
+  leaves[0]!();
+  leaves[count - 1]!();
+  gate.resolve();
+  await Promise.all(loads);
+
+  // 已在途的第 1 个继续完成，仍在排队的最后一个被取消未发起网络请求
+  expect(f.cache.peek(items[0]!.key)?.ready).toBe(true);
+  expect(started).not.toContain(items[count - 1]!.src);
+  expect(f.cache.peek(items[count - 1]!.key)).toBeUndefined();
+  for (let i = 1; i < count - 1; i++) leaves[i]!();
+});

@@ -69,6 +69,15 @@ const DRESS_MANIFEST_TRIGGERS = [
   'scripts/dress-artifacts.mjs',
 ];
 
+const RELEASE_GATE_TRIGGERS = [
+  'scripts/release-control.mjs',
+  'scripts/release-prepare.mjs',
+  'scripts/set-version.mjs',
+  'scripts/version-input.mjs',
+  '.github/workflows/release.yml',
+  'apps/desktop/electron-builder.yml',
+];
+
 function git(root, ...args) {
   return execFileSync('git', ['-C', root, ...args], {
     encoding: 'utf8',
@@ -203,6 +212,19 @@ export function planFastChecks(
       kind: 'dress-manifest',
       fixHint:
         '同步升级 resources/dress/index-manifest.json 使其 nativeCommit 与 native/pinned.json 一致',
+    });
+  }
+
+  // 5.5 发布门禁跨目录契约校验（仅命中发布关键文件且非 staged 时执行，约 1s，不拖慢日常提交/推送）
+  if (mode !== 'staged' && files.some((file) => matchesPrefix(file, RELEASE_GATE_TRIGGERS))) {
+    steps.push({
+      id: 'release-gate',
+      name: '发布门禁契约校验（release_gate）',
+      kind: 'exec',
+      command: 'pnpm',
+      args: ['--filter', '@weq/desktop', 'exec', 'vitest', 'run', 'test/release_gate.test.ts'],
+      fixHint:
+        '运行 pnpm --filter @weq/desktop exec vitest run test/release_gate.test.ts 修复发布门禁回归',
     });
   }
 
