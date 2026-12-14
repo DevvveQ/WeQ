@@ -1,32 +1,5 @@
-/**
- * 输入框「闪传」—— 把一组本地文件当**一条 QQ 闪传（fileset）消息**发出去。
- *
- * 与「发送文件」不是一回事：文件是普通消息的元素，闪传是一条 fileset 卡片（收端点开
- * 在闪传浏览弹窗里看文件清单，14 天有效、主文件后台传完）。所以这里也不走输入框的
- * 元素 token 通路 —— 与 Ark 面板同款：面板收齐文件 + 封面，交给应用层去发。
- *
- * 交互：
- *   1. 点工具栏那枚「闪传」→ 整块输入框变成落点：点一下开系统文件管理器，
- *      文件 / 文件夹也可以直接拖进来（文件夹递归展开），可多选；
- *   2. 选好点「确认」→ 弹一张灯箱卡片：封面预览 + 文件清单，封面可以自己换（≤ 1MB，
- *      PNG / JPEG 原图直通，不重绘不压缩）；
- *   3. 点「发送」→ 应用层走 fileset 协议（封面先就绪、主文件后台传）。
- *
- * 面板本身像语音条一样**内联进输入框**（占掉正文编辑区那一行，见
- * styles/flash-composer.css 的 `@media (min-width: 761px)` 段），不再是从输入框
- * 上沿弹出来的卡片；小屏装不下时仍是浮层。灯箱 `createPortal` 到 `document.body`：
- * `.composer` 上有 `backdrop-filter`，会把 `position: fixed` 的包含块拽成输入框那一格，
- * 挂在里面的话灯箱就永远贴在底部。
- *
- * 封面有两种来源：**默认封面**由渲染层用 canvas 拼（主进程没有 canvas）—— 拿
- * `resources/fileicon` 里的类型图标拼一张 480×270 的 PNG，`weq-asset://` 的图标先
- * fetch 成 blob 再画（blob 是同源，canvas 不会被污染），拿不到就退回「色块 + 扩展名」；
- * **用户自定义封面**原样直通 —— 只校验大小（≤ 1MB）与格式（PNG / JPEG），不做任何
- * 绘制 / 压缩 / 转码，字节原封不动交给主进程落盘上传。
- *
- * 面板自己不碰 trpc / 协议；样式见 styles/flash-composer.css，颜色全走主题 token。
- */
-
+/** 闪传卡片只使用独立缩略图。原文件在确认发送时才交给上传服务。 */
+import { attachmentKindOf, classifyByName, readVideoMeta } from './composerMedia';
 import { fileExtIcon } from '../../lib/groupFile';
 import { fileIconUrl } from '../../lib/resourceUrl';
 import { formatBytes } from '../../lib/format';
@@ -104,8 +77,8 @@ export function buildFlashOptimisticElement(params: {
 
 // ── 封面合成（canvas）──────────────────────────────────────────────────────────
 
-const COVER_W = 480;
-const COVER_H = 270;
+const COVER_W = 960;
+const COVER_H = 540;
 
 function themeColors(): {
   bg: string;
@@ -132,9 +105,15 @@ function themeColors(): {
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const image = new Image();
-    image.crossOrigin = 'anonymous';
-    image.onload = () => resolve(image);
-    image.onerror = () => resolve(null);
+    const finish = (value: HTMLImageElement | null) => {
+      clearTimeout(timeout);
+      image.onload = null;
+      image.onerror = null;
+      resolve(value);
+    };
+    const timeout = window.setTimeout(() => finish(null), 6000);
+    image.onload = () => finish(image);
+    image.onerror = () => finish(null);
     image.src = src;
   });
 }
@@ -152,9 +131,11 @@ async function loadIconImage(fileName: string): Promise<HTMLImageElement | null>
     if (!response.ok) return null;
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
-    const image = await loadImage(url);
-    URL.revokeObjectURL(url);
-    return image;
+    try {
+      return await loadImage(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   } catch {
     return null;
   }
@@ -187,7 +168,7 @@ function roundRect(
 /** 单个文件格的色块画法（没有图标资源时的兜底）。 */
 function drawExtTile(
   ctx: CanvasRenderingContext2D,
-  file: FlashDraftFile,
+  file: Pick<FlashDraftFile, 'name'>,
   x: number,
   y: number,
   size: number,
@@ -207,100 +188,134 @@ function drawExtTile(
   ctx.fillText(extLabel(file.name), x + size / 2, y + size / 2);
 }
 
-/**
- * 拼一张**默认**闪传封面（用户自定义封面走直通，不经过这里）。
- *
- * 最多 4 枚文件类型图标（`resources/fileicon`）2×2 摆开；fetch 图标失败 / canvas 被
- * 污染时退回「色块 + 扩展名」。
- * 返回 `data:image/png;base64,…`；连兜底都失败就给 null（调用方不带封面）。
- */
-export async function composeFlashCover(files: FlashDraftFile[]): Promise<string | null> {
-  if (typeof document === 'undefined') return null;
+export interface FlashCover {
+  url: string;
+  kind: '图片预览' | '视频首帧' | '拼图预览' | '文件图标';
+}
+
+function previewKind(file: File) {
+  return file.type === 'application/octet-stream'
+    ? classifyByName(file.name)
+    : attachmentKindOf(file);
+}
+
+async function previewFor(file: File) {
+  const kind = previewKind(file);
+  if (kind === 'file') return null;
+  const url = URL.createObjectURL(file);
+  try {
+    if (kind === 'video') {
+      const frame = (await readVideoMeta(url)).coverDataUrl;
+      return frame ? await loadImage(frame) : null;
+    }
+    return await loadImage(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** 横图按卡片比例裁切，竖图保留完整主体，模糊背景仅使用同一张图。 */
+function drawPhoto(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) {
+  const iw = image.naturalWidth,
+    ih = image.naturalHeight;
+  const fit = Math.min(w / iw, h / ih);
+  const fill = Math.max(w / iw, h / ih);
+  const draw = (scale: number) =>
+    ctx.drawImage(
+      image,
+      x + (w - iw * scale) / 2,
+      y + (h - ih * scale) / 2,
+      iw * scale,
+      ih * scale,
+    );
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  if (fill > fit * 1.45) {
+    ctx.filter = 'blur(20px) brightness(0.7)';
+    draw(fill * 1.2);
+    ctx.filter = 'none';
+    draw(fit);
+  } else draw(fill);
+  ctx.restore();
+}
+
+/** 只读取最多四份本地预览。即使原图超过 1 MB，也按缩略图尺寸重新编码。 */
+export async function composeFlashCover(
+  files: readonly File[],
+  iconsOnly = false,
+  signal?: AbortSignal,
+): Promise<FlashCover | null> {
+  if (!files.length || typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = COVER_W;
   canvas.height = COVER_H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const colors = themeColors();
-
-  // 底：主色很淡的一层斜向渐变 + 一层强调色光晕，深浅模式下都立得住。
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, COVER_W, COVER_H);
-  const glow = ctx.createRadialGradient(
-    COVER_W * 0.82,
-    COVER_H * 0.18,
-    10,
-    COVER_W * 0.82,
-    COVER_H * 0.18,
-    COVER_W * 0.75,
-  );
-  glow.addColorStop(0, `${colors.accent}2e`);
-  glow.addColorStop(1, `${colors.accent}00`);
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, COVER_W, COVER_H);
-
   const shown = files.slice(0, 4);
-  const icons = await Promise.all(shown.map((file) => loadIconImage(file.name)));
-  const tile = files.length === 1 ? 160 : 116;
-  const gap = files.length === 1 ? 0 : 22;
-  const columns = shown.length > 1 ? 2 : 1;
-  const rows = shown.length > 2 ? 2 : 1;
-  const totalW = columns * tile + (columns - 1) * gap;
-  const totalH = rows * tile + (rows - 1) * gap;
-  const startX = (COVER_W - totalW) / 2;
-  const startY = (COVER_H - totalH) / 2;
-
-  for (let index = 0; index < shown.length; index++) {
-    const file = shown[index]!;
-    const column = index % columns;
-    const row = Math.floor(index / columns);
-    const x = startX + column * (tile + gap);
-    const y = startY + row * (tile + gap);
-    const icon = icons[index];
-    if (icon) {
-      // 图标格：淡淡的底板 + 居中图标（图标本身是彩色文件类型图）。
-      ctx.fillStyle = `${colors.fg}0a`;
-      roundRect(ctx, x, y, tile, tile, 16);
-      ctx.fill();
-      const inner = tile * 0.68;
-      ctx.drawImage(icon, x + (tile - inner) / 2, y + (tile - inner) / 2, inner, inner);
+  const gap = 4;
+  const splitWidth = (COVER_W - gap) / 2;
+  const splitHeight = (COVER_H - gap) / 2;
+  let previews = 0;
+  // 顺序解码避免同时保留多张相机原片。
+  for (const [index, file] of shown.entries()) {
+    signal?.throwIfAborted();
+    const right = shown.length === 3 ? index > 0 : index % 2 === 1;
+    const bottom = shown.length > 2 && index >= 2;
+    const x = right ? splitWidth + gap : 0;
+    const y = bottom ? splitHeight + gap : 0;
+    const w = shown.length === 1 ? COVER_W : splitWidth;
+    const h = shown.length <= 2 || (shown.length === 3 && !right) ? COVER_H : splitHeight;
+    const image = iconsOnly ? null : await previewFor(file).catch(() => null);
+    signal?.throwIfAborted();
+    if (image?.naturalWidth && image.naturalHeight) {
+      drawPhoto(ctx, image, x, y, w, h);
+      previews++;
     } else {
-      drawExtTile(ctx, file, x, y, tile, colors);
+      const icon = await loadIconImage(file.name);
+      const size = Math.round(Math.min(w, h) * 0.48);
+      const left = x + (w - size) / 2,
+        top = y + (h - size) / 2;
+      ctx.fillStyle = colors.accent;
+      ctx.globalAlpha = 0.08;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+      if (icon) ctx.drawImage(icon, left, top, size, size);
+      else drawExtTile(ctx, file, left, top, size, colors);
     }
   }
-
-  // 超过 4 个文件：右下角补一个 +N。
-  if (files.length > shown.length) {
-    const extra = `+${files.length - shown.length}`;
-    ctx.fillStyle = colors.accent;
-    ctx.font = '700 22px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(extra, COVER_W - 18, COVER_H - 16);
+  if (files.length > 4) {
+    ctx.fillStyle = 'rgba(0,0,0,.5)';
+    roundRect(ctx, COVER_W - 130, COVER_H - 74, 110, 54, 18);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 30px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`+${files.length - 4}`, COVER_W - 75, COVER_H - 47);
   }
-
-  try {
-    return canvas.toDataURL('image/png');
-  } catch {
-    // 画布被污染（图标那一步没走 blob）：把图标换成色块再画一遍。
-    ctx.fillStyle = colors.bg;
-    ctx.fillRect(0, 0, COVER_W, COVER_H);
-    for (let index = 0; index < shown.length; index++) {
-      const column = index % columns;
-      const row = Math.floor(index / columns);
-      drawExtTile(
-        ctx,
-        shown[index]!,
-        startX + column * (tile + gap),
-        startY + row * (tile + gap),
-        tile,
-        colors,
-      );
-    }
-    try {
-      return canvas.toDataURL('image/png');
-    } catch {
-      return null;
-    }
-  }
+  signal?.throwIfAborted();
+  const url = canvas.toDataURL('image/jpeg', 0.86);
+  if (!url.startsWith('data:image/jpeg;base64,') || url.length > 1398100) return null;
+  return {
+    url,
+    kind: !previews
+      ? '文件图标'
+      : shown.length > 1
+        ? '拼图预览'
+        : previewKind(shown[0]!) === 'video'
+          ? '视频首帧'
+          : '图片预览',
+  };
 }

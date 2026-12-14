@@ -151,7 +151,32 @@ it('提及菜单点击编辑器不关闭，点击框选空白区关闭', () => {
 });
 
 it.each([
-  ['发送图片或文件', 'QQ闪传', '.flash-composer'],
+  ['QQ闪传', '选择闪传文件', false],
+  ['闪传文件夹', '选择闪传文件夹', true],
+] as const)('%s 直接调用系统选择器，选完才打开预览', async (action, label, folder) => {
+  const { host } = mountChat();
+  const input = host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  const click = vi.spyOn(input, 'click').mockImplementation(() => {});
+  await clickTitle(host, '发送图片或文件');
+  await choose(action);
+  expect(click).toHaveBeenCalledOnce();
+  expect(input.multiple).toBe(true);
+  expect(input.hasAttribute('webkitdirectory')).toBe(folder);
+  expect(host.querySelector('.flash-composer')).toBeNull();
+  expect(document.querySelector('.flash-lightbox')).toBeNull();
+  Object.defineProperty(input, 'files', { value: [new File(['test'], 'sample.jpg')] });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const title = document.querySelector<HTMLInputElement>('.flash-lightbox-input')!;
+  expect(title.placeholder).toBe('sample.jpg');
+  act(() => {
+    title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(title.isConnected).toBe(false);
+});
+
+it.each([
   ['红包 / 礼物', '红包', '.redpacket-panel'],
   ['位置', '发送位置', '.location-card-panel'],
   ['位置', '共享位置', '.lbs-panel'],
@@ -167,23 +192,23 @@ it.each([
   expect(host.querySelector(selector)).toBeNull();
 });
 
-it.each([
-  ['发送 Ark 卡片', undefined, '.ark-panel', 'ark-contact-list'],
-  ['发送图片或文件', 'QQ闪传', '.flash-composer', 'flash-lightbox'],
-])('点击%s的 Portal 子面板不误关父面板', async (title, action, selector, className) => {
-  const { host, scroll } = mountChat();
-  await clickTitle(host, title);
-  if (action) await choose(action);
-  const portal = document.createElement('div');
-  portal.className = className;
-  document.body.append(portal);
-  cleanups.push(() => portal.remove());
-  press(portal);
-  expect(host.querySelector(selector)).not.toBeNull();
-  portal.remove();
-  press(scroll);
-  expect(host.querySelector(selector)).toBeNull();
-});
+it.each([['发送 Ark 卡片', undefined, '.ark-panel', 'ark-contact-list']])(
+  '点击%s的 Portal 子面板不误关父面板',
+  async (title, action, selector, className) => {
+    const { host, scroll } = mountChat();
+    await clickTitle(host, title);
+    if (action) await choose(action);
+    const portal = document.createElement('div');
+    portal.className = className;
+    document.body.append(portal);
+    cleanups.push(() => portal.remove());
+    press(portal);
+    expect(host.querySelector(selector)).not.toBeNull();
+    portal.remove();
+    press(scroll);
+    expect(host.querySelector(selector)).toBeNull();
+  },
+);
 
 it('请求麦克风期间点击消息空白区仍保留录音面板', async () => {
   const { host, scroll } = mountChat();

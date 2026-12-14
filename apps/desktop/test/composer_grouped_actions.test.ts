@@ -264,11 +264,11 @@ it('请求麦克风时锁定语音方式，收起再打开仍保留同一次录�
   expect(getUserMedia).toHaveBeenCalledOnce();
 });
 
-it('发送图片或文件提供六个选项，图片选择发送文件后仍生成文件消息', async () => {
+it('发送图片或文件提供七个选项，图片选择发送文件后仍生成文件消息', async () => {
   const { host, send } = await mount();
   clickTitle(host, '发送图片或文件');
   expect([...document.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toEqual(
-    ['发送图片', '发送视频', '发送文件', '闪照', '泡泡消息', 'QQ闪传'],
+    ['发送图片', '发送视频', '发送文件', '闪照', '泡泡消息', 'QQ闪传', '闪传文件夹'],
   );
   const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!;
   const picker = vi.spyOn(fileInput, 'click');

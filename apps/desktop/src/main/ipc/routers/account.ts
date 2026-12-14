@@ -7810,9 +7810,8 @@ export const accountRouter = router({
    * 否则对端卡片只会显示默认封面（实机抓包见 FlashTransferService）。
    * 返回 `{ filesetUuid, shareUrl }`，前端拿 uuid 做乐观条目的对账签名。
    *
-   * `coverBase64` 有两种来源：默认封面是渲染层用 canvas 拼的 **PNG**（封面图要从
-   * `resources/fileicon` 拼，合成放在渲染层——主进程没有 canvas）；用户自定义封面是
-   * **原图直通**（渲染层只校验大小与格式，不重绘不压缩），可能是 PNG 或 JPEG。
+   * 默认封面由渲染层生成 JPEG 缩略图。自选 PNG / JPEG 在 1 MB 内使用原图，
+   * 较大的图片在渲染层缩小后提交。
    * 这里只做大小与落盘，格式由协议层按 magic 探测。
    */
   sendFlashTransfer: outgoingProcedure
@@ -7827,7 +7826,7 @@ export const accountRouter = router({
           .max(FLASH_TRANSFER_MAX_FILES),
         /** fileset 标题（卡片名）；缺省由服务层按文件名 / 数量拼。 */
         name: z.string().max(120).optional(),
-        /** 封面 PNG（可带 `data:image/png;base64,` 前缀），≤ 1 MB。 */
+        /** 封面 PNG / JPEG（可带 data URL 前缀），≤ 1 MB。 */
         coverBase64: z.string().optional(),
       }),
     )

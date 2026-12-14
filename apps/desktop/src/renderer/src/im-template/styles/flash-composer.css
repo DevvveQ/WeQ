@@ -1,223 +1,3 @@
-/**
- * 输入框「闪传」文件框（flashComposer.tsx）。
- *
- * 桌面端内联在输入框，整块正文区域支持拖入文件和文件夹。
- *
- * 兜底：小屏（≤760px）与「只能单独发」的卡片占着正文那一行时，退回从输入框上沿
- * 弹出来的浮层（`@media (min-width: 761px)` 段只在 `.composer.flash-open` 下内联）。
- *
- * 颜色全走主题 token（--popover / --weq-fg-* / --weq-accent-effective /
- * --im-color-line），主题色与深浅模式自动跟随。
- */
-
-.flash-composer {
-  position: absolute;
-  right: 0;
-  bottom: 16px;
-  left: 22px;
-  z-index: 25;
-  display: grid;
-  max-height: min(60vh, 520px);
-  grid-template-rows: minmax(0, 1fr) auto;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 82%, transparent);
-  border-radius: 14px;
-  background: var(--popover, #ffffff);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.18);
-  outline: none;
-  animation: link-card-in 150ms ease-out;
-  /* 压在标题栏 / 会话头的 drag 区域上时也得点得动（同 .ark-panel）。 */
-  -webkit-app-region: no-drag;
-}
-
-/* 有文件时清单占用剩余高度，选择按钮和提示排在它下方。 */
-.flash-composer-body {
-  display: grid;
-  min-height: 0;
-  grid-template-rows: minmax(0, 1fr) auto;
-  overflow: hidden;
-}
-
-.flash-picker {
-  display: grid;
-  min-height: 96px;
-  place-content: center;
-  justify-items: center;
-  gap: 4px;
-}
-
-.flash-picker-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
-}
-
-.flash-picker .flash-error {
-  max-width: 420px;
-  margin: 0;
-  text-align: center;
-}
-
-.flash-composer.is-dragging .flash-composer-body {
-  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 9%, transparent);
-}
-
-/* 桌面端内联形态：去掉外框 / 底色 / 阴影，占掉正文编辑区那一行。
-   只在 `.composer.flash-open`（chatPane 打的标记，见 flashPanelInline）下生效 ——
-   「只能单独发」的卡片已经占着那一行时，文件框退回去当浮层。 */
-:where(html:not([data-weq-layout='single'])) .composer.flash-open > .flash-composer {
-  position: relative;
-  z-index: 6;
-  inset: auto;
-  bottom: auto;
-  left: auto;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  max-height: none;
-  grid-column: 1 / -1;
-  grid-row: 2;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  animation: none;
-}
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open
-  > .flash-composer
-  .flash-composer-body {
-  gap: 2px;
-  padding-bottom: 2px;
-}
-:where(html:not([data-weq-layout='single'])) .composer.flash-open > .flash-composer .flash-picker {
-  min-height: 0;
-  padding: 2px 4px;
-}
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open
-  > .flash-composer
-  .flash-file-list {
-  gap: 0;
-  margin: 0;
-  padding: 0 4px;
-}
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open
-  > .flash-composer
-  .flash-file-list
-  li {
-  padding: 3px 4px;
-}
-:where(html:not([data-weq-layout='single'])) .composer.flash-open > .flash-composer .flash-error {
-  margin: 2px 4px 0;
-}
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open
-  > .flash-composer
-  > .flash-composer-foot {
-  padding: 2px 4px 0;
-  border-top: 0;
-}
-/* 引用条占正文上面那一行时，闪传文件框跟着到第三行（同 .voice-panel）。 */
-:where(html:not([data-weq-layout='single']))
-  .composer.flash-open:not(.has-extensions)
-  > .flash-composer {
-  grid-row: 3;
-}
-/* 文件框占掉正文那一行、自己带「确认」键，主发送键让位（同 .composer.voice-open）。
-     只在桌面内联形态下藏 —— 小屏文件框是浮层，主发送键还得留着。 */
-:where(html:not([data-weq-layout='single'])) .composer.flash-open > .composer-send-controls {
-  display: none;
-}
-
-/* ── 文件清单 ───────────────────────────────────────────────────────────── */
-
-.flash-file-list {
-  display: grid;
-  gap: 2px;
-  margin: 8px 0 0;
-  padding: 0 12px;
-  overflow: auto;
-  list-style: none;
-  scrollbar-width: thin;
-}
-
-.flash-file-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 4px 6px;
-  border-radius: 8px;
-}
-
-.flash-file-list li:hover {
-  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 8%, transparent);
-}
-
-.flash-file-list img {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 auto;
-  object-fit: contain;
-}
-
-.flash-file-name {
-  overflow: hidden;
-  min-width: 0;
-  flex: 1 1 auto;
-  color: var(--weq-fg-primary, #111111);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.flash-file-list em {
-  flex: 0 0 auto;
-  color: var(--weq-fg-muted, #858585);
-  font-size: 11px;
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-}
-
-.flash-file-remove {
-  display: grid;
-  width: 20px;
-  height: 20px;
-  flex: 0 0 auto;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: color-mix(in srgb, var(--weq-fg-muted, #858585) 88%, transparent);
-  cursor: pointer;
-}
-
-.flash-file-remove:hover {
-  background: color-mix(in srgb, var(--media-danger, #f0483e) 14%, transparent);
-  color: var(--media-danger, #f0483e);
-}
-
-.flash-error {
-  margin: 6px 12px 0;
-  color: var(--media-danger, #f0483e);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-/* ── 底栏 ───────────────────────────────────────────────────────────────── */
-
-.flash-composer-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 70%, transparent);
-}
-
 .flash-btn {
   display: inline-flex;
   align-items: center;
@@ -271,172 +51,165 @@
 .flash-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 70;
   display: grid;
   place-items: center;
-  padding: 24px;
-  background: color-mix(in srgb, #000000 46%, transparent);
-  backdrop-filter: blur(2px);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
+  background: rgb(0 0 0 / 46%);
+  backdrop-filter: blur(4px);
   -webkit-app-region: no-drag;
 }
 
 .flash-lightbox-card {
-  display: grid;
-  width: min(560px, 100%);
-  /* 窗口矮的时候封面那一格先让位（图片本来就是 cover，裁一点不糊），
-     底下的标题 / 文件清单 / 按钮始终看得见。 */
-  max-height: 100%;
-  grid-template-rows: minmax(0, 1fr) auto auto;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 84%, transparent);
-  border-radius: 16px;
-  background: var(--popover, #ffffff);
-  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.4);
-  animation: link-card-in 160ms ease-out;
+  width: min(480px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border-radius: 18px;
+  background: var(--popover);
+  color: var(--weq-fg-primary);
+  border: 1px solid var(--weq-border-subtle);
+  box-shadow: 0 18px 60px rgb(0 0 0 / 28%);
+  font-size: 13px;
 }
-
+.flash-lightbox.is-dragging .flash-lightbox-card {
+  outline: 2px solid var(--weq-accent-effective);
+}
+.flash-lightbox-head,
+.flash-lightbox-row,
+.flash-cover-tools,
+.flash-lightbox-meta,
+.flash-lightbox-files li,
+.flash-lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.flash-lightbox-head {
+  padding: 10px 16px;
+}
+.flash-lightbox-head > svg {
+  color: var(--weq-accent-effective);
+}
+.flash-lightbox-head strong {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+}
 .flash-lightbox-cover {
-  position: relative;
   display: grid;
-  min-height: 0;
-  aspect-ratio: 480 / 270;
   place-items: center;
+  margin: 0 16px;
+  max-height: 32dvh;
+  aspect-ratio: 16 / 9;
+  border-radius: 11px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 8%, transparent);
+  color: var(--weq-fg-muted);
+  background: color-mix(in srgb, var(--weq-fg-muted) 9%, transparent);
 }
-
 .flash-lightbox-cover img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-}
-
-.flash-lightbox-cover-empty {
-  color: color-mix(in srgb, var(--weq-fg-muted, #858585) 80%, transparent);
-}
-
-.flash-lightbox-cover-busy {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border-radius: 50%;
-  background: color-mix(in srgb, #000000 42%, transparent);
-  color: #ffffff;
-}
-
-.flash-lightbox-body {
-  display: grid;
-  gap: 8px;
-  padding: 12px 14px;
-}
-
-.flash-lightbox-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.flash-lightbox-label {
-  flex: 0 0 auto;
-  color: var(--weq-fg-muted, #858585);
-  font-size: 11.5px;
-}
-
-.flash-lightbox-input {
-  min-width: 0;
-  flex: 1 1 auto;
-  padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 84%, transparent);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--weq-fg-muted, #858585) 5%, transparent);
-  color: var(--weq-fg-primary, #111111);
-  font-family: inherit;
-  font-size: 12.5px;
-}
-
-.flash-lightbox-input:focus {
-  border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 52%, transparent);
-  outline: none;
-}
-
-.flash-lightbox-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--weq-fg-muted, #858585);
-  font-size: 11.5px;
-}
-
-.flash-lightbox-sep {
-  opacity: 0.6;
-}
-
-.flash-lightbox-files {
-  display: grid;
-  gap: 2px;
-  max-height: 132px;
-  margin: 0;
-  padding: 0;
-  overflow: auto;
-  list-style: none;
-  scrollbar-width: thin;
-}
-
-.flash-lightbox-files li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  color: var(--weq-fg-secondary, #666666);
-  font-size: 11.5px;
-}
-
-.flash-lightbox-files img {
-  width: 15px;
-  height: 15px;
-  flex: 0 0 auto;
+  min-height: 0;
   object-fit: contain;
 }
-
-.flash-lightbox-files span {
-  overflow: hidden;
+.flash-lightbox-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding: 6px 16px 14px;
+}
+.flash-cover-tools,
+.flash-lightbox-meta,
+.flash-lightbox-actions {
+  flex-wrap: wrap;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+.flash-cover-tools > span:first-child,
+.flash-lightbox-meta > :first-child,
+.flash-lightbox-actions > span {
+  margin-right: auto;
+}
+.flash-cover-tools button,
+.flash-lightbox-meta button,
+.flash-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  border: 0;
+  border-radius: 7px;
+  padding: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.flash-lightbox-card button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.flash-lightbox-card button:not(.flash-btn):hover:enabled {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-accent-effective);
+}
+.flash-lightbox-row {
+  gap: 12px;
+}
+.flash-lightbox-input {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1;
+  border: 1px solid var(--im-color-line);
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  padding: 7px 10px;
+  background: transparent;
+}
+.flash-lightbox-input:focus {
+  border-color: var(--weq-accent-effective);
+}
+.flash-lightbox-files {
+  padding: 4px 10px;
+  margin: 0;
+  background: color-mix(in srgb, var(--weq-fg-muted) 8%, transparent);
+  border-radius: 10px;
+  max-height: min(120px, 18dvh);
+  overflow: auto;
+  font-size: 12px;
+}
+.flash-lightbox-files li {
+  min-height: 32px;
+}
+.flash-lightbox-files img {
+  width: 18px;
+  height: 18px;
+}
+.flash-lightbox-files li > span {
+  flex: 1;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .flash-lightbox-files em {
-  flex: 0 0 auto;
-  color: var(--weq-fg-muted, #858585);
   font-style: normal;
-  font-variant-numeric: tabular-nums;
+  color: var(--weq-fg-muted);
 }
-
-.flash-lightbox-more {
-  color: var(--weq-fg-muted, #858585);
-  font-style: italic;
-}
-
 .flash-lightbox-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  border-top: 1px solid var(--weq-border-subtle);
+  padding: 12px 16px;
   justify-content: flex-end;
-  padding: 10px 14px 12px;
-  border-top: 1px solid color-mix(in srgb, var(--im-color-line, #dedede) 70%, transparent);
 }
-
-/* ── 深色下压一档 ────────────────────────────────────────────────────────── */
-
-html[data-theme='dark'] .flash-composer {
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+.flash-error {
+  color: var(--destructive);
+  overflow-wrap: anywhere;
 }
-
-html[data-theme='dark'] .flash-lightbox-card {
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+@media (max-width: 450px) {
+  .flash-lightbox-actions > span,
+  .flash-lightbox-meta > :first-child {
+    flex-basis: 100%;
+  }
+  .flash-lightbox-meta {
+    gap: 2px;
+  }
 }
