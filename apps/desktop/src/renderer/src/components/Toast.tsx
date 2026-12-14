@@ -133,6 +133,7 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
       ['0', '-6px', '4px', '-2px', '1px', '0'].map((translate) => ({ translate })),
       { duration: 230, easing: 'ease-out' },
     );
+    void bounce.finished.catch(() => {});
     return () => bounce.cancel();
   }, [toast.timerRevision, toast.tone, leaving]);
 
