@@ -138,6 +138,7 @@ function fixture() {
       getGroupDetail: vi.fn(async () => null),
       listGroupDirectory: vi.fn(async () => []),
       getMemberInfo: vi.fn(async () => null),
+      joinMethod: vi.fn(async () => undefined),
       getMessagePolicy: vi.fn(async (groupId: number) => ({
         groupId,
         policy: 1 as const,
@@ -414,6 +415,22 @@ describe('QQ 写 IPC 边界', () => {
       return [self];
     };
     await expect(f.caller.profileDetails({ ...binding, uids: [self.uid] })).rejects.toThrow('切换');
+  });
+  it('成员资料携带核实的进群方式，补查期间切换账号时丢弃结果', async () => {
+    const f = fixture();
+    const request = { ...binding, groupId: 123, uid: 'u_peer' };
+    f.services.groupInfo.getMemberInfo = async () => ({ ...groupMember, joinTime: 1500 });
+    f.services.groupInfo.joinMethod = async () => 'invite' as const;
+    await expect(f.caller.memberDetails(request)).resolves.toMatchObject({
+      uid: 'u_peer',
+      groupCode: '123',
+      joinMethod: 'invite',
+    });
+    f.services.groupInfo.joinMethod = async () => {
+      f.switchAccount();
+      return 'approve' as const;
+    };
+    await expect(f.caller.memberDetails(request)).rejects.toThrow('切换');
   });
   it('成员详情读取期间切号，不能回填到新来源', async () => {
     const f = fixture();

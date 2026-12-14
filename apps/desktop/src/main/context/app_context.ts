@@ -2410,8 +2410,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             } satisfies LiveMessageNoticeBatch);
           }
         },
-        onLiveUpdates: ({ reads, groups, reactions, interactions, business }) => {
+        onLiveUpdates: ({ reads, groups, joins, reactions, interactions, business }) => {
           if (this.account !== session) return;
+          if (joins?.length) groupInfo.observeJoins(joins);
           this.services?.unreadInfo.observeProxyReads(reads);
           this.services?.interactionBadges.observeProxyConversations(interactions);
           for (const { groupCode, sequence } of reactions)

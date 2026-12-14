@@ -895,7 +895,23 @@ export function ContactGroupContent({
     ),
     leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
     groupLevel: <ContactRow label="群等级" value={groupLevel} />,
-    joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
+    joinedAt: (
+      <>
+        {memberTimeRow('joinedAt', '入群时间', member.joinedAt)}
+        {member.joinedAt && (
+          <ContactRow
+            label="进群方式"
+            value={
+              action.member?.joinMethod === 'invite'
+                ? '受邀入群'
+                : action.member?.joinMethod === 'approve'
+                  ? '申请获批'
+                  : '未知（暂无入群记录）'
+            }
+          />
+        )}
+      </>
+    ),
     lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
     muteUntil: <MemberMuteUntil action={action} />,
     senderNameHistory: <GroupSenderNameHistory person={person} groupCode={context.groupCode} />,

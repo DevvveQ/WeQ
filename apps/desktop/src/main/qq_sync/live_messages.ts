@@ -168,6 +168,7 @@ function hasRenderableLiveElements(elements: readonly Record<string, unknown>[])
 }
 
 export interface LivePushUpdates {
+  joins?: Array<{ groupCode: string; uid: string; at: number; method: 'invite' | 'approve' }>;
   reads: Array<{ chatType: 1 | 2; uid: string; sequence: string }>;
   groups: Array<{ groupCode: string; directory: boolean }>;
   reactions: Array<{ groupCode: string; sequence: number }>;
@@ -270,6 +271,23 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
         event.groupUin > 0
       ) {
         const code = String(event.groupUin);
+        if (
+          event.kind === 'group-member' &&
+          event.action === 'join' &&
+          event.joinType &&
+          uidPattern.test(event.memberUid) &&
+          event.time > 0 &&
+          age >= -5000 &&
+          age <= LIVE_WINDOW_MS
+        ) {
+          updates.joins ??= [];
+          updates.joins.push({
+            groupCode: code,
+            uid: event.memberUid,
+            at: event.time,
+            method: event.joinType,
+          });
+        }
         const directory =
           event.kind === 'group-member' &&
           (event.action === 'self-join' ||

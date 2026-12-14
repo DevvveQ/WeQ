@@ -64,6 +64,7 @@ export interface QQWriteServices {
     | 'getGroupDetail'
     | 'listGroupDirectory'
     | 'getMemberInfo'
+    | 'joinMethod'
     | 'getMessagePolicy'
     | 'essenceOperationPermission'
     | 'operationContext'
@@ -275,7 +276,11 @@ export function createQQWriteRouter(
       const member = await services.groupInfo.getMemberInfo(BigInt(input.groupId), input.uid);
       if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
       if (member && member.uid !== input.uid) throw new Error('返回成员与读取目标不一致');
-      return member ? groupMemberToWire(member) : null;
+      if (!member) return null;
+      if (member.groupCode !== BigInt(input.groupId)) throw new Error('返回成员与读取目标不一致');
+      const joinMethod = await services.groupInfo.joinMethod?.(member);
+      if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
+      return { ...groupMemberToWire(member), ...(joinMethod ? { joinMethod } : {}) };
     }),
     groupPolicyState: procedure.input(binding.extend({ groupId })).query(async ({ input }) => {
       const services = resolve(input);
