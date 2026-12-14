@@ -56,6 +56,7 @@ import {
 } from '../notification_content';
 import { clientStateStore } from '../client_state_store';
 import { initBackupContext, resetBackupContextForRecovery } from './backup_context';
+import { isStartupSafeMode } from '../startup_recovery';
 import { fullModeAllowed, retireFullModeSource } from './full_mode';
 import { resolveSignerWrapper } from './signer_target';
 import { resolveBackupLocation, backupResourceRoots } from '../static_backup';
@@ -373,6 +374,7 @@ function warmupSelectedSigner(
   uin?: string,
   isCurrent: () => boolean = () => true,
 ): Promise<SignerWarmupResult | null> {
+  if (isStartupSafeMode()) return Promise.resolve(null);
   return resolveSignerWrapper(platform, uin)
     .then((wrapperPath) => {
       if (!isCurrent()) return null;
@@ -1792,7 +1794,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       return state.cached;
     }
   }
-  if (proxyEnabled || userConfig.getSetting('qqCapabilityMode') === 'complete') {
+  if (
+    !isStartupSafeMode() &&
+    (proxyEnabled || userConfig.getSetting('qqCapabilityMode') === 'complete')
+  ) {
     void logRequest('qq-sync', 'qqSync.startProxy', 'operation', async () => {
       try {
         if (proxyEnabled) await ensureQqSyncProxy(qqSyncRoot);
@@ -1856,8 +1861,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
 
   // macOS 启动时跳过未知目标的预热，待 QQ 在线能力确认运行中 QQ 后再加载同一份模块。
   // 否则先载安装旧版、再载热更新版，会重复注册 Objective-C 类并刷满原生警告。
-  if (platform.kind === 'darwin') primeSignerHints(platform.appDataRoot());
-  state.signerWarmup = warmupSelectedSigner(platform);
+  if (!isStartupSafeMode()) {
+    if (platform.kind === 'darwin') primeSignerHints(platform.appDataRoot());
+    state.signerWarmup = warmupSelectedSigner(platform);
+  }
 
   // Reading a running QQ's memory needs a ptrace attach: on linux AND macOS that
   // is gated (linux: yama ptrace_scope / root + CAP_SYS_PTRACE; macOS: root and
@@ -4701,6 +4708,7 @@ export async function awaitSignerWarmup(): Promise<SignerWarmupResult | null> {
  * 命中缓存就只 dlopen + 校验，否则完整扫描并写回缓存；macOS 只选当前账号的实载模块。
  */
 export async function rescanSigner(): Promise<SignerWarmupResult | null> {
+  if (isStartupSafeMode()) throw new Error('安全模式下暂停签名器扫描，请正常重启后重试。');
   const state = runtimeState();
   const platform = requirePlatform();
   const ctx = getAppContext();

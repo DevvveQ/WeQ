@@ -124,6 +124,7 @@ import {
 } from '../../account_switch_bus';
 import { readNativeBuildInfo } from '@weq/native';
 import { procedure, router } from '../trpc';
+import { isStartupSafeMode } from '../../startup_recovery';
 import { fullModeAllowed } from '../../context/full_mode';
 import { backupProcedures } from './backup';
 import {
@@ -739,9 +740,13 @@ export const bootstrapRouter = router({
   /** 当前签名器状态：缓存是否命中、两条 RVA、上次确认时间。 */
   signerStatus: procedure.query(async () => {
     const platform = requirePlatform();
-    const wrapperPath = await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
+    const safeMode = isStartupSafeMode();
+    const wrapperPath = safeMode
+      ? null
+      : await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
     const warmup = await awaitSignerWarmup();
     return {
+      safeMode,
       ...describeSignerCache(platform.appDataRoot(), wrapperPath, readQqVersion(wrapperPath)),
       /** 只展示同一模块的预热结果，不混入旧账号／安装版本。 */
       warmup: warmup?.wrapperPath === wrapperPath ? warmup : null,
@@ -927,7 +932,7 @@ export const bootstrapRouter = router({
     .query(({ input }) => {
       const config = requireBootstrap().userConfig;
       if (!input?.startup) return config.getAutoEnter();
-      return getHost().startupReadOnly ? null : config.getStartupAutoEnter();
+      return getHost().startupReadOnly || isStartupSafeMode() ? null : config.getStartupAutoEnter();
     }),
 
   setAutoEnter: procedure
@@ -3764,7 +3769,7 @@ export const bootstrapRouter = router({
   /** 仅桌面首屏领走启动页与失败信息，重载不重设栏目、不重复弹错。 */
   desktopStartup: procedure.query(async (): Promise<StartupResult> => {
     const config = requireBootstrap().userConfig;
-    if (!getHost().startupReadOnly) {
+    if (!getHost().startupReadOnly && !isStartupSafeMode()) {
       // 正常启动已由主进程调度；文件恢复曾失败时，在恢复成功后补上未开始的任务。
       void desktopStartupAccount().start(() =>
         openStartupAccount(config, bootstrapRouter.createCaller({}), process.platform === 'darwin'),

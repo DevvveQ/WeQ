@@ -71,6 +71,7 @@ import { migrateStaticAccountIdentity } from './static_account_identity_migratio
 import { getIntentSenseLocalEngine } from './intent_sense/bridge';
 import { probeQqProtocolHandler } from './context/qq_protocol';
 import { appRouter } from './ipc/router';
+import { beginStartupRecovery, isStartupSafeMode } from './startup_recovery';
 import { desktopStartupAccount, openStartupAccount, startupWindowLayout } from './startup_account';
 import { guardTrpcReply } from './ipc/reply_guard';
 import { resolveResource } from './resource';
@@ -1222,6 +1223,13 @@ async function startDesktop(): Promise<void> {
     app.exit(0);
     return;
   }
+  const recovery = beginStartupRecovery(app.getPath('userData'), process.argv, (error) =>
+    logger.warn('无法更新启动检测记录', logErrorContext(error)),
+  );
+  app.once('quit', recovery.finish);
+  const safeMode = isStartupSafeMode();
+  if (safeMode)
+    logger.warn('本次以安全模式启动', { event: 'startup-safe-mode', manual: recovery.manual });
   try {
     const storage = new DesktopStorage(defaultDataRoot);
     primaryWindow.storage = storage;
@@ -1358,7 +1366,7 @@ async function startDesktop(): Promise<void> {
       });
     });
   }
-  if (userConfig?.getSettings().weqAssistant.enabled) {
+  if (!safeMode && userConfig?.getSettings().weqAssistant.enabled) {
     void getAppContext()
       .applyWeqAssistant(userConfig.getSettings().weqAssistant)
       .catch((error: unknown) => {
@@ -1534,6 +1542,7 @@ async function startDesktop(): Promise<void> {
   if (
     userConfig &&
     !getAppContext().nativeError &&
+    !safeMode &&
     !isQuitting &&
     (!developmentProfile || primaryWindow.startupConfigId)
   )
@@ -1545,13 +1554,37 @@ async function startDesktop(): Promise<void> {
         primaryWindow.startupConfigId,
       ),
     );
-  mainWindowLifecycle.open({
-    show: shouldShowStartupWindow({
-      autostart,
-      showWindowOnAutostart: userConfig?.getSettings().showWindowOnAutostart ?? false,
-      trayAvailable: tray !== null,
-      manualRequested: mainWindowRequested,
-    }),
+  const startupWindow = mainWindowLifecycle.open({
+    show:
+      safeMode ||
+      shouldShowStartupWindow({
+        autostart,
+        showWindowOnAutostart: userConfig?.getSettings().showWindowOnAutostart ?? false,
+        trayAvailable: tray !== null,
+        manualRequested: mainWindowRequested,
+      }),
+  });
+  startupWindow?.once('ready-to-show', () => {
+    void desktopStartupAccount().wait().then(recovery.settled);
+    if (safeMode) {
+      void dialog
+        .showMessageBox(startupWindow, {
+          type: 'info',
+          title: 'WeQ 安全模式',
+          message: recovery.manual
+            ? '已按启动参数进入安全模式'
+            : '连续两次启动未完成，已进入安全模式',
+          detail:
+            '本次跳过自动进入账号和签名器预热，暂停 QQ 在线能力。你可以在账号选择页打开设置，检查签名方式或关闭自动进入。已保存的偏好不变。正常重启后退出安全模式。',
+          buttons: ['继续使用安全模式', '正常重启'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        .then(({ response }) => {
+          if (response === 1 && !isQuitting) restartFromMenu();
+        })
+        .catch((error: unknown) => logger.warn('安全模式提示失败', logErrorContext(error)));
+    }
   });
   logger.info('main window created', { event: 'create-window', autostart });
   const locale = app.getPreferredSystemLanguages()[0] ?? app.getLocale();
@@ -1717,7 +1750,8 @@ app.on('will-quit', (event) => {
     try {
       const ctx = getAppContext();
       ctx.bootstrap?.enhancements.updates.stop();
-      if (!developmentProfile) ctx.bootstrap?.userConfig.setSkipAutoEnterOnce(!ctx.account);
+      if (!developmentProfile && !isStartupSafeMode())
+        ctx.bootstrap?.userConfig.setSkipAutoEnterOnce(!ctx.account);
     } catch (error) {
       logger.warn('failed to save login exit state', {
         event: 'login-exit-state-failed',
