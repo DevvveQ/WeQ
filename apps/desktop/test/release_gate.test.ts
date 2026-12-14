@@ -250,6 +250,12 @@ it('真实 Git 图验证共享祖先、dev 独有提交和标签检出不匹配�
   git('config', 'commit.gpgsign', 'false');
   git('config', 'user.name', 'Synthetic');
   git('config', 'user.email', 'synthetic@example.invalid');
+  mkdirSync(join(dir, 'apps/desktop'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'weq', version: '3.0.0' }));
+  writeFileSync(
+    join(dir, 'apps/desktop/package.json'),
+    JSON.stringify({ name: '@weq/desktop', version: '3.0.0' }),
+  );
   writeFileSync(join(dir, 'fixture'), 'first');
   git('add', '.');
   git('commit', '-m', 'fixture');
