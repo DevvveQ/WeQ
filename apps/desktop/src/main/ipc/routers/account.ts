@@ -4963,6 +4963,25 @@ export const accountRouter = router({
       };
     }),
 
+  /** 通知中的陌生人可能只有 UID，按可见项补全头像。 */
+  getNoticeAvatar: procedure
+    .input(
+      z
+        .object({ uid: z.string().regex(/^u_[A-Za-z0-9_-]+$/) })
+        .merge(exportAccountBindingInput.required()),
+    )
+    .query(async ({ input }) => {
+      const { services, check } = groupAlbumReadScope(input);
+      const mapped = getAppContext().account?.uidMap.uinByUid(input.uid);
+      if (mapped && mapped > 0n) return { uin: String(mapped), avatarUrl: '' };
+      const access = albumAccessState(services);
+      const { uin, avatarUrl } = await services.profile.getIdentity(input.uid, {
+        online: Boolean(access.qqOnline && access.attachEnabled),
+      });
+      check();
+      return { uin, avatarUrl };
+    }),
+
   /** 标签设置者只补全指定人物，不为一个来源读取整群成员。 */
   getGroupLabelSetter: procedure
     .input(

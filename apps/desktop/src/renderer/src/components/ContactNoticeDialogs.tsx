@@ -12,6 +12,10 @@ import { sharedGroupConversation } from './ark/groupShareCard';
 import { cn } from '../im-template/template/classNames';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
+import { useNearViewport } from '../hooks/useNearViewport';
+import { useQQWriteSession } from '../hooks/useQQWriteSession';
+import { PROFILE_QUERY_OPTIONS } from '../lib/profileQuery';
+import { trpc } from '../trpc/client';
 import { Avatar, EmptyState } from '../im-template/template/primitives';
 import type { ContactRequest, GroupJoinRequest, User } from '../im-template/template/types';
 import { displayUserName } from '../im-template/template/user';
@@ -498,6 +502,16 @@ function NoticeGroupName({
   );
 }
 
+function VisibleNoticeAvatar({ uid, name }: { uid: string; name: string }) {
+  const session = useQQWriteSession('notice-avatar', true);
+  const result = trpc.account.getNoticeAvatar.useQuery(
+    { ...session.binding!, uid },
+    { ...PROFILE_QUERY_OPTIONS, enabled: session.available },
+  );
+  const avatarUrl = avatarFromUin(result.data?.uin) || result.data?.avatarUrl;
+  return <Avatar name={name} avatarUrl={avatarUrl || null} seed={uid} />;
+}
+
 function NoticeAvatar({
   user,
   group,
@@ -509,11 +523,20 @@ function NoticeAvatar({
 }) {
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const name = displayUserName(user);
-  const avatar = <Avatar name={name} avatarUrl={user.avatarUrl} seed={user.identityValue} />;
+  const label = useRef<HTMLSpanElement>(null);
+  const missing =
+    !user.avatarUrl && user.identityLabel === 'UID' && /^u_[A-Za-z0-9_-]+$/.test(user.id);
+  const { near } = useNearViewport(label, { enabled: missing, rootMargin: '0px' });
+  const avatar =
+    missing && near ? (
+      <VisibleNoticeAvatar uid={user.id} name={name} />
+    ) : (
+      <Avatar name={name} avatarUrl={user.avatarUrl} seed={user.identityValue} />
+    );
   const identity = (
     <>
       {avatar}
-      <span className="notice-who" title={name}>
+      <span ref={label} className="notice-who" title={name}>
         {name}
       </span>
     </>
