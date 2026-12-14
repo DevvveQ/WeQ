@@ -110,6 +110,58 @@ describe('FlashTransferService 发送时序', () => {
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
+  it.each(['photo.jpg', 'photo.PNG'])(
+    '单图 %s 等原图确认后再投递，一次上传只发一张卡片',
+    async (name) => {
+      const nt = fakeNative();
+      const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+      const stages: string[] = [];
+      const result = await svc.sendFlashTransfer({
+        files: [{ path: mainPath, name }],
+        peerType: 'c2c',
+        targetId: '20002',
+        thumbPath: coverPath,
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+        onUpload: (_, stage) => stages.push(stage),
+      });
+      await result.uploaded;
+      expect(nt.calls.map(label)).toEqual([
+        '0x93cf_1',
+        '0x93d0_1',
+        '0x93db_1',
+        '0x12a9_100',
+        '0x12a9_103',
+        '0x12a9_100',
+        '0x12a9_103',
+        '0x93d1_1',
+        '0x93d7_1',
+      ]);
+      expect(stages.at(-1)).toBe('done');
+    },
+  );
+  it('单图上传确认失败时不发送空卡片，错误返回给调用方', async () => {
+    const nt = fakeNative();
+    const send = nt.sendOidbPacket;
+    nt.sendOidbPacket = async (...args: Parameters<typeof send>) => {
+      if (args[1] === 0x93d1) throw new Error('模拟确认失败');
+      return send(...args);
+    };
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    const stages: string[] = [];
+    await expect(
+      svc.sendFlashTransfer({
+        files: [{ path: mainPath, name: 'picture.jpg' }],
+        peerType: 'group',
+        targetId: '20002',
+        thumbPath: coverPath,
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+        onUpload: (_, stage) => stages.push(stage),
+      }),
+    ).rejects.toThrow('模拟确认失败');
+    expect(stages.at(-1)).toBe('failed');
+    expect(nt.calls.some((c) => c.command === 0x93d7)).toBe(false);
+  });
+
   it('封面在 0x93d7 之前传完，主文件留在发送之后', async () => {
     const nt = fakeNative();
     const svc = new FlashTransferService(nt, fakeSession(), () => PID);

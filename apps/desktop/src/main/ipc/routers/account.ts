@@ -7805,10 +7805,8 @@ export const accountRouter = router({
   /**
    * 闪传（fileset）：把一组本地文件 + 可选封面发成一条闪传消息。
    *
-   * 与语音 / 文件同一条输入框入口，但走的是 fileset 管线（不是普通消息元素）：
-   * 申请 → commit/complete → **封面传完** → 0x93d7 发消息 → **立刻返回**。只有主文件
-   * 字节在后台继续传，所以这个 mutation 不会被大文件拖住；封面必须排在发消息前，
-   * 否则对端卡片只会显示默认封面（实机抓包见 FlashTransferService）。
+   * 申请文件集、登记文件清单、上传封面后，单张图片还要等待原图上传确认再发卡片。
+   * 其他文件仍在卡片发送后后台上传。具体时序见 FlashTransferService。
    * 返回 `{ filesetUuid, shareUrl }`，前端拿 uuid 做乐观条目的对账签名。
    *
    * 默认封面由渲染层生成 JPEG 缩略图。自选 PNG / JPEG 在 1 MB 内使用原图，
@@ -7873,7 +7871,7 @@ export const accountRouter = router({
 
       try {
         const result = await uploads;
-        // 后台上传（封面 + 主文件）还在用这个临时封面文件：等它跑完（成败都算）再删。
+        // 单图此时已上传完成，其他文件在后台上传结束后清理临时封面。
         if (coverPath) {
           const path = coverPath;
           void result.uploaded.finally(() => unlink(path).catch(() => undefined));
@@ -7893,7 +7891,7 @@ export const accountRouter = router({
         }
         return { filesetUuid: result.filesetUuid, shareUrl: result.shareUrl };
       } catch (err) {
-        // 发消息就失败了：后台上传根本没启动，直接删临时封面。
+        // 登记、上传或投递失败，直接清理临时封面。
         if (coverPath) await unlink(coverPath).catch(() => undefined);
         throw err;
       }
