@@ -42,7 +42,7 @@
   font-weight: 600;
 }
 
-.weq-lucky-word-header span {
+.weq-lucky-word-header > div:first-child > span {
   overflow: hidden;
   color: var(--weq-fg-muted);
   font-size: 12px;
@@ -61,12 +61,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 14px;
+  padding: 6px 12px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--weq-accent-solid);
   color: var(--weq-accent-solid-foreground);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
   font-weight: 600;
   cursor: pointer;
   transition:
