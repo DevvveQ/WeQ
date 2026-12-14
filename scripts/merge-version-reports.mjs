@@ -30,13 +30,18 @@ function main() {
   // 才能和 latest.json / supported.json 里的 `linux-x64` 对上。
   const dirs = fs.existsSync(REPORTS) ? fs.readdirSync(REPORTS).sort() : [];
   for (const dir of dirs) {
-    const platform = dir.replace(/^signcheck-/, '');
-    const reportPath = `${REPORTS}/${dir}/result.json`;
+    // download-artifact 只匹配到一份报告时可能直接解压到根目录。
+    const flat = dir === 'result.json';
+    const reportPath = flat ? `${REPORTS}/result.json` : `${REPORTS}/${dir}/result.json`;
     if (!fs.existsSync(reportPath)) {
-      console.log(`${platform}: 没有报告，跳过`);
+      console.log(`${dir}: 没有报告，跳过`);
       continue;
     }
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+    const platform = flat ? report.platform : dir.replace(/^signcheck-/, '');
+    if (!platform || (report.platform && report.platform !== platform)) {
+      throw new Error(`${reportPath} 缺少平台或平台与目录不一致`);
+    }
     if (report.skipped) {
       skipped += 1;
       console.log(`${platform}: 跳过（${report.skipped}）`);
@@ -77,6 +82,7 @@ function main() {
     );
   }
 
+  if (!verified && !skipped) throw new Error('没有可登记的验证报告');
   fs.writeFileSync(SUPPORTED, `${JSON.stringify(supported, null, 2)}\n`);
   console.log(`verified=${verified} skipped=${skipped} failed=${failed}`);
 

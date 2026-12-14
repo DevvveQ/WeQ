@@ -359,6 +359,7 @@ jobs:
         shell: bash
         env:
           INSTALLER_URL: ${{ steps.target.outputs.url }}
+          PLATFORM: ${{ matrix.platform }}
           WRAPPER: ${{ steps.extract.outputs.wrapper || steps.extract_win.outputs.wrapper }}
           NATIVE_MODULE: ${{ runner.temp }}/native/${{ matrix.native }}
           VERSION: ${{ steps.target.outputs.version }}
@@ -369,7 +370,8 @@ jobs:
             import { createRequire } from "node:module";
             const require = createRequire(process.cwd() + "/");
             const nt = require(process.env.NATIVE_MODULE);
-            const result = { wrapper: process.env.WRAPPER, version: process.env.VERSION, url: process.env.INSTALLER_URL };
+            const result = { platform: process.env.PLATFORM, wrapper: process.env.WRAPPER,
+                             version: process.env.VERSION, url: process.env.INSTALLER_URL };
             try {
               result.report = nt.checkSigner(process.env.WRAPPER, 3);
             } catch (error) {
