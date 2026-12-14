@@ -130,6 +130,7 @@ import {
   registerWindowUnloadConfirmation,
 } from './app_quit_lifecycle';
 import { createRendererRecovery } from './renderer_recovery';
+import { guardDevelopmentStdio } from './development_stdio';
 import { registerRendererRecoveryIpc } from './renderer_recovery_ipc';
 import {
   finishPerformanceRecordingReset,
@@ -205,6 +206,7 @@ import { connectDesktopServices, desktopWebStatus } from './desktop_services/hos
 import { setAccountInstanceScope } from './account_instance_scope';
 import type { AccountInstanceInfo } from '../shared/account_instances';
 const moduleDir = dirname(fileURLToPath(import.meta.url));
+if (is.dev && process.env.WEQ_DEV_CONSOLE === '1') guardDevelopmentStdio();
 
 // Wayland 会话默认走 XWayland（见 linux_window_backend.ts）：这里**不能**用
 // `appendSwitch`，ozone 后端必须在 Electron 启动参数里指定。开发时由
@@ -921,13 +923,17 @@ function createWindow(
     automatic: true,
     unavailable: () => win.isDestroyed() || win.webContents.isDestroyed(),
     quitting: () => isQuitting,
-    showDialog: async () => {
+    showDialog: async (reason) => {
+      const failedLoad = reason === 'load';
       const result = await dialog.showMessageBox(win, {
         type: 'error',
-        title: 'WeQ 界面已停止运行',
-        message: '界面进程意外退出，后台进程仍在运行。',
-        detail:
-          '自动恢复未成功、短时间内再次退出或此类退出需要手动处理。可以重新加载界面或退出 WeQ。未保存的界面内容可能丢失；已提交操作的结果可能尚未显示，请先核对，不要直接重复提交。重新加载不会自动重发操作。',
+        title: failedLoad ? 'WeQ 界面加载失败' : 'WeQ 界面已停止运行',
+        message: failedLoad ? '无法加载 WeQ 界面' : '界面进程意外退出，后台进程仍在运行。',
+        detail: failedLoad
+          ? is.dev && process.env.ELECTRON_RENDERER_URL
+            ? '请确认开发服务正在运行，再重新加载界面。如果服务已经停止，请退出 WeQ 后在项目目录运行 pnpm dev。'
+            : '请重新加载界面。如果仍然失败，请退出并重新打开 WeQ。'
+          : '可以重新加载界面或退出 WeQ。未保存的界面内容可能丢失，请先核对已提交操作的结果。重新加载不会自动重发操作。',
         buttons: ['重新加载界面', '退出 WeQ', '稍后处理'],
         defaultId: 0,
         cancelId: 2,
@@ -935,7 +941,7 @@ function createWindow(
       });
       return result.response;
     },
-    reload: () => win.webContents.reload(),
+    reload: () => loadApplicationRenderer(win),
     quit: () => {
       app.quit();
     },
@@ -950,7 +956,7 @@ function createWindow(
   rendererRecoveries.set(win.webContents.id, recovery);
   win.webContents.on('did-finish-load', () => recovery.loaded());
   win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-    if (isMainFrame && code !== -3) recovery.failed();
+    if (isMainFrame) recovery.loadFailed(code);
   });
   const recoveryId = win.webContents.id;
   win.once(
@@ -1011,7 +1017,7 @@ function createWindow(
   );
 
   registerApplicationToolWindows(win, runtime);
-  void loadApplicationRenderer(win);
+  recovery.load();
   return win;
 }
 
