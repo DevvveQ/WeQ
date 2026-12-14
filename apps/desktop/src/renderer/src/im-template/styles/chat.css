@@ -14,7 +14,7 @@
   --weq-message-history-width: 320px;
   --weq-group-sidebar-space: 0px;
   --weq-chat-side-panel-layer: 20;
-  --weq-chat-slide: 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  --weq-chat-slide: var(--weq-motion-enter, 150ms) var(--weq-motion-ease, ease-out);
   --weq-composer-quote-space: 0px;
   display: grid;
   grid-template-rows: var(--chat-header-height) minmax(0, 1fr) var(--composer-height, 190px);
@@ -2024,7 +2024,9 @@ button.group-info-heading {
   gap: 10px;
   padding: 0 12px;
   color: var(--weq-fg-primary);
-  transition: all 150ms ease-out;
+  transition:
+    background-color var(--weq-motion-switch, 105ms) ease-out,
+    color var(--weq-motion-switch, 105ms) ease-out;
   cursor: default;
 }
 
@@ -2496,7 +2498,7 @@ html[data-theme='dark'] .member-role-badge.admin {
 @keyframes detailsSlideIn {
   from {
     opacity: 0;
-    transform: translateX(18px);
+    transform: translateX(6px);
   }
   to {
     opacity: 1;

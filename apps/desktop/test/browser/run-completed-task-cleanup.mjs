@@ -52,6 +52,34 @@ try {
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/completed-task-cleanup.html`,
   );
   if (output) await mkdir(output, { recursive: true });
+  // 固定在首帧，检查左下角菜单的方向，不依赖运行机器的帧率。
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const trigger = page.getByRole('button', { name: '打开任务菜单', exact: true });
+  await trigger.evaluate((el) => {
+    el.style.cssText = 'position:fixed;left:8px;bottom:8px';
+  });
+  const freeze = await page.addStyleTag({
+    content: '.weq-workspace-menu { animation-play-state: paused !important; }',
+  });
+  await trigger.click();
+  const opened = page.locator('.weq-workspace-menu');
+  const frame = await opened.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      radius: style.borderRadius,
+      offset: style.translate,
+      transform: style.transform,
+      duration: style.animationDuration,
+    };
+  });
+  assert.equal(frame.radius, '18px');
+  assert.equal(frame.offset, '0px 5px', '从按钮上方就地展开');
+  assert.equal(frame.transform, 'none', '不再从右侧飞入');
+  assert.equal(frame.duration, '0.15s');
+  await freeze.evaluate((el) => el.remove());
+  await page.keyboard.press('Escape');
+  await opened.waitFor({ state: 'hidden' });
+  await trigger.evaluate((el) => el.removeAttribute('style'));
   for (const [dark, width, height, accent] of [
     [false, 1000, 800, '#075c30'],
     [true, 1000, 800, '#fff3a1'],
@@ -63,6 +91,11 @@ try {
     await page.evaluate(([dark, accent]) => window.cleanupTheme(dark, accent), [dark, accent]);
     await page.getByRole('button', { name: '打开任务菜单', exact: true }).click();
     const menu = page.locator('.weq-workspace-menu');
+    const style = await menu.evaluate((el) => {
+      const css = getComputedStyle(el);
+      return [css.animationName, css.borderRadius];
+    });
+    assert.deepEqual(style, ['none', '18px']);
     const heights = [];
     for (const count of [0, 1, 24]) {
       await page.evaluate((count) => window.cleanupMenuTasks(count), count);
@@ -111,8 +144,8 @@ try {
           ),
         });
     }
-    assert.ok(heights[0] < 360, '空菜单不再固定占满 560px');
-    assert.ok(heights[1] < heights[0], '一条任务按实际内容收缩');
+    assert.ok(heights[0] < 260, '空菜单只保留一行空态');
+    assert.ok(heights[0] < heights[1] && heights[1] < 360, '一条任务按实际内容增高');
     assert.ok(heights[2] > heights[1], '任务增加时菜单自然增高');
     await page.evaluate(() => window.cleanupMenuTasks(0));
     await menu.getByText('暂无任务', { exact: true }).waitFor();

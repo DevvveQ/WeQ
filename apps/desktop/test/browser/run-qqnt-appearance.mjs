@@ -108,6 +108,11 @@ if (serve) {
               bubbleGeometry: style(mine).borderRadius === '12px',
               bubbleContrast: contrast(mine) >= 4.5,
               noBlur: style('.chat-header').backdropFilter === 'none',
+              noHeaderLine:
+                document.documentElement.dataset.weqLayout === 'single' ||
+                ['.app-title-bar', '.chat-header', '.sidebar .weq-directory-toolbar'].every(
+                  (selector) => style(selector).borderBottomWidth === '0px',
+                ),
               headerAlignment:
                 document.documentElement.dataset.weqLayout === 'single'
                   ? header.height === 56
@@ -182,9 +187,15 @@ if (serve) {
                   };
                 });
             const assistant = await readList();
-            await page.getByRole('button', { name: '常规会话', exact: true }).click();
+            // 窄屏会隐藏夹具的标题栏，仍可用同一开关切换两组样本。
+            const switchSample = async (name) => {
+              const button = page.locator('.app-title-bar').getByText(name, { exact: true });
+              if (width > 760) await page.getByRole('button', { name, exact: true }).click();
+              else await button.evaluate((node) => node.click());
+            };
+            await switchSample('常规会话');
             const main = await readList();
-            await page.getByRole('button', { name: '群助手', exact: true }).click();
+            await switchSample('群助手');
             for (const property of Object.keys(main).filter((key) => key !== 'titleTimeAligned'))
               if (
                 (preset === 'qqnt' || !property.endsWith('Color')) &&
@@ -331,8 +342,7 @@ if (serve) {
           const notice = rect('.contact-notice-row');
           const tabs = rect('.contact-tab-switch');
           const order = rect('.weq-directory-order');
-          const select = rect('.weq-directory-order label');
-          const rightSelect = rect('.weq-directory-order > button');
+          const buttons = rect('.weq-directory-order-buttons');
           return {
             sameSurface: getComputedStyle(toolbar).backgroundColor === 'rgba(0, 0, 0, 0)',
             noOuterMargin: tools.marginLeft === '0px' && tools.marginRight === '0px',
@@ -340,9 +350,9 @@ if (serve) {
             aligned: Math.abs(box.left - sidebar.getBoundingClientRect().left) <= 1,
             noOverflow: document.documentElement.scrollWidth <= innerWidth,
             consistentGutters:
-              Math.abs(tabs.left - select.left) <= 1 &&
-              Math.abs(tabs.right - rightSelect.right) <= 1 &&
-              Math.abs(select.left - box.left - 12) <= 1,
+              Math.abs(tabs.left - buttons.left) <= 1 &&
+              Math.abs(tabs.right - buttons.right) <= 1 &&
+              Math.abs(buttons.left - box.left - 12) <= 1,
             consistentRhythm:
               Math.abs(notice.top - box.bottom - 8) <= 1 &&
               Math.abs(tabs.top - notice.bottom - 8) <= 1 &&

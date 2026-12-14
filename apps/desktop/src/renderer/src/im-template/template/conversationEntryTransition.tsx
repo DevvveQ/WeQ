@@ -11,7 +11,11 @@ type Props = {
   contentRef: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 };
-const timing = { duration: surfaceMotionTiming.enter, easing: 'ease-out', fill: 'both' } as const;
+const timing = {
+  duration: surfaceMotionTiming.switch,
+  easing: surfaceMotionTiming.easing,
+  fill: 'both',
+} as const;
 const MAX_SNAPSHOT_NODES = 1200;
 const MAX_SNAPSHOT_TEXT = 48 * 1024;
 const MAX_MEASURED_ROWS = 240;

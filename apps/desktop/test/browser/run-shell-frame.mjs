@@ -86,8 +86,8 @@ try {
               w: Math.round(rect.width),
               h: Math.round(rect.height),
               icon: svgRect ? `${Math.round(svgRect.width)}x${Math.round(svgRect.height)}` : null,
-              stroke: svg ? getComputedStyle(svg).strokeWidth : null,
-              lucide: Boolean(svg?.classList.contains('lucide')),
+              weight: svg?.dataset.railWeight,
+              active: button.getAttribute('aria-current') === 'page',
               radius: getComputedStyle(button).borderRadius,
             };
           })
@@ -95,6 +95,7 @@ try {
         return {
           overflow: document.documentElement.scrollWidth > innerWidth + 1,
           bar: box('.app-title-bar'),
+          titleLine: getComputedStyle(document.querySelector('.app-title-bar')).borderBottomWidth,
           logo: box('.app-title-bar-logo-wrap'),
           search: box('.weq-titlebar-search'),
           searchInput: box('.weq-titlebar-search input'),
@@ -134,15 +135,13 @@ try {
   assert.equal(sizes.size, 1, '左侧 rail 入口尺寸必须一致');
   const railIcons = new Set(report[0].buttons.map((button) => button.icon));
   assert.equal(railIcons.size, 1, '左侧 rail 图标尺寸必须一致');
-  // 品牌图标（QQ 空间）是实心路径，stroke-width 对它没有意义；线框图标必须同一线宽。
-  const strokes = new Set(
-    report[0].buttons
-      .filter((button) => button.stroke !== null && button.lucide)
-      .map((button) => button.stroke),
-  );
-  assert.equal(strokes.size, 1, '左侧 rail 线框图标线宽必须一致');
+  assert.ok(railIcons.has('27x27'), '桌面主导航图标应为 27px');
+  for (const button of report[0].buttons) {
+    if (button.weight) assert.equal(button.weight, button.active ? 'fill' : 'regular');
+  }
   for (const row of report) assert.equal(row.overflow, false, `${row.width} 不能横向溢出`);
   for (const row of report) {
+    assert.equal(row.titleLine, '0px', '标题栏下方不应出现横线');
     assert.ok(row.badges.length >= 3, '必须覆盖消息、联系人及邮箱角标');
     for (const badge of row.badges) {
       assert.equal(

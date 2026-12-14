@@ -211,6 +211,10 @@ try {
                 const rowRect = row.getBoundingClientRect();
                 const preview = `[data-component-preview="${value}"]:not([data-density-preview])`;
                 const primary = css('.weq-set-btn-primary');
+                const selection = getComputedStyle(
+                  document.querySelector('.conversation-row.active'),
+                  '::before',
+                );
                 const compositeBackground = (selector) => {
                   const nodes = [];
                   for (let node = document.querySelector(selector); node; node = node.parentElement)
@@ -223,6 +227,12 @@ try {
                   for (const node of nodes) {
                     ctx.fillStyle = getComputedStyle(node).backgroundColor;
                     ctx.fillRect(0, 0, 1, 1);
+                    if (node.matches('.conversation-row.active')) {
+                      for (const part of ['::after', '::before']) {
+                        ctx.fillStyle = getComputedStyle(node, part).backgroundColor;
+                        ctx.fillRect(0, 0, 1, 1);
+                      }
+                    }
                   }
                   return `#${[...ctx.getImageData(0, 0, 1, 1).data]
                     .slice(0, 3)
@@ -325,7 +335,7 @@ try {
                   mergedStyle:
                     value !== 'classic' ||
                     (primary.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-                      css('.conversation-row.active').backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                      selection.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
                       css('.weq-settings-dialog .weq-set-card').borderTopWidth === '0px' &&
                       css('.weq-settings-dialog .weq-set-card').borderBottomWidth === '1px'),
                   retroContract:
@@ -334,14 +344,14 @@ try {
                       css('.weq-input').borderTopWidth === '2px' &&
                       css('.weq-input').boxShadow !== 'none' &&
                       css('.weq-directory-scope-menu').borderTopWidth === '2px' &&
-                      css('.conversation-row.active').backgroundColor === primary.backgroundColor),
+                      selection.backgroundColor === primary.backgroundColor),
                   qqntContract:
                     value !== 'qqnt' ||
                     (primary.borderRadius === '7px' &&
                       css('.weq-input').borderRadius === '8px' &&
                       css('.weq-directory-scope-menu').borderRadius === '8px' &&
-                      css('.conversation-row.active').boxShadow ===
-                        css(`${preview} .weq-style-preview-item.is-selected`).boxShadow),
+                      selection.borderRadius === '11px' &&
+                      selection.boxShadow === 'none'),
                   noOverflow: document.documentElement.scrollWidth <= innerWidth,
                   previewVisible: [...document.querySelectorAll('.weq-style-preview')].every(
                     (node) =>
@@ -498,7 +508,8 @@ try {
           rail: css('.weq-rail-button').borderRadius === '0px',
           railSelected:
             css('.weq-rail-button[aria-current="page"]').backgroundColor ===
-            css('.conversation-row.active').backgroundColor,
+            getComputedStyle(document.querySelector('.conversation-row.active'), '::before')
+              .backgroundColor,
           bubble:
             css('.message-content').borderRadius === '0px' &&
             css('.message-content').borderTopWidth === '1px',

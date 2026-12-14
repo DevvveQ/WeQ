@@ -1,0 +1,74 @@
+/* 桌面分栏留出底色。保留栏宽、拖动手柄坐标和消息列表的滚动容器。 */
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro']) .app-shell-root {
+  --weq-pane-radius: 17px;
+  --weq-pane-gap: 8px;
+  --weq-pane-frame: var(--weq-qqnt-chrome, var(--weq-bg-muted, var(--muted)));
+}
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro'])
+  .app-shell-root
+  > .app-title-bar {
+  background: var(--weq-pane-frame);
+}
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro'])
+  .app-shell-root
+  > .app-shell {
+  padding: 0 var(--weq-pane-gap) var(--weq-pane-gap) 0;
+  background: var(--weq-pane-frame);
+}
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro'])
+  .app-shell-root
+  > .app-shell
+  > .app-rail {
+  background: transparent;
+  border-right: 0;
+}
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro'])
+  .app-shell-root
+  > .app-shell
+  > :is(.sidebar, .chat-main) {
+  border-radius: var(--weq-pane-radius);
+  border: 0;
+}
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro'])
+  .app-shell-root
+  > .app-shell
+  > .sidebar:not([hidden])
+  ~ .chat-main {
+  margin-inline-start: var(--weq-pane-gap);
+}
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro'])
+  .app-shell-root
+  > .app-shell
+  > .sidebar-resize {
+  margin-right: -9px;
+}
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro'])
+  .app-shell-root
+  .chat-main
+  .chat-pane:not(.composer-collapsed)
+  > .composer:not(.selection-mode) {
+  margin: 0 var(--weq-pane-gap, 8px) var(--weq-pane-gap, 8px);
+  --composer-side-inset: 14px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 13px;
+  background: color-mix(
+    in srgb,
+    var(--weq-bar-surface, var(--weq-bg-surface)) 84%,
+    var(--weq-bg-surface)
+  );
+}
+html[data-theme][data-component-style='qqnt']:not([data-weq-layout='single'])
+  .app-shell-root
+  .chat-main
+  .chat-pane:not(.composer-collapsed):not(:has(> .weq-chat-backdrop))
+  > .composer:not(.selection-mode) {
+  background: var(--weq-qqnt-guest);
+}
+
+/* 桌面顶部由分栏本身区分层级，不再横贯两条分隔线。 */
+html[data-theme]:not([data-weq-layout='single'], [data-component-style='retro']) .app-shell-root
+  .app-shell
+  :is(.sidebar .weq-directory-toolbar, .chat-main .chat-header) {
+  border-bottom: 0;
+  box-shadow: none;
+}

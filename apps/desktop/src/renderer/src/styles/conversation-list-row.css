@@ -21,53 +21,77 @@ html[data-component-style='qqnt'] {
 html[data-theme] :is(.conversation-row, .contact-row).active:not(.is-multiselected) {
   color: var(--weq-skin-selection-fg, var(--weq-fg-primary));
 }
-html[data-theme] :is(.conversation-row, .contact-row).active:not(.pinned, .is-multiselected),
-html[data-theme] .conversation-row.pinned.active:not(.is-multiselected)::before {
-  background: var(--weq-list-row-selected-background);
-  box-shadow: var(--weq-list-row-selected-shadow);
-}
-html[data-theme] .conversation-row.pinned:not(.is-multiselected) {
+/* 点击区域和实际行高保持不变。底层把连续置顶行连成一块，中层仅在交互时着色。 */
+html[data-theme] .weq-conversation-window .conversation-row {
+  --weq-row-inset: 9px;
+  --weq-row-radius: 11px;
   isolation: isolate;
+  border-radius: var(--weq-row-radius);
 }
-/* 底色独立留边，保留虚拟列表的固定行高和整行点击区域。 */
-html[data-theme] .conversation-row.pinned:not(.is-multiselected)::before {
+html[data-theme][data-component-style='retro'] .weq-conversation-window .conversation-row {
+  --weq-row-radius: 0px;
+}
+html[data-theme] .weq-conversation-window .conversation-row.pinned:not(.is-multiselected)::after {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  pointer-events: none;
+  inset: 0 calc(var(--weq-row-inset) - 4px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
+}
+html[data-theme] .conversation-row.pin-start::after {
+  border-start-start-radius: calc(var(--weq-row-radius) + 4px);
+  border-start-end-radius: calc(var(--weq-row-radius) + 4px);
+}
+html[data-theme] .conversation-row.pin-end::after {
+  border-end-start-radius: calc(var(--weq-row-radius) + 4px);
+  border-end-end-radius: calc(var(--weq-row-radius) + 4px);
+}
+html[data-theme] .weq-conversation-window .conversation-row:not(.is-multiselected)::before {
   content: '';
   position: absolute;
   z-index: -1;
-  inset: 2px;
-  border-radius: inherit;
   pointer-events: none;
+  inset: 2px var(--weq-row-inset);
+  border-radius: inherit;
 }
-html[data-theme][data-component-style='qqnt']
-  .conversation-row.pinned:not(.is-multiselected)::before {
-  /* QQ NT 的内阴影原本用画布色模拟留边。 */
-  box-shadow: none;
+html[data-theme]
+  .weq-conversation-window
+  .conversation-row.pin-start:not(.is-multiselected)::before {
+  top: 4px;
 }
-@supports (color: oklch(from black l min(calc(c * 0.12), 0.02) h)) {
-  html[data-theme][data-component-style='qqnt']
-    .conversation-row.pinned.active:not(.is-multiselected)::before {
-    /* 对齐 QQ NT 常规选中态的明度，轻微带入置顶使用的主题色。 */
-    background-color: oklch(
-      from var(--weq-accent-effective) var(--weq-qqnt-pinned-selected-lightness)
-        min(calc(c * 0.12), 0.02) h
-    );
-  }
+html[data-theme] .weq-conversation-window .conversation-row.pin-end:not(.is-multiselected)::before {
+  bottom: 4px;
 }
-html[data-theme] .conversation-row.pinned:not(.active, .is-multiselected)::before {
-  background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
+html[data-theme] .contact-row.active:not(.is-multiselected),
+html[data-theme] .conversation-row.active:not(.is-multiselected)::before {
+  background: var(--weq-list-row-selected-background);
+  box-shadow: var(--weq-list-row-selected-shadow);
+}
+html[data-theme][data-component-style='qqnt'] .weq-conversation-window {
+  --weq-list-row-selected-background: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 10%,
+    var(--weq-qqnt-selection)
+  );
+  --weq-list-row-selected-shadow: none;
+  --weq-list-row-hover-shadow: none;
+  --weq-list-row-hover-background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
 }
 html[data-theme] .conversation-row .row-pinned {
   flex: 0 0 auto;
-  color: var(--weq-accent-ink, var(--weq-fg-secondary));
+  color: var(--weq-fg-muted);
 }
 @media (hover: hover) and (pointer: fine) {
-  html[data-theme]
-    :is(.conversation-row, .contact-row):hover:not(.pinned, .active, .is-multiselected) {
+  html[data-theme] .contact-row:hover:not(.active, .is-multiselected),
+  html[data-theme] .conversation-row:hover:not(.active, .is-multiselected)::before {
     background: var(--weq-list-row-hover-background);
     box-shadow: var(--weq-list-row-hover-shadow);
   }
-  html[data-theme] .conversation-row.pinned:hover:not(.active, .is-multiselected)::before {
-    background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .weq-conversation-window .conversation-row::before {
+    transition: background-color var(--weq-motion-switch) ease-out;
   }
 }
 .weq-conversation-row-content {

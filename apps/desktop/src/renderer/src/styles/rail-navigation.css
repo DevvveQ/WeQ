@@ -1,3 +1,10 @@
+.app-rail {
+  --weq-rail-glyph: 27px;
+}
+:where(html[data-weq-layout='single']) .app-rail {
+  --weq-rail-glyph: 23px;
+}
+
 /* 内容入口和底部菜单共用按钮样式，数字角标不参与入口尺寸规则。 */
 html .weq-rail-button,
 html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button {
@@ -7,15 +14,15 @@ html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button {
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 12px;
   background: transparent;
   color: var(--weq-fg-secondary);
   box-shadow: none;
   -webkit-app-region: no-drag;
   cursor: pointer;
   transition:
-    color 120ms ease,
-    background-color 120ms ease;
+    color var(--weq-motion-switch) ease-out,
+    background-color var(--weq-motion-switch) ease-out;
 }
 
 html .weq-rail-button {
@@ -50,25 +57,25 @@ html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button:focus-vi
 }
 
 html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button .rail-tab-icon {
-  width: 22px;
-  height: 22px;
+  width: var(--weq-rail-glyph, 22px);
+  height: var(--weq-rail-glyph, 22px);
   overflow: visible;
   border-radius: 0;
 }
 
 html .weq-rail-button > svg,
 html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button .rail-tab-icon > svg {
-  width: 22px;
-  height: 22px;
+  width: var(--weq-rail-glyph, 22px);
+  height: var(--weq-rail-glyph, 22px);
 }
 
-html .weq-rail-button svg.lucide,
-html .app-shell .app-rail .weq-rail-button .rail-tab-icon svg.lucide {
-  stroke-width: 1.75px;
-}
-
-html .app-shell .app-rail .weq-rail-button .rail-tab-icon svg.lucide * {
-  fill: none;
+@media (prefers-reduced-motion: no-preference) {
+  .app-rail .weq-rail-button :is(.rail-tab-icon, svg) {
+    transition: scale var(--weq-motion-switch) var(--weq-motion-ease);
+  }
+  .app-rail .weq-rail-button:active:not(:disabled) > :is(.rail-tab-icon, svg) {
+    scale: 0.93;
+  }
 }
 
 html .app-shell .app-rail .weq-rail-button .rail-tab-icon::before,

@@ -28,8 +28,8 @@ html .weq-toast-host {
   width: 100%;
   padding-top: 12px;
   transition:
-    grid-template-rows 0.4s cubic-bezier(0.2, 0.8, 0.2, 1),
-    padding-top 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+    grid-template-rows var(--weq-motion-toast) cubic-bezier(0.25, 0.7, 0.25, 1),
+    padding-top var(--weq-motion-toast) cubic-bezier(0.25, 0.7, 0.25, 1);
 }
 
 .weq-toast-slot:first-child,

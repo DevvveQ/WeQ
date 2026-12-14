@@ -25,6 +25,93 @@
   overflow: hidden;
 }
 
+html:not([data-component-style='retro'])
+  .weq-dialog-layer.is-anchored-popover[tabindex]
+  > .weq-workspace-menu.is-compact {
+  border-radius: 18px;
+}
+
+/* 折叠菜单中的任务和工具各占一块内层圆角区域，展开后的双栏列表不受影响。 */
+.weq-workspace-menu.is-compact {
+  --weq-task-island: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
+}
+.weq-workspace-menu.is-compact .weq-export-tool.is-tasks {
+  background: transparent;
+}
+.weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-empty-state {
+  flex-direction: row;
+  min-height: 62px;
+  margin-inline: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--weq-task-island);
+}
+.weq-workspace-menu.is-compact .weq-current-tasks.is-empty > .weq-current-tasks-results {
+  display: none;
+}
+.weq-workspace-menu.is-compact .weq-current-tasks-head {
+  border: 0;
+  padding: 8px 14px;
+}
+.weq-workspace-menu.is-compact .weq-current-tasks-summary {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--weq-fg-primary);
+}
+.weq-workspace-menu.is-compact .weq-current-task-list {
+  padding-inline: 8px;
+}
+.weq-workspace-menu.is-compact
+  .weq-current-task-list
+  :is(.weq-long-task-entry, .weq-long-task:not(.weq-long-task-entry > *)) {
+  margin-block-end: 4px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--weq-task-island);
+}
+.weq-workspace-menu.is-compact
+  .weq-current-task-list
+  :is(.weq-long-task-entry, .weq-long-task:not(.weq-long-task-entry > *)):hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+}
+.weq-workspace-menu.is-compact .weq-long-task {
+  border-radius: 12px;
+}
+.weq-workspace-menu.is-compact .weq-task-quick-actions .weq-set-btn {
+  border-radius: 9px;
+}
+.weq-workspace-menu.is-compact .weq-announcement-entry.is-workspace {
+  margin: 4px 8px;
+  width: auto;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 10px;
+}
+.weq-workspace-menu.is-compact .weq-workspace-actions {
+  margin-inline: 8px;
+  padding: 4px;
+  gap: 1px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--weq-task-island);
+}
+.weq-workspace-menu.is-compact .weq-workspace-actions > button {
+  padding-inline: 0;
+  border: 0;
+  border-radius: 9px;
+}
+.weq-workspace-menu.is-compact .weq-workspace-control {
+  border-radius: 10px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .weq-workspace-menu.is-compact
+    :is(.weq-workspace-actions > button, .weq-workspace-control, .weq-long-task-entry) {
+    transition:
+      background-color var(--weq-motion-switch) ease-out,
+      color var(--weq-motion-switch) ease-out;
+  }
+}
+
 .weq-workspace-menu.is-compact .weq-current-tasks {
   flex: 0 1 auto;
   overflow-y: auto;

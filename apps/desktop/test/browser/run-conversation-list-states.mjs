@@ -13,9 +13,19 @@ const sample = (row) =>
   row.evaluate((node) => {
     const css = getComputedStyle(node);
     const inset = getComputedStyle(node, '::before');
-    const fill = node.classList.contains('pinned') && inset.content !== 'none' ? inset : css;
+    const group = getComputedStyle(node, '::after');
+    const fill = node.classList.contains('is-multiselected')
+      ? css
+      : inset.backgroundColor !== 'rgba(0, 0, 0, 0)'
+        ? inset
+        : group;
+
     const rect = node.getBoundingClientRect();
     return {
+      groupTop: group.borderTopLeftRadius,
+      groupBottom: group.borderBottomLeftRadius,
+      groupColor: group.backgroundColor,
+      innerRadius: inset.borderRadius,
       width: rect.width,
       height: rect.height,
       radius: css.borderRadius,
@@ -126,9 +136,19 @@ try {
           assert.notEqual(
             pinnedIdle.background,
             normalIdle.background,
-            `${width}/${theme}/${style}/${density}: 置顶会话应保留主题色底色`,
+            `${width}/${theme}/${style}/${density}: 置顶会话应保留轻微底色`,
           );
           const key = `${theme}/${style}/${density}`;
+          assert.notEqual(pinnedIdle.background, activeIdle.background, '置顶浅底须与选中态区分');
+          assert.equal(pinnedIdle.groupColor, activeIdle.groupColor, '连续置顶行共用底色');
+          assert.equal(activeIdle.groupBottom, '0px');
+          assert.equal(pinnedIdle.groupTop, '0px');
+          assert.equal(
+            parseFloat(activeIdle.groupTop) - parseFloat(activeIdle.innerRadius),
+            4,
+            JSON.stringify({ key, activeIdle }),
+          );
+          assert.equal(pinnedIdle.groupBottom, activeIdle.groupTop);
           const multi = await checkMultiSelection(pinned, inactive);
           assert.notEqual(multi.background, pinnedIdle.background, '多选应与仅置顶区分');
           const states = { pinned: pinnedIdle, active: activeIdle, multi };

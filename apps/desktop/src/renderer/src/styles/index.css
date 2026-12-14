@@ -16,6 +16,7 @@
 @import './form-focus.css';
 @import './export-save-actions.css';
 @import './conversation-list-row.css';
+@import './desktop-panes.css';
 @import './log-console-palette.css';
 @import './frozen-lists.css';
 @import './numeric-readouts.css';
@@ -833,14 +834,17 @@ html body.weq-tool-window {
     opacity: 1;
   }
 }
+/* 锚点由弹层定位逻辑提供。位移和缩放独立于浮层本身的居中 transform。 */
 @keyframes weq-pop-in {
   from {
     opacity: 0;
-    transform: translateX(100%) translateY(8px) scale(0.95);
+    translate: 0 var(--weq-popover-offset, 3px);
+    scale: 0.985;
   }
   to {
     opacity: 1;
-    transform: translateX(0) translateY(0) scale(1);
+    translate: none;
+    scale: none;
   }
 }
 @keyframes weq-wipe-in {
@@ -871,12 +875,10 @@ html body.weq-tool-window {
 }
 @keyframes weq-screen-in {
   from {
-    opacity: 0;
-    transform: translateX(20px) scale(0.992);
+    opacity: 0.45;
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
   }
 }
 /* Centered popover: keep translateX(-50%) through the pop-in so it stays
@@ -884,7 +886,7 @@ html body.weq-tool-window {
 @keyframes weq-pop-center {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(6px) scale(0.985);
+    transform: translateX(-50%) translateY(3px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -895,7 +897,7 @@ html body.weq-tool-window {
 @keyframes weq-menu-rise {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.97);
+    transform: translateY(5px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -953,10 +955,11 @@ html[data-theme='dark'] .weq-shimmer-block {
 }
 
 .weq-anim-fade {
-  animation: weq-fade-in 220ms ease both;
+  animation: weq-fade-in var(--weq-motion-enter) ease both;
 }
 .weq-anim-pop {
-  animation: weq-pop-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: var(--weq-popover-origin, center);
+  animation: weq-pop-in var(--weq-motion-enter) var(--weq-motion-ease) backwards;
 }
 .weq-anim-wipe {
   animation: weq-wipe-in 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -967,13 +970,13 @@ html[data-theme='dark'] .weq-shimmer-block {
   animation: weq-rise-in 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .weq-anim-screen {
-  animation: weq-screen-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: weq-screen-in var(--weq-motion-page) var(--weq-motion-ease);
 }
 /* translateX(-50%) is the resting transform, so set it up-front to avoid a
    first-frame jump before the animation's `both` fill applies. */
 .weq-anim-popc {
   transform: translateX(-50%);
-  animation: weq-pop-center 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: weq-pop-center var(--weq-motion-enter) var(--weq-motion-ease) backwards;
 }
 
 /* ---- 界面级转场：整页、侧栏页、灯箱、应用内浮窗、列表行 ----
@@ -986,31 +989,30 @@ html[data-theme='dark'] .weq-shimmer-block {
  * 仍为 position: fixed 的后代建立新的包含块。
  */
 :root {
-  --weq-motion-switch: 120ms;
-  --weq-motion-enter: 160ms;
-  --weq-motion-exit: 120ms;
-  --weq-motion-page: 220ms;
+  --weq-motion-switch: 105ms;
+  --weq-motion-enter: 150ms;
+  --weq-motion-exit: 110ms;
+  --weq-motion-page: 180ms;
+  --weq-motion-toast: 260ms;
   --weq-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes weq-page-in {
   from {
-    opacity: 0;
-    transform: translateY(4px);
+    opacity: 0.55;
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 @keyframes weq-sidecar-in {
   from {
     opacity: 0;
-    transform: translateX(18px);
+    translate: 6px 0;
   }
   to {
     opacity: 1;
-    transform: none;
+    translate: none;
   }
 }
 @keyframes weq-lightbox-in {
@@ -1034,7 +1036,7 @@ html[data-theme='dark'] .weq-shimmer-block {
 @keyframes weq-window-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
+    transform: translateY(3px) scale(0.99);
   }
   to {
     opacity: 1;
@@ -1044,7 +1046,7 @@ html[data-theme='dark'] .weq-shimmer-block {
 @keyframes weq-list-item-in {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -1135,7 +1137,14 @@ html[data-theme='dark'] .weq-shimmer-block {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .weq-dialog-layer > .weq-modal.weq-anim-pop {
+  .weq-dialog-layer > .weq-modal.weq-anim-pop,
+  .weq-anim-pop,
+  .weq-anim-popc,
+  .weq-anim-fade,
+  .weq-anim-screen,
+  .weq-anim-rise,
+  .weq-anim-wipe,
+  .weq-shimmer-block {
     animation: none;
   }
 }
@@ -1154,8 +1163,13 @@ html[data-theme='dark'] .weq-shimmer-block {
     animation: none;
   }
 }
-.weq-splash-logo {
-  animation: weq-float 2.6s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .weq-splash-logo {
+    animation: weq-float 2.6s ease-in-out infinite;
+  }
+  .weq-bignum-scan {
+    animation: weq-scan-pulse 1.1s ease-in-out infinite;
+  }
 }
 
 /* 自动进入时的预热进度条（BootstrapView 的 Splash）。进度是真实的
@@ -2953,7 +2967,6 @@ html[data-theme='dark'] .weq-mface-detail-nav {
     height: 6px;
     border-radius: 50%;
     background: var(--weq-accent-effective);
-    animation: weq-scan-pulse 1.1s ease-in-out infinite;
   }
 
   /* Chart cards */
@@ -3231,23 +3244,25 @@ html[data-theme='dark'] .weq-bignum-v.is-accent {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transform: translateX(120%);
+  transform: translateY(7px);
   opacity: 0;
   transition:
-    transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 0.4s ease,
-    max-height 0.4s ease;
+    transform var(--weq-motion-toast) var(--weq-motion-ease),
+    opacity var(--weq-motion-enter) ease-out,
+    max-height var(--weq-motion-toast) var(--weq-motion-ease);
   pointer-events: auto;
 }
 
 .weq-toast.show {
-  transform: translateX(0);
+  transform: none;
   opacity: 1;
 }
 
 .weq-toast.fade-out {
+  pointer-events: none;
   opacity: 0;
-  transform: translateX(120%);
+  transform: translateY(4px);
+  transition-duration: var(--weq-motion-toast), var(--weq-motion-exit), var(--weq-motion-toast);
 }
 
 /* 各等级主题色 */
@@ -3327,7 +3342,7 @@ html[data-theme='dark'] .weq-toast-info {
 }
 
 .weq-toast-expand-icon {
-  transition: transform 0.3s ease;
+  transition: transform var(--weq-motion-enter) var(--weq-motion-ease);
 }
 
 /* 展开时箭头旋转 */
@@ -3339,7 +3354,7 @@ html[data-theme='dark'] .weq-toast-info {
 .weq-toast-body-wrapper {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.3s ease-in-out;
+  transition: grid-template-rows var(--weq-motion-enter) var(--weq-motion-ease);
 }
 
 .weq-toast.expanded .weq-toast-body-wrapper {
@@ -3630,8 +3645,7 @@ html *::-webkit-scrollbar-corner {
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.4);
   backdrop-filter: blur(12px);
-  border: solid var(--weq-border-subtle);
-  border-width: 0 0 1px;
+  border: 0;
   z-index: 100;
   padding: 0;
   -webkit-app-region: no-drag;
@@ -3816,26 +3830,6 @@ html[data-theme='dark'] .app-title-bar-signature {
   width: 38px;
   height: 38px;
   border-radius: 6px;
-}
-
-/* Scale only the messages & contacts tabs (~1.2×); leave tools and footer alone. */
-.app-shell .rail-nav button.rail-tab-messages,
-.app-shell .rail-nav button.rail-tab-contacts {
-  width: 46px;
-  height: 46px;
-  border-radius: 8px;
-}
-
-.app-shell .rail-nav button.rail-tab-messages .rail-tab-icon,
-.app-shell .rail-nav button.rail-tab-contacts .rail-tab-icon {
-  width: 26px;
-  height: 26px;
-}
-
-.app-shell .rail-nav button.rail-tab-messages .rail-tab-icon > svg,
-.app-shell .rail-nav button.rail-tab-contacts .rail-contact-icon {
-  width: 26px;
-  height: 26px;
 }
 
 .app-shell .rail-avatar .avatar {

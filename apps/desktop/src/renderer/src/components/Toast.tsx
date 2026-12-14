@@ -19,6 +19,7 @@ import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
  *     the expandable detail
  */
 
+import { surfaceMotionTiming } from '../lib/surfaceMotion';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { useNotificationPolicy } from '../lib/notificationPolicy';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
@@ -82,7 +83,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 /** 退场动画时长，与横幅淡出及 .weq-toast-slot 占位收拢的 transition 保持一致。 */
-const LEAVE_MS = 400;
+const LEAVE_MS = surfaceMotionTiming.toast;
 
 const ACTION_ICONS = {
   reload: RefreshCw,

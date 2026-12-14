@@ -1,4 +1,13 @@
 // @ts-nocheck
+import { ChatCircleDotsIcon } from '@phosphor-icons/react/dist/csr/ChatCircleDots';
+import { UsersIcon } from '@phosphor-icons/react/dist/csr/Users';
+import { HashIcon } from '@phosphor-icons/react/dist/csr/Hash';
+import { EnvelopeSimpleIcon } from '@phosphor-icons/react/dist/csr/EnvelopeSimple';
+import { BookmarkSimpleIcon } from '@phosphor-icons/react/dist/csr/BookmarkSimple';
+import { BookOpenTextIcon } from '@phosphor-icons/react/dist/csr/BookOpenText';
+import { PaletteIcon } from '@phosphor-icons/react/dist/csr/Palette';
+import { SquaresFourIcon } from '@phosphor-icons/react/dist/csr/SquaresFour';
+import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cn } from './classNames';
@@ -15,6 +24,18 @@ import { ReminderCount, ReminderDot } from '../../components/ReminderBadge';
 import { useWorkspaceSettingsBadge } from '../../hooks/useWorkspaceEntryBadges';
 import { useDevelopmentDressTools } from '../../hooks/useDevelopmentDressTools';
 import { APP_NAVIGATION, activateNavigation, navigationEntries } from '../../lib/appNavigation';
+
+// 主导航有独立的轮廓 / 实心状态。QQ 空间和后续新增入口沿用功能目录图标。
+const railGlyphs = {
+  messages: ChatCircleDotsIcon,
+  contacts: UsersIcon,
+  channel: HashIcon,
+  mail: EnvelopeSimpleIcon,
+  collections: BookmarkSimpleIcon,
+  annual: BookOpenTextIcon,
+  dressup: PaletteIcon,
+  tools: SquaresFourIcon,
+};
 
 export function AppRail({
   user,
@@ -66,7 +87,6 @@ export function AppRail({
   const railRef = useRef<HTMLElement | null>(null);
   const activeTitle = useWorkspaceActiveTitle();
   const mainPageOpen = useWorkspaceMainPageOpen();
-  const Settings = APP_NAVIGATION.settings.icon;
   const activePage =
     activeTitle === APP_NAVIGATION.dressup.label
       ? 'dressup'
@@ -102,7 +122,7 @@ export function AppRail({
       }
       type="button"
     >
-      <Settings size={22} strokeWidth={1.75} aria-hidden />
+      <GearSixIcon size={27} weight={activeView === 'settings' ? 'fill' : 'regular'} aria-hidden />
       {mobile ? <span className="rail-label">{APP_NAVIGATION.settings.label}</span> : null}
       {settingsBadge ? (
         <ReminderDot
@@ -196,6 +216,8 @@ export function AppRail({
           {navigationEntries('rail', developmentDressTools).map(
             ({ id, label, icon: Icon, target, workspace }) => {
               if (id === 'settings') return <Fragment key={id}>{settingsButton(true)}</Fragment>;
+              const Glyph = railGlyphs[id];
+              const weight = activeView === id ? 'fill' : 'regular';
               const button = (
                 <button
                   key={id}
@@ -229,7 +251,11 @@ export function AppRail({
                   }}
                 >
                   <span className="rail-tab-icon">
-                    <Icon size={22} strokeWidth={1.5} aria-hidden />
+                    {Glyph ? (
+                      <Glyph size={27} weight={weight} data-rail-weight={weight} aria-hidden />
+                    ) : (
+                      <Icon size={27} aria-hidden />
+                    )}
                   </span>
                   <span className="rail-label">{label}</span>
                   {id === 'contacts' && contactBadgeCount > 0 && (
