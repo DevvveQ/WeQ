@@ -100,6 +100,14 @@ try {
   );
   assert.equal(await page.locator('[data-weq-media-preview]').count(), 0);
   assert.equal(await child.title(), 'WeQ · 图片浏览');
+  const focused = await application.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getFocusedWindow();
+    return {
+      title: win?.getTitle() ?? null,
+      contentFocused: win?.webContents.isFocused() ?? false,
+    };
+  });
+  assert.deepEqual(focused, { title: 'WeQ · 图片浏览', contentFocused: true });
   await page.evaluate(() => window.mediaTheme.getState().setComponentStyle('yunli'));
   await child.waitForFunction(() => document.documentElement.dataset.componentStyle === 'yunli');
   await Promise.all([child.waitForEvent('close'), child.keyboard.down('Escape')]);

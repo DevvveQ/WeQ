@@ -1046,6 +1046,13 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
       labelPerformanceWindow(child, options.title ?? '应用工具窗口');
       const composition = details.frameName === 'weq-compose';
       if (!composition) installWindowControls(child, details.options.frame === false);
+      const focusPopup = () => {
+        if (child.isDestroyed()) return;
+        child.focus();
+        if (!child.webContents.isDestroyed()) child.webContents.focus();
+      };
+      child.once('show', focusPopup);
+      if (child.isVisible()) focusPopup();
       const owner = win.webContents.id;
       toolWindows.register(owner, details.frameName, child);
       if (composition || readGroupResourceWindowName(details.frameName)?.kind === 'files')

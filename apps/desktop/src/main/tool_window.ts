@@ -1,4 +1,4 @@
-import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
+import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from 'electron';
 import { compositionPopupOptions } from './composition_window';
 import { floatingWindowTypeOption } from './linux_window_backend';
 import { windowDecorationOptions } from './window_controls_events';
@@ -40,7 +40,10 @@ export function guardToolWindowClose(win: BrowserWindow, quitting: () => boolean
 type ToolWindow = Pick<
   BrowserWindow,
   'isDestroyed' | 'isMinimized' | 'restore' | 'show' | 'focus'
-> & { once(event: 'closed', listener: () => void): unknown };
+> & {
+  webContents?: Pick<WebContents, 'isDestroyed' | 'focus'>;
+  once(event: 'closed', listener: () => void): unknown;
+};
 
 /** 网页 focus 无法可靠恢复原生最小化窗口，按所属主窗和工具名在主进程唤出。 */
 export function createToolWindowRegistry() {
@@ -67,6 +70,7 @@ export function createToolWindowRegistry() {
       if (window.isMinimized()) window.restore();
       window.show();
       window.focus();
+      if (window.webContents && !window.webContents.isDestroyed()) window.webContents.focus();
       return true;
     },
     clear(owner: number) {
