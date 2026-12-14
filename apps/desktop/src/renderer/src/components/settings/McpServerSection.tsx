@@ -749,6 +749,7 @@ function McpAccountAccess({
   return (
     <div className="weq-set-mcp-access">
       <Card
+        settingId="mcp-account-access"
         title="令牌可访问的账号"
         icon={<UserRoundCheck size={15} strokeWidth={1.8} />}
         desc="为每个令牌设置各账号的权限。「读取和操作」还允许通过 MCP 发送消息和执行 QQ 在线操作。"

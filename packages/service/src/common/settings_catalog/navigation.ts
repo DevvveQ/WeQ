@@ -357,6 +357,8 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     section: 'chat-messages',
     label: '正在输入红点',
     aliases: ['输入提醒', '对方正在输入', '输入状态红点'],
+    // 全局页的「对方正在输入」沿用系统通知入口。
+    aliasesFrom: ['message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
     from: ['global', 'message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
   },
   {
@@ -772,6 +774,14 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '转发时引用上一人文案',
     aliases: ['转发', '引用转发文案'],
     from: ['qzone'],
+  },
+  {
+    id: 'mcp-account-access',
+    section: 'mcp',
+    label: '令牌可访问的账号',
+    aliases: ['默认令牌尚未授权任何账号', '只读授权当前账号', 'MCP 账号权限'],
+    from: ['mcp'],
+    desktopOnly: true,
   },
   ...(
     [
