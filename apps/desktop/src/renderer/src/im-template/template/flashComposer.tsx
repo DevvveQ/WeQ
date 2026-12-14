@@ -181,7 +181,9 @@ export function FlashComposer({
   const [name, setName] = useState('');
   const [cover, setCover] = useState<string | null>(null);
   const [coverTouched, setCoverTouched] = useState(false);
-  const [coverBusy, setCoverBusy] = useState(false);
+  const [generatingCover, setGeneratingCover] = useState(false);
+  const [readingCover, setReadingCover] = useState(false);
+  const coverBusy = generatingCover || readingCover;
   const [lightbox, setLightbox] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
@@ -221,15 +223,19 @@ export function FlashComposer({
     if (coverTouched) return;
     if (files.length === 0) {
       setCover(null);
+      setGeneratingCover(false);
       return;
     }
     let cancelled = false;
-    setCoverBusy(true);
-    void composeFlashCover(files).then((dataUrl) => {
-      if (cancelled) return;
-      setCover(dataUrl);
-      setCoverBusy(false);
-    });
+    setGeneratingCover(true);
+    setCover(null);
+    void composeFlashCover(files)
+      .catch(() => null)
+      .then((dataUrl) => {
+        if (cancelled) return;
+        setCover(dataUrl);
+        setGeneratingCover(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -302,32 +308,37 @@ export function FlashComposer({
       return;
     }
     // 直通只收 PNG / JPEG：主进程按 magic 探测格式（其余格式没有对应缩略图 appid）。
-    const type = await sniffCoverType(file);
-    if (type === null) {
-      setError('封面只支持 PNG / JPEG 图片。');
-      return;
-    }
-    const dataUrl = await new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(file);
-    });
-    if (!dataUrl) {
+    setReadingCover(true);
+    try {
+      const type = await sniffCoverType(file);
+      if (type === null) {
+        setError('封面只支持 PNG / JPEG 图片。');
+        return;
+      }
+      const dataUrl = await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.onabort = () => resolve(null);
+        reader.readAsDataURL(file);
+      });
+      if (!dataUrl) {
+        setError('读不出这张图片。');
+        return;
+      }
+      setCover(dataUrl);
+      setGeneratingCover(false);
+      setCoverTouched(true);
+      setError(null);
+    } catch {
       setError('读不出这张图片。');
-      return;
+    } finally {
+      setReadingCover(false);
     }
-    setCover(dataUrl);
-    setCoverTouched(true);
-    setError(null);
   }
 
-  async function restoreCover(): Promise<void> {
+  function restoreCover(): void {
     setCoverTouched(false);
-    setCoverBusy(true);
-    const composed = await composeFlashCover(files);
-    setCoverBusy(false);
-    setCover(composed);
   }
 
   /**
@@ -389,7 +400,7 @@ export function FlashComposer({
   }, [addFromFiles]);
 
   async function submit(): Promise<void> {
-    if (files.length === 0 || overFileLimit || !canSend || sending) return;
+    if (files.length === 0 || overFileLimit || !canSend || sending || coverBusy) return;
     setSending(true);
     setError(null);
     try {
@@ -611,6 +622,7 @@ export function FlashComposer({
                     type="button"
                     className={cn('flash-btn ghost')}
                     title="上传一张自己的封面（PNG / JPEG，≤ 1 MB，原图直通）"
+                    disabled={readingCover || sending}
                     onClick={() => coverInputRef.current?.click()}
                   >
                     <ImagePlus size={14} />
@@ -620,7 +632,7 @@ export function FlashComposer({
                     type="button"
                     className={cn('flash-btn ghost')}
                     title="按文件类型重新拼一张封面"
-                    disabled={coverBusy}
+                    disabled={coverBusy || !coverTouched}
                     onClick={() => void restoreCover()}
                   >
                     <RotateCcw size={14} />
@@ -640,7 +652,7 @@ export function FlashComposer({
                     type="button"
                     className={cn('flash-btn primary')}
                     title={canSend ? '发送闪传' : sendHint}
-                    disabled={sending || !canSend}
+                    disabled={sending || coverBusy || !canSend}
                     onClick={() => void submit()}
                   >
                     {sending ? (

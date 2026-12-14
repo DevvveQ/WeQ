@@ -1462,10 +1462,40 @@ function replySegment(
   };
 }
 
+function flashInfoOf(raw: unknown): MfMarkdownSeg['flashTransferInfo'] {
+  if (!raw || typeof raw !== 'object') return;
+  const info = raw as Record<string, unknown>;
+  const fileSetId = str(info, 'fileSetId');
+  if (!fileSetId) return;
+  const result: NonNullable<MfMarkdownSeg['flashTransferInfo']> = { fileSetId };
+  const name = str(info, 'thumbnailName');
+  if (name) result.thumbnailName = name;
+  for (const key of ['fileBytes', 'createTime'] as const) {
+    const value = num(info, key);
+    if (Number.isInteger(value) && value > 0 && value <= 0xffffffff) result[key] = value;
+  }
+  // 仅透传协议定义的公开缩略图，过滤原件地址、本地路径和其他草稿字段。
+  const thumb = info.thumbAlt as
+    | { fileId?: unknown; urlInfo?: { type?: unknown; url?: unknown } }
+    | undefined;
+  const url = thumb?.urlInfo?.url;
+  if (typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url)) {
+    const type = thumb?.urlInfo?.type;
+    result.thumbAlt = {
+      ...(typeof thumb?.fileId === 'string' ? { fileId: thumb.fileId } : {}),
+      urlInfo: {
+        url,
+        ...(typeof type === 'number' && Number.isInteger(type) && type >= 0 && type <= 0xffffffff
+          ? { type }
+          : {}),
+      },
+    };
+  }
+  return result;
+}
+
 function markdownSegOf(element: Record<string, unknown>): MfMarkdownSeg {
-  const info = element.flashTransferInfo;
-  const fileSetId =
-    info && typeof info === 'object' ? str(info as Record<string, unknown>, 'fileSetId') : '';
+  const flashTransferInfo = flashInfoOf(element.flashTransferInfo);
   return {
     t: 'markdown',
     id: mfId('seg'),
@@ -1473,7 +1503,7 @@ function markdownSegOf(element: Record<string, unknown>): MfMarkdownSeg {
     ...(str(element, 'markdownTextSummary')
       ? { summary: str(element, 'markdownTextSummary') }
       : {}),
-    ...(fileSetId ? { flashTransferInfo: { fileSetId } } : {}),
+    ...(flashTransferInfo ? { flashTransferInfo } : {}),
   };
 }
 

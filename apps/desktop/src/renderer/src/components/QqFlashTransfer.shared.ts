@@ -37,12 +37,14 @@ function parseMqqUrlJson(rawStr: string): Record<string, unknown> | null {
 /** 万能打平：递归把嵌套的 rich-ui 属性树压成 viewId → node 强索引字典。 */
 function flattenAttributes(
   attrArray: unknown,
-  dict: Record<string, Record<string, unknown>> = {},
+  dict: Record<string, Record<string, unknown>> = Object.create(null),
+  depth = 0,
 ): Record<string, Record<string, unknown>> {
-  if (!Array.isArray(attrArray)) return dict;
+  if (!Array.isArray(attrArray) || depth > 24) return dict;
   for (const item of attrArray as Array<Record<string, unknown>>) {
-    if (item && typeof item.viewId === 'string') dict[item.viewId] = item;
-    if (item?.attributes) flattenAttributes(item.attributes, dict);
+    if (item && typeof item.viewId === 'string' && Object.hasOwn(item, 'viewId'))
+      dict[item.viewId] = item;
+    if (item?.attributes) flattenAttributes(item.attributes, dict, depth + 1);
   }
   return dict;
 }
@@ -66,7 +68,7 @@ export function parseFlashTransfer(markdownContent: string): FlashTransferView |
   const attrs = rawJson?.attributes as Record<string, unknown> | undefined;
   if (!attrs) return null;
 
-  const top = attrs.attributes;
+  const top = Array.isArray(attrs) ? attrs : attrs.attributes;
   const ui = flattenAttributes(top);
   const fileRoute = Array.isArray(top)
     ? (top as Array<Record<string, unknown>>).find((i) => i?.viewId === 'file')
@@ -77,16 +79,34 @@ export function parseFlashTransfer(markdownContent: string): FlashTransferView |
 
   return {
     title: str(ui.title, 'text') || '未知文件',
-    coverImg: str(ui.image, 'src'),
-    failedSrc: str(ui.image, 'failedSrc'),
+    coverImg: str(ui.image, 'src') || str(ui.cover, 'src') || str(ui.thumbnail, 'src'),
+    failedSrc: str(ui.image, 'failedSrc') || str(ui.cover, 'failedSrc'),
     tailIcon: str(ui.tailIcon, 'src'),
     tailText: str(ui.tailText, 'text') || 'QQ闪传',
     descText: str(ui.desc, 'text'),
-    schema: typeof fileRoute?.schema === 'string' ? (fileRoute.schema as string) : '',
+    schema: str(fileRoute ?? ui.file, 'schema'),
   };
 }
 
 /** Short title for the conversation-list preview (null if not a flash card). */
 export function flashTransferTitle(markdownContent: string): string | null {
   return parseFlashTransfer(markdownContent)?.title ?? null;
+}
+
+/** 限定到卡片图片字段。文件下载链接、原片路径和文件 ID 都不能拿来作封面。 */
+export function flashCoverSources(view: FlashTransferView | null, info: Record<string, unknown>) {
+  const thumb = info.thumbAlt as { urlInfo?: { url?: unknown } } | undefined;
+  const candidates = [view?.coverImg, thumb?.urlInfo?.url, view?.failedSrc];
+  const images = new Set<string>();
+  for (const value of candidates) {
+    if (typeof value !== 'string') continue;
+    const src = value.trim();
+    if (
+      /^https?:\/\/[^\s]+$/i.test(src) ||
+      (src.length < 1500000 && /^data:image\/(?:png|jpeg);base64,[\w+/]+=*$/i.test(src))
+    )
+      images.add(src);
+  }
+  const [cover = '', fallback = ''] = images;
+  return { cover, fallback };
 }

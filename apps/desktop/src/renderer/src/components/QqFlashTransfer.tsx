@@ -24,7 +24,7 @@ import { FlashShareDialog } from './FlashShareDialog';
 import { FlashTransferViewer } from './FlashTransferViewer';
 import { useToast } from './Toast.shared';
 import { formatBytes } from '../lib/format';
-import { parseFlashTransfer } from './QqFlashTransfer.shared';
+import { parseFlashTransfer, flashCoverSources } from './QqFlashTransfer.shared';
 import { CardPreviewImage } from './CardPreviewImage';
 import { TransferRing } from './TransferRing';
 import { useTransferProgress } from '../lib/transferActivity';
@@ -43,12 +43,11 @@ function expiryText(createTimeSec: number): string {
   return `${daysLeft} 天后过期`;
 }
 
-/** Standard 闪传 desc line: "<size> · 1 项 · <expiry>". */
+/** 没有富卡片描述时展示已知大小和有效期。 */
 function buildDesc(info: Record<string, unknown> | undefined): string {
   const parts: string[] = [];
   const size = formatBytes(Number(info?.fileBytes));
   if (size) parts.push(size);
-  parts.push('1 项');
   parts.push(expiryText(Number(info?.createTime)));
   return parts.join(' · ');
 }
@@ -143,14 +142,13 @@ export function QqFlashTransfer({
   const view = useMemo(() => parseFlashTransfer(markdownContent), [markdownContent]);
   const pushToast = useToast((s) => s.push);
   const [viewerOpen, setViewerOpen] = useState(false);
-  if (!view) return null;
-
   const infoObj = (info ?? {}) as Record<string, unknown>;
-  const filesetId = resolveFilesetId(infoObj, view.schema);
-  const desc = view.descText || buildDesc(infoObj);
-  const cover = view.coverImg ?? '';
-  const fallbackCover = view.failedSrc ?? '';
-  const tailIcon = view.tailIcon ? (cachedAvatarUrl(view.tailIcon) ?? view.tailIcon) : '';
+  const filesetId = resolveFilesetId(infoObj, view?.schema ?? '');
+  if (!view && !filesetId) return null;
+  const title = view?.title || '闪传文件';
+  const desc = view?.descText || buildDesc(infoObj);
+  const { cover, fallback: fallbackCover } = flashCoverSources(view, infoObj);
+  const tailIcon = view?.tailIcon ? (cachedAvatarUrl(view.tailIcon) ?? view.tailIcon) : '';
 
   /** 点击卡片：直接打开文件浏览弹窗。 */
   function handleOpen(): void {
@@ -168,19 +166,19 @@ export function QqFlashTransfer({
   return (
     <>
       <FlashCardView
-        title={view.title}
+        title={title}
         desc={desc}
         cover={cover}
         fallbackCover={fallbackCover}
         tailIcon={tailIcon}
-        tailText={view.tailText}
+        tailText={view?.tailText || 'QQ闪传'}
         id={filesetId}
         onOpen={handleOpen}
       />
       {viewerOpen ? (
         <FlashTransferViewer
           filesetId={filesetId}
-          title={view.title}
+          title={title}
           onClose={() => setViewerOpen(false)}
         />
       ) : null}
