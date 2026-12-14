@@ -26,9 +26,18 @@ export class MiscDb extends QqDb {
 
     let customStatus: OnlineStatusData['customStatus'];
     if (detail.subType === 2000 && detail.extendedPayload) {
-      const custom = new ProtoMsg(OnlineStatusCustomWire).decode(detail.extendedPayload);
-      if (custom.faceId !== undefined && custom.text !== undefined && custom.faceType !== undefined)
-        customStatus = { faceId: custom.faceId, text: custom.text, faceType: custom.faceType };
+      try {
+        const custom = new ProtoMsg(OnlineStatusCustomWire).decode(detail.extendedPayload);
+        // 不带表情的文字也有效。protobuf 会省略值为 0 的字段，0 本身是有效的笑脸编号。
+        if (custom.text !== undefined || custom.faceType !== undefined)
+          customStatus = {
+            faceId: custom.faceId ?? 0,
+            text: custom.text ?? '',
+            faceType: custom.faceType ?? 0,
+          };
+      } catch {
+        // 扩展字段损坏时仍展示基础状态。
+      }
     }
 
     return {

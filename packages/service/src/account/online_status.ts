@@ -108,7 +108,45 @@ function matchesStatus(actual: OnlineStatusData | null, expected: SetOnlineStatu
   );
 }
 
+// QQ 的空自定义状态有时只有分隔符、对象占位符或不可见字符。
+function statusText(value?: string) {
+  const text = value?.replace(/[\u200b\ufeff\ufffc]/gu, '').trim() ?? '';
+  return /^(?:在线\s*)?[-—·|]+$/u.test(text) ? '' : text;
+}
+
 export class OnlineStatusService {
+  private readonly peerDetails = new Map<
+    string,
+    {
+      until: number;
+      result: Promise<OnlineStatusData['customStatus']>;
+    }
+  >();
+
+  private async missingPeerDetail(uid: string) {
+    const pid = this.onlinePid();
+    if (!this.online || !pid || !this.selfPresence?.isOnline() || !uid) return;
+    const key = JSON.stringify([pid, uid]);
+    const previous = this.peerDetails.get(key);
+    if (previous && previous.until > Date.now()) return previous.result;
+    for (const [id, entry] of this.peerDetails)
+      if (entry.until <= Date.now()) this.peerDetails.delete(id);
+    // 仅为本地标注自定义但缺少正文的联系人补查，合并并发读取及失败重试。
+    if (this.peerDetails.size >= 64) return;
+    const result = GetContactOnlineStatus.invoke(this.online.nt, pid, uid)
+      .then((peer) =>
+        peer?.uid === uid &&
+        peer.status === 10 &&
+        peer.extStatus === 2000 &&
+        this.onlinePid() === pid
+          ? peer.customStatus
+          : undefined,
+      )
+      .catch(() => undefined);
+    this.peerDetails.set(key, { until: Date.now() + 60_000, result });
+    return result;
+  }
+
   private confirmedSelf?: { pid: number; status: OnlineStatusData; previousLocal: string };
   private readbackRevision = 0;
 
@@ -176,6 +214,7 @@ export class OnlineStatusService {
     }
     if (!raw) return null;
 
+    if (raw.type === 11) raw = { ...raw, type: OnlineType.ONLINE };
     const typeName = ONLINE_TYPE_NAMES[raw.type] || '未知';
     let subTypeName = '';
 
@@ -184,13 +223,30 @@ export class OnlineStatusService {
       subTypeName = SUB_TYPE_NAMES[raw.subType] || '';
     }
 
-    let displayStatus = raw.statusName || typeName;
-    if (subTypeName) {
-      displayStatus = `${typeName} - ${subTypeName}`;
+    const isCustom = raw.type === OnlineType.ONLINE && raw.subType === 2000;
+    let customStatus = isCustom ? raw.customStatus : undefined;
+    const name = statusText(raw.statusName);
+    if (isCustom) {
+      if (!self && raw.uid === uid && !statusText(customStatus?.text)) {
+        const detail = await this.missingPeerDetail(uid);
+        if (detail && statusText(detail.text)) customStatus = detail;
+      }
+      const text =
+        statusText(customStatus?.text) ||
+        (name === typeName ? '' : name.replace(/^在线\s*[-—·|]\s*/u, '').trim());
+      if (customStatus || text)
+        customStatus = {
+          faceId: customStatus?.faceId ?? 0,
+          faceType: customStatus?.faceType ?? 0,
+          text,
+        };
     }
-    if (raw.type === OnlineType.ONLINE && raw.subType === 2000 && raw.customStatus?.text) {
-      displayStatus = `${typeName} - ${raw.customStatus.text}`;
-    }
+    const detail = subTypeName || customStatus?.text;
+    const displayStatus = detail
+      ? `${typeName} - ${detail}`
+      : isCustom
+        ? typeName
+        : name || typeName;
 
     return {
       uid: raw.uid,
@@ -200,7 +256,7 @@ export class OnlineStatusService {
       subType: raw.subType,
       subTypeName,
       displayStatus,
-      customStatus: raw.customStatus,
+      customStatus,
     };
   }
 
