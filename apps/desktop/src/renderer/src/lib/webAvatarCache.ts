@@ -32,7 +32,9 @@ export const WEB_AVATAR_LIMITS = {
   diskImages: 512,
   diskBytes: 24 * 1024 * 1024,
   localConcurrent: 8,
-  concurrent: 4,
+  concurrent: 5,
+  dressConcurrent: 2,
+  backgroundConcurrent: 2,
 };
 const LOCAL_HEAD_START_MS = 200;
 const LOCAL_READ_TIMEOUT_MS = 2_000;
@@ -264,18 +266,37 @@ async function prepareAvatar(blob: Blob): Promise<PreparedAvatar> {
   }
 }
 
-function avatarQueue(limit: number, backgroundLimit = limit) {
-  const pending: { start: () => void; foreground: () => boolean }[] = [];
+type QueueLane = 'avatar' | 'dress' | 'background';
+type AvatarFetchInit = RequestInit & { priority?: 'high' | 'low' | 'auto' };
+
+function avatarQueue(limit: number, laneLimits: Partial<Record<QueueLane, number>> = {}) {
+  const pending: { start: () => void; priority: () => number; lane: () => QueueLane }[] = [];
   let active = 0;
-  let background = 0;
+  const laneActive: Record<QueueLane, number> = { avatar: 0, dress: 0, background: 0 };
   const drain = () => {
     while (active < limit && pending.length) {
-      const firstForeground = pending.findIndex((task) => task.foreground());
-      if (firstForeground === -1 && background >= backgroundLimit) return;
-      pending.splice(Math.max(0, firstForeground), 1)[0]!.start();
+      let bestIndex = -1;
+      let bestPriority = -Infinity;
+      for (let i = 0; i < pending.length; i++) {
+        const candidate = pending[i]!;
+        const lane = candidate.lane();
+        if (laneActive[lane] >= (laneLimits[lane] ?? limit)) continue;
+        const score = candidate.priority();
+        if (score > bestPriority) {
+          bestPriority = score;
+          bestIndex = i;
+        }
+      }
+      if (bestIndex === -1) return;
+      pending.splice(bestIndex, 1)[0]!.start();
     }
   };
-  return (work: () => Promise<void>, signal: AbortSignal, foreground = () => true): Promise<void> =>
+  return (
+    work: () => Promise<void>,
+    signal: AbortSignal,
+    priority = () => 0,
+    lane: () => QueueLane = () => 'avatar',
+  ): Promise<void> =>
     new Promise((resolve, reject) => {
       if (signal.aborted) return resolve();
       const cancel = () => {
@@ -284,17 +305,18 @@ function avatarQueue(limit: number, backgroundLimit = limit) {
         resolve();
       };
       const task = {
-        foreground,
+        priority,
+        lane,
         start() {
           signal.removeEventListener('abort', cancel);
-          const refreshing = !foreground();
+          const currentLane = lane();
           active++;
-          if (refreshing) background++;
+          laneActive[currentLane]++;
           void work()
             .then(resolve, reject)
             .finally(() => {
               active--;
-              if (refreshing) background--;
+              laneActive[currentLane]--;
               drain();
             });
         },
@@ -308,7 +330,7 @@ function avatarQueue(limit: number, backgroundLimit = limit) {
 /** 本机恢复和联网各自排队，旧图先发布，新图准备好后再替换。 */
 export function createWebAvatarCache({
   store = avatarStore,
-  fetchImage = (source: string, init: RequestInit) => fetch(source, init),
+  fetchImage = (source: string, init: AvatarFetchInit) => fetch(source, init),
   prepare = prepareAvatar,
   now = Date.now,
 } = {}) {
@@ -325,6 +347,7 @@ export function createWebAvatarCache({
     controller: AbortController;
     promise: Promise<void>;
     retryView?: Visibility;
+    networkStarted: boolean;
   };
   type LocalRead = { controller: AbortController; done: Promise<void> };
   const entries = new Map<string, Entry>();
@@ -333,8 +356,11 @@ export function createWebAvatarCache({
   const jobs = new Map<string, Job>();
   const preloads = new Map<string, LocalRead>();
   const runLocal = avatarQueue(WEB_AVATAR_LIMITS.localConcurrent);
-  // 给尚无头像的可见位置留一个名额，后台更新不能占满网络队列。
-  const runNetwork = avatarQueue(WEB_AVATAR_LIMITS.concurrent, WEB_AVATAR_LIMITS.concurrent - 1);
+  // 可见缺图头像优先，限制挂件/装扮与后台刷新并发上限，避免挤占头像名额。
+  const runNetwork = avatarQueue(WEB_AVATAR_LIMITS.concurrent, {
+    dress: WEB_AVATAR_LIMITS.dressConcurrent,
+    background: WEB_AVATAR_LIMITS.backgroundConcurrent,
+  });
   const notify = (key: string) => {
     for (const listener of listeners.get(key) ?? []) listener();
   };
@@ -397,7 +423,13 @@ export function createWebAvatarCache({
       .finally(() => clearTimeout(timeout));
     return { controller, done };
   };
-  const refresh = async (key: string, source: string, force: boolean, signal: AbortSignal) => {
+  const refresh = async (
+    key: string,
+    source: string,
+    force: boolean,
+    signal: AbortSignal,
+    priority: 'high' | 'low',
+  ) => {
     const directSource = source.startsWith('/_media/dress?')
       ? remoteDressImageSource
       : remoteAvatarSource;
@@ -421,6 +453,7 @@ export function createWebAvatarCache({
     const response = await abortable(
       fetchImage(remoteCachedResource(source), {
         cache: 'no-store',
+        priority,
         signal,
         headers: !force && cached?.value?.etag ? { 'If-None-Match': cached.value.etag } : {},
       }),
@@ -482,7 +515,8 @@ export function createWebAvatarCache({
         if (--view.count === 0) {
           cancelRetry(view);
           const job = jobs.get(key);
-          if (job?.retryView === view) job.controller.abort();
+          // 离屏时取消仍在排队或仅用于可见补试的任务，已在途的请求继续完成以保留缓存。
+          if (job && (job.retryView === view || !job.networkStarted)) job.controller.abort();
           visible.delete(key);
         }
         trim();
@@ -563,13 +597,31 @@ export function createWebAvatarCache({
       if (view) cancelRetry(view);
       existing?.controller.abort();
       const controller = new AbortController();
-      const job: Job = { source, controller, promise: Promise.resolve(), retryView };
+      const job: Job = {
+        source,
+        controller,
+        promise: Promise.resolve(),
+        retryView,
+        networkStarted: false,
+      };
       jobs.set(key, job);
       const { signal } = controller;
+      const isDress = source.startsWith('/_media/dress?');
       const needsRefresh = () => {
         const value = entries.get(key)?.value;
         const fresh = value && now() - value.updatedAt < WEB_AVATAR_LIMITS.freshMs;
         return force || !fresh;
+      };
+      const isForeground = () => force || !entries.get(key)?.value;
+      const networkLane = (): QueueLane => {
+        if (!isForeground()) return 'background';
+        return isDress ? 'dress' : 'avatar';
+      };
+      const networkPriority = () => {
+        if (!isForeground()) return 0;
+        const isVisible = visible.has(key);
+        if (isDress) return isVisible ? 2 : 1;
+        return isVisible ? 4 : 3;
       };
       const local = cached?.value ? undefined : (preloaded ?? readLocal(key));
       let timedOut = false;
@@ -588,18 +640,21 @@ export function createWebAvatarCache({
           await runNetwork(
             async () => {
               if (!needsRefresh()) return;
+              job.networkStarted = true;
+              const fetchPriority = !isDress && isForeground() ? 'high' : 'low';
               const timeout = setTimeout(() => {
                 timedOut = true;
                 controller.abort();
               }, 15_000);
               try {
-                await refresh(key, source, force, signal);
+                await refresh(key, source, force, signal, fetchPriority);
               } finally {
                 clearTimeout(timeout);
               }
             },
             signal,
-            () => force || !entries.get(key)?.value,
+            networkPriority,
+            networkLane,
           );
           if (timedOut) throw new Error('头像请求超时');
         } catch (error) {
