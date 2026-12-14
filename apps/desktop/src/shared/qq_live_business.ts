@@ -1,3 +1,5 @@
+export const INPUT_STATUS_MS = 6000;
+
 export type QqLiveBusinessEvent =
   | { kind: 'friend-request'; uid: string }
   | { kind: 'friend-add'; uid: string }

@@ -10,7 +10,7 @@ export function useQqLiveBusiness(
   peer: string,
   selfUid: string,
   notifyInput: (uid: string, expiresAt: number) => void,
-  recordInput?: (uid: string) => void,
+  recordInput?: (uid: string, expiresAt: number, recorded: boolean) => void,
 ) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
@@ -61,8 +61,8 @@ export function useQqLiveBusiness(
               if (event.recorded)
                 void utils.account.inputStatus.history.invalidate({ ...binding, uid: event.uid });
               if (event.expiresAt <= Date.now()) break;
-              if (event.recorded && !event.speaking && event.uid !== currentUser())
-                onRecord?.(event.uid);
+              if (!event.speaking && event.uid !== currentUser())
+                onRecord?.(event.uid, event.expiresAt, !!event.recorded);
               if (event.notify) onInput(event.uid, event.expiresAt);
               if (event.uid !== activePeer()) break;
               clearTimeout(typingExpiry);

@@ -1,31 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
+import { INPUT_STATUS_MS } from '../../../shared/qq_live_business';
 import type { RecentContactWire } from '../views/workspace/types';
 
 type Contacts = ReadonlyMap<string, Pick<RecentContactWire, 'senderUid' | 'sendTime' | 'msgSeq'>>;
-type Pending = Map<string, { at: number; seq?: string }>;
+type Pending = Map<string, { at: number; seq?: string; until: number; unseen: boolean }>;
 
-export function remainingInputBadges(pending: Pending, contacts: Contacts, viewed: string) {
+/** 当前会话也显示实时输入。仅未查看且允许记录的事件可以在输入结束后保留。 */
+export function remainingInputBadges(
+  pending: Pending,
+  contacts: Contacts,
+  viewed: string,
+  now: number,
+) {
   let next = pending;
   for (const [uid, entry] of pending) {
     const last = contacts.get(uid);
-    if (
-      uid !== viewed &&
-      !(last?.senderUid === uid && last.msgSeq !== entry.seq && Number(last.sendTime) >= entry.at)
-    )
-      continue;
+    const received =
+      last?.senderUid === uid && last.msgSeq !== entry.seq && Number(last.sendTime) >= entry.at;
+    const unseen = entry.unseen && uid !== viewed;
+    const until = entry.until > now ? entry.until : 0;
+    if (!received && unseen === entry.unseen && until === entry.until) continue;
     if (next === pending) next = new Map(pending);
-    next.delete(uid);
+    if (received || (!unseen && !until)) next.delete(uid);
+    else next.set(uid, { ...entry, unseen, until });
   }
   return next;
 }
 
-/** 仅提示本次会话中已记录的输入，既不伪造消息，也不推进 QQ 已读位置。 */
-export function useInputBadges(
-  scope: string,
-  existing: ReadonlySet<string>,
-  contacts: Contacts,
-  peer: string,
-) {
+export function useInputBadges(scope: string, contacts: Contacts, peer: string) {
   const [pending, setPending] = useState<{ scope: string; entries: Pending }>();
   const [focused, setFocused] = useState(
     () => typeof document !== 'undefined' && document.hasFocus(),
@@ -46,23 +48,51 @@ export function useInputBadges(
       setPending(undefined);
       return;
     }
-    const entries = remainingInputBadges(pending.entries, contacts, viewed);
-    if (entries !== pending.entries) setPending({ scope, entries });
-  }, [pending, scope, contacts, viewed]);
+    const entries = remainingInputBadges(pending.entries, contacts, viewed, Date.now());
+    if (entries !== pending.entries) {
+      setPending((current) => (current === pending ? { scope, entries } : current));
+      return;
+    }
+    let expiry = Infinity;
+    for (const entry of entries.values()) if (entry.until) expiry = Math.min(expiry, entry.until);
+    if (!Number.isFinite(expiry)) return;
+    const timer = window.setTimeout(
+      () => {
+        setPending((current) =>
+          current === pending
+            ? { scope, entries: remainingInputBadges(entries, contacts, viewed, Date.now()) }
+            : current,
+        );
+      },
+      Math.max(1, expiry - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [scope, pending, contacts, viewed]);
+
   const conversations = useMemo(() => {
-    if (!scope || pending?.scope !== scope || !pending.entries.size) return existing;
-    const keys = new Set(existing);
-    for (const uid of pending.entries.keys()) if (uid !== viewed) keys.add(`c2c:${uid}`);
-    return keys;
-  }, [pending, scope, viewed, existing]);
-  function record(uid: string) {
-    if (!scope || uid === viewed) return;
-    const at = Math.floor(Date.now() / 1000);
+    const labels = new Map<string, string>();
+    if (scope && scope === pending?.scope) {
+      for (const [uid, entry] of pending.entries) {
+        if (entry.until) labels.set(uid, '对方正在输入');
+        else if (entry.unseen && uid !== viewed) labels.set(uid, '对方曾输入，尚未收到消息');
+      }
+    }
+    return labels;
+  }, [scope, pending, viewed]);
+  function record(uid: string, expiresAt: number, recorded: boolean) {
+    if (!scope || !uid || expiresAt <= Date.now()) return;
     const seq = contacts.get(uid)?.msgSeq;
-    setPending((previous) => {
-      const entries: Pending = new Map(previous?.scope === scope ? previous.entries : []);
+    setPending((current) => {
+      const entries: Pending = new Map(current?.scope === scope ? current.entries : []);
+      const previous = entries.get(uid);
+      if (previous && previous.until >= expiresAt && !recorded) return current;
       entries.delete(uid);
-      entries.set(uid, { at, seq });
+      entries.set(uid, {
+        at: Math.floor((expiresAt - INPUT_STATUS_MS) / 1000),
+        seq,
+        until: Math.max(previous?.until ?? 0, expiresAt),
+        unseen: uid !== viewed && (recorded || !!previous?.unseen),
+      });
       if (entries.size > 512) entries.delete(entries.keys().next().value!);
       return { scope, entries };
     });

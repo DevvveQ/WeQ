@@ -7,13 +7,16 @@ import {
   type PushEvent,
 } from '@weqbot/protocol';
 import { clientReadTargets } from '@weqbot/protocol/qq-sync';
-import type { QqLiveBusinessEvent, QqLivePeer } from '../../shared/qq_live_business';
+import {
+  INPUT_STATUS_MS,
+  type QqLiveBusinessEvent,
+  type QqLivePeer,
+} from '../../shared/qq_live_business';
 
 const LIVE_WINDOW_MS = 30_000;
 const LIMIT = 512;
 const pushRegistry = createMsgPushRegistry();
 const uidPattern = /^u_[A-Za-z0-9_-]+$/;
-const INPUT_STATUS_MS = 6000;
 const CHAT_PUSH_TYPES = new Set([82, 141, 166, 9, 208, 529]);
 const PRIVATE_CONTROL_COMMANDS = new Set([1, 73, 75, 129, 131, 133, 135, 192]);
 const LIVE_ELEMENT_FIELDS = new Set([

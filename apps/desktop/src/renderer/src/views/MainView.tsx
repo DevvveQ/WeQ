@@ -1879,6 +1879,7 @@ function MainWorkspace(): ReactElement {
   });
   // 按 key 细粒度订阅偏好：任意偏好写入或账号状态快照同步不再重渲染整个 MainView。
   const showInteractionBadge = usePreferenceValue('showInteractionBadge');
+  const showTypingBadge = usePreferenceValue('showTypingBadge');
   const showRecallBanner = useNotificationPolicy((state) => state.events.recall.banner);
   const interactionBadges = useConversationInteractionBadges(
     pinSession.binding,
@@ -10542,8 +10543,7 @@ function MainWorkspace(): ReactElement {
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
   const inputBadges = useInputBadges(
-    showInteractionBadge ? messageScope : '',
-    interactionBadges.badgeConversations,
+    showTypingBadge ? messageScope : '',
     recentContactsByUid,
     messagesTabActive &&
       isDirect &&
@@ -14054,8 +14054,9 @@ function MainWorkspace(): ReactElement {
                             views: conversationViews,
                             rows: currentViewRows,
                             interactionBadges: showInteractionBadge
-                              ? inputBadges.conversations
+                              ? interactionBadges.badgeConversations
                               : undefined,
+                            typingBadges: inputBadges.conversations,
                             returnToRegular,
                             searchReturnView,
                             captureListPosition: captureConversationListPosition,

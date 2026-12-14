@@ -353,6 +353,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['global', 'message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
   },
   {
+    id: 'conversation-typing-badge',
+    section: 'chat-messages',
+    label: '正在输入红点',
+    aliases: ['输入提醒', '对方正在输入', '输入状态红点'],
+    from: ['global', 'message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
+  },
+  {
     id: 'show-conversation-preview',
     section: 'chat-messages',
     label: '显示会话预览',

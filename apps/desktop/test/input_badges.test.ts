@@ -1,59 +1,167 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Storage } from 'happy-dom';
+import { ConversationList } from '../src/renderer/src/im-template/template/conversationLists';
+import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
+import { createTemplateDemoData } from './support/templateDemoData';
 import { expect, it, vi } from 'vitest';
-import { remainingInputBadges, useInputBadges } from '../src/renderer/src/hooks/useInputBadges';
+import { useInputBadges } from '../src/renderer/src/hooks/useInputBadges';
+import { useQqLiveBusiness } from '../src/renderer/src/hooks/useQqLiveBusiness';
+import type { QqLiveBusinessBatch } from '../src/shared/qq_live_business';
 
-it('已读会话和同秒收到新消息的输入提示消失，旧消息与本人发言不清除其他提示', () => {
-  const pending = new Map(['a', 'b', 'c', 'd'].map((uid) => [uid, { at: 10, seq: '1' }]));
-  const contacts = new Map([
-    ['b', { senderUid: 'b', sendTime: '10', msgSeq: '2' }],
-    ['c', { senderUid: 'c', sendTime: '9', msgSeq: '1' }],
-    ['d', { senderUid: 'self', sendTime: '12', msgSeq: '3' }],
-  ]);
-  const next = remainingInputBadges(pending, contacts, 'a');
-  expect([...next.keys()]).toEqual(['c', 'd']);
-  expect(remainingInputBadges(next, contacts, '')).toBe(next);
-  expect(pending.size).toBe(4);
-});
+const live = vi.hoisted(() => ({
+  emit: (_batch: QqLiveBusinessBatch) => {},
+  invalidate: vi.fn(),
+  query: {},
+}));
+vi.mock('../src/renderer/src/trpc/client', () => ({
+  trpc: {
+    useUtils: () => ({ account: { inputStatus: { history: { invalidate: live.invalidate } } } }),
+  },
+  client: {
+    account: {
+      onQqLiveBusiness: {
+        subscribe: (_input: unknown, callbacks: { onData: typeof live.emit }) => {
+          live.emit = callbacks.onData;
+          return { unsubscribe: vi.fn() };
+        },
+      },
+    },
+  },
+}));
+vi.mock('@tanstack/react-query', async (importActual) => ({
+  ...(await importActual<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => live.query,
+}));
 
-it('前台忽略本会话输入，后台记录后聚焦清除，切号和关闭开关不带出旧红点', async () => {
+it('私聊推送无需记录即可实时亮点，前台超时清除，后台已记录提示可留到查看或收信', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   const root = createRoot(document.createElement('div'));
   let badges: ReturnType<typeof useInputBadges>;
-  const contacts = new Map();
-  const original = new Set(['group:42']);
+  let contacts = new Map([['u_peer', { senderUid: 'u_peer', sendTime: '1', msgSeq: '1' }]]);
+  const binding = { expectedAccountUin: '123', expectedAccountConfigId: 'source' };
   function View({ scope }: { scope: string }) {
-    badges = useInputBadges(scope, original, contacts, 'u_current');
+    badges = useInputBadges(scope, contacts, 'u_current');
+    useQqLiveBusiness(binding, 'u_current', 'u_me', () => {}, badges.record);
     return null;
   }
   const render = (scope: string) => act(async () => root.render(createElement(View, { scope })));
+  const fire = (uid: string, recorded?: boolean, speaking = false, delay = 6000) =>
+    act(() =>
+      live.emit({
+        events: [{ kind: 'input-status', uid, recorded, speaking, expiresAt: Date.now() + delay }],
+      }),
+    );
+  const advance = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  const label = (uid: string) => badges.conversations.get(uid);
   try {
     await render('one');
-    act(() => badges.record('u_current'));
-    expect(badges!.conversations).toBe(original);
+    fire('u_me');
+    fire('u_voice', false, true);
+    fire('u_expired', false, false, -1);
+    expect(badges!.conversations.size).toBe(0);
+    fire('u_current');
+    expect(label('u_current')).toBe('对方正在输入');
+    expect(live.invalidate).not.toHaveBeenCalled();
+    advance(4000);
+    fire('u_current');
+    advance(2100);
+    expect(label('u_current')).toBe('对方正在输入');
+    advance(4000);
+    expect(label('u_current')).toBeUndefined();
     focus.mockReturnValue(false);
     act(() => {
       window.dispatchEvent(new Event('blur'));
     });
-    act(() => badges.record('u_current'));
-    expect([...badges!.conversations]).toEqual(['group:42', 'c2c:u_current']);
+    fire('u_current', true);
+    fire('u_peer', true);
+    fire('u_temporary');
+    advance(6100);
+    expect(label('u_current')).toContain('曾输入');
+    expect(label('u_temporary')).toBeUndefined();
     focus.mockReturnValue(true);
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    expect(badges!.conversations).toBe(original);
-    act(() => badges.record('u_peer'));
-    expect(badges!.conversations.has('c2c:u_peer')).toBe(true);
-    await render('two');
-    expect(badges!.conversations).toBe(original);
-    await render('');
-    act(() => badges.record('u_peer'));
+    expect(label('u_current')).toBeUndefined();
+    expect(label('u_peer')).toContain('曾输入');
+    contacts = new Map([
+      [
+        'u_peer',
+        { senderUid: 'u_peer', sendTime: String(Math.floor(Date.now() / 1000)), msgSeq: '2' },
+      ],
+    ]);
     await render('one');
-    expect(badges!.conversations).toBe(original);
+    expect(label('u_peer')).toBeUndefined();
+    fire('u_current', true);
+    expect(label('u_current')).toBe('对方正在输入');
+    advance(6100);
+    expect(label('u_current')).toBeUndefined();
+    fire('u_peer', true);
+    await render('two');
+    expect(badges!.conversations.size).toBe(0);
+    await render('');
+    fire('u_current');
+    await render('one');
+    expect(badges!.conversations.size).toBe(0);
   } finally {
     act(() => root.unmount());
+    vi.useRealTimers();
     focus.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('正在查看的私聊行能显示输入红点，免打扰变灰，未读数字优先', () => {
+  vi.stubGlobal('localStorage', new Storage());
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const seed = createTemplateDemoData().conversations.find((row) => row.type === 'direct')!;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  function render(muted: boolean, unreadCount: number) {
+    const conversations = [{ ...seed, unreadCount }];
+    act(() =>
+      root.render(
+        createElement(
+          ConversationDirectoryContext.Provider,
+          {
+            value: {
+              rows: conversations,
+              typingBadges: new Map([[seed.id, '对方正在输入']]),
+              virtual: [],
+              onVirtual: () => {},
+              onCreate: () => {},
+            },
+          },
+          createElement(ConversationList, {
+            conversations,
+            activeConversationId: seed.id,
+            preferences: { [seed.id]: { pinned: true, muted, blocked: false } },
+            drafts: {},
+            onSelect: () => {},
+          }),
+        ),
+      ),
+    );
+  }
+  const dot = () => host.querySelector('.row-unread[aria-label="对方正在输入"]');
+  try {
+    render(false, 0);
+    expect(dot()?.getAttribute('data-tone')).toBe('notice');
+    render(true, 0);
+    expect(dot()?.getAttribute('data-tone')).toBe('muted');
+    render(false, 3);
+    expect(dot()).toBeNull();
+    expect(host.querySelector('.row-unread')?.textContent).toBe('3');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

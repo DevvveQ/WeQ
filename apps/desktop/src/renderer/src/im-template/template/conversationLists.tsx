@@ -990,6 +990,10 @@ export function ConversationList({
                   }.muted,
                 );
             const reminderTone = muted ? 'muted' : 'notice';
+            const typingLabel =
+              conversation.type === 'direct' && !conversation.generated
+                ? directory?.typingBadges?.get(conversation.id)
+                : undefined;
             const pinned = isPinned(conversation, preferences);
             const virtualRow = directory?.virtual.find((item) => item.id === conversation.id);
             const canOpenContextMenu = conversation.type !== 'merged' || Boolean(directory?.onPin);
@@ -1196,6 +1200,14 @@ export function ConversationList({
                         count={unreadCount}
                         tone={reminderTone}
                         className="row-unread"
+                      />
+                    ) : typingLabel ? (
+                      <ReminderDot
+                        className="row-unread"
+                        tone={reminderTone}
+                        role="img"
+                        aria-label={typingLabel}
+                        title={typingLabel}
                       />
                     ) : conversation.type !== 'merged' &&
                       directory?.interactionBadges?.has(
