@@ -261,7 +261,6 @@ html[data-component-style][data-theme]
     .weq-slash-emoji-menu,
     .weq-mf-at-menu,
     .weq-hover-tooltip,
-    .weq-toast,
     [role='menu'],
     .weq-tool-modal
   ):not(

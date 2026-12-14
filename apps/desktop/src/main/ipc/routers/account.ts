@@ -22,7 +22,7 @@ import { plainContentText } from '@weq/service/message-plain-text';
 import { setReactionWithRecent } from '../../recent_reactions';
 import { ChatFileForward } from '../../chat_file_forward';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
-import { saveFlashCover } from '../../flash_cover';
+import { flashUploadImages, saveFlashCover } from '../../flash_cover';
 import { FLASH_TRANSFER_MAX_FILES } from '../../../shared/flash_transfer';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import {
@@ -166,7 +166,7 @@ import type {
 } from '../../../shared/message_read';
 import { classifyChatType, isDatalineUid, ProtoMsg } from '@weq/codec';
 import { WalletFlag48417Wire } from '@weq/codec/proto/msg/element';
-import { buildShareLocationElements, detectThumbType, type OcrBlock } from '@weqbot/protocol';
+import { buildShareLocationElements, type OcrBlock } from '@weqbot/protocol';
 
 /** 48417 的嵌套块解码器（红包定位：orderId + packetId）。 */
 const walletFlag48417Wire = new ProtoMsg(WalletFlag48417Wire);
@@ -325,14 +325,6 @@ import { exportArchivePolicy, flashArchivePolicy, flashResult } from '../../../s
 import { archiveViewedTask, taskArchiveStore } from '../../task_archive';
 import { exportTaskResult } from '../../../shared/export_task_result';
 import { resolveFileTransferTip } from '../file_transfer_tip';
-
-/**
- * 闪传封面图大小上限（1 MB）。
- *
- * 与前端提示一致；协议侧本身没有硬限制，但缩略图过大会把整条 fileset 的首包拖长
- * （封面是**发送前**同步上传的），所以在这里设一道闸。
- */
-const FLASH_COVER_MAX_BYTES = 1024 * 1024;
 
 function requireServices(): AccountServices {
   const ctx = getAppContext();
@@ -7811,7 +7803,7 @@ export const accountRouter = router({
    *
    * 默认封面由渲染层生成 JPEG 缩略图。自选 PNG / JPEG 在 1 MB 内使用原图，
    * 较大的图片在渲染层缩小后提交。
-   * 这里只做大小与落盘，格式由协议层按 magic 探测。
+   * 发送时将封面归一为 PNG。自动预览的单图另带一张保持比例的 JPEG。
    */
   sendFlashTransfer: outgoingProcedure
     .input(
@@ -7826,7 +7818,8 @@ export const accountRouter = router({
         /** fileset 标题（卡片名）；缺省由服务层按文件名 / 数量拼。 */
         name: z.string().max(120).optional(),
         /** 封面 PNG / JPEG（可带 data URL 前缀），≤ 1 MB。 */
-        coverBase64: z.string().optional(),
+        coverBase64: z.string().max(1_400_000).optional(),
+        previewBase64: z.string().max(1_400_000).optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -7834,25 +7827,14 @@ export const accountRouter = router({
       const services = requireServices();
       const record = services.accountConfig.getRecord();
 
-      let coverPath: string | null = null;
-      let coverBytes: Buffer | undefined;
-      if (input.coverBase64) {
-        const bytes = Buffer.from(input.coverBase64.replace(/^data:[^,]*,/, ''), 'base64');
-        if (bytes.byteLength === 0) throw new Error('封面图数据为空。');
-        if (bytes.byteLength > FLASH_COVER_MAX_BYTES) {
-          throw new Error(`封面图不能超过 ${FLASH_COVER_MAX_BYTES / 1024 / 1024} MB。`);
-        }
-        // 用户封面直通后可能是 PNG 也可能是 JPEG：按 magic 探测，落盘用对应扩展名
-        // （协议层的 prepareThumbnail 也只认这两种，扩展名不影响上传，但可读性好些）。
-        const type = detectThumbType(new Uint8Array(bytes));
-        if (type === null) throw new Error('封面只支持 PNG / JPEG 图片。');
-        coverPath = join(tmpdir(), `weq-flash-cover-${randomUUID()}.${type}`);
-        await writeFile(coverPath, bytes);
-        coverBytes = bytes;
-      }
+      if (input.previewBase64 && input.files.length !== 1)
+        throw new Error('文件预览只适用于单张图片。');
+      const { cover: coverBytes, previewJpeg } = await flashUploadImages(input);
+      const coverPath = coverBytes ? join(tmpdir(), `weq-flash-cover-${randomUUID()}.png`) : null;
+      if (coverPath && coverBytes) await writeFile(coverPath, coverBytes, { mode: 0o600 });
 
       const uploads = services.flashTransfer.sendFlashTransfer({
-        files: input.files,
+        files: previewJpeg ? [{ ...input.files[0]!, previewJpeg }] : input.files,
         peerType: input.peerType,
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),

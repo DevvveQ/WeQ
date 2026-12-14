@@ -3213,20 +3213,20 @@ html[data-theme='dark'] .weq-bignum-v.is-accent {
 /* 反馈下拉菜单按钮：同样是无 layer 覆盖（im-template 的 button { font: inherit }
    会压掉 @layer components 里的字号），与底部按钮保持一致。 */
 
-/* ── Toasts (expandable, bottom-right; mirrors ./tmp/demo.html) ─────────── */
+/* 统一提示，右侧滑入和滑出，退场结束前保持完整卡片高度。 */
 .weq-toast-host {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  right: 0;
+  top: max(44px, env(safe-area-inset-top, 0px));
   display: flex;
   flex-direction: column;
-  gap: 12px;
   pointer-events: none;
 }
 
 /* Toast 卡片本体 */
 .weq-toast {
-  --weq-toast-color: #3b82f6;
+  color-scheme: light;
+  --weq-toast-color: var(--weq-fg-secondary);
   --weq-toast-bg: var(--weq-bg-surface, #ffffff);
   --weq-toast-text: var(--weq-fg-primary, #1f2937);
   --weq-toast-muted: var(--weq-fg-secondary, #6b7280);
@@ -3234,43 +3234,55 @@ html[data-theme='dark'] .weq-bignum-v.is-accent {
   --weq-toast-footer-bg: #fafafa;
   --weq-toast-track: #e5e7eb;
   --weq-toast-hover: #f3f4f6;
-  width: 320px;
-  max-width: calc(100vw - 40px);
-  background: var(--weq-toast-bg);
-  border-radius: 8px;
+  width: 340px;
+  background: color-mix(in srgb, var(--weq-toast-color) 6%, var(--weq-toast-bg));
+  border: 1px solid color-mix(in srgb, var(--weq-toast-color) 19%, var(--weq-toast-bg));
+  border-radius: 15px;
   box-shadow:
-    0 10px 15px -3px rgba(0, 0, 0, 0.1),
-    0 4px 6px -2px rgba(0, 0, 0, 0.05);
+    0 8px 22px rgb(0 0 0 / 10%),
+    0 2px 6px rgb(0 0 0 / 5%);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transform: translateY(7px);
-  opacity: 0;
-  transition:
-    transform var(--weq-motion-toast) var(--weq-motion-ease),
-    opacity var(--weq-motion-enter) ease-out,
-    max-height var(--weq-motion-toast) var(--weq-motion-ease);
+  transform: translateX(calc(100% + 64px));
+  transition: transform 320ms cubic-bezier(0.18, 0.82, 0.24, 1);
   pointer-events: auto;
 }
 
-.weq-toast.show {
+.weq-toast.show:not(.fade-out) {
   transform: none;
-  opacity: 1;
+}
+
+@starting-style {
+  .weq-toast.show:not(.fade-out) {
+    transform: translateX(calc(100% + 64px));
+  }
 }
 
 .weq-toast.fade-out {
   pointer-events: none;
-  opacity: 0;
-  transform: translateY(4px);
-  transition-duration: var(--weq-motion-toast), var(--weq-motion-exit), var(--weq-motion-toast);
+  transition: transform var(--weq-motion-toast) cubic-bezier(0.5, 0, 0.82, 0.35);
 }
 
-/* 各等级主题色 */
 .weq-toast-info {
-  --weq-toast-color: #3b82f6;
+  background: var(--weq-toast-bg);
+  border-color: var(--weq-toast-border);
+}
+
+.weq-toast-error {
+  --weq-toast-color: light-dark(#cc3442, #ff808a);
+}
+
+.weq-toast-warning {
+  --weq-toast-color: light-dark(#a86a00, #ffd065);
+}
+
+.weq-toast-success {
+  --weq-toast-color: light-dark(#12825d, #51d59c);
 }
 
 html[data-theme='dark'] .weq-toast {
+  color-scheme: dark;
   --weq-toast-bg: var(--weq-bg-surface, #1e1e1e);
   --weq-toast-text: var(--weq-fg-primary, #e5e7eb);
   --weq-toast-muted: var(--weq-fg-secondary, #9ca3af);
@@ -3283,10 +3295,6 @@ html[data-theme='dark'] .weq-toast {
     0 4px 6px -2px rgba(0, 0, 0, 0.3);
 }
 
-html[data-theme='dark'] .weq-toast-info {
-  --weq-toast-color: #60a5fa;
-}
-
 /* 第一行：标题栏 */
 .weq-toast-header {
   display: flex;
@@ -3295,10 +3303,12 @@ html[data-theme='dark'] .weq-toast-info {
 }
 
 .weq-toast-icon {
-  width: 20px;
-  height: 20px;
-  margin-right: 12px;
+  width: 32px;
+  height: 32px;
+  margin-right: 11px;
   flex-shrink: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--weq-toast-color) 11%, transparent);
   color: var(--weq-toast-color);
   display: inline-flex;
   align-items: center;

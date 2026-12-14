@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { FlashTransferClient } from '@weq/service';
 import { networkScope } from '@weq/service/network-scope';
-import { flashCoverResponse, saveFlashCover } from '../src/main/flash_cover';
+import { flashCoverResponse, flashUploadImages, saveFlashCover } from '../src/main/flash_cover';
 import {
   flashCoverSources,
   parseFlashTransfer,
@@ -148,4 +148,25 @@ it('无图的普通文件不预留空封面，内嵌图片仍可用于兜底', (
     cover: src,
     fallback: '',
   });
+});
+
+it('手机闪传的 JPEG 封面转为独立 PNG，原图预览仍是单独的 JPEG', async () => {
+  const preview = await sharp(bytes).resize(240, 160).jpeg().toBuffer();
+  const { cover, previewJpeg } = await flashUploadImages({
+    coverBase64: `data:image/jpeg;base64,${bytes.toString('base64')}`,
+    previewBase64: preview.toString('base64'),
+  });
+  expect(await sharp(cover).metadata()).toMatchObject({ format: 'png', width: 540, height: 360 });
+  expect(cover!.length).toBeLessThanOrEqual(1024 * 1024);
+  expect(previewJpeg).toEqual(preview);
+  expect(await flashUploadImages({ coverBase64: cover!.toString('base64') })).toEqual({
+    cover,
+    previewJpeg: undefined,
+  });
+  await expect(flashUploadImages({ previewBase64: cover!.toString('base64') })).rejects.toThrow(
+    'JPEG',
+  );
+  await expect(
+    flashUploadImages({ coverBase64: Buffer.alloc(1024 * 1024 + 1).toString('base64') }),
+  ).rejects.toThrow('1 MB');
 });

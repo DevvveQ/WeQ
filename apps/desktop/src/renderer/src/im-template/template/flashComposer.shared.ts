@@ -190,6 +190,7 @@ function drawExtTile(
 
 export interface FlashCover {
   url: string;
+  previewDataUrl?: string;
   kind: '图片预览' | '视频首帧' | '拼图预览' | '文件图标';
 }
 
@@ -268,6 +269,7 @@ export async function composeFlashCover(
   const splitWidth = (COVER_W - gap) / 2;
   const splitHeight = (COVER_H - gap) / 2;
   let previews = 0;
+  let previewDataUrl: string | undefined;
   // 顺序解码避免同时保留多张相机原片。
   for (const [index, file] of shown.entries()) {
     signal?.throwIfAborted();
@@ -281,6 +283,20 @@ export async function composeFlashCover(
     signal?.throwIfAborted();
     if (image?.naturalWidth && image.naturalHeight) {
       drawPhoto(ctx, image, x, y, w, h);
+      // 详情使用未裁切的原图预览。共用已经解码的图像，避免再次读取原件。
+      if (files.length === 1 && previewKind(file) === 'image') {
+        const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+        const preview = document.createElement('canvas');
+        preview.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        preview.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const target = preview.getContext('2d');
+        if (!target) return null;
+        target.fillStyle = '#fff';
+        target.fillRect(0, 0, preview.width, preview.height);
+        target.drawImage(image, 0, 0, preview.width, preview.height);
+        previewDataUrl = preview.toDataURL('image/jpeg', 0.84);
+        if (!previewDataUrl.startsWith('data:image/jpeg;base64,')) return null;
+      }
       previews++;
     } else {
       const icon = await loadIconImage(file.name);
@@ -310,6 +326,7 @@ export async function composeFlashCover(
   if (!url.startsWith('data:image/jpeg;base64,') || url.length > 1398100) return null;
   return {
     url,
+    ...(previewDataUrl ? { previewDataUrl } : {}),
     kind: !previews
       ? '文件图标'
       : shown.length > 1

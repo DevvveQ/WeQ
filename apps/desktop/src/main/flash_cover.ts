@@ -7,7 +7,45 @@ import { writeFileAtomic } from '@weq/service/atomic-write';
 import { scopedNetworkAllowed } from '@weq/service/network-scope';
 import { FLASH_PREVIEW_MAX_BYTES, isFlashPreviewImage } from '../shared/flash_transfer';
 import { readResponseBytes } from './bounded_response';
+import { detectThumbType } from '@weqbot/protocol';
 import { imagePreview } from './image_preview';
+import { imageProcessor } from './image_processor';
+
+const FLASH_COVER_MAX_BYTES = 1024 * 1024;
+
+function decodeFlashImage(data: string) {
+  const bytes = Buffer.from(data.replace(/^data:[^,]*,/, ''), 'base64');
+  if (!bytes.length || bytes.length > FLASH_COVER_MAX_BYTES)
+    throw new Error('封面和预览图各不能超过 1 MB，且不能为空。');
+  return bytes;
+}
+
+/** 自动封面和自选 JPEG 都需要进入文件集的 PNG 封面槽位。 */
+export async function flashUploadImages(input: {
+  coverBase64?: string | undefined;
+  previewBase64?: string | undefined;
+}) {
+  const previewJpeg = input.previewBase64 ? decodeFlashImage(input.previewBase64) : undefined;
+  if (previewJpeg && detectThumbType(previewJpeg) !== 'jpg')
+    throw new Error('图片预览需要 JPEG 格式。');
+  if (!input.coverBase64) return { cover: undefined, previewJpeg };
+  const bytes = decodeFlashImage(input.coverBase64);
+  const type = detectThumbType(bytes);
+  if (!type) throw new Error('封面只支持 PNG / JPEG 图片。');
+  if (type === 'png') return { cover: bytes, previewJpeg };
+  const cover = await imageProcessor.run({
+    operation: 'flashCover',
+    input: bytes,
+    maxPixels: 48_000_000,
+  });
+  if (
+    !Buffer.isBuffer(cover) ||
+    cover.length > FLASH_COVER_MAX_BYTES ||
+    detectThumbType(cover) !== 'png'
+  )
+    throw new Error('无法生成闪传封面，请重新选择。');
+  return { cover, previewJpeg };
+}
 
 function coverPath(root: string, account: string, id: string) {
   const hash = createHash('sha256')

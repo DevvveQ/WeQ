@@ -9950,6 +9950,7 @@ function MainWorkspace(): ReactElement {
         files: payload.files.map((file) => ({ path: file.path, name: file.name })),
         ...(payload.name.trim() ? { name: payload.name.trim() } : {}),
         ...(payload.coverDataUrl ? { coverBase64: payload.coverDataUrl } : {}),
+        ...(payload.previewDataUrl ? { previewBase64: payload.previewDataUrl } : {}),
       });
       // 给乐观卡片补上 filesetId（自己点开也能看文件），并打上对账签名。
       // Windows / 安卓端回来的真卡片带 filesetUuid；Linux / 鸿蒙端被服务端降级成纯文本，

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/vite';
@@ -58,6 +59,37 @@ try {
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/flash-transfer.html`,
   );
   await page.locator('.weq-ft-card').first().waitFor();
+  const images = await page.evaluate(async () => {
+    const { composeFlashCover } = await import(
+      '/src/renderer/src/im-template/template/flashComposer.shared.ts'
+    );
+    const canvas = document.createElement('canvas');
+    canvas.width = 600;
+    canvas.height = 1200;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#cf2c30';
+    ctx.fillRect(0, 0, 600, 1200);
+    const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
+    const file = new File([jpeg], 'portrait.jpg', { type: 'application/octet-stream' });
+    const single = await composeFlashCover([file]);
+    const image = new Image();
+    image.src = single.previewDataUrl;
+    await image.decode();
+    return {
+      kind: single.kind,
+      distinct: single.url !== single.previewDataUrl,
+      size: [image.naturalWidth, image.naturalHeight],
+      iconsOnly: !!(await composeFlashCover([file], true)).previewDataUrl,
+      multiple: !!(await composeFlashCover([file, file])).previewDataUrl,
+    };
+  });
+  assert.deepEqual(images, {
+    kind: '图片预览',
+    distinct: true,
+    size: [256, 512],
+    iconsOnly: false,
+    multiple: false,
+  });
   await page.getByRole('checkbox', { name: '全选', exact: true }).check();
   if (process.env.WEQ_STYLE_ARTIFACTS)
     await mkdir(process.env.WEQ_STYLE_ARTIFACTS, { recursive: true });

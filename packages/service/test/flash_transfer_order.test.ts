@@ -139,6 +139,76 @@ describe('FlashTransferService 发送时序', () => {
       expect(stages.at(-1)).toBe('done');
     },
   );
+  it('单图分别注册文件集封面及与原图同 UUID 的详情预览，两个阶段的角色一致', async () => {
+    const nt = fakeNative();
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    // JPEG SOF：320 × 240，仅用于离线读取文件头。
+    const previewJpeg = Buffer.from('ffd8ffc000110800f0014003011100021100031100ffd9', 'hex');
+    await svc.sendFlashTransfer({
+      files: [{ path: mainPath, name: 'image.jpg', previewJpeg }],
+      peerType: 'c2c',
+      targetId: '20002',
+      thumbPath: coverPath,
+      uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+    });
+    expect(nt.calls.slice(-8).map(label)).toEqual([
+      '0x12a9_100',
+      '0x12a9_103',
+      '0x12a9_100',
+      '0x12a9_103',
+      '0x12a9_100',
+      '0x12a9_103',
+      '0x93d1_1',
+      '0x93d7_1',
+    ]);
+    for (const spec of [PrepareUpload, ApplyUpload]) {
+      const uploads = nt.calls
+        .filter((c) => c.command === spec.command && c.subCommand === spec.subCommand)
+        .map(
+          (c) =>
+            decode(spec.reqSchema, c.body) as {
+              head: { config: { field103: number } };
+              payload: {
+                filesetWrap: { fileUuid: string };
+                wrapper: { fileInfo: { fileName: string } };
+              };
+            },
+        );
+      expect(uploads.map((u) => u.head.config.field103)).toEqual([23, 22, 24]);
+      const [cover, original, preview] = uploads.map((u) => u.payload.filesetWrap);
+      expect(cover).toMatchObject({ field4: 2, field5: 1, field6: 0, field7: 26 });
+      expect(cover!.fileUuid).not.toEqual(original!.fileUuid);
+      expect(preview).toMatchObject({
+        field4: 3,
+        field5: 0,
+        field6: 1,
+        field7: 26,
+        fileUuid: original!.fileUuid,
+      });
+      expect(uploads[0]!.payload.wrapper.fileInfo.fileName).toMatch(/_one\.png$/);
+      expect(uploads[2]!.payload.wrapper.fileInfo).toMatchObject({
+        fileName: expect.stringMatching(/^[a-f0-9]{32}\.jpg$/),
+        field6: 320,
+        field7: 240,
+      });
+    }
+  });
+
+  it('预览注册失败时不投递缺图卡片', async () => {
+    const nt = fakeNative();
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    await expect(
+      svc.sendFlashTransfer({
+        files: [{ path: mainPath, name: 'image.jpg', previewJpeg: tinyPng() }],
+        peerType: 'c2c',
+        targetId: '20002',
+        thumbPath: coverPath,
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+      }),
+    ).rejects.toThrow('JPEG');
+    expect(nt.calls.some((c) => c.command === 0x93d7)).toBe(false);
+  });
+
   it('单图上传确认失败时不发送空卡片，错误返回给调用方', async () => {
     const nt = fakeNative();
     const send = nt.sendOidbPacket;

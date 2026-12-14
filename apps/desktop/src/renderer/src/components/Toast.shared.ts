@@ -1,22 +1,7 @@
 /**
- * 右下角可展开横幅，完成态停留时间由全局设置控制。
- *
- * Layout / animation / timer behavior mirror ./tmp/demo.html:
- *   - header row: tone icon + title + actions (expand when detail exists, close)
- *   - collapsible detail body (grid 0fr -> 1fr), with a copy button
- *   - footer row: shows the remaining time (hovering the toast pauses it)
- *   - bottom progress bar driven by the remaining time
- *
- *   - useToast()    imperative store: push({ tone, title, detail })
- *   - <ToastHost/>  mounted once near the root; stacks toasts bottom-right
- *
- * Call sites historically passed `message` (and often `title` as well).
- * Backward-compatible mapping keeps every existing call working:
- *   - the single content becomes the title
- *   - `detail` (or the old `message` when a `title` was also given) becomes
- *     the expandable detail
+ * 统一提示在右上角依次排列，停留时间由全局设置控制。
+ * 仅传 message 时作为标题，已有 title 时作为展开详情。
  */
-
 import { useContext, useMemo, type ReactElement, type ReactNode } from 'react';
 import { create, useStore, type StoreApi } from 'zustand';
 import { NOTIFICATION_GROUPS, type NotificationEvent } from '@weq/service/notification-settings';
@@ -41,6 +26,7 @@ export type ToastTone = 'info' | 'warning' | 'error' | 'success';
 export type ToastDurationKind = ToastTimedKind | 'long';
 export interface ToastAction {
   label: string;
+  showLabel?: boolean;
   run: () => void;
   icon?: 'play' | 'open' | 'task' | 'conversation' | 'settings' | 'reload';
   /** 非导航动作可继续保留横幅，例如重复播放样例或等待重载确认。 */

@@ -30,13 +30,10 @@ export interface FlashSendPayload {
    * 默认封面是本地生成的 JPEG；自选封面在 1 MB 内使用原图，较大的图片转为缩略图。
    */
   coverDataUrl: string;
+  previewDataUrl?: string;
 }
 
-/**
- * 用户自定义封面的「直通」格式闸：只认 PNG / JPEG（按字节 magic 探测，不看扩展名 /
- * MIME —— 有些相机导出的图后缀或 MIME 都不准）。这两个格式对应缩略图的两种 appid，
- * 其它格式（WebP / GIF / BMP…）没有对应槽位，直通不了，只能拒绝。
- */
+/** 自选封面按文件头校验，兼容扩展名或 MIME 不准确的图片。 */
 async function sniffCoverType(file: File): Promise<'png' | 'jpeg' | null> {
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   if (
@@ -252,7 +249,14 @@ export function FlashComposer({
         if (!item) throw new Error('无法读取文件，请重新选择。');
         draft.push(item);
       }
-      await onSend({ files: draft, name: name.trim(), coverDataUrl: cover });
+      const previewDataUrl =
+        !custom && !iconsOnly && ready ? generated.cover?.previewDataUrl : undefined;
+      await onSend({
+        files: draft,
+        name: name.trim(),
+        coverDataUrl: cover,
+        ...(previewDataUrl ? { previewDataUrl } : {}),
+      });
       if (mounted.current) onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));

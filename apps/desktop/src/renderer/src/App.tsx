@@ -17,7 +17,6 @@ import {
 import { useViewState } from './state/view';
 import { ClientStateSync } from './components/ClientStateSync';
 import { useEffectiveDisplaySettings, usePreferenceValue } from './lib/clientPreferences';
-import './styles/client-sync.css';
 import { BootstrapView } from './views/BootstrapView';
 import { SettingsDialog } from './components/lazyWorkspaces';
 import { DialogHost } from './components/Dialog';
