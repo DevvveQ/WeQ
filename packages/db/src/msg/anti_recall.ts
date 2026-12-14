@@ -78,6 +78,8 @@
  */
 
 import type { DatabaseAlgorithms, NtHelperBinding } from '@weq/native';
+import { ProtoMsg } from '@weq/codec';
+import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { QqDb } from '../qq_db';
 
 /** Which chat type a selected conversation belongs to. */
@@ -379,7 +381,11 @@ function firstElemIsRecallTip(): string {
  * would be `IN ()` — a syntax error — so the caller treats null as "nothing to
  * install for this table".
  */
-function createTriggerSql(spec: TableSpec, ids: readonly string[] | null): string | null {
+function createTriggerSql(
+  spec: TableSpec,
+  ids: readonly string[] | null,
+  tipSelfUid?: string,
+): string | null {
   let filterClause = '';
   if (ids !== null) {
     const inList = ids
@@ -390,6 +396,7 @@ function createTriggerSql(spec: TableSpec, ids: readonly string[] | null): strin
     filterClause = `\n  AND OLD."${spec.filterCol}" IN (${inList})`;
   }
 
+  // 关闭时保留旧 SQL 的历史注释，避免逐字比较让已有规则误报不匹配。
   return `CREATE TRIGGER ${spec.trigger}
 BEFORE UPDATE ON ${spec.table}
 WHEN OLD."40002" IS NEW."40002"${filterClause}
@@ -410,15 +417,60 @@ BEGIN
     WHERE ${REVOKE_UID_EXPR} <> '' OR ${firstElemIsRecallTip()}
     ON CONFLICT(msgid) DO UPDATE SET revoke_uid = excluded.revoke_uid
     WHERE coalesce(${RECALL_LOG_TABLE}.revoke_uid, '') = '' AND excluded.revoke_uid <> '';
-  -- ② 取消这次撤回的 UPDATE，原消息原地保留。
-  --    ⚠️ 灰条补插绝不能在这里做「INSERT 同表」——已验证：QQ 单事务多击 UPDATE 下，
+${tipSelfUid !== undefined ? recallTipSql(spec, tipSelfUid) : ''}  -- ② 取消这次撤回的 UPDATE，原消息原地保留。
+${
+  tipSelfUid === undefined
+    ? `  --    ⚠️ 灰条补插绝不能在这里做「INSERT 同表」——已验证：QQ 单事务多击 UPDATE 下，
   --    RAISE(IGNORE) 会把同事务里补插的 INSERT 一起废掉（连记录表若与补插同体也会没）。
   --    所以补插灰条改由 WeQ JS 轮询 weq_recall_log 后用 appendClonedRow 完成（方案 C）。
-  SELECT RAISE(IGNORE);
+`
+    : ''
+}  SELECT RAISE(IGNORE);
 END`;
 }
 
-function plannedTriggers(targets: readonly AntiRecallTarget[], allConversations: boolean) {
+function recallTipBody(actor: '你' | '对方') {
+  const body = new ProtoMsg(MsgBody).encode({
+    elements: [
+      {
+        elementId: 1n,
+        elementType: 8,
+        subType: 17,
+        tipJson: `${JSON.stringify({
+          align: 'center',
+          items: [{ txt: `${actor}尝试撤回以上消息，已拦截。`, type: 'nor' }],
+        })}\n`,
+        grayTipFlag48272: false,
+        tipType: 14,
+        grayTipFlag48275: 0,
+      },
+    ],
+  });
+  return `X'${Buffer.from(body).toString('hex')}'`;
+}
+
+// 管理员可以撤回他人消息，优先按撤回者选择文案，缺失时才用原作者。
+function recallTipSql(spec: TableSpec, selfUid: string) {
+  return `  INSERT INTO ${spec.table}
+    ([40001],[40002],[40003],[40005],[40006],[40008],[40009],[40010],
+     [40011],[40012],[40013],[40020],[40026],[40021],[40027],[40040],[40041],
+     [40050],[40052],[40058],[40030],[40033],[40105],[40100],[40060],[40850],[40851],[40090],[40093],[40800])
+    SELECT OLD.[40001]+1, random() & 4294967295, OLD.[40003], OLD.[40005], OLD.[40006],
+           OLD.[40008], OLD.[40009], OLD.[40010], 5,17,3, '',0, OLD.[40021], OLD.[40027],0,2,
+           OLD.[40050],0,OLD.[40058],0,0,0,0,0,0,0,'','',
+           CASE WHEN coalesce(nullif(revoke_uid,''), OLD.[40020]) = nullif(${sqlStr(selfUid)},'')
+                THEN ${recallTipBody('你')} ELSE ${recallTipBody('对方')} END
+    FROM ${RECALL_LOG_TABLE}
+    WHERE msgid = OLD.[40001] AND OLD.[40001] < 9223372036854775807
+    ON CONFLICT DO NOTHING;
+`;
+}
+
+function plannedTriggers(
+  targets: readonly AntiRecallTarget[],
+  allConversations: boolean,
+  tipSelfUid?: string,
+) {
   return TABLE_SPECS.map((spec) => {
     const ids = allConversations
       ? null
@@ -427,7 +479,7 @@ function plannedTriggers(targets: readonly AntiRecallTarget[], allConversations:
           .map((target) => target.id);
     return {
       spec,
-      sql: createTriggerSql(spec, ids),
+      sql: createTriggerSql(spec, ids, tipSelfUid),
       invalidScope: ids?.some((id) => sqlLiteral(id, spec.filterNumeric) === null) ?? false,
     };
   });
@@ -445,9 +497,14 @@ export function compareAntiRecallRules(
   installed: readonly AntiRecallInstalledTrigger[],
   targets: readonly AntiRecallTarget[],
   allConversations: boolean,
+  tipSelfUid?: string,
 ): AntiRecallRuleStatus {
   const byKind: AntiRecallRuleStatus['byKind'] = { c2c: 'none', group: 'none', dataline: 'none' };
-  for (const { spec, sql, invalidScope } of plannedTriggers(targets, allConversations)) {
+  for (const { spec, sql, invalidScope } of plannedTriggers(
+    targets,
+    allConversations,
+    tipSelfUid,
+  )) {
     const actual = installedTrigger(installed, spec);
     if (invalidScope) byKind[spec.kind] = 'mismatch';
     else if (sql === null) byKind[spec.kind] = actual ? 'residual' : 'none';
@@ -674,8 +731,9 @@ export class AntiRecallDb {
     allConversations = false,
     beforeChange?: () => void,
     verifyInstalled?: (installed: readonly AntiRecallInstalledTrigger[]) => void,
+    tipSelfUid?: string,
   ): Promise<{ changed: boolean; installed: AntiRecallInstalledTrigger[] }> {
-    const planned = plannedTriggers(targets, allConversations);
+    const planned = plannedTriggers(targets, allConversations, tipSelfUid);
     const installed = await this.status();
     verifyInstalled?.(installed);
     if (planned.some(({ sql }) => sql !== null)) await this.ensureRecallLogSchema();

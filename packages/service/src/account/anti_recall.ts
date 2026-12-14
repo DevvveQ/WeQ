@@ -59,6 +59,8 @@ export interface AntiRecallConfig {
    * switching back to `'selected'` restores the prior selection.
    */
   mode: 'selected' | 'all';
+  /** 拦截后在本机 QQ 补插提示。 */
+  recallTip?: boolean;
   /** Conversations the user chose to protect (used when `mode === 'selected'`). */
   targets: AntiRecallTarget[];
   /** 旧版通知总开关；宿主接入统一渠道后由当前渠道决定。 */
@@ -137,6 +139,7 @@ export interface AntiRecallOptions {
 
 const DEFAULT_CONFIG: AntiRecallConfig = {
   enabled: false,
+  recallTip: false,
   mode: 'all',
   method: 'database',
   targets: [],
@@ -217,6 +220,7 @@ export class AntiRecallService {
       normalize: (raw) => {
         const parsed = (raw ?? {}) as Partial<AntiRecallConfig>;
         return {
+          recallTip: parsed.recallTip === true,
           enabled: parsed.enabled === true,
           mode:
             parsed.mode === 'selected' || parsed.mode === 'all' ? parsed.mode : DEFAULT_CONFIG.mode,
@@ -666,6 +670,10 @@ export class AntiRecallService {
     this.monitor = null;
   }
 
+  private tipSelfUid() {
+    return this.config.recallTip ? (this.session.selfUid ?? '') : undefined;
+  }
+
   private desiredTriggers() {
     const config = this.config;
     const enabled = config.enabled && (config.method ?? 'database') === 'database';
@@ -678,7 +686,7 @@ export class AntiRecallService {
     if (this.ruleSnapshot?.installed === installed && this.ruleSnapshot.config === this.config)
       return this.ruleSnapshot.rules;
     const { targets, all } = this.desiredTriggers();
-    const rules = compareAntiRecallRules(installed, targets, all);
+    const rules = compareAntiRecallRules(installed, targets, all, this.tipSelfUid());
     this.ruleSnapshot = { installed, config: this.config, rules };
     return rules;
   }
@@ -753,6 +761,7 @@ export class AntiRecallService {
   async applyTriggers(
     action: AntiRecallTriggerAction,
     expectedRevision = this.triggerRevision,
+    recallTip?: boolean,
   ): Promise<AntiRecallStatus> {
     if (this.opts.readOnly) throw new Error('离线快照不能修改防撤回触发器。');
     if (this.applying) throw new Error('正在修改防撤回触发器。');
@@ -765,6 +774,8 @@ export class AntiRecallService {
     const signal = this.lifetimeAbort.signal;
     signal.throwIfAborted();
     assertDatabaseWritable(this.session.msgDbPath);
+    if (recallTip !== undefined && action === 'install')
+      this.saveProtection({ ...this.config, recallTip });
     this.applying = true;
     this.error = '';
     this.triggerWrite = withDatabasePriority(
@@ -777,9 +788,15 @@ export class AntiRecallService {
             signal.throwIfAborted();
             assertDatabaseWritable(this.session.msgDbPath);
             let qqPid: number | null = null;
-            const result = await db.reconcile(targets, all, () => {
-              qqPid = this.qqPid();
-            });
+            const result = await db.reconcile(
+              targets,
+              all,
+              () => {
+                qqPid = this.qqPid();
+              },
+              undefined,
+              this.tipSelfUid(),
+            );
             this.installed = result.installed;
             if (result.changed && qqPid !== null && this.qqPid() === qqPid)
               this.restartQqPid = qqPid;
