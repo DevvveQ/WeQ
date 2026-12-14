@@ -22,13 +22,13 @@
 
 - `dev` 是开发基线，`main` 用于发布。公开 PR、特性分支和新功能 Issue 按[贡献指南](./CONTRIBUTING.md#提交-pull-request)办理。
 - 子模块（`docs`、`vendor/weqbot`）的改动提交到约定的长期分支（通常为 `main`），不要为每次改动新建分支；避免分支发散导致开发和合并困难。
-- 提交聚焦当前任务，使用 [Conventional Commits](./CONTRIBUTING.md#commit-规范)。注释和文档沿用仓库中文习惯。
+- 提交聚焦当前任务，使用 [Conventional Commits](./CONTRIBUTING.md#commit-规范)。注释和文档沿用仓库中文习惯。修复需随发版关闭的 Issue 在正文写 `close #<编号>`（仅背景关联写 `关联 #<编号>`），避免只写中文「修复 #N」导致合入 `main` 时未自动关闭。
 - 新功能、修复和用户可感知的变化写入 `CHANGELOG.md` 的 `Unreleased`。预演或发布测试版时保留本轮累计条目，正式发版时统一整理为一个正式版本章节。用标签对应的提交核对正文与比较基线，按[更新日志约定](./CONTRIBUTING.md#更新日志)处理。
 - 凭据、Cookie、真实账号数据、依赖目录、构建产物和 native 二进制留在 Git 之外。测试与文档样本使用脱敏数据。共享分支禁止强制推送。
 
 ## 实现与验证
 
-- 首次克隆或切换环境后运行 `pnpm hooks:install`，启用轻量 `pre-commit`/`pre-push` 门禁与 Git 原生子模块推送检查（`push.recurseSubmodules=check`）。
+- 首次克隆或切换环境后运行 `pnpm hooks:install`，启用轻量 `pre-commit`/`commit-msg`/`pre-push` 门禁与 Git 原生子模块推送检查（`push.recurseSubmodules=check`）。
 - 改动收尾统一先跑 `pnpm ci:fast`（按 Diff 自动路由 Biome、子模块、生成文档、装扮清单、受影响包类型检查与增量单测）；全量复核用 `pnpm ci:local`。按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)补充针对性用例，单测保持离线并使用脱敏样本与明文 SQLite 夹具。
 - 高频联动防呆：
   - 改设置注册表 / 功能目录 → `pnpm docs:sync`，并在 `docs` 提交推送后再更新主仓指针；
