@@ -763,6 +763,187 @@ export class MessageSendService {
     return this.session.uidMap.uidByUin(BigInt(uin)) || undefined;
   }
 
+  private resolvePeerUin(uid: string): number | undefined {
+    if (!uid) return undefined;
+    if (uid === this.session.selfUid) {
+      const self = Number(this.selfUin());
+      return Number.isSafeInteger(self) && self > 0 ? self : undefined;
+    }
+    const uin = this.session.uidMap.uinByUid(uid);
+    if (!uin || uin <= 0n) return undefined;
+    const num = Number(uin);
+    return Number.isSafeInteger(num) && num > 0 ? num : undefined;
+  }
+
+  /**
+   * 补齐 `at` 元素的身份与显示文本：
+   *   1. `atTargetUin` ↔ `atTargetUid` 互补（QQ 新版客户端提醒以 pbReserve 的 uid 为准）；
+   *   2. 缺 `textContent` 时按本地群名片 → 群成员昵称 → 资料库昵称补成 `@昵称 `，
+   *      避免 MCP / OneBot 只传 QQ 号或 uid 时发出去裸显 `@123456 `。
+   * 已有非空 `textContent` 原样保留；`@全体成员` 跳过查询。
+   */
+  private async enrichAtElements(
+    elements: SendElement[],
+    target: ResolvedSendTarget,
+  ): Promise<SendElement[]> {
+    const needsEnrich = elements.some((element) => {
+      if (element.kind !== 'at') return false;
+      if (element.all === true || element.atTargetUid === 'all') return false;
+      const hasText =
+        typeof element.textContent === 'string' && element.textContent.trim().length > 0;
+      const hasUid =
+        typeof element.atTargetUid === 'string' && element.atTargetUid.trim().length > 0;
+      const hasUin =
+        typeof element.atTargetUin === 'number' &&
+        Number.isSafeInteger(element.atTargetUin) &&
+        element.atTargetUin > 0;
+      return !hasText || !hasUid || !hasUin;
+    });
+    if (!needsEnrich) return elements;
+
+    type AtDraft = {
+      uid: string;
+      uin: number;
+      hasText: boolean;
+      name: string;
+    };
+
+    const drafts = new Map<number, AtDraft>();
+    for (let i = 0; i < elements.length; i += 1) {
+      const element = elements[i]!;
+      if (element.kind !== 'at') continue;
+      if (element.all === true || element.atTargetUid === 'all') continue;
+      let uid = typeof element.atTargetUid === 'string' ? element.atTargetUid.trim() : '';
+      let uin =
+        typeof element.atTargetUin === 'number' &&
+        Number.isSafeInteger(element.atTargetUin) &&
+        element.atTargetUin > 0
+          ? element.atTargetUin
+          : 0;
+      if (!uid && uin > 0) uid = this.resolveReplyUid(uin) ?? '';
+      if (!uin && uid) uin = this.resolvePeerUin(uid) ?? 0;
+      const hasText =
+        typeof element.textContent === 'string' && element.textContent.trim().length > 0;
+      drafts.set(i, { uid, uin, hasText, name: '' });
+    }
+
+    if (target.scene === 'group' && this.session.groupMembers) {
+      const memberByUid = new Map<string, { uid: string; uin: number; name: string }>();
+      const memberByUin = new Map<number, { uid: string; uin: number; name: string }>();
+      const uidsToQuery = [
+        ...new Set(
+          [...drafts.values()].filter((d) => d.uid && (!d.hasText || !d.uin)).map((d) => d.uid),
+        ),
+      ];
+      const uinsToQuery = [
+        ...new Set(
+          [...drafts.values()]
+            .filter((d) => d.uin > 0 && (!d.hasText || !d.uid))
+            .map((d) => BigInt(d.uin)),
+        ),
+      ];
+      const groupCode = BigInt(target.uin);
+      const recordMember = (member: { uid: string; uin: bigint; card: string; nick: string }) => {
+        const uinNum =
+          member.uin > 0n && Number.isSafeInteger(Number(member.uin)) ? Number(member.uin) : 0;
+        const name = member.card.trim() || member.nick.trim();
+        const entry = { uid: member.uid.trim(), uin: uinNum, name };
+        if (entry.uid && !memberByUid.has(entry.uid)) memberByUid.set(entry.uid, entry);
+        if (entry.uin > 0 && !memberByUin.has(entry.uin)) memberByUin.set(entry.uin, entry);
+      };
+      if (
+        uidsToQuery.length > 0 &&
+        typeof this.session.groupMembers.getMembersByUids === 'function'
+      ) {
+        try {
+          for (const member of await this.session.groupMembers.getMembersByUids(
+            groupCode,
+            uidsToQuery,
+          )) {
+            recordMember(member);
+          }
+        } catch {
+          // 群成员表不可读时退回后续资料库或原值，不阻断发送。
+        }
+      }
+      if (
+        uinsToQuery.length > 0 &&
+        typeof this.session.groupMembers.getMembersByUins === 'function'
+      ) {
+        try {
+          for (const member of await this.session.groupMembers.getMembersByUins(
+            groupCode,
+            uinsToQuery,
+          )) {
+            recordMember(member);
+          }
+        } catch {
+          // 同上，静默降级。
+        }
+      }
+      for (const draft of drafts.values()) {
+        const hit =
+          (draft.uid ? memberByUid.get(draft.uid) : undefined) ??
+          (draft.uin > 0 ? memberByUin.get(draft.uin) : undefined);
+        if (!hit) continue;
+        if (!draft.uid && hit.uid) draft.uid = hit.uid;
+        if (!draft.uin && hit.uin > 0) draft.uin = hit.uin;
+        if (!draft.hasText && !draft.name && hit.name) draft.name = hit.name;
+      }
+    }
+
+    if (this.session.profileInfo) {
+      const uidsNeedNick = [
+        ...new Set(
+          [...drafts.values()].filter((d) => !d.hasText && !d.name && d.uid).map((d) => d.uid),
+        ),
+      ];
+      if (uidsNeedNick.length > 0 && typeof this.session.profileInfo.nicksByUids === 'function') {
+        try {
+          const nicks = await this.session.profileInfo.nicksByUids(uidsNeedNick);
+          for (const draft of drafts.values()) {
+            if (draft.hasText || draft.name || !draft.uid) continue;
+            const nick = nicks[draft.uid]?.trim();
+            if (nick) draft.name = nick;
+          }
+        } catch {
+          // 资料库不可读时静默降级。
+        }
+      }
+      const uinsNeedNick = [
+        ...new Set(
+          [...drafts.values()]
+            .filter((d) => !d.hasText && !d.name && d.uin > 0)
+            .map((d) => BigInt(d.uin)),
+        ),
+      ];
+      if (uinsNeedNick.length > 0 && typeof this.session.profileInfo.nicksByUins === 'function') {
+        try {
+          const nicks = await this.session.profileInfo.nicksByUins(uinsNeedNick);
+          for (const draft of drafts.values()) {
+            if (draft.hasText || draft.name || draft.uin <= 0) continue;
+            const nick = nicks[String(draft.uin)]?.trim();
+            if (nick) draft.name = nick;
+          }
+        } catch {
+          // 资料库不可读时静默降级。
+        }
+      }
+    }
+
+    return elements.map((element, index) => {
+      if (element.kind !== 'at') return element;
+      const draft = drafts.get(index);
+      if (!draft) return element;
+      return {
+        ...element,
+        ...(draft.uid ? { atTargetUid: draft.uid } : {}),
+        ...(draft.uin > 0 ? { atTargetUin: draft.uin } : {}),
+        ...(!draft.hasText && draft.name ? { textContent: `@${draft.name} ` } : {}),
+      };
+    });
+  }
+
   private async checkGroupTarget(target: ResolvedSendTarget, uploadFile = false): Promise<void> {
     if (target.scene !== 'group' || !this.authorizeGroup) return;
     const pid = this.resolvePid();
@@ -1882,7 +2063,10 @@ export class MessageSendService {
           };
 
     params.beforeSend?.();
-    const outgoing = this.enrichReplyElements(this.withImageFallback(elements), target);
+    const outgoing = await this.enrichAtElements(
+      this.enrichReplyElements(this.withImageFallback(elements), target),
+      target,
+    );
     const clientSequence =
       !device && target.scene !== 'group' ? await this.nextC2cClientSequence(target) : undefined;
     const staged = await this.prepareSentMedia(outgoing, params);
