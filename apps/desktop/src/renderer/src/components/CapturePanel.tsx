@@ -61,7 +61,8 @@ import { IS_WEB } from '../lib/target.shared';
 import { useTabActive } from './RetainedTabs.shared';
 import { decodeAnyBytes } from './ReverseTool.shared';
 import { RvTree } from './ReverseTool';
-import { HexDump } from './HexDump';
+import { rvNodesToJson } from '@weq/codec/raw';
+import { CaptureCopy, HexDump } from './HexDump';
 import { useToastApi } from './Toast.shared';
 import { savedFileNotificationSource } from '../lib/notificationNavigation.shared';
 import '../styles/capture-window.css';
@@ -179,7 +180,6 @@ function dirGlyph(g: CaptureGroup): ReactElement {
   return <ArrowDown size={12} />;
 }
 
-/** 逐行 hexdump（偏移 + hex + ASCII）。 */
 /** 键值表（「总览」栏）。 */
 function KvGrid({ rows }: { rows: [string, ReactElement | string][] }): ReactElement {
   return (
@@ -203,9 +203,27 @@ function FrameDetail({
   dirLabel: string;
 }): ReactElement {
   const [tab, setTab] = useState<'overview' | 'decoded' | 'raw'>('decoded');
+  const [mode, setMode] = useState<'tree' | 'json' | 'body' | 'plain'>('tree');
   const raw = useMemo(() => hexToBytes(frame.rawHex), [frame.rawHex]);
   const payload = useMemo(() => framePayload(frame), [frame]);
   const decoded = useMemo(() => (payload.length > 0 ? decodeAnyBytes(payload) : null), [payload]);
+  const separatePlain = Boolean(
+    frame.plainHex && frame.bodyHex && frame.bodyHex !== frame.plainHex,
+  );
+  const showPlain = mode === 'plain' && separatePlain;
+  const showHex = showPlain || mode === 'body' || mode === 'plain' || !decoded;
+  const dump = useMemo(
+    () => (showPlain ? hexToBytes(frame.plainHex) : payload),
+    [showPlain, frame.plainHex, payload],
+  );
+  const serialize = useCallback(
+    () => JSON.stringify(rvNodesToJson(decoded?.nodes ?? []), null, 2),
+    [decoded],
+  );
+  const json = useMemo(
+    () => (tab === 'decoded' && mode === 'json' && decoded ? serialize() : null),
+    [tab, mode, decoded, serialize],
+  );
   const state = frameState(frame);
   const { panel: paneRef } = useTabPanelMotion(tab);
 
@@ -265,7 +283,7 @@ function FrameDetail({
             ]}
           />
         ) : tab === 'raw' ? (
-          <HexDump bytes={raw} copyText={frame.rawHex} />
+          <HexDump key={frame.cursor} bytes={raw} copyText={frame.rawHex} />
         ) : payload.length === 0 ? (
           <div className="weq-cap-note">
             {state === 'plain'
@@ -278,15 +296,66 @@ function FrameDetail({
               <span className={`weq-cap-kind is-${decoded?.kind ?? 'unknown'}`}>
                 {decoded ? decoded.kind : 'raw'}
               </span>
-              {!decoded ? (
-                <span className="weq-cap-hint">无法按 protobuf / JCE 解析，已按原文展示</span>
+              <div className="weq-cap-seg" role="group" aria-label="解密数据格式">
+                {decoded ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`weq-cap-seg-btn${mode === 'tree' ? ' is-on' : ''}`}
+                      aria-pressed={mode === 'tree'}
+                      onClick={() => setMode('tree')}
+                    >
+                      解析树
+                    </button>
+                    <button
+                      type="button"
+                      className={`weq-cap-seg-btn${mode === 'json' ? ' is-on' : ''}`}
+                      aria-pressed={mode === 'json'}
+                      onClick={() => setMode('json')}
+                    >
+                      JSON
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  className={`weq-cap-seg-btn${showHex && !showPlain ? ' is-on' : ''}`}
+                  aria-pressed={showHex && !showPlain}
+                  onClick={() => setMode('body')}
+                >
+                  {frame.bodyHex ? '正文 Hex' : '明文 Hex'}
+                </button>
+                {separatePlain ? (
+                  <button
+                    type="button"
+                    className={`weq-cap-seg-btn${showPlain ? ' is-on' : ''}`}
+                    aria-pressed={showPlain}
+                    onClick={() => setMode('plain')}
+                  >
+                    完整明文 Hex
+                  </button>
+                ) : null}
+              </div>
+              {decoded && !showHex ? (
+                <CaptureCopy
+                  key={frame.cursor}
+                  title="复制完整 JSON"
+                  label="复制 JSON"
+                  text={json ?? serialize}
+                />
               ) : null}
             </div>
-            <div className="weq-cap-tree">
-              {decoded ? (
-                <RvTree nodes={decoded.nodes} />
+            <div className="weq-cap-tree" key={frame.cursor}>
+              {showHex ? (
+                <HexDump
+                  key={String(showPlain)}
+                  bytes={dump}
+                  copyText={showPlain ? frame.plainHex : frame.bodyHex || frame.plainHex}
+                />
+              ) : json !== null ? (
+                <pre className="weq-cap-json">{json}</pre>
               ) : (
-                <HexDump bytes={payload} copyText={frame.bodyHex || frame.plainHex} />
+                <RvTree nodes={decoded.nodes} />
               )}
             </div>
           </div>
@@ -297,7 +366,15 @@ function FrameDetail({
 }
 
 /** 右侧：选中的一组（发包 / 收包 两个方向）。 */
-function GroupDetail({ group }: { group: CaptureGroup }): ReactElement {
+function GroupDetail({
+  group,
+  exporting,
+  onExport,
+}: {
+  group: CaptureGroup;
+  exporting: boolean;
+  onExport: (frame: CaptureFrameWire) => void;
+}): ReactElement {
   const [dir, setDir] = useState<'c2s' | 's2c'>(group.c2s ? 'c2s' : 's2c');
   const both = Boolean(group.c2s && group.s2c);
 
@@ -322,6 +399,18 @@ function GroupDetail({ group }: { group: CaptureGroup }): ReactElement {
           seq <span className="weq-number weq-number-inherit">{group.seq}</span>
           {active ? <NumericText>{` · ${fmtClock(active.ts)}`}</NumericText> : ''}
         </span>
+        {active ? (
+          <button
+            type="button"
+            className="weq-cap-btn is-tiny"
+            title={`仅导出当前${dirLabel}为 JSON`}
+            disabled={exporting}
+            onClick={() => onExport(active)}
+          >
+            <Download size={12} />
+            导出此帧
+          </button>
+        ) : null}
       </header>
 
       {both ? (
@@ -785,12 +874,12 @@ export function CapturePanel({
    * 走 `captureExport`：桌面端弹系统保存框；Web 端写进导出目录并回带下载地址。
    */
   const runExport = useCallback(
-    async (format: 'json' | 'jsonl'): Promise<void> => {
+    async (format: 'json' | 'jsonl', frame?: CaptureFrameWire): Promise<void> => {
       if (!alive.current || !activeRef.current || view.closed) return;
       setExportAnchor(null);
       if (exporting) return;
-      const exportFrames: CaptureFrameWire[] = [];
-      for (const g of visible) {
+      const exportFrames: CaptureFrameWire[] = frame ? [frame] : [];
+      for (const g of frame ? [] : visible) {
         if (g.c2s) exportFrames.push(g.c2s);
         if (g.s2c) exportFrames.push(g.s2c);
       }
@@ -812,6 +901,7 @@ export function CapturePanel({
         const account = accounts.find((a) => a.uin === selectedUin);
         const nameParts = [
           'capture',
+          frame ? `${frame.seq}_${frame.direction}_${frame.cursor}` : null,
           account?.name || selectedUin || 'unknown',
           session ? `${session.iface}` : null,
         ].filter(Boolean);
@@ -1284,7 +1374,11 @@ export function CapturePanel({
 
         <section className="weq-cap-detail">
           {activeGroup ? (
-            <GroupDetail group={activeGroup} />
+            <GroupDetail
+              group={activeGroup}
+              exporting={exporting}
+              onExport={(frame) => void runExport('json', frame)}
+            />
           ) : (
             <div className="weq-cap-empty is-detail">
               {groups.length === 0 ? '抓到的包会出现在左侧列表' : '在左侧选一条包查看明细'}

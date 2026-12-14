@@ -11,13 +11,27 @@ import { NotificationEventSettings } from '../src/renderer/src/components/settin
 const state = vi.hoisted(() => ({
   settings: {} as { notificationEvents: NotificationEvents },
   save: vi.fn(),
+  mode: 'contacts',
+  setMode: vi.fn(),
   error: null as Error | null,
+}));
+vi.mock('../src/renderer/src/lib/clientPreferences', async (original) => ({
+  ...(await original<typeof import('../src/renderer/src/lib/clientPreferences')>()),
+  accountBinding: () => ({ expectedAccountUin: '12345', expectedAccountConfigId: 'test' }),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (path = ''): unknown =>
     new Proxy(() => {}, {
       apply: () => proxy(path),
       get: (_target, key) => {
+        if (key === 'useQuery' && path === 'account.inputStatus.mode')
+          return () => ({ data: state.mode });
+        if (key === 'useMutation' && path === 'account.inputStatus.setMode')
+          return () => ({ mutateAsync: state.setMode });
+        if (key === 'setData' && path.endsWith('inputStatus.mode'))
+          return (_input: unknown, value: string) => {
+            state.mode = value;
+          };
         if (key === 'useQuery')
           return () => ({
             data: path === 'bootstrap.getSettings' ? state.settings : undefined,
@@ -33,7 +47,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           ) => {
             state.settings = update(state.settings);
           };
-        if (key === 'invalidate') return async () => {};
+        if (key === 'invalidate' || key === 'cancel') return async () => {};
         return proxy(path ? `${path}.${String(key)}` : String(key));
       },
     });
@@ -44,6 +58,8 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.settings = { notificationEvents: normalizeNotificationEvents(undefined) };
   state.error = null;
+  state.mode = 'contacts';
+  state.setMode.mockReset().mockImplementation(async ({ mode }) => mode);
   state.save
     .mockReset()
     .mockImplementation(
@@ -97,7 +113,14 @@ it('初始四组折叠，展开显示全部事件，官方公告只有横幅渠�
   expect(button(host, '普通消息：系统通知').getAttribute('aria-checked')).toBe('true');
   for (const label of ['普通消息', '重点消息', '其他通知', '应用与任务'])
     act(() => button(host, label).click());
-  expect(host.querySelectorAll('.weq-notification-event')).toHaveLength(NOTIFICATION_EVENTS.length);
+  expect(host.querySelectorAll('.weq-notification-event')).toHaveLength(
+    NOTIFICATION_EVENTS.length + 1,
+  );
+  expect(
+    host
+      .querySelector('[data-setting-id="recall-notifications"]')
+      ?.nextElementSibling?.getAttribute('data-setting-id'),
+  ).toBe('input-status-notifications');
   expect(button(host, '重要官方公告：应用内横幅通知').getAttribute('aria-checked')).toBe('true');
   expect(button(host, '重要官方公告：系统通知')).toBeUndefined();
   for (const label of ['普通私聊消息', '普通群聊消息', '收到助手或克隆体的新回复'])
@@ -106,6 +129,20 @@ it('初始四组折叠，展开显示全部事件，官方公告只有横幅渠�
     expect(button(host, `${label}：选择提醒会话`)).toBeDefined();
   expect(host.textContent).not.toMatch(/N\d{2}/);
   expect(host.textContent).not.toContain('收到点赞');
+});
+it('定位输入状态通知，独立切换三档并跟随其他通知的系统列', async () => {
+  const host = mount('input-status-notifications');
+  expect(button(host, '其他通知').getAttribute('aria-expanded')).toBe('true');
+  for (const label of ['全开', '全关', '按联系人']) {
+    await act(async () => button(host, label).click());
+    expect(button(host, label).getAttribute('aria-checked')).toBe('true');
+  }
+  expect(state.save).not.toHaveBeenCalled();
+  const group = button(host, '其他通知：系统通知');
+  await act(async () => group.click());
+  expect(state.mode).toBe('all');
+  await act(async () => group.click());
+  expect(state.mode).toBe('off');
 });
 it('数据库异常旧深链展开应用与任务，默认仅横幅开启，两个渠道独立保存', async () => {
   const host = mount('damage-reminder');

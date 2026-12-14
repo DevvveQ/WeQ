@@ -229,6 +229,31 @@ export function createQQActionsRouter(
     if (resolve(input) !== s) throw new Error('账号已切换，请刷新');
     return result;
   };
+  /**
+   * 写操作需要回执（如抽取幸运词）时用这个：互斥与发包前复核同 {@link write}，
+   * 但把服务端的结果原样返回。
+   */
+  const writeResult = async <T>(
+    input: QQWriteBinding,
+    action: (s: QQActionServices, current: () => void) => Promise<T>,
+  ): Promise<T> => {
+    assertWritable?.(input);
+    const services = resolve(input);
+    if (busy.has(services)) throw new Error('请等待当前 QQ 操作完成');
+    const pid = services.accountConfig.getRecord()?.qqPid;
+    const current = () => {
+      assertWritable?.(input);
+      if (resolve(input) !== services || services.accountConfig.getRecord()?.qqPid !== pid)
+        throw new Error('账号或 QQ 运行时已改变，请核对 QQ 后重新打开');
+    };
+    busy.add(services);
+    try {
+      current();
+      return await action(services, current);
+    } finally {
+      busy.delete(services);
+    }
+  };
 
   function resumeFavoriteImport(input: QQWriteBinding, id: string) {
     assertWritable?.(input);
@@ -2044,6 +2069,46 @@ export function createQQActionsRouter(
           if (result.result !== 0)
             throw new Error(result.errMsg || result.promptText || '机器人拒绝该回调');
         }),
+      ),
+    /**
+     * 群幸运词：词表、切换默认、抽取、启用。
+     *
+     * 功能未开启是正常状态（`closed: true`），前端据此显示开启按钮；
+     * 抽取结果需要立刻展示，所以走 `writeResult` 而不是丢弃回执的 `write`。
+     */
+    luckyWordList: procedure
+      .input(
+        group.extend({
+          start: z.number().int().min(0).max(100_000).default(0),
+          limit: z.number().int().min(1).max(100).default(50),
+        }),
+      )
+      .query(({ input: i }) =>
+        read(i, (s) =>
+          s.webQuery.getGroupLuckyWordList(String(i.groupId), {
+            start: i.start,
+            limit: i.limit,
+          }),
+        ),
+      ),
+    luckyWordEquip: procedure
+      .input(group.extend({ wordId: z.string().regex(/^\d{1,12}$/) }))
+      .mutation(({ input: i }) =>
+        write(i, (s, current) =>
+          s.webQuery.equipGroupLuckyWord(String(i.groupId), i.wordId, current),
+        ),
+      ),
+    luckyWordDraw: procedure
+      .input(group)
+      .mutation(({ input: i }) =>
+        writeResult(i, (s, current) => s.webQuery.drawGroupLuckyWord(String(i.groupId), current)),
+      ),
+    luckyWordSetting: procedure
+      .input(group.extend({ enabled: z.boolean() }))
+      .mutation(({ input: i }) =>
+        write(i, (s, current) =>
+          s.webQuery.setGroupLuckyWordEnabled(String(i.groupId), i.enabled, current),
+        ),
       ),
     liveStatus: procedure
       .input(binding)

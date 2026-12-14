@@ -107,6 +107,7 @@ export function ChatMainContent({
   groupSidebarFeature,
   onOpenGroupSign,
   onOpenGroupEssence,
+  onOpenGroupLuckyWord,
   onOpenGroupInfoDetail,
   onRenameGroupMember,
   onChangeGroupMemberTitle,
@@ -120,6 +121,7 @@ export function ChatMainContent({
   onMergeForward,
   onAddToComposition,
   onForwardMessages,
+  onInputHistory,
   onViewDeleted,
   onViewRecalled,
   messageRecords,
@@ -142,6 +144,7 @@ export function ChatMainContent({
   onConsumeUnreadDock,
   missingJumpSeq,
   resolvedGapIds,
+  knownEmptySeqs,
   onLoadOlder,
   onLoadNewer,
   hasOlder,
@@ -210,6 +213,7 @@ export function ChatMainContent({
   | 'groupSidebarFeature'
   | 'onOpenGroupSign'
   | 'onOpenGroupEssence'
+  | 'onOpenGroupLuckyWord'
   | 'onOpenGroupInfoDetail'
   | 'onRenameGroupMember'
   | 'onChangeGroupMemberTitle'
@@ -220,6 +224,7 @@ export function ChatMainContent({
   | 'groupBugOnline'
   | 'onOpenGroupMember'
   | 'onAddMessage'
+  | 'onInputHistory'
   | 'onViewDeleted'
   | 'onViewRecalled'
   | 'messageRecords'
@@ -243,6 +248,7 @@ export function ChatMainContent({
   | 'onConsumeUnreadDock'
   | 'missingJumpSeq'
   | 'resolvedGapIds'
+  | 'knownEmptySeqs'
   | 'onLoadOlder'
   | 'onLoadNewer'
   | 'hasOlder'
@@ -427,6 +433,7 @@ export function ChatMainContent({
       groupSidebarFeature={groupSidebarFeature}
       onOpenGroupSign={onOpenGroupSign}
       onOpenGroupEssence={onOpenGroupEssence}
+      onOpenGroupLuckyWord={onOpenGroupLuckyWord}
       onOpenGroupInfoDetail={onOpenGroupInfoDetail}
       onRenameGroupMember={onRenameGroupMember}
       onChangeGroupMemberTitle={onChangeGroupMemberTitle}
@@ -440,6 +447,7 @@ export function ChatMainContent({
       onMergeForward={onMergeForward}
       onAddToComposition={onAddToComposition}
       onForwardMessages={onForwardMessages}
+      onInputHistory={onInputHistory}
       onViewDeleted={onViewDeleted}
       onViewRecalled={onViewRecalled}
       messageRecords={messageRecords}
@@ -460,6 +468,7 @@ export function ChatMainContent({
       onConsumeUnreadDock={onConsumeUnreadDock}
       missingJumpSeq={missingJumpSeq}
       resolvedGapIds={resolvedGapIds}
+      knownEmptySeqs={knownEmptySeqs}
       onLoadOlder={onLoadOlder}
       onLoadNewer={onLoadNewer}
       hasOlder={hasOlder}

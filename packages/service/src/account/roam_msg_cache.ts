@@ -17,17 +17,20 @@ import { compareMessageOrder, FaceSubType } from '@weq/codec';
 import { QqDb, scheduleDatabase } from '@weq/db';
 import { decodeMessage } from '@weqbot/protocol';
 import type { GapFetchedMessage } from './gap_history';
-import { renderDecodedElements } from './msg_view';
+import { renderDecodedElements, renderProtocolMessageDecoration } from './msg_view';
 import { nativeHistoryElements } from './native_history_projection';
 import type { ProtocolHistoryObservation } from './sso_history_window';
 import type { UnreadSequenceRange } from './unread_info';
 import { verifiedTimelineIdentity } from '../common/roaming_timeline';
+import { classifyEmptyProtocolRaw, isDeletedGroupObservationRaw } from '../common/empty_message';
 
 const TABLE = 'gap_msg';
 const NATIVE_TABLE = 'native_gap_msg';
 const PROTOCOL_TABLE = 'protocol_gap_msg';
 const OBSERVATION_TABLE = 'protocol_gap_observation';
 const SENT_FILE_TABLE = 'protocol_sent_file';
+/** 协议解码器版本：协议解码补齐新元素或修复误杀时递增，驱动旧缓存按 protocolRaw 自动重解。 */
+export const PROTOCOL_DECODE_VERSION = 2;
 const CONFIRMED_SENT =
   "json_extract(payload,'$.localSent')=1 AND (kind='group' OR nt_seq_verified=1)";
 
@@ -82,19 +85,25 @@ function parseProtocolMessage(payload: SqlRow[number]): GapFetchedMessage {
         element.data.faceId = 0;
       }
     }
-  } else if (
-    message.kind === 'c2c' &&
-    message.protocolRaw &&
-    message.elements.some((element) => element.type === 'file' && element.data.subType === 1)
-  ) {
-    // 旧缓存将 fileType=1 的接收回执投影为普通文件。用保留的原包重新确认。
+  } else if (message.protocolRaw && (message.decodeVersion ?? 0) < PROTOCOL_DECODE_VERSION) {
+    // 旧版本缓存按保留的 protocolRaw 用最新解码器重解，统一修复历史空消息、丢图、私聊视频与回执投影。
     try {
-      const { elements } = decodeMessage(Buffer.from(message.protocolRaw, 'base64'));
-      if (elements.some((element) => element.kind === 'grayTipFileRecv')) {
-        message.elements = renderDecodedElements(elements);
+      const decoded = decodeMessage(Buffer.from(message.protocolRaw, 'base64'));
+      message.elements = renderDecodedElements(decoded.elements);
+      if (!message.decoration) {
+        const decoration = renderProtocolMessageDecoration(decoded.dress);
+        if (decoration) message.decoration = decoration;
       }
+      message.decodeVersion = PROTOCOL_DECODE_VERSION;
     } catch {
       // 原包不完整时继续使用已有投影。
+    }
+  }
+  if (message.elements.length === 0 && !message.emptyKind && message.protocolRaw) {
+    try {
+      message.emptyKind = classifyEmptyProtocolRaw(Buffer.from(message.protocolRaw, 'base64'));
+    } catch {
+      message.emptyKind = 'unsupported';
     }
   }
   return message;
@@ -463,6 +472,62 @@ export class RoamMsgCacheDb {
       .slice(0, Math.max(1, Math.min(2000, limit)));
     const ordered = descending ? messages.reverse() : messages;
     return metadataOnly ? ordered : this.markSentFiles(kind, conv, ordered);
+  }
+
+  /**
+   * 查询群聊 `protocol_gap_observation` 中已确认的 `[已删除]` 占位空槽，
+   * 仅用于时间线占位与「显示无正文消息」开关，不进入导出或统计。
+   */
+  async queryDeletedGroupSlots(
+    conv: string,
+    startSeq: number,
+    endSeq: number,
+    limit = 500,
+    descending = false,
+  ): Promise<GapFetchedMessage[]> {
+    if (!existsSync(this.dbPath)) return [];
+    await this.ensureSchema();
+    const direction = descending ? 'DESC' : 'ASC';
+    const rows = await scheduleDatabase(
+      this.dbPath,
+      () =>
+        this.nt.executeSql(
+          this.dbPath,
+          `SELECT msg_seq, protocol_raw FROM ${OBSERVATION_TABLE}
+           WHERE kind = 'group' AND conv = ? AND reason = 'missing_message_identity'
+             AND msg_seq BETWEEN ? AND ?
+           ORDER BY msg_seq ${direction} LIMIT ?`,
+          [conv, BigInt(startSeq), BigInt(endSeq), BigInt(Math.max(1, Math.min(2000, limit)))],
+        ),
+      this.nt,
+    );
+    const seen = new Set<string>();
+    const slots: GapFetchedMessage[] = [];
+    for (const row of rows) {
+      const seq = String(row[0] ?? '');
+      if (!seq || seq === '0' || seen.has(seq)) continue;
+      const rawB64 = String(row[1] ?? '');
+      if (!rawB64) continue;
+      try {
+        if (!isDeletedGroupObservationRaw(Buffer.from(rawB64, 'base64'))) continue;
+      } catch {
+        continue;
+      }
+      seen.add(seq);
+      slots.push({
+        kind: 'group',
+        conv,
+        msgId: `deleted-slot:${seq}`,
+        msgSeq: seq,
+        senderUid: '',
+        senderUin: '0',
+        sendTime: '0',
+        elements: [],
+        sourceFormat: 'protocol',
+        emptyKind: 'deleted',
+      });
+    }
+    return descending ? slots.reverse() : slots;
   }
 
   /** 只查日历当前范围内的会话，按现有索引判断有无缓存。 */

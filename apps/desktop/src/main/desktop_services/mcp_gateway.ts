@@ -448,7 +448,7 @@ export class DesktopMcpGateway {
           ? '列出当前令牌可访问的账号与数据源。open=true 可用 select_open_account 选择；current=true 是当前 MCP 会话选中的数据源。'
           : tool.name === 'switch_account'
             ? '选择当前 MCP 会话的账号。目标就绪后返回，其他客户端与桌面窗口继续使用原账号。'
-            : tool.description;
+            : (tool.externalDescription ?? tool.description);
       const schema = tool.externalInput ?? tool.input;
       server.registerTool(
         tool.name,

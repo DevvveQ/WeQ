@@ -10,7 +10,7 @@ const run = promisify(execFile);
 
 async function setSecret(name, value) {
   await new Promise((resolve, reject) => {
-    const child = spawn('gh', ['secret', 'set', name, '--repo', 'weq-devs/WeQ'], {
+    const child = spawn('gh', ['secret', 'set', name, '--repo', 'DevvveQ/WeQ'], {
       stdio: ['pipe', 'ignore', 'ignore'],
     });
     const timer = setTimeout(() => {
@@ -35,7 +35,7 @@ async function setSecret(name, value) {
 export async function configureMacSigningSecrets(directory) {
   verifyMacCertificate(await readFile(join(directory, 'certificate.pem')));
   // 写入前先检查当前 gh 登录可访问目标仓库；没有认证时不开始部分配置。
-  await run('gh', ['secret', 'list', '--repo', 'weq-devs/WeQ', '--json', 'name'], {
+  await run('gh', ['secret', 'list', '--repo', 'DevvveQ/WeQ', '--json', 'name'], {
     timeout: 20_000,
   });
   await setSecret('CSC_LINK', (await readFile(join(directory, 'identity.p12'))).toString('base64'));
@@ -48,7 +48,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.argv[2] ?? join(homedir(), 'Library/Application Support/WeQSigning/release'),
     );
     await configureMacSigningSecrets(directory);
-    console.log('weq-devs/WeQ macOS 签名 secrets 已配置');
+    console.log('DevvveQ/WeQ macOS 签名 secrets 已配置');
   } catch {
     console.error(
       'macOS 签名 secrets 未确认全部配置，请检查 gh 登录与仓库访问后重试；未推送或发布',

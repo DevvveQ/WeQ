@@ -3,6 +3,7 @@
  * 消息窗口、草稿、目录及 DTO 投影分别由 workspace/ 下的模块维护。
  */
 import type { ProfilePoint } from '../lib/profileCardMotion';
+import { usePendingTransfers } from './workspace/usePendingTransfers';
 import { useMessageWindowState } from './workspace/useMessageWindowState';
 import {
   useConversationWindowSelection,
@@ -122,6 +123,7 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
+import { InputStatusHistory } from '../components/InputStatus';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
 import {
   useGroupNoticeInbox,
@@ -190,9 +192,9 @@ import {
   currentAccountScope,
   patchAccountRecords,
   useAccountRecords,
-  useClientPreferences,
   preferenceValue,
-  readingPositionJumpMode,
+  usePreferenceValue,
+  useReadingPositionJumpMode,
   accountBinding as sharedAccountBinding,
   useShowHistoricalNames,
 } from '../lib/clientPreferences';
@@ -1872,16 +1874,16 @@ function MainWorkspace(): ReactElement {
     if (canRestoreSelection) selection.restore();
     if (mobileLayout) setMobileConversationList(true);
   });
-  useClientPreferences((state) => state.tick);
-  const showInteractionBadge = preferenceValue('showInteractionBadge');
+  // 按 key 细粒度订阅偏好：任意偏好写入或账号状态快照同步不再重渲染整个 MainView。
+  const showInteractionBadge = usePreferenceValue('showInteractionBadge');
   const showRecallBanner = useNotificationPolicy((state) => state.events.recall.banner);
   const interactionBadges = useConversationInteractionBadges(
     pinSession.binding,
     showInteractionBadge || showRecallBanner,
   );
   const interactionViewportLocked = useAppLock((state) => state.locked);
-  const includeHiddenConversations = preferenceValue('allConversationsIncludeHidden');
-  const includeDeletedConversations = preferenceValue('allConversationsIncludeDeleted');
+  const includeHiddenConversations = usePreferenceValue('allConversationsIncludeHidden');
+  const includeDeletedConversations = usePreferenceValue('allConversationsIncludeDeleted');
   const allConversationOptions = useMemo(
     () => ({
       includeHidden: includeHiddenConversations,
@@ -2409,7 +2411,9 @@ function MainWorkspace(): ReactElement {
   );
   const { conversation: deletedConv, rows: deletedWires, loading: deletedLoading } = deletions;
   const { conversation: recalledConv, rows: recalledWires, loading: recalledLoading } = recalls;
+  const [inputHistoryUid, setInputHistoryUid] = useState('');
   const closeConversationRecords = useCallback(() => {
+    setInputHistoryUid('');
     recalls.close('conversation');
     deletions.close();
   }, [recalls.close, deletions.close]);
@@ -2511,6 +2515,20 @@ function MainWorkspace(): ReactElement {
       toggleGroupSidebarPopover('essence', conversation, anchor);
     },
     [toggleGroupSidebarPopover],
+  );
+
+  /** 群幸运词和相册 / 文件一样开独立窗口；群名后的徽标会带上当前词 id。 */
+  const handleOpenGroupLuckyWord = useCallback(
+    (conversation: Extract<Conversation, { type: 'group' }>, initialWordId?: string) => {
+      setGroupSidebarPopover(null);
+      openGroupResourceWindow({
+        kind: 'lucky-word',
+        groupCode: conversation.id,
+        groupName: conversation.group.name,
+        ...(initialWordId ? { initialWordId } : {}),
+      });
+    },
+    [openGroupResourceWindow],
   );
 
   // 群管理「修改群昵称」：从聊天页的头像菜单上报过来，弹窗 + 发包都在本层。
@@ -2648,6 +2666,7 @@ function MainWorkspace(): ReactElement {
   const handleViewDeleted = useCallback(
     (conversation: Conversation) => {
       recalls.close('conversation');
+      setInputHistoryUid('');
       void deletions.open(conversation);
     },
     [recalls.close, deletions.open],
@@ -2656,6 +2675,7 @@ function MainWorkspace(): ReactElement {
   const handleViewRecalled = useCallback(
     (conversation: Conversation) => {
       deletions.close();
+      setInputHistoryUid('');
       void recalls.open(conversation);
     },
     [deletions.close, recalls.open],
@@ -2733,17 +2753,33 @@ function MainWorkspace(): ReactElement {
               BigInt(row.msgSeq) <= BigInt(end),
           );
           if (rows.length > 0) {
-            setLoaded((current) =>
-              mergeRoamingTimeline(
-                kind,
-                current,
-                rows.map((row) => ({
-                  ...toMessageWire(row),
-                  source: 'roaming' as const,
-                })),
-              ),
-            );
-            return;
+            const incoming = rows.map((row) => ({
+              ...toMessageWire(row),
+              source: 'roaming' as const,
+            }));
+            setLoaded((current) => mergeRoamingTimeline(kind, current, incoming));
+            const hasVisible =
+              preferenceValue('showEmptyMessages') ||
+              incoming.some((row) => isRenderableMessage(row));
+            if (hasVisible) return;
+            if (result.nextStartSeq === null) {
+              setResolvedGaps((current) => {
+                const next = new Set(current);
+                next.add(`gap:${gap.previousSeq}:${gap.currentSeq}`);
+                return next;
+              });
+              if (!automatic) {
+                notify({
+                  tone: 'info',
+                  durationKind: 'success',
+                  message:
+                    '该缺口均为无正文或已删除记录，可在「外观 → 消息显示」开启「显示无正文消息」查看。',
+                });
+              }
+              return;
+            }
+            start = result.nextStartSeq;
+            continue;
           }
           if (result.messages.length > 0) {
             if (!automatic)
@@ -3449,11 +3485,10 @@ function MainWorkspace(): ReactElement {
       ? deletedConversationsById.get(shell.activeConversationId)
       : undefined);
   const selectedUid = selectedConversation?.id ?? '';
-  const qqPeerTyping = useQqLiveBusiness(
-    pinSession.binding,
-    selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
-    user?.uid ?? '',
-  );
+  useEffect(() => {
+    if (inputHistoryUid && selectedUid !== inputHistoryUid) setInputHistoryUid('');
+  }, [selectedUid, inputHistoryUid]);
+
   const selectedUidRef = useRef(selectedUid);
   selectedUidRef.current = selectedUid;
   const messagesTabActive = shell.view === 'messages' && !arkFeedState && !specialChat;
@@ -3917,18 +3952,41 @@ function MainWorkspace(): ReactElement {
     [client, hydrateMergeForwardMedia],
   );
 
+  const startForwardPreparationHint = (title: string) => {
+    const key = 'forward-prepare';
+    const timer = window.setTimeout(() => {
+      pushToast({ key, event: 'progress', loading: true, ttl: 0, title });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      useToast.getState().resolve(key);
+    };
+  };
+
   async function prepareCompositionSelection(
     messages: Message[],
     action: 'merge' | 'material',
     conversation?: Conversation,
     downloadImages = false,
   ): Promise<MfDraft | null> {
-    if (!messages.length || forwardPreparation.current || forwardReview.review) return null;
+    if (!messages.length || forwardReview.review) return null;
+    if (forwardPreparation.current) {
+      pushToast({
+        key: 'forward-prepare-busy',
+        tone: 'info',
+        durationKind: 'success',
+        title: '正在准备上一批消息，请稍候',
+      });
+      return null;
+    }
     const scope = forwardReviewScopeRef.current;
     const isCurrent = () =>
       scope === forwardReviewScopeRef.current && messageScopeRef.current === messageScope;
     const assessments = new Map<string, MessageBatchDecision>();
     forwardPreparation.current = true;
+    const stopHint = startForwardPreparationHint(
+      action === 'material' ? '正在准备素材内容' : '正在准备合并转发',
+    );
     try {
       const prepared = await buildMergeForwardDraft(
         messages,
@@ -3938,6 +3996,7 @@ function MainWorkspace(): ReactElement {
         pinSession.binding ?? undefined,
         downloadImages,
       );
+      stopHint();
       if (!isCurrent()) return null;
       const accepted = await reviewForwardSelection(action, messages, conversation, assessments);
       if (!accepted?.length || !isCurrent()) return null;
@@ -3947,6 +4006,7 @@ function MainWorkspace(): ReactElement {
       });
       return { ...createEmptyDraft(), nodes };
     } finally {
+      stopHint();
       forwardPreparation.current = false;
     }
   }
@@ -5064,6 +5124,7 @@ function MainWorkspace(): ReactElement {
       ? conversationDisplayKey(historicalNameTarget.kind, historicalNameTarget.conv)
       : undefined,
   );
+  const showEmptyMessages = usePreferenceValue('showEmptyMessages');
   const withRecordedSenderName = useRecordedSenderNameProjection(
     showHistoricalNames &&
       messagesTabActive &&
@@ -5551,6 +5612,17 @@ function MainWorkspace(): ReactElement {
     () => Symbol(),
     [messageGroupMembers, botUids, profileByUid],
   );
+  // 恢复缓存窗口时不会再切换 loading，补查前就要初始化本次会话的读取范围。
+  useMessageReadSelection(messageWindow, { selectedUid, isDirect, isGroup });
+  const displayWires = usePendingTransfers(
+    loadedMessageWires,
+    messagesTabActive && isDirect && !messagesLoading ? selectedUid : undefined,
+    messageScope,
+    messageBindingRef,
+    selectionRef,
+    hasOlder,
+    anchoredToLatest,
+  );
   const templateMessages = useMemo(() => {
     if (!selectedConversation) return [];
     const mappingStarted = performance.now();
@@ -5599,8 +5671,8 @@ function MainWorkspace(): ReactElement {
         ? { ...mapped, outgoingId, timelineKey: timelineKey || undefined, qqElements: elements }
         : mapped;
     };
-    const real = loadedMessageWires
-      .filter((message) => isRenderableMessage(message))
+    const real = displayWires
+      .filter((message) => showEmptyMessages || isRenderableMessage(message))
       .map((message) => {
         const cached = messageTemplateCache.get(message);
         const hasReply = message.elements.some(
@@ -5693,8 +5765,9 @@ function MainWorkspace(): ReactElement {
     return mapped;
   }, [
     showHistoricalNames,
+    showEmptyMessages,
     messageScope,
-    loadedMessageWires,
+    displayWires,
     selectedConversation,
     user,
     messageGroupMembers,
@@ -5712,6 +5785,17 @@ function MainWorkspace(): ReactElement {
     messageReplyIndex,
     profileByUid,
   ]);
+
+  const knownEmptySeqs = useMemo(() => {
+    if (showEmptyMessages) return undefined;
+    const seqs = new Set<string>();
+    for (const message of displayWires) {
+      if (!isRenderableMessage(message) && message.msgSeq) {
+        seqs.add(message.msgSeq);
+      }
+    }
+    return seqs.size > 0 ? seqs : undefined;
+  }, [displayWires, showEmptyMessages]);
 
   useEffect(() => {
     if (!selectedConversation || !outgoingEchoes.size) return;
@@ -6361,15 +6445,17 @@ function MainWorkspace(): ReactElement {
     () => void undoConversationReadState(),
     readUndo?.action,
   );
-  const mergeChatJumpButtons = preferenceValue('mergeChatJumpButtons');
-  const combinedJumpMode = preferenceValue('combinedChatJumpMode');
-  const firstJumpMode = mergeChatJumpButtons
-    ? combinedJumpMode
-    : preferenceValue('firstUnreadJumpMode');
-  const importantJumpMode = mergeChatJumpButtons
-    ? combinedJumpMode
-    : preferenceValue('importantJumpMode');
-  const readingJumpMode = readingPositionJumpMode();
+  const mergeChatJumpButtons = usePreferenceValue('mergeChatJumpButtons');
+  const combinedJumpMode = usePreferenceValue('combinedChatJumpMode');
+  const firstUnreadJumpMode = usePreferenceValue('firstUnreadJumpMode');
+  const importantUnreadJumpMode = usePreferenceValue('importantJumpMode');
+  const firstJumpMode = mergeChatJumpButtons ? combinedJumpMode : firstUnreadJumpMode;
+  const importantJumpMode = mergeChatJumpButtons ? combinedJumpMode : importantUnreadJumpMode;
+  const readingJumpMode = useReadingPositionJumpMode();
+  const showMessageUnreadBadge = usePreferenceValue(
+    'showMessageUnreadBadge',
+    displaySettings.data?.showMessageUnreadBadge,
+  );
   const unreadSelectionId =
     (!mobileLayout || !mobileConversationList) &&
     selectedConversation &&
@@ -6454,8 +6540,6 @@ function MainWorkspace(): ReactElement {
     unreadSnapshotPendingRef.current = null;
     setMissingJumpSeq(null);
   }, [messageScope, unreadSelectionId, unreadSelectionChatType]);
-
-  useMessageReadSelection(messageWindow, { selectedUid, isDirect, isGroup });
 
   useEffect(() => {
     const conv = selectedConversation;
@@ -7875,7 +7959,7 @@ function MainWorkspace(): ReactElement {
         jumpToNotificationMessage(
           notice.target.kind,
           notice.target.conv,
-          notice.target.seq,
+          notice.target.seq || undefined,
           notice.target.msgId,
         );
     };
@@ -8173,12 +8257,22 @@ function MainWorkspace(): ReactElement {
   } | null>(null);
   const openSequentialForward = useStableCallback(
     async (messages: Message[], conversation?: Conversation) => {
-      if (forwardPreparation.current || forwardReview.review) return;
+      if (forwardReview.review) return;
+      if (forwardPreparation.current) {
+        pushToast({
+          key: 'forward-prepare-busy',
+          tone: 'info',
+          durationKind: 'success',
+          title: '正在准备上一批消息，请稍候',
+        });
+        return;
+      }
       forwardPreparation.current = true;
       forwardReplyExcerpt.current = false;
       const scope = forwardReviewScopeRef.current;
       const prepared = new Map<string, NonNullable<Message['composerDraft']>>();
       const assessments = new Map<string, MessageBatchDecision>();
+      const stopHint = startForwardPreparationHint('正在准备转发内容');
       try {
         for (const message of messages) {
           if (scope !== forwardReviewScopeRef.current || messageScopeRef.current !== messageScope)
@@ -8199,6 +8293,7 @@ function MainWorkspace(): ReactElement {
             });
           }
         }
+        stopHint();
         if (scope !== forwardReviewScopeRef.current) return;
         const accepted = await reviewForwardSelection(
           'forward',
@@ -8227,6 +8322,7 @@ function MainWorkspace(): ReactElement {
       } catch (error) {
         pushToast({ tone: 'error', title: '准备转发失败', detail: composerSendError(error) });
       } finally {
+        stopHint();
         forwardPreparation.current = false;
       }
     },
@@ -10403,7 +10499,7 @@ function MainWorkspace(): ReactElement {
     () => countMessageBadgeUnread(conversationViews, conversationPrefs, unreadMarkers.aggregates),
     [conversationViews, conversationPrefs, unreadMarkers.aggregates],
   );
-  useMessageNotifications({
+  const notifyInput = useMessageNotifications({
     selfUin: user.identityValue,
     selfUid: user.uid,
     conversations,
@@ -10429,6 +10525,12 @@ function MainWorkspace(): ReactElement {
     foregroundConversation:
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
+  const qqPeerTyping = useQqLiveBusiness(
+    pinSession.binding,
+    selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
+    user?.uid ?? '',
+    notifyInput,
+  );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
       return undefined;
@@ -11450,7 +11552,10 @@ function MainWorkspace(): ReactElement {
       }}
     />
   ) : null;
-  const conversationRecords = !messagesTabActive ? null : deletedConv?.id === selectedUid ? (
+  const conversationRecords = !messagesTabActive ? null : inputHistoryUid &&
+    inputHistoryUid === selectedUid ? (
+    <InputStatusHistory uid={inputHistoryUid} onClose={closeConversationRecords} />
+  ) : deletedConv?.id === selectedUid ? (
     <DeletedMessagesModal
       key={deletedConv.id}
       conversation={deletedConv}
@@ -12085,14 +12190,7 @@ function MainWorkspace(): ReactElement {
                 (shell.view === 'messages' && Boolean(specialChat)) ||
                 (shell.view === 'agentlab' && Boolean(virtualOpen || cloneSearchTarget)))
             }
-            messageBadgeCount={
-              preferenceValue(
-                'showMessageUnreadBadge',
-                displaySettings.data?.showMessageUnreadBadge,
-              )
-                ? messageBadgeCount
-                : 0
-            }
+            messageBadgeCount={showMessageUnreadBadge ? messageBadgeCount : 0}
             contactBadgeCount={
               unreadMarkers.contactNavigation ? friendNoticeCount + groupNoticeCount : 0
             }
@@ -12828,6 +12926,7 @@ function MainWorkspace(): ReactElement {
                             }
                             onOpenGroupSign={handleOpenGroupSign}
                             onOpenGroupEssence={handleOpenGroupEssence}
+                            onOpenGroupLuckyWord={handleOpenGroupLuckyWord}
                             onOpenGroupInfoDetail={handleOpenGroupInfoDetail}
                             onRenameGroupMember={handleRenameGroupMember}
                             onChangeGroupMemberTitle={handleChangeGroupMemberTitle}
@@ -12843,6 +12942,10 @@ function MainWorkspace(): ReactElement {
                             onForwardMessages={(messages) =>
                               openSequentialForward(messages, selectedConversation ?? undefined)
                             }
+                            onInputHistory={() => {
+                              closeConversationRecords();
+                              setInputHistoryUid(selectedUid);
+                            }}
                             onViewDeleted={handleViewDeleted}
                             onViewRecalled={handleViewRecalled}
                             messageRecords={conversationRecords}
@@ -12873,6 +12976,7 @@ function MainWorkspace(): ReactElement {
                             onConsumeUnreadDock={onConsumeUnreadDock}
                             missingJumpSeq={missingJumpSeq}
                             resolvedGapIds={resolvedGaps}
+                            knownEmptySeqs={knownEmptySeqs}
                           />
                         </div>
                       </div>

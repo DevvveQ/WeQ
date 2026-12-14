@@ -79,7 +79,7 @@ import { RETRYABLE_HTTP_STATUS, RetryableHttpError, withRetry } from './retry.mj
 // ─────────────────────────── 常量 ───────────────────────────
 
 /** 默认发布仓：私仓构建后把产物推到这里，WeQ（公开）与 dev 都从这里取。 */
-const DEFAULT_REPO = 'weq-devs/nt_helper_release';
+const DEFAULT_REPO = 'DevvveQ/nt_helper_release';
 /** 每个平台的目标目录与资产名，与 nt_helper_release 的 Release 工作流一致。 */
 const PLATFORMS = {
   'win32-x64': { dir: 'native/win32/x64', asset: 'nt_helper-win32-x64.node' },

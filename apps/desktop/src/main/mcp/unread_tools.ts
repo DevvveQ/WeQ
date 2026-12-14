@@ -2,6 +2,12 @@ import { datalineName, isDatalineUid } from '@weq/codec';
 import { mutedFromNotifyLevel } from '@weq/service/notification-settings';
 import type { AccountServices } from '../context/app_context';
 import { recentContactToWire } from '../ipc/serde';
+import {
+  DEFAULT_UNREAD_HIGHLIGHT_TEXT_CHARS,
+  DEFAULT_UNREAD_HIGHLIGHTS_MAX,
+  DEFAULT_UNREAD_PREVIEW_CHARS,
+  MCP_UNREAD_SCAN_LIMIT_MAX,
+} from './limits';
 
 export type UnreadScope = 'all' | 'c2c' | 'group' | 'dataline';
 
@@ -35,6 +41,17 @@ export interface ListUnreadOptions {
   formatTime: (sec: bigint | number) => string;
 }
 
+async function listAllGroupsSafe(svc: AccountServices) {
+  const PAGE = 500;
+  const all: Awaited<ReturnType<typeof svc.groupInfo.listAllGroups>> = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const chunk = await svc.groupInfo.listAllGroups(PAGE, offset).catch(() => []);
+    all.push(...chunk);
+    if (chunk.length < PAGE || all.length >= 20_000) break;
+  }
+  return all;
+}
+
 /**
  * 与桌面端共用同一套 `unreadInfo.getUnreadInfos` 单一未读来源，
  * 只读返回当前账号的未读会话列表、总未读数及重要提醒标记（@我/回复等）。
@@ -43,7 +60,7 @@ export async function listUnreadConversationsForTool(
   svc: AccountServices,
   opts: ListUnreadOptions,
 ) {
-  const scanCap = Math.min(256, Math.max(1, Math.floor(opts.scanLimit)));
+  const scanCap = Math.min(MCP_UNREAD_SCAN_LIMIT_MAX, Math.max(1, Math.floor(opts.scanLimit)));
   const contacts = await svc.recentContacts.getRecentContact(scanCap);
 
   const candidates = contacts
@@ -78,7 +95,7 @@ export async function listUnreadConversationsForTool(
       true,
     ),
     candidates.some((item) => item.scopeKind === 'group')
-      ? svc.groupInfo.listAllGroups(500, 0).catch(() => [])
+      ? listAllGroupsSafe(svc)
       : Promise.resolve([]),
   ]);
 
@@ -137,16 +154,16 @@ export async function listUnreadConversationsForTool(
       ...(notifyLevel !== undefined ? { notifyLevel } : {}),
       pinned: candidate.wire.pinned,
       lastTime: opts.formatTime(candidate.contact.sendTime),
-      ...(lastPreview ? { lastPreview: lastPreview.slice(0, 120) } : {}),
+      ...(lastPreview ? { lastPreview: lastPreview.slice(0, DEFAULT_UNREAD_PREVIEW_CHARS) } : {}),
       ...(unread.readSeq ? { readSeq: unread.readSeq } : {}),
       ...(unread.latestSeq ? { latestSeq: unread.latestSeq } : {}),
       ...(highlightKinds.length > 0
         ? {
-            highlights: highlights.slice(0, 5).map((h) => ({
+            highlights: highlights.slice(0, DEFAULT_UNREAD_HIGHLIGHTS_MAX).map((h) => ({
               kind: h.kind,
               msgSeq: h.msgSeq.toString(),
               time: opts.formatTime(h.sendTime),
-              text: h.text.slice(0, 80),
+              text: h.text.slice(0, DEFAULT_UNREAD_HIGHLIGHT_TEXT_CHARS),
             })),
           }
         : {}),

@@ -292,7 +292,7 @@ describe('sampleDbTableForTool', () => {
       dbPath: '/tmp/nt_msg.db',
       dbName: 'nt_msg.db',
       table: 'c2c_msg_table',
-      limit: 999,
+      limit: 9999,
       orderBy: 'id',
       orderDir: 'desc',
       columns: ['id', 'body', 'raw'],
@@ -301,12 +301,28 @@ describe('sampleDbTableForTool', () => {
     expect(getRows).toHaveBeenCalledWith(
       '/tmp/nt_msg.db',
       'c2c_msg_table',
-      expect.objectContaining({ limit: 50, orderBy: 'id', orderDir: 'desc' }),
+      expect.objectContaining({ limit: 2000, orderBy: 'id', orderDir: 'desc' }),
     );
     const first = (okRes as { rows: Array<Record<string, unknown>> }).rows[0]!;
     expect(first.id).toBe('42');
     expect(String(first.body)).toContain('共 300 字');
     expect(first.raw).toMatchObject({ type: 'blob', bytes: 100, truncated: true });
+
+    const fullTextRes = await sampleDbTableForTool(svc, {
+      dbPath: '/tmp/nt_msg.db',
+      dbName: 'nt_msg.db',
+      table: 'c2c_msg_table',
+      limit: 10,
+      orderBy: 'id',
+      orderDir: 'desc',
+      columns: ['body', 'raw'],
+      maxTextChars: 0,
+      maxBlobHexChars: 0,
+    });
+    expect(fullTextRes.ok).toBe(true);
+    const fullRow = (fullTextRes as { rows: Array<Record<string, unknown>> }).rows[0]!;
+    expect(String(fullRow.body)).toHaveLength(300);
+    expect(fullRow.raw).toMatchObject({ type: 'blob', bytes: 100, truncated: false });
   });
 });
 
@@ -322,6 +338,7 @@ describe('MCP permissions, schemas, and frontend capabilities', () => {
 
     expect(FRONTEND_CAPABILITIES.some((cap) => cap.name === 'list_qzone_album_photos')).toBe(true);
     expect(listCapabilityInput.parse({ source: 'weq', limit: 200 }).limit).toBe(200);
+    expect(listCapabilityInput.parse({ source: 'onebot', limit: 2000 }).limit).toBe(2000);
   });
 
   it('exposes timeoutMs on every heavy-scan MCP tool in AI_TOOLS', () => {

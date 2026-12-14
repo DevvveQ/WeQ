@@ -6,6 +6,8 @@ interface ContactNoticeSource {
   kind: ContactNoticeKind;
   dbPath: string;
   read: () => Promise<readonly unknown[]>;
+  /** 首次建立快照时是否推送；默认 true，名册监听可关闭以避免启动时多余失效。 */
+  notifyInitial?: boolean;
 }
 
 /** 文件事件只提示重新比较小表，不把在线状态、群成员等无关写入当作通知。 */
@@ -55,9 +57,10 @@ export function mountContactNoticeWatch(
       const next = createHash('sha256').update(JSON.stringify(contents)).digest('hex');
       failures = 0;
       if (next !== signature) {
+        const isInitial = signature === undefined;
         signature = next;
-        // 首次快照也同步一次，覆盖启动查询与建立监听之间的写入。
-        notify(source.kind);
+        // 首次快照默认同步一次，覆盖启动查询与建立监听之间的写入；名册监听可跳过。
+        if (!isInitial || source.notifyInitial !== false) notify(source.kind);
       }
     } catch (error) {
       if (!active()) return;

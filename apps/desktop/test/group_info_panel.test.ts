@@ -167,13 +167,21 @@ describe('群资料面板', () => {
     mountPanel();
     expect(document.querySelector('.group-info-member-row')?.textContent).toContain('测试成员');
   });
-  it('按实际角色显示管理身份，并保留 QQ 配置选出的头衔', () => {
+  it('群成员列表只保留一枚徽标，并按消息区相同策略选择头衔与身份配色', () => {
     const cases = [
-      [{ role: 'owner', customTitle: '项目组长' }, ['群主', '项目组长']],
-      [{ role: 'admin', titleDisplay: 315, levelName: '活跃成员' }, ['管理员', '活跃成员']],
-      [{ role: 'admin', titleDisplay: 333, customTitle: '讲师' }, ['管理员', '老师']],
-      [{ role: 'owner', titleDisplay: 300, customTitle: '项目组长' }, ['群主']],
-      [{ role: 'member', titleDisplay: 301, levelName: '新成员' }, ['新成员']],
+      [{ role: 'owner', customTitle: '项目组长' }, [['项目组长', 'owner']]],
+      [{ role: 'owner', levelName: '泪与光' }, [['群主', 'owner']]],
+      [{ role: 'admin', levelName: '梦与夏' }, [['管理员', 'admin']]],
+      [{ role: 'admin', titleDisplay: 315, levelName: '活跃成员' }, [['活跃成员', 'admin']]],
+      [{ role: 'admin', titleDisplay: 333, customTitle: '讲师' }, [['老师', 'admin']]],
+      [{ role: 'owner', titleDisplay: 300, customTitle: '项目组长' }, [['群主', 'owner']]],
+      [{ role: 'member', titleDisplay: 301, levelName: '新成员' }, [['管理员', 'admin']]],
+      [{ role: 'member', levelName: '新成员' }, [['新成员', 'neutral']]],
+      [
+        { role: 'member', titleDisplay: 315, customTitle: '热心同学', levelName: '活跃成员' },
+        [['活跃成员', 'custom-title']],
+      ],
+      [{ role: 'member', titleDisplay: 333, customTitle: '讲师' }, [['老师', 'identity']]],
     ] as const;
     const members = cases.map(([fields], index) => ({
       ...CONVERSATION.members[0],
@@ -186,11 +194,18 @@ describe('群资料面板', () => {
     });
     const rows = [...document.querySelectorAll('.group-info-member-row')];
     expect(
-      rows.map((row) => [...row.querySelectorAll('small')].map((badge) => badge.textContent)),
-    ).toEqual(cases.map(([, labels]) => labels));
+      rows.map((row) =>
+        [...row.querySelectorAll('small')].map((badge) => [
+          badge.textContent,
+          ['owner', 'admin', 'custom-title', 'identity', 'neutral'].find((tone) =>
+            badge.classList.contains(tone),
+          ),
+        ]),
+      ),
+    ).toEqual(cases.map(([, badges]) => badges));
     expect(rows[0]?.getAttribute('aria-description')).toBe('群主');
-    expect(rows[1]?.getAttribute('aria-description')).toBe('管理员');
-    expect(rows[4]?.hasAttribute('aria-description')).toBe(false);
+    expect(rows[2]?.getAttribute('aria-description')).toBe('管理员');
+    expect(rows[7]?.hasAttribute('aria-description')).toBe(false);
   });
   it('成员面板尺寸可见时请求名单，隐藏后释放，尺寸变化不重复请求', () => {
     let panelSize: ((width: number, height: number) => void) | undefined;
@@ -491,13 +506,16 @@ describe('群资料面板', () => {
     expect(open).toHaveBeenCalledOnce();
     expect(open).toHaveBeenLastCalledWith(entry);
   });
-  it('群资料栏直接展示打卡入口，点击只打开页面，不直接写入', () => {
+  it('群资料栏把打卡入口收进更多菜单，点击只打开页面，不直接写入', () => {
     const open = vi.fn();
     mountPanel(undefined, open);
-    const entry = document.querySelector<HTMLButtonElement>('.weq-group-content-actions button')!;
-    expect(entry.textContent).toBe('打卡');
+    const more = document.querySelector<HTMLButtonElement>('.weq-group-content-actions button')!;
+    expect(more.textContent).toBe('更多');
+    act(() => more.click());
+    const entry = document.querySelector<HTMLButtonElement>('[role="menuitem"][title="群打卡"]')!;
+    expect(entry.textContent).toBe('群打卡');
     act(() => entry.click());
     expect(open).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenLastCalledWith(entry);
+    expect(open).toHaveBeenLastCalledWith(more);
   });
 });

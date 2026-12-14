@@ -120,7 +120,7 @@ describe('macOS 更新准备', () => {
   it('只向固定官方 API 取哈希，校验归档后才解压和发布安装计划', async () => {
     const result = await plan();
     expect(fixture.fetch).toHaveBeenCalledWith(
-      'https://api.github.com/repos/weq-devs/WeQ/releases/tags/v1.1.0',
+      'https://api.github.com/repos/DevvveQ/WeQ/releases/tags/v1.1.0',
       expect.objectContaining({ redirect: 'error' }),
     );
     expect(fixture.verifyArchive.mock.invocationCallOrder[0]).toBeLessThan(

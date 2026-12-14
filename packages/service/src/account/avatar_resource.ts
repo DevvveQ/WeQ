@@ -372,7 +372,12 @@ export class AvatarResourceService {
     const thumbIsCurrent =
       variant === 'big' && alternate.mtimeMs - requested.mtimeMs > AVATAR_VARIANT_STALE_MS;
     if (thumbIsCurrent) return { ...alternate, variant: other, stale: true };
-    return { ...requested, variant, stale: false };
+    // 请求缩略图时仍返回 s_，但若本地大图更新，则沿用较新的本地更新时间，避免旧的 CDN 缩略图缓存反超本地。
+    const mtimeMs =
+      variant === 'small' && alternate.mtimeMs > requested.mtimeMs
+        ? alternate.mtimeMs
+        : requested.mtimeMs;
+    return { ...requested, mtimeMs, variant, stale: false };
   }
 
   /**

@@ -16,6 +16,8 @@ export interface GroupResourceRequest {
   initialAlbumId?: string;
   initialFolderId?: string;
   initialFileId?: string;
+  /** 幸运词：从群名后的徽标打开时带上当前词 id。 */
+  initialWordId?: string;
   onJumpToMessage?: (sequence: string, messageId: string) => void;
 }
 
@@ -50,11 +52,17 @@ export function useGroupResourceWindows({ ownerKey }: { ownerKey: string }) {
       if (!readGroupResourceWindowName(key)) return false;
       const existing = registry.current.get(key);
       if (existing && !existing.popup?.closed) {
-        const { initialAlbumId, initialFolderId, initialFileId } = request;
-        if (initialAlbumId || initialFolderId || initialFileId) {
+        const { initialAlbumId, initialFolderId, initialFileId, initialWordId } = request;
+        if (initialAlbumId || initialFolderId || initialFileId || initialWordId) {
           const next = {
             ...existing,
-            request: { ...existing.request, initialAlbumId, initialFolderId, initialFileId },
+            request: {
+              ...existing.request,
+              initialAlbumId,
+              initialFolderId,
+              initialFileId,
+              initialWordId,
+            },
             locationRevision: (existing.locationRevision ?? 0) + 1,
           };
           registry.current.set(key, next);

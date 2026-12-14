@@ -11,7 +11,7 @@ export interface QQWriteBinding {
   expectedAccountConfigId: string;
 }
 export type QQWriteOutcome = { state: 'confirmed' | 'accepted' | 'unconfirmed' | 'unchanged' };
-export type QQWriteFeedback = 'all' | 'failure-only';
+export type QQWriteFeedback = 'all' | 'failure-only' | 'silent';
 
 export function qqWriteOutcomeText(result: QQWriteOutcome): string {
   switch (result.state) {
@@ -115,6 +115,7 @@ export function useQQWriteSession(scope: string, passive = false) {
       : notificationToast;
     let toastId: number | undefined;
     const finish = (title: string, tone: 'success' | 'warning' | 'error' | 'info') => {
+      if (options?.feedback === 'silent') return;
       if (options?.feedback === 'failure-only' && (tone === 'success' || tone === 'info')) return;
       const durationKind = tone === 'success' || tone === 'info' ? 'success' : 'failure';
       if (toastId === undefined) toastId = toast.push({ title, tone, durationKind });
@@ -124,6 +125,7 @@ export function useQQWriteSession(scope: string, passive = false) {
     if (
       options?.refreshCaches !== false &&
       options?.feedback !== 'failure-only' &&
+      options?.feedback !== 'silent' &&
       typeof successText !== 'function'
     )
       toastId = toast.push({ title: '正在确认操作完成情况', loading: true, ttl: 0 });

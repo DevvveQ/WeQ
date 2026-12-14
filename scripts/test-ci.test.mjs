@@ -83,27 +83,22 @@ test('真实开发服务集成测试在三平台安装依赖后执行，不混�
   assert.equal(workflow.jobs['dev-bootstrap'].env.ELECTRON_SKIP_BINARY_DOWNLOAD, '1');
 });
 
-test('类型检查分组覆盖每个包和桌面端两个配置，保留完整汇总门禁', () => {
-  const suites = workflow.jobs['typecheck-suites'];
-  assert.equal(suites.strategy['fail-fast'], false);
-  assert.deepEqual(suites.strategy.matrix.suite, [
-    'desktop-node',
-    'desktop-web',
-    'web',
-    'packages',
-  ]);
-  const checks = suites.steps.filter((step) => step.name?.startsWith('Type-check '));
+test('类型检查合并到单个 runner 顺序覆盖每个包和桌面端两个配置，保留稳定门禁名', () => {
+  const typecheck = workflow.jobs.typecheck;
+  assert.ok(typecheck);
+  assert.equal(workflow.jobs['typecheck-suites'], undefined);
+  assert.equal(typecheck['runs-on'], 'ubuntu-latest');
+  const checks = typecheck.steps.filter((step) => step.name?.startsWith('Type-check '));
   assert.equal(checks.length, 4);
-  for (const target of ['node', 'web']) {
-    const step = checks.find((step) => step.if === `matrix.suite == 'desktop-${target}'`);
-    assert.equal(step.run, `pnpm --filter @weq/desktop typecheck:${target}`);
-  }
-  assert.equal(
-    checks.find((step) => step.if === "matrix.suite == 'web'").run,
-    'pnpm --filter @weq/web typecheck',
+  assert.deepEqual(
+    checks.map((step) => step.run),
+    [
+      'pnpm --filter @weq/desktop typecheck:node',
+      'pnpm --filter @weq/desktop typecheck:web',
+      'pnpm --filter @weq/web typecheck',
+      "pnpm -r --filter './packages/*' --no-bail typecheck",
+    ],
   );
-  const packages = checks.find((step) => step.if === "matrix.suite == 'packages'");
-  assert.equal(packages.run, "pnpm -r --filter './packages/*' --no-bail typecheck");
   for (const directory of ['apps', 'packages']) {
     for (const name of readdirSync(new URL(`../${directory}/`, import.meta.url))) {
       let manifest;
@@ -120,15 +115,10 @@ test('类型检查分组覆盖每个包和桌面端两个配置，保留完整�
       else assert.equal(manifest.scripts.typecheck, 'tsc --noEmit');
     }
   }
-  const gate = workflow.jobs.typecheck;
-  assert.equal(gate.if, 'always()');
-  assert.deepEqual(gate.needs, ['typecheck-suites']);
-  assert.equal(gate.steps[0].env.RESULT, `\${{ needs.typecheck-suites.result }}`);
-  assert.equal(gate.steps[0].run, 'test "$RESULT" = success');
 });
 
-test('类型缓存按平台、分组和编译配置区分，命中缓存也不能跳过检查', () => {
-  const steps = workflow.jobs['typecheck-suites'].steps;
+test('类型缓存按平台和编译配置区分，命中缓存也不能跳过检查', () => {
+  const steps = workflow.jobs.typecheck.steps;
   const cache = steps.find((step) => step.uses?.startsWith('actions/cache@'));
   assert.ok(cache);
   const paths = cache.with.path.trim().split('\n');
@@ -140,7 +130,7 @@ test('类型缓存按平台、分组和编译配置区分，命中缓存也不�
   ]);
   const prefix = cache.with['restore-keys'].trim();
   assert.equal(cache.with.key, `${prefix}\${{ github.sha }}`);
-  for (const field of ['runner.os', 'runner.arch', 'matrix.suite']) {
+  for (const field of ['runner.os', 'runner.arch']) {
     assert.ok(prefix.includes(`\${{ ${field} }}`));
   }
   for (const input of [
@@ -155,7 +145,7 @@ test('类型缓存按平台、分组和编译配置区分，命中缓存也不�
   ])
     assert.ok(prefix.includes(`'${input}'`), `${input} 必须参与缓存失效`);
   for (const step of steps.filter((step) => step.name?.startsWith('Type-check '))) {
-    assert.doesNotMatch(step.if, /cache|hash|changed/);
+    assert.doesNotMatch(step.if ?? '', /cache|hash|changed/);
   }
 });
 
@@ -209,7 +199,7 @@ test('实际 tsc 增量信息不会掩盖依赖修改、删除或编译选项引
 test('安装中的 Vitest 与桌面成本分片器覆盖全部真实测试文件且每文件恰好一次', async () => {
   const { BaseSequencer } = await import(desktopRequire.resolve('vitest/node'));
   for (const [directory, count] of [
-    ['apps/desktop', 6],
+    ['apps/desktop', 4],
     ['packages/service', 2],
   ]) {
     const root = fileURLToPath(new URL(`../${directory}/`, import.meta.url));
@@ -303,9 +293,9 @@ test('实测成本基线有效且均衡后最大分片成本不高于原生分�
     .filter((name) => name.endsWith('.test.ts'))
     .map((name) => ({ moduleId: resolve(root, 'test', name) }));
   const costs = [[], []];
-  for (let index = 1; index <= 6; index++) {
+  for (let index = 1; index <= 4; index++) {
     for (const [kind, Sequencer] of [BaseSequencer, BalancedSequencer].entries()) {
-      const sequencer = new Sequencer({ config: { root, shard: { index, count: 6 } } });
+      const sequencer = new Sequencer({ config: { root, shard: { index, count: 4 } } });
       const assigned = await sequencer.shard(files);
       costs[kind].push(
         assigned.reduce(
@@ -344,16 +334,15 @@ test('大包分片连续无缺口，其他包和 Web 仍完整运行，全部结
   const suites = workflow.jobs['test-suites'];
   assert.equal(suites.strategy['fail-fast'], false);
   const matrix = suites.strategy.matrix.include;
-  assert.equal(matrix.length, 9);
-  for (const [suite, count] of [
-    ['desktop', 6],
-    ['service', 2],
-  ]) {
-    assert.deepEqual(
-      matrix.filter((entry) => entry.suite === suite).map((entry) => entry.shard),
-      Array.from({ length: count }, (_, index) => `${index + 1}/${count}`),
-    );
-  }
+  assert.equal(matrix.length, 6);
+  assert.deepEqual(
+    matrix.filter((entry) => entry.suite === 'desktop').map((entry) => entry.shard),
+    Array.from({ length: 4 }, (_, index) => `${index + 1}/4`),
+  );
+  assert.deepEqual(
+    matrix.filter((entry) => entry.suite === 'service'),
+    [{ suite: 'service', shard: 'all' }],
+  );
   assert.deepEqual(
     matrix.filter((entry) => entry.suite === 'core'),
     [{ suite: 'core', shard: 'all' }],
@@ -361,11 +350,17 @@ test('大包分片连续无缺口，其他包和 Web 仍完整运行，全部结
   const core = suites.steps.find((step) => step.if === "matrix.suite == 'core'");
   assert.match(core.run, /--filter '!@weq\/desktop' --filter '!@weq\/service'/);
   assert.match(core.run, /--no-sort --no-bail --workspace-concurrency=2 test/);
-  const shard = suites.steps.find((step) => step.name === 'Run desktop or service shard');
-  assert.match(shard.run, /--shard=\$\{\{ matrix.shard \}\}/);
-  assert.doesNotMatch(shard.run, /--bail|--changed|--passWithNoTests|--no-isolate|--retry/);
-  assert.match(shard.run, /--reporter=\.\.\/\.\.\/scripts\/test-timing-reporter\.mjs/);
-  assert.equal(shard.env.WEQ_TEST_TIMINGS, `\${{ runner.temp }}/test-timings.json`);
+  const desktopShard = suites.steps.find((step) => step.name === 'Run desktop shard');
+  assert.match(desktopShard.run, /--shard=\$\{\{ matrix.shard \}\}/);
+  assert.doesNotMatch(desktopShard.run, /--bail|--changed|--passWithNoTests|--no-isolate|--retry/);
+  assert.match(desktopShard.run, /--reporter=\.\.\/\.\.\/scripts\/test-timing-reporter\.mjs/);
+  assert.equal(desktopShard.env.WEQ_TEST_TIMINGS, `\${{ runner.temp }}/test-timings.json`);
+  const serviceSuite = suites.steps.find((step) => step.name === 'Run service suite');
+  assert.match(serviceSuite.run, /pnpm --filter @weq\/service test/);
+  assert.doesNotMatch(
+    serviceSuite.run,
+    /--shard=|--bail|--changed|--passWithNoTests|--no-isolate|--retry/,
+  );
   const artifact = suites.steps.find((step) => step.name === 'Preserve test results');
   assert.match(artifact.with.path, /test-timings\.json/);
   const desktopConfig = readFileSync(
@@ -373,14 +368,13 @@ test('大包分片连续无缺口，其他包和 Web 仍完整运行，全部结
     'utf8',
   );
   assert.match(desktopConfig, /sequence: \{ sequencer: BalancedSequencer \}/);
-  assert.equal(workflow.jobs.test.if, 'always()');
+  assert.match(workflow.jobs.test.if, /always\(\)/);
   assert.deepEqual(workflow.jobs.test.needs, ['test-suites', 'dev-bootstrap']);
   const bootstrap = workflow.jobs['dev-bootstrap'];
-  assert.deepEqual(bootstrap.strategy.matrix.os, [
-    'ubuntu-latest',
-    'windows-latest',
-    `\${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-15' || 'macos-latest' }}`,
-  ]);
+  assert.match(bootstrap.strategy.matrix.os, /ubuntu-latest/);
+  assert.match(bootstrap.strategy.matrix.os, /windows-latest/);
+  assert.match(bootstrap.strategy.matrix.os, /macos-15/);
+  assert.match(bootstrap.strategy.matrix.os, /refs\/heads\/main/);
   assert.deepEqual(scripts['test:dev-bootstrap'].trim().split(/\s+/), [
     'node',
     '--test',
@@ -394,6 +388,29 @@ test('大包分片连续无缺口，其他包和 Web 仍完整运行，全部结
   assert.equal(
     workflow.jobs.test.steps[0].run,
     'test "$RESULT" = success && test "$DEV_RESULT" = success',
+  );
+});
+
+test('CI 与 Docs 跳过同仓 dev/main PR 重复触发并过滤纯文档与版本清单改动', () => {
+  for (const event of ['push', 'pull_request']) {
+    assert.ok(workflow.on[event]['paths-ignore'].includes('docs'));
+    assert.ok(workflow.on[event]['paths-ignore'].includes('versions/**'));
+  }
+  for (const job of Object.values(workflow.jobs)) {
+    assert.match(job.if ?? '', /github\.head_ref == 'dev'/);
+  }
+  const docs = load(
+    readFileSync(new URL('../.github/workflows/docs.yml', import.meta.url), 'utf8'),
+  );
+  assert.ok(docs.on.push.paths.includes('docs'));
+  assert.match(docs.jobs.pointer.if, /github\.head_ref == 'dev'/);
+
+  const watch = load(
+    readFileSync(new URL('../.github/workflows/qq-version-watch.yml', import.meta.url), 'utf8'),
+  );
+  assert.match(
+    watch.jobs.compat.strategy.matrix.include,
+    /fromJson\(needs\.refresh\.outputs\.compat_matrix\)/,
   );
 });
 
@@ -415,4 +432,17 @@ test('报告保留失败、跳过和慢文件信息，不把用例时间当 CI �
   assert.match(summary, /不包含完整的依赖收集与环境初始化/);
   assert.equal(report.testResults[0].name, '/runner/fast.test.ts');
   assert.throws(() => testSummary({}), /缺少 testResults/);
+});
+
+test('云端 autofix 工作流检出子模块、防循环触发并优雅降级跨仓凭据', () => {
+  const autofix = load(
+    readFileSync(new URL('../.github/workflows/autofix.yml', import.meta.url), 'utf8'),
+  );
+  assert.deepEqual(autofix.on.push.branches, ['dev']);
+  assert.equal(autofix.permissions.contents, 'write');
+  const job = autofix.jobs.autofix;
+  assert.match(job.if, /chore\(autofix\):/);
+  const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkout.with.submodules, 'recursive');
+  assert.match(checkout.with.token, /secrets\.WEQ_AUTOFIX_TOKEN \|\| github\.token/);
 });

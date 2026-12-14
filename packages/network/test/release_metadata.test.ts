@@ -59,7 +59,19 @@ describe('可经镜像传输的发布身份', () => {
       ),
     ).toThrow();
     expect(() => verifyReleaseIndex(signed, 'weq-devs/dress-resources', [publicPem])).toThrow();
+    expect(() => verifyReleaseIndex(signed, 'evil/WeQ', [publicPem])).toThrow();
     expect(() => verifyReleaseIndex(signed, index.repository, [])).toThrow();
+  });
+  it('官方组织改名后双组织验签互通且拒绝第三方伪造组织', () => {
+    const legacy = fixture();
+    const signedLegacy = signReleaseIndex(legacy, privatePem);
+    expect(verifyReleaseIndex(signedLegacy, 'DevvveQ/WeQ', [publicPem])).toEqual(legacy);
+
+    const current: ReleaseIndex = { ...legacy, repository: 'DevvveQ/WeQ' };
+    const signedCurrent = signReleaseIndex(current, privatePem);
+    expect(verifyReleaseIndex(signedCurrent, 'weq-devs/WeQ', [publicPem])).toEqual(current);
+    expect(verifyReleaseIndex(signedCurrent, 'DevvveQ/WeQ', [publicPem])).toEqual(current);
+    expect(() => verifyReleaseIndex(signedCurrent, 'other-org/WeQ', [publicPem])).toThrow();
   });
   it('签名不能掩盖资产或摘要的格式错误', () => {
     for (const change of [

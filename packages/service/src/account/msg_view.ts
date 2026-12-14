@@ -265,6 +265,7 @@ export interface RenderFaceElement {
     superEmojiFlag1?: number;
     superEmojiFlag2?: number;
     innerId?: string;
+    surpriseId?: Uint8Array;
     superEmojiFlag3?: number;
     superEmojiFlag4?: number;
     canChain?: boolean;
@@ -591,6 +592,8 @@ export interface RenderUnknownElement {
   type: 'unknown';
   data: BaseRenderData & {
     elementType: number;
+    /** 纯协议解码器未适配的 Elem 标识（如 `common:99/7`）。 */
+    protocolTag?: string;
   };
 }
 
@@ -900,6 +903,7 @@ function mapFace(el: FaceElement): RenderFaceElement {
       // superEmojiFlag1: el.superEmojiFlag1,
       // superEmojiFlag2: el.superEmojiFlag2,
       innerId: el.innerId,
+      surpriseId: el.surpriseId,
       // superEmojiFlag3: el.superEmojiFlag3,
       // superEmojiFlag4: el.superEmojiFlag4,
       canChain: el.canChain,
@@ -1284,10 +1288,12 @@ function mapGrayTipTempSession(el: GrayTipTempSessionElement): RenderGrayTipTemp
 }
 
 function mapUnknown(el: UnknownElement): RenderUnknownElement {
+  const protocolTag = (el as { protocolTag?: unknown }).protocolTag;
   return {
     type: 'unknown',
     data: {
       elementType: el.elementType,
+      ...(typeof protocolTag === 'string' && protocolTag ? { protocolTag } : {}),
       elementId: el.elementId,
       isSender: el.isSender,
       subType: el.subType,

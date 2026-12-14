@@ -41,6 +41,7 @@ const clientValues = {
   specialNumberFont: [false, true],
   showInteractionBadge: [false, true],
   groupConsecutiveMessages: [false, true],
+  showEmptyMessages: [false, true],
   showUnreadDivider: [false, true],
   mergeChatJumpButtons: [true, false],
   firstUnreadJumpMode: ['keep', 'keep'],
@@ -53,6 +54,8 @@ const clientValues = {
   autoFetchMissingContext: [false, false],
   autoMentionOnQuote: [true, false],
   slashEmojiAutoReplace: [true, false],
+  stickerClickModeWide: ['insert', 'smart'],
+  stickerClickModeNarrow: ['send', 'smart'],
 } as const satisfies PresetValues<PreferenceValues>;
 const intentValues = {
   enabled: [false, true],
@@ -82,6 +85,7 @@ const contactFields = [
   'marks',
   'energy',
   'likes',
+  'sports',
   'company',
   'email',
   'description',

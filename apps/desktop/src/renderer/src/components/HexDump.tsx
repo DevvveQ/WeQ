@@ -75,6 +75,20 @@ export function HexDump({
 
 /** 复制 hex 文本的小按钮（带 1.4s 的已复制反馈）。 */
 export function CopyHex({ text, disabled }: { text: string; disabled?: boolean }): ReactElement {
+  return <CaptureCopy text={text} disabled={disabled} title="复制 hex" />;
+}
+
+export function CaptureCopy({
+  text,
+  disabled,
+  title,
+  label,
+}: {
+  text: string | (() => string);
+  disabled?: boolean;
+  title: string;
+  label?: string;
+}): ReactElement {
   const notificationToast = useToastApi();
   const document = useRenderDocument();
   const view = useMemo(() => document.defaultView ?? window, [document]);
@@ -91,8 +105,8 @@ export function CopyHex({ text, disabled }: { text: string; disabled?: boolean }
   return (
     <button
       type="button"
-      className="weq-cap-iconbtn"
-      title="复制 hex"
+      className={label ? 'weq-cap-btn is-tiny' : 'weq-cap-iconbtn'}
+      title={title}
       disabled={disabled}
       onClick={() => {
         const clipboard = view.navigator.clipboard;
@@ -105,7 +119,7 @@ export function CopyHex({ text, disabled }: { text: string; disabled?: boolean }
           return;
         }
         void clipboard
-          .writeText(text)
+          .writeText(typeof text === 'function' ? text() : text)
           .then(() => {
             if (!alive.current || view.closed) return;
             setDone(true);
@@ -122,6 +136,7 @@ export function CopyHex({ text, disabled }: { text: string; disabled?: boolean }
       }}
     >
       {done ? <Check size={12} /> : <Copy size={12} />}
+      {label}
     </button>
   );
 }

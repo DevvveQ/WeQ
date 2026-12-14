@@ -44,11 +44,12 @@ export async function fetchOfficialArchive(
   includePrerelease = false,
 ): Promise<OfficialArchive> {
   // 安装助手只校验本地归档，不在其 ESM 启动路径初始化网络运行时。
-  const [{ networkFetch }, { getReleaseFeed }] = await Promise.all([
+  const [{ networkFetch }, { REPOS }, { getReleaseFeed }] = await Promise.all([
     import('@weq/network'),
+    import('@weq/network/repositories'),
     import('./release_feed'),
   ]);
-  const feed = getReleaseFeed('weq-devs/WeQ');
+  const feed = getReleaseFeed(REPOS.weq);
   let asset = await feed.archive(version, fileName);
   if (!asset) {
     await feed.read();
@@ -59,7 +60,7 @@ export async function fetchOfficialArchive(
     return { sha256: asset.sha256, size: asset.size };
   }
   const response = await networkFetch(
-    `https://api.github.com/repos/weq-devs/WeQ/releases/tags/v${encodeURIComponent(version)}`,
+    `https://api.github.com/repos/${REPOS.weq}/releases/tags/v${encodeURIComponent(version)}`,
     {
       signal: AbortSignal.timeout(20_000),
       redirect: 'error',

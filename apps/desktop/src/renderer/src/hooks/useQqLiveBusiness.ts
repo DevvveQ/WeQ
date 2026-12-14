@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { client, trpc } from '../trpc/client';
 import { essenceSource, useQQEssence } from '../state/qqEssence';
 import { useStableCallback } from './useStableCallback';
 import type { QQWriteBinding } from './useQQWriteSession';
 
-export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, selfUid: string) {
+export function useQqLiveBusiness(
+  binding: QQWriteBinding | null,
+  peer: string,
+  selfUid: string,
+  notifyInput: (uid: string, expiresAt: number) => void,
+) {
   const utils = trpc.useUtils();
+  const queryClient = useQueryClient();
   const uin = binding?.expectedAccountUin;
   const configId = binding?.expectedAccountConfigId;
   const source = essenceSource(binding);
@@ -13,6 +20,7 @@ export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, 
   const typingRef = useRef(typing);
   const activePeer = useStableCallback(() => peer);
   const currentUser = useStableCallback(() => selfUid);
+  const onInput = useStableCallback(notifyInput);
   const queryUtils = useStableCallback(() => utils);
 
   useEffect(() => {
@@ -48,7 +56,11 @@ export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, 
         for (const event of batch.events) {
           switch (event.kind) {
             case 'input-status': {
-              if (event.uid !== activePeer() || event.expiresAt <= Date.now()) break;
+              if (event.recorded)
+                void utils.account.inputStatus.history.invalidate({ ...binding, uid: event.uid });
+              if (event.expiresAt <= Date.now()) break;
+              if (event.notify) onInput(event.uid, event.expiresAt);
+              if (event.uid !== activePeer()) break;
               clearTimeout(typingExpiry);
               const next = { source, uid: event.uid, speaking: event.speaking };
               typingRef.current = next;
@@ -76,6 +88,9 @@ export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, 
               });
               queueRefresh(`friend:${event.uid}`, () => {
                 void utils.account.getProfile.invalidate({ uid: event.uid });
+                void queryClient.invalidateQueries({
+                  queryKey: ['contact-profile', uin, configId, event.uid],
+                });
                 void utils.account.getProfilesByUids.invalidate(binding, {
                   predicate(query) {
                     const key = query.queryKey[1] as { input?: { uids?: string[] } } | undefined;
@@ -161,7 +176,7 @@ export function useQqLiveBusiness(binding: QQWriteBinding | null, peer: string, 
       clearTyping();
       sub.unsubscribe();
     };
-  }, [uin, configId, source, queryUtils, activePeer, currentUser]);
+  }, [uin, configId, source, queryClient, queryUtils, activePeer, currentUser, onInput]);
 
   useEffect(() => {
     if (!typingRef.current || typingRef.current.uid === peer) return;

@@ -200,6 +200,8 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'slash-emoji-input',
       'slash-emoji-auto-replace',
       'meme-suggest',
+      'sticker-click-wide',
+      'sticker-click-narrow',
     ].includes(settingId)
   )
     return 'chat-interaction';
@@ -207,6 +209,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
     [
       'custom-message-display',
       'group-consecutive-messages',
+      'show-empty-messages',
       'message-seq',
       'message-date',
       'message-time',
@@ -1114,10 +1117,25 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['slash-emoji-input', '斜杠表情快捷输入', '系统表情快捷搜索'],
       ['slash-emoji-auto-replace', '无需回车即自动替换', '表情自动替换'],
       ['meme-suggest', '输入联想表情', '关联表情联想', '关键词联想表情'],
+      [
+        'sticker-click-wide',
+        '宽屏点击收藏与商城表情',
+        '电脑端点击收藏表情',
+        '收藏表情插入输入框',
+        '商城表情点击行为',
+      ],
+      [
+        'sticker-click-narrow',
+        '窄屏点击收藏与商城表情',
+        '手机端点击收藏表情',
+        '收藏表情直接发送',
+        '窄屏商城表情点击行为',
+      ],
       ['quote-backspace-remove', '按退格键移除引用', '退格取消引用', 'Backspace'],
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
+      ['show-empty-messages', '显示无正文消息', '无正文占位', '空消息', '占位消息'],
       ['message-seq', '显示消息序号（seq）'],
       ['message-date', '显示发送日期'],
       ['message-time', '显示发送时间', '显示发送时间（精确到秒）'],
@@ -1285,6 +1303,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '撤回提醒',
     aliases: ['撤回时通知我', '通知会话', '撤回提醒设置'],
     from: ['anti-recall', 'chat-interaction', 'global'],
+  },
+  {
+    id: 'input-status-notifications',
+    section: 'global',
+    label: '输入状态通知',
+    aliases: ['对方正在输入', '私聊输入提醒'],
+    from: ['global'],
   },
   {
     id: 'web-notifications',

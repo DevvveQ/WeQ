@@ -1185,6 +1185,7 @@ export function QqOnlineFile({ data, kind }: { data: Data; kind: 'file' | 'folde
       <div className="qq-media-file-meta">
         <div className="qq-media-file-name">{name || placeholder}</div>
         <div className="qq-media-file-size">
+          {data.pendingReceipt === true && <strong>未接收 · </strong>}
           {size > 0 ? (
             <span className="weq-number">{formatSize(size)}</span>
           ) : kind === 'folder' ? (

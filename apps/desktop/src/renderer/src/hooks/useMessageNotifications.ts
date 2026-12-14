@@ -7,7 +7,7 @@ import {
   isAccountStateReady,
   preferenceValue,
   sharedAccountRecords,
-  useClientPreferences,
+  usePreferenceValue,
 } from '../lib/clientPreferences';
 import { useAppLock } from '../state/lock';
 import { IS_WEB } from '../lib/target.shared';
@@ -56,13 +56,16 @@ export function useMessageNotifications(options: {
   resolveGroupSenderName?: (message: ChatMsgWire) => string | Promise<string>;
   onMessageBatch?: (messages: readonly IncomingMessage[]) => void;
 }) {
-  useClientPreferences((state) => state.tick);
+  // 按 key 细粒度订阅：其它偏好写入或账号状态同步不再重算通知策略。
+  const messageNotificationsPref = usePreferenceValue('messageNotifications');
+  const badge = usePreferenceValue('applicationBadge');
+  const privacyPreference = usePreferenceValue('privacyMode');
   const locked = useAppLock((state) => state.locked);
   const policy = useNotificationPolicy();
   const notificationEvents = policy.ready
     ? policy.events
     : normalizeNotificationEvents(undefined, {
-        messageNotifications: preferenceValue('messageNotifications'),
+        messageNotifications: messageNotificationsPref,
       });
   const enabled = (
     [
@@ -75,8 +78,7 @@ export function useMessageNotifications(options: {
       'redPacket',
     ] as const
   ).some((event) => notificationEvents[event].banner || notificationEvents[event].system);
-  const badge = preferenceValue('applicationBadge');
-  const privacy = preferenceValue('privacyMode') || locked;
+  const privacy = privacyPreference || locked;
   const binding = accountBinding();
   const scopeKey = binding?.expectedAccountUin === options.selfUin ? JSON.stringify(binding) : '';
   const latest = useRef({ ...options, enabled, privacy });
@@ -84,7 +86,8 @@ export function useMessageNotifications(options: {
   const policies = useMemo(
     () =>
       new Map(
-        (enabled ? options.conversations : []).flatMap((conversation) => {
+        options.conversations.flatMap((conversation) => {
+          if (!enabled && conversation.type !== 'direct') return [];
           if (conversation.type !== 'direct' && conversation.type !== 'group') return [];
           const preference = {
             ...defaultConversationPreference,
@@ -400,9 +403,13 @@ export function useMessageNotifications(options: {
     return () => {
       generation.current++;
       subscription.unsubscribe();
-      channel.current?.close();
     };
   }, [scopeKey, enabled]);
+  useEffect(() => {
+    if (!scopeKey) return;
+    const notices = channel.current;
+    return () => notices?.close();
+  }, [scopeKey]);
   useEffect(() => {
     process.current();
   }, [policies]);
@@ -454,4 +461,39 @@ export function useMessageNotifications(options: {
       subscription.unsubscribe();
     };
   }, [scopeKey]);
+
+  return (uid: string, expiresAt: number) => {
+    const scope = accountBinding();
+    if (!scope || JSON.stringify(scope) !== scopeKey) return;
+    const peer = policyRef.current.get(`c2c:${uid}`);
+    if (peer?.muted || latest.current.preferences[uid]?.muted) return;
+    const hidden = latest.current.privacy;
+    const title = hidden ? 'WeQ' : '输入状态';
+    const body = hidden ? '收到新提醒' : `${peer?.name.trim() || '对方'}正在输入中`;
+    const identity = `input:${uid}:${expiresAt}`;
+    const target = { kind: 'c2c' as const, conv: uid, seq: '' };
+    if (IS_WEB) {
+      channel.current?.show({
+        uin: scope.expectedAccountUin,
+        configId: scope.expectedAccountConfigId,
+        kind: 'message',
+        title,
+        body,
+        noticeIdentity: identity,
+        target,
+      });
+      return;
+    }
+    void client.account.messageNotifications.notify
+      .mutate({
+        ...scope,
+        ...target,
+        inputStatus: true,
+        messageId: identity,
+        title,
+        body,
+        private: hidden,
+      })
+      .catch((error: unknown) => console.warn('[message-notifications] 输入状态通知未提交', error));
+  };
 }

@@ -13,8 +13,20 @@ name: Docs
 on:
   pull_request:
     branches: [main, dev]
+    paths:
+      - 'docs'
+      - '.gitmodules'
+      - 'scripts/check-docs-submodule.mjs'
+      - 'scripts/anonymize-docs.mjs'
+      - '.github/workflows/docs.yml'
   push:
     branches: [main, dev]
+    paths:
+      - 'docs'
+      - '.gitmodules'
+      - 'scripts/check-docs-submodule.mjs'
+      - 'scripts/anonymize-docs.mjs'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -27,6 +39,10 @@ concurrency:
 jobs:
   pointer:
     name: submodule pointer
+    if: >-
+      !(github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        (github.head_ref == 'dev' || github.head_ref == 'main'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

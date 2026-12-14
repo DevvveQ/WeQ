@@ -118,6 +118,64 @@ it('旧漫游缓存读取时恢复文件接收灰条，普通文件仍可读取'
   ]);
 });
 
+it('旧漫游缓存缺少 decodeVersion 时按 protocolRaw 自动重解恢复老式图片', async () => {
+  const { cache, history } = setup();
+  const legacyPicRow: GapFetchedMessage = {
+    ...message(70303, 'group', false),
+    msgId: '3221622224',
+    sourceFormat: 'protocol',
+    elements: [],
+    protocolRaw: Buffer.from(
+      encode(PUSH_MSG_BODY, {
+        responseHead: { fromUin: 272930246, fromUid: 'u_sender', grp: { groupUin: 849644691 } },
+        contentHead: { msgType: 82, msgId: 3221622224, sequence: 70303, timestamp: 1796952353 },
+        body: {
+          richText: {
+            elems: [
+              {
+                customFace: {
+                  filePath: '{B2805283-7C69-0D4B-362D-1091CEDFB874}.jpg',
+                  fileId: 3091379690,
+                  md5: Uint8Array.from(Buffer.from('b28052837c690d4b362d1091cedfb874', 'hex')),
+                  origUrl:
+                    '/gchatpic_new/272930246/849644691-3091379690-MD5/0?term=255&is_origin=0',
+                  imageType: 1001,
+                  width: 924,
+                  height: 1042,
+                  size: 145788,
+                },
+              },
+            ],
+          },
+        },
+      }),
+    ).toString('base64'),
+  };
+  await cache.store([legacyPicRow]);
+
+  const [restored] = await history.cachedTimeline(
+    'group',
+    legacyPicRow.conv,
+    70303,
+    70303,
+    1,
+    false,
+  );
+  expect(restored?.elements).toMatchObject([
+    {
+      type: 'pic',
+      data: {
+        fileName: '{B2805283-7C69-0D4B-362D-1091CEDFB874}.jpg',
+        fileToken: '3091379690',
+        originalUrl: '/gchatpic_new/272930246/849644691-3091379690-MD5/0?term=255&is_origin=0',
+        imgWidth: 924,
+        imgHeight: 1042,
+        md5: 'b28052837c690d4b362d1091cedfb874',
+      },
+    },
+  ]);
+});
+
 it('消息详情仅取撤回缓存，一次索引读取保持协议优先与原生采纳状态', async () => {
   const { cache, path, nt } = setup();
   const recall = { revokeUid: 'u_peer', sameSender: true, recallTs: 1700000010 };

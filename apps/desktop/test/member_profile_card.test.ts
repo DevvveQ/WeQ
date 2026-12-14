@@ -21,6 +21,7 @@ const preferences = vi.hoisted(() => ({
   uid: false,
   occupation: false,
   memberDetails: null as Record<string, unknown> | null,
+  sportsData: undefined as { targetUin: string; steps: number; wording: string } | undefined,
   visible: {} as Partial<Record<ContactCardContent, boolean>>,
   order: undefined as ContactCardField[] | undefined,
 }));
@@ -80,6 +81,14 @@ vi.mock('@renderer/trpc/client', () => ({
         groupMemberMute: { useMutation: () => ({ mutateAsync: vi.fn() }) },
       },
       profileExtras: {
+        sports: {
+          useQuery: () => ({
+            data: preferences.sportsData,
+            isFetching: false,
+            error: null,
+            refetch: vi.fn(async () => ({ data: preferences.sportsData })),
+          }),
+        },
         region: { useQuery: () => ({ data: undefined }) },
         educationHistory: { useQuery: () => ({ data: undefined }) },
         energy: { useQuery: () => ({ data: undefined }) },
@@ -870,9 +879,11 @@ describe('群成员资料卡浮层', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
-    expect(layer().querySelector('.weq-profile-avatar img')?.getAttribute('src')).toBe(
-      cachedAvatarUrl(avatarFromUin('10009')),
-    );
+    const resolvedSrc = layer().querySelector('.weq-profile-avatar img')?.getAttribute('src');
+    const resolvedUrl = new URL(resolvedSrc!);
+    expect(resolvedUrl.searchParams.get('_weq_avatar_remote')).toBeNull();
+    resolvedUrl.searchParams.delete('_weq_avatar_refresh');
+    expect(resolvedUrl.href).toBe(cachedAvatarUrl(avatarFromUin('10009')));
   });
 
   it('资料只有头像地址、没有有效 QQ 号时也显示头像并修复空尺寸参数', async () => {
@@ -895,16 +906,20 @@ describe('群成员资料卡浮层', () => {
     } as NonNullable<Awaited<ReturnType<typeof client.account.getProfile.query>>>);
     const avatarUrl = avatarFromUin('10001')!;
     await mountCard(() => {}, undefined, { ...MEMBER, avatarUrl });
-    expect(layer().querySelector('.weq-profile-avatar img')?.getAttribute('src')).toBe(
-      cachedAvatarUrl(avatarUrl),
-    );
+    const keptSrc = layer().querySelector('.weq-profile-avatar img')?.getAttribute('src');
+    const keptUrl = new URL(keptSrc!);
+    expect(keptUrl.searchParams.get('_weq_avatar_remote')).toBeNull();
+    keptUrl.searchParams.delete('_weq_avatar_refresh');
+    expect(keptUrl.href).toBe(cachedAvatarUrl(avatarUrl));
   });
 
   it('QQ 号入口未传头像且资料未缓存时仍可生成头像', async () => {
     await mountCard(() => {}, undefined, { ...MEMBER, id: '' });
-    expect(layer().querySelector('.weq-profile-avatar img')?.getAttribute('src')).toBe(
-      cachedAvatarUrl(avatarFromUin(MEMBER.identityValue)),
-    );
+    const generatedSrc = layer().querySelector('.weq-profile-avatar img')?.getAttribute('src');
+    const generatedUrl = new URL(generatedSrc!);
+    expect(generatedUrl.searchParams.get('_weq_avatar_remote')).toBeNull();
+    generatedUrl.searchParams.delete('_weq_avatar_refresh');
+    expect(generatedUrl.href).toBe(cachedAvatarUrl(avatarFromUin(MEMBER.identityValue)));
   });
 
   it('名片点击昵称复制并留在原处，展开按钮仍可进入详情', async () => {
@@ -976,6 +991,7 @@ describe('群成员资料卡浮层', () => {
     preferences.uid = false;
     preferences.occupation = false;
     preferences.memberDetails = null;
+    preferences.sportsData = undefined;
     preferences.visible = {};
     preferences.order = undefined;
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -1149,5 +1165,28 @@ describe('群成员资料卡浮层', () => {
     } finally {
       style.cssText = previous;
     }
+  });
+  it('今日步数无数据或目标不匹配时整行隐藏，有数据时不显示常驻刷新按钮', async () => {
+    preferences.visible = { sports: true };
+    preferences.sportsData = undefined;
+    await mountCard(() => {});
+    expect(layer().querySelector('[data-profile-field="sports"] .weq-profile-data-row')).toBeNull();
+    expect(layer().textContent).not.toContain('今日步数');
+    expect(layer().textContent).not.toContain('QQ 未连接');
+    act(() => roots.pop()!.unmount());
+    hosts.pop()!.remove();
+
+    preferences.sportsData = { targetUin: '99999', steps: 5200, wording: '' };
+    await mountCard(() => {});
+    expect(layer().querySelector('[data-profile-field="sports"] .weq-profile-data-row')).toBeNull();
+    act(() => roots.pop()!.unmount());
+    hosts.pop()!.remove();
+
+    preferences.sportsData = { targetUin: MEMBER.identityValue, steps: 6789, wording: '' };
+    await mountCard(() => {});
+    const row = layer().querySelector('[data-profile-field="sports"] .weq-profile-data-row');
+    expect(row?.textContent).toContain('今日步数');
+    expect(row?.textContent).toContain('6,789 步');
+    expect(row?.querySelector('button[aria-label="刷新今日步数"]')).toBeNull();
   });
 });

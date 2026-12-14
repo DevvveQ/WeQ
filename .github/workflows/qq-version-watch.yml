@@ -50,6 +50,7 @@ jobs:
       # 还没通过验证的最新版本平台。兼容性验证按这个跑，而不是只在「清单变了」
       # 那一晚跑：CDN 放开、上一轮扫描失败都需要第二天重试。
       unverified: ${{ steps.plan.outputs.unverified }}
+      compat_matrix: ${{ steps.plan.outputs.compat_matrix }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -124,10 +125,19 @@ jobs:
       # 可能刚提交）的 latest.json 才是这一轮的事实。
       - name: Plan compat
         id: plan
+        env:
+          FORCE: ${{ inputs.force_compat }}
         run: |
           set -euo pipefail
           node --input-type=module -e '
             import fs from "node:fs";
+            const PLATFORMS = [
+              { platform: "windows-x64", runner: "windows-latest", native: "nt_helper-win32-x64.node" },
+              { platform: "linux-x64", runner: "ubuntu-latest", native: "nt_helper-linux-x64.node" },
+              { platform: "linux-arm64", runner: "ubuntu-24.04-arm", native: "nt_helper-linux-arm64.node" },
+              { platform: "macos-x64", runner: "macos-15-intel", native: "nt_helper-darwin-x64.node" },
+              { platform: "macos-arm64", runner: "macos-15", native: "nt_helper-darwin-arm64.node" },
+            ];
             const latest = JSON.parse(fs.readFileSync("versions/latest.json", "utf8"));
             const supported = JSON.parse(fs.readFileSync("versions/supported.json", "utf8"));
             const pending = [];
@@ -137,8 +147,17 @@ jobs:
               );
               if (!ok) pending.push(platform);
             }
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, "unverified=" + JSON.stringify(pending) + "\n");
+            const force = process.env.FORCE === "true";
+            const matrix = force
+              ? PLATFORMS
+              : PLATFORMS.filter((entry) => pending.includes(entry.platform));
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              "unverified=" + JSON.stringify(pending) + "\n" +
+                "compat_matrix=" + JSON.stringify(matrix) + "\n",
+            );
             console.log("unverified platforms:", pending);
+            console.log("compat matrix:", matrix.map((entry) => entry.platform));
           '
 
       - name: Summary
@@ -155,26 +174,11 @@ jobs:
   compat:
     name: Check signing on ${{ matrix.platform }}
     needs: refresh
-    if: needs.refresh.outputs.unverified != '[]' || inputs.force_compat
+    if: needs.refresh.outputs.compat_matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: windows-x64
-            runner: windows-latest
-            native: nt_helper-win32-x64.node
-          - platform: linux-x64
-            runner: ubuntu-latest
-            native: nt_helper-linux-x64.node
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
-            native: nt_helper-linux-arm64.node
-          - platform: macos-x64
-            runner: macos-15-intel
-            native: nt_helper-darwin-x64.node
-          - platform: macos-arm64
-            runner: macos-15
-            native: nt_helper-darwin-arm64.node
+        include: ${{ fromJson(needs.refresh.outputs.compat_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -220,7 +224,7 @@ jobs:
           tag=$(node -e 'console.log(require("./native/pinned.json").tag)')
           echo "pinned=$tag"
           mkdir -p "$RUNNER_TEMP/native"
-          gh release download "$tag" --repo weq-devs/nt_helper_release \
+          gh release download "$tag" --repo "${{ github.repository_owner }}/nt_helper_release" \
             --pattern '${{ matrix.native }}' --dir "$RUNNER_TEMP/native"
           ls -lh "$RUNNER_TEMP/native"
 

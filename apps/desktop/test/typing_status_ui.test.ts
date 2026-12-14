@@ -93,7 +93,10 @@ describe('私聊正在输入状态广播', () => {
       await input(1);
       expect(session.send).toHaveBeenCalledTimes(1);
       expect(session.send).toHaveBeenCalledWith({ ...session.binding, uid: 'u_one', eventType: 1 });
-      expect(session.run.mock.calls[0]?.slice(1)).toEqual([undefined, { refreshCaches: false }]);
+      expect(session.run.mock.calls[0]?.slice(1)).toEqual([
+        undefined,
+        { refreshCaches: false, feedback: 'silent' },
+      ]);
       vi.setSystemTime(109_999);
       await input();
       expect(session.send).toHaveBeenCalledTimes(1);

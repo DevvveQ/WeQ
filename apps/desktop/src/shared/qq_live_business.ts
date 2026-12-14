@@ -2,7 +2,14 @@ export type QqLiveBusinessEvent =
   | { kind: 'friend-request'; uid: string }
   | { kind: 'friend-add'; uid: string }
   | { kind: 'group-request'; groupCode: string }
-  | { kind: 'input-status'; uid: string; speaking: boolean; expiresAt: number }
+  | {
+      kind: 'input-status';
+      uid: string;
+      speaking: boolean;
+      expiresAt: number;
+      notify?: boolean;
+      recorded?: boolean;
+    }
   | { kind: 'group-mute'; groupCode: string; uid: string; duration: number; at: number }
   | { kind: 'group-essence'; groupCode: string; sequence: string; active: boolean; at: number };
 

@@ -28,7 +28,21 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           return () => ({
             // 单条撤回走 mutate，批量走 mutateAsync；两者都记到 rpc.recall 上。
             mutate: path.endsWith('.recallMessage')
-              ? (input: unknown) => void rpc.recall(input)
+              ? (
+                  input: unknown,
+                  callbacks?: {
+                    onSuccess?: () => void;
+                    onError?: (error: unknown) => void;
+                    onSettled?: () => void;
+                  },
+                ) =>
+                  void rpc
+                    .recall(input)
+                    .then(
+                      () => callbacks?.onSuccess?.(),
+                      (error) => callbacks?.onError?.(error),
+                    )
+                    .finally(() => callbacks?.onSettled?.())
               : vi.fn(),
             mutateAsync: path.endsWith('.recallMessage') ? rpc.recall : vi.fn(async () => ({})),
             isLoading: false,
@@ -198,6 +212,7 @@ describe('消息多选撤回', () => {
     await clickText('撤回');
     expect(rpc.recall).toHaveBeenCalledTimes(1);
     expect(rpc.recall.mock.calls[0]![0]).toEqual(expect.objectContaining({ sequence: 42 }));
+    expect(useToast.getState().toasts).toEqual([]);
     expect(f.button()).toBeDefined();
     expect(f.state().ids).toEqual(['1', '2']);
   });
@@ -223,6 +238,7 @@ describe('消息多选撤回', () => {
     );
     expect(f.state().mode).toBe(false);
     expect(f.host.querySelector('[data-message-id="1"]')).not.toBeNull();
+    expect(useToast.getState().toasts).toEqual([]);
   });
   it('混合选区先说明不可撤回项，仅提交支持项并保留其余选择', async () => {
     const f = mount({ overrides: [{}, { senderId: 'u_peer' }] });

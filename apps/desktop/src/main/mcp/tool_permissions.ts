@@ -121,8 +121,13 @@ export function isReadOnlyTool(name: string): boolean {
   return READ_ONLY_TOOLS.has(name);
 }
 
+/** execute_sql 仅外部入口强制只读，不加入内置助手沙箱。 */
+export function isExternalReadTool(name: string): boolean {
+  return isReadOnlyTool(name) || name === 'execute_sql';
+}
+
 export function isMcpTool(name: string): boolean {
-  return isReadOnlyTool(name) || name === 'call_capability';
+  return isExternalReadTool(name) || name === 'call_capability';
 }
 
 /** 切换账号有副作用；沙箱里的脚本与能力调用只可执行审核过的读取。 */

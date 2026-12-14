@@ -306,6 +306,38 @@ it('导出菜单和 Escape 留在子文档，复制使用子窗口剪贴板并�
   expect(clear).toHaveBeenCalledWith(id);
 });
 
+it('完整 JSON 与两种明文视图复制原值，单帧导出只包含选中方向', async () => {
+  const bodyHex = '0a40' + 'ff'.repeat(64);
+  const sent = { ...frames.frames[0]!, bodyHex, plainHex: '0000' + bodyHex };
+  const received = { ...frames.frames[0]!, cursor: 2, direction: 's2c' as const };
+  f.poll.mockResolvedValueOnce({ ...frames, frames: [sent, received], nextCursor: 3 });
+  f.export.mockResolvedValueOnce({ canceled: true });
+  const page = mount();
+  await page.start();
+  const select = (label: string) =>
+    act(() => {
+      Array.from(page.host.querySelectorAll<HTMLButtonElement>('.weq-cap-detail button'))
+        .find((button) => button.textContent?.startsWith(label))!
+        .click();
+    });
+  await act(async () => page.button('复制完整 JSON').click());
+  select('JSON');
+  const json = page.host.querySelector('pre')!.textContent!;
+  expect(json.toLowerCase()).toContain('ff'.repeat(64));
+  expect(f.copy).toHaveBeenLastCalledWith(json);
+  select('正文 Hex');
+  await act(async () => page.button('复制 hex').click());
+  expect(f.copy).toHaveBeenLastCalledWith(bodyHex);
+  select('完整明文 Hex');
+  await act(async () => page.button('复制 hex').click());
+  expect(f.copy).toHaveBeenLastCalledWith(sent.plainHex);
+  select('收包');
+  await act(async () => page.button('仅导出当前收包为 JSON').click());
+  expect(f.export).toHaveBeenCalledWith(
+    expect.objectContaining({ format: 'json', frames: [received] }),
+  );
+});
+
 it('旧窗口关闭后的导出完成不在新来源触发下载或披露旧路径', async () => {
   f.poll.mockResolvedValueOnce(frames);
   let finish!: (result: unknown) => void;

@@ -111,8 +111,11 @@ it('actual external tools/list and tools/call never expose write, credential, or
         requestInit: { headers: { Authorization: 'Bearer synthetic-only' } },
       }),
     );
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['search_messages']);
-    const result = await client.callTool({ name: 'execute_sql', arguments: {} });
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      'search_messages',
+      'execute_sql',
+    ]);
+    const result = await client.callTool({ name: 'decrypt_database', arguments: {} });
     expect(result.isError).toBe(true);
     expect(f.execute).not.toHaveBeenCalled();
   } finally {

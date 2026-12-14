@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "lastRun": "2026-12-10T23:34:39+08:00",
+  "lastRun": "2026-12-14T06:34:26+08:00",
   "types": {
     "font": [
       {
         "lo": 1,
         "hi": 9007199254740991,
-        "maxId": 61807,
-        "scannedTo": 64585
+        "maxId": 61817,
+        "scannedTo": 64807
       }
     ],
     "bubble": [
@@ -15,27 +15,27 @@
         "lo": 1,
         "hi": 1000000,
         "maxId": 57547,
-        "scannedTo": 62227
+        "scannedTo": 62427
       },
       {
         "lo": 1000000,
         "hi": 2000000,
         "maxId": 1000037,
-        "scannedTo": 1002277
+        "scannedTo": 1002477
       },
       {
         "lo": 2000000,
         "hi": 9007199254740991,
-        "maxId": 2191467,
-        "scannedTo": 2191687
+        "maxId": 2191733,
+        "scannedTo": 2191947
       }
     ],
     "widget": [
       {
         "lo": 1,
         "hi": 9007199254740991,
-        "maxId": 207693,
-        "scannedTo": 207921
+        "maxId": 207962,
+        "scannedTo": 208173
       }
     ]
   }

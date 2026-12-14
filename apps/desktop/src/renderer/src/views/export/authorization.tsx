@@ -14,6 +14,7 @@ export interface ExportAuthorizationState {
   access: OnlineAccess & { needsMemoryRead?: boolean };
   capture: { available: boolean; elevated: boolean; hint?: string; longTermAuthorized?: boolean };
   armed: boolean;
+  syncAvailable?: boolean;
 }
 export type ExportAuthorizationIndicatorState = { needed: boolean; request: () => void };
 
@@ -25,14 +26,20 @@ function applyRecognitionAvailability(
   return {
     ...options,
     ...(options.voicePriority
-      ? { onlineTranscribe: options.transcribeVoice && online && state.capture.available }
+      ? {
+          onlineTranscribe:
+            options.transcribeVoice &&
+            online &&
+            (state.armed || Boolean(state.syncAvailable) || state.capture.available),
+        }
       : {}),
     ...(options.ocrPriority ? { onlineOcr: options.ocrImages && online } : {}),
   };
 }
 
 export function exportAuthorizationPlan(options: ExportOptions, state: ExportAuthorizationState) {
-  const capture = options.transcribeVoice && options.onlineTranscribe && !state.armed;
+  const voice = options.transcribeVoice && options.onlineTranscribe && !state.armed;
+  const capture = voice && !state.syncAvailable;
   const online = state.access.qqOnline && state.access.attachEnabled;
   const credentials = state.access.hasA2 && state.access.hasD2 && state.access.hasD2Key;
   const memory = online && (state.access.needsMemoryRead ?? !credentials);
@@ -44,10 +51,10 @@ export function exportAuthorizationPlan(options: ExportOptions, state: ExportAut
     options.exportMedia &&
     (options.completeMedia || options.downloadVideo || options.downloadFile || options.downloadPtt);
   const elevate =
-    (capture || (memory && (roaming || ocr || media))) &&
+    (capture || (memory && (voice || roaming || ocr || media))) &&
     !state.capture.elevated &&
     !state.capture.longTermAuthorized;
-  return { capture, roaming, ocr, media, elevate, needed: capture || roaming || ocr || media };
+  return { voice, capture, roaming, ocr, media, elevate, needed: voice || roaming || ocr || media };
 }
 
 export function skipExportAuthorization(
@@ -57,7 +64,7 @@ export function skipExportAuthorization(
 ): ExportOptions {
   return {
     ...structuredClone(options),
-    ...(plan.capture ? { onlineTranscribe: false, transcribeVoice: local.voice } : {}),
+    ...(plan.voice ? { onlineTranscribe: false, transcribeVoice: local.voice } : {}),
     ...(plan.roaming ? { completeMessages: false } : {}),
     ...(plan.ocr ? { onlineOcr: false, ocrImages: local.ocr } : {}),
     ...(plan.media
@@ -70,9 +77,11 @@ async function readReadiness(captureNeeded = false): Promise<ExportAuthorization
   const [access, capture, status] = await Promise.all([
     client.account.getGroupAlbumAccessState.query(),
     client.wonderfulTools.captureSupport.query(),
-    captureNeeded ? client.account.onlineTranscribeStatus.query() : { armed: false },
+    captureNeeded
+      ? client.account.onlineTranscribeStatus.query()
+      : { armed: false, syncAvailable: false },
   ]);
-  return { access, capture, armed: status.armed };
+  return { access, capture, armed: status.armed, syncAvailable: status.syncAvailable };
 }
 
 export function useExportAuthorization(
@@ -209,16 +218,21 @@ export function useExportAuthorization(
       if (plan.roaming || plan.ocr || plan.media) {
         await client.account.refreshRkeys.mutate();
         if (cancelled.current || !alive.current) return;
-        const refreshed = await readReadiness(plan.capture);
+        const refreshed = await readReadiness(plan.voice);
         const next = exportAuthorizationPlan(snapshot.options, refreshed);
         if (next.roaming || next.ocr || next.media)
           throw new Error('在线凭据仍未就绪，请检查授权与 QQ 登录状态，或跳过需提权项目。');
       }
-      if (plan.capture) {
+      if (plan.voice) {
         const current = await readReadiness(true);
         if (cancelled.current || !alive.current) return;
-        if (!current.capture.available) throw new Error(current.capture.hint || '抓包后端不可用。');
         if (!current.armed) {
+          if (!current.syncAvailable && !current.capture.available)
+            throw new Error(current.capture.hint || '在线转写不可用。');
+          if (!plan.elevate && exportAuthorizationPlan(snapshot.options, current).elevate) {
+            setPending({ ...snapshot, state: current });
+            return;
+          }
           await client.account.onlineTranscribeArm.mutate({});
           ownsCapture.current = true;
         }
@@ -227,7 +241,7 @@ export function useExportAuthorization(
           return;
         }
       }
-      const refreshed = await readReadiness(plan.capture);
+      const refreshed = await readReadiness(plan.voice);
       if (cancelled.current || !alive.current) return;
       setState(refreshed);
       settle(snapshot.options);
@@ -281,7 +295,9 @@ export function useExportAuthorization(
               </button>
             </header>
             <ul>
-              {pendingPlan.capture ? <li>官方语音转写抓包</li> : null}
+              {pendingPlan.voice ? (
+                <li>{pendingPlan.capture ? '官方语音转写抓包' : '官方语音转写'}</li>
+              ) : null}
               {pendingPlan.roaming ? <li>拉取漫游消息</li> : null}
               {pendingPlan.ocr ? <li>官方图片识别</li> : null}
               {pendingPlan.media ? <li>在线媒体补全</li> : null}

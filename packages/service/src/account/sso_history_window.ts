@@ -6,6 +6,7 @@ import {
 } from '@weqbot/protocol';
 import { toGapMessage, type GapFetchedMessage } from './gap_history';
 import type { RoamingTarget } from './roaming_backfill';
+import { classifyEmptyProtocolRaw } from '../common/empty_message';
 
 export interface ProtocolHistoryObservation {
   kind: 'group' | 'c2c';
@@ -130,12 +131,14 @@ export function decodeSsoHistoryWindow(
       continue;
     }
     ids.add(key);
+    const gapMsg = toGapMessage(target.kind, target.conv, decoded);
     messages.push({
-      ...toGapMessage(target.kind, target.conv, decoded),
+      ...gapMsg,
       sourceFormat: 'protocol',
       msgId: id,
       msgRandom: String(decoded.head.msgId),
       protocolRaw: Buffer.from(raw).toString('base64'),
+      ...(gapMsg.elements.length === 0 ? { emptyKind: classifyEmptyProtocolRaw(raw) } : {}),
     });
   }
 

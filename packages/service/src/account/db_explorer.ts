@@ -104,15 +104,22 @@ export interface QueryResult {
   columns: string[];
   rows: DbCell[][];
   rowsAffected: number;
-  /** True when a SELECT was capped at {@link RUN_SQL_LIMIT}. */
+  /** True when a SELECT was capped at the active row limit. */
   truncated: boolean;
 }
 
-/** Hard row cap for hand-written SELECTs, to keep one IPC payload bounded. */
-const RUN_SQL_LIMIT = 1000;
+export interface RunSqlOptions {
+  /** Maximum rows returned for SELECT/WITH/PRAGMA/EXPLAIN (defaults to 1000, hard cap 50000). */
+  maxRows?: number;
+}
+
+/** Default / hard row cap for hand-written SELECTs. */
+export const DEFAULT_RUN_SQL_LIMIT = 1000;
+export const HARD_RUN_SQL_LIMIT = 50_000;
 /** Default / max page size for `getRows`. */
 const DEFAULT_PAGE = 200;
-const MAX_PAGE = 1000;
+export const HARD_MAX_PAGE = 50_000;
+const MAX_PAGE = HARD_MAX_PAGE;
 
 export class DbExplorerService {
   private readonly decrypt: DbDecryptService;
@@ -289,9 +296,15 @@ export class DbExplorerService {
    * return rows with best-effort real column names; everything else runs as a
    * write and returns the affected-row count.
    */
-  async runSql(dbPath: string, sql: string, readOnly = false): Promise<QueryResult> {
+  async runSql(
+    dbPath: string,
+    sql: string,
+    readOnly = false,
+    options?: RunSqlOptions,
+  ): Promise<QueryResult> {
     const db = await this.open(dbPath);
-    return this.execSql(db, sql, !readOnly);
+    const maxRows = clampInt(options?.maxRows ?? DEFAULT_RUN_SQL_LIMIT, 1, HARD_RUN_SQL_LIMIT);
+    return this.execSql(db, sql, !readOnly, !readOnly, maxRows);
   }
 
   /**
@@ -303,10 +316,15 @@ export class DbExplorerService {
    * excluded because many pragmas write; use `SELECT * FROM pragma_table_info(?)`
    * or `sqlite_master` instead).
    */
-  async queryPlainSqliteFile(dbPath: string, sql: string): Promise<QueryResult> {
+  async queryPlainSqliteFile(
+    dbPath: string,
+    sql: string,
+    options?: RunSqlOptions,
+  ): Promise<QueryResult> {
     const db = new QqDb(this.platform.native.ntHelper, { dbPath });
+    const maxRows = clampInt(options?.maxRows ?? DEFAULT_RUN_SQL_LIMIT, 1, HARD_RUN_SQL_LIMIT);
     try {
-      return await this.execSql(db, sql, false, false);
+      return await this.execSql(db, sql, false, false, maxRows);
     } finally {
       db.close();
     }
@@ -317,6 +335,7 @@ export class DbExplorerService {
     sql: string,
     allowWrite: boolean,
     allowPragma = allowWrite,
+    maxRows = DEFAULT_RUN_SQL_LIMIT,
   ): Promise<QueryResult> {
     const trimmed = sql.trim().replace(/;+\s*$/, '');
     if (!trimmed) throw new Error('SQL 为空');
@@ -342,29 +361,29 @@ export class DbExplorerService {
       const view = `__weq_explorer_q_${this.viewSeq++}`;
       const vq = quoteId(view);
       try {
-        await db.query(`DROP VIEW IF EXISTS ${vq}`);
+        await db.query(`DROP VIEW IF EXISTS temp.${vq}`);
         await db.query(`CREATE TEMP VIEW ${vq} AS ${trimmed}`);
         const info = await db.query(`PRAGMA table_info(${vq})`);
         const columns = info.map((r) => asText(r[1]) ?? '');
-        const raw = await db.query(`SELECT * FROM ${vq} LIMIT ?`, [RUN_SQL_LIMIT + 1]);
-        await db.query(`DROP VIEW IF EXISTS ${vq}`);
-        return packRows(columns, raw);
+        const raw = await db.query(`SELECT * FROM ${vq} LIMIT ?`, [maxRows + 1]);
+        await db.query(`DROP VIEW IF EXISTS temp.${vq}`);
+        return packRows(columns, raw, maxRows);
       } catch {
         // Read connection refused the TEMP VIEW (e.g. opened query-only) —
         // fall back to positional column names below. Best-effort cleanup.
         try {
-          await db.query(`DROP VIEW IF EXISTS ${vq}`);
+          await db.query(`DROP VIEW IF EXISTS temp.${vq}`);
         } catch {
           /* ignore */
         }
-        const raw = await db.query(`SELECT * FROM (${trimmed}) LIMIT ?`, [RUN_SQL_LIMIT + 1]);
-        return packRows(positionalColumns(raw), raw);
+        const raw = await db.query(`SELECT * FROM (${trimmed}) LIMIT ?`, [maxRows + 1]);
+        return packRows(positionalColumns(raw), raw, maxRows);
       }
     }
 
     // PRAGMA / EXPLAIN — run verbatim, positional column names.
     const raw = await db.query(trimmed);
-    return packRows(positionalColumns(raw), raw);
+    return packRows(positionalColumns(raw), raw, maxRows);
   }
 
   /** Set one cell. Returns the number of rows affected (should be 1). */
@@ -542,9 +561,9 @@ function buildWhere(rowKey: RowKey): { clause: string; params: SqlValue[] } {
   return { clause: parts.join(' AND '), params };
 }
 
-function packRows(columns: string[], raw: SqlRow[]): QueryResult {
-  const truncated = raw.length > RUN_SQL_LIMIT;
-  const body = truncated ? raw.slice(0, RUN_SQL_LIMIT) : raw;
+function packRows(columns: string[], raw: SqlRow[], maxRows: number): QueryResult {
+  const truncated = raw.length > maxRows;
+  const body = truncated ? raw.slice(0, maxRows) : raw;
   return {
     kind: 'rows',
     columns,

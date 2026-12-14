@@ -25,6 +25,7 @@ import { getLogger, logErrorContext, logRequest, withLogOperation } from '@weq/s
 import { AI_TOOLS } from './tools';
 import { isCapabilityTool, isMcpTool, SELECT_OPEN_ACCOUNT_TOOL } from './tool_permissions';
 import { bindAccountTools, withToolExecutionOptions } from './account_scope';
+import { applyMcpResponseBudget } from './response_budget';
 import { MCP_MAIL_ATTACHMENT_ROUTE } from './mail_tools';
 import { handleMcpMailDownload } from './mail_download';
 import { handleMcpChatVideoDownload, MCP_CHAT_VIDEO_ROUTE } from './chat_video_download';
@@ -73,7 +74,8 @@ export async function runDesktopMcpTool(
       runtimeMaintenance.operation(() => tool.run(input as never), `MCP ${name}`),
     ),
   );
-  return run(name, input, options);
+  const data = await run(name, input, options);
+  return applyMcpResponseBudget(name, data);
 }
 
 export interface McpServerOptions {
@@ -117,7 +119,7 @@ function buildMcpServer(): McpServer {
       { description: t.externalDescription ?? t.description, inputSchema: schema.shape },
       async (args: unknown, { signal }) => {
         try {
-          const data = await logRequest('mcp-server', t.name, 'tool', async () =>
+          const rawData = await logRequest('mcp-server', t.name, 'tool', async () =>
             runtimeMaintenance.operation(
               () =>
                 withToolExecutionOptions({ visibleToolNames, signal, externalMcp: true }, () =>
@@ -126,8 +128,16 @@ function buildMcpServer(): McpServer {
               `MCP ${t.name}`,
             ),
           );
+          const data = await applyMcpResponseBudget(t.name, rawData);
           return {
-            content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }],
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(data ?? null, (_key, value) =>
+                  typeof value === 'bigint' ? String(value) : value,
+                ),
+              },
+            ],
             ...(t.structuredResult && data && typeof data === 'object' && !Array.isArray(data)
               ? { structuredContent: data as Record<string, unknown> }
               : {}),

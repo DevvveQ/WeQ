@@ -97,7 +97,7 @@ it('发布公告依据当前页面选择软件更新定位或官方发布页；�
   const action = (label: string) =>
     [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === label);
   try {
-    fixture.detail.releasePageUrl = 'https://github.com/weq-devs/WeQ/releases/tag/v2.8.0';
+    fixture.detail.releasePageUrl = 'https://github.com/DevvveQ/WeQ/releases/tag/v2.8.0';
     render(true);
     expect(action('查看发布页')).toBeUndefined();
     act(() => action('前往更新')!.click());

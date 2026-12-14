@@ -61,6 +61,12 @@ export {
   DebugReadUnavailableError,
 } from './common/credential_repair';
 export type { OnlineCredentialIssue } from './common/credential_repair';
+export {
+  classifyEmptyProtocolRaw,
+  classifyLocalEmptyMessage,
+  isDeletedGroupObservationRaw,
+} from './common/empty_message';
+export type { EmptyMessageKind } from './common/empty_message';
 
 export {
   UserConfigService,
@@ -112,7 +118,7 @@ export type {
 } from './bootstrap/user_config';
 export { AgentLabConfigService } from './bootstrap/agentlab_config';
 
-export { MediaCacheService } from './bootstrap/media_cache';
+export { MediaCacheService, ttlForSubdir } from './bootstrap/media_cache';
 export type {
   AvatarCacheService,
   AvatarBlob,
@@ -525,6 +531,8 @@ export type {
   IntentAnalyzedEvent,
   IntentAnalysisProgress,
   ReplySuggestionHistoryEntry,
+  ReplySuggestionTimings,
+  ReplySuggestionContextSummary,
   SuggestionUnsentMessage,
   ReplySuggestionDetails,
   ReplySuggestionTrace,
@@ -864,6 +872,13 @@ export {
   fetchDaySignedList,
   mapDaySignedList,
   dayYmd,
+  drawGroupLuckyWord,
+  equipGroupLuckyWord,
+  fetchGroupLuckyWordList,
+  setGroupLuckyWordEnabled,
+  GroupLuckyWordError,
+  GROUP_LUCKY_WORD_IMAGE_PREFIX,
+  groupLuckyWordImageUrl,
   uploadGroupAlbumImage,
   createGroupAlbum,
   modifyGroupAlbum,
@@ -893,6 +908,14 @@ export type {
   ResolvedGroupNoticeOptions,
   SignedListMember,
   FetchDaySignedListParams,
+  FetchGroupLuckyWordListParams,
+  GroupLuckyWordDrawResult,
+  GroupLuckyWordEntry,
+  GroupLuckyWordEquipped,
+  GroupLuckyWordInfo,
+  GroupLuckyWordLightUp,
+  GroupLuckyWordLightUpConfig,
+  GroupLuckyWordPage,
   GroupAlbum,
   CreateGroupAlbumParams,
   ModifyGroupAlbumParams,

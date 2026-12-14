@@ -1,4 +1,4 @@
-export type ContactNoticeKind = 'friend' | 'group';
+export type ContactNoticeKind = 'friend' | 'group' | 'buddy';
 
 export type NoticeOperationWire = {
   token: string;

@@ -166,6 +166,19 @@ html[data-theme='dark'] .weq-important-filters button[data-important-kind][aria-
 .weq-important-filters button[data-important-kind][aria-pressed='true'] > svg {
   color: inherit;
 }
+.weq-input-history > ul > li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+.weq-input-history time {
+  margin-left: auto;
+  color: var(--weq-fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .weq-message-history-panel > ul {
   flex: 1;
   list-style: none;

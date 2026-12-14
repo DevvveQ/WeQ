@@ -1,6 +1,14 @@
 import { AnimatedDetails } from '../AnimatedDetails';
 import { formatDateTime, timeDate } from '@weq/time';
-import { Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bot, Building2, ChevronDown, History } from 'lucide-react';
 import {
@@ -31,6 +39,7 @@ import {
 import { relationMeta } from '../../lib/profileRelations';
 import { usePersonRelationship, useGroupRelationship } from '../../lib/contactRelationship';
 import { useCardDisplayNames } from '../../hooks/useCardDisplayNames';
+import { revalidateUserAvatar } from '../../hooks/useAvatarUrl';
 import {
   PROFILE_QUERY_OPTIONS,
   useContactDress,
@@ -54,6 +63,7 @@ import { QQGroupMemberControls } from '../QQGroupMemberControls';
 import { openMediaPreview } from '../mediaPreviewStore.shared';
 import { QqShowGallery } from '../QqShowGallery';
 import { ProfileExtraDialog, ProfileLabelAlbum, type ProfileExtraView } from '../ProfileExtras';
+import { SportsProfileRow } from '../QQSportsDialog';
 import {
   ContactEmptyState,
   ContactInlineError,
@@ -90,6 +100,7 @@ const automaticFields: readonly ContactCardContent[] = [
   'level',
   'likes',
   'energy',
+  'sports',
   'company',
   'description',
   'email',
@@ -185,6 +196,11 @@ export function ContactIdentity({
   const showUid = !person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id);
   const showSignature = !person.clone && (settings?.visible.signature !== false || signatureTime);
   const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
+  const personQq =
+    !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
+  useEffect(() => {
+    if (personQq) revalidateUserAvatar(personQq);
+  }, [personQq]);
   const avatarContent = (
     <>
       <Avatar name={title} avatarUrl={person.avatarUrl} seed={person.identityValue} />
@@ -1209,6 +1225,8 @@ export function ContactContent({
         <ExtraField person={person} field="email" />
       </SelfProfileSlot>
     ) : null,
+    sports:
+      personal && !localOnly && !preview ? <SportsProfileRow uin={person.identityValue} /> : null,
     botDescription: person.kind === 'bot' ? <BotDescription person={person} /> : null,
     botFeatures: person.kind === 'bot' ? <BotFeaturesRow person={person} /> : null,
   };

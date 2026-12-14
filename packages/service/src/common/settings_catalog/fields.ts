@@ -170,6 +170,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['unread-jumps', 'combinedChatJumpMode', 'combined-chat-jump-mode', '合并入口'],
     ['quote-replies', 'swipeToQuote', 'swipe-to-quote', '左滑引用消息'],
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
+    ['message-content', 'showEmptyMessages', 'show-empty-messages', '显示无正文消息'],
     ['message-content', 'showGroupMemberName', 'group-message-name', '显示群消息发送者名称'],
     ['message-content', 'showGroupMemberLevel', 'group-message-level', '显示群成员等级'],
     ['message-content', 'showGroupMemberTitle', 'group-message-title', '显示群成员头衔与身份'],
@@ -178,6 +179,8 @@ export const CLIENT_SETTING_FIELDS = (
     ['emoji-shortcuts', 'slashEmojiEnabled', 'slash-emoji-input', '斜杠表情快捷输入'],
     ['emoji-shortcuts', 'slashEmojiAutoReplace', 'slash-emoji-auto-replace', '无需回车即自动替换'],
     ['emoji-shortcuts', 'memeSuggestEnabled', 'meme-suggest', '输入联想表情'],
+    ['emoji-shortcuts', 'stickerClickModeWide', 'sticker-click-wide', '宽屏点击收藏与商城表情'],
+    ['emoji-shortcuts', 'stickerClickModeNarrow', 'sticker-click-narrow', '窄屏点击收藏与商城表情'],
     ['application-badge', 'applicationBadge', 'application-unread-badge', '应用图标未读角标'],
     ['navigation-badges', ...CONTACT_NAVIGATION_BADGE_SETTING],
     ['contact-badges', ...CONTACT_REQUEST_BADGE_SETTING],
@@ -444,6 +447,14 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('navigation-badges', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'poll-interval', 'mail-poll-interval', '邮箱查询间隔', 'runtime'),
+  field(
+    'notification-events',
+    'inputStatusMode',
+    'input-status-notifications',
+    '输入状态通知',
+    'runtime',
+    { scope: '当前账号' },
+  ),
   ...SCOPED_NOTIFICATION_EVENTS.map((event) =>
     field(
       'notification-scopes',

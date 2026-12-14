@@ -11,6 +11,24 @@ afterEach(() => {
   closeAllFixtureDbs();
   if (root) rmSync(root, { recursive: true, force: true });
 });
+it('私聊仅补查本好友时间范围内未接收的文件和文件夹', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-transfers-'));
+  const path = join(root, 'messages.db');
+  const sql = fixtureDb(path);
+  sql.exec(`CREATE TABLE c2c_msg_table ("40027" INTEGER,"40011" INTEGER,"40012" INTEGER,
+    "40050" INTEGER,"40001" INTEGER,"40003" INTEGER DEFAULT 0,"40020","40021","40030",
+    "40033","40800","40801","40002","40005","40013");
+    CREATE INDEX transfer_idx ON c2c_msg_table ("40011","40012","40027");
+    INSERT INTO c2c_msg_table ("40027","40011","40012","40050","40001") VALUES
+    (1,21,0,30,1),(1,27,0,10,2),(1,21,1,20,3),(2,21,0,25,4),(1,3,0,20,5),(1,27,0,9,6);`);
+  const db = new C2cMsgDb(createSqliteStub(), { dbPath: path });
+  close.push(() => db.close());
+  const read = async () => (await db.listPendingTransfers(1n, 10n, 30n)).map((row) => row.msgId);
+  expect(await read()).toEqual([2n, 1n]);
+  sql.exec('DELETE FROM c2c_msg_table WHERE "40001" = 2');
+  expect(await read()).toEqual([1n]);
+});
+
 // 独立 wire：MsgBody@40800 → elementType@45002=1、textContent@45101。
 const text = Buffer.from('82f6130bd0fc1501ea821603686579', 'hex');
 it('群目录取各群最大的正序号，保留历史群和整数精度', async () => {

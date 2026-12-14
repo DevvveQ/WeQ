@@ -8,7 +8,17 @@ import { getAppContext } from '../context/app_context';
 import { assertAccountToolScope, toolExecutionOptions } from './account_scope';
 import { capabilityAccount, FRONTEND_CAPABILITIES } from './frontend_capabilities';
 import {
+  CAPABILITY_SUMMARY_CHARS,
+  DEFAULT_ONEBOT_MCP_CALL_TIMEOUT_MS,
+  HARD_CAPABILITY_ARG_BYTES,
+  MAX_ONEBOT_MCP_CALL_TIMEOUT_MS,
+  MCP_CAPABILITY_LIST_MAX,
+  MIN_HEAVY_QUERY_TIMEOUT_MS,
+} from './limits';
+import { applyMcpResponseBudget } from './response_budget';
+import {
   isCapabilityTool,
+  isExternalReadTool,
   isReadOnlyTool,
   isSandboxTool,
   MCP_WRITE_TOOLS,
@@ -24,12 +34,19 @@ export const listCapabilityInput = z.object({
   source,
   group: z.string().trim().min(1).max(64).optional(),
   query: z.string().trim().min(1).max(128).optional(),
-  offset: z.number().int().min(0).max(10_000).default(0),
-  limit: z.number().int().min(1).max(200).default(15),
+  offset: z.number().int().min(0).max(100_000).default(0),
+  limit: z.number().int().min(1).max(MCP_CAPABILITY_LIST_MAX).default(15),
 });
 export const getCapabilityInput = z.object({ source, name });
 export const callCapabilityInput = getCapabilityInput.extend({
   arguments: z.record(z.unknown()).default({}),
+  timeoutMs: z
+    .number()
+    .int()
+    .min(MIN_HEAVY_QUERY_TIMEOUT_MS)
+    .max(MAX_ONEBOT_MCP_CALL_TIMEOUT_MS)
+    .optional()
+    .describe('可选调用超时预算（毫秒，OneBot 操作默认 120000，上限 300000）'),
 });
 
 const featuresByTool = new Map<string, FeatureDefinition[]>();
@@ -53,7 +70,7 @@ function allowWrites() {
 }
 
 function summaryLine(text: string) {
-  return (text.split('\n')[0] ?? '').slice(0, 100);
+  return (text.split('\n')[0] ?? '').slice(0, CAPABILITY_SUMMARY_CHARS);
 }
 
 function weqCapabilities() {
@@ -68,8 +85,9 @@ function weqCapabilities() {
         tool.name === 'list_accounts'
       )
         return [];
-      const read =
-        isReadOnlyTool(tool.name) && (assistant ? isSandboxTool(tool.name) : !tool.assistantOnly);
+      const read = assistant
+        ? isReadOnlyTool(tool.name) && isSandboxTool(tool.name)
+        : options.externalMcp && isExternalReadTool(tool.name) && !tool.assistantOnly;
       if (!read && (!writes || !MCP_WRITE_TOOLS.has(tool.name))) return [];
       const restricted = !assistant || options.permissionMode !== 'unrestricted';
       const schema = restricted ? (tool.externalInput ?? tool.input) : tool.input;
@@ -176,18 +194,27 @@ export async function callCapability({
   source,
   name,
   arguments: args,
+  timeoutMs,
 }: z.infer<typeof callCapabilityInput>) {
   const { signal } = toolExecutionOptions();
   signal?.throwIfAborted();
   assertAccountToolScope();
-  if (Buffer.byteLength(JSON.stringify(args)) > 64 * 1024) throw new Error('能力参数超过 64 KiB。');
+  if (Buffer.byteLength(JSON.stringify(args)) > HARD_CAPABILITY_ARG_BYTES)
+    throw new Error(`能力参数超过 ${Math.round(HARD_CAPABILITY_ARG_BYTES / 1024 / 1024)} MiB。`);
   let value: unknown;
   if (source === 'onebot') {
-    const result = (await botRuntime.oneBotCapability(botAccount(), 'onebot.mcpCall', {
-      allowWrites: allowWrites(),
-      name,
-      arguments: args,
-    })) as { status?: string; retcode?: number; data?: unknown; wording?: string };
+    const effectiveTimeoutMs = timeoutMs ?? DEFAULT_ONEBOT_MCP_CALL_TIMEOUT_MS;
+    const result = (await botRuntime.oneBotCapability(
+      botAccount(),
+      'onebot.mcpCall',
+      {
+        allowWrites: allowWrites(),
+        name,
+        arguments: args,
+        ...(timeoutMs !== undefined ? { timeoutMs: effectiveTimeoutMs } : {}),
+      },
+      { timeoutMs: effectiveTimeoutMs, signal },
+    )) as { status?: string; retcode?: number; data?: unknown; wording?: string };
     if (result?.status !== 'ok')
       throw new Error(result?.wording || `OneBot 操作失败（${result?.retcode ?? '无返回码'}）。`);
     value = result.data;
@@ -217,10 +244,9 @@ export async function callCapability({
   signal?.throwIfAborted();
   const result =
     value != null && typeof value === 'object' && !Array.isArray(value) ? value : { value };
-  const encoded = JSON.stringify(result, (_key, value) =>
-    typeof value === 'bigint' ? String(value) : value,
+  const encoded = JSON.stringify(result, (_key, item) =>
+    typeof item === 'bigint' ? String(item) : item,
   );
-  if (Buffer.byteLength(encoded) > 128 * 1024)
-    throw new Error('能力结果超过 128 KiB。查询可缩小范围后重试，写入请先核对结果。');
-  return JSON.parse(encoded) as Record<string, unknown>;
+  const parsed = JSON.parse(encoded) as Record<string, unknown>;
+  return applyMcpResponseBudget(`capability_${source}_${name}`, parsed);
 }

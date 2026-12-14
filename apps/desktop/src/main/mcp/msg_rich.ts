@@ -27,6 +27,13 @@ import {
   resolveArkCard,
   resolveGiftArk,
 } from '@weq/service/ark-cards';
+import {
+  DEFAULT_ARK_COMPACT_CHARS,
+  DEFAULT_ARK_PROMPT_CHARS,
+  DEFAULT_OCR_PREVIEW_CHARS,
+  DEFAULT_RICH_MEDIA_CAP,
+  DEFAULT_RICH_SNIPPET_CHARS,
+} from './limits';
 
 export interface OcrCacheReader {
   getText(key: string): Promise<OcrCacheTextHit | null>;
@@ -59,9 +66,9 @@ function num(v: unknown): number | undefined {
   return undefined;
 }
 
-/** Truncate long payload strings for model output while saying they were cut. */
-function snippet(s: string, max = 4000): string {
-  if (s.length <= max) return s;
+/** Truncate long payload strings for model output while saying they were cut. `max <= 0` means no truncation. */
+function snippet(s: string, max = DEFAULT_RICH_SNIPPET_CHARS): string {
+  if (max <= 0 || s.length <= max) return s;
   return `${s.slice(0, max)}…（已截断，原文 ${s.length} 字）`;
 }
 
@@ -70,10 +77,10 @@ export function picOcrCacheKey(el: RenderElement): string | null {
   return ocrCacheKey(el.data.md5) ?? ocrCacheKey(el.data.fileName);
 }
 
-function formatOcrPreview(text: string, max = 180): string {
+function formatOcrPreview(text: string, max = DEFAULT_OCR_PREVIEW_CHARS): string {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return '';
-  if (normalized.length <= max) return normalized;
+  if (max <= 0 || normalized.length <= max) return normalized;
   return `${normalized.slice(0, max)}…（共 ${normalized.length} 字）`;
 }
 
@@ -118,17 +125,17 @@ interface ArkSummary {
   gift?: Record<string, unknown>;
 }
 
-function compactText(value: string, max = 160): string {
+function compactText(value: string, max = DEFAULT_ARK_COMPACT_CHARS): string {
   const normalized = value.replace(/\s+/g, ' ').trim();
   if (!normalized) return '';
-  return normalized.length <= max ? normalized : `${normalized.slice(0, max)}…`;
+  return max <= 0 || normalized.length <= max ? normalized : `${normalized.slice(0, max)}…`;
 }
 
 function summarizeArk(raw: unknown): ArkSummary | null {
   const ark = parseArkData(raw);
   if (!ark) return null;
   const app = str(ark.app).trim() || undefined;
-  const prompt = compactText(str(ark.prompt), 120) || undefined;
+  const prompt = compactText(str(ark.prompt), DEFAULT_ARK_PROMPT_CHARS) || undefined;
   const gift = resolveGiftArk(ark);
   if (gift) {
     const giftText = [giftArkSummary(gift), giftArkDetail(gift)].filter(Boolean).join(' ');
@@ -159,14 +166,14 @@ function summarizeArk(raw: unknown): ArkSummary | null {
       resolved?.values?.footerSource ||
       metaStr('tag') ||
       metaStr('source'),
-    60,
+    120,
   );
   const title = compactText(
     resolved?.values?.title || resolved?.values?.name || metaStr('title') || metaStr('nickname'),
-    120,
+    300,
   );
-  const desc = compactText(resolved?.values?.desc || metaStr('desc') || metaStr('digest'), 140);
-  const summary = compactText(resolved?.values?.summary || metaStr('summary'), 140);
+  const desc = compactText(resolved?.values?.desc || metaStr('desc') || metaStr('digest'), 400);
+  const summary = compactText(resolved?.values?.summary || metaStr('summary'), 400);
   const jump =
     str(resolved?.values?.jump).trim() ||
     metaStr('jumpUrl') ||
@@ -178,7 +185,7 @@ function summarizeArk(raw: unknown): ArkSummary | null {
   let text = '[卡片消息]';
   if (headline) {
     const body = source && !headline.includes(source) ? `${source}: ${headline}` : headline;
-    text = `[卡片: ${compactText(body, 180)}]`;
+    text = `[卡片: ${compactText(body, DEFAULT_ARK_COMPACT_CHARS)}]`;
   } else if (prompt) {
     text = prompt.startsWith('[') && prompt.endsWith(']') ? prompt : `[卡片: ${prompt}]`;
   }
@@ -325,8 +332,9 @@ export function elementAiPayload(el: RenderElement): Record<string, unknown> {
           if (value) out[key] = value;
         }
       }
-      if (str(d.grayTipXmlContent)) out.xml = snippet(str(d.grayTipXmlContent), 2000);
-      if (str(d.tipJson)) out.tipJson = snippet(str(d.tipJson), 2000);
+      if (str(d.grayTipXmlContent))
+        out.xml = snippet(str(d.grayTipXmlContent), DEFAULT_RICH_SNIPPET_CHARS);
+      if (str(d.tipJson)) out.tipJson = snippet(str(d.tipJson), DEFAULT_RICH_SNIPPET_CHARS);
       break;
     case 'grayTipGroup':
       if (str(d.user1GroupNick) || str(d.user1Nick))
@@ -414,7 +422,7 @@ export async function mediaForElement(
       const cached = key ? await ocrCache.getText(key).catch(() => null) : null;
       const ocrText = cached?.text.trim() ?? '';
       if (cached && ocrText) {
-        out.ocrText = snippet(ocrText, 4000);
+        out.ocrText = snippet(ocrText, DEFAULT_RICH_SNIPPET_CHARS);
         out.ocrSource = cached.source;
         out.ocrVariant = cached.frame.variant;
       }
@@ -471,7 +479,7 @@ export async function mediaForElements(
   locator: MediaLocator,
   sendTimeSec: number,
   elements: readonly RenderElement[],
-  cap = 12,
+  cap = DEFAULT_RICH_MEDIA_CAP,
   ocrCache?: OcrCacheReader | null,
 ): Promise<ElementMedia[]> {
   const mediaTypes = new Set(['pic', 'ptt', 'video', 'file', 'onlineFile', 'grayTipFileRecv']);

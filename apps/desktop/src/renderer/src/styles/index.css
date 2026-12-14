@@ -8954,30 +8954,33 @@ html[data-theme='dark'] .weq-flash-footer {
 /* ================= 通话记录 (语音 / 视频 / 屏幕共享 / 远程协作) ================= */
 /* Rendered as an INLINE icon+text inside the message's normal bubble — no
    bubble takeover (matches the user's spec: "渲染在气泡框里面"). Failed/rejected
-   /missed calls turn the whole strip red. */
-.weq-call-card {
+   /missed calls turn the whole strip red.
+   使用 `weq-call-msg*` 前缀与实时通话窗口（styles/call.css 的 `.weq-call-card`、
+   styles/call-recorder.css 的 `.weq-call-recording-play`）隔离，避免通话窗口懒加载
+   注入样式后覆盖消息气泡里的通话记录。 */
+.weq-call-msg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   line-height: 1.4;
 }
-.weq-call-icon {
+.weq-call-msg-icon {
   flex-shrink: 0;
   /* Inherit the strip colour so failed calls also tint the icon red. */
   color: currentColor;
 }
-.weq-call-text {
+.weq-call-msg-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.weq-call-failed {
+.weq-call-msg-failed {
   color: #d4423f;
 }
 
 /* 通话录音的播放按钮：贴着摘要，跟文字同一行。
    用主题色描边而不是实心块 —— 它只是这条消息的附加信息，不该比摘要更抢眼。 */
-.weq-call-recording-play {
+.weq-call-msg-recording-play {
   display: inline-grid;
   place-items: center;
   width: 18px;
@@ -8996,21 +8999,21 @@ html[data-theme='dark'] .weq-flash-footer {
     transform 140ms ease;
 }
 
-.weq-call-recording-play:hover {
+.weq-call-msg-recording-play:hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 26%, transparent);
   transform: scale(1.06);
 }
 
-.weq-call-recording-play.is-playing {
+.weq-call-msg-recording-play.is-playing {
   background: color-mix(in srgb, var(--weq-accent-effective) 32%, transparent);
 }
 
-.weq-call-recording-play:focus-visible {
+.weq-call-msg-recording-play:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-html[data-theme='dark'] .weq-call-recording-play {
+html[data-theme='dark'] .weq-call-msg-recording-play {
   background: color-mix(in srgb, var(--weq-accent-effective) 24%, transparent);
 }
 

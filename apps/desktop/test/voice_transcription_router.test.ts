@@ -127,6 +127,47 @@ it('省流量时自动转写只查本地语音，手动转写仍可补取', asyn
   }
 });
 
+it('省流量时自动转写暂缓 QQ 在线请求，本地已有模型与音频仍可直接识别', async () => {
+  const request = { ...input, token: 'test-token' };
+  const msg = {
+    msgId: 42n,
+    msgSeq: 3n,
+    sendTime: 1_700_000_000n,
+    senderUin: 10002n,
+    targetGroupCode: '10003',
+    elements: [
+      {
+        type: 'ptt',
+        data: { fileName: input.name, fileToken: request.token, md5: 'a'.repeat(32) },
+      },
+    ],
+  };
+  state.onlineReady = true;
+  state.priority = 'qq';
+  state.downloaded = false;
+  state.voiceMessage.mockResolvedValue(msg);
+  state.transcribeOnline.mockResolvedValue('QQ 识别结果');
+  const api = accountRouter.createCaller({});
+  try {
+    updateTransferPolicy('always', UNKNOWN_NETWORK);
+    await expect(api.transcribeVoice({ ...request, automatic: true })).resolves.toMatchObject({
+      success: false,
+      deferred: true,
+    });
+    expect(state.transcribeOnline).not.toHaveBeenCalled();
+
+    state.downloaded = true;
+    await expect(api.transcribeVoice({ ...request, automatic: true })).resolves.toMatchObject({
+      success: true,
+      source: 'local',
+      text: '合成识别结果',
+    });
+    expect(state.transcribeOnline).not.toHaveBeenCalled();
+  } finally {
+    updateTransferPolicy('auto', UNKNOWN_NETWORK);
+  }
+});
+
 function makeRecordingWav(sampleRate = 16_000) {
   const wav = Buffer.alloc(46);
   wav.write('RIFF', 0);
@@ -203,7 +244,7 @@ it('识别结果返回并写回原消息，保留原有调用兼容性', async (
     expect.objectContaining({ ifEmpty: false }),
   );
 });
-it('手动转写按优先级交给 QQ 并可回退，自动识别只用本地', async () => {
+it('手动和自动转写均按优先级交给 QQ 并可回退本地或反向回退', async () => {
   const request = { ...input, token: 'test-token' };
   const msg = {
     msgId: 42n,
@@ -222,12 +263,17 @@ it('手动转写按优先级交给 QQ 并可回退，自动识别只用本地', 
   state.priority = 'qq';
   state.downloaded = false;
   state.voiceMessage.mockResolvedValue(msg);
-  state.transcribeOnline.mockResolvedValueOnce('QQ 识别结果');
+  state.transcribeOnline.mockResolvedValueOnce('QQ 识别结果').mockResolvedValueOnce('QQ 自动结果');
   const api = accountRouter.createCaller({});
   await expect(api.transcribeVoice(request)).resolves.toMatchObject({
     success: true,
     source: 'qq',
     text: 'QQ 识别结果',
+  });
+  await expect(api.transcribeVoice({ ...request, automatic: true })).resolves.toMatchObject({
+    success: true,
+    source: 'qq',
+    text: 'QQ 自动结果',
   });
   expect(state.transcribeOnline).toHaveBeenCalledWith(
     '10001',
@@ -237,7 +283,9 @@ it('手动转写按优先级交给 QQ 并可回退，自动识别只用本地', 
   expect(state.infer).not.toHaveBeenCalled();
 
   state.downloaded = true;
-  state.transcribeOnline.mockRejectedValueOnce(new Error('QQ 暂时不可用'));
+  state.transcribeOnline
+    .mockRejectedValueOnce(new Error('QQ 暂时不可用'))
+    .mockRejectedValueOnce(new Error('QQ 暂时不可用'));
   await expect(api.transcribeVoice(request)).resolves.toMatchObject({
     success: true,
     source: 'local',
@@ -246,7 +294,16 @@ it('手动转写按优先级交给 QQ 并可回退，自动识别只用本地', 
     success: true,
     source: 'local',
   });
-  expect(state.transcribeOnline).toHaveBeenCalledTimes(2);
+
+  state.priority = 'local';
+  state.downloaded = false;
+  state.transcribeOnline.mockResolvedValueOnce('本地不可用后回退 QQ');
+  await expect(api.transcribeVoice({ ...request, automatic: true })).resolves.toMatchObject({
+    success: true,
+    source: 'qq',
+    text: '本地不可用后回退 QQ',
+  });
+  expect(state.transcribeOnline).toHaveBeenCalledTimes(5);
 });
 
 it('已有原文时跳过自动识别，识别中的迟到结果也沿用已保存的原文', async () => {

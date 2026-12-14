@@ -37,7 +37,7 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
 
 export async function readControlJson(
   req: IncomingMessage,
-  maxBytes = 256 * 1024,
+  maxBytes = 4 * 1024 * 1024,
 ): Promise<unknown> {
   const chunks: Buffer[] = [];
   let bytes = 0;

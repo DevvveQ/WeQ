@@ -5,11 +5,15 @@ import { SANDBOX_WORKER_SOURCE } from './sandbox_worker_source';
 import { isAssistantToolReadOnly } from './tool_permissions';
 
 export const JS_SANDBOX_DEFAULT_TIMEOUT_MS = 15_000;
-export const JS_SANDBOX_MAX_TIMEOUT_MS = 45_000;
-export const JS_SANDBOX_MAX_ARGUMENT_CHARS = 200_000;
-const MAX_CODE_CHARS = 20_000;
-const MAX_TOOL_CALLS = 40;
-const MAX_CALL_RESULT_CHARS = 200_000;
+export const JS_SANDBOX_MAX_TIMEOUT_MS = 300_000;
+export const JS_SANDBOX_MAX_ARGUMENT_CHARS = 1_000_000;
+const MAX_CODE_CHARS = 200_000;
+const MAX_TOOL_CALLS = 500;
+const MAX_CALL_RESULT_CHARS = 2_000_000;
+const MAX_RESULT_CHARS = 500_000;
+const MAX_LOG_LINES = 1_000;
+const MAX_LOG_CHARS = 100_000;
+const QUICKJS_MEMORY_LIMIT_BYTES = 128 * 1024 * 1024;
 
 export type SandboxToolRunner = (
   name: string,
@@ -84,11 +88,15 @@ export async function runJsSandbox(
         limit,
         maxToolCalls: MAX_TOOL_CALLS,
         maxArgumentChars: JS_SANDBOX_MAX_ARGUMENT_CHARS,
+        maxResultChars: MAX_RESULT_CHARS,
+        maxLogLines: MAX_LOG_LINES,
+        maxLogChars: MAX_LOG_CHARS,
+        quickjsMemoryLimitBytes: QUICKJS_MEMORY_LIMIT_BYTES,
         // 依赖保持外置，worker 与已打包主进程从同一安装位置解析 WASM。
         quickjsPath: createRequire(import.meta.url).resolve('quickjs-emscripten'),
         unrestricted: options.permissionMode === 'unrestricted',
       },
-      resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 },
+      resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },
     });
     const settle = (result: JsSandboxResult): void => {
       if (settled) return;

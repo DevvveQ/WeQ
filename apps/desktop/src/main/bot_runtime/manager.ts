@@ -185,13 +185,37 @@ export class BotRuntime {
     uin: string,
     method: M,
     params: ControlParams<M>,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
   ) {
     const handle = this.daemons.get(uin);
     if (!handle || handle.peer.closed) throw new OperationError(ONEBOT_NOT_READY, 'expected');
+    options?.signal?.throwIfAborted();
+    const defaultTimeout = method === 'onebot.mcpCall' ? 120_000 : 15_000;
+    const timeoutMs =
+      typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+        ? Math.min(300_000, Math.max(1_000, Math.floor(options.timeoutMs)))
+        : defaultTimeout;
     try {
-      return await handle.peer.request(method, params, {
-        timeoutMs: method === 'onebot.mcpCall' ? 45_000 : 5_000,
+      const requestPromise = handle.peer.request(method, params, { timeoutMs });
+      if (!options?.signal) return await requestPromise;
+      const signal = options.signal;
+      let onAbort: (() => void) | undefined;
+      const abortPromise = new Promise<never>((_resolve, reject) => {
+        onAbort = () =>
+          reject(signal.reason ?? new DOMException('OneBot 操作已取消', 'AbortError'));
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
       });
+      try {
+        return await Promise.race([requestPromise, abortPromise]);
+      } finally {
+        if (onAbort) signal.removeEventListener('abort', onAbort);
+        // 避免取消后底层迟到的 rejection 触发 unhandledRejection
+        requestPromise.catch(() => {});
+      }
     } catch (error) {
       // 现有 daemon 对尚未上线或启用只返回 UNKNOWN 和固定文案。
       if (

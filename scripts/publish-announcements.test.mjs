@@ -39,7 +39,7 @@ test('独立发布、预留上版签名，再以更高修订撤回', async () =>
   const releaseNotice = { ...entry, releaseVersion: '2.8.0' };
   const first = await publishAnnouncements({ ...options, entries: [releaseNotice] });
   assert.equal(first.revision, 1);
-  const url = 'https://github.com/weq-devs/WeQ/releases/tag/v2.8.0';
+  const url = 'https://github.com/DevvveQ/WeQ/releases/tag/v2.8.0';
   assert.deepEqual(first.entries, [
     { ...releaseNotice, body: `${entry.body}\n\n[查看发布页](${url})` },
   ]);
@@ -65,7 +65,7 @@ test('复用已有的官方发布页链接，不重复追加', async () => {
   const releaseNotice = {
     ...entry,
     releaseVersion: '2.8.0+build.1',
-    body: `${entry.body}\n\n[更新说明](https://github.com/weq-devs/WeQ/releases/tag/v2.8.0%2Bbuild.1)`,
+    body: `${entry.body}\n\n[更新说明](https://github.com/DevvveQ/WeQ/releases/tag/v2.8.0%2Bbuild.1)`,
   };
   const result = await publishAnnouncements({
     entries: [releaseNotice],
@@ -176,7 +176,7 @@ test('正式版只追加对应 CHANGELOG 章节，保留既有条目；重跑不
     {
       id: 'weq-release-123',
       title: 'WeQ 2.8.0 正式发布',
-      body: '### 本版\n\n- 新功能\n\n[查看发布页](https://github.com/weq-devs/WeQ/releases/tag/v2.8.0)',
+      body: '### 本版\n\n- 新功能\n\n[查看发布页](https://github.com/DevvveQ/WeQ/releases/tag/v2.8.0)',
       publishedAt: publicRelease.published_at,
       level: 'normal',
       releaseVersion: '2.8.0',

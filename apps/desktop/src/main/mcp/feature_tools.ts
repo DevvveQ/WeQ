@@ -15,6 +15,7 @@ import { getAppContext } from '../context/app_context';
 import { toolExecutionOptions } from './account_scope';
 import { canLinkToFeature, featureLink } from '../../shared/feature_links';
 import { FRONTEND_CAPABILITIES } from './frontend_capabilities';
+import { MCP_FEATURE_LIST_MAX } from './limits';
 
 const clientInput = z.enum(FEATURE_CLIENTS).optional().describe('仅在知道目标客户端时传入');
 export const listFeaturesInput = z.object({
@@ -23,7 +24,7 @@ export const listFeaturesInput = z.object({
   query: z.string().trim().max(120).optional(),
   client: clientInput,
   offset: z.number().int().nonnegative().default(0),
-  limit: z.number().int().min(1).max(50).default(20),
+  limit: z.number().int().min(1).max(MCP_FEATURE_LIST_MAX).default(20),
 });
 export const getFeatureInput = z.object({
   id: z.string().trim().min(1).max(120),

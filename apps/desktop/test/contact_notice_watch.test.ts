@@ -182,3 +182,38 @@ it('已建立快照后读取失败保留旧结果，卸载取消排队重试', a
   await vi.advanceTimersByTimeAsync(60_000);
   expect(f.read).toHaveBeenCalledTimes(2);
 });
+
+it('notifyInitial=false 时首次快照不通知，仅在后续内容变化时推送', async () => {
+  let task: DbWatchTask;
+  const notify = vi.fn();
+  const read = vi.fn(async () => [{ uid: 'u_old', uin: 10001n, categoryId: 0 }]);
+  const handle = mountContactNoticeWatch(
+    {
+      mount(value) {
+        task = value;
+        return { unmount: vi.fn() };
+      },
+    },
+    { kind: 'buddy', dbPath: '/fixture/profile_info.db', notifyInitial: false, read },
+    () => true,
+    notify,
+  );
+  cleanups.push(handle.unmount);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(notify).not.toHaveBeenCalled();
+
+  task!.onDbFileChangeHook({ dbPath: '/fixture/profile_info.db', at: Date.now() } as DbChange);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(notify).not.toHaveBeenCalled();
+
+  read.mockResolvedValue([
+    { uid: 'u_old', uin: 10001n, categoryId: 0 },
+    { uid: 'u_new', uin: 10002n, categoryId: 4 },
+  ]);
+  task!.onDbFileChangeHook({ dbPath: '/fixture/profile_info.db', at: Date.now() } as DbChange);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledWith('buddy');
+});

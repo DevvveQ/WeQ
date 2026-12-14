@@ -107,7 +107,7 @@ function pickUrl(value, sub) {
 
 async function fetchConfig(source) {
   const res = await fetch(source, {
-    headers: { 'user-agent': 'WeQ-version-watch/1.0 (+https://github.com/weq-devs/WeQ)' },
+    headers: { 'user-agent': 'WeQ-version-watch/1.0 (+https://github.com/DevvveQ/WeQ)' },
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`${source} → HTTP ${res.status}`);

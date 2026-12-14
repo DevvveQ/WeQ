@@ -111,6 +111,7 @@ const independentReads = new Set([
   'account.searchSlow',
   'account.searchMore',
   'account.listLatest',
+  'account.pendingTransfers',
   'account.listBefore',
   'account.listAfter',
   'account.listFrom',

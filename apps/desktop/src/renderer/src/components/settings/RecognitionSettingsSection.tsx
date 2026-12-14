@@ -49,7 +49,7 @@ function RecognitionPrioritySetting({ kind }: { kind: 'ocr' | 'voice' }) {
       <Row
         settingId={`${kind}-recognition-priority`}
         label={label}
-        desc="用于聊天里手动识别和即时导出，首选失败时尝试另一种方式。"
+        desc="用于聊天里手动/自动识别和即时导出，首选失败时尝试另一种方式。"
         control={
           <SegmentedControl<RecognitionPriority>
             label={label}

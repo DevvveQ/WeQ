@@ -249,3 +249,46 @@ test('先核对签名者，再创建及公开索引；错误密钥不产生远�
     ['POST', 'PATCH'],
   );
 });
+
+test('DevvveQ/dress-resources 发布统一签名索引时兼容旧客户端验签身份', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const keys = [publicKey.export({ type: 'spki', format: 'pem' }).toString()];
+  const key = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const emoji = {
+    id: 1,
+    tag_name: 'market-emoji-0123456789abcdef',
+    target_commitish: 'main',
+    draft: false,
+    prerelease: false,
+    published_at: '2026-12-13T06:00:00Z',
+    assets: [
+      {
+        id: 1,
+        name: 'enhancement-market-emoji.json',
+        state: 'uploaded',
+        size: Buffer.byteLength(catalog),
+        digest: `sha256:${createHash('sha256').update(catalog).digest('hex')}`,
+      },
+    ],
+  };
+  let published;
+  await publishReleaseFeed({
+    repository: 'DevvveQ/dress-resources',
+    resourceTags: [emoji.tag_name],
+    privateKey: key,
+    publicKeys: keys,
+    api: async (method) => {
+      if (method === 'GET') return [emoji];
+      return { id: 9, tag_name: 'weq-resource-feed', draft: true, assets: [] };
+    },
+    readAsset: async () => catalog,
+    upload: async (_feed, envelope) => {
+      published = envelope;
+    },
+  });
+  // 旧版客户端严格按 weq-devs/dress-resources 验签通过，新版客户端按 DevvveQ/dress-resources 同样通过
+  const verifiedLegacy = verifyReleaseIndex(published, 'weq-devs/dress-resources', keys);
+  const verifiedCurrent = verifyReleaseIndex(published, 'DevvveQ/dress-resources', keys);
+  assert.equal(verifiedLegacy.repository, 'weq-devs/dress-resources');
+  assert.equal(verifiedCurrent.releases[0].tag, emoji.tag_name);
+});

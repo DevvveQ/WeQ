@@ -24,18 +24,22 @@
  *   41701  content    (the searchable flattened text)
  */
 
-import type { DatabaseAlgorithms, NtHelperBinding, SqlRow } from '@weq/native';
+import type { DatabaseAlgorithms, NtHelperBinding } from '@weq/native';
 import type { BuddyMsgFtsHit } from './types';
-import { toBigint, toStr } from './util';
+import { toBigint } from './util';
 import type { C2cPartition } from './c2c';
 import { QqDb } from '../qq_db';
 import { ftsRecordCandidates, type FtsRecordBounds } from './fts_record_candidates';
 import {
   ftsLikePattern,
+  ftsRowToHit,
+  rankHitsByRelevance,
   searchFtsContent,
   searchFtsContentWithBudget,
   searchFtsFilePreview,
+  sortHitsNewestFirst,
   type FtsContentSearchBudget,
+  type SearchFtsOptions,
 } from './fts_content_search';
 import type { SourceMsgSearchDb } from './source_search';
 
@@ -44,11 +48,24 @@ const SELECT_COLUMNS = `"40001","40010","40021","40020","41701","40050","41702",
 /**
  * How many newest LIKE-matching rows to pull before ranking. We over-fetch
  * (relative to `limit`) so the relevance heuristic has room to reorder, then
- * trim to `limit`. Capped so a hot keyword can't drag the whole table in.
+ * trim to `limit`. Separate hard OOM caps for `recent` vs `relevance` so
+ * callers requesting `limit > 500` or full-budget aggregations are not silently
+ * truncated at 500.
  */
 const POOL_FACTOR = 20;
 const MIN_POOL = 100;
-const MAX_POOL = 500;
+const RELEVANCE_HARD_POOL_CAP = 10_000;
+const RECENT_HARD_POOL_CAP = 50_000;
+
+function relevancePoolSize(limit: number): number {
+  return Math.min(RELEVANCE_HARD_POOL_CAP, Math.max(limit * POOL_FACTOR, MIN_POOL));
+}
+
+function budgetedPoolSize(limit: number, sort: 'relevance' | 'recent'): number {
+  return sort === 'recent'
+    ? Math.min(RECENT_HARD_POOL_CAP, Math.max(limit, 64))
+    : relevancePoolSize(limit);
+}
 
 export interface BuddyMsgFtsDbOptions {
   /** Absolute path to buddy_msg_fts.db. */
@@ -94,7 +111,7 @@ export class BuddyMsgFtsDb {
     const needle = keyword.trim();
     if (!needle) return [];
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = relevancePoolSize(limit);
     const rows = await searchFtsContent(this.qq, {
       table: 'buddy_msg_fts',
       columns: SELECT_COLUMNS,
@@ -113,11 +130,13 @@ export class BuddyMsgFtsDb {
     limit = 20,
     index?: SourceMsgSearchDb,
     budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
   ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
     const needle = keyword.trim();
     if (!needle) return { hits: [], timedOut: false };
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const sort = options.sort ?? 'relevance';
+    const poolSize = budgetedPoolSize(limit, sort);
     const { rows, timedOut } = await searchFtsContentWithBudget(
       this.qq,
       {
@@ -126,11 +145,13 @@ export class BuddyMsgFtsDb {
         keyword: needle,
         index,
         poolSize,
+        bounds: options.bounds,
       },
       budget,
     );
     const hits = rows.map(rowToHit);
-    return { hits: rankByRelevance(hits, needle).slice(0, limit), timedOut };
+    const ordered = sort === 'recent' ? sortHitsNewestFirst(hits) : rankByRelevance(hits, needle);
+    return { hits: ordered.slice(0, limit), timedOut };
   }
 
   /**
@@ -148,7 +169,7 @@ export class BuddyMsgFtsDb {
     const needle = keyword.trim();
     if (!needle) return [];
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = relevancePoolSize(limit);
     const rows = await searchFtsContent(this.qq, {
       table: 'buddy_msg_fts',
       columns: SELECT_COLUMNS,
@@ -174,11 +195,13 @@ export class BuddyMsgFtsDb {
     limit = 20,
     index?: SourceMsgSearchDb,
     budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
   ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
     const needle = keyword.trim();
     if (!needle) return { hits: [], timedOut: false };
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const sort = options.sort ?? 'relevance';
+    const poolSize = budgetedPoolSize(limit, sort);
     const { rows, timedOut } = await searchFtsContentWithBudget(
       this.qq,
       {
@@ -187,6 +210,7 @@ export class BuddyMsgFtsDb {
         keyword: needle,
         index,
         poolSize,
+        bounds: options.bounds,
         partition:
           'sortNo' in part
             ? { column: '40027', value: part.sortNo }
@@ -197,7 +221,8 @@ export class BuddyMsgFtsDb {
       budget,
     );
     const hits = rows.map(rowToHit);
-    return { hits: rankByRelevance(hits, needle).slice(0, limit), timedOut };
+    const ordered = sort === 'recent' ? sortHitsNewestFirst(hits) : rankByRelevance(hits, needle);
+    return { hits: ordered.slice(0, limit), timedOut };
   }
 
   /**
@@ -211,7 +236,7 @@ export class BuddyMsgFtsDb {
     const needle = keyword.trim();
     if (!needle) return [];
 
-    const poolSize = Math.min(MAX_POOL, Math.max(limit * POOL_FACTOR, MIN_POOL));
+    const poolSize = relevancePoolSize(limit);
     const rows = await searchFtsContent(this.qq, {
       table: 'buddy_msg_fts',
       columns: SELECT_COLUMNS,
@@ -346,43 +371,5 @@ export class BuddyMsgFtsDb {
  *   - earlier first position.
  * Ties keep the incoming order (newest first), since `Array.sort` is stable.
  */
-function rankByRelevance(hits: BuddyMsgFtsHit[], needle: string): BuddyMsgFtsHit[] {
-  return hits
-    .map((hit) => ({ hit, score: scoreOfMultiple(hit.content, hit.fileName || '', needle) }))
-    .sort((a, b) => b.score - a.score)
-    .map((s) => s.hit);
-}
-
-function scoreOfMultiple(content: string, fileName: string, needle: string): number {
-  return Math.max(scoreOf(content, needle), scoreOf(fileName, needle));
-}
-
-function scoreOf(text: string, needle: string): number {
-  if (!text) return 0;
-  let count = 0;
-  let idx = text.indexOf(needle);
-  const firstPos = idx;
-  while (idx !== -1) {
-    count++;
-    idx = text.indexOf(needle, idx + needle.length);
-  }
-  if (count === 0) return 0;
-
-  const exact = text.trim() === needle ? 1_000_000 : 0;
-  const density = (count * needle.length) / Math.max(text.length, 1); // 0..1
-  const posBonus = 1 / (1 + firstPos);
-  return exact + density * 1000 + count * 10 + posBonus;
-}
-
-function rowToHit(row: SqlRow): BuddyMsgFtsHit {
-  return {
-    msgId: toBigint(row[0]),
-    chatType: Number(toBigint(row[1])),
-    targetUid: toStr(row[2]),
-    senderUid: toStr(row[3]),
-    content: toStr(row[4]),
-    sendTime: toBigint(row[5]),
-    fileName: toStr(row[6]),
-    msgSeq: toBigint(row[7]),
-  };
-}
+const rankByRelevance = rankHitsByRelevance;
+const rowToHit = ftsRowToHit;

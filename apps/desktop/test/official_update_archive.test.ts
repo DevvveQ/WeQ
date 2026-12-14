@@ -63,7 +63,7 @@ it('信任信息只从固定官方 HTTPS Release API 获取，不接受重定向
     size: bytes.length,
   });
   expect(fetcher).toHaveBeenCalledWith(
-    'https://api.github.com/repos/weq-devs/WeQ/releases/tags/v1.1.0',
+    'https://api.github.com/repos/DevvveQ/WeQ/releases/tags/v1.1.0',
     expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) }),
   );
 });

@@ -425,12 +425,14 @@ export async function prepareNative(
       'release 模式需要 native/pinned.json 或 NT_HELPER_VERSION 指定明确版本，不自动选择 latest',
     );
   const origin = {
-    repository: env.NT_HELPER_RELEASE_REPO ?? 'weq-devs/nt_helper_release',
+    repository: env.NT_HELPER_RELEASE_REPO ?? 'DevvveQ/nt_helper_release',
     baseUrl: env.NT_HELPER_RELEASE_BASE_URL ?? '',
   };
   const sameOrigin = marker?.devSource
     ? JSON.stringify(marker.devSource) === JSON.stringify(origin)
-    : origin.repository === 'weq-devs/nt_helper_release' && origin.baseUrl === '';
+    : (origin.repository === 'DevvveQ/nt_helper_release' ||
+        origin.repository === 'weq-devs/nt_helper_release') &&
+      origin.baseUrl === '';
   if (
     !marker?.localBuild &&
     marker?.tag === tag &&

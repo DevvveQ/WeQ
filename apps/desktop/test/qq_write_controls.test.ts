@@ -618,6 +618,21 @@ describe('QQ 写操作账号与生命周期', () => {
       durationKind: 'failure',
     });
   });
+  it('静默反馈在瞬时操作失败时不弹错误横幅', async () => {
+    const f = harness();
+    await act(async () => {
+      expect(
+        await f.session().run(
+          async () => {
+            throw new Error('合成输入状态失败');
+          },
+          undefined,
+          { refreshCaches: false, feedback: 'silent' },
+        ),
+      ).toBe(false);
+    });
+    expect(useToast.getState().toasts).toHaveLength(0);
+  });
   it.each(['unconfirmed', 'read-error', 'timeout'])(
     '仅异常反馈在核对失败时才出现警告，不重发写入：%s',
     async (kind) => {

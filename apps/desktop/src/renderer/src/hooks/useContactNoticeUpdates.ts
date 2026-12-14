@@ -1,12 +1,14 @@
 import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ContactNoticeKind } from '../../../shared/contact_notices';
 import { client, trpc } from '../trpc/client';
 import { createUnreadTargetRefresh } from '../lib/unreadRefresh';
 import type { QQWriteBinding } from './useQQWriteSession';
 
-/** 群通知由本地变更驱动，好友通知仍可补读在线申请。 */
+/** 群通知与好友名册由本地变更驱动，好友通知仍可补读在线申请。 */
 export function useContactNoticeUpdates(binding: QQWriteBinding | null) {
   const utils = trpc.useUtils();
+  const queryClient = useQueryClient();
   const uin = binding?.expectedAccountUin;
   const configId = binding?.expectedAccountConfigId;
   useEffect(() => {
@@ -34,6 +36,15 @@ export function useContactNoticeUpdates(binding: QQWriteBinding | null) {
     const local = createUnreadTargetRefresh<Target>(async (targets) => {
       for (const target of targets) {
         if (!active) return true;
+        if (target.uid === 'buddy') {
+          await Promise.all([
+            utils.account.listBuddies.invalidate(),
+            utils.account.getProfile.invalidate(),
+            utils.account.getProfilesByUids.invalidate(),
+            queryClient.invalidateQueries({ queryKey: ['contact-profile', uin, configId] }),
+          ]);
+          continue;
+        }
         await (target.uid === 'friend'
           ? utils.account.listBuddyRequests.invalidate()
           : utils.account.listGroupNotifies.invalidate());
@@ -45,7 +56,10 @@ export function useContactNoticeUpdates(binding: QQWriteBinding | null) {
       { expectedAccountUin: uin, expectedAccountConfigId: configId },
       {
         onData({ kind }) {
-          if (active) local.request([{ chatType: kind === 'friend' ? 1 : 2, uid: kind }]);
+          if (active)
+            local.request([
+              { chatType: kind === 'friend' ? 1 : kind === 'group' ? 2 : 3, uid: kind },
+            ]);
         },
         onError(error) {
           console.error('[contact-notice] 通知变更订阅失败', error);
@@ -58,5 +72,5 @@ export function useContactNoticeUpdates(binding: QQWriteBinding | null) {
       online.dispose();
       sub.unsubscribe();
     };
-  }, [uin, configId, utils]);
+  }, [uin, configId, utils, queryClient]);
 }
