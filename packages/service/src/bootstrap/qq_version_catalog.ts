@@ -51,6 +51,8 @@ export interface SourceConfig {
 
 export interface SupportedEntry {
   version: string;
+  /** 验证时的官网安装包地址，早期记录没有此字段。 */
+  url?: string | null;
   verifiedAt: string;
   sign: {
     ok: boolean;
@@ -185,21 +187,25 @@ export function mergeLatest(previous: LatestFile | null, next: LatestFile): Late
  */
 export function registerPending(supported: SupportedFile, latest: LatestFile): SupportedFile {
   const pending = [...(supported.pending ?? [])];
-  const known = new Set(pending.map((p) => `${p.platform}:${p.version}`));
   for (const [platform, info] of Object.entries(latest.versions)) {
-    const key = `${platform}:${info.version}`;
-    if (known.has(key)) continue;
+    const index = pending.findIndex((p) => p.platform === platform && p.version === info.version);
     const verified = (supported.platforms?.[platform] ?? []).some(
-      (entry) => entry.version === info.version,
+      (entry) =>
+        entry.version === info.version && (entry.url ?? null) === info.url && entry.sign.ok,
     );
-    if (verified) continue;
-    pending.push({
+    if (verified) {
+      if (index >= 0) pending.splice(index, 1);
+      continue;
+    }
+    if (index >= 0 && pending[index]?.url === info.url) continue;
+    const entry = {
       platform,
       version: info.version,
       url: info.url,
       discoveredAt: latest.fetchedAt,
-    });
-    known.add(key);
+    };
+    if (index >= 0) pending[index] = entry;
+    else pending.push(entry);
   }
   return { ...supported, pending };
 }
