@@ -49,6 +49,8 @@ export function MobileWebNavigation({
   hidden,
   query,
   onQueryChange,
+  regexSearch,
+  onRegexSearch,
   onSearchFocus,
   onSearchDismiss,
   searchPanel,
@@ -69,6 +71,8 @@ export function MobileWebNavigation({
   hidden: boolean;
   query: string;
   onQueryChange: (query: string) => void;
+  regexSearch?: boolean;
+  onRegexSearch?: (enabled: boolean) => void;
   onSearchFocus?: () => void;
   onSearchDismiss?: () => void;
   searchPanel?: ReactNode;
@@ -229,6 +233,8 @@ export function MobileWebNavigation({
           </div>
         </div>
         <TitleBarSearch
+          regexSearch={regexSearch}
+          onRegexSearch={onRegexSearch}
           query={query}
           onQueryChange={onQueryChange}
           onSearchFocus={onSearchFocus}

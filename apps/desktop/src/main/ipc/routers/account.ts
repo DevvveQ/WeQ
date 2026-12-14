@@ -11,6 +11,7 @@
  * page, `listBefore` to page up, `listFrom` to re-read the loaded window live.
  */
 import { setTimeout as delay } from 'node:timers/promises';
+import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
 import { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES, OperationError } from '@weq/service';
 import { qqActionUnavailable } from '../../../shared/qq_action_availability';
@@ -4074,6 +4075,31 @@ export const accountRouter = router({
       return result;
     }),
 
+  regexMessages: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        pattern: z.string().min(1).max(256),
+        kind: z.enum(['group', 'c2c']),
+        before: z
+          .string()
+          .regex(/^-?\d{1,19}$/)
+          .optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const current = () =>
+        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+      const services = current();
+      const result = await services.msgSearch.regexPage(
+        input.pattern,
+        input.kind,
+        input.before,
+        databaseRequestSignal(),
+      );
+      if (current() !== services) throw new Error('账号或数据源已切换');
+      return result;
+    }),
+
   browseConversation: procedure
     .input(
       convInput.merge(exportAccountBindingInput).extend({
@@ -4084,6 +4110,7 @@ export const accountRouter = router({
           senders: z.array(z.string().max(128)).optional(),
           recordType: z.enum(CONVERSATION_RECORD_TYPES).optional(),
           keyword: z.string().max(512).optional(),
+          regex: z.boolean().optional(),
           category: z.enum(MESSAGE_CATEGORIES).optional(),
         }),
         cursor: z.object({ time: z.number().int(), rowId: z.string().regex(/^-?\d+$/) }).optional(),
@@ -4109,6 +4136,7 @@ export const accountRouter = router({
         input.cursor,
         input.limit,
         input.firstPage,
+        databaseRequestSignal(),
       );
       if (
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services

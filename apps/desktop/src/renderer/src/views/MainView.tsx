@@ -125,6 +125,7 @@ import {
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
 import { InputStatusHistory } from '../components/InputStatus';
+import { RegexResults } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
 import {
@@ -7405,6 +7406,7 @@ function MainWorkspace(): ReactElement {
     ],
   );
 
+  const [regexSearch, setRegexSearch] = useState(false);
   const searchQuery = shell.query.trim();
   const searchAccountKey = noticeAccountKey || openedUin;
   const [searchResourceGroup, setSearchResourceGroup] = useState<{
@@ -7418,7 +7420,7 @@ function MainWorkspace(): ReactElement {
   const searchOpenedSettings = useRef<string | null>(null);
   const returnFromSearchTarget = useRef(false);
   const globalSearch = useGlobalSearch(
-    searchQuery,
+    regexSearch ? '' : searchQuery,
     searchCategories,
     searchAccountKey,
     searchSources,
@@ -12306,6 +12308,13 @@ function MainWorkspace(): ReactElement {
               setSearchResourceGroup(null);
               shell.setQuery(query);
             }}
+            regexSearch={regexSearch}
+            onRegexSearch={(enabled) => {
+              searchReturn.clear();
+              setRegexSearch(enabled);
+              setSearchResourceGroup(null);
+              setSearchDismissed(false);
+            }}
             onSearchFocus={() => {
               setSearchFocused(true);
               setSearchDismissed(false);
@@ -12314,7 +12323,20 @@ function MainWorkspace(): ReactElement {
             // 搜索框下方的浮层：范围先于输入显示，结果由关键词控制。
             // 它挂在搜索框上（不是可滚动列表里），所以会话列表怎么滚都看得见。
             searchPanel={
-              searchPanelOpen && !groupResourceSearchPanel ? (
+              searchPanelOpen && regexSearch ? (
+                <RegexResults
+                  pattern={shell.query}
+                  binding={pinSession.binding ?? undefined}
+                  label={(id) => {
+                    const row = recentContactsByUid.get(id);
+                    return row?.targetRemark || row?.targetDisplayName || id;
+                  }}
+                  open={(hit) => {
+                    dismissGlobalSearch();
+                    jumpToSearchConversation(hit.kind, hit.conv, hit.msgSeq, hit.msgId, true);
+                  }}
+                />
+              ) : searchPanelOpen && !groupResourceSearchPanel ? (
                 <SearchResultsPanel
                   key={searchAccountKey}
                   navigation={searchReturn}

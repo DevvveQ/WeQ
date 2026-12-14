@@ -15,6 +15,7 @@ import type { ForwardCacheKind } from '@weq/db';
  * composite index; a missing mapping falls back to an unindexed uid scan.
  */
 
+import { withMessageRegex } from './regex_search';
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import { decodeBody, measureMessageWork, recordMessagePartition, recordMessageWork } from '@weq/db';
@@ -424,10 +425,60 @@ export class MsgService {
   async browse(
     kind: 'group' | 'c2c',
     conv: string,
-    filter: MessageFilter & { start?: number; end?: number },
+    filter: MessageFilter & { start?: number; end?: number; regex?: boolean },
     cursor?: { time: number; rowId: string },
     limit = 30,
     firstPage = false,
+    signal?: AbortSignal,
+  ) {
+    if (filter.regex && filter.keyword) {
+      const plain = { ...filter, keyword: undefined, regex: false };
+      return withMessageRegex(
+        filter.keyword,
+        async (match) => {
+          const found: Awaited<ReturnType<MsgService['browsePlain']>>['items'] = [];
+          let scanned = 0;
+          let next = cursor;
+          for (;;) {
+            signal?.throwIfAborted();
+            const positions: Array<{ time: number; rowId: string }> = [];
+            const page = await this.browsePlain(kind, conv, plain, next, 160, false, positions);
+            const hits = await match(page.items.map((row) => row.content));
+            for (const [index, row] of page.items.entries()) {
+              if (!hits[index]) continue;
+              found.push(row);
+              if (found.length === limit) {
+                const hasMore = page.hasMore || index + 1 < page.items.length;
+                return {
+                  ...page,
+                  items: found,
+                  scanned: scanned + index + 1,
+                  hasMore,
+                  cursor: hasMore ? positions[index]! : null,
+                  scannedTime: Number(row.sendTime),
+                };
+              }
+            }
+            scanned += page.scanned;
+            if (!page.cursor || found.length || scanned >= 3200)
+              return { ...page, items: found, scanned };
+            next = page.cursor;
+          }
+        },
+        signal,
+      );
+    }
+    return this.browsePlain(kind, conv, filter, cursor, limit, firstPage);
+  }
+
+  private async browsePlain(
+    kind: 'group' | 'c2c',
+    conv: string,
+    filter: MessageFilter & { start?: number; end?: number },
+    cursor: { time: number; rowId: string } | undefined,
+    limit: number,
+    firstPage: boolean,
+    positions?: Array<{ time: number; rowId: string }>,
   ) {
     const items: Array<RenderGroupMsg | RenderC2cMsg> = [];
     let scanned = 0;
@@ -468,6 +519,7 @@ export class MsgService {
           if (!text.includes(keyword)) continue;
         }
         items.push(rendered);
+        positions?.push(next);
         if (items.length === limit) break;
       }
       if (page.length < batchSize && next?.rowId === page.at(-1)?.rowId) {

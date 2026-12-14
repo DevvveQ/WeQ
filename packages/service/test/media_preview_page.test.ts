@@ -235,3 +235,17 @@ it('离线漫游缓存补入本地窗口，截断前先合并，缓存独有起�
   expect(fromCache.items.map((row) => row.msgId)).toEqual(['10', '99']);
   expect(fromCache.items.every((row) => row.source !== 'roaming')).toBe(true);
 });
+
+it.each(['group', 'c2c'] as const)(
+  '会话正则在 %s 保留文件名、媒体筛选、同时间游标及会话边界',
+  async (kind) => {
+    const { service } = fixture();
+    const conv = kind === 'group' ? '42' : 'u_peer';
+    const filter = { keyword: 'FIXTURE\\.png', regex: true, recordType: 'media' as const };
+    const first = await service.browse(kind, conv, filter, undefined, 2);
+    expect(first.items.map((m) => String(m.msgId))).toEqual(['500', '10']);
+    const second = await service.browse(kind, conv, filter, first.cursor!, 2);
+    expect(second.items.map((m) => String(m.msgId))).toEqual(['99']);
+    expect(second.hasMore).toBe(false);
+  },
+);
