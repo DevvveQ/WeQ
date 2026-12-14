@@ -20,6 +20,23 @@ import releaseKeys from '@weq/network/release-keys';
 import { writeFileAtomic } from '@weq/service/atomic-write';
 
 const SOURCE_BATCH_SIZE = 3;
+const STALE_MIRROR_GRACE_MS = 1500;
+
+function isNewerIndex(candidate: ReleaseIndex, baseline: ReleaseIndex): boolean {
+  for (const entry of candidate.releases) {
+    const previous = baseline.releases.find(
+      (item) => item.prerelease === entry.prerelease && item.track === entry.track,
+    );
+    if (!previous) return true;
+    if (
+      entry.version && previous.version
+        ? semver.gt(entry.version, previous.version)
+        : Date.parse(entry.publishedAt) > Date.parse(previous.publishedAt)
+    )
+      return true;
+  }
+  return Date.parse(candidate.generatedAt) > Date.parse(baseline.generatedAt);
+}
 
 let root: string | undefined;
 const feeds = new Map<string, ReleaseFeed>();
@@ -145,66 +162,110 @@ export class ReleaseFeed {
     const now = Date.now();
     const deadline = now + 20000;
     const feedUrl = `https://github.com/${this.repository}/releases/download/${this.feedTag}/${FEED_ASSET}`;
+    const refreshUrl = `${feedUrl}?check=${now}`;
     const sources = orderSources(downloadSources(feedUrl));
-    if (this.feedTag === RESOURCE_FEED_TAG) {
-      // 先绕过旧重定向缓存，再用原地址兼容不支持查询参数的镜像。
-      const refreshUrl = `${feedUrl}?check=${now}`;
-      const mirrors = orderSources(downloadSources(refreshUrl).filter((url) => url !== refreshUrl));
-      sources.unshift(refreshUrl, ...mirrors.slice(0, SOURCE_BATCH_SIZE - 1));
-    }
+    // 所有签名索引均在固定标签下原地替换附件；先带刷新参数绕过本地与镜像缓存，再用原地址兼容不支持查询参数的镜像。
+    const refreshMirrors = orderSources(
+      downloadSources(refreshUrl).filter((url) => url !== refreshUrl),
+    );
+    sources.unshift(refreshUrl, ...refreshMirrors.slice(0, SOURCE_BATCH_SIZE - 1));
     for (let at = 0; at < sources.length && Date.now() < deadline; at += SOURCE_BATCH_SIZE) {
       const requests: AbortController[] = [];
       let missingOrigin = false;
-      const pending = sources.slice(at, at + SOURCE_BATCH_SIZE).map(async (url) => {
-        const request = new AbortController();
-        requests.push(request);
-        const requestSignal = AbortSignal.any([
-          request.signal,
-          AbortSignal.timeout(Math.min(8000, Math.max(1, deadline - Date.now()))),
-          ...(signal ? [signal] : []),
-        ]);
-        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-        try {
-          const fetched = fetcher(url, { signal: requestSignal });
-          void fetched.then(
-            (response) => {
-              if (requestSignal.aborted) void response.body?.cancel().catch(() => {});
-            },
-            () => {},
-          );
-          const response = await bounded(fetched, requestSignal);
-          if (!response.ok || !response.body) {
-            await response.body?.cancel();
-            if (response.status === 404 && url === feedUrl) missingOrigin = true;
-            throw new Error(`发布索引 HTTP ${response.status}`);
+      type BatchCandidate = { envelope: unknown; index: ReleaseIndex; fromOrigin: boolean };
+      const pending = sources
+        .slice(at, at + SOURCE_BATCH_SIZE)
+        .map(async (url): Promise<BatchCandidate> => {
+          const request = new AbortController();
+          requests.push(request);
+          const requestSignal = AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(Math.min(8000, Math.max(1, deadline - Date.now()))),
+            ...(signal ? [signal] : []),
+          ]);
+          let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+          try {
+            const fetched = fetcher(url, {
+              signal: requestSignal,
+              headers: { 'cache-control': 'no-cache' },
+            });
+            void fetched.then(
+              (response) => {
+                if (requestSignal.aborted) void response.body?.cancel().catch(() => {});
+              },
+              () => {},
+            );
+            const response = await bounded(fetched, requestSignal);
+            if (!response.ok || !response.body) {
+              await response.body?.cancel();
+              if (response.status === 404 && url === feedUrl) missingOrigin = true;
+              throw new Error(`发布索引 HTTP ${response.status}`);
+            }
+            reader = response.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let bytes = 0;
+            for (;;) {
+              const chunk = await bounded(reader.read(), requestSignal);
+              if (chunk.done) break;
+              bytes += chunk.value.length;
+              if (bytes > 8 * 1024 ** 2) throw new Error('发布索引过大');
+              chunks.push(chunk.value);
+            }
+            const envelope: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const index = verifyReleaseIndex(envelope, this.repository, this.keys);
+            recordSourceHealth(url, true);
+            return { envelope, index, fromOrigin: url === refreshUrl || url === feedUrl };
+          } catch (error) {
+            if (!request.signal.aborted && !signal?.aborted) recordSourceHealth(url, false);
+            throw error;
+          } finally {
+            request.abort();
+            void reader?.cancel().catch(() => {});
           }
-          reader = response.body.getReader();
-          const chunks: Uint8Array[] = [];
-          let bytes = 0;
-          for (;;) {
-            const chunk = await bounded(reader.read(), requestSignal);
-            if (chunk.done) break;
-            bytes += chunk.value.length;
-            if (bytes > 8 * 1024 ** 2) throw new Error('发布索引过大');
-            chunks.push(chunk.value);
-          }
-          const envelope: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          const index = verifyReleaseIndex(envelope, this.repository, this.keys);
-          recordSourceHealth(url, true);
-          return { envelope, index };
-        } catch (error) {
-          if (!request.signal.aborted && !signal?.aborted) recordSourceHealth(url, false);
-          throw error;
-        } finally {
-          request.abort();
-          void reader?.cancel().catch(() => {});
-        }
-      });
-      let result: { envelope: unknown; index: ReleaseIndex } | undefined;
+        });
+      let result: BatchCandidate | undefined;
       try {
-        result = await Promise.any(pending);
-      } catch {
-        /* 本批无可验证描述，继续有限候选或旧发布读取。 */
+        result = await new Promise<BatchCandidate | undefined>((resolve) => {
+          let best: BatchCandidate | undefined;
+          let remaining = pending.length;
+          let graceTimer: ReturnType<typeof setTimeout> | undefined;
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            if (graceTimer) clearTimeout(graceTimer);
+            resolve(best);
+          };
+          for (const work of pending) {
+            void work.then(
+              (candidate) => {
+                if (settled) return;
+                if (!best || isNewerIndex(candidate.index, best.index)) best = candidate;
+                remaining--;
+                const advanced = !!this.index && isNewerIndex(best.index, this.index);
+                if (remaining === 0 || best.fromOrigin || advanced) {
+                  finish();
+                  return;
+                }
+                // 镜像可能返回未失效旧缓存；给同批原站与其它镜像短暂窗口，避免旧索引抢跑。
+                if (!graceTimer) {
+                  const waitMs = Math.min(
+                    STALE_MIRROR_GRACE_MS,
+                    Math.max(0, deadline - Date.now()),
+                  );
+                  if (waitMs <= 0) finish();
+                  else graceTimer = setTimeout(finish, waitMs);
+                }
+              },
+              () => {
+                if (settled) return;
+                remaining--;
+                if (remaining === 0) finish();
+              },
+            );
+          }
+          if (remaining === 0) finish();
+        });
       } finally {
         for (const request of requests) request.abort();
         await Promise.allSettled(pending);

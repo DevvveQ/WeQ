@@ -218,8 +218,9 @@ export async function resolveBestMirror(
   timeoutMs = SCREEN_TIMEOUT_MS,
   includePrerelease = false,
   sample = true,
+  force = false,
 ): Promise<BestMirror> {
-  const release = await resolveUpdateRelease(includePrerelease, MANIFEST);
+  const release = await resolveUpdateRelease(includePrerelease, MANIFEST, force);
   // Phase 1: screen every mirror. Most of the wall-clock cost is the slow tail
   // (dead mirrors burning the full timeout), so we start Phase 2 as soon as the
   // first SPEED_PROBE_COUNT mirrors have answered — bandwidth probing then
