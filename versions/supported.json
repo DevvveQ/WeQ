@@ -146,5 +146,12 @@
       }
     ]
   },
-  "pending": []
+  "pending": [
+    {
+      "platform": "windows-x64",
+      "version": "9.9.38",
+      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/35c0ae46/QQ_9.9.38_261207_x64_01.exe",
+      "discoveredAt": "2026-12-14T01:08:59Z"
+    }
+  ]
 }
