@@ -7840,6 +7840,21 @@ export const accountRouter = router({
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         ...(input.name?.trim() ? { name: input.name.trim() } : {}),
         ...(coverPath ? { thumbPath: coverPath } : {}),
+        beforePublish: async (filesetUuid) => {
+          // 真消息可能只回默认图。缓存本次实际上传的封面，缓存失败不阻断发送。
+          if (coverBytes && record?.configId) {
+            try {
+              await saveFlashCover(
+                requireBootstrap().userConfig.cacheDir('media'),
+                record.configId,
+                filesetUuid,
+                coverBytes,
+              );
+            } catch {
+              // 预览服务不可用时沿用服务端返回的封面。
+            }
+          }
+        },
         onUpload: (fileset, phase, received, total, shareUrl) => {
           const shortCode = shareUrl.match(/^https?:\/\/qfile\.qq\.com\/q\/([\w-]+)/i)?.[1];
           updateFlashUpload(services, fileset, phase, received, total, shortCode);
@@ -7857,19 +7872,6 @@ export const accountRouter = router({
         if (coverPath) {
           const path = coverPath;
           void result.uploaded.finally(() => unlink(path).catch(() => undefined));
-        }
-        // 真消息可能只回默认图。缓存本次实际上传的封面，缓存失败不能让已发送的消息变成失败。
-        if (coverBytes && record?.configId) {
-          try {
-            await saveFlashCover(
-              requireBootstrap().userConfig.cacheDir('media'),
-              record.configId,
-              result.filesetUuid,
-              coverBytes,
-            );
-          } catch {
-            // 预览服务不可用时沿用服务端返回的封面。
-          }
         }
         return { filesetUuid: result.filesetUuid, shareUrl: result.shareUrl };
       } catch (err) {

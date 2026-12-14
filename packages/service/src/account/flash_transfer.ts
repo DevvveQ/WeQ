@@ -52,6 +52,8 @@ export class FlashTransferService {
     name?: string;
     /** 可选封面：PNG / JPEG 路径。 */
     thumbPath?: string;
+    /** 在发消息前准备本地预览，避免接收回显比发送回执更早。 */
+    beforePublish?: (filesetUuid: string) => Promise<void>;
     uploader: FlashUploaderInfo;
     onUpload?: (
       filesetUuid: string,
@@ -81,7 +83,10 @@ export class FlashTransferService {
     }
     const recipient =
       groupId === undefined ? { targetUid: this.resolveUid(params.targetId) } : { groupId };
-    const send = () => SendFlashMsg.invoke(this.nt, pid, { filesetUuid, ...recipient });
+    const send = async () => {
+      await params.beforePublish?.(filesetUuid);
+      return SendFlashMsg.invoke(this.nt, pid, { filesetUuid, ...recipient });
+    };
     const upload = async () => {
       params.onUpload?.(filesetUuid, 'preparing', undefined, undefined, shareUrl);
       try {
