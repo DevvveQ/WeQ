@@ -1188,9 +1188,15 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
           // original mp4, completed via OIDB (rkey doesn't work for video
           // originals, so it's intentionally not attempted).
           if (!attachment && wantThumb) {
-            const { thumb } = await services.fileSearch.findFile(tMs, name, 'video');
-            mediaBinding.getStore()?.();
-            if (thumb) return fileResponse(thumb);
+            const cover = q.get('cover');
+            // 独立封面名优先，旧消息仍按视频同名缩略图匹配。只查当前账号的 Video/Thumb。
+            for (const candidate of new Set([cover, name])) {
+              if (!candidate) continue;
+              const { thumb } = await services.fileSearch.findFile(tMs, candidate, 'video');
+              mediaBinding.getStore()?.();
+              if (thumb) return fileResponse(thumb);
+            }
+            if (!token) return notFound('video cover not found');
             const dl = await services.mediaDownload.download(token, {
               ext: '.jpg',
               rkeyTypes: VIDEO_RKEY_TYPES,

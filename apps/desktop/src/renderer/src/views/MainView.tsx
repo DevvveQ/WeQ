@@ -2,6 +2,7 @@
  * 主聊天工作区：连接页面外壳、业务动作与工具视图。
  * 消息窗口、草稿、目录及 DTO 投影分别由 workspace/ 下的模块维护。
  */
+import { videoCoverBytes } from '../lib/videoCover';
 import type { ProfilePoint } from '../lib/profileCardMotion';
 import { usePendingTransfers } from './workspace/usePendingTransfers';
 import { useMessageWindowState } from './workspace/useMessageWindowState';
@@ -3719,13 +3720,9 @@ function MainWorkspace(): ReactElement {
           // 剥掉 `::NTOSFull::` 虚拟前缀再判断 —— 带前缀的「路径」不是真文件，
           // 当成 existing 会既找不到缓存、又在发送时 ENOENT。
           const existing = cleanNtPath(
-            kind === 'pic'
-              ? text(el.localPath) || text(el.filePath)
-              : kind === 'ptt'
-                ? text(el.filePath)
-                : text(el.filePath) || text(el.videoCoverLocalPath) || text(el.fileThumbLocalPath),
+            kind === 'pic' ? text(el.localPath) || text(el.filePath) : text(el.filePath),
           );
-          if (existing) return;
+          if (existing && kind !== 'video') return;
           const name = text(el.fileName).trim();
           if (!name) return;
           const type = kind === 'pic' ? (Number(el.subType) === 1 ? 'emoji' : 'pic') : kind;
@@ -3735,8 +3732,21 @@ function MainWorkspace(): ReactElement {
               name,
               kind: type,
             });
-            // 图片（含自定义表情）读 localPath；语音 / 视频 / 文件读 filePath —— 两个
-            // 都写上，卖导入函数不必再关心哪种媒体读哪个字段。
+            if (kind === 'video') {
+              // 原片和封面各自查找，只使用当前账号缓存返回的封面路径。
+              const cover = text(el.coverFileName).trim();
+              const separate =
+                cover && cover !== name
+                  ? await client.account.mediaResource.findLocalFile.query({
+                      t: sendTimeMs,
+                      name: cover,
+                      kind,
+                    })
+                  : undefined;
+              el.thumbLocalPath = separate?.thumb ?? hit.thumb;
+              if (existing) return;
+            }
+            // 图片读 localPath，语音、视频读 filePath。
             const found = hit.source ?? (type === 'emoji' ? hit.thumb : null);
             if (found) {
               el.localPath = found;
@@ -9816,6 +9826,9 @@ function MainWorkspace(): ReactElement {
           {
             kind: 'bubbleVideo',
             source,
+            ...('coverDataUrl' in meta && meta.coverDataUrl
+              ? { thumb: videoCoverBytes(meta.coverDataUrl) }
+              : {}),
             ...(meta.duration !== undefined ? { duration: meta.duration } : {}),
             ...(meta.width !== undefined ? { width: meta.width } : {}),
             ...(meta.height !== undefined ? { height: meta.height } : {}),

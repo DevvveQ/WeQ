@@ -4269,17 +4269,12 @@ function ChatPaneContent({
       const key = attachment.kind === 'file' ? attachment.id : (attachment.url ?? attachment.id);
       if (out.some((local) => local.key === key || local.previewUrl === key)) continue;
       const path = window.weq?.pathForFile?.(attachment.file) ?? '';
-      // 预览地址只给乐观渲染用（发完即丢）；拿不到就退回本地路径 / 不预览。
-      const previewUrl = attachment.url ?? undefined;
-      if (path) {
-        out.push({ key, path, name: attachment.name, ...(previewUrl ? { previewUrl } : {}) });
-        continue;
-      }
       out.push({
         key,
-        file: attachment.file,
+        ...(path ? { path } : { file: attachment.file }),
         name: attachment.name,
-        ...(previewUrl ? { previewUrl } : {}),
+        ...(attachment.url ? { previewUrl: attachment.url } : {}),
+        ...(attachment.coverDataUrl ? { coverDataUrl: attachment.coverDataUrl } : {}),
       });
     }
     return out;

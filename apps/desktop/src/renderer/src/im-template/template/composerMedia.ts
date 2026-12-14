@@ -13,6 +13,7 @@ import * as timeFormat from '@weq/time';
  */
 
 import { elementToToken } from './draftElements';
+import { captureVideoCover } from '../../lib/videoCover';
 import { releaseObjectUrl } from '../../lib/objectUrl';
 
 export type ComposerAttachmentKind = 'image' | 'video' | 'file';
@@ -32,6 +33,8 @@ export type ComposerAttachment = {
   height?: number;
   /** 秒；视频才有。 */
   duration?: number;
+  /** 仅保留在本地句柄，不序列化进草稿。 */
+  coverDataUrl?: string;
   subType?: 1;
   /** 原始文件，留在内存里等接线的发送逻辑取用。 */
   file: File;
@@ -185,26 +188,37 @@ function readImageSize(url: string): Promise<{ width: number; height: number }> 
 
 export function readVideoMeta(
   url: string,
-): Promise<{ width: number; height: number; duration: number }> {
+): Promise<{ width: number; height: number; duration: number; coverDataUrl?: string }> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
-    video.preload = 'metadata';
-    const finish = (meta: { width: number; height: number; duration: number }) => {
+    video.preload = 'auto';
+    video.muted = true;
+    video.playsInline = true;
+    const finish = (coverDataUrl?: string) => {
       clearTimeout(timer);
-      video.onloadedmetadata = null;
+      video.onloadeddata = null;
       video.onerror = null;
+      const meta = {
+        width: video.videoWidth,
+        height: video.videoHeight,
+        duration: Number.isFinite(video.duration) ? video.duration : 0,
+        ...(coverDataUrl ? { coverDataUrl } : {}),
+      };
       video.removeAttribute('src');
       video.load();
       resolve(meta);
     };
-    const timer = setTimeout(() => finish({ width: 0, height: 0, duration: 0 }), 5000);
-    video.onloadedmetadata = () =>
-      finish({
-        width: video.videoWidth,
-        height: video.videoHeight,
-        duration: Number.isFinite(video.duration) ? video.duration : 0,
-      });
-    video.onerror = () => finish({ width: 0, height: 0, duration: 0 });
+    const timer = setTimeout(() => finish(), 5000);
+    video.onloadeddata = () => {
+      let cover: string | undefined;
+      try {
+        cover = captureVideoCover(video).dataUrl;
+      } catch {
+        // 不支持的解码器或画布不可读时仍发送原视频，由协议层提供占位图。
+      }
+      finish(cover);
+    };
+    video.onerror = () => finish();
     video.src = url;
   });
 }
@@ -234,9 +248,7 @@ export async function createAttachment(
     attachment.height = height;
   } else if (url && kind === 'video') {
     const meta = await readVideoMeta(url);
-    attachment.width = meta.width;
-    attachment.height = meta.height;
-    attachment.duration = meta.duration;
+    Object.assign(attachment, meta);
   }
 
   return attachment;

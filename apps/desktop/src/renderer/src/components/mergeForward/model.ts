@@ -1576,11 +1576,8 @@ export function codecElementToSeg(
       };
     }
     case 'video': {
-      const path = cleanNtPath(
-        str(element, 'filePath') ||
-          str(element, 'videoCoverLocalPath') ||
-          str(element, 'fileThumbLocalPath'),
-      );
+      const path = cleanNtPath(str(element, 'filePath'));
+      const thumbPath = cleanNtPath(str(element, 'thumbLocalPath'));
       const fingerprint = mediaFingerprintOf(element);
       // 没有本地文件时 QqVideo 用封面 / CDN 出缩略图，照样是一张视频卡；有指纹就还能
       // 免字节转发。
@@ -1591,6 +1588,7 @@ export function codecElementToSeg(
         path,
         fileName: str(element, 'fileName') || basename(path),
         size: num(element, 'fileSize'),
+        ...(thumbPath ? { thumbPath } : {}),
         duration: num(element, 'videoDuration'),
         width: num(element, 'videoWidth'),
         height: num(element, 'videoHeight'),
@@ -1743,9 +1741,7 @@ export function renderElementsToSegs(elements: MfElement[]): MfSeg[] {
         break;
       }
       case 'video': {
-        const path = cleanNtPath(
-          str(data, 'localPath') || str(data, 'filePath') || str(data, 'videoCoverLocalPath'),
-        );
+        const path = cleanNtPath(str(data, 'localPath') || str(data, 'filePath'));
         if (path) {
           const thumb = str(data, 'thumbLocalPath') || str(data, 'fileThumbLocalPath');
           segs.push({
