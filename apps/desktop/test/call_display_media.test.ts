@@ -35,12 +35,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  audio: vi.fn<typeof import('../src/main/call_system_audio').systemAudioCapability>(),
   frame: null as null | { name: string; url: string },
   owner: null as null | { id: number },
   sources: [] as Array<{ id: string; name: string }>,
   handler: null as null | ((request: unknown, callback: (s: unknown) => void) => Promise<void>),
   getSources: null as null | (() => Promise<Array<{ id: string; name: string }>>),
 }));
+
+vi.mock('../src/main/call_system_audio', () => ({ systemAudioCapability: mocks.audio }));
 
 vi.mock('electron', () => ({
   desktopCapturer: {
@@ -93,6 +96,7 @@ beforeEach(() => {
   mocks.owner = { id: 1 };
   mocks.sources = [{ id: 'screen:1:0', name: '整个屏幕' }];
   mocks.getSources = null;
+  mocks.audio.mockReturnValue('renderer');
   captureHandler();
 });
 
@@ -117,15 +121,23 @@ describe('屏幕共享放行', () => {
     expect(await request()).toBeNull();
   });
 
-  it('只请求音频时不附带 loopback（非 Windows）', async () => {
-    const streams = await request({ video: false, audio: true });
-    if (process.platform === 'win32') {
-      expect(streams).toMatchObject({ audio: 'loopback' });
-    } else {
-      expect(streams).toMatchObject({ video: { id: 'screen:1:0' } });
-      expect(streams).not.toMatchObject({ audio: 'loopback' });
-    }
+  it('渲染层采集系统音频时，仅对明确请求音频的共享附带 loopback', async () => {
+    expect(await request({ video: false, audio: true })).toMatchObject({
+      video: { id: 'screen:1:0' },
+      audio: 'loopback',
+    });
+    expect(await request({ video: true, audio: false })).not.toHaveProperty('audio');
   });
+
+  it.each(['native', 'unsupported'] as const)(
+    '系统音频能力为 %s 时不附带 loopback',
+    async (capability) => {
+      mocks.audio.mockReturnValue(capability);
+      const streams = await request({ video: false, audio: true });
+      expect(streams).toMatchObject({ video: { id: 'screen:1:0' } });
+      expect(streams).not.toHaveProperty('audio');
+    },
+  );
 
   it('既不请求视频也不请求音频时拒绝', async () => {
     expect(await request({ video: false, audio: false })).toBeNull();
