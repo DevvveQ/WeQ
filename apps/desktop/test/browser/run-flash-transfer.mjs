@@ -107,7 +107,9 @@ try {
       ([theme, accent, background]) => window.flashFixture(theme, accent, background),
       [theme, accent, background],
     );
-    const issues = await page.evaluate(() => {
+    const issues = await page.evaluate(async () => {
+      // 视口变窄后，浮窗在下一帧重新限位。等浏览器绘制后再读边界。
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const failures = [];
       const box = document.querySelector('.weq-ft').getBoundingClientRect();
       if (box.left < 0 || box.right > innerWidth || box.bottom > innerHeight)
@@ -133,8 +135,60 @@ try {
         path: resolve(process.env.WEQ_STYLE_ARTIFACTS, `flash-${theme}-${width}-${background}.png`),
       });
   }
+  // 同一会话中复现大图本地命中、远端晚到和一直不可用三种情况。
+  const reads = { local: 0, late: 0, missing: 0 };
+  const requests = [];
+  const serve = (route, width) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="12"/>`,
+    });
+  await page.route('**/_avatar/fetch?**', (route) => {
+    const source = new URL(new URL(route.request().url()).searchParams.get('src'));
+    if (source.pathname === '/folder') return serve(route, 10);
+    const id = source.pathname.slice(1);
+    reads[id]++;
+    if (id === 'late' && reads[id] >= 2) return serve(route, 30);
+    return route.fulfill({ status: 404 });
+  });
+  await page.route('**/_media/flashcover?**', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    requests.push(query.get('size'));
+    return query.get('id') === 'local' ? serve(route, 20) : route.fulfill({ status: 404 });
+  });
+  await page.clock.install();
+  await page.setViewportSize({ width: 900, height: 1100 });
+  await page.goto(new URL('?covers', page.url()).href);
+  const checkWidths = (widths) =>
+    page.waitForFunction(
+      (expected) => {
+        const images = document.querySelectorAll('.weq-flash-cover');
+        return (
+          images.length === expected.length &&
+          expected.every((w, i) => images[i].naturalWidth === w)
+        );
+      },
+      widths,
+      { timeout: 5000 },
+    );
+  await checkWidths([20, 10, 10]);
+  assert.deepEqual(requests, ['0', '0', '0']);
+  assert.equal(await page.locator('.weq-flash-desc').first().innerText(), '4.8 MB · 14 天后过期');
+  await page.clock.fastForward(11000);
+  await checkWidths([20, 30, 10]);
+  assert.deepEqual(reads, { local: 1, late: 2, missing: 2 });
+  for (const delay of [41000, 121000, 300000]) {
+    // 等本轮失败事件处理完，再推进虚拟时钟。
+    await page.waitForLoadState('networkidle');
+    await page.clock.fastForward(delay);
+  }
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(reads, { local: 1, late: 2, missing: 4 });
+  await checkWidths([20, 30, 10]);
   if (errors.length) throw new Error(errors.join('\n'));
-  console.log('闪传浏览器验证通过：6 组主题、背景与窗口组合；文件图标、选择状态与内容边界正常。');
+  console.log(
+    '闪传浏览器验证通过：6 组主题、背景与窗口组合；文件图标、选择状态、内容边界和封面回退与重试正常。',
+  );
 } finally {
   await browser?.close();
   await server.close();

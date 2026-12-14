@@ -114,7 +114,7 @@ export function flashCoverSources(
   // 占位图本身可以正常加载，不能等到 img.onerror 才去查文件集。
   const placeholder = validSource(view?.failedSrc);
   if (placeholder) images.delete(placeholder);
-  if (!images.size && preview) {
+  if (preview && ![...images].some((src) => src.startsWith('data:'))) {
     const name = String(info.thumbnailName || view?.title || '');
     const size = Number(info.fileBytes);
     const smallImage =
@@ -122,9 +122,11 @@ export function flashCoverSources(
       Number.isSafeInteger(size) &&
       size > 0 &&
       size <= FLASH_PREVIEW_MAX_BYTES;
-    if (placeholder || smallImage) images.add(preview(smallImage ? size : 0));
+    // 有地址也可能加载失败。先试真实配图，再查当前账号下的文件集缓存，最后才用默认图。
+    // 大文件传 0 只读本地缓存，不会自动拉取原件。
+    if (placeholder || isFlashPreviewImage(name) || images.size)
+      images.add(preview(smallImage ? size : 0));
   }
   if (placeholder) images.add(placeholder);
-  const [cover = '', fallback = ''] = images;
-  return { cover, fallback };
+  return [...images];
 }

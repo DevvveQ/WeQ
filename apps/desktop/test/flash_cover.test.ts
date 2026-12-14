@@ -67,16 +67,25 @@ it('同名卡片的三个地址都是默认图时，优先按文件集补图，�
     thumbAlt: { urlInfo: { url: placeholder } },
   };
   const preview = vi.fn(() => 'weq-media://flashcover?id=set1');
-  expect(flashCoverSources(view, info, preview)).toEqual({
-    cover: 'weq-media://flashcover?id=set1',
-    fallback: placeholder,
-  });
+  const local = 'weq-media://flashcover?id=set1';
+  expect(flashCoverSources(view, info, preview)).toEqual([local, placeholder]);
   expect(preview).toHaveBeenCalledWith(bytes.length);
-  expect(flashCoverSources(view, { ...info, thumbAlt: { urlInfo: { url } } }, preview)).toEqual({
-    cover: url,
-    fallback: placeholder,
-  });
-  expect(preview).toHaveBeenCalledTimes(1);
+  expect(flashCoverSources(view, { ...info, thumbAlt: { urlInfo: { url } } }, preview)).toEqual([
+    url,
+    local,
+    placeholder,
+  ]);
+  expect(
+    flashCoverSources({ ...view!, coverImg: url }, { ...info, fileBytes: 5163926 }, preview),
+  ).toEqual([url, local, placeholder]);
+  expect(preview).toHaveBeenLastCalledWith(0);
+  expect(
+    flashCoverSources(
+      { ...view!, coverImg: '', failedSrc: '' },
+      { ...info, thumbAlt: {}, fileBytes: 5163926 },
+      preview,
+    ),
+  ).toEqual([local]);
 });
 
 it('根目录只查一页，单张小图生成缩图，复看从本机读取且不串账号和文件集', async () => {
@@ -138,16 +147,10 @@ it('拒绝无关域名、伪装图片和流式超限内容，失败不污染缓�
 
 it('无图的普通文件不预留空封面，内嵌图片仍可用于兜底', () => {
   const preview = vi.fn(() => 'weq-media://flashcover?id=set1');
-  expect(flashCoverSources(null, { thumbnailName: 'file.zip' }, preview)).toEqual({
-    cover: '',
-    fallback: '',
-  });
+  expect(flashCoverSources(null, { thumbnailName: 'file.zip' }, preview)).toEqual([]);
   expect(preview).not.toHaveBeenCalled();
   const src = 'data:image/png;base64,AAAA';
-  expect(flashCoverSources({ ...view!, coverImg: '', failedSrc: src }, {})).toEqual({
-    cover: src,
-    fallback: '',
-  });
+  expect(flashCoverSources({ ...view!, coverImg: '', failedSrc: src }, {})).toEqual([src]);
 });
 
 it('手机闪传的 JPEG 封面转为独立 PNG，原图预览仍是单独的 JPEG', async () => {

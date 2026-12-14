@@ -106,14 +106,14 @@ it('嵌套的封面在 RichUI 缺图时使用公开缩略图，禁止从原文�
     url: 'https://example.org/raw',
     thumbAlt: { urlInfo: { url: 'https://example.org/thumb.jpg' } },
   };
-  expect(flashCoverSources(view, info)).toEqual({
-    cover: 'https://example.org/cover.jpg',
-    fallback: 'https://example.org/thumb.jpg',
-  });
-  expect(flashCoverSources(null, info).cover).toBe('https://example.org/thumb.jpg');
+  expect(flashCoverSources(view, info)).toEqual([
+    'https://example.org/cover.jpg',
+    'https://example.org/thumb.jpg',
+  ]);
+  expect(flashCoverSources(null, info)[0]).toBe('https://example.org/thumb.jpg');
   expect(
-    flashCoverSources(null, { ...info, thumbAlt: { urlInfo: { url: 'file:///raw.jpg' } } }).cover,
-  ).toBe('');
+    flashCoverSources(null, { ...info, thumbAlt: { urlInfo: { url: 'file:///raw.jpg' } } })[0],
+  ).toBeUndefined();
 });
 
 it('合并转发只保留闪传缩略图和公开元数据，预览与发送一致', () => {

@@ -69,7 +69,8 @@ export function buildFlashOptimisticElement(params: {
       flashTransferInfo: {
         fileSetId: params.filesetId ?? '',
         fileBytes: params.fileBytes,
-        createTime: Math.floor(Date.now() / 1000),
+        // 与实卡一致，该字段表示到期时间。
+        createTime: Math.floor(Date.now() / 1000) + 14 * 86400,
       },
     },
   };
