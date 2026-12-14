@@ -119,16 +119,16 @@
     "windows-x64": [
       {
         "version": "9.9.38",
-        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/8742bdc3/QQ_9.9.38_261202_x64_01.exe",
-        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/35c0ae46/QQ_9.9.38_261207_x64_01.exe",
+        "verifiedAt": "2026-12-14T01:12:05.995Z",
         "sign": {
           "ok": true,
-          "signCoreRva": 12912720,
-          "vmRva": 50052418,
+          "signCoreRva": 12912304,
+          "vmRva": 50051714,
           "vmKind": "windows-vm-dispatcher",
           "pathUsed": "vm",
           "signLength": 28,
-          "sampleSign": "7EECC1F488E7BEA225DF89C57EA12891DDF3BB4F1702B4C553F66E24"
+          "sampleSign": "60F9EC80C9DE32694D1984B260798D2185507597D48FA23C9878A101"
         }
       },
       {
@@ -146,12 +146,5 @@
       }
     ]
   },
-  "pending": [
-    {
-      "platform": "windows-x64",
-      "version": "9.9.38",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/35c0ae46/QQ_9.9.38_261207_x64_01.exe",
-      "discoveredAt": "2026-12-14T01:08:59Z"
-    }
-  ]
+  "pending": []
 }
