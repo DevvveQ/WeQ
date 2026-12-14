@@ -92,7 +92,13 @@ try {
             };
           })
           .filter(Boolean);
+        const home = document.querySelector('.app-title-bar-logo-wrap');
+        const plate = getComputedStyle(home, '::before');
         return {
+          homeBorder: getComputedStyle(home).borderRightWidth,
+          homePlate: [plate.width, plate.height, plate.borderRadius],
+          homeFill: plate.backgroundColor,
+          homeIcon: box('.app-title-bar-logo'),
           overflow: document.documentElement.scrollWidth > innerWidth + 1,
           bar: box('.app-title-bar'),
           titleLine: getComputedStyle(document.querySelector('.app-title-bar')).borderBottomWidth,
@@ -142,6 +148,12 @@ try {
   for (const row of report) assert.equal(row.overflow, false, `${row.width} 不能横向溢出`);
   for (const row of report) {
     assert.equal(row.titleLine, '0px', '标题栏下方不应出现横线');
+    assert.equal(row.homeBorder, '0px', '主页按钮旁不应出现竖线');
+    assert.deepEqual(row.homePlate, ['36px', '36px', '11px']);
+    assert.notEqual(row.homeFill, 'rgba(0, 0, 0, 0)', '主页激活时只给圆角底色着色');
+    assert.ok(row.logo.w > row.homeIcon.w && row.logo.h > row.homeIcon.h);
+    assert.equal(row.logo.x * 2 + row.logo.w, row.homeIcon.x * 2 + row.homeIcon.w);
+    assert.equal(row.logo.y * 2 + row.logo.h, row.homeIcon.y * 2 + row.homeIcon.h);
     assert.ok(row.badges.length >= 3, '必须覆盖消息、联系人及邮箱角标');
     for (const badge of row.badges) {
       assert.equal(
