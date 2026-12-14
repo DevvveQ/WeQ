@@ -2242,9 +2242,9 @@ export const bootstrapRouter = router({
     return userConfig.getSettings().mcp;
   }),
 
-  getMcpAccountGrants: procedure.query(({ ctx }) => {
+  getMcpAccountGrants: procedure.query(async ({ ctx }) => {
     if (ctx.authorize) throw new Error('请在桌面管理 MCP 授权。');
-    return desktopServiceCommand<{
+    const access = await desktopServiceCommand<{
       accounts: { configId: string; displayName: string; uin: string; static: boolean }[];
       grants: {
         id: string;
@@ -2254,6 +2254,10 @@ export const bootstrapRouter = router({
         primary?: true;
       }[];
     }>('mcp.grants', undefined, () => ({ accounts: [], grants: [] }));
+    return {
+      ...access,
+      currentConfigId: getAppContext().services?.accountConfig.getRecord()?.configId,
+    };
   }),
 
   setMcpAccountGrant: procedure.input(mcpGrantInput).mutation(({ input, ctx }) => {
