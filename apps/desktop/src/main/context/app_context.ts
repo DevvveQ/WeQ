@@ -56,6 +56,7 @@ import {
 } from '../notification_content';
 import { clientStateStore } from '../client_state_store';
 import { initBackupContext, resetBackupContextForRecovery } from './backup_context';
+import { isStartupSafeMode } from '../startup_recovery';
 import { fullModeAllowed, retireFullModeSource } from './full_mode';
 import { resolveSignerWrapper } from './signer_target';
 import { resolveBackupLocation, backupResourceRoots } from '../static_backup';
@@ -373,6 +374,7 @@ function warmupSelectedSigner(
   uin?: string,
   isCurrent: () => boolean = () => true,
 ): Promise<SignerWarmupResult | null> {
+  if (isStartupSafeMode()) return Promise.resolve(null);
   return resolveSignerWrapper(platform, uin)
     .then((wrapperPath) => {
       if (!isCurrent()) return null;
@@ -1792,7 +1794,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       return state.cached;
     }
   }
-  if (proxyEnabled || userConfig.getSetting('qqCapabilityMode') === 'complete') {
+  if (
+    !isStartupSafeMode() &&
+    (proxyEnabled || userConfig.getSetting('qqCapabilityMode') === 'complete')
+  ) {
     void logRequest('qq-sync', 'qqSync.startProxy', 'operation', async () => {
       try {
         if (proxyEnabled) await ensureQqSyncProxy(qqSyncRoot);
@@ -1856,8 +1861,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
 
   // macOS 启动时跳过未知目标的预热，待 QQ 在线能力确认运行中 QQ 后再加载同一份模块。
   // 否则先载安装旧版、再载热更新版，会重复注册 Objective-C 类并刷满原生警告。
-  if (platform.kind === 'darwin') primeSignerHints(platform.appDataRoot());
-  state.signerWarmup = warmupSelectedSigner(platform);
+  if (!isStartupSafeMode()) {
+    if (platform.kind === 'darwin') primeSignerHints(platform.appDataRoot());
+    state.signerWarmup = warmupSelectedSigner(platform);
+  }
 
   // Reading a running QQ's memory needs a ptrace attach: on linux AND macOS that
   // is gated (linux: yama ptrace_scope / root + CAP_SYS_PTRACE; macOS: root and
@@ -2274,6 +2281,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           resolvePid: resolveOnlinePid,
         },
         userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
+        userConfig.cacheDir('sysemoji'),
       );
       const favoriteImportFiles = new FileResourceService(
         session,
@@ -2293,6 +2301,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           if (!item) return null;
           return { id: item.qSid, staticUrl: item.url ?? '', apngUrl: item.advUrl ?? '' };
         },
+        emojiService,
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
       // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
@@ -2403,8 +2412,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             } satisfies LiveMessageNoticeBatch);
           }
         },
-        onLiveUpdates: ({ reads, groups, reactions, interactions, business }) => {
+        onLiveUpdates: ({ reads, groups, joins, reactions, interactions, business }) => {
           if (this.account !== session) return;
+          if (joins?.length) groupInfo.observeJoins(joins);
           this.services?.unreadInfo.observeProxyReads(reads);
           this.services?.interactionBadges.observeProxyConversations(interactions);
           for (const { groupCode, sequence } of reactions)
@@ -2710,6 +2720,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // Built-in system-emoji resource dir — HTML export copies the 小黄脸
             // face images used by the conversation into the bundle so they render.
             emojiDir: platform.emojiResourceDir(session.context.uin),
+            emojiCacheDir: sysEmojiDownload.root(),
             // Platform-resolved nt_data (correct per-OS; linux has no `nt_qq`
             // middle segment). Preferred over deriving it from accountDir.
             ...(platform.ntDataDir(session.context.uin)
@@ -3506,6 +3517,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         staticPlatform,
         undefined,
         userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
+        userConfig.cacheDir('sysemoji'),
       );
       const favoriteImportFiles = new FileResourceService(
         session,
@@ -3519,6 +3531,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         staticPlatform,
         userConfig.cacheDir('sysemoji'),
+        undefined,
+        emojiService,
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库
       // （静态账号需要同一账号的 QQ 在线时才能拉取，与聊天页一致）。
@@ -3783,6 +3797,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // Built-in system-emoji resource dir (may be absent for a static
             // account — HTML export then skips face images gracefully).
             emojiDir: staticPlatform.emojiResourceDir(session.context.uin),
+            emojiCacheDir: sysEmojiDownload.root(),
             decodeSilk: (silk: string, dest: string) =>
               import('../voice').then((m) => m.decodeSilkToFile(silk, dest)),
             transcribe: transcribeSilk,
@@ -4701,6 +4716,7 @@ export async function awaitSignerWarmup(): Promise<SignerWarmupResult | null> {
  * 命中缓存就只 dlopen + 校验，否则完整扫描并写回缓存；macOS 只选当前账号的实载模块。
  */
 export async function rescanSigner(): Promise<SignerWarmupResult | null> {
+  if (isStartupSafeMode()) throw new Error('安全模式下暂停签名器扫描，请正常重启后重试。');
   const state = runtimeState();
   const platform = requirePlatform();
   const ctx = getAppContext();

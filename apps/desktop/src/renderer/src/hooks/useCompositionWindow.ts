@@ -16,6 +16,7 @@ export function prefersInlineToolWindow() {
 }
 
 export type ToolWindowName =
+  | 'weq-image-preview'
   | 'weq-compose'
   | 'weq-db-repair'
   | 'weq-call'

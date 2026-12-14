@@ -31,6 +31,7 @@ declare global {
     cleanupMenuTasks: (count: number) => void;
   }
 }
+useThemeStore.getState().setComponentStyle('yunli');
 window.cleanupTheme = (dark, accent) => {
   useThemeStore.getState().setPreference(dark ? 'dark' : 'light');
   useThemeStore.getState().setAccent(accent);
@@ -68,7 +69,8 @@ function TaskMenu() {
         open={Boolean(anchor)}
         presentation="popover"
         anchor={anchor}
-        width={expanded ? 1000 : 392}
+        anchorPlacement="above"
+        width={expanded ? 1100 : 366}
         className={`weq-workspace-menu ${expanded ? 'is-expanded' : 'is-compact'}`}
         onClose={() => setAnchor(null)}
         title="任务"

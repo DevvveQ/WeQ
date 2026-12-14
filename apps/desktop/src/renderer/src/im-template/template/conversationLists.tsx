@@ -918,7 +918,7 @@ export function ConversationList({
           scrollAlign={scrollToFocus ? undefined : directory?.locate?.align}
           onNearEnd={hasMore && !loadingMore ? onLoadMore : undefined}
           className="weq-conversation-window"
-          renderItem={(conversation) => {
+          renderItem={(conversation, index) => {
             const active = conversation.id === activeConversationId;
             const updatedAt = conversation.updatedAt;
             const unreadCount = conversation.unreadCount ?? 0;
@@ -990,7 +990,18 @@ export function ConversationList({
                   }.muted,
                 );
             const reminderTone = muted ? 'muted' : 'notice';
+            const typingLabel =
+              conversation.type === 'direct' && !conversation.generated
+                ? directory?.typingBadges?.get(conversation.id)
+                : undefined;
             const pinned = isPinned(conversation, preferences);
+            // 用过滤后的真实相邻项判断边界，虚拟窗口滚动时不会在截断处多出圆角。
+            const startsPinGroup =
+              pinned && (index === 0 || !isPinned(filtered.rows[index - 1]!, preferences));
+            const endsPinGroup =
+              pinned &&
+              (index === filtered.rows.length - 1 ||
+                !isPinned(filtered.rows[index + 1]!, preferences));
             const virtualRow = directory?.virtual.find((item) => item.id === conversation.id);
             const canOpenContextMenu = conversation.type !== 'merged' || Boolean(directory?.onPin);
 
@@ -1009,6 +1020,8 @@ export function ConversationList({
                     'conversation-row',
                   ),
                   pinned && 'pinned',
+                  startsPinGroup && 'pin-start',
+                  endsPinGroup && 'pin-end',
                   locateHighlight?.id === conversation.id && 'is-locate-target',
                   selectionMode && rowSelectedIds.has(conversation.id) && 'is-multiselected',
                   contextTargetIds.has(conversation.id) && 'is-context-target',
@@ -1196,6 +1209,14 @@ export function ConversationList({
                         count={unreadCount}
                         tone={reminderTone}
                         className="row-unread"
+                      />
+                    ) : typingLabel ? (
+                      <ReminderDot
+                        className="row-unread"
+                        tone={reminderTone}
+                        role="img"
+                        aria-label={typingLabel}
+                        title={typingLabel}
                       />
                     ) : conversation.type !== 'merged' &&
                       directory?.interactionBadges?.has(

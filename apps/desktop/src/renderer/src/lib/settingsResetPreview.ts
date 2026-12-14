@@ -48,6 +48,7 @@ const labels: Record<string, string> = {
   wash: '淡洗染',
   telegram: '电报墙',
   qqnt: 'QQ NT',
+  yunli: '云离',
   classic: '简约',
   minimal: '简约',
   retro: '立体',

@@ -82,7 +82,7 @@ export function ChatImageCacheSettings({ embedded = false }: { embedded?: boolea
     <>
       <Row
         settingId="chat-image-cache"
-        desc="按解码后像素估算，优先保留最近查看的图片与表情，超额时淘汰离屏项。0 表示不保留离屏预览。可见图片和动画额外帧可能使实际内存高于预算。"
+        desc="设为 0 时不缓存屏幕外的预览。可见图片和动画可能占用额外内存。"
         control={
           <MemoryBudgetInput
             label="图片预览内存预算"
@@ -131,7 +131,7 @@ export function ChatMessagePrewarmSettings() {
   return (
     <Row
       settingId="chat-message-prewarm"
-      desc="用于桌面长聊天提前准备完整消息。按消息行和媒体像素估算。设为 0 关闭预热。"
+      desc="设为 0 关闭预热。"
       control={
         <MemoryBudgetInput
           label="完整消息预热内存预算"

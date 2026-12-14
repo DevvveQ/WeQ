@@ -152,7 +152,7 @@ html .weq-workspace-page > :where([data-page-snapshot]) > :first-child {
 @keyframes weq-centered-dialog-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
+    transform: translateY(3px) scale(0.99);
   }
   to {
     opacity: 1;

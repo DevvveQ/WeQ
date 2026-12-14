@@ -4,6 +4,7 @@ import { floatingWindowTypeOption } from './linux_window_backend';
 import { windowDecorationOptions } from './window_controls_events';
 import { readGroupResourceWindowName } from '../shared/group_resource_window';
 import { MONITOR_WINDOWS } from '../shared/monitor_window';
+import { IMAGE_PREVIEW_WINDOW } from '../shared/image_preview_window';
 import { DATABASE_BROWSER_WINDOW } from '../shared/database_window';
 import { TOOL_WINDOW_CLOSE_REQUEST } from '../shared/tool_window_close';
 
@@ -81,7 +82,7 @@ export function applicationToolPopupOptions(
 ): BrowserWindowConstructorOptions | null {
   const monitor =
     url === 'about:blank'
-      ? [...Object.values(MONITOR_WINDOWS), DATABASE_BROWSER_WINDOW].find(
+      ? [...Object.values(MONITOR_WINDOWS), DATABASE_BROWSER_WINDOW, IMAGE_PREVIEW_WINDOW].find(
           (item) => item.name === frameName,
         )
       : undefined;

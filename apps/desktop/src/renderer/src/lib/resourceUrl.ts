@@ -69,6 +69,24 @@ export function mediaUrl(kind: string, params: Record<string, string | number>):
   return remoteCachedResource(`${MEDIA_PREFIX}${kind}?${q.toString()}`);
 }
 
+/** 转发视频的封面可能与原片不同名，封面请求始终使用独立的令牌。 */
+export function videoCoverUrl(data: Record<string, unknown>, time: number, interactive = false) {
+  const cover = typeof data.coverFileName === 'string' ? data.coverFileName : '';
+  // 旧版 videoFile 可能只有缩略图的 MD5。
+  const hash =
+    typeof data.channelParams === 'string' && /^[a-f0-9]{32}$/i.test(data.channelParams)
+      ? data.channelParams
+      : '';
+  return mediaUrl('video', {
+    t: time,
+    name: String(data.fileName ?? ''),
+    v: 'thumb',
+    token: String(data.videoToken ?? ''),
+    ...(cover || hash ? { cover: cover || hash } : {}),
+    ...(interactive ? { intent: 'interactive' } : {}),
+  });
+}
+
 /** 仅用户打开的预览升级为主动请求，不把列表候选源也标成主动下载。 */
 export function interactiveMediaUrl(src: string): string {
   try {

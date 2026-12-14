@@ -20,7 +20,7 @@
 .composer.has-extensions > .composer-quote-slot {
   grid-row: 3;
 }
-.composer.has-extensions > :is(.composer-editor, .voice-panel, .flash-composer) {
+.composer.has-extensions > :is(.composer-editor, .voice-panel) {
   grid-row: 4;
 }
 

@@ -785,9 +785,7 @@ describe('设置归位后的实际页面', () => {
       expect(f.host.textContent).not.toContain('QQ 空间设置');
       f.render('call-recording');
       expect(f.body().querySelector('h3')?.textContent).toBe('通话与录音');
-      expect(f.body().querySelector('.weq-set-desc')?.textContent).toBe(
-        '配置通话连接方式、录音内容与保存位置。',
-      );
+      expect(f.body().querySelector('.weq-set-head .weq-set-desc')).toBeNull();
       expect(f.body().textContent).toContain('录音来源');
       expect(f.body().textContent).toContain('同时录电脑声音');
       expect(f.body().textContent).toContain('禁用 P2P 直连');

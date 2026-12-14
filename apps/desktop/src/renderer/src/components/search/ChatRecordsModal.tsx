@@ -14,7 +14,7 @@ import {
   type HTMLAttributes,
   type ReactElement,
 } from 'react';
-import { CalendarDays, LocateFixed, Search, SearchX, X } from 'lucide-react';
+import { CalendarDays, LocateFixed, Regex, Search, SearchX, X } from 'lucide-react';
 import { ChatRecordsHeader } from './ChatRecordsHeader';
 import { RecordSearchCalendar } from './RecordSearchCalendar';
 import { RecordSenderAvatar, RecordSenderPicker, type RecordSender } from './RecordSenderPicker';
@@ -157,7 +157,8 @@ export function ChatRecordsModal({
   const [localKeyword, setKeyword] = useState(initialKeyword);
   const embedded = embeddedKeyword !== undefined;
   const keyword = embeddedKeyword ?? localKeyword;
-  const trimmedKeyword = keyword.trim();
+  const [regex, setRegex] = useState(false);
+  const trimmedKeyword = regex ? keyword : keyword.trim();
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [senderOpen, setSenderOpen] = useState(false);
   const calendarAnchor = useRef<HTMLButtonElement>(null);
@@ -194,11 +195,12 @@ export function ChatRecordsModal({
     () => ({
       senders: senders.length ? senders.map(({ id }) => id) : undefined,
       keyword: trimmedKeyword || undefined,
+      ...(regex && trimmedKeyword ? { regex: true } : {}),
       recordType: category || undefined,
       start: startDay ? daySeconds(startDay) : undefined,
       end: endDay ? daySeconds(endDay) + 86399 : undefined,
     }),
-    [senders, trimmedKeyword, category, startDay, endDay],
+    [senders, trimmedKeyword, regex, category, startDay, endDay],
   );
   const [scanProgress, setScanProgress] = useState<{ filter: typeof filter; day: string }>();
   const scannedDay = scanProgress?.filter === filter ? scanProgress.day : '';
@@ -553,7 +555,11 @@ export function ChatRecordsModal({
     setMsgTotal(0);
     setBrowseHasMore(false);
     setMsgLoading(true);
-    void queryMessages(0, signal)
+    const delay = filter.regex
+      ? new Promise<void>((resolve) => window.setTimeout(resolve, 280))
+      : Promise.resolve();
+    void delay
+      .then(() => (signal.aborted ? undefined : queryMessages(0, signal)))
       .then((r) => {
         if (signal.aborted || !r) return;
         setMsgLimited(Boolean(r.limited));
@@ -893,9 +899,12 @@ export function ChatRecordsModal({
   const mediaType = category === 'media' || category === 'emoji' ? category : undefined;
   const highlightRichText = useRecordMatchHighlight(
     msgScrollRef,
-    hasSearch && !mediaType && !suspended ? trimmedKeyword : '',
+    hasSearch && !regex && !mediaType && !suspended ? trimmedKeyword : '',
   );
-  const highlighter = useMemo(() => createSearchHighlighter(trimmedKeyword), [trimmedKeyword]);
+  const highlighter = useMemo(
+    () => createSearchHighlighter(regex ? '' : trimmedKeyword),
+    [regex, trimmedKeyword],
+  );
   if (suspended) return null;
   const dateLabel = startDay
     ? endDay && endDay !== startDay
@@ -978,16 +987,28 @@ export function ChatRecordsModal({
             <input
               type="search"
               value={keyword}
-              maxLength={512}
+              maxLength={regex ? 256 : 512}
               aria-label="搜索本会话"
               onChange={(event) => {
                 setKeyword(event.target.value);
                 setLocateDay('');
                 setDayNotice('');
               }}
-              placeholder="搜索本会话"
+              placeholder={regex ? '输入正则表达式' : '搜索本会话'}
               data-weq-autofocus
             />
+            {fixed && !localSource && (
+              <button
+                type="button"
+                className="weq-regex-toggle"
+                aria-label="正则搜索本会话"
+                title="正则搜索本会话（忽略大小写）"
+                aria-pressed={regex}
+                onClick={() => setRegex((value) => !value)}
+              >
+                <Regex size={16} aria-hidden />
+              </button>
+            )}
             {keyword ? (
               <button
                 type="button"

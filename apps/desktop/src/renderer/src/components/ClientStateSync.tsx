@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { useToast } from './Toast.shared';
 import { displayPreferenceKeys } from '@weq/service/client-preferences';
 import type { SettingsChange } from '@weq/service/settings-changes';
 import { client, trpc } from '../trpc/client';
@@ -166,7 +166,7 @@ export function ClientStateSync() {
   const uin = useViewState((state) => state.openedUin);
   const config = trpc.account.getAccountConfig.useQuery(undefined, { enabled: Boolean(uin) });
   const saveError = useClientPreferences((state) => state.error);
-  const [readFailed, setReadFailed] = useState(false);
+  const [readFailures, setReadFailures] = useState(0);
   const refreshPreferences = useRef<(() => void) | null>(null);
   const configId = config.data?.uin === uin ? config.data.configId : undefined;
   useEffect(() => {
@@ -178,12 +178,12 @@ export function ClientStateSync() {
       if (initialize) {
         initialize = false;
         await initializePreferences().then(
-          () => active && setReadFailed(false),
+          () => active && setReadFailures(0),
           (error) =>
             active &&
             !remoteWorkspaceCheckPending() &&
             !isWebTransportError(error) &&
-            setReadFailed(true),
+            setReadFailures((count) => count + 1),
         );
       } else {
         await client.clientState.snapshot
@@ -191,7 +191,7 @@ export function ClientStateSync() {
           .then((snapshot) => {
             if (active) {
               acceptPreferences(snapshot);
-              setReadFailed(false);
+              setReadFailures(0);
             }
           })
           .catch(() => {});
@@ -283,33 +283,35 @@ export function ClientStateSync() {
       bindAccountState(null);
     };
   }, [uin, configId, utils]);
-  const error = saveError || (!checkingWorkspace && readFailed ? '共享设置读取失败' : '');
-  if (!error) return null;
-  return (
-    <div role="status" className="weq-sync-status">
-      <span>{error}</span>
-      <button
-        type="button"
-        onClick={() => {
+  useEffect(() => {
+    const key = 'client-preferences-sync';
+    const toast = useToast.getState();
+    if (!saveError && (checkingWorkspace || !readFailures)) return;
+    toast.push({
+      key,
+      appWide: true,
+      system: false,
+      tone: 'error',
+      event: 'failure',
+      title: saveError ? '设置未保存' : '共享设置读取失败',
+      summary: saveError ? '已保留你的更改，请重试。' : '请检查连接后重试。',
+      detail: saveError || undefined,
+      ttl: 0,
+      action: {
+        label: '重试',
+        showLabel: true,
+        keepOpen: true,
+        run: () => {
           if (saveError) retryPreferences();
           refreshPreferences.current?.();
-        }}
-      >
-        <RefreshCw size={14} />
-        重试
-      </button>
-      <button
-        type="button"
-        className="weq-sync-status-close"
-        aria-label="关闭提示"
-        title="关闭提示"
-        onClick={() => {
-          setReadFailed(false);
-          if (saveError) useClientPreferences.setState({ error: '' });
-        }}
-      >
-        <X size={16} aria-hidden="true" />
-      </button>
-    </div>
-  );
+        },
+      },
+      onManualDismiss: () => {
+        setReadFailures(0);
+        if (saveError) useClientPreferences.setState({ error: '' });
+      },
+    });
+    return () => toast.resolve(key);
+  }, [saveError, checkingWorkspace, readFailures]);
+  return null;
 }

@@ -5,7 +5,7 @@ import { layoutMotionTiming } from '../lib/layoutMotion';
 export function useClosingContent<T>(
   value: T | null,
   scope: string | number | undefined,
-  duration = layoutMotionTiming.duration,
+  duration: number = layoutMotionTiming.duration,
 ) {
   const [last, remember] = useState({ value, scope });
   if (last.scope !== scope || (value !== null && last.value !== value)) remember({ value, scope });

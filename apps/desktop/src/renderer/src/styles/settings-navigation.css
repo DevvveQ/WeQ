@@ -131,3 +131,49 @@ html[data-theme] .weq-settings-dialog :is(.weq-settings-nav-item, .weq-set-iconb
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -2px;
 }
+
+/* 桌面设置的目录和右侧内容独立滚动，底色只留在栏之间。 */
+html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .weq-workspace-page
+  .weq-settings-dialog {
+  gap: var(--weq-pane-gap, 8px);
+  background: var(--weq-qqnt-chrome, var(--weq-bg-app));
+
+  & > .weq-settings-nav,
+  & > .weq-settings-pages {
+    border: 0;
+    border-radius: var(--weq-pane-radius);
+    background: var(--weq-qqnt-canvas, var(--background));
+  }
+
+  & .weq-settings-nav-item {
+    border-radius: 10px;
+  }
+}
+
+html[data-theme][data-component-style='yunli']
+  :is(.weq-settings-dialog, .weq-tool-modal, .weq-window-content) {
+  --weq-skin-input-radius: var(--weq-radius-control, 9px);
+
+  &
+    :is(
+      .weq-set-btn,
+      .weq-set-iconbtn,
+      .weq-settings-theme-option,
+      .weq-segmented,
+      .weq-segmented > button,
+      .weq-set-input,
+      .weq-select-trigger,
+      .weq-overview-tile,
+      .weq-onebot-server-card
+    ) {
+    border-radius: var(--weq-radius-control);
+  }
+
+  & :is(.weq-overview-metrics, .weq-overview-card, .weq-overview-presets) {
+    border-radius: var(--weq-radius-card);
+  }
+
+  & .weq-segmented > button {
+    border-radius: calc(var(--weq-radius-control) - 3px);
+  }
+}

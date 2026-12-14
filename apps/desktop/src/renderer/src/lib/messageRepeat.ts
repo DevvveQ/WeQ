@@ -3,7 +3,7 @@ import { FaceSubType } from '@weq/codec';
 import { cleanNtPath, codecElementToSeg, segToSendElement } from '../components/mergeForward/model';
 import type { ComposerSendPlan, SuperStickerEntry } from '../im-template/template/composerSend';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
-import { localFileUrl, mediaUrl } from './resourceUrl';
+import { localFileUrl, mediaUrl, videoCoverUrl } from './resourceUrl';
 import { flashPicUrl } from './cdn';
 
 /** 本地路径经账号代理验证；路径失效时回退消息图片代理，不直接读取路径字符串。 */
@@ -15,8 +15,27 @@ export async function repeatImageSources(
 ): Promise<Map<RepeatElement, Uint8Array>> {
   const result = new Map<RepeatElement, Uint8Array>();
   for (const element of elements) {
-    if (element.type !== 'pic') continue;
     const data = element.data ?? {};
+    if (element.type === 'video' || element.type === 'bubbleVideo') {
+      // 秒传复用原视频的指纹，但封面仍需单独上传。缺图不能阻断转发。
+      if (text(data.thumbLocalPath)) continue;
+      try {
+        const response = await fetch(videoCoverUrl(data, time, true), { signal });
+        const limit = 2 * 1024 * 1024;
+        if (!response.ok || Number(response.headers.get('content-length')) > limit) continue;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (
+          bytes.length <= limit &&
+          ((bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
+            (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47))
+        )
+          result.set(element, bytes);
+      } catch {
+        signal?.throwIfAborted();
+      }
+      continue;
+    }
+    if (element.type !== 'pic') continue;
     const url = isFlashPhoto(element)
       ? flashPicUrl(text(data.fileToken), 0)
       : mediaUrl('pic', {
@@ -193,10 +212,7 @@ function repeatElementSegment(element: RepeatElement) {
       text(data.localPath)
         ? { filePath: cleanNtPath(text(data.localPath)) }
         : {}),
-      // 封面路径不能冒充视频原文件；圆形视频复用视频资源转换，但发送类型单独保留。
-      ...(['video', 'bubbleVideo'].includes(element.type ?? '')
-        ? { videoCoverLocalPath: undefined, fileThumbLocalPath: undefined }
-        : {}),
+      // 圆形视频复用视频资源转换，发送时保留原始类型。
       kind: element.type === 'bubbleVideo' ? 'video' : element.type,
       ...(element.type === 'mface' ? { marketEmoticonId: data.marketEmoticonIdHex } : {}),
     },
@@ -359,11 +375,12 @@ function sendElement(
   const segment = repeatElementSegment(element);
   if (!segment || segment.t === 'opaque' || segment.t === 'node')
     throw new Error(`此类内容尚不能等价重发：${element.type ?? '未知元素'}`);
-  if (segment.t === 'video' && text(data.thumbLocalPath))
-    segment.thumbPath = cleanNtPath(text(data.thumbLocalPath));
-  if (element.type === 'bubbleVideo' && segment.t === 'video') {
+  if (segment.t === 'video') {
     const video = segToSendElement(segment);
-    if (video.kind !== 'video') throw new Error('圆形视频转换失败');
+    if (video.kind !== 'video') throw new Error('视频转换失败');
+    const thumb = images.get(element);
+    if (thumb) video.thumb = thumb;
+    if (element.type !== 'bubbleVideo') return video;
     return {
       ...video,
       kind: 'bubbleVideo',

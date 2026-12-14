@@ -1,3 +1,11 @@
+html[data-component-style='yunli'] .app-rail {
+  --weq-rail-radius: 12px;
+  --weq-rail-glyph: 27px;
+}
+html[data-component-style='yunli'][data-weq-layout='single'] .app-rail {
+  --weq-rail-glyph: 23px;
+}
+
 /* 内容入口和底部菜单共用按钮样式，数字角标不参与入口尺寸规则。 */
 html .weq-rail-button,
 html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button {
@@ -7,15 +15,15 @@ html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button {
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--weq-rail-radius, 6px);
   background: transparent;
   color: var(--weq-fg-secondary);
   box-shadow: none;
   -webkit-app-region: no-drag;
   cursor: pointer;
   transition:
-    color 120ms ease,
-    background-color 120ms ease;
+    color var(--weq-motion-switch) ease-out,
+    background-color var(--weq-motion-switch) ease-out;
 }
 
 html .weq-rail-button {
@@ -50,25 +58,45 @@ html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button:focus-vi
 }
 
 html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button .rail-tab-icon {
-  width: 22px;
-  height: 22px;
+  width: var(--weq-rail-glyph, 22px);
+  height: var(--weq-rail-glyph, 22px);
   overflow: visible;
   border-radius: 0;
 }
 
 html .weq-rail-button > svg,
 html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button .rail-tab-icon > svg {
-  width: 22px;
-  height: 22px;
+  width: var(--weq-rail-glyph, 22px);
+  height: var(--weq-rail-glyph, 22px);
 }
 
-html .weq-rail-button svg.lucide,
-html .app-shell .app-rail .weq-rail-button .rail-tab-icon svg.lucide {
+html:where(:not([data-component-style='yunli'])) .weq-rail-button svg.lucide,
+html:where(:not([data-component-style='yunli']))
+  .app-shell
+  .app-rail
+  .weq-rail-button
+  .rail-tab-icon
+  svg.lucide {
   stroke-width: 1.75px;
 }
 
-html .app-shell .app-rail .weq-rail-button .rail-tab-icon svg.lucide * {
+html:where(:not([data-component-style='yunli']))
+  .app-shell
+  .app-rail
+  .weq-rail-button
+  .rail-tab-icon
+  svg.lucide
+  * {
   fill: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-rail .weq-rail-button :is(.rail-tab-icon, svg) {
+    transition: scale var(--weq-motion-switch) var(--weq-motion-ease);
+  }
+  .app-rail .weq-rail-button:active:not(:disabled) > :is(.rail-tab-icon, svg) {
+    scale: 0.93;
+  }
 }
 
 html .app-shell .app-rail .weq-rail-button .rail-tab-icon::before,
@@ -134,30 +162,42 @@ html[data-theme='dark']
   scrollbar-width: thin;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-nav .rail-mobile-settings {
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  .rail-mobile-settings {
   display: grid;
 }
 
-:where(html[data-weq-layout='single']) .rail-message-entry {
+html[data-component-style='yunli'][data-weq-layout='single'] .rail-message-entry {
   width: 100%;
   height: 100%;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-groups {
+html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-groups {
   overflow-x: auto;
   overflow-y: hidden;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-nav {
+html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-nav {
   grid-template-columns: none;
   grid-auto-flow: column;
   grid-auto-columns: minmax(64px, 1fr);
   gap: 0;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-nav button:not(.rail-message-badge),
-:where(html[data-weq-layout='single']) .app-shell .rail-nav button.rail-tab-messages,
-:where(html[data-weq-layout='single']) .app-shell .rail-nav button.rail-tab-contacts {
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  button:not(.rail-message-badge),
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  button.rail-tab-messages,
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  button.rail-tab-contacts {
   width: 100%;
   height: 100%;
 }
@@ -177,7 +217,7 @@ html:where([data-weq-layout='single'])
   right: calc(50% - 20px);
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-label {
+html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-label {
   max-width: 100%;
   white-space: nowrap;
   font-size: 11px;

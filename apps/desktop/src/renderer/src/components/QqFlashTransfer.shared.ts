@@ -18,6 +18,8 @@
  * 元素、没有 filesetId，只有一条带分享短码的纯文本，不走浏览弹窗。
  */
 
+import { FLASH_PREVIEW_MAX_BYTES, isFlashPreviewImage } from '../../../shared/flash_transfer';
+
 // ---- parsing (ported from the demo) --------------------------------------
 
 /** Pull the `json` param out of the `[闪传](mqqapi://markdown/node?...)` link. */
@@ -37,12 +39,14 @@ function parseMqqUrlJson(rawStr: string): Record<string, unknown> | null {
 /** 万能打平：递归把嵌套的 rich-ui 属性树压成 viewId → node 强索引字典。 */
 function flattenAttributes(
   attrArray: unknown,
-  dict: Record<string, Record<string, unknown>> = {},
+  dict: Record<string, Record<string, unknown>> = Object.create(null),
+  depth = 0,
 ): Record<string, Record<string, unknown>> {
-  if (!Array.isArray(attrArray)) return dict;
+  if (!Array.isArray(attrArray) || depth > 24) return dict;
   for (const item of attrArray as Array<Record<string, unknown>>) {
-    if (item && typeof item.viewId === 'string') dict[item.viewId] = item;
-    if (item?.attributes) flattenAttributes(item.attributes, dict);
+    if (item && typeof item.viewId === 'string' && Object.hasOwn(item, 'viewId'))
+      dict[item.viewId] = item;
+    if (item?.attributes) flattenAttributes(item.attributes, dict, depth + 1);
   }
   return dict;
 }
@@ -66,7 +70,7 @@ export function parseFlashTransfer(markdownContent: string): FlashTransferView |
   const attrs = rawJson?.attributes as Record<string, unknown> | undefined;
   if (!attrs) return null;
 
-  const top = attrs.attributes;
+  const top = Array.isArray(attrs) ? attrs : attrs.attributes;
   const ui = flattenAttributes(top);
   const fileRoute = Array.isArray(top)
     ? (top as Array<Record<string, unknown>>).find((i) => i?.viewId === 'file')
@@ -77,16 +81,52 @@ export function parseFlashTransfer(markdownContent: string): FlashTransferView |
 
   return {
     title: str(ui.title, 'text') || '未知文件',
-    coverImg: str(ui.image, 'src'),
-    failedSrc: str(ui.image, 'failedSrc'),
+    coverImg: str(ui.image, 'src') || str(ui.cover, 'src') || str(ui.thumbnail, 'src'),
+    failedSrc: str(ui.image, 'failedSrc') || str(ui.cover, 'failedSrc'),
     tailIcon: str(ui.tailIcon, 'src'),
     tailText: str(ui.tailText, 'text') || 'QQ闪传',
     descText: str(ui.desc, 'text'),
-    schema: typeof fileRoute?.schema === 'string' ? (fileRoute.schema as string) : '',
+    schema: str(fileRoute ?? ui.file, 'schema'),
   };
 }
 
 /** Short title for the conversation-list preview (null if not a flash card). */
 export function flashTransferTitle(markdownContent: string): string | null {
   return parseFlashTransfer(markdownContent)?.title ?? null;
+}
+
+/** 限定到卡片图片字段。文件下载链接、原片路径和文件 ID 都不能拿来作封面。 */
+export function flashCoverSources(
+  view: FlashTransferView | null,
+  info: Record<string, unknown>,
+  preview?: (size: number) => string,
+) {
+  const thumb = info.thumbAlt as { urlInfo?: { url?: unknown } } | undefined;
+  const validSource = (value: unknown) => {
+    const src = typeof value === 'string' ? value.trim() : '';
+    return /^https?:\/\/[^\s]+$/i.test(src) ||
+      (src.length < 1500000 && /^data:image\/(?:png|jpeg);base64,[\w+/]+=*$/i.test(src))
+      ? src
+      : '';
+  };
+  const images = new Set([view?.coverImg, thumb?.urlInfo?.url].map(validSource).filter(Boolean));
+  // QQ 可能把默认文件夹同时填入 image.src、thumbAlt 和 failedSrc。
+  // 占位图本身可以正常加载，不能等到 img.onerror 才去查文件集。
+  const placeholder = validSource(view?.failedSrc);
+  if (placeholder) images.delete(placeholder);
+  if (preview && ![...images].some((src) => src.startsWith('data:'))) {
+    const name = String(info.thumbnailName || view?.title || '');
+    const size = Number(info.fileBytes);
+    const smallImage =
+      isFlashPreviewImage(name) &&
+      Number.isSafeInteger(size) &&
+      size > 0 &&
+      size <= FLASH_PREVIEW_MAX_BYTES;
+    // 有地址也可能加载失败。先试真实配图，再查当前账号下的文件集缓存，最后才用默认图。
+    // 大文件传 0 只读本地缓存，不会自动拉取原件。
+    if (placeholder || isFlashPreviewImage(name) || images.size)
+      images.add(preview(smallImage ? size : 0));
+  }
+  if (placeholder) images.add(placeholder);
+  return [...images];
 }

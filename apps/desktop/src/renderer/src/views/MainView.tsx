@@ -2,6 +2,7 @@
  * 主聊天工作区：连接页面外壳、业务动作与工具视图。
  * 消息窗口、草稿、目录及 DTO 投影分别由 workspace/ 下的模块维护。
  */
+import { videoCoverBytes } from '../lib/videoCover';
 import type { ProfilePoint } from '../lib/profileCardMotion';
 import { usePendingTransfers } from './workspace/usePendingTransfers';
 import { useMessageWindowState } from './workspace/useMessageWindowState';
@@ -124,6 +125,8 @@ import {
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
 import { InputStatusHistory } from '../components/InputStatus';
+import { RegexResults } from '../components/search/RegexResults';
+import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
 import {
   useGroupNoticeInbox,
@@ -1876,6 +1879,7 @@ function MainWorkspace(): ReactElement {
   });
   // 按 key 细粒度订阅偏好：任意偏好写入或账号状态快照同步不再重渲染整个 MainView。
   const showInteractionBadge = usePreferenceValue('showInteractionBadge');
+  const showTypingBadge = usePreferenceValue('showTypingBadge');
   const showRecallBanner = useNotificationPolicy((state) => state.events.recall.banner);
   const interactionBadges = useConversationInteractionBadges(
     pinSession.binding,
@@ -3719,13 +3723,9 @@ function MainWorkspace(): ReactElement {
           // 剥掉 `::NTOSFull::` 虚拟前缀再判断 —— 带前缀的「路径」不是真文件，
           // 当成 existing 会既找不到缓存、又在发送时 ENOENT。
           const existing = cleanNtPath(
-            kind === 'pic'
-              ? text(el.localPath) || text(el.filePath)
-              : kind === 'ptt'
-                ? text(el.filePath)
-                : text(el.filePath) || text(el.videoCoverLocalPath) || text(el.fileThumbLocalPath),
+            kind === 'pic' ? text(el.localPath) || text(el.filePath) : text(el.filePath),
           );
-          if (existing) return;
+          if (existing && kind !== 'video') return;
           const name = text(el.fileName).trim();
           if (!name) return;
           const type = kind === 'pic' ? (Number(el.subType) === 1 ? 'emoji' : 'pic') : kind;
@@ -3735,8 +3735,21 @@ function MainWorkspace(): ReactElement {
               name,
               kind: type,
             });
-            // 图片（含自定义表情）读 localPath；语音 / 视频 / 文件读 filePath —— 两个
-            // 都写上，卖导入函数不必再关心哪种媒体读哪个字段。
+            if (kind === 'video') {
+              // 原片和封面各自查找，只使用当前账号缓存返回的封面路径。
+              const cover = text(el.coverFileName).trim();
+              const separate =
+                cover && cover !== name
+                  ? await client.account.mediaResource.findLocalFile.query({
+                      t: sendTimeMs,
+                      name: cover,
+                      kind,
+                    })
+                  : undefined;
+              el.thumbLocalPath = separate?.thumb ?? hit.thumb;
+              if (existing) return;
+            }
+            // 图片读 localPath，语音、视频读 filePath。
             const found = hit.source ?? (type === 'emoji' ? hit.thumb : null);
             if (found) {
               el.localPath = found;
@@ -7394,6 +7407,7 @@ function MainWorkspace(): ReactElement {
     ],
   );
 
+  const [regexSearch, setRegexSearch] = useState(false);
   const searchQuery = shell.query.trim();
   const searchAccountKey = noticeAccountKey || openedUin;
   const [searchResourceGroup, setSearchResourceGroup] = useState<{
@@ -7407,7 +7421,7 @@ function MainWorkspace(): ReactElement {
   const searchOpenedSettings = useRef<string | null>(null);
   const returnFromSearchTarget = useRef(false);
   const globalSearch = useGlobalSearch(
-    searchQuery,
+    regexSearch ? '' : searchQuery,
     searchCategories,
     searchAccountKey,
     searchSources,
@@ -9816,6 +9830,9 @@ function MainWorkspace(): ReactElement {
           {
             kind: 'bubbleVideo',
             source,
+            ...('coverDataUrl' in meta && meta.coverDataUrl
+              ? { thumb: videoCoverBytes(meta.coverDataUrl) }
+              : {}),
             ...(meta.duration !== undefined ? { duration: meta.duration } : {}),
             ...(meta.width !== undefined ? { width: meta.width } : {}),
             ...(meta.height !== undefined ? { height: meta.height } : {}),
@@ -9933,6 +9950,7 @@ function MainWorkspace(): ReactElement {
         files: payload.files.map((file) => ({ path: file.path, name: file.name })),
         ...(payload.name.trim() ? { name: payload.name.trim() } : {}),
         ...(payload.coverDataUrl ? { coverBase64: payload.coverDataUrl } : {}),
+        ...(payload.previewDataUrl ? { previewBase64: payload.previewDataUrl } : {}),
       });
       // 给乐观卡片补上 filesetId（自己点开也能看文件），并打上对账签名。
       // Windows / 安卓端回来的真卡片带 filesetUuid；Linux / 鸿蒙端被服务端降级成纯文本，
@@ -10525,11 +10543,24 @@ function MainWorkspace(): ReactElement {
     foregroundConversation:
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
+  const inputBadges = useInputBadges(
+    showTypingBadge ? messageScope : '',
+    recentContactsByUid,
+    messagesTabActive &&
+      isDirect &&
+      !interactionViewportLocked &&
+      !settingsOpen &&
+      !dressUpOpen &&
+      !(mobileLayout && mobileConversationList)
+      ? selectedUid
+      : '',
+  );
   const qqPeerTyping = useQqLiveBusiness(
     pinSession.binding,
     selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
     user?.uid ?? '',
     notifyInput,
+    inputBadges.record,
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
@@ -12278,6 +12309,13 @@ function MainWorkspace(): ReactElement {
               setSearchResourceGroup(null);
               shell.setQuery(query);
             }}
+            regexSearch={regexSearch}
+            onRegexSearch={(enabled) => {
+              searchReturn.clear();
+              setRegexSearch(enabled);
+              setSearchResourceGroup(null);
+              setSearchDismissed(false);
+            }}
             onSearchFocus={() => {
               setSearchFocused(true);
               setSearchDismissed(false);
@@ -12286,7 +12324,20 @@ function MainWorkspace(): ReactElement {
             // 搜索框下方的浮层：范围先于输入显示，结果由关键词控制。
             // 它挂在搜索框上（不是可滚动列表里），所以会话列表怎么滚都看得见。
             searchPanel={
-              searchPanelOpen && !groupResourceSearchPanel ? (
+              searchPanelOpen && regexSearch ? (
+                <RegexResults
+                  pattern={shell.query}
+                  binding={pinSession.binding ?? undefined}
+                  label={(id) => {
+                    const row = recentContactsByUid.get(id);
+                    return row?.targetRemark || row?.targetDisplayName || id;
+                  }}
+                  open={(hit) => {
+                    dismissGlobalSearch();
+                    jumpToSearchConversation(hit.kind, hit.conv, hit.msgSeq, hit.msgId, true);
+                  }}
+                />
+              ) : searchPanelOpen && !groupResourceSearchPanel ? (
                 <SearchResultsPanel
                   key={searchAccountKey}
                   navigation={searchReturn}
@@ -14006,6 +14057,7 @@ function MainWorkspace(): ReactElement {
                             interactionBadges: showInteractionBadge
                               ? interactionBadges.badgeConversations
                               : undefined,
+                            typingBadges: inputBadges.conversations,
                             returnToRegular,
                             searchReturnView,
                             captureListPosition: captureConversationListPosition,

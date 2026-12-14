@@ -2,6 +2,8 @@
 import { describe, expect, it, vi, onTestFinished } from 'vitest';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { guardDevelopmentPipe } from '../src/main/development_stdio';
 import {
   createDevelopmentOutput,
   developmentChildEnvironment,
@@ -191,6 +193,44 @@ describe('开发进程输出', () => {
     expect(lines[2]).toContain('         - plugin vite:esm-shim');
     expect(lines.join('')).not.toContain('WARN');
   });
+  it('终端关闭只处理 EPIPE，其他写入错误继续上抛', () => {
+    const stream = new PassThrough();
+    const disconnected = vi.fn();
+    const remove = guardDevelopmentPipe(stream, disconnected);
+    stream.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    expect(disconnected).toHaveBeenCalledOnce();
+    expect(() => stream.emit('error', new Error('other failure'))).toThrow('other failure');
+    remove();
+    expect(stream.listenerCount('error')).toBe(0);
+    stream.destroy();
+  });
+
+  it('等待终端 drain 时断开也会读完子进程输出，退出后清理监听', async () => {
+    const errors = process.stdout.listenerCount('error');
+    const drains = process.stdout.listenerCount('drain');
+    const sink = vi
+      .spyOn(process.stdout, 'write')
+      .mockReturnValue(false)
+      .mockImplementationOnce(() => {
+        queueMicrotask(() =>
+          process.stdout.emit('error', Object.assign(new Error('write'), { code: 'EPIPE' })),
+        );
+        return false;
+      });
+    try {
+      const child = spawn(process.execPath, [
+        '-e',
+        'process.stdout.write(("x".repeat(4095)+"\\n").repeat(128))',
+      ]);
+      expect(await superviseDevelopmentChild(child)).toBe(0);
+      expect(sink).toHaveBeenCalled();
+    } finally {
+      sink.mockRestore();
+    }
+    expect(process.stdout.listenerCount('error')).toBe(errors);
+    expect(process.stdout.listenerCount('drain')).toBe(drains);
+  });
+
   it('子进程真实失败与无法启动均返回非零，退出刷新尾行', async () => {
     const sink = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const errors = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);

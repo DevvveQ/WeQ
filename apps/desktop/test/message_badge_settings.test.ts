@@ -151,6 +151,7 @@ function mount() {
                     '显示会话预览',
                     '鼠标停留时保持会话位置',
                     '会话互动红点',
+                    '正在输入红点',
                     '群助手显示总消息数',
                   ].includes(label)
                 ? '消息'
@@ -199,6 +200,7 @@ const sharedToggles = [
   ['软件更新', 'showSoftwareUpdateBadge', true],
   ['群助手显示总消息数', 'showGroupAssistantMessageCount', false],
   ['会话互动红点', 'showInteractionBadge', false],
+  ['正在输入红点', 'showTypingBadge', true],
   ['显示会话预览', 'showConversationPreview', true],
   ['鼠标停留时保持会话位置', 'keepConversationPositionOnHover', false],
   ['消息气泡', 'showMessageBubble', true],

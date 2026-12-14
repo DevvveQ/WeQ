@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ToastHost } from '../../src/renderer/src/components/Toast';
 import { ClientStateSync } from '../../src/renderer/src/components/ClientStateSync';
 import {
   bindAccountState,
@@ -10,7 +11,6 @@ import { useThemeStore } from '../../src/renderer/src/state/theme';
 import { useViewState } from '../../src/renderer/src/state/view';
 import '../../src/renderer/src/styles/index.css';
 import '../../src/renderer/src/styles/mobile-web.css';
-import '../../src/renderer/src/styles/client-sync.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const params = new URLSearchParams(location.search);
@@ -33,6 +33,7 @@ function Fixture() {
       <div className="weq-web-shell" style={{ height: '100dvh' }}>
         <p style={{ padding: 16 }}>背景内容</p>
         <ClientStateSync />
+        <ToastHost />
       </div>
     </QueryClientProvider>
   );

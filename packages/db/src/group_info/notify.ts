@@ -75,6 +75,27 @@ export class GroupNotifyDb {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
   }
 
+  /** 只取本次入群附近已获同意的申请，避免重进群误用旧记录。 */
+  async approvedJoin(group: bigint, uid: string, joinedAt: number): Promise<boolean> {
+    if (!Number.isSafeInteger(joinedAt) || joinedAt <= 1) return false;
+    for (const table of ['group_notify_list', 'doubt_group_notify_list'] as const) {
+      if (!(await this.qq.hasTable(table))) continue;
+      const rows = await this.qq.query(
+        'SELECT ' +
+          SELECT_COLUMNS +
+          ' FROM ' +
+          table +
+          ' WHERE "61002" = ? AND "61003" = ? AND "61008" BETWEEN ? AND ? LIMIT 128',
+        [GroupNotifyStatus.Apply, GroupNotifyVerifyStatus.Agreed, joinedAt - 60, joinedAt + 60],
+      );
+      for (const row of rows) {
+        const notice = rowToNotify(row, table);
+        if (notice.groupInfo?.groupUin === group && notice.operatedUser?.uid === uid) return true;
+      }
+    }
+    return false;
+  }
+
   async listNormal(limit = 100, offset = 0): Promise<GroupNotify[]> {
     return this.listFromTable('group_notify_list', limit, offset);
   }

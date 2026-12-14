@@ -1,4 +1,8 @@
-export const layoutMotionTiming = { duration: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' };
+import { surfaceMotionTiming } from './surfaceMotion';
+export const layoutMotionTiming = {
+  duration: surfaceMotionTiming.enter,
+  easing: surfaceMotionTiming.easing,
+};
 
 export function allowsLayoutMotion(root: HTMLElement) {
   return !root.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

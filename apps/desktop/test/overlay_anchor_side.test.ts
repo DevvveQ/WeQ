@@ -32,7 +32,12 @@ it.each([
   const root = createRoot(host);
   try {
     act(() => root.render(h(Fixture)));
+    const side = preferred === 'side' && width === 1280;
+    const originX = Math.min(340, Math.max(0, x + 150 - left));
+    const originY = Math.min(260, Math.max(0, y + 100 - top));
     expect(JSON.parse(host.textContent!)).toEqual({
+      '--weq-popover-origin': [`${originX}px`, `${originY}px`].join(' '),
+      '--weq-popover-offset': side ? '0px' : preferred === 'above' ? '5px' : '-5px',
       '--weq-popover-left': `${left}px`,
       '--weq-popover-top': `${top}px`,
     });

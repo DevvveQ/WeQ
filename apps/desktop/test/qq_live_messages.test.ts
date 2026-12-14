@@ -8,6 +8,7 @@ import {
   FRIEND_REQUEST,
   GENERAL_GRAY_TIP,
   GROUP_ADMIN,
+  GROUP_CHANGE,
   GROUP_INVITATION,
   GROUP_INVITE,
   GROUP_JOIN,
@@ -561,4 +562,17 @@ it('有下游消费时桌面同步读取同一观测，保持独立交付且只�
     for (const watch of watches) watch.dispose?.();
     vi.useRealTimers();
   }
+});
+
+it('保留邀请入群的成员、群号和时间，不把过期推送关联到当前成员', () => {
+  const event = (timestamp: number) => ({
+    contentHead: { msgType: 33, subType: 0, timestamp },
+    body: {
+      msgContent: encode(GROUP_CHANGE, { groupUin: 70001, memberUid: 'u_member', decreaseType: 3 }),
+    },
+  });
+  const { updates } = decodeLivePush(body(event(now / 1000), event(1)), self, account, now);
+  expect(updates.joins).toEqual([
+    { groupCode: '70001', uid: 'u_member', at: now / 1000, method: 'invite' },
+  ]);
 });

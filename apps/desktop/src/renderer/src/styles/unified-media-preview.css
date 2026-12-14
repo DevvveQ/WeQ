@@ -266,6 +266,13 @@ html[data-theme='dark'] .weq-lightbox-layer.weq-unified-preview {
     height: 44px;
   }
 }
+/* 超窄屏下保留缩放的触摸面积，把其他操作放在第二行。 */
+@media (max-width: 380px) {
+  .weq-unified-preview .weq-lightbox-actions[data-toolbar-overflow] {
+    flex-wrap: wrap;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .weq-unified-preview .weq-lightbox-frame,
   .weq-unified-preview video,

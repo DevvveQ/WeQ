@@ -1,3 +1,4 @@
+import { systemFaceLabel } from '../../common/system_face_text';
 import * as timeFormat from '@weq/time';
 /**
  * 表格与 ChatLab 使用的紧凑正文摘要、媒体路径和表情收集工具。
@@ -63,7 +64,7 @@ export function elementToText(el: RenderElement, depth = 0): string {
     case 'at':
       return el.data.textContent ?? '';
     case 'face':
-      return el.data.faceText ? `[${el.data.faceText}]` : '[表情]';
+      return systemFaceLabel(el.data.faceId, el.data.faceText);
     case 'pic':
       // 表情图（subType 1）不认字，保持旧形状；普通图片带文件名锚点（见 picLabel）。
       return withPath(el.data.subType === 1 ? '[表情]' : picLabel(el.data.fileName), el);

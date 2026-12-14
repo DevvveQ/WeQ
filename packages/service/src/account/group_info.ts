@@ -2,6 +2,8 @@
  * GroupInfoService — fetch metadata related to groups (essence messages, members, etc.).
  */
 
+import { join } from 'node:path';
+import { JsonStore } from '../common/json_store';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
@@ -357,7 +359,71 @@ const MEMBER_SCAN_LIMIT = 5000;
 /** Only users sharing at least this many of my groups become nodes. */
 const MIN_SHARED_GROUPS = 2;
 
+type MemberJoin = { groupCode: string; uid: string; at: number; method: 'invite' | 'approve' };
+
 export class GroupInfoService {
+  private joins?: JsonStore<MemberJoin[]>;
+
+  observeJoins(events: MemberJoin[]): void {
+    if (!this.joins) return;
+    const key = (entry: MemberJoin) => `${entry.groupCode}:${entry.uid}`;
+    const latest = new Map(this.joins.data.map((entry) => [key(entry), entry]));
+    let changed = false;
+    for (const entry of events) {
+      const previous = latest.get(key(entry));
+      if (previous && previous.at >= entry.at) continue;
+      latest.delete(key(entry));
+      latest.set(key(entry), entry);
+      changed = true;
+    }
+    if (changed) this.joins.replace([...latest.values()].slice(-2048));
+  }
+
+  async joinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
+    if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
+    const live = this.joins?.data.find(
+      (entry) =>
+        entry.groupCode === member.groupCode.toString() &&
+        entry.uid === member.uid &&
+        Math.abs(entry.at - member.joinTime) <= 60,
+    );
+    if (live) return live.method;
+    // 只有明确标出受邀者的结构化入群灰条才算邀请。操作人也可能是审批人。
+    try {
+      const tips = await this.session.groupMsgs.browseRows(
+        member.groupCode.toString(),
+        { start: member.joinTime - 5, end: member.joinTime + 5 },
+        undefined,
+        64,
+      );
+      for (const row of tips) {
+        for (const tip of row.decode().elements) {
+          if (tip.kind !== 'grayTipXml' || !tip.grayTipXmlContent) continue;
+          const xml = tip.grayTipXmlContent;
+          const invited =
+            /<nor\b[^>]*\btxt="邀请"[^>]*>\s*<qq\b[^>]*\buin="([^"]+)"[^>]*>\s*<nor\b[^>]*\btxt="加入了?群聊/u.exec(
+              xml,
+            );
+          if (
+            invited &&
+            (invited[1] === member.uid || (member.uin > 0n && invited[1] === String(member.uin)))
+          )
+            return 'invite';
+        }
+      }
+    } catch {
+      /* 精简备份可只保留群通知表。 */
+    }
+    try {
+      if (
+        await this.session.groupNotifies.approvedJoin(member.groupCode, member.uid, member.joinTime)
+      )
+        return 'approve';
+    } catch {
+      // 备份缺少群通知时，保留其余成员资料。
+    }
+  }
+
   private readonly memberPreviews = new GroupMemberPreviewReader();
 
   async getMemberPreview(code: string, onlineAllowed = false) {
@@ -480,6 +546,21 @@ export class GroupInfoService {
 
   setMemberRosterCache(root: string): void {
     this.memberRosterCache = new GroupMemberRosterCache(root);
+    this.joins = new JsonStore<MemberJoin[]>(join(root, 'joins.json'), () => [], {
+      normalize: (value) =>
+        Array.isArray(value)
+          ? value
+              .filter(
+                (row) =>
+                  row &&
+                  typeof row.groupCode === 'string' &&
+                  typeof row.uid === 'string' &&
+                  Number.isSafeInteger(row.at) &&
+                  (row.method === 'invite' || row.method === 'approve'),
+              )
+              .slice(-2048)
+          : [],
+    });
   }
 
   setGroupProfileCache(root: string): void {

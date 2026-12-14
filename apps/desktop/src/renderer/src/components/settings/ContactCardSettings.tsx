@@ -88,7 +88,7 @@ export function ContactCardSettings() {
         <SectionHeader
           title="联系人名片"
           page="contact-card"
-          desc="选择联系人名片显示的字段。带把手的字段可拖动排序，群内资料只在有群聊上下文时显示。"
+          desc="拖动把手调整顺序。群内资料仅在群聊中显示。"
         />
         <Card
           title="全部字段"
