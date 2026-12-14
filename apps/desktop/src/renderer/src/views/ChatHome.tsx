@@ -8,17 +8,15 @@ import { calendarParts } from '@weq/time';
  *
  *   ① 背景：名片装扮。有视频就播视频、否则用静图；两者都无则整层不渲染，透出主题画布。
  *   ② 浮屏：方形小图从上方随机位置旋转下落，同一时刻 2–4 个。没有就不飘。
- *   ③ 头像：挂件 PNG（实测是 APNG，浏览器自己会动）覆在头像外圈；没有挂件时退回原来的
- *     波浪环。
- *   ④ 个性标签：半透明圆片，入场时与头像完全重叠，随后展开到四周较远处并持续浮动；
- *     标签、问候语与一言按全局主页偏好独立显示。
- *
+ *   ③ 头像和挂件，或用户开启的 QQ 秀。
+ *   ④ 个性标签默认环绕头像。云离宽窗沿两侧排列，窄窗移到下方。标签、问候语与一言可独立开关。
  * 有背景时整页文字改用亮色 + 阴影（名片多是深色照片），故 `.is-onphoto` 一档。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_HOME_SETTINGS } from '@weq/service/home-settings';
 import { AvatarOrb, CardBackdrop, ScreenRain, TagRing } from '../components/dressPieces';
+import { boundTagPosition } from '../components/dressPieces.shared';
 import { dressUrl, qqShowUrl } from '../lib/resourceUrl';
 import { useContactQqShow } from '../hooks/useContactCard';
 import { useViewState } from '../state/view';
@@ -45,10 +43,10 @@ function greetWord(): string {
 }
 
 /**
- * 一言打字机。取随机一句逐字打出，打完即定格——光标继续闪烁、
+ * 一言打字机。取随机一句逐字打出，云离打完隐藏光标、
  * 句子不再切换。随机性来自后端每次进首页重新洗牌（verses[0] 即随机）。
  */
-function HitokotoTicker({ verse }: { verse: Verse }) {
+function HitokotoTicker({ verse, yunli }: { verse: Verse; yunli: boolean }) {
   const [display, setDisplay] = useState('');
   const [showFrom, setShowFrom] = useState(false);
 
@@ -93,13 +91,78 @@ function HitokotoTicker({ verse }: { verse: Verse }) {
         </span>
         <span>
           {display}
-          <span className="weq-chathome-caret" aria-hidden />
+          {(!yunli || !showFrom) && <span className="weq-chathome-caret" aria-hidden />}
         </span>
       </p>
       <p className={`weq-chathome-from${showFrom && verse.from ? ' is-shown' : ''}`}>
-        {verse.from ? `—— ${verse.from}` : ''}
+        {verse.from && !yunli ? `—— ${verse.from}` : verse.from}
       </p>
     </div>
+  );
+}
+
+/** 标签按左右交替排列。每侧至多五项，越靠近两端越向头像收拢。 */
+function HomeTags({ tags }: { tags: string[] }) {
+  const drag = useRef<{ x: number; y: number; id: number } | null>(null);
+  const items = [...new Set(tags)].slice(0, 10);
+  if (!items.length) return null;
+  return (
+    <div className="weq-home-tags">
+      {items.map((label, index) => {
+        const side = index % 2;
+        const count = Math.ceil((items.length - side) / 2);
+        const row = Math.floor(index / 2) - (count - 1) / 2;
+        return (
+          <span
+            key={label}
+            title={label}
+            className="weq-home-tag"
+            style={{ '--tag-row': row, '--tag-inset': row * row } as CSSProperties}
+            onPointerDown={(event) => {
+              if (!event.isPrimary || event.button !== 0) return;
+              drag.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const origin = drag.current;
+              if (origin?.id !== event.pointerId) return;
+              const { x, y } = boundTagPosition(
+                event.clientX - origin.x,
+                event.clientY - origin.y,
+                40,
+              );
+              event.currentTarget.style.translate = `${x}px ${y}px`;
+            }}
+            onLostPointerCapture={(event) => {
+              drag.current = null;
+              event.currentTarget.style.removeProperty('translate');
+            }}
+          >
+            {label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function HomeOrbit() {
+  return (
+    <svg className="weq-home-orbit" viewBox="0 0 360 240" fill="none" aria-hidden="true">
+      <g stroke="currentColor" strokeWidth="0.8">
+        <circle cx="180" cy="120" r="94" opacity=".26" />
+        <circle cx="180" cy="120" r="112" opacity=".36" strokeDasharray="1 6" />
+        <ellipse cx="180" cy="120" rx="163" ry="52" transform="rotate(-17 180 120)" opacity=".32" />
+      </g>
+      <g fill="currentColor">
+        <circle cx="26" cy="168" r="3" />
+        <circle cx="318" cy="50" r="2" />
+        <circle cx="243" cy="190" r="3" />
+        <path d="M260 29Q261 40 271 41Q261 42 260 53Q259 42 249 41Q259 40 260 29Z" />
+        <path d="M93 58Q94 65 100 66Q94 67 93 74Q92 67 86 66Q92 65 93 58Z" opacity=".7" />
+        <path d="M118 192Q119 202 128 203Q119 204 118 214Q117 204 108 203Q117 202 118 192Z" />
+      </g>
+    </svg>
   );
 }
 
@@ -112,6 +175,7 @@ export function ChatHome({
 }) {
   // 订阅深浅色:被拦截的会员广告占位图按主题换图,主题切换时 URL 要重建重拉。
   useThemeStore((s) => s.resolved);
+  const yunli = useThemeStore((s) => s.componentStyle === 'yunli');
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { refetchOnWindowFocus: false });
   const home = settings.data?.home ?? DEFAULT_HOME_SETTINGS;
   const uin = useViewState((s) => s.openedUin) ?? '';
@@ -156,9 +220,7 @@ export function ChatHome({
 
   return (
     <section
-      className={`weq-chathome weq-anim-fade${hasBackdrop ? ' is-onphoto' : ''}${
-        tags.length > 0 ? ' has-tag-ring' : ''
-      }`}
+      className={`weq-chathome weq-anim-fade${hasBackdrop ? ' is-onphoto' : ''}${!yunli && tags.length ? ' has-tag-ring' : ''}`}
     >
       <CardBackdrop imageUrl={cardUrl} videoUrl={cardVideoUrl} />
       {screenUrl && <ScreenRain src={screenUrl} />}
@@ -166,28 +228,32 @@ export function ChatHome({
       <div className="weq-chathome-content">
         <div className="weq-chathome-inner">
           <div className="weq-chathome-hero">
-            <div className="weq-chathome-stage">
-              {!showReady && (
-                <AvatarOrb
-                  avatarUrl={selfAvatarUrl}
-                  nickname={name}
-                  widgetUrl={widgetUrl}
-                  refreshOnFocus
-                />
-              )}
-              {showSource && failedShow !== showSource && (
-                <img
-                  key={showSource}
-                  className="weq-chathome-qqshow"
-                  src={showSource}
-                  alt={name ? `${name}的 QQ 秀` : 'QQ 秀'}
-                  hidden={!showReady}
-                  draggable={false}
-                  onLoad={() => setLoadedShow(showSource)}
-                  onError={() => setFailedShow(showSource)}
-                />
-              )}
-              <TagRing tags={tags} radiusPad={32} contained />
+            <div className="weq-home-portrait">
+              <div className="weq-chathome-stage">
+                {yunli && !hasBackdrop && <HomeOrbit />}
+                {!showReady && (
+                  <AvatarOrb
+                    avatarUrl={selfAvatarUrl}
+                    nickname={name}
+                    widgetUrl={widgetUrl}
+                    refreshOnFocus
+                  />
+                )}
+                {showSource && failedShow !== showSource && (
+                  <img
+                    key={showSource}
+                    className="weq-chathome-qqshow"
+                    src={showSource}
+                    alt={name ? `${name}的 QQ 秀` : 'QQ 秀'}
+                    hidden={!showReady}
+                    draggable={false}
+                    onLoad={() => setLoadedShow(showSource)}
+                    onError={() => setFailedShow(showSource)}
+                  />
+                )}
+                {!yunli && <TagRing tags={tags} radiusPad={32} contained />}
+              </div>
+              {yunli && <HomeTags tags={tags} />}
             </div>
             {home.showGreeting && (
               <h1 className="weq-chathome-greet">
@@ -201,6 +267,7 @@ export function ChatHome({
             <HitokotoTicker
               key={`${visibleVerses[0].text}\n${visibleVerses[0].from}`}
               verse={visibleVerses[0]}
+              yunli={yunli}
             />
           )}
         </div>

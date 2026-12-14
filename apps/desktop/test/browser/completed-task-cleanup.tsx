@@ -31,6 +31,7 @@ declare global {
     cleanupMenuTasks: (count: number) => void;
   }
 }
+useThemeStore.getState().setComponentStyle('yunli');
 window.cleanupTheme = (dark, accent) => {
   useThemeStore.getState().setPreference(dark ? 'dark' : 'light');
   useThemeStore.getState().setAccent(accent);

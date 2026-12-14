@@ -135,7 +135,7 @@ try {
   const output = process.env.WEQ_APPEARANCE_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
   const failures = [];
-  if (styles.map((style) => style.value).join(',') !== 'qqnt,classic,retro')
+  if (styles.map((style) => style.value).join(',') !== 'qqnt,yunli,classic,retro')
     failures.push('QQ NT 默认风格必须排在首位，后接简约、立体预设');
   const quick = process.argv.includes('--quick');
   let cases = 0;
@@ -211,10 +211,6 @@ try {
                 const rowRect = row.getBoundingClientRect();
                 const preview = `[data-component-preview="${value}"]:not([data-density-preview])`;
                 const primary = css('.weq-set-btn-primary');
-                const selection = getComputedStyle(
-                  document.querySelector('.conversation-row.active'),
-                  '::before',
-                );
                 const compositeBackground = (selector) => {
                   const nodes = [];
                   for (let node = document.querySelector(selector); node; node = node.parentElement)
@@ -227,12 +223,6 @@ try {
                   for (const node of nodes) {
                     ctx.fillStyle = getComputedStyle(node).backgroundColor;
                     ctx.fillRect(0, 0, 1, 1);
-                    if (node.matches('.conversation-row.active')) {
-                      for (const part of ['::after', '::before']) {
-                        ctx.fillStyle = getComputedStyle(node, part).backgroundColor;
-                        ctx.fillRect(0, 0, 1, 1);
-                      }
-                    }
                   }
                   return `#${[...ctx.getImageData(0, 0, 1, 1).data]
                     .slice(0, 3)
@@ -306,7 +296,7 @@ try {
                         : 54
                       : width <= 760
                         ? 76
-                        : value === 'qqnt'
+                        : value === 'qqnt' || value === 'yunli'
                           ? 64
                           : 62),
                   previewGeometry:
@@ -335,7 +325,7 @@ try {
                   mergedStyle:
                     value !== 'classic' ||
                     (primary.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-                      selection.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                      css('.conversation-row.active').backgroundColor !== 'rgba(0, 0, 0, 0)' &&
                       css('.weq-settings-dialog .weq-set-card').borderTopWidth === '0px' &&
                       css('.weq-settings-dialog .weq-set-card').borderBottomWidth === '1px'),
                   retroContract:
@@ -344,14 +334,18 @@ try {
                       css('.weq-input').borderTopWidth === '2px' &&
                       css('.weq-input').boxShadow !== 'none' &&
                       css('.weq-directory-scope-menu').borderTopWidth === '2px' &&
-                      selection.backgroundColor === primary.backgroundColor),
+                      css('.conversation-row.active').backgroundColor === primary.backgroundColor),
+                  yunliContract:
+                    value !== 'yunli' ||
+                    (getComputedStyle(row, '::before').borderRadius === '11px' &&
+                      css('.weq-settings-dialog .weq-set-card').borderRadius === '13px'),
                   qqntContract:
                     value !== 'qqnt' ||
                     (primary.borderRadius === '7px' &&
                       css('.weq-input').borderRadius === '8px' &&
                       css('.weq-directory-scope-menu').borderRadius === '8px' &&
-                      selection.borderRadius === '11px' &&
-                      selection.boxShadow === 'none'),
+                      css('.conversation-row.active').boxShadow ===
+                        css(`${preview} .weq-style-preview-item.is-selected`).boxShadow),
                   noOverflow: document.documentElement.scrollWidth <= innerWidth,
                   previewVisible: [...document.querySelectorAll('.weq-style-preview')].every(
                     (node) =>
@@ -365,7 +359,11 @@ try {
                   ].every((option) => {
                     const label = option.querySelector('.weq-style-option-label > span');
                     return (
-                      option.offsetTop === option.parentElement.firstElementChild.offsetTop &&
+                      option.offsetLeft + option.offsetWidth <=
+                        option.parentElement.firstElementChild.offsetLeft +
+                          option.parentElement.clientWidth +
+                          1 &&
+                      option.scrollWidth <= option.clientWidth &&
                       label.scrollWidth <= label.clientWidth
                     );
                   }),
@@ -508,8 +506,7 @@ try {
           rail: css('.weq-rail-button').borderRadius === '0px',
           railSelected:
             css('.weq-rail-button[aria-current="page"]').backgroundColor ===
-            getComputedStyle(document.querySelector('.conversation-row.active'), '::before')
-              .backgroundColor,
+            css('.conversation-row.active').backgroundColor,
           bubble:
             css('.message-content').borderRadius === '0px' &&
             css('.message-content').borderTopWidth === '1px',

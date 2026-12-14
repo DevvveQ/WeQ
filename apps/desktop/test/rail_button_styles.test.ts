@@ -1,4 +1,5 @@
 import './support/development-features.stub';
+import { useThemeStore } from '../src/renderer/src/state/theme';
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import { useWorkspaceMenu } from '../src/renderer/src/state/workspaceMenu';
 
 afterEach(() => {
   useWorkspaceMenu.setState({ anchor: null, running: 0, failed: 0 });
+  useThemeStore.setState({ componentStyle: 'qqnt' });
   vi.unstubAllGlobals();
 });
 
@@ -57,6 +59,8 @@ describe('左栏统一按钮', () => {
       const message = host.querySelector<HTMLButtonElement>('.rail-tab-messages')!;
       expect(message.getAttribute('aria-current')).toBe('page');
       const contacts = host.querySelector<HTMLButtonElement>('.rail-tab-contacts')!;
+      expect(contacts.querySelector('svg.lucide-users-round')).not.toBeNull();
+      act(() => useThemeStore.setState({ componentStyle: 'yunli' }));
       expect(contacts.querySelector('svg')?.dataset.railWeight).toBe('regular');
       expect(message.querySelector('svg')?.dataset.railWeight).toBe('fill');
       act(() => contacts.click());

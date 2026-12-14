@@ -10,6 +10,7 @@ import { SquaresFourIcon } from '@phosphor-icons/react/dist/csr/SquaresFour';
 import { GearSixIcon } from '@phosphor-icons/react/dist/csr/GearSix';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useThemeStore } from '../../state/theme';
 import { cn } from './classNames';
 import { Avatar } from './primitives';
 import type { MainView, SettingsTab, User } from './types';
@@ -85,6 +86,8 @@ export function AppRail({
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const railRef = useRef<HTMLElement | null>(null);
+  const yunli = useThemeStore((state) => state.componentStyle === 'yunli');
+  const Settings = APP_NAVIGATION.settings.icon;
   const activeTitle = useWorkspaceActiveTitle();
   const mainPageOpen = useWorkspaceMainPageOpen();
   const activePage =
@@ -122,7 +125,15 @@ export function AppRail({
       }
       type="button"
     >
-      <GearSixIcon size={27} weight={activeView === 'settings' ? 'fill' : 'regular'} aria-hidden />
+      {yunli ? (
+        <GearSixIcon
+          size={27}
+          weight={activeView === 'settings' ? 'fill' : 'regular'}
+          aria-hidden
+        />
+      ) : (
+        <Settings size={22} strokeWidth={1.75} aria-hidden />
+      )}
       {mobile ? <span className="rail-label">{APP_NAVIGATION.settings.label}</span> : null}
       {settingsBadge ? (
         <ReminderDot
@@ -216,7 +227,7 @@ export function AppRail({
           {navigationEntries('rail', developmentDressTools).map(
             ({ id, label, icon: Icon, target, workspace }) => {
               if (id === 'settings') return <Fragment key={id}>{settingsButton(true)}</Fragment>;
-              const Glyph = railGlyphs[id];
+              const Glyph = yunli && railGlyphs[id];
               const weight = activeView === id ? 'fill' : 'regular';
               const button = (
                 <button
@@ -254,7 +265,7 @@ export function AppRail({
                     {Glyph ? (
                       <Glyph size={27} weight={weight} data-rail-weight={weight} aria-hidden />
                     ) : (
-                      <Icon size={27} aria-hidden />
+                      <Icon size={yunli ? 27 : 22} strokeWidth={1.5} aria-hidden />
                     )}
                   </span>
                   <span className="rail-label">{label}</span>

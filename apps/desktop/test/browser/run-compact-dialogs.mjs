@@ -92,7 +92,7 @@ try {
   for (const width of [320, 390, 1180]) {
     await page.setViewportSize({ width, height: 850 });
     for (const theme of ['light', 'dark']) {
-      for (const style of ['classic', 'retro', 'qqnt']) {
+      for (const style of ['classic', 'retro', 'qqnt', 'yunli']) {
         await page.evaluate(
           ({ theme, style }) => {
             const store = window.compactDialogsQa.theme.getState();
@@ -127,17 +127,23 @@ try {
             ['user', 'album', 'move'].includes(surface)
           )
             await save(`${surface}-${width}-${theme}`);
-          const field = dialog.locator('input, select, textarea').first();
+          const field = dialog
+            .locator('input:visible, select:visible, textarea:visible, .weq-select-trigger:visible')
+            .first();
           const unfocusedBorder = await field.evaluate((node) => {
             node.blur();
-            return getComputedStyle(node).borderColor;
+            const style = getComputedStyle(node);
+            return [style.borderColor, style.boxShadow, style.outline].join('/');
           });
           await field.focus();
           await page.keyboard.press('Tab');
           await page.keyboard.press('Shift+Tab');
           assert.ok(await field.evaluate((node) => node === document.activeElement));
           assert.notEqual(
-            await field.evaluate((node) => getComputedStyle(node).borderColor),
+            await field.evaluate((node) => {
+              const style = getComputedStyle(node);
+              return [style.borderColor, style.boxShadow, style.outline].join('/');
+            }),
             unfocusedBorder,
             `${surface}-${width}-${theme}-${style}: 键盘焦点`,
           );

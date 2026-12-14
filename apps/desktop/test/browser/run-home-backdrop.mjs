@@ -168,7 +168,7 @@ try {
           const stage = document.querySelector('.weq-chathome-stage');
           const rect = image.getBoundingClientRect();
           const box = stage.getBoundingClientRect();
-          const tags = [...document.querySelectorAll('.weq-tag')];
+          const tags = [...document.querySelectorAll('.weq-home-tag')];
           return {
             loaded: image.complete && image.naturalWidth === 160 && image.naturalHeight === 320,
             fit: getComputedStyle(image).objectFit,
@@ -178,11 +178,20 @@ try {
               Math.abs(rect.y + rect.height / 2 - box.y - box.height / 2) < 1,
             contained: rect.width <= box.width && rect.height <= box.height,
             tags: tags.length,
-            roundTags: tags.every(
-              (tag) =>
-                getComputedStyle(tag.querySelector('.weq-tag-body')).borderRadius === '50%' &&
-                tag.offsetWidth === tag.offsetHeight,
-            ),
+            readable: tags.every((tag, i) => {
+              const a = tag.getBoundingClientRect();
+              return (
+                tag.scrollWidth <= tag.clientWidth &&
+                a.left >= 0 &&
+                a.right <= innerWidth &&
+                tags.slice(i + 1).every((other) => {
+                  const b = other.getBoundingClientRect();
+                  return (
+                    a.right <= b.left || b.right <= a.left || a.top >= b.bottom || a.bottom <= b.top
+                  );
+                })
+              );
+            }),
             avatar: Boolean(stage.querySelector('.weq-orb')),
             overflow: document.documentElement.scrollWidth > innerWidth,
           };
@@ -194,13 +203,12 @@ try {
           centered: true,
           contained: true,
           tags: 10,
-          roundTags: true,
+          readable: true,
           avatar: false,
           overflow: false,
         });
         if (output) {
-          // 等待原标签环展开后取图，不改变动画或力布局以迎合截图。
-          await page.waitForTimeout(reducedMotion === 'reduce' ? 100 : 3500);
+          await page.waitForTimeout(reducedMotion === 'reduce' ? 100 : 400);
           await page.screenshot({
             path: resolve(output, `${width}-${height}-${theme}-qqshow.png`),
           });
@@ -214,6 +222,23 @@ try {
       }
     }
   }
+  for (const [width, height, theme] of [
+    [1100, 710, 'dark'],
+    [640, 580, 'light'],
+    [340, 660, 'dark'],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/test/browser/home-backdrop.html?plain`,
+    );
+    await page.evaluate((v) => (document.documentElement.dataset.theme = v), theme);
+    await page.locator('.weq-home-orbit').waitFor();
+    const tag = page.getByText('Minecraft', { exact: true });
+    await tag.waitFor();
+    assert.equal(await tag.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+    if (output) await page.screenshot({ path: resolve(output, `plain-${width}-${theme}.png`) });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(
@@ -226,7 +251,7 @@ try {
   let greetingBaseline = await greeting.boundingBox();
   for (const [phase, populated] of [
     [1, '.weq-chathome-qqshow'],
-    [2, '.weq-tag'],
+    [2, '.weq-home-tag'],
     [3, '.weq-chathome-hitokoto'],
   ]) {
     await page.evaluate(
@@ -240,7 +265,7 @@ try {
     const currentGreeting = await greeting.boundingBox();
     assert.deepEqual(await stage.boundingBox(), stageBaseline, `首页阶段 ${phase} 移动了舞台`);
     if (phase === 2) {
-      assert.ok(currentGreeting.y > greetingBaseline.y, '标签出现后问候语应让出标签环所需空间');
+      assert.ok(currentGreeting.y > greetingBaseline.y, '标签出现后问候语应让出标签所需空间');
       greetingBaseline = currentGreeting;
     } else {
       assert.deepEqual(currentGreeting, greetingBaseline, `首页阶段 ${phase} 移动了问候语`);

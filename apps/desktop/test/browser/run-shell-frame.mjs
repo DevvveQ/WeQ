@@ -47,6 +47,43 @@ try {
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/shell-frame.html`,
   );
   await page.waitForSelector('.app-rail .weq-rail-button');
+  await page.evaluate(() => window.shellQa.theme.getState().setComponentStyle('yunli'));
+  const resize = await page.evaluate(async () => {
+    const shell = document.querySelector('.app-shell');
+    const handle = shell.querySelector('.sidebar-resize');
+    const post = (type, clientX) =>
+      handle.dispatchEvent(new PointerEvent(type, { pointerId: 2, bubbles: true, clientX }));
+    const writes = new MutationObserver(() => {});
+    writes.observe(shell, { attributeFilter: ['style'] });
+    post('pointerdown', 300);
+    for (let x = 301; x <= 440; x++) post('pointermove', x);
+    const beforeFrame = writes.takeRecords().length;
+    await new Promise(requestAnimationFrame);
+    const preview = getComputedStyle(shell).gridTemplateColumns.split(' ')[1];
+    const during = [...window.shellQa.widths];
+    post('pointerup', 445);
+    post('pointerdown', 300);
+    post('pointermove', 10);
+    post('pointercancel', 10);
+    await new Promise(requestAnimationFrame);
+    writes.disconnect();
+    return {
+      beforeFrame,
+      preview,
+      during,
+      commits: window.shellQa.widths,
+      stale: shell.style.getPropertyValue('--weq-drag-width'),
+      dragging: document.body.classList.contains('is-resizing-column'),
+    };
+  });
+  assert.deepEqual(resize, {
+    beforeFrame: 0,
+    preview: '420px',
+    during: [],
+    commits: [425],
+    stale: '',
+    dragging: false,
+  });
   const report = [];
   for (const [width, height] of [
     [1280, 900],
@@ -104,6 +141,8 @@ try {
           titleLine: getComputedStyle(document.querySelector('.app-title-bar')).borderBottomWidth,
           logo: box('.app-title-bar-logo-wrap'),
           search: box('.weq-titlebar-search'),
+          searchBorder: getComputedStyle(document.querySelector('.weq-titlebar-search'))
+            .borderWidth,
           searchInput: box('.weq-titlebar-search input'),
           restriction: box('.weq-titlebar-restriction'),
           rail: box('.app-rail'),
@@ -147,6 +186,7 @@ try {
   }
   for (const row of report) assert.equal(row.overflow, false, `${row.width} 不能横向溢出`);
   for (const row of report) {
+    assert.equal(row.searchBorder, '0px', '标题栏搜索框不应有常驻描边');
     assert.equal(row.titleLine, '0px', '标题栏下方不应出现横线');
     assert.equal(row.homeBorder, '0px', '主页按钮旁不应出现竖线');
     assert.deepEqual(row.homePlate, ['36px', '36px', '11px']);

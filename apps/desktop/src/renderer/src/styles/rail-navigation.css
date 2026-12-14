@@ -1,7 +1,8 @@
-.app-rail {
+html[data-component-style='yunli'] .app-rail {
+  --weq-rail-radius: 12px;
   --weq-rail-glyph: 27px;
 }
-:where(html[data-weq-layout='single']) .app-rail {
+html[data-component-style='yunli'][data-weq-layout='single'] .app-rail {
   --weq-rail-glyph: 23px;
 }
 
@@ -14,7 +15,7 @@ html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button {
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--weq-rail-radius, 6px);
   background: transparent;
   color: var(--weq-fg-secondary);
   box-shadow: none;
@@ -67,6 +68,26 @@ html .weq-rail-button > svg,
 html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button .rail-tab-icon > svg {
   width: var(--weq-rail-glyph, 22px);
   height: var(--weq-rail-glyph, 22px);
+}
+
+html:where(:not([data-component-style='yunli'])) .weq-rail-button svg.lucide,
+html:where(:not([data-component-style='yunli']))
+  .app-shell
+  .app-rail
+  .weq-rail-button
+  .rail-tab-icon
+  svg.lucide {
+  stroke-width: 1.75px;
+}
+
+html:where(:not([data-component-style='yunli']))
+  .app-shell
+  .app-rail
+  .weq-rail-button
+  .rail-tab-icon
+  svg.lucide
+  * {
+  fill: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -141,30 +162,42 @@ html[data-theme='dark']
   scrollbar-width: thin;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-nav .rail-mobile-settings {
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  .rail-mobile-settings {
   display: grid;
 }
 
-:where(html[data-weq-layout='single']) .rail-message-entry {
+html[data-component-style='yunli'][data-weq-layout='single'] .rail-message-entry {
   width: 100%;
   height: 100%;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-groups {
+html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-groups {
   overflow-x: auto;
   overflow-y: hidden;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-nav {
+html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-nav {
   grid-template-columns: none;
   grid-auto-flow: column;
   grid-auto-columns: minmax(64px, 1fr);
   gap: 0;
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-nav button:not(.rail-message-badge),
-:where(html[data-weq-layout='single']) .app-shell .rail-nav button.rail-tab-messages,
-:where(html[data-weq-layout='single']) .app-shell .rail-nav button.rail-tab-contacts {
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  button:not(.rail-message-badge),
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  button.rail-tab-messages,
+html[data-component-style='yunli'][data-weq-layout='single']
+  .app-shell
+  .rail-nav
+  button.rail-tab-contacts {
   width: 100%;
   height: 100%;
 }
@@ -184,7 +217,7 @@ html:where([data-weq-layout='single'])
   right: calc(50% - 20px);
 }
 
-:where(html[data-weq-layout='single']) .app-shell .rail-label {
+html[data-component-style='yunli'][data-weq-layout='single'] .app-shell .rail-label {
   max-width: 100%;
   white-space: nowrap;
   font-size: 11px;

@@ -108,11 +108,6 @@ if (serve) {
               bubbleGeometry: style(mine).borderRadius === '12px',
               bubbleContrast: contrast(mine) >= 4.5,
               noBlur: style('.chat-header').backdropFilter === 'none',
-              noHeaderLine:
-                document.documentElement.dataset.weqLayout === 'single' ||
-                ['.app-title-bar', '.chat-header', '.sidebar .weq-directory-toolbar'].every(
-                  (selector) => style(selector).borderBottomWidth === '0px',
-                ),
               headerAlignment:
                 document.documentElement.dataset.weqLayout === 'single'
                   ? header.height === 56

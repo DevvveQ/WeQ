@@ -81,6 +81,7 @@ html[data-theme][data-weq-input-modality='keyboard'] body .search-box:has(input:
 }
 
 /* QQ NT 预设本来就有 focus-within 边框，再加一圈会糊，保持它自己的样式。 */
-html[data-component-style='qqnt'] body .search-box:has(input:focus-visible) {
+html:is([data-component-style='qqnt'], [data-component-style='yunli']) body
+  .search-box:has(input:focus-visible) {
   box-shadow: none;
 }

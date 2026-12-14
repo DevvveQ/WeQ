@@ -22,7 +22,10 @@ const kind = new URLSearchParams(location.search).get('kind') ?? 'assistant';
 const empty = new URLSearchParams(location.search).has('empty');
 Object.assign(window, {
   unifiedRequests: () => requests,
-  unifiedTheme: (theme: 'light' | 'dark') => useThemeStore.getState().setPreference(theme),
+  unifiedTheme: (theme: 'light' | 'dark') => {
+    useThemeStore.getState().setComponentStyle('yunli');
+    useThemeStore.getState().setPreference(theme);
+  },
 });
 const direct = demo.conversations.find((row) => row.type === 'direct')!;
 const group = demo.conversations.find((row) => row.type === 'group')!;

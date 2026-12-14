@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import type { CSSProperties } from 'react';
+import { SidebarResizeHandle } from '../../src/renderer/src/im-template/template/sidebarResizeHandle';
 import { AppRail } from '../../src/renderer/src/im-template/template/rail';
 import { TitleBar } from '../../src/renderer/src/im-template/template/TitleBar';
 import { TitleBarSearch } from '../../src/renderer/src/components/TitleBarSearch';
@@ -25,7 +26,9 @@ const user = {
 ensureThemeInitialized();
 useViewState.getState().setOpenedUin('10001');
 useThemeStore.getState().setPreference('light');
-Object.assign(window, { shellQa: { theme: useThemeStore, view: useViewState } });
+Object.assign(window, {
+  shellQa: { theme: useThemeStore, view: useViewState, widths: [] as number[] },
+});
 
 const view = 'messages' as const;
 createRoot(document.getElementById('root')!).render(
@@ -72,6 +75,13 @@ createRoot(document.getElementById('root')!).render(
             </div>
           </div>
         </aside>
+        <SidebarResizeHandle
+          width={280}
+          onWidthChange={(value) => {
+            const qa = window as Window & { shellQa?: { widths: number[] } };
+            qa.shellQa?.widths.push(value);
+          }}
+        />
         <main className="chat-main">
           <ChatHome nickname="合成账号" />
         </main>

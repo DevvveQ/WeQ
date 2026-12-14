@@ -175,6 +175,7 @@ try {
 
   const setTheme = async (theme) => {
     await page.evaluate((theme) => {
+      window.settingsAuditQa.theme.getState().setComponentStyle('yunli');
       window.settingsAuditQa.theme.getState().setPreference(theme);
       window.settingsAuditQa.theme.getState().setAccent(theme === 'light' ? '#b5243e' : '#81c995');
     }, theme);
@@ -226,7 +227,7 @@ try {
       layoutProblems.push(`${where} 页头/卡片标题与右侧操作重叠：${page.headOverlap.join('、')}`);
     const card = page.metrics.card;
     if (card) {
-      if (card.radius !== 8) layoutProblems.push(`${where} 卡片圆角 ${card.radius}px ≠ 8px`);
+      if (card.radius !== 13) layoutProblems.push(`${where} 卡片圆角 ${card.radius}px ≠ 13px`);
       if (card.padding !== '14 16 14 16')
         layoutProblems.push(`${where} 卡片内边距 ${card.padding} ≠ 14 16 14 16`);
       if (card.gap !== 10) layoutProblems.push(`${where} 卡片内间距 ${card.gap}px ≠ 10px`);
