@@ -17,7 +17,7 @@ const importantNoticeLabel = {
   replyMe: '回复你',
   mentionAll: '@全体成员',
   redPacket: '红包',
-  poke: '拍一拍',
+  poke: '戳一戳',
   specialCare: '特别关心',
 } as const;
 
@@ -52,7 +52,7 @@ export function incomingMessageCopy(options: {
   const sender = notificationInlineText(options.sender, 24);
   const title = `${label ? `${label} · ` : ''}${name}${count}`;
   if (event === 'poke') {
-    const body = `${sender || name}拍了拍你`;
+    const body = `${sender || name}戳了戳你`;
     return { title, body: notificationInlineText(body, 200), detail: body.slice(0, 2048) };
   }
   const content = elements.flatMap((element) => {

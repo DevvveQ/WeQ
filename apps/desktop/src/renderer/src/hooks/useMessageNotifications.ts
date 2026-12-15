@@ -372,6 +372,7 @@ export function useMessageNotifications(options: {
             if (
               message.kind === 'group' &&
               seq &&
+              event !== 'poke' &&
               !claimMessageBanner(notice.configId, 'group', message.conv, seq)
             )
               return;

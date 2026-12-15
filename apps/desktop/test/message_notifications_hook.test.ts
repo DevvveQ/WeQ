@@ -187,7 +187,7 @@ it.each([false, true])(
   },
 );
 it.each([false, true])(
-  '拍一拍通知支持双渠道与范围，不受免打扰影响，前台会话静默（Web=%s）',
+  '戳一戳通知支持双渠道与范围，不受免打扰影响，前台会话静默（Web=%s）',
   async (web) => {
     f.web = web;
     useNotificationPolicy.getState().setEvents({
@@ -229,8 +229,8 @@ it.each([false, true])(
       });
       expect(notify).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: '拍一拍 · 测试联系人',
-          body: '测试联系人拍了拍你',
+          title: '戳一戳 · 测试联系人',
+          body: '测试联系人戳了戳你',
           ...(web
             ? { target: { kind: 'c2c', conv: 'peer', seq: '', msgId: '9001' } }
             : { conv: 'peer', reasons: ['poke'], seq: '' }),

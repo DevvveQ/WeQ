@@ -64,7 +64,7 @@ it('私聊与群聊系统通知分别服从事件表，不再由旧总开关覆�
   expect(f.notify.mock.calls[0]?.[2]).toMatchObject({ kind: 'group', conv: '20001' });
 });
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
-it('输入状态与拍一拍均受统一通知开关约束，无序号拍一拍可正常提交', async () => {
+it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊共号戳一戳均可正常提交', async () => {
   f.policy = normalizeNotificationEvents(undefined);
   f.policy.directMessage.system = false;
   const api = createMessageNotificationsRouter(() => undefined).createCaller({});
@@ -92,13 +92,41 @@ it('输入状态与拍一拍均受统一通知开关约束，无序号拍一拍�
     kind: 'c2c' as const,
     conv: 'peer',
     seq: '',
-    title: '拍一拍 · 测试联系人',
-    body: '测试联系人拍了拍你',
+    title: '戳一戳 · 测试联系人',
+    body: '测试联系人戳了戳你',
     private: false,
   };
   expect(await api.notify(pokeNotice)).toBe(true);
   expect(f.notify).toHaveBeenCalledTimes(2);
   expect(f.notify.mock.calls[1]?.[0].body).toBe(pokeNotice.body);
+  expect(
+    await api.notify({
+      ...binding,
+      messageId: 'group-msg-792',
+      reasons: ['groupMessage' as const],
+      kind: 'group',
+      conv: 'group-1',
+      seq: '792',
+      title: '测试群',
+      body: '正文',
+      private: false,
+    }),
+  ).toBe(true);
+  expect(
+    await api.notify({
+      ...binding,
+      messageId: 'group-poke-792',
+      reasons: ['poke' as const],
+      kind: 'group',
+      conv: 'group-1',
+      seq: '792',
+      title: '戳一戳 · 测试群',
+      body: '群友戳了戳你',
+      private: true,
+    }),
+  ).toBe(true);
+  expect(f.notify).toHaveBeenCalledTimes(4);
+  expect(f.notify.mock.calls[3]?.[0].body).toBe('有人戳了戳你');
 });
 it('私聊不能借用群友回复的系统通知开关', async () => {
   const api = createMessageNotificationsRouter(() => {}).createCaller({});

@@ -103,7 +103,8 @@ export function createMessageNotificationsRouter(
           input.messageId,
         ]);
         if (shown.has(key)) return true;
-        const claimGroupSeq = input.kind === 'group' && /^[1-9]\d*$/.test(input.seq);
+        const claimGroupSeq =
+          input.kind === 'group' && !reasons.includes('poke') && /^[1-9]\d*$/.test(input.seq);
         if (
           claimGroupSeq &&
           !claimMessageSystemNotification(
@@ -119,7 +120,7 @@ export function createMessageNotificationsRouter(
           input.inputStatus || reasons.includes('inputStatus')
             ? '收到新提醒'
             : reasons.includes('poke')
-              ? '有人拍了拍你'
+              ? '有人戳了戳你'
               : '收到新消息';
         const notice: WebNotice = {
           uin: input.expectedAccountUin,

@@ -1333,8 +1333,8 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   {
     id: 'poke-notifications',
     section: 'global',
-    label: '拍一拍通知',
-    aliases: ['拍一拍', '戳一戳', 'notification-poke'],
+    label: '戳一戳通知',
+    aliases: ['戳一戳', '拍一拍', '拍一拍通知', 'notification-poke'],
     from: ['global'],
   },
   {

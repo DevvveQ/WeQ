@@ -75,7 +75,7 @@ export const NOTIFICATION_LABELS: Record<NotificationEvent, string> = {
   redPacket: '红包消息',
   keyword: '群关键词',
   recall: '撤回提醒',
-  poke: '拍一拍',
+  poke: '戳一戳',
   inputStatus: '输入状态通知',
   contact: '联系人与群通知',
   mail: '新邮件',

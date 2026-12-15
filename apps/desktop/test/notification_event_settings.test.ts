@@ -128,12 +128,12 @@ it('初始四组折叠，展开显示全部事件，官方公告只有横幅渠�
   expect(button(host, '重要官方公告：系统通知')).toBeUndefined();
   for (const label of ['普通私聊消息', '普通群聊消息', '收到助手或克隆体的新回复'])
     expect(button(host, `${label}：应用内横幅通知`).getAttribute('aria-checked')).toBe('false');
-  for (const label of ['特别关心', '群友回复', '群关键词', '拍一拍', '输入状态通知'])
+  for (const label of ['特别关心', '群友回复', '群关键词', '戳一戳', '输入状态通知'])
     expect(button(host, `${label}：选择提醒会话`)).toBeDefined();
   expect(host.textContent).not.toMatch(/N\d{2}/);
   expect(host.textContent).not.toContain('收到点赞');
 });
-it('定位输入状态通知与拍一拍，统一支持双渠道与范围选择', async () => {
+it('定位输入状态通知与戳一戳，统一支持双渠道与范围选择', async () => {
   const host = mount('input-status-notifications');
   expect(button(host, '其他通知').getAttribute('aria-expanded')).toBe('true');
   const inputBanner = button(host, '输入状态通知：应用内横幅通知');
@@ -152,8 +152,8 @@ it('定位输入状态通知与拍一拍，统一支持双渠道与范围选择'
     channel: 'system',
     enabled: true,
   });
-  expect(button(host, '拍一拍：应用内横幅通知').getAttribute('aria-checked')).toBe('false');
-  expect(button(host, '拍一拍：系统通知').getAttribute('aria-checked')).toBe('true');
+  expect(button(host, '戳一戳：应用内横幅通知').getAttribute('aria-checked')).toBe('false');
+  expect(button(host, '戳一戳：系统通知').getAttribute('aria-checked')).toBe('true');
 });
 it('数据库异常旧深链展开应用与任务，默认仅横幅开启，两个渠道独立保存', async () => {
   const host = mount('damage-reminder');

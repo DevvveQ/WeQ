@@ -9,7 +9,7 @@ export function notificationInlineText(value: string, limit: number): string {
 
 export const PRIVATE_MESSAGE_NOTICE = { title: 'WeQ', body: '收到新消息' };
 export const PRIVATE_RECALL_NOTICE = { title: 'WeQ', body: '有一条消息被撤回' };
-export const PRIVATE_POKE_NOTICE = { title: 'WeQ', body: '有人拍了拍你' };
+export const PRIVATE_POKE_NOTICE = { title: 'WeQ', body: '有人戳了戳你' };
 export const PRIVATE_INPUT_STATUS_NOTICE = { title: 'WeQ', body: '收到新提醒' };
 export const MAIL_NOTICE = { title: 'QQ 邮箱收到新邮件', body: '' };
 

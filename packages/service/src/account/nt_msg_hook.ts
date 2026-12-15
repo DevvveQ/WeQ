@@ -231,6 +231,17 @@ function conversationWatermarks(rows: Watermarks): ReadonlyMap<string, ConvWater
   return current;
 }
 
+function hasSameSeqAdvance(old: ConvWatermark, cur: ConvWatermark): boolean {
+  if (cur.msgSeq !== old.msgSeq) return false;
+  if (cur.sendTime > old.sendTime) return true;
+  return (
+    cur.sendTime === old.sendTime &&
+    cur.msgId !== undefined &&
+    old.msgId !== undefined &&
+    cur.msgId !== old.msgId
+  );
+}
+
 /** Fetched rows tagged by table so the caller can fan them into c2c/group. */
 type Fetched =
   | { kind: 'c2c'; msgs: C2cMsg[] }
@@ -248,6 +259,7 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
   const queue = new Map<string, ConvWatermark>();
   const freshTargets = new Set<string>();
   const retries = new Map<string, { failures: number; at: number }>();
+  const seenSameSeq = new Map<string, { seq: bigint; ids: Set<bigint> }>();
   let disposed = false;
   const reads = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -293,7 +305,8 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
     const prioritized: Array<[string, ConvWatermark]> = [];
     for (const [key, cur] of current) {
       const old = previous.get(key);
-      if (!old || cur.msgSeq > old.msgSeq) prioritized.push([key, cur]);
+      if (!old || cur.msgSeq > old.msgSeq || hasSameSeqAdvance(old, cur))
+        prioritized.push([key, cur]);
     }
     prioritized.sort(([, a], [, b]) =>
       a.sendTime > b.sendTime ? -1 : a.sendTime < b.sendTime ? 1 : 0,
@@ -308,6 +321,7 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
         queue.delete(key);
         retries.delete(key);
         freshTargets.delete(key);
+        seenSameSeq.delete(key);
       }
     }
   }
@@ -416,6 +430,50 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
         continue;
       }
 
+      // 同序号推进（例如共用最新正文序号的戳一戳灰条）：仅拉取该序号并过滤出严格更新的新行。
+      if (hasSameSeqAdvance(old, cur)) {
+        try {
+          const fetched = await fetchSameSeq(session, uid, cur.chatType, cur.msgSeq, reads.signal);
+          if (disposed) return;
+          if (fetched) {
+            const tracked = seenSameSeq.get(key);
+            const seenIds = tracked && tracked.seq === cur.msgSeq ? tracked.ids : new Set<bigint>();
+            if (old.msgId !== undefined) seenIds.add(old.msgId);
+            const fresh = fetched.msgs.filter(
+              (m) =>
+                !seenIds.has(m.msgId) &&
+                (m.sendTime > old.sendTime ||
+                  (m.sendTime === old.sendTime &&
+                    old.msgId !== undefined &&
+                    m.msgId !== old.msgId)),
+            );
+            const targetLanded =
+              cur.msgId === undefined || fetched.msgs.some((m) => m.msgId === cur.msgId);
+            if (!fresh.length && !targetLanded) {
+              retry();
+              continue;
+            }
+            for (const m of fresh) {
+              if (fetched.kind === 'dataline')
+                dataline.push({ ...(m as C2cMsg), chatType: fetched.chatType });
+              else push(fetched.kind, m, c2c, group);
+            }
+            await emit();
+            if (disposed) return;
+            for (const m of fresh) seenIds.add(m.msgId);
+            if (cur.msgId !== undefined) seenIds.add(cur.msgId);
+            while (seenIds.size > 64) seenIds.delete(seenIds.values().next().value!);
+            seenSameSeq.set(key, { seq: cur.msgSeq, ids: seenIds });
+          }
+          previous.set(key, cur);
+          retries.delete(key);
+        } catch {
+          retry();
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        continue;
+      }
+
       try {
         const fetched = await readObservedMessages(
           session,
@@ -438,6 +496,7 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
           }
           await emit();
           if (disposed) return;
+          if (observed > old.msgSeq) seenSameSeq.delete(key);
           previous.set(key, { ...cur, msgSeq: observed });
           if (observed < cur.msgSeq) {
             if (observed === old.msgSeq) retry();
@@ -503,6 +562,7 @@ export function createNtMsgDbHook(session: AccountSession, hooks: NtMsgHooks): D
       queue.clear();
       retries.clear();
       freshTargets.clear();
+      seenSameSeq.clear();
     },
   };
 }
@@ -585,6 +645,32 @@ async function fetchAfter(
         signal,
       ),
     };
+  }
+  return null;
+}
+
+/** Fetch rows at one specific seq (e.g. a poke sharing the latest message seq). */
+async function fetchSameSeq(
+  session: AccountSession,
+  uid: string,
+  chatType: number,
+  seq: bigint,
+  signal: AbortSignal,
+): Promise<Fetched | null> {
+  signal.throwIfAborted();
+  const kind = classifyChatType(chatType);
+  if (kind === 'group') {
+    if (!session.groupMsgs?.listBySeqsInPartition) return null;
+    const msgs = await session.groupMsgs.listBySeqsInPartition(uid, [seq]);
+    signal.throwIfAborted();
+    return { kind: 'group', msgs };
+  }
+  if (kind === 'direct') {
+    if (!session.c2cMsgs?.listBySeqsInPartition) return null;
+    const part = c2cPartition(session, uid);
+    const msgs = await session.c2cMsgs.listBySeqsInPartition(part, [seq]);
+    signal.throwIfAborted();
+    return { kind: 'c2c', msgs };
   }
   return null;
 }
