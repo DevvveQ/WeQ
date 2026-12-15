@@ -10,6 +10,7 @@ const toast = vi.hoisted(() => ({
   toasts: [] as { id: number }[],
   push: vi.fn(),
   dismiss: vi.fn(),
+  resolve: vi.fn(),
 }));
 const pushNotification = toast.push;
 vi.mock('../src/renderer/src/components/Toast.shared', () => ({
@@ -35,6 +36,7 @@ beforeEach(() => {
   window.localStorage.clear();
   toast.toasts = [];
   toast.dismiss.mockClear();
+  toast.resolve.mockClear();
   pushNotification.mockReset().mockImplementation(() => {
     const id = toast.toasts.length + 1;
     toast.toasts.push({ id });
@@ -147,11 +149,14 @@ describe('各端通知已读同步接线', () => {
     expect(pushNotification).toHaveBeenCalledTimes(2);
     await render([first, unrelated]);
     await act(async () => receive({ seen: [first], readThrough: 200 }));
-    expect(toast.dismiss).not.toHaveBeenCalled();
+    expect(toast.resolve).not.toHaveBeenCalled();
+    const [firstKey, secondKey] = pushNotification.mock.calls.map(
+      ([entry]) => (entry as { key?: string }).key,
+    );
     await render([first, second, unrelated], new Set([second]));
-    expect(toast.dismiss.mock.calls).toEqual([[1]]);
+    expect(toast.resolve.mock.calls).toEqual([[firstKey]]);
     await act(async () => receive({ seen: [unrelated], readThrough: 200 }));
-    expect(toast.dismiss.mock.calls).toEqual([[1], [2]]);
+    expect(toast.resolve.mock.calls).toEqual([[firstKey], [secondKey]]);
   });
   it.each(['friend', 'group'] as const)(
     '迁移本端旧已读但不自动读掉新增，查看后上传：%s',
