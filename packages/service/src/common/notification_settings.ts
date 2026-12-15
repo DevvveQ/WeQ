@@ -285,7 +285,7 @@ export function resolveRecallNotificationScope(
   if (records?.recall != null) return normalizeNotificationScope(records.recall);
   if (legacyNotifyTargets?.length)
     return normalizeNotificationScope({ mode: 'selected', targets: legacyNotifyTargets });
-  return normalizeNotificationScope(undefined);
+  return { mode: 'selected', targets: [] };
 }
 
 export function hasRecallNotificationCandidates(
@@ -322,8 +322,12 @@ export function conversationNotificationIncluded(
   event: ScopedNotificationEvent,
   conversation: NotificationScopeConversation,
 ): boolean {
+  const scope =
+    event === 'recall'
+      ? resolveRecallNotificationScope(records)
+      : normalizeNotificationScope(records[event]);
   return (
     conversationNotificationOverride(records, event, conversation.key) ??
-    notificationScopeIncludes(normalizeNotificationScope(records[event]), conversation)
+    notificationScopeIncludes(scope, conversation)
   );
 }

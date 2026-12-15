@@ -596,6 +596,12 @@ describe('分级恢复默认', () => {
         defaultValue: { mode: 'all', count: 0, overrides: 0 },
       }),
     );
+    expect(preview.items).toContainEqual(
+      expect.objectContaining({
+        id: 'notification-scopes:recall',
+        defaultValue: { mode: 'selected', count: 0, overrides: 0 },
+      }),
+    );
     await caller().restore({ ...input, source: preview.source });
     expect(state.notifications).toEqual({ 'mute:assistant:synthetic': true });
   });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Save, SlidersHorizontal } from 'lucide-react';
+import { Pencil, Save, SlidersHorizontal } from 'lucide-react';
 import { classifyChatType, datalineName } from '@weq/codec';
 import {
   C2C_ONLY_NOTIFICATION_EVENTS,
@@ -30,11 +30,21 @@ import { useAppLock } from '../../state/lock';
 import { useTabActive } from '../RetainedTabs.shared';
 import '../../styles/notification-scope-editor.css';
 
-export function NotificationScopeEditor({ event }: { event: ScopedNotificationEvent }) {
+export function NotificationScopeEditor({
+  event,
+  triggerVariant = 'icon',
+  disabled = false,
+  legacyRecallTargets,
+}: {
+  event: ScopedNotificationEvent;
+  triggerVariant?: 'icon' | 'button';
+  disabled?: boolean;
+  legacyRecallTargets?: readonly string[];
+}) {
   useClientPreferences((state) => state.tick);
   const hasAccount = Boolean(useViewState((state) => state.openedUin));
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<NotificationScopeMode>('all');
+  const [mode, setMode] = useState<NotificationScopeMode>(event === 'recall' ? 'selected' : 'all');
   const [selected, setSelected] = useState(new Set<string>());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -51,6 +61,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
     enabled:
       event === 'recall' &&
       open &&
+      legacyRecallTargets === undefined &&
       notificationRecords.recall == null &&
       hasAccount &&
       active &&
@@ -59,7 +70,10 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
   });
   const saved =
     event === 'recall'
-      ? resolveRecallNotificationScope(notificationRecords, legacyRecallQuery.data?.notifyTargets)
+      ? resolveRecallNotificationScope(
+          notificationRecords,
+          legacyRecallTargets ?? legacyRecallQuery.data?.notifyTargets,
+        )
       : normalizeNotificationScope(notificationRecords[event]);
   const groupOnly = GROUP_ONLY_NOTIFICATION_EVENTS.has(event);
   const c2cOnly = C2C_ONLY_NOTIFICATION_EVENTS.has(event);
@@ -88,6 +102,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
   const items = useMemo(
     () =>
       (query.data ?? []).flatMap((row) => {
+        if (!row.targetUid) return [];
         const type = classifyChatType(row.chatType);
         if (groupOnly && type !== 'group') return [];
         if (c2cOnly && type !== 'direct') return [];
@@ -122,25 +137,38 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
       }),
     [c2cOnly, event, groupOnly, query.data],
   );
+  const openEditor = () => {
+    source.current = accountBinding();
+    setMode(savedMode);
+    setSelected(new Set(savedTargets));
+    setEdited(false);
+    setError('');
+    setOpen(true);
+  };
   return (
     <>
-      <button
-        type="button"
-        className="weq-set-iconbtn"
-        title="选择提醒会话"
-        aria-label={`${NOTIFICATION_LABELS[event]}：选择提醒会话`}
-        disabled={!hasAccount || !isAccountStateReady()}
-        onClick={() => {
-          source.current = accountBinding();
-          setMode(savedMode);
-          setSelected(new Set(savedTargets));
-          setEdited(false);
-          setError('');
-          setOpen(true);
-        }}
-      >
-        <SlidersHorizontal size={14} aria-hidden />
-      </button>
+      {triggerVariant === 'button' ? (
+        <button
+          type="button"
+          className="weq-set-btn"
+          disabled={disabled || !hasAccount || !isAccountStateReady()}
+          onClick={openEditor}
+        >
+          <Pencil size={14} aria-hidden />
+          选择提醒会话
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="weq-set-iconbtn"
+          title="选择提醒会话"
+          aria-label={`${NOTIFICATION_LABELS[event]}：选择提醒会话`}
+          disabled={disabled || !hasAccount || !isAccountStateReady()}
+          onClick={openEditor}
+        >
+          <SlidersHorizontal size={14} aria-hidden />
+        </button>
+      )}
       {open && (
         <ToolSurface
           title={`${NOTIFICATION_LABELS[event]} · 默认提醒范围`}
