@@ -638,12 +638,7 @@ export function AssistantPanel({
                 <AssistantModelChoice {...generationControls} />
               </>
             }
-            composerParameters={
-              <>
-                <AssistantGenerationControls {...generationControls} />
-                {updateGeneration.isLoading ? <span role="status">保存中…</span> : null}
-              </>
-            }
+            composerParameters={<AssistantGenerationControls {...generationControls} />}
             onOpenConversationSettings={(_conversation, anchor) => setSettings({ anchor })}
             settingsLabel="助手设置"
             onSearchChatRecords={() => setSearchState('open')}
