@@ -25,6 +25,10 @@ import {
   incomingPokeNoticeEligible,
 } from '../../../shared/message_notifications';
 import {
+  conversationInteractionId,
+  interactionBannerPrefix,
+} from '../../../shared/conversation_interaction';
+import {
   inputNotificationKey,
   PRIVATE_INPUT_STATUS_NOTICE,
   PRIVATE_MESSAGE_NOTICE,
@@ -387,8 +391,20 @@ export function useMessageNotifications(options: {
             ...(message.noticeIdentity ? { noticeIdentity: message.noticeIdentity } : {}),
             target,
           };
+          const isPoke = event === 'poke';
+          const latestPokeMsgId = isPoke ? matching.at(-1)?.message.msgId : undefined;
+          const pokeDismissKey =
+            isPoke && latestPokeMsgId
+              ? interactionBannerPrefix(scope.expectedAccountUin, scope.expectedAccountConfigId) +
+                conversationInteractionId({
+                  kind: message.kind,
+                  conv: message.conv,
+                  msgId: latestPokeMsgId,
+                  action: 'poke',
+                })
+              : undefined;
           const readSeq = (event === 'replyMe' ? matching : eligible).at(-1)!.message.msgSeq;
-          const validReadSeq = /^[1-9]\d*$/.test(readSeq) ? readSeq : undefined;
+          const validReadSeq = !isPoke && /^[1-9]\d*$/.test(readSeq) ? readSeq : undefined;
           const replySeqs =
             event === 'replyMe'
               ? matching
@@ -413,6 +429,7 @@ export function useMessageNotifications(options: {
               return;
             useToast.getState().push({
               event,
+              ...(pokeDismissKey ? { key: pokeDismissKey } : {}),
               title,
               summary: body,
               detail,
@@ -433,6 +450,7 @@ export function useMessageNotifications(options: {
             });
           } else if (IS_WEB) {
             channel.current?.show(notice, {
+              ...(pokeDismissKey ? { key: pokeDismissKey } : {}),
               messageReadTarget: readTarget,
               containsPrivateContent: !latest.current.privacy,
             });
@@ -447,6 +465,7 @@ export function useMessageNotifications(options: {
                 seq: target.seq,
                 ...(validReadSeq ? { readSeq: validReadSeq } : {}),
                 ...(replySeqs?.length ? { replySeqs } : {}),
+                ...(pokeDismissKey ? { dismissKey: pokeDismissKey } : {}),
                 title,
                 body,
                 private: latest.current.privacy,

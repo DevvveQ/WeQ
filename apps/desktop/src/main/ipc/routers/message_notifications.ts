@@ -164,7 +164,7 @@ export function createMessageNotificationsRouter(
                 expectedAccountUin: input.expectedAccountUin,
                 expectedAccountConfigId: input.expectedAccountConfigId,
               },
-              ...(!isInputStatus && readSeq
+              ...(!isInputStatus && !isPoke && readSeq
                 ? {
                     messageReadTarget: {
                       chatType: input.kind === 'group' ? (2 as const) : (1 as const),

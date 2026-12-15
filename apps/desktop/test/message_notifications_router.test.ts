@@ -127,6 +127,8 @@ it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊�
       kind: 'group',
       conv: 'group-1',
       seq: '792',
+      readSeq: '792',
+      dismissKey: '["interaction","10001","fixture"]:["group","group-1","group-poke-792","poke"]',
       title: '戳一戳 · 测试群',
       body: '群友戳了戳你',
       private: true,
@@ -134,6 +136,13 @@ it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊�
   ).toBe(true);
   expect(f.notify).toHaveBeenCalledTimes(4);
   expect(f.notify.mock.calls[3]?.[0].body).toBe('有人戳了戳你');
+  expect(f.notify.mock.calls[3]?.[3]).toEqual(
+    expect.objectContaining({
+      key: '["interaction","10001","fixture"]:["group","group-1","group-poke-792","poke"]',
+      containsPrivateContent: false,
+    }),
+  );
+  expect(f.notify.mock.calls[3]?.[3]).not.toHaveProperty('messageReadTarget');
 });
 it('私聊不能借用群友回复的系统通知开关', async () => {
   const api = createMessageNotificationsRouter(() => {}).createCaller({});

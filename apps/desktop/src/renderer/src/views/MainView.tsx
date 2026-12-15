@@ -1883,10 +1883,16 @@ function MainWorkspace(): ReactElement {
   // 按 key 细粒度订阅偏好：任意偏好写入或账号状态快照同步不再重渲染整个 MainView。
   const showInteractionBadge = usePreferenceValue('showInteractionBadge');
   const showTypingBadge = usePreferenceValue('showTypingBadge');
-  const showRecallBanner = useNotificationPolicy((state) => state.events.recall.banner);
+  const trackInteractionNotifications = useNotificationPolicy(
+    (state) =>
+      state.events.recall.banner ||
+      state.events.recall.system ||
+      state.events.poke.banner ||
+      state.events.poke.system,
+  );
   const interactionBadges = useConversationInteractionBadges(
     pinSession.binding,
-    showInteractionBadge || showRecallBanner,
+    showInteractionBadge || trackInteractionNotifications,
   );
   const interactionViewportLocked = useAppLock((state) => state.locked);
   const includeHiddenConversations = usePreferenceValue('allConversationsIncludeHidden');

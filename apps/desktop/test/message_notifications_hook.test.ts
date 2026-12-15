@@ -271,23 +271,28 @@ it.each([false, true])(
       );
       await act(async () => {
         f.receive?.(
-          batch('0', {
+          batch('792', {
             msgId: '9001',
-            msgSeq: '0',
+            msgSeq: '792',
             senderUid: 'self',
             senderUin: '10001',
             elements: pokeElements,
           }),
         );
       });
+      const expectedPokeKey = '["interaction","10001","fixture"]:["c2c","peer","9001","poke"]';
       if (web) {
         expect(notify).toHaveBeenCalledWith(
           expect.objectContaining({
             title: '戳一戳 · 测试联系人',
             body: '测试联系人戳了戳你',
-            target: { kind: 'c2c', conv: 'peer', seq: '', msgId: '9001' },
+            target: { kind: 'c2c', conv: 'peer', seq: '792', msgId: '9001' },
           }),
-          expect.objectContaining({ containsPrivateContent: true }),
+          expect.objectContaining({
+            key: expectedPokeKey,
+            messageReadTarget: undefined,
+            containsPrivateContent: true,
+          }),
         );
       } else {
         expect(notify).toHaveBeenCalledWith(
@@ -296,11 +301,21 @@ it.each([false, true])(
             body: '测试联系人戳了戳你',
             conv: 'peer',
             reasons: ['poke'],
-            seq: '',
+            seq: '792',
+            dismissKey: expectedPokeKey,
           }),
         );
+        expect(notify.mock.calls[0]?.[0]).not.toHaveProperty('readSeq');
       }
-      expect(useToast.getState().toasts.some((toast) => toast.event === 'poke')).toBe(true);
+      const pokeToast = useToast.getState().toasts.find((toast) => toast.event === 'poke');
+      expect(pokeToast).toMatchObject({ key: expectedPokeKey });
+      expect(pokeToast?.messageReadTarget).toBeUndefined();
+      useToast
+        .getState()
+        .dismissReadMessages({ expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' }, [
+          { chatType: 1, uid: 'peer', readSeq: '792' },
+        ]);
+      expect(useToast.getState().leaving).not.toContain(pokeToast?.id);
       vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
       await act(async () => root.render(createElement(Probe, { foregroundConversation: 'peer' })));
