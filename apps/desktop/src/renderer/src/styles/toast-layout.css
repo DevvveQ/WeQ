@@ -49,6 +49,10 @@ body.weq-image-preview-window .weq-toast-host {
   top: calc(56px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
   max-height: calc(100dvh - 64px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
 }
+html[data-custom-window-controls] body.weq-image-preview-window .weq-toast-host {
+  top: calc(88px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
+  max-height: calc(100dvh - 96px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
+}
 
 .weq-toast-host .weq-toast {
   flex-shrink: 0;

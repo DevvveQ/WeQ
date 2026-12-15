@@ -1,3 +1,20 @@
+.weq-image-preview-window-header {
+  display: none;
+}
+html[data-custom-window-controls] .weq-image-preview-window-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+}
+html[data-custom-window-controls]
+  body.weq-image-preview-window
+  .weq-lightbox-layer.weq-unified-preview {
+  top: 32px;
+}
+
 .weq-lightbox-layer.weq-unified-preview {
   --weq-lightbox-control-fg: var(--weq-fg-primary);
   display: grid;

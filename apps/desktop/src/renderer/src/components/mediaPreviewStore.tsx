@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Minus, RefreshCw, Square, X } from 'lucide-react';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
 import { useToolWindow } from '../hooks/useCompositionWindow';
 import { IS_ELECTRON } from '../lib/target.shared';
@@ -7,6 +8,7 @@ import { RenderDocumentContext } from '../lib/renderDocument';
 import { MediaPreviewShell } from './MediaPreviewShell';
 import { LoadingIndicator } from './LoadingIndicator';
 import { ToastHost } from './Toast';
+import '../styles/window-controls.css';
 import {
   usePreviews,
   type PreviewComponent,
@@ -55,6 +57,7 @@ export function MediaPreviewHost() {
         if (!target) return null;
         return (
           <RenderDocumentContext.Provider key={session.id} value={target}>
+            {target !== document ? <ImagePreviewWindowHeader ownerDocument={target} /> : null}
             {target !== document ? <ToastHost ownerDocument={target} /> : null}
             {Preview ? (
               <Preview
@@ -117,4 +120,48 @@ function useImageWindow(session?: PreviewSession) {
   }, [id, popup, fallback, open, close]);
   if (id === undefined || fallback) return document;
   return popup && !popup.closed ? popup.document : null;
+}
+
+function ImagePreviewWindowHeader({ ownerDocument }: { ownerDocument: Document }) {
+  const control = (action: 'minimize' | 'toggle-maximize' | 'close') => {
+    const ipc = window.electron?.ipcRenderer;
+    if (ipc) ipc.send('tool-window:control', IMAGE_PREVIEW_WINDOW.name, action);
+    else if (action === 'close') ownerDocument.defaultView?.close();
+  };
+  return createPortal(
+    <header
+      className="weq-native-window-header weq-image-preview-window-header"
+      onDoubleClick={() => control('toggle-maximize')}
+    >
+      <span>{IMAGE_PREVIEW_WINDOW.title}</span>
+      <div className="app-title-bar-actions">
+        <button
+          type="button"
+          title="最小化"
+          aria-label="最小化"
+          onClick={() => control('minimize')}
+        >
+          <Minus size={14} />
+        </button>
+        <button
+          type="button"
+          title="最大化/还原"
+          aria-label="最大化/还原"
+          onClick={() => control('toggle-maximize')}
+        >
+          <Square size={12} />
+        </button>
+        <button
+          type="button"
+          className="close"
+          title="关闭"
+          aria-label="关闭"
+          onClick={() => control('close')}
+        >
+          <X size={16} />
+        </button>
+      </div>
+    </header>,
+    ownerDocument.body,
+  );
 }

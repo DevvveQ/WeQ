@@ -41,6 +41,11 @@ type ToolWindow = Pick<
   BrowserWindow,
   'isDestroyed' | 'isMinimized' | 'restore' | 'show' | 'focus'
 > & {
+  minimize?: () => void;
+  isMaximized?: () => boolean;
+  maximize?: () => void;
+  unmaximize?: () => void;
+  close?: () => void;
   webContents?: Pick<WebContents, 'isDestroyed' | 'focus'>;
   once(event: 'closed', listener: () => void): unknown;
 };
@@ -72,6 +77,25 @@ export function createToolWindowRegistry() {
       window.focus();
       if (window.webContents && !window.webContents.isDestroyed()) window.webContents.focus();
       return true;
+    },
+    control(owner: number, name: unknown, action: unknown): boolean {
+      if (typeof name !== 'string') return false;
+      const window = owners.get(owner)?.get(name);
+      if (!window || window.isDestroyed()) return false;
+      if (action === 'minimize') {
+        window.minimize?.();
+        return true;
+      }
+      if (action === 'toggle-maximize') {
+        if (window.isMaximized?.()) window.unmaximize?.();
+        else window.maximize?.();
+        return true;
+      }
+      if (action === 'close') {
+        window.close?.();
+        return true;
+      }
+      return false;
     },
     clear(owner: number) {
       owners.delete(owner);
