@@ -15,7 +15,6 @@
  */
 
 import { currentAccountRuntime } from './context/account_runtime';
-import { Notification } from 'electron';
 import { getLogger, logErrorContext, type GroupKeywordHit } from '@weq/service';
 import { getAppContext, type AccountServices } from './context/app_context';
 import { claimMessageSystemNotification } from './message_notification_dedupe';
@@ -27,6 +26,7 @@ import {
   conversationNotificationIcon,
   conversationNotificationOptions,
 } from './conversation_notification_icon';
+import { systemNotifications } from './system_notifications';
 
 const logger = getLogger().child({ scope: 'group-keyword' });
 
@@ -90,35 +90,46 @@ async function showNotification(
   hit: GroupKeywordHit,
   copy: { title: string; body: string },
 ): Promise<void> {
-  if (getAppContext().services !== services || !Notification.isSupported()) return;
-
+  if (getAppContext().services !== services || !systemNotifications.isSupported()) return;
+  const configId = services.accountConfig.getRecord()?.configId ?? '';
+  const uin = String(getAppContext().account?.context.uin ?? '');
+  const seq = String(hit.msgSeq);
   const isPrivate = () => globalClientState().snapshot().values.privacyMode === true;
-  const icon = isPrivate()
-    ? undefined
-    : await conversationNotificationIcon({ kind: 'group', conv: hit.groupCode });
-  if (getAppContext().services !== services) return;
+  const pending = systemNotifications.reserve({
+    account: { expectedAccountUin: uin, expectedAccountConfigId: configId },
+    messageReadTarget: { chatType: 2, uid: hit.groupCode, seq },
+    containsPrivateContent: !isPrivate(),
+    privateNotice: PRIVATE_MESSAGE_NOTICE,
+  });
 
-  if (
-    !claimMessageSystemNotification(
-      services.accountConfig.getRecord()?.configId ?? '',
-      'group',
-      hit.groupCode,
-      String(hit.msgSeq),
-    )
-  )
+  let icon: Awaited<ReturnType<typeof conversationNotificationIcon>>;
+  try {
+    icon = isPrivate()
+      ? undefined
+      : await conversationNotificationIcon({ kind: 'group', conv: hit.groupCode });
+  } catch (error) {
+    pending.cancel();
+    throw error;
+  }
+  if (pending.cancelled || getAppContext().services !== services) {
+    pending.cancel();
     return;
+  }
+
+  if (!claimMessageSystemNotification(configId, 'group', hit.groupCode, seq)) {
+    pending.cancel();
+    return;
+  }
   const hidden = isPrivate();
-  const notification = new Notification(
+  const shown = pending.commit(
     hidden ? PRIVATE_MESSAGE_NOTICE : conversationNotificationOptions(copy, icon),
-  );
-  notification.on(
-    'click',
     currentAccountRuntime().bind(() => {
       if (getAppContext().services !== services) return;
       openConversationAt(hit);
     }),
+    { containsPrivateContent: !hidden },
   );
-  notification.show();
+  if (!shown) claimMessageSystemNotification.release(configId, 'group', hit.groupCode, seq);
 }
 
 /**

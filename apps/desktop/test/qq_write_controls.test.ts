@@ -55,6 +55,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
           'listRecentContacts',
           'listTopContacts',
           'listBuddies',
+          'listProfiles',
           'getSelfProfile',
           'getOnlineStatus',
           'getProfile',
@@ -771,6 +772,41 @@ describe('QQ 写操作账号与生命周期', () => {
     });
     expect(mocked.invalidate.mock.calls).toEqual([[{ groupCode: '123' }]]);
     expect(mocked.invalidateStatus).not.toHaveBeenCalled();
+  });
+  it('仅在读回确认成功时将 confirmedRemark 传递给内存资料缓存消费者', async () => {
+    vi.useFakeTimers();
+    const f = harness();
+    const observer = vi.fn(async (_update: QQPeerUpdate) => {});
+    cleanups.push(subscribeQQPeerUpdates(observer));
+    try {
+      await act(async () => {
+        await f.session().run(async () => ({ state: 'accepted' }), undefined, {
+          profileUid: 'u_peer',
+          confirmedRemark: '',
+          readback: async () => true,
+        });
+      });
+      const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+      expect(observer).toHaveBeenNthCalledWith(1, {
+        binding,
+        target: { kind: 'profile', uid: 'u_peer', confirmedRemark: '' },
+      });
+      await act(async () => {
+        const pending = f.session().run(async () => ({ state: 'accepted' }), undefined, {
+          profileUid: 'u_peer',
+          confirmedRemark: '',
+          readback: async () => false,
+        });
+        await vi.advanceTimersByTimeAsync(4000);
+        await pending;
+      });
+      expect(observer).toHaveBeenNthCalledWith(2, {
+        binding,
+        target: { kind: 'profile', uid: 'u_peer' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it.each([
     { synced: true, silent: false },

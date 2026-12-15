@@ -85,6 +85,7 @@ export function useQQWriteSession(scope: string, passive = false) {
       backgroundRefresh?: boolean;
       groupCode?: string;
       profileUid?: string;
+      confirmedRemark?: string;
       memberUid?: string;
       readback?: () => Promise<boolean>;
       /** 回执决定成功提示时延后横幅，返回 null 表示本次无需成功提示。 */
@@ -190,7 +191,13 @@ export function useQQWriteSession(scope: string, passive = false) {
           if (options?.profileUid)
             await publishQQPeerUpdate({
               binding,
-              target: { kind: 'profile', uid: options.profileUid },
+              target: {
+                kind: 'profile',
+                uid: options.profileUid,
+                ...(readbackMatched && options.confirmedRemark !== undefined
+                  ? { confirmedRemark: options.confirmedRemark }
+                  : {}),
+              },
             });
           const groupCode = options?.groupCode;
           const memberUid = options?.memberUid;
@@ -207,6 +214,7 @@ export function useQQWriteSession(scope: string, passive = false) {
                   utils.account.listRecentContacts.invalidate(),
                   utils.account.listTopContacts.invalidate(),
                   utils.account.listBuddies.invalidate(),
+                  utils.account.listProfiles?.invalidate(),
                   utils.account.getSelfProfile.invalidate(),
                   utils.account.getOnlineStatus.invalidate(),
                   utils.account.getProfile.invalidate(),

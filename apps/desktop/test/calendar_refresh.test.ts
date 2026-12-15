@@ -1,27 +1,36 @@
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   calendarMonthDays,
   CALENDAR_SOURCE_ORDER,
+  type CalendarRow,
   type CalendarTarget,
 } from '@weq/service/conversation-calendar';
+import { CalendarConversationList } from '../src/renderer/src/components/CalendarConversationList';
 import { ConversationOverviewCalendar } from '../src/renderer/src/components/ConversationOverviewCalendar';
 import {
   calendarCloneRevision,
   calendarAssistantRevision,
 } from '../src/renderer/src/lib/calendarSourceRevision';
 import type { ConversationView } from '../src/renderer/src/lib/conversationViews';
-import type { CalendarTaskOpening } from '../src/renderer/src/lib/calendarNavigation';
+import type {
+  CalendarTaskOpening,
+  PersonCalendarOpening,
+} from '../src/renderer/src/lib/calendarNavigation';
 import type { CalendarControlState } from '@weq/service/conversation-calendar';
 
 const fixture = vi.hoisted(() => ({
   start: vi.fn(),
   stop: vi.fn(),
   poll: vi.fn(),
+  locate: vi.fn(),
+  dayPreview: vi.fn(),
   background: vi.fn(),
   control: vi.fn(),
+  invalidateBackgroundTasks: vi.fn(),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
@@ -30,15 +39,60 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         start: { mutate: fixture.start },
         stop: { mutate: fixture.stop },
         poll: { query: fixture.poll },
-        locate: { mutate: vi.fn() },
+        locate: { mutate: fixture.locate },
+        dayPreview: { query: fixture.dayPreview },
         background: { mutate: fixture.background },
         control: { mutate: fixture.control },
       },
     },
   },
+  trpc: {
+    useUtils: () => ({
+      backgroundTasks: { list: { invalidate: fixture.invalidateBackgroundTasks } },
+    }),
+    bootstrap: {
+      getSettings: {
+        useQuery: () => ({ data: undefined }),
+      },
+    },
+    account: {
+      getAccountConfig: {
+        useQuery: () => ({ data: undefined }),
+      },
+      listGroupEssenceSeqs: {
+        useQuery: () => ({ data: undefined }),
+      },
+      intentSense: {
+        getStatus: {
+          useQuery: () => ({ data: { enabled: false, ready: false } }),
+        },
+      },
+      dressup: {
+        resolveMsgDecoration: {
+          useQuery: () => ({ data: undefined }),
+        },
+      },
+    },
+  },
 }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
-  Modal: ({ children }: { children: ReactNode }) => createElement('div', null, children),
+  Modal: ({
+    children,
+    className,
+    width,
+  }: {
+    children: ReactNode;
+    className?: string;
+    width?: number | string;
+  }) =>
+    createElement(
+      'div',
+      {
+        className: `weq-modal${className ? ` ${className}` : ''}`,
+        'data-modal-width': width === undefined ? undefined : String(width),
+      },
+      children,
+    ),
 }));
 vi.mock('../src/renderer/src/components/RetainedTabs', () => ({ useTabActive: () => true }));
 vi.mock('../src/renderer/src/components/RetainedTabs.shared', () => ({ useTabActive: () => true }));
@@ -94,7 +148,17 @@ beforeEach(() => {
     .mockImplementation(async () => ({ id: `job-${fixture.start.mock.calls.length}` }));
   fixture.stop.mockReset().mockResolvedValue(true);
   fixture.poll.mockReset().mockImplementation(async () => structuredClone(state));
+  fixture.locate.mockReset();
+  fixture.dayPreview.mockReset().mockResolvedValue({
+    mode: 'qq',
+    items: [],
+    deletedIds: [],
+    hiddenIds: [],
+    hasMore: false,
+    nextCursor: null,
+  });
   fixture.control.mockReset().mockImplementation(async () => structuredClone(state));
+  fixture.invalidateBackgroundTasks.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -291,6 +355,7 @@ it('后台进行复用当前月份任务，关闭日历不再取消；普通关�
     await tick();
     expect(fixture.background).toHaveBeenCalledTimes(1);
     expect(fixture.background.mock.calls[0]?.[0].id).toBe('job-1');
+    expect(fixture.invalidateBackgroundTasks).toHaveBeenCalledTimes(1);
   } finally {
     view.close();
   }
@@ -308,6 +373,7 @@ it('后台交接失败时显示错误，直接关闭仍然停止任务', async (
     await tick();
     expect(view.host.textContent).toContain('交接失败');
     expect(button.disabled).toBe(false);
+    expect(fixture.invalidateBackgroundTasks).not.toHaveBeenCalled();
   } finally {
     view.close();
   }
@@ -682,5 +748,323 @@ it('快速跨年切月时丢弃迟到任务，不重启旧月份轮询', async (
     expect(fixture.poll.mock.lastCall?.[0]).toMatchObject({ id: 'job-jan', day: '2027-01-01' });
   } finally {
     view.close();
+  }
+});
+
+it('会话列表行显示当日最后消息时间与条数，并保留最早定位锚点', async () => {
+  const firstAnchorTime = Date.parse('2026-11-10T08:05:00+08:00') / 1000;
+  const firstLastTime = Date.parse('2026-11-10T21:43:12+08:00') / 1000;
+  const rows: CalendarRow[] = [
+    {
+      target: defaultTargets[0]!,
+      count: 15,
+      lastTime: firstLastTime,
+      anchor: { id: 'anchor-1', seq: '1', time: firstAnchorTime },
+    },
+  ];
+  const onLocate = vi.fn();
+  const actualVirtualizer = vi.mocked(useVirtualizer).getMockImplementation();
+  vi.mocked(useVirtualizer).mockImplementation(
+    (options) =>
+      ({
+        getTotalSize: () => options.count * 66,
+        getVirtualItems: () =>
+          Array.from({ length: options.count }, (_, index) => ({
+            key: options.getItemKey?.(index) ?? index,
+            index,
+            start: index * 66,
+            size: 66,
+            end: (index + 1) * 66,
+            lane: 0,
+          })),
+      }) as ReturnType<typeof useVirtualizer>,
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(CalendarConversationList, {
+          rows,
+          total: 1,
+          complete: true,
+          busy: false,
+          showEmpty: true,
+          targets: new Map([['group:42', defaultTargets[0]!]]),
+          onLocate,
+          onLoadMore: () => {},
+        }),
+      ),
+    );
+    const row = host.querySelector<HTMLButtonElement>('.weq-overview-calendar-row')!;
+    const timeEl = row.querySelector('time.weq-overview-calendar-time')!;
+    expect(timeEl.textContent).toBe('21:43:12');
+    expect(timeEl.getAttribute('title')).toBe('2026-11-10 21:43:12（北京时间）');
+    expect(timeEl.hasAttribute('tabindex')).toBe(false);
+    expect(row.querySelector('.weq-overview-calendar-count')?.textContent).toBe('15 条');
+    await act(async () => row.click());
+    expect(onLocate).toHaveBeenCalledWith(defaultTargets[0], rows[0]!.anchor);
+  } finally {
+    if (actualVirtualizer) vi.mocked(useVirtualizer).mockImplementation(actualVirtualizer);
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('个人会话日历固定按仅 TA 群发言统计月历，不在会话筛选栏重扫全群', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const person: PersonCalendarOpening = { uid: 'u_peer', uin: '10002', name: '林同学' };
+  const targets: CalendarTarget[] = [
+    { kind: 'c2c', conv: 'u_peer', name: '林同学', avatar: null, ancestors: [] },
+    { kind: 'group', conv: '42', name: '共同群', avatar: null, ancestors: [] },
+  ];
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationOverviewCalendar, {
+          person,
+          targets,
+          scope: 'regular',
+          ready: true,
+          binding: { expectedAccountUin: 'fixture', expectedAccountConfigId: 'fixture' },
+          onClose: () => {},
+          onLocate: () => {},
+        }),
+      ),
+    );
+    await tick();
+    expect(host.querySelector('h3')?.textContent).toBe('会话日历（林同学 · 私聊与共同群）');
+    expect(fixture.start).toHaveBeenCalledTimes(1);
+    expect(fixture.start.mock.lastCall?.[0]).toMatchObject({
+      senderFilter: { uid: 'u_peer', uin: '10002' },
+    });
+    expect(host.querySelector('[aria-label="群聊范围"]')).toBeNull();
+    expect(
+      [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].map((b) => b.textContent),
+    ).toEqual(['全部', '私聊', '群聊']);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('点击当天会话原地展开三栏预览，支持连续切换、群聊范围联动与显式定位跳转', async () => {
+  const actualVirtualizer = vi.mocked(useVirtualizer).getMockImplementation();
+  vi.mocked(useVirtualizer).mockImplementation(
+    (options) =>
+      ({
+        getTotalSize: () => options.count * 66,
+        getVirtualItems: () =>
+          Array.from({ length: options.count }, (_, index) => ({
+            key: options.getItemKey?.(index) ?? index,
+            index,
+            start: index * 66,
+            size: 66,
+            end: (index + 1) * 66,
+            lane: 0,
+          })),
+      }) as ReturnType<typeof useVirtualizer>,
+  );
+  const targets: CalendarTarget[] = [
+    { kind: 'c2c', conv: 'u_peer', name: '林同学', avatar: null, ancestors: [] },
+    { kind: 'group', conv: '42', name: '共同群', avatar: null, ancestors: [] },
+  ];
+  const anchorTime = Date.parse('2026-11-10T09:30:00+08:00') / 1000;
+  state = {
+    ...snapshot(true),
+    rows: [
+      {
+        target: targets[0]!,
+        count: 2,
+        anchor: { id: '101', seq: '11', time: anchorTime },
+        lastTime: anchorTime,
+      },
+      {
+        target: targets[1]!,
+        count: 3,
+        anchor: { id: '201', seq: '21', time: anchorTime },
+        lastTime: anchorTime,
+      },
+    ],
+    totalRows: 2,
+  };
+  fixture.dayPreview.mockImplementation(
+    async (input: { target: CalendarTarget; senderFilter?: { uid?: string } }) => ({
+      mode: 'qq',
+      items: [
+        {
+          kind: input.target.kind === 'group' ? 'group' : 'c2c',
+          msgId: input.target.kind === 'group' ? '201' : '101',
+          msgSeq: input.target.kind === 'group' ? '21' : '11',
+          senderUid: 'u_peer',
+          senderUin: '10002',
+          sendTime: String(anchorTime),
+          elements: [
+            {
+              type: 'text',
+              data: {
+                textContent:
+                  input.target.kind === 'group'
+                    ? input.senderFilter
+                      ? '共同群里仅 TA 发言'
+                      : '共同群全部消息'
+                    : '私聊当天消息',
+              },
+            },
+          ],
+        },
+      ],
+      deletedIds: [],
+      hiddenIds: [],
+      hasMore: false,
+      nextCursor: null,
+    }),
+  );
+  fixture.locate.mockImplementation(
+    async (input: {
+      target: CalendarTarget;
+      anchor: { id: string; seq: string; time: number };
+    }) => ({
+      target: input.target,
+      anchor: input.anchor,
+      record: undefined,
+    }),
+  );
+  const onClose = vi.fn();
+  const onLocate = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const previewContext = {
+    user: {
+      id: 'u_self',
+      uid: 'u_self',
+      username: '我',
+      displayName: '我',
+      identityLabel: 'QQ',
+      identityValue: 'fixture',
+      avatarUrl: null,
+    },
+    renderers: [],
+    conversations: [],
+    virtual: [],
+    profileByUid: new Map(),
+    botUids: new Set<string>(),
+    resolveProfiles: () => {},
+    groupMembers: () => new Map(),
+    resolveGroupMembers: () => {},
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(ConversationOverviewCalendar, {
+            person: { uid: 'u_peer', uin: '10002', name: '林同学' },
+            targets,
+            scope: 'regular',
+            ready: true,
+            binding: { expectedAccountUin: 'fixture', expectedAccountConfigId: 'fixture' },
+            preview: previewContext,
+            onClose,
+            onLocate,
+          }),
+        ),
+      ),
+    );
+    await tick();
+    const rows = host.querySelectorAll<HTMLButtonElement>('.weq-overview-calendar-row');
+    expect(rows).toHaveLength(2);
+    expect(host.querySelector('.weq-overview-calendar-preview')).toBeNull();
+
+    // 点击私聊行：不显示群消息范围切换，原地展开三栏预览并定位到当日底部
+    await act(async () => rows[0]!.click());
+    await tick();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onLocate).not.toHaveBeenCalled();
+    expect(host.querySelector('.weq-overview-calendar-modal.is-preview-open')).not.toBeNull();
+    expect(
+      host.querySelector('.weq-overview-calendar-preview [aria-label="群消息范围"]'),
+    ).toBeNull();
+    expect(rows[0]!.getAttribute('aria-current')).toBe('true');
+    expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
+      '私聊当天消息',
+    );
+
+    // 模拟在私聊预览中向上滚动到中间位置（scrollTop = 120），切走后再切回记忆上次位置不回到底部
+    const firstScroll = host.querySelector<HTMLDivElement>('.weq-private-preview-scroll')!;
+    Object.defineProperty(firstScroll, 'scrollHeight', { value: 1000, configurable: true });
+    Object.defineProperty(firstScroll, 'clientHeight', { value: 400, configurable: true });
+    firstScroll.scrollTop = 120;
+    await act(async () => {
+      firstScroll.dispatchEvent(new Event('scroll'));
+    });
+
+    // 直接点切共同群行：无需返回即可原地切换到共同群预览，默认携带「仅 TA 发言」过滤且预览头部显示局部范围切换
+    await act(async () => rows[1]!.click());
+    await tick();
+    expect(rows[1]!.getAttribute('aria-current')).toBe('true');
+    expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
+      '共同群里仅 TA 发言',
+    );
+    expect(
+      host.querySelector('.weq-overview-calendar-preview [aria-label="群消息范围"]'),
+    ).not.toBeNull();
+
+    // 切回私聊行：恢复上次记录的 scrollTop = 120，而非重置到底部
+    await act(async () => rows[0]!.click());
+    await tick();
+    const restoredScroll = host.querySelector<HTMLDivElement>('.weq-private-preview-scroll')!;
+    expect(restoredScroll.scrollTop).toBe(120);
+
+    // 再次切回共同群并在预览头部切换「群全部消息」：仅重拉预览上下文，不重跑月历统计
+    const startCallsBeforeToggle = fixture.start.mock.calls.length;
+    await act(async () => rows[1]!.click());
+    await tick();
+    const allGroupOption = [
+      ...host.querySelectorAll<HTMLButtonElement>(
+        '.weq-overview-calendar-preview [aria-label="群消息范围"] [role="radio"]',
+      ),
+    ].find((button) => button.textContent === '群全部消息')!;
+    await act(async () => allGroupOption.click());
+    await tick();
+    expect(fixture.start).toHaveBeenCalledTimes(startCallsBeforeToggle);
+    expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
+      '共同群全部消息',
+    );
+    expect(
+      host.querySelector('.weq-overview-calendar-preview .weq-compose-sub')?.textContent,
+    ).toContain('群全部消息');
+
+    // 切回私聊再切回共同群：重置回「仅 TA 发言」以匹配会话列表的 TA 发言计数
+    await act(async () => rows[0]!.click());
+    await tick();
+    await act(async () => rows[1]!.click());
+    await tick();
+    expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
+      '共同群里仅 TA 发言',
+    );
+
+    // 点击「定位会话」才调用 locate 并关闭日历
+    const jumpButton = host.querySelector<HTMLButtonElement>('.weq-calendar-preview-jump')!;
+    await act(async () => jumpButton.click());
+    await tick();
+    expect(fixture.locate).toHaveBeenCalledTimes(1);
+    expect(onLocate).toHaveBeenCalledWith(
+      targets[1],
+      { id: '201', seq: '21', time: anchorTime },
+      undefined,
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    queryClient.clear();
+    if (actualVirtualizer) vi.mocked(useVirtualizer).mockImplementation(actualVirtualizer);
+    act(() => root.unmount());
+    host.remove();
   }
 });

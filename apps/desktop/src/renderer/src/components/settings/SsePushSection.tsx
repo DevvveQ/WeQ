@@ -41,6 +41,7 @@ import { AutoSave } from './AutoSave';
 import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
 import { Card, QueryError, Row, SectionHeader, Toggle } from './controls';
+import '../../styles/external-rkey-servers.css';
 import '../../styles/settings-services.css';
 import {
   connectionTestKey,

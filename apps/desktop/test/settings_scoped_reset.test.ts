@@ -289,7 +289,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBe('friendly');
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(75);
+    expect(items).toHaveLength(79);
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
     expect(config.getSetting('startupPage')).toBe('messages');
     await api.applyPreset({ preset: 'geek', revision });
@@ -297,6 +297,8 @@ describe('设置预设', () => {
     const result = config.getSettings();
     expect(result.sharedPreferences.client).toMatchObject({
       componentStyle: 'yunli',
+      showInteractionBadge: true,
+      showTypingBadge: true,
       showEmptyMessages: true,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
@@ -314,6 +316,8 @@ describe('设置预设', () => {
       specialCare: { banner: true, system: false },
       directMessage: { banner: true },
       redPacket: { banner: true, system: true },
+      poke: { banner: true, system: true },
+      inputStatus: { banner: true, system: true },
     });
     expect(result.sharedPreferences.client).toMatchObject({
       density: 'compact',
@@ -590,6 +594,12 @@ describe('分级恢复默认', () => {
       expect.objectContaining({
         id: 'notification-scopes:specialCare',
         defaultValue: { mode: 'all', count: 0, overrides: 0 },
+      }),
+    );
+    expect(preview.items).toContainEqual(
+      expect.objectContaining({
+        id: 'notification-scopes:recall',
+        defaultValue: { mode: 'selected', count: 0, overrides: 0 },
       }),
     );
     await caller().restore({ ...input, source: preview.source });

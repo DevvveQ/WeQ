@@ -910,6 +910,14 @@ it('会话正则保留原始空格和转义，关闭后恢复普通关键字搜�
       nativeReads.mock.calls.filter(([path]) => path === 'account.browseConversation').at(-1)?.[1]
         .filter;
     expect(last()).toMatchObject({ keyword: ' ^单号\\d+ ', regex: true });
+    const countBeforeInvalid = nativeReads.mock.calls.length;
+    await act(async () => changeInput(input, '['));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(nativeReads.mock.calls.length).toBe(countBeforeInvalid);
+    expect(document.body.textContent).toContain('正则表达式无效');
+    await act(async () => changeInput(input, ' ^单号\\d+ '));
     await act(async () => toggle.click());
     expect(last().keyword).toBe('^单号\\d+');
     expect(last().regex).toBeFalsy();

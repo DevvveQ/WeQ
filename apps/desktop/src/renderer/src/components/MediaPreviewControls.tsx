@@ -23,8 +23,7 @@ export function MediaLoadStatus({
         aria-label={`重试加载${kind}`}
         onClick={(event) => {
           event.currentTarget
-            .closest('.weq-lightbox-layer')
-            ?.querySelector<HTMLButtonElement>('.weq-lightbox-close')
+            .closest<HTMLElement>('.weq-lightbox-layer')
             ?.focus({ preventScroll: true });
           onRetry();
         }}

@@ -279,4 +279,29 @@ describe('ChatQqShowService', () => {
     expect(calls).toBe(2);
     expect(backOnline['70001']?.expiresAt).toBe(now + 60_000);
   });
+
+  it('resolveOne 传入 force 时跳过未过期缓存直接回源', async () => {
+    let now = Date.UTC(2026, 9, 1);
+    let revision = 1;
+    const service = harness({
+      now: () => now,
+      ttlMinutes: () => 5,
+      fetchShow: async (uin) => ({
+        hasShow: true,
+        url: `https://example.invalid/${uin}-v${revision++}.png`,
+        displayStatus: 1,
+        chatDisplayStatus: 1,
+      }),
+    });
+
+    const first = await service.resolveOne('80001');
+    expect(first.url).toBe('https://example.invalid/80001-v1.png');
+
+    now += 30_000;
+    const cached = await service.resolveOne('80001');
+    expect(cached.url).toBe('https://example.invalid/80001-v1.png');
+
+    const forced = await service.resolveOne('80001', { force: true });
+    expect(forced.url).toBe('https://example.invalid/80001-v2.png');
+  });
 });

@@ -1,0 +1,555 @@
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo } from 'react';
+import { LocateFixed, X } from 'lucide-react';
+import {
+  CALENDAR_SOURCE_LABELS,
+  calendarSenderFilterKey,
+  calendarTargetKey,
+  type CalendarAnchor,
+  type CalendarTarget,
+} from '@weq/service/conversation-calendar';
+import { timelineRowKey } from '@weq/service/roaming-timeline';
+import { conversationDisplayKey } from '@weq/service/client-preferences';
+import { isDatalineUid } from '@weq/codec';
+import type { QQWriteBinding } from '../hooks/useQQWriteSession';
+import { useRecordedSenderNameProjection } from '../hooks/useRecordedSenderNames';
+import { useShowHistoricalNames } from '../lib/clientPreferences';
+import type { CalendarLocated } from '../lib/calendarNavigation';
+import { deletionIdentity } from '../lib/messageDeletion';
+import { createMemberUinLookup } from '../lib/messageSender';
+import { readonlyConversationMessages, type ReadonlyWire } from '../lib/readonlyConversation';
+import { createReplyPreviewIndex } from '../lib/replyPreview';
+import type { MessageRenderer } from '../im-template/template/messageRenderers';
+import type { DirectConversation, Message } from '../im-template/template/types';
+import type { ReplyJumpTarget } from '../state/messageContext';
+import { client, trpc } from '../trpc/client';
+import { AssistantReplyContent } from '../views/agentlab/AssistantReplyContent';
+import { persistedAssistantTurn } from '../views/agentlab/assistantTranscript';
+import { AgentMessageContent } from '../views/agentlab/ChatBubble';
+import { cloneChatMessages, cloneChatUser } from '../views/agentlab/cloneChatAdapter';
+import {
+  extractGrayTipUids,
+  messageToTemplate,
+  toMessageWire,
+} from '../views/workspace/messageProjection';
+import type { ChatMsgWire } from '../../../main/ipc/serde';
+import { AiImageGallery } from './AiImageComposer';
+import type { RenderElement } from './QqMessageContent.shared';
+import { SegmentedControl } from './SegmentedControl';
+import { GapMessagesModal } from './compose/GapMessagesModal';
+import {
+  conversationForCalendarTarget,
+  type CalendarPreviewContext,
+} from './CalendarDayPreview.shared';
+
+type DayPreviewResult = Awaited<
+  ReturnType<typeof client.account.calendarOverview.dayPreview.query>
+>;
+type DayPreviewCursor = NonNullable<DayPreviewResult['nextCursor']>;
+type PersonaRow = Extract<DayPreviewResult, { mode: 'persona' }>['items'][number];
+type CloneGroupRow = Extract<DayPreviewResult, { mode: 'cloneGroup' }>['items'][number];
+type AssistantRow = Extract<DayPreviewResult, { mode: 'assistant' }>['items'][number];
+
+const PAGE_SIZE = 50;
+const groupPreviewScopeOptions = [
+  { value: 'sender', label: '仅 TA 发言' },
+  { value: 'all', label: '群全部消息' },
+] as const;
+
+export function CalendarDayPreview({
+  target,
+  day,
+  senderFilter,
+  groupMode = 'sender',
+  onGroupModeChange,
+  binding,
+  context,
+  locating,
+  initialScrollTop,
+  onScrollPositionChange,
+  onClose,
+  onJumpToConversation,
+  onLocateMessage,
+}: {
+  target: CalendarTarget;
+  day: string;
+  senderFilter?: { uid?: string; uin?: string };
+  groupMode?: 'sender' | 'all';
+  onGroupModeChange?: (mode: 'sender' | 'all') => void;
+  binding: QQWriteBinding;
+  context: CalendarPreviewContext;
+  locating: boolean;
+  initialScrollTop?: number;
+  onScrollPositionChange?: (position: { scrollTop: number; atBottom: boolean }) => void;
+  onClose: () => void;
+  onJumpToConversation: () => void;
+  onLocateMessage: (
+    target: CalendarTarget,
+    anchor: CalendarAnchor,
+    record?: CalendarLocated['record'],
+  ) => void;
+}) {
+  const isGroup = target.kind === 'group';
+  const canToggleGroupScope =
+    isGroup && Boolean(calendarSenderFilterKey(senderFilter)) && Boolean(onGroupModeChange);
+  const effectiveSender = isGroup && groupMode === 'sender' ? senderFilter : undefined;
+  const senderKey = calendarSenderFilterKey(effectiveSender);
+  const targetKey = calendarTargetKey(target);
+  const isQqChat = target.kind === 'c2c' || target.kind === 'group' || target.kind === 'dataline';
+
+  const query = useInfiniteQuery({
+    queryKey: ['calendar-day-preview', binding, day, targetKey, senderKey],
+    queryFn: ({ pageParam }: { pageParam?: DayPreviewCursor }) =>
+      client.account.calendarOverview.dayPreview.query({
+        ...binding,
+        target,
+        day,
+        ...(effectiveSender ? { senderFilter: effectiveSender } : {}),
+        ...(pageParam ? { cursor: pageParam } : {}),
+        limit: PAGE_SIZE,
+      }),
+    getNextPageParam: (last) => (last.hasMore ? (last.nextCursor ?? undefined) : undefined),
+    retry: false,
+    cacheTime: 5 * 60_000,
+    staleTime: 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+  });
+
+  const essence = trpc.account.listGroupEssenceSeqs.useQuery(
+    { groupCode: target.conv, ...binding },
+    {
+      enabled: isGroup,
+      staleTime: 5 * 60 * 1000,
+      refetchOnWindowFocus: false,
+    },
+  );
+
+  const memberMap = useMemo(
+    () => (isGroup ? context.groupMembers(target.conv) : undefined),
+    [isGroup, context, target.conv],
+  );
+  const conversation = useMemo(
+    () =>
+      conversationForCalendarTarget(
+        target,
+        context.conversations,
+        context.virtual,
+        memberMap,
+        context.profileByUid,
+        essence.data,
+      ),
+    [target, context.conversations, context.virtual, memberMap, context.profileByUid, essence.data],
+  );
+
+  const pages = query.data?.pages ?? [];
+  const chronologicalPages = useMemo(() => [...pages].reverse(), [pages]);
+  const qqWires = useMemo(() => {
+    const out: ChatMsgWire[] = [];
+    for (const page of chronologicalPages) {
+      if (page.mode === 'qq') out.push(...page.items);
+    }
+    return out;
+  }, [chronologicalPages]);
+  const qqRows = useMemo(() => qqWires.map(toMessageWire), [qqWires]);
+  const qqWireById = useMemo(
+    () => new Map(qqWires.map((wire) => [timelineRowKey(wire), wire])),
+    [qqWires],
+  );
+  const qqDeletedIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const page of pages) {
+      if (page.mode === 'qq') {
+        for (const id of page.deletedIds) set.add(deletionIdentity(id));
+      }
+    }
+    return set.size ? set : undefined;
+  }, [pages]);
+  const qqHiddenIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const page of pages) {
+      if (page.mode === 'qq') {
+        for (const id of page.hiddenIds) set.add(deletionIdentity(id));
+      }
+    }
+    return set.size ? set : undefined;
+  }, [pages]);
+
+  useEffect(() => {
+    if (!isQqChat || !qqRows.length) return;
+    const profileUids = new Set<string>();
+    const groupUids = new Set<string>();
+    if (target.kind === 'c2c') profileUids.add(target.conv);
+    for (const row of qqRows) {
+      if (row.senderUid) {
+        profileUids.add(row.senderUid);
+        if (isGroup) groupUids.add(row.senderUid);
+      } else if (isGroup && row.senderUin && row.senderUin !== '0') {
+        groupUids.add(row.senderUin);
+      }
+      if (row.recall?.revokeUid) {
+        profileUids.add(row.recall.revokeUid);
+        if (isGroup) groupUids.add(row.recall.revokeUid);
+      }
+      for (const uid of extractGrayTipUids(row.elements)) {
+        profileUids.add(uid);
+        if (isGroup) groupUids.add(uid);
+      }
+      for (const element of row.elements as RenderElement[]) {
+        const uid = element?.type === 'reply' ? element.data?.origSenderUid : undefined;
+        if (typeof uid === 'string' && uid) {
+          profileUids.add(uid);
+          if (isGroup) groupUids.add(uid);
+        }
+      }
+    }
+    if (profileUids.size) context.resolveProfiles([...profileUids]);
+    if (isGroup && groupUids.size) context.resolveGroupMembers(target.conv, [...groupUids]);
+  }, [isQqChat, isGroup, target.kind, target.conv, qqRows, context]);
+
+  const qqTarget = useMemo(
+    () =>
+      isQqChat
+        ? { kind: isGroup ? ('group' as const) : ('c2c' as const), conv: target.conv }
+        : null,
+    [isQqChat, isGroup, target.conv],
+  );
+  const showHistoricalNames = useShowHistoricalNames(
+    qqTarget && !isDatalineUid(qqTarget.conv)
+      ? conversationDisplayKey(qqTarget.kind, qqTarget.conv)
+      : undefined,
+  );
+  const withRecordedSenderName = useRecordedSenderNameProjection(
+    showHistoricalNames ? qqTarget : null,
+    binding,
+    qqRows,
+  );
+
+  const presentation = useMemo(() => {
+    if (isQqChat) {
+      const projected = withRecordedSenderName ? qqRows.map(withRecordedSenderName) : qqRows;
+      const replyIndex = createReplyPreviewIndex(projected);
+      const groupMap = isGroup
+        ? new Map(conversation.members.map((member) => [member.id, member]))
+        : undefined;
+      const lookupByUin = groupMap ? createMemberUinLookup(groupMap) : undefined;
+      const messages = projected.map((row) =>
+        messageToTemplate(
+          row,
+          conversation,
+          context.user,
+          groupMap,
+          context.botUids,
+          replyIndex,
+          context.profileByUid,
+          lookupByUin,
+          showHistoricalNames,
+        ),
+      );
+      return {
+        messages,
+        renderers: context.renderers,
+        sessionByMessageId: undefined as Map<string, string | null> | undefined,
+      };
+    }
+
+    if (target.kind === 'official' || target.kind === 'service' || target.kind === 'guild') {
+      const readonlyRows: ReadonlyWire[] = [];
+      for (const page of chronologicalPages) {
+        if (page.mode === 'readonly') readonlyRows.push(...(page.items as ReadonlyWire[]));
+      }
+      const messages =
+        conversation.type === 'direct'
+          ? readonlyConversationMessages(
+              readonlyRows,
+              target.kind,
+              conversation as DirectConversation,
+              context.user,
+            )
+          : [];
+      return {
+        messages,
+        renderers: context.renderers,
+        sessionByMessageId: undefined as Map<string, string | null> | undefined,
+      };
+    }
+
+    const personas = new Map(
+      context.virtual.filter((row) => row.kind === 'persona').map((row) => [row.ownerId, row]),
+    );
+    if (target.kind === 'assistant') {
+      const rows: AssistantRow[] = [];
+      for (const page of chronologicalPages) {
+        if (page.mode === 'assistant') rows.push(...page.items);
+      }
+      const peer =
+        conversation.type === 'direct'
+          ? conversation.otherUser
+          : { ...cloneChatUser('assistant', 'WeQ 助手'), kind: 'bot' as const };
+      const messages = cloneChatMessages(rows, conversation.id, (index) =>
+        rows[index]?.role === 'user' ? context.user : peer,
+      );
+      const byId = new Map(messages.map((message, index) => [message.id, rows[index]!]));
+      const renderers: MessageRenderer[] = [
+        {
+          id: 'calendar-assistant-preview',
+          match: () => true,
+          render: ({ message }) => {
+            const turn = byId.get(message.id);
+            return turn ? <AssistantReplyContent turn={persistedAssistantTurn(turn)} /> : null;
+          },
+        },
+      ];
+      return {
+        messages,
+        renderers,
+        sessionByMessageId: undefined as Map<string, string | null> | undefined,
+      };
+    }
+
+    if (target.kind === 'persona') {
+      const rows: PersonaRow[] = [];
+      for (const page of chronologicalPages) {
+        if (page.mode === 'persona') rows.push(...page.items);
+      }
+      const peer =
+        conversation.type === 'direct'
+          ? conversation.otherUser
+          : cloneChatUser(
+              target.conv,
+              target.name || target.conv,
+              personas.get(target.conv)?.uin,
+              true,
+            );
+      const messages = cloneChatMessages(rows, conversation.id, (index) =>
+        rows[index]?.role === 'user' ? context.user : peer,
+      );
+      const byId = new Map(messages.map((message, index) => [message.id, rows[index]!]));
+      const sessionByMessageId = new Map(
+        messages.map((message, index) => [message.id, rows[index]?.sessionId ?? null]),
+      );
+      const renderers: MessageRenderer[] = [
+        {
+          id: 'calendar-persona-preview',
+          match: () => true,
+          render: ({ message, mine }) => {
+            const turn = byId.get(message.id);
+            return turn ? (
+              <>
+                <AiImageGallery images={turn.images} outcomes={turn.imageOutcomes} />
+                {turn.text ? (
+                  <AgentMessageContent
+                    text={turn.text}
+                    personaId={mine ? undefined : target.conv}
+                    sourceSession={{
+                      id: turn.sourceSessionId,
+                      title: turn.sourceSessionTitle,
+                      messageId: turn.sourceMessageId,
+                    }}
+                  />
+                ) : null}
+              </>
+            ) : null;
+          },
+        },
+      ];
+      return { messages, renderers, sessionByMessageId };
+    }
+
+    const rows: CloneGroupRow[] = [];
+    for (const page of chronologicalPages) {
+      if (page.mode === 'cloneGroup') rows.push(...page.items);
+    }
+    const messages = cloneChatMessages(rows, conversation.id, (index) => {
+      const row = rows[index]!;
+      if (row.senderKind === 'user') return context.user;
+      const persona = personas.get(row.senderId);
+      return cloneChatUser(row.senderId, persona?.name ?? '克隆体', persona?.uin, true);
+    });
+    const byId = new Map(messages.map((message, index) => [message.id, rows[index]!]));
+    const sessionByMessageId = new Map(
+      messages.map((message, index) => [message.id, rows[index]?.sessionId ?? null]),
+    );
+    const renderers: MessageRenderer[] = [
+      {
+        id: 'calendar-clone-group-preview',
+        match: () => true,
+        render: ({ message, mine }) => {
+          const turn = byId.get(message.id);
+          return turn ? (
+            <>
+              <AiImageGallery images={turn.images} outcomes={turn.imageOutcomes} />
+              {turn.text ? (
+                <AgentMessageContent
+                  text={turn.text}
+                  personaId={mine ? undefined : turn.senderId}
+                  sourceSession={{
+                    id: turn.sourceSessionId,
+                    title: turn.sourceSessionTitle,
+                    messageId: turn.sourceMessageId,
+                  }}
+                />
+              ) : null}
+            </>
+          ) : null;
+        },
+      },
+    ];
+    return { messages, renderers, sessionByMessageId };
+  }, [
+    isQqChat,
+    isGroup,
+    target,
+    chronologicalPages,
+    qqRows,
+    conversation,
+    context.user,
+    context.botUids,
+    context.profileByUid,
+    context.renderers,
+    context.virtual,
+    withRecordedSenderName,
+    showHistoricalNames,
+  ]);
+
+  const messageById = useMemo(
+    () => new Map(presentation.messages.map((message) => [message.id, message])),
+    [presentation.messages],
+  );
+
+  const locateMessage = useCallback(
+    (jump: ReplyJumpTarget) => {
+      const matched: Message | undefined = jump.msgId ? messageById.get(jump.msgId) : undefined;
+      const id = matched?.id || jump.msgId || '';
+      const seq = String(matched?.msgSeq ?? jump.seq ?? '');
+      if (!id && !seq) return;
+      const timeMs = matched?.createdAt ? Date.parse(matched.createdAt) : 0;
+      const time = Number.isFinite(timeMs) && timeMs > 0 ? Math.floor(timeMs / 1000) : 0;
+      const sessionId = matched ? presentation.sessionByMessageId?.get(matched.id) : undefined;
+      const record = matched ? qqWireById.get(matched.id) : undefined;
+      onLocateMessage(
+        target,
+        { id, seq, time, ...(sessionId !== undefined ? { sessionId } : {}) },
+        record,
+      );
+    },
+    [messageById, presentation.sessionByMessageId, qqWireById, onLocateMessage, target],
+  );
+
+  const locateReply = useCallback(
+    async (jump: ReplyJumpTarget) => {
+      if (!isQqChat) {
+        if (jump.msgId || jump.seq) {
+          locateMessage(jump);
+          return true;
+        }
+        return false;
+      }
+      const positive = (value: unknown) =>
+        /^[1-9]\d*$/.test(String(value)) ? String(value) : undefined;
+      const index = positive(jump.index);
+      const clientSeq = positive(jump.clientSeq);
+      let seq: string | null | undefined = isGroup ? (positive(jump.seq) ?? index) : index;
+      if (!isGroup && !seq) {
+        if (clientSeq && !jump.msgId) {
+          try {
+            seq = await client.account.resolveReplySeq.query({
+              conv: target.conv,
+              clientSeq,
+              senderUid: jump.senderUid?.trim() || undefined,
+              senderUin: positive(jump.senderUin),
+              sendTime: positive(jump.sendTime),
+            });
+          } catch {
+            seq = undefined;
+          }
+        } else if (!clientSeq) {
+          seq = positive(jump.seq);
+        }
+      }
+      if (!seq && !jump.msgId) return false;
+      onLocateMessage(target, {
+        id: jump.msgId ?? '',
+        seq: seq ?? '',
+        time: Number(jump.sendTime) || 0,
+      });
+      return true;
+    },
+    [isQqChat, isGroup, locateMessage, onLocateMessage, target],
+  );
+
+  const subtitle = `${day} · ${CALENDAR_SOURCE_LABELS[target.kind]}${
+    canToggleGroupScope ? (effectiveSender ? ' · 仅 TA 发言' : ' · 群全部消息') : ''
+  }`;
+  const errorText =
+    query.error instanceof Error ? query.error.message : query.isError ? '读取当天消息失败' : null;
+
+  return (
+    <section className="weq-overview-calendar-preview" aria-label="当天消息预览">
+      <GapMessagesModal
+        key={`${day}:${targetKey}:${senderKey ?? ''}`}
+        preview
+        embedded
+        independent={Boolean(effectiveSender)}
+        initialScrollTop={initialScrollTop}
+        onScrollPositionChange={onScrollPositionChange}
+        title={target.name || target.conv}
+        subtitle={subtitle}
+        backLabel="返回当天会话列表"
+        backButtonClassName="weq-calendar-preview-back"
+        emptyText={effectiveSender ? '当天没有 TA 的发言' : '当天没有可显示的消息'}
+        headerActions={
+          <div className="weq-calendar-preview-actions">
+            {canToggleGroupScope ? (
+              <SegmentedControl
+                label="群消息范围"
+                options={groupPreviewScopeOptions}
+                value={groupMode}
+                onChange={onGroupModeChange!}
+              />
+            ) : null}
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft weq-calendar-preview-jump"
+              title="在主窗口打开并定位到该会话当天消息"
+              disabled={locating}
+              onClick={onJumpToConversation}
+            >
+              <LocateFixed size={14} aria-hidden />
+              定位会话
+            </button>
+            <button
+              type="button"
+              className="weq-compose-x weq-calendar-preview-close"
+              title="收起预览"
+              aria-label="收起预览"
+              onClick={onClose}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        }
+        conversation={conversation}
+        user={context.user}
+        detailsBinding={isQqChat ? binding : undefined}
+        messages={presentation.messages}
+        deletedIds={qqDeletedIds}
+        hiddenIds={qqHiddenIds}
+        renderers={presentation.renderers}
+        loading={query.isLoading}
+        loadingMore={query.isFetchingNextPage}
+        error={presentation.messages.length ? null : errorText}
+        hasMore={Boolean(query.hasNextPage)}
+        moreFailed={Boolean(errorText)}
+        totalCount={presentation.messages.length}
+        showSenderProfiles={isQqChat}
+        actions={isQqChat ? context.actionsFor?.(conversation) : undefined}
+        onLoadMore={() => void query.fetchNextPage()}
+        onRetry={() => void query.refetch()}
+        onClose={onClose}
+        onLocateMessage={locateMessage}
+        onLocateReply={locateReply}
+      />
+    </section>
+  );
+}

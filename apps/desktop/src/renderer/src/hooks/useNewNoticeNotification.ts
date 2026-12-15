@@ -24,7 +24,10 @@ export function useNewNoticeNotification(
 ) {
   const seen = useRef<{ scope: string; time: number; ids: Set<string> } | null>(null);
   const banners = useRef(
-    new Map<number, { scope: string; items: Array<{ id: string; handled: boolean }> }>(),
+    new Map<
+      string,
+      { bannerId: number; scope: string; items: Array<{ id: string; handled: boolean }> }
+    >(),
   );
   const title = notification?.title;
   const onOpen = notification?.onOpen;
@@ -35,11 +38,12 @@ export function useNewNoticeNotification(
     const previous = seen.current?.scope === scope ? seen.current : null;
     const toast = useToast.getState();
     if (banners.current.size) {
-      const active = new Set(toast.toasts.map(({ id }) => id));
-      for (const [bannerId, owner] of banners.current) {
-        if (!active.has(bannerId)) banners.current.delete(bannerId);
-        else if (
-          owner.scope === scope &&
+      for (const [bannerKey, owner] of banners.current) {
+        if (owner.scope !== scope) {
+          banners.current.delete(bannerKey);
+          continue;
+        }
+        if (
           owner.items.every(
             ({ id, handled }) =>
               readIds.has(id) ||
@@ -47,8 +51,8 @@ export function useNewNoticeNotification(
               (!handled && handledIds?.has(id)),
           )
         ) {
-          toast.dismiss(bannerId);
-          banners.current.delete(bannerId);
+          toast.resolve(bannerKey);
+          banners.current.delete(bannerKey);
         }
       }
     }
@@ -78,7 +82,9 @@ export function useNewNoticeNotification(
       const hide = useAppLock.getState().locked || preferenceValue('privacyMode');
       const copy = hide ? undefined : describe?.(newest);
       const batch = additions.length > 1;
+      const bannerKey = `contact-notice:${scope}:${title}:${newest}:${additions.length}`;
       const bannerId = toast.push({
+        key: bannerKey,
         event: 'contact',
         title: copy && !batch ? copy.title : `${title} · ${additions.length} 条新通知`,
         summary: copy
@@ -86,7 +92,10 @@ export function useNewNoticeNotification(
           : undefined,
         source: notificationSource({ kind: 'local', open: onOpen }, '查看通知'),
       });
-      banners.current.set(bannerId, {
+      while (banners.current.size >= 128)
+        banners.current.delete(banners.current.keys().next().value!);
+      banners.current.set(bannerKey, {
+        bannerId,
         scope,
         items: additions.map((id) => ({ id, handled: handledIds?.has(id) ?? false })),
       });

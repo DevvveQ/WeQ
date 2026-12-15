@@ -20,6 +20,16 @@ html:root[data-theme][data-weq-input-modality='pointer'] body
   outline: none;
 }
 
+/* 原生勾选、单选、滑块、颜色、文件与下拉控件在指针操作下同样不绘制焦点外圈，
+ * 键盘导航（Tab）仍由 form-controls.css 或浏览器原生焦点提示负责。 */
+html:root[data-theme][data-weq-input-modality='pointer'] body
+  :is(
+    select,
+    input:is([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])
+  ):focus {
+  outline: none;
+}
+
 /* 文本控件沿用自身或容器的边框反馈，不在内层再叠系统/页面焦点外圈。
  * 原生勾选、滑块、颜色和文件控件仍保留各自的键盘焦点提示。 */
 html[data-theme] body

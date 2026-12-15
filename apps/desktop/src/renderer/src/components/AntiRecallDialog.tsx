@@ -18,7 +18,6 @@ import {
   ShieldCheck,
   ListFilter,
   MessagesSquare,
-  SlidersHorizontal,
   ShieldAlert,
   Trash2,
   X,
@@ -42,10 +41,17 @@ import { PageShell } from './PageShell';
 import { useTabActive } from './RetainedTabs.shared';
 import { useAppLock } from '../state/lock';
 import { useViewState } from '../state/view';
-import { acceptSettingsReply } from '../lib/clientPreferences';
+import {
+  acceptSettingsReply,
+  currentAccountScope,
+  isAccountStateReady,
+  useAccountRecords,
+  useClientPreferences,
+} from '../lib/clientPreferences';
 import { NotificationSettingsLink } from './settings/NotificationSettingsLink';
 import { NotificationMethodSelect } from './settings/NotificationMethodSelect';
-import type { NotificationConversation } from '../lib/notificationSettingsNavigation';
+import { NotificationScopeEditor } from './settings/NotificationScopeEditor';
+import { resolveRecallNotificationScope } from '@weq/service/notification-settings';
 import {
   antiRecallRuntimeState,
   antiRecallStateLabels,
@@ -114,11 +120,6 @@ interface ConvWire {
   targetDisplayName: string;
 }
 
-/** 通知开关的会话 key（与后端 `notifyKey` 一致）。 */
-function notifyKeyOf(kind: string, id: string): string {
-  return `${kind}:${id}`;
-}
-
 /**
  * 判定一个会话该用哪个触发器（过滤列）。
  *
@@ -154,9 +155,6 @@ export function AntiRecallDialog({
   recallDetails,
   onCloseRecalls,
   isCurrentSource,
-  section = 'protection',
-  notificationConversation,
-  notificationRevision,
 }: {
   onClose: () => void;
   /** 打开某个会话的撤回列表（由 MainView 渲染，复用聊天区气泡与筛选）。 */
@@ -165,9 +163,6 @@ export function AntiRecallDialog({
   recallDetails?: ReactNode;
   onCloseRecalls?: () => void;
   isCurrentSource?: () => boolean;
-  section?: 'protection' | 'notifications';
-  notificationConversation?: NotificationConversation;
-  notificationRevision?: number;
 }): ReactElement {
   const showError = useDialog((s) => s.showError);
   const pushToast = useToast((s) => s.push);
@@ -175,7 +170,7 @@ export function AntiRecallDialog({
 
   const [tab, setTab] = useState<Tab>('protect');
   const { panel: tabPanel, rememberScroll } = useTabPanelMotion(tab, true);
-  const [editor, setEditor] = useState<Tab | null>(null);
+  const [editor, setEditor] = useState<'protect' | 'records' | null>(null);
   const active = useTabActive();
   const currentActivity = useRef(active);
   currentActivity.current = active;
@@ -231,7 +226,7 @@ export function AntiRecallDialog({
     refetchOnWindowFocus: false,
     refetchOnMount: 'always',
   });
-  useAntiRecallRuntime('settings', status.data, active && !locked && section !== 'notifications');
+  useAntiRecallRuntime('settings', status.data, active && !locked);
   const conversations = trpc.account.listConversations.useQuery(undefined, {
     enabled: hasAccount && active && !locked && (!embedded || editor !== null),
     refetchOnWindowFocus: false,
@@ -247,12 +242,10 @@ export function AntiRecallDialog({
   const setScope = trpc.settings.antiRecall.setScope.useMutation();
   const setTargets = trpc.account.antiRecall.setTargets.useMutation();
   const applyTriggers = trpc.account.antiRecall.applyTriggers.useMutation();
-  const setNotify = trpc.settings.antiRecall.setNotify.useMutation();
   const busy =
     setMethod.isLoading ||
     setScope.isLoading ||
     setTargets.isLoading ||
-    setNotify.isLoading ||
     applyTriggers.isLoading ||
     status.data?.applying;
 
@@ -265,37 +258,6 @@ export function AntiRecallDialog({
     ? (status.data.method ?? 'database')
     : 'off';
   const mode: 'selected' | 'all' = status.data?.mode ?? 'selected';
-  const consumedRequest = useRef<number | null>(null);
-  useEffect(() => {
-    if (
-      section !== 'notifications' ||
-      !notificationConversation ||
-      !notificationRevision ||
-      consumedRequest.current === notificationRevision ||
-      !active ||
-      locked ||
-      !hasAccount ||
-      !status.data ||
-      !config.data ||
-      !(isCurrentSource?.() ?? true)
-    )
-      return;
-    consumedRequest.current = notificationRevision;
-    setNotifySelected(
-      new Set(status.data.notifyTargets.map((key) => key.slice(key.indexOf(':') + 1))),
-    );
-    setEditor('notify');
-  }, [
-    section,
-    notificationConversation,
-    notificationRevision,
-    active,
-    locked,
-    hasAccount,
-    status.data,
-    config.data,
-    isCurrentSource,
-  ]);
   const triggerNotice = hasAccount && !isStaticPcOnly ? status.data?.triggerNotice : null;
 
   /** 写操作的返回值（期望状态）直接落进查询缓存：点击即生效。 */
@@ -336,16 +298,11 @@ export function AntiRecallDialog({
   const kindById = useMemo(() => {
     const m = new Map<string, AntiRecallKind>();
     for (const target of status.data?.targets ?? []) m.set(target.id, target.kind);
-    for (const key of status.data?.notifyTargets ?? []) {
-      const [kind, ...parts] = key.split(':');
-      if ((kind === 'c2c' || kind === 'group' || kind === 'dataline') && parts.length)
-        m.set(parts.join(':'), kind);
-    }
     for (const c of (conversations.data ?? []) as ConvWire[]) {
       if (c.targetUid) m.set(c.targetUid, kindOf(c.chatType, c.targetUid));
     }
     return m;
-  }, [conversations.data, status.data?.targets, status.data?.notifyTargets]);
+  }, [conversations.data, status.data?.targets]);
 
   // ── 保护 ────────────────────────────────────────────────────────────────
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -578,52 +535,39 @@ export function AntiRecallDialog({
   }
 
   // ── 通知 ────────────────────────────────────────────────────────────────
-  const notifyIds = useMemo(
-    () =>
-      new Set(
-        (status.data?.notifyTargets ?? []).map((k) => {
-          const i = k.indexOf(':');
-          return i >= 0 ? k.slice(i + 1) : k;
-        }),
-      ),
-    [status.data?.notifyTargets],
-  );
-  const [notifySelected, setNotifySelected] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    if (!embedded || editor !== 'notify')
-      setNotifySelected((current) => (sameIds(current, notifyIds) ? current : new Set(notifyIds)));
-  }, [notifyIds, embedded, editor]);
-
-  const notifyDirty = useMemo(
-    () => !sameIds(notifySelected, notifyIds),
-    [notifySelected, notifyIds],
-  );
-
-  // 只有被保护的会话才可能记录下撤回 —— 按会话勾选模式下，通知列表也只列这些。
-  const notifyItems = useMemo(
-    () => (mode === 'all' ? items : items.filter((it) => savedIds.has(it.id))),
-    [items, mode, savedIds],
-  );
-
-  async function onSaveNotify(): Promise<void> {
-    const current = mutationGuard();
-    if (!current()) return;
-    const targets = [...notifySelected].map((id) => notifyKeyOf(kindById.get(id) ?? 'c2c', id));
-    try {
-      const result = await setNotify.mutateAsync({
-        targets,
-        expectedAccountUin: config.data?.uin,
-        expectedAccountConfigId: config.data?.configId,
-      });
-      if (!current()) return;
-      applyStatus(result);
-      pushToast({ tone: 'success', title: '已保存通知会话' });
-    } catch (e) {
-      if (!current()) return;
-      void status.refetch();
-      showError('保存失败', errMsg(e));
+  useClientPreferences((state) => state.tick);
+  const accountReady = useClientPreferences(isAccountStateReady);
+  const notificationRecords = useAccountRecords('notifications', currentAccountScope());
+  const recallNotificationScope =
+    hasAccount && accountReady && (notificationRecords.recall != null || status.data)
+      ? resolveRecallNotificationScope(notificationRecords, status.data?.notifyTargets)
+      : undefined;
+  function describeRecallNotificationScope(
+    hasAccount: boolean,
+    scope: ReturnType<typeof resolveRecallNotificationScope> | undefined,
+  ): ReactNode {
+    if (!hasAccount) return '打开账号后选择会话。';
+    if (!scope) return undefined;
+    switch (scope.mode) {
+      case 'all':
+        return '当前提醒范围为「全部适用会话」。';
+      case 'nonGroupAssistant':
+        return '当前提醒范围为「非群助手会话」。';
+      case 'nonMuted':
+        return '当前提醒范围为「非免打扰会话」。';
+      case 'selected':
+        return scope.targets.length > 0 ? (
+          <NumericText>{`当前账号已选择 ${scope.targets.length} 个提醒会话。`}</NumericText>
+        ) : (
+          '未选择会话时不会发送撤回提醒。'
+        );
     }
   }
+
+  const recallNotificationDesc = describeRecallNotificationScope(
+    hasAccount,
+    recallNotificationScope,
+  );
 
   // ── 记录 ────────────────────────────────────────────────────────────────
   const summaries = trpc.account.antiRecall.listRecallConversations.useQuery(undefined, {
@@ -711,13 +655,12 @@ export function AntiRecallDialog({
 
   if (embedded) {
     const unavailable = !status.data || (hasAccount && !config.data) || busy || locked || !active;
-    const openEditor = (next: Tab) => {
+    const openEditor = (next: 'protect' | 'records') => {
       if (unavailable || !(isCurrentSource?.() ?? true)) return;
       epoch.current++;
       directoryEntry.current = null;
       directoryScroll.current = 0;
       setSelected(new Set(savedIds));
-      setNotifySelected(new Set(notifyIds));
       setEditor(next);
     };
     const closeEditor = () => {
@@ -726,133 +669,90 @@ export function AntiRecallDialog({
       onCloseRecalls?.();
     };
     const choosingProtection = editor === 'protect';
-    const draft = choosingProtection
-      ? dirty
-        ? [...selected].sort()
-        : null
-      : editor === 'notify' && notifyDirty
-        ? [...notifySelected].sort()
-        : null;
-    const title =
-      editor === 'records' ? '撤回记录' : choosingProtection ? '启用防撤回的会话' : '通知哪些会话';
-    const Container = section === 'notifications' ? 'span' : 'section';
+    const draft = choosingProtection && dirty ? [...selected].sort() : null;
+    const title = editor === 'records' ? '撤回记录' : '启用防撤回的会话';
     return (
-      <Container
-        className={
-          section === 'notifications' ? 'weq-notification-scope-trigger' : 'weq-set weq-ar-settings'
-        }
-        aria-label={section === 'notifications' ? '撤回提醒设置' : '防撤回设置'}
-        data-setting-id={section === 'notifications' ? undefined : 'anti-recall'}
+      <section
+        className="weq-set weq-ar-settings"
+        aria-label="防撤回设置"
+        data-setting-id="anti-recall"
       >
-        {section === 'notifications' && (
-          <button
-            type="button"
-            className="weq-set-iconbtn"
-            title="选择提醒会话"
-            aria-label="撤回提醒：选择提醒会话"
-            disabled={unavailable || !hasAccount}
-            onClick={() => openEditor('notify')}
-          >
-            <SlidersHorizontal size={14} aria-hidden />
-          </button>
-        )}
-        {section === 'protection' && (
-          <Card
-            title="防撤回"
-            resetId="recall-scope"
-            icon={<ShieldCheck size={15} strokeWidth={1.8} />}
-            action={<SettingsScopeBadge />}
-          >
-            {status.error ? (
-              <QueryError
-                message={status.error.message}
-                retryLabel="重试读取防撤回状态"
-                retrying={status.isFetching}
-                onRetry={() => void status.refetch()}
+        <Card
+          title="防撤回"
+          resetId="recall-scope"
+          icon={<ShieldCheck size={15} strokeWidth={1.8} />}
+          action={<SettingsScopeBadge />}
+        >
+          {status.error ? (
+            <QueryError
+              message={status.error.message}
+              retryLabel="重试读取防撤回状态"
+              retrying={status.isFetching}
+              onRetry={() => void status.refetch()}
+            />
+          ) : null}
+          {config.error ? (
+            <QueryError
+              message={config.error.message}
+              retryLabel="重试读取账号状态"
+              retrying={config.isFetching}
+              onRetry={() => void config.refetch()}
+            />
+          ) : null}
+          {protectionControls}
+          {scope === 'selected' ? (
+            <Row
+              label="启用防撤回的会话"
+              desc={
+                !hasAccount ? (
+                  '打开账号后选择会话。'
+                ) : (
+                  <NumericText>{`当前账号已选择 ${savedIds.size} 个会话。`}</NumericText>
+                )
+              }
+              control={
+                <button
+                  type="button"
+                  className="weq-set-btn"
+                  disabled={unavailable || !hasAccount || isStaticPcOnly}
+                  aria-label="编辑启用防撤回的会话"
+                  onClick={() => openEditor('protect')}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  编辑会话
+                </button>
+              }
+            />
+          ) : null}
+          <Row label="撤回提醒" control={<NotificationMethodSelect event="recall" />} />
+          <Row
+            label="提醒范围"
+            desc={recallNotificationDesc}
+            control={
+              <NotificationScopeEditor
+                event="recall"
+                triggerVariant="button"
+                disabled={unavailable}
+                legacyRecallTargets={status.data?.notifyTargets}
               />
-            ) : null}
-            {config.error ? (
-              <QueryError
-                message={config.error.message}
-                retryLabel="重试读取账号状态"
-                retrying={config.isFetching}
-                onRetry={() => void config.refetch()}
-              />
-            ) : null}
-            {section === 'protection' && (
-              <>
-                {protectionControls}
-                {scope === 'selected' ? (
-                  <Row
-                    label="启用防撤回的会话"
-                    desc={
-                      !hasAccount ? (
-                        '打开账号后选择会话。'
-                      ) : (
-                        <NumericText>{`当前账号已选择 ${savedIds.size} 个会话。`}</NumericText>
-                      )
-                    }
-                    control={
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        disabled={unavailable || !hasAccount || isStaticPcOnly}
-                        aria-label="编辑启用防撤回的会话"
-                        onClick={() => openEditor('protect')}
-                      >
-                        <Pencil size={14} aria-hidden="true" />
-                        编辑会话
-                      </button>
-                    }
-                  />
-                ) : null}
-                <Row label="撤回提醒" control={<NotificationMethodSelect event="recall" />} />
-                <Row
-                  label="提醒范围"
-                  desc={
-                    !hasAccount ? (
-                      '打开账号后选择会话。'
-                    ) : status.data ? (
-                      notifyIds.size ? (
-                        <NumericText>{`当前账号已选择 ${notifyIds.size} 个提醒会话。`}</NumericText>
-                      ) : (
-                        '未选择会话时不会发送撤回提醒。'
-                      )
-                    ) : undefined
-                  }
-                  control={
-                    <button
-                      type="button"
-                      className="weq-set-btn"
-                      disabled={unavailable || !hasAccount}
-                      onClick={() => openEditor('notify')}
-                    >
-                      <Pencil size={14} aria-hidden />
-                      选择提醒会话
-                    </button>
-                  }
-                />
-              </>
-            )}
-            {section === 'protection' && (
-              <Row
-                label="撤回记录"
-                desc="按会话查看已保留的撤回消息。"
-                control={
-                  <button
-                    type="button"
-                    className="weq-set-btn"
-                    disabled={unavailable || !hasAccount}
-                    onClick={() => openEditor('records')}
-                  >
-                    <RotateCcw size={14} aria-hidden="true" />
-                    查看撤回记录
-                  </button>
-                }
-              />
-            )}
-          </Card>
-        )}
+            }
+          />
+          <Row
+            label="撤回记录"
+            desc="按会话查看已保留的撤回消息。"
+            control={
+              <button
+                type="button"
+                className="weq-set-btn"
+                disabled={unavailable || !hasAccount}
+                onClick={() => openEditor('records')}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+                查看撤回记录
+              </button>
+            }
+          />
+        </Card>
         {editor && active && !locked ? (
           <ToolSurface
             key={editor}
@@ -886,7 +786,7 @@ export function AntiRecallDialog({
                         className="weq-set-btn weq-set-btn-primary"
                         type="button"
                         disabled={busy || conversations.isLoading || !!conversations.error}
-                        onClick={() => void (choosingProtection ? onSaveTargets() : onSaveNotify())}
+                        onClick={() => void onSaveTargets()}
                       >
                         <Save size={14} aria-hidden="true" />
                         保存选择
@@ -926,20 +826,11 @@ export function AntiRecallDialog({
                         ) : null}
                         <fieldset disabled={busy} className="weq-ar-picker">
                           <ConversationPicker
-                            initialQuery={
-                              editor === 'notify' ? notificationConversation?.conv : undefined
-                            }
-                            items={choosingProtection ? items : notifyItems}
+                            items={items}
                             loading={conversations.isLoading}
-                            selected={choosingProtection ? selected : notifySelected}
-                            onChange={choosingProtection ? setSelected : setNotifySelected}
-                            emptyText={
-                              choosingProtection
-                                ? '暂无可保护的会话'
-                                : mode === 'selected'
-                                  ? '还没有启用防撤回的会话'
-                                  : '暂无可通知的会话'
-                            }
+                            selected={selected}
+                            onChange={setSelected}
+                            emptyText="暂无可保护的会话"
                           />
                         </fieldset>
                       </>
@@ -950,7 +841,7 @@ export function AntiRecallDialog({
             )}
           </ToolSurface>
         ) : null}
-      </Container>
+      </section>
     );
   }
 
@@ -1043,6 +934,7 @@ export function AntiRecallDialog({
             <Row label="撤回提醒" control={<NotificationMethodSelect event="recall" />} />
             <Row
               label="提醒范围"
+              desc={recallNotificationDesc}
               control={
                 <NotificationSettingsLink settingId="recall-notifications" onNavigate={onClose}>
                   选择提醒会话

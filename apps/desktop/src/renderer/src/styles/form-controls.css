@@ -17,7 +17,8 @@ html[data-theme] :where(input:is([type='checkbox'], [type='radio'], [type='range
   accent-color: var(--weq-accent-solid);
 }
 
-html[data-theme] input:is([type='checkbox'], [type='radio'], [type='range']):focus-visible {
+html[data-theme]:not([data-weq-input-modality='pointer'])
+  input:is([type='checkbox'], [type='radio'], [type='range']):focus-visible {
   outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
   outline-offset: 2px;
 }
@@ -394,6 +395,9 @@ html:root[data-theme][data-component-style] body
 
     &:has(input:focus) {
       background: color-mix(in srgb, var(--weq-accent-effective) 9%, var(--weq-bg-surface));
+    }
+
+    &:where(html[data-weq-input-modality='keyboard'] *):has(input:focus-visible) {
       box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 62%, transparent);
     }
 

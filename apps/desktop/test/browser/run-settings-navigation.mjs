@@ -249,7 +249,7 @@ try {
       ]);
       for (const [group, labels] of [
         ['聊天', ['通话与录音', '识别与转写']],
-        ['外观', ['主题与布局', '主页', '主导航', '消息', '联系人', '联系人名片']],
+        ['外观', ['主题与布局', '主页', '主导航', '会话列表', '联系人页', '联系人名片']],
         ['关于', ['版本与更新', '常见问题', '反馈']],
       ]) {
         const list = nav.getByRole('list', { name: group, exact: true });
@@ -269,7 +269,7 @@ try {
         // 本夹具是独立 Web，长期授权只在支持它的宿主显示。
         ['增强包', '隐私'],
       );
-      for (const name of ['QQ 空间', 'QQ 邮箱']) {
+      for (const name of ['QQ 空间', 'QQ 邮箱', '长期授权']) {
         assert.equal(await nav.getByRole('button', { name, exact: true }).count(), 0);
       }
       const search = page.getByRole('button', { name: '搜索设置', exact: true });

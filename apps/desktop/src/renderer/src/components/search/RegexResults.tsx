@@ -1,10 +1,23 @@
 import { useEffect, useState } from 'react';
+import { Regex, SearchX } from 'lucide-react';
+import { validateMessageRegexPattern } from '@weq/service/regex-search-pattern';
 import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
+import { resolveAvatar } from '../../lib/avatarResolver';
 import { client } from '../../trpc/client';
+import { EmptyState } from '../EmptyState';
+import { SearchAvatar } from './SearchResultCard';
+import { groupAvatarSrc } from './SearchResultCard.shared';
+import { SearchListSkeleton } from './SearchSkeleton';
+import '../../styles/search-more.css';
 
 type Page = Awaited<ReturnType<typeof client.account.regexMessages.query>>;
 type Hit = Page['hits'][number];
 type Kind = Hit['kind'];
+
+function formatHitTime(sendTime: number): string {
+  if (!sendTime) return '';
+  return new Date(sendTime * 1000).toLocaleString();
+}
 
 /** 按来源分别保存游标，少量命中不必等另一个大库扫描结束。 */
 function Matches({
@@ -17,7 +30,7 @@ function Matches({
   pattern: string;
   binding: QQWriteBinding;
   kind: Kind;
-  label: (id: string) => string;
+  label: (id: string, kind: Kind) => string;
   open: (hit: Hit) => void;
 }) {
   const [page, setPage] = useState<Page>();
@@ -25,6 +38,7 @@ function Matches({
   const [loading, setLoading] = useState(true);
   const [before, setBefore] = useState<string>();
   const { expectedAccountUin, expectedAccountConfigId } = binding;
+
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -61,39 +75,75 @@ function Matches({
       controller.abort();
     };
   }, [pattern, kind, before, expectedAccountUin, expectedAccountConfigId]);
+
+  const sectionLabel = kind === 'group' ? '群聊' : '私聊';
+  const statusText = error
+    ? error
+    : loading
+      ? '正在搜索…'
+      : page?.cursor
+        ? `已查 ${page.scanned} 条`
+        : '搜索完成';
+
   return (
-    <section>
-      <div className="weq-regex-caption" role="status">
-        {kind === 'group' ? '群聊' : '私聊'} ·{' '}
-        {error || (loading ? '正在搜索…' : page?.cursor ? `已查 ${page.scanned} 条` : '搜索完成')}
-        {page && ` · ${page.hits.length} 条匹配`}
+    <section className="weq-search-section">
+      <div className="weq-search-section-head weq-regex-section-head" role="status">
+        <span>{sectionLabel}</span>
+        <span className="weq-regex-status">
+          {statusText}
+          {page ? ` · ${page.hits.length} 条匹配` : ''}
+        </span>
       </div>
-      {page?.hits.map((hit) => (
-        <button
-          key={JSON.stringify([hit.conv, hit.msgId])}
-          type="button"
-          data-search-hit-key={kind + hit.msgId}
-          className="weq-regex-row"
-          onClick={() => open(hit)}
-        >
-          <strong>
-            {label(hit.conv)} · {new Date(hit.sendTime * 1000).toLocaleString()}
-          </strong>
-          <span>
-            {hit.before}
-            <mark>{hit.matched}</mark>
-            {hit.after}
-          </span>
-        </button>
-      ))}
+      {loading && !page?.hits.length ? (
+        <SearchListSkeleton rows={2} />
+      ) : !loading && !error && page && !page.hits.length && !page.cursor ? (
+        <EmptyState
+          variant="compact"
+          icon={<SearchX size={16} aria-hidden />}
+          title={`未找到匹配的${sectionLabel}消息`}
+        />
+      ) : null}
+      {page?.hits.map((hit) => {
+        const displayName = hit.convName || label(hit.conv, kind);
+        const avatarUrl =
+          kind === 'group'
+            ? groupAvatarSrc(hit.conv)
+            : resolveAvatar({ uin: hit.convUin, profileAvatarUrl: hit.convAvatar });
+        return (
+          <button
+            key={JSON.stringify([hit.conv, hit.msgId])}
+            type="button"
+            data-search-hit-key={kind + hit.msgId}
+            className="weq-search-row weq-regex-row"
+            onClick={() => open(hit)}
+          >
+            <SearchAvatar url={avatarUrl} group={kind === 'group'} />
+            <span className="weq-search-text">
+              <span className="weq-search-row-top">
+                <span className="weq-search-name" data-privacy-sensitive>
+                  {displayName}
+                </span>
+                <span className="weq-regex-time">{formatHitTime(hit.sendTime)}</span>
+              </span>
+              <span className="weq-search-snippet">
+                {hit.before}
+                <mark className="weq-search-hl">{hit.matched}</mark>
+                {hit.after}
+              </span>
+            </span>
+          </button>
+        );
+      })}
       {!loading && !error && page?.cursor && (
-        <button
-          type="button"
-          className="weq-set-btn weq-set-btn-sm"
-          onClick={() => setBefore(page.cursor!)}
-        >
-          继续搜索{kind === 'group' ? '群聊' : '私聊'}
-        </button>
+        <div className="weq-regex-more">
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-sm"
+            onClick={() => setBefore(page.cursor!)}
+          >
+            继续搜索{sectionLabel}
+          </button>
+        </div>
       )}
     </section>
   );
@@ -107,27 +157,36 @@ export function RegexResults({
 }: {
   pattern: string;
   binding?: QQWriteBinding;
-  label: (id: string) => string;
+  label: (id: string, kind?: Kind) => string;
   open: (hit: Hit) => void;
 }) {
-  let hint = !binding
-    ? '请先打开账号'
-    : !pattern
-      ? '输入正则表达式，例如 订单\\d+。搜索本机 QQ 私聊和群聊的文字索引，忽略大小写。'
-      : '';
-  if (pattern.length > 256) hint = '正则表达式最多 256 个字符';
-  else if (pattern)
-    try {
-      new RegExp(pattern, 'iu');
-    } catch {
-      hint = '正则表达式无效，请检查括号、转义和量词';
-    }
+  const validation = pattern ? validateMessageRegexPattern(pattern) : null;
+  const invalidHint = validation && !validation.ok ? validation.error : '';
+
   return (
     <div className="weq-search-dropdown weq-regex-results">
-      {hint || !binding ? (
-        <div role="status" className="weq-regex-caption">
-          {hint}
-        </div>
+      {!binding ? (
+        <EmptyState
+          variant="compact"
+          role="status"
+          icon={<Regex size={18} aria-hidden />}
+          title="请先打开账号"
+        />
+      ) : !pattern ? (
+        <EmptyState
+          variant="compact"
+          role="status"
+          icon={<Regex size={18} aria-hidden />}
+          title="正则搜索聊天记录"
+          body="输入正则表达式，例如 订单\d+。搜索本机 QQ 私聊和群聊的文字索引，忽略大小写。"
+        />
+      ) : invalidHint ? (
+        <EmptyState
+          variant="compact"
+          role="status"
+          icon={<SearchX size={18} aria-hidden />}
+          title={invalidHint}
+        />
       ) : (
         (['c2c', 'group'] as const).map((kind) => (
           <Matches
@@ -139,7 +198,7 @@ export function RegexResults({
             ])}
             kind={kind}
             pattern={pattern}
-            label={label}
+            label={(id, hitKind) => label(id, hitKind)}
             open={open}
             binding={binding}
           />

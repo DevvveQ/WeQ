@@ -159,7 +159,7 @@ export function elementPreviewSrc(element: unknown): string | null {
   }
   if (kind === 'face') {
     const id = String(data?.faceId ?? '');
-    return /^\d+$/.test(id) ? emojiUrl(id, 'apng', `${id}.png`) : null;
+    return /^\d+$/.test(id) ? emojiUrl(id, 'png', `${id}.png`) : null;
   }
   if (kind === 'pokeEmoji') {
     const id = Number(data?.pokeId);

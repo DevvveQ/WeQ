@@ -521,8 +521,10 @@ it('仅系统通知时仍可在在线能力降级后打开共用面板', async (
   const f = fixture(true);
   mock.access = { ...ready, qqOnline: false };
   await act(async () => f.render());
-  expect(mock.notify).toHaveBeenCalledWith(
-    expect.objectContaining({ event: 'runtime', title: 'QQ 在线能力受限' }),
+  await vi.waitFor(() =>
+    expect(mock.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'runtime', title: 'QQ 在线能力受限' }),
+    ),
   );
   expect(f.host.querySelector('.weq-toast')).toBeNull();
   const [{ clickId }] = mock.notify.mock.calls[0]!;

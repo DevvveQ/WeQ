@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import type { ConversationSettingsRequest } from '../../lib/conversationSettingsNavigation';
 import { ProfileConversationSettingsButton } from '../ConversationSettingsButton';
 
@@ -16,7 +16,7 @@ import { ProfileConversationSettingsButton } from '../ConversationSettingsButton
  * ```
  *
  * 约定：
- * - 工具条只放「标题 + 关闭」，不放导航或第二套目录；章节标题由 ProfileWorkspace 输出。
+ * - 工具条只放「标题 + 右上角操作/关闭」，不放导航或第二套目录；章节标题由 ProfileWorkspace 输出。
  * - 默认纵向布局；联系人使用 split，将名片身份正文与操作区分列。
  * - 两者都在页头，不随正文滚动；联系人长身份内容可在页头内滚动。
  * - 身份正文由传入组件决定，外壳不重复输出字段。
@@ -26,6 +26,9 @@ export function ProfilePageHeader({
   title,
   identity,
   actions,
+  onRefresh,
+  refreshing = false,
+  refreshLabel = '刷新资料',
   onClose,
   closeLabel = '关闭资料',
   layout = 'stacked',
@@ -34,6 +37,9 @@ export function ProfilePageHeader({
   title: string;
   identity: ReactNode;
   actions?: ReactNode;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  refreshLabel?: string;
   onClose: () => void;
   closeLabel?: string;
   layout?: 'stacked' | 'split';
@@ -45,6 +51,19 @@ export function ProfilePageHeader({
           打开页面时焦点交给面板容器，不会给右上角的设置/关闭按钮画上焦点框。 */}
       <header className="weq-profile-page-toolbar">
         <strong>{title}</strong>
+        {onRefresh ? (
+          <button
+            type="button"
+            className="weq-profile-page-refresh"
+            aria-label={refreshLabel}
+            title={refreshLabel}
+            disabled={refreshing}
+            aria-busy={refreshing || undefined}
+            onClick={onRefresh}
+          >
+            <RefreshCw size={16} className={refreshing ? 'weq-spin' : undefined} aria-hidden />
+          </button>
+        ) : null}
         {conversationSettings ? (
           <ProfileConversationSettingsButton request={conversationSettings} />
         ) : null}

@@ -8,7 +8,7 @@ name: QQ version watch
 # 两条独立的工作：
 #   1. `refresh`：所有版本都要跑 —— 抓清单、写 `versions/latest.json` 与
 #      `versions/supported.json` 的 pending 列表。
-#   2. `compat`：**只有新版本**才跑 —— 下载安装包、取出 wrapper.node、用 pinned
+#   2. `compat`：新版本、同版本换包或上次未通过时才跑 —— 下载安装包、取出 wrapper.node、用 pinned
 #      nt_helper 产物跑 `checkSigner()`。失败就让 job 红，不自动修。
 #
 # 为什么 compat 失败「只红不修」：RVA 定位失败意味着 QQ 换了签名器结构，
@@ -140,13 +140,10 @@ jobs:
             ];
             const latest = JSON.parse(fs.readFileSync("versions/latest.json", "utf8"));
             const supported = JSON.parse(fs.readFileSync("versions/supported.json", "utf8"));
-            const pending = [];
-            for (const [platform, info] of Object.entries(latest.versions)) {
-              const ok = (supported.platforms?.[platform] ?? []).some(
-                (v) => v.version === info.version && v.sign?.ok,
-              );
-              if (!ok) pending.push(platform);
-            }
+            import { registerPending } from "./packages/service/src/bootstrap/qq_version_catalog.ts";
+            const pending = registerPending(supported, latest).pending
+              .filter((p) => latest.versions[p.platform]?.version === p.version)
+              .map((p) => p.platform);
             const force = process.env.FORCE === "true";
             const matrix = force
               ? PLATFORMS
@@ -361,6 +358,8 @@ jobs:
         if: steps.extract.outputs.wrapper != '' || steps.extract_win.outputs.wrapper != ''
         shell: bash
         env:
+          INSTALLER_URL: ${{ steps.target.outputs.url }}
+          PLATFORM: ${{ matrix.platform }}
           WRAPPER: ${{ steps.extract.outputs.wrapper || steps.extract_win.outputs.wrapper }}
           NATIVE_MODULE: ${{ runner.temp }}/native/${{ matrix.native }}
           VERSION: ${{ steps.target.outputs.version }}
@@ -371,7 +370,8 @@ jobs:
             import { createRequire } from "node:module";
             const require = createRequire(process.cwd() + "/");
             const nt = require(process.env.NATIVE_MODULE);
-            const result = { wrapper: process.env.WRAPPER, version: process.env.VERSION };
+            const result = { platform: process.env.PLATFORM, wrapper: process.env.WRAPPER,
+                             version: process.env.VERSION, url: process.env.INSTALLER_URL };
             try {
               result.report = nt.checkSigner(process.env.WRAPPER, 3);
             } catch (error) {

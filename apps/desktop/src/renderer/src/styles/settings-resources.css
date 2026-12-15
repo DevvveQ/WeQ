@@ -70,9 +70,16 @@
   border-color: color-mix(in srgb, var(--destructive) 45%, var(--weq-border-subtle));
 }
 .weq-resource-management .weq-clean-phrase input:focus {
+  border-color: var(--destructive);
+  outline: none;
+  box-shadow: none;
+}
+:root[data-weq-input-modality='keyboard']
+  .weq-resource-management
+  .weq-clean-phrase
+  input:focus-visible {
   outline: 2px solid var(--destructive);
   outline-offset: 2px;
-  box-shadow: none;
 }
 .weq-resource-management .weq-clean-review-label small {
   display: block;

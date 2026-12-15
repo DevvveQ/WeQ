@@ -209,3 +209,41 @@ html[data-theme='dark'] .weq-search-detail .weq-chatrecords {
   padding: 0;
   color: var(--weq-fg-secondary);
 }
+
+.weq-regex-results {
+  display: block;
+  overflow-y: auto;
+  max-height: min(60vh, 580px);
+  padding: 8px;
+  scrollbar-color: var(--weq-border-strong) transparent;
+}
+
+.weq-regex-results .weq-search-section + .weq-search-section {
+  border-top: 1px solid var(--weq-border-subtle);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+.weq-regex-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weq-regex-status {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-regex-time {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-regex-more {
+  padding: 6px 8px 4px;
+}

@@ -86,6 +86,7 @@ export function ConversationMessageActions({
   const remoteShell = useRemoteShellAvailable();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [menu, setMenu] = useState<{
+    anchor: HTMLButtonElement;
     x: number;
     y: number;
     label: string;
@@ -244,6 +245,7 @@ export function ConversationMessageActions({
       old?.label === label
         ? null
         : {
+            anchor: button,
             x: rect.right,
             y: (header?.bottom ?? rect.bottom) + 4,
             label,
@@ -308,6 +310,7 @@ export function ConversationMessageActions({
           key={menu.label}
           label={menu.label}
           dropdown
+          scrollAnchor={menu.anchor}
           x={menu.x}
           y={menu.y}
           actions={menuActions}

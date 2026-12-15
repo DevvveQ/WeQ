@@ -63,6 +63,49 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
   > .composer:not(.selection-mode) {
   background: var(--weq-qqnt-guest);
 }
+html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
+  .app-shell-root
+  .chat-main
+  .chat-pane:not(.composer-collapsed)
+  > .weq-int-suggest {
+  margin: 0 var(--weq-pane-gap, 8px);
+  border: 1px solid var(--weq-border-subtle);
+  border-bottom: 0;
+  border-radius: var(--weq-radius-card) var(--weq-radius-card) 0 0;
+  overflow: hidden;
+  background: color-mix(
+    in srgb,
+    var(--weq-bar-surface, var(--weq-bg-surface)) 84%,
+    var(--weq-bg-surface)
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
+  .app-shell-root
+  .chat-main
+  .chat-pane:not(.composer-collapsed):not(:has(> .weq-chat-backdrop))
+  > .weq-int-suggest {
+  background: var(--weq-qqnt-guest);
+}
+html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
+  .app-shell-root
+  .chat-main
+  .chat-pane:not(.composer-collapsed)
+  > .weq-int-suggest
+  > .weq-int-suggest-bar {
+  border-bottom: 1px solid color-mix(in srgb, var(--weq-border-subtle) 65%, transparent);
+}
+html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
+  .app-shell-root
+  .chat-main
+  .chat-pane:not(.composer-collapsed):has(> .weq-int-suggest)
+  > .composer:not(.selection-mode) {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: 8px;
+}
 
 /* 桌面顶部由分栏本身区分层级，不再横贯两条分隔线。 */
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .app-shell-root
@@ -115,7 +158,7 @@ html[data-component-style='yunli'] {
     outline: none;
   }
 
-  .app-title-bar-logo-wrap:focus-visible::before {
+  &:not([data-weq-input-modality='pointer']) .app-title-bar-logo-wrap:focus-visible::before {
     outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
     outline-offset: -1px;
   }

@@ -9,7 +9,10 @@ import {
 const f = vi.hoisted(() => ({
   values: { applicationBadge: true, messageNotifications: false, privacyMode: false },
   badge: vi.fn(() => true),
-  notify: vi.fn((_notice: WebNotice, _onClick: () => void, _conversation?: unknown) => true),
+  notify: vi.fn(
+    (_notice: WebNotice, _onClick: () => void, _conversation?: unknown, _meta?: unknown) => true,
+  ),
+  dismissRead: vi.fn(() => 1),
   policy: undefined as NotificationEvents | undefined,
 }));
 vi.mock('../src/main/context/app_context', () => ({
@@ -19,7 +22,11 @@ vi.mock('../src/main/context/app_context', () => ({
 }));
 vi.mock('@weq/service', () => ({
   logRequest: (_source: string, _path: string, _type: string, run: () => unknown) => run(),
-  getHost: () => ({ setApplicationBadge: f.badge, showMessageNotification: f.notify }),
+  getHost: () => ({
+    setApplicationBadge: f.badge,
+    showMessageNotification: f.notify,
+    dismissReadSystemNotifications: f.dismissRead,
+  }),
 }));
 vi.mock('../src/main/ipc/routers/client_state', () => ({
   globalClientState: () => ({ snapshot: () => ({ values: f.values }) }),
@@ -64,27 +71,78 @@ it('私聊与群聊系统通知分别服从事件表，不再由旧总开关覆�
   expect(f.notify.mock.calls[0]?.[2]).toMatchObject({ kind: 'group', conv: '20001' });
 });
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
-it('关闭普通私聊通知时只允许已开启输入提醒的联系人', async () => {
+it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊共号戳一戳均可正常提交', async () => {
   f.policy = normalizeNotificationEvents(undefined);
   f.policy.directMessage.system = false;
-  const api = createMessageNotificationsRouter(() => ({
-    inputStatus: { settings: (uid) => ({ system: uid === 'peer' }) },
-  })).createCaller({});
-  const notice = {
+  const api = createMessageNotificationsRouter(() => undefined).createCaller({});
+  const inputNotice = {
     ...binding,
     messageId: 'input:peer:6000',
     inputStatus: true,
+    reasons: ['inputStatus' as const],
     kind: 'c2c',
     conv: 'peer',
     seq: '',
     title: '输入状态',
     body: '测试联系人正在输入中',
     private: false,
-  } as const;
-  expect(await api.notify({ ...notice, conv: 'other' })).toBe(false);
-  expect(await api.notify(notice)).toBe(true);
+  };
+  expect(await api.notify(inputNotice)).toBe(false);
+  f.policy.inputStatus.system = true;
+  expect(await api.notify(inputNotice)).toBe(true);
   expect(f.notify).toHaveBeenCalledOnce();
-  expect(f.notify.mock.calls[0]?.[0].body).toBe(notice.body);
+  expect(f.notify.mock.calls[0]?.[0].body).toBe(inputNotice.body);
+  const pokeNotice = {
+    ...binding,
+    messageId: 'poke:peer:9001',
+    reasons: ['poke' as const],
+    kind: 'c2c' as const,
+    conv: 'peer',
+    seq: '',
+    title: '戳一戳 · 测试联系人',
+    body: '测试联系人戳了戳你',
+    private: false,
+  };
+  expect(await api.notify(pokeNotice)).toBe(true);
+  expect(f.notify).toHaveBeenCalledTimes(2);
+  expect(f.notify.mock.calls[1]?.[0].body).toBe(pokeNotice.body);
+  expect(
+    await api.notify({
+      ...binding,
+      messageId: 'group-msg-792',
+      reasons: ['groupMessage' as const],
+      kind: 'group',
+      conv: 'group-1',
+      seq: '792',
+      title: '测试群',
+      body: '正文',
+      private: false,
+    }),
+  ).toBe(true);
+  expect(
+    await api.notify({
+      ...binding,
+      messageId: 'group-poke-792',
+      reasons: ['poke' as const],
+      kind: 'group',
+      conv: 'group-1',
+      seq: '792',
+      readSeq: '792',
+      dismissKey: '["interaction","10001","fixture"]:["group","group-1","group-poke-792","poke"]',
+      title: '戳一戳 · 测试群',
+      body: '群友戳了戳你',
+      private: true,
+    }),
+  ).toBe(true);
+  expect(f.notify).toHaveBeenCalledTimes(4);
+  expect(f.notify.mock.calls[3]?.[0].body).toBe('有人戳了戳你');
+  expect(f.notify.mock.calls[3]?.[3]).toEqual(
+    expect.objectContaining({
+      key: '["interaction","10001","fixture"]:["group","group-1","group-poke-792","poke"]',
+      containsPrivateContent: false,
+    }),
+  );
+  expect(f.notify.mock.calls[3]?.[3]).not.toHaveProperty('messageReadTarget');
 });
 it('私聊不能借用群友回复的系统通知开关', async () => {
   const api = createMessageNotificationsRouter(() => {}).createCaller({});
@@ -127,7 +185,19 @@ it('原生桥复核共享开关、隐私和去重，关闭角标清零', async (
     expect.objectContaining({ title: 'WeQ', body: '收到新消息' }),
     expect.any(Function),
     undefined,
+    expect.objectContaining({
+      account: binding,
+      containsPrivateContent: false,
+      messageReadTarget: { chatType: 1, uid: 'peer', seq: '1' },
+    }),
   );
+  expect(
+    await api.dismissRead({
+      ...binding,
+      rows: [{ chatType: 1, uid: 'peer', readSeq: '1' }],
+    }),
+  ).toBe(1);
+  expect(f.dismissRead).toHaveBeenCalledWith(binding, [{ chatType: 1, uid: 'peer', readSeq: '1' }]);
   await api.badge({ ...binding, count: 8 });
   expect(f.badge).toHaveBeenLastCalledWith(8);
   f.values.applicationBadge = false;

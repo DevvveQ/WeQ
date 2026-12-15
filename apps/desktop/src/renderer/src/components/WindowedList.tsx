@@ -15,20 +15,6 @@ import { visibleListRange } from './WindowedList.shared';
 const motionRowSelector = '[data-weq-layout-row]';
 const motionRowKey = (row: HTMLElement) => row.dataset.weqLayoutRow;
 
-// 滚动仅移动窗口时，重叠区域的行连同头像、表情和摘要一起复用。
-function WindowedRow<T>({
-  item,
-  index,
-  renderItem,
-}: {
-  item: T;
-  index: number;
-  renderItem: (item: T, index: number) => ReactNode;
-}) {
-  return renderItem(item, index);
-}
-const MemoizedRow = memo(WindowedRow) as typeof WindowedRow;
-
 type ListMotionProps<T> = {
   root: RefObject<HTMLDivElement | null>;
   items: readonly T[];
@@ -110,6 +96,31 @@ class WindowedListMotion<T> extends Component<ListMotionProps<T>> {
     return this.props.children;
   }
 }
+
+// 列表自身滚动时，重叠区间沿用已有行。父组件换渲染函数时仍更新事件和选中状态。
+function WindowedRowContent<T>({
+  item,
+  index,
+  rowHeight,
+  motionKey,
+  renderItem,
+}: {
+  item: T;
+  index: number;
+  rowHeight: number;
+  motionKey?: string;
+  renderItem: (item: T, index: number) => ReactNode;
+}) {
+  return (
+    <div
+      data-weq-layout-row={motionKey}
+      style={{ position: 'absolute', top: index * rowHeight, height: rowHeight, left: 0, right: 0 }}
+    >
+      {renderItem(item, index)}
+    </div>
+  );
+}
+const WindowedRow = memo(WindowedRowContent) as typeof WindowedRowContent;
 
 /** 固定行高的会话选择器共用，DOM 数量只随可视区域增长。 */
 export function WindowedList<T>({
@@ -326,19 +337,14 @@ export function WindowedList<T>({
         {items.slice(range.start, range.end).map((item, offset) => {
           const key = itemKey(item);
           return (
-            <div
+            <WindowedRow
               key={key}
-              data-weq-layout-row={layoutMotion ? key : undefined}
-              style={{
-                position: 'absolute',
-                top: (range.start + offset) * rowHeight,
-                height: rowHeight,
-                left: 0,
-                right: 0,
-              }}
-            >
-              <MemoizedRow item={item} index={range.start + offset} renderItem={renderItem} />
-            </div>
+              motionKey={layoutMotion ? key : undefined}
+              item={item}
+              index={range.start + offset}
+              rowHeight={rowHeight}
+              renderItem={renderItem}
+            />
           );
         })}
       </div>

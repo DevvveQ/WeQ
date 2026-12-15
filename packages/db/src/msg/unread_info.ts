@@ -124,7 +124,7 @@ export interface UnreadInfoSnapshot extends UnreadInfoResult {
   deviceLatest?: string;
   /** 正文发送者；灰条覆盖预览时不能直接使用小表 40020。 */
   latestSenderUid?: string;
-  /** 最新序号已确认只有撤回／拍一拍，不是新的正文。 */
+  /** 最新序号已确认只有撤回／戳一戳，不是新的正文。 */
   latestSeqNonMessage?: true;
   /** 已确认撤回的序号，用于未读减项及过滤对应提醒。 */
   recalledSeqs?: string[];
@@ -194,7 +194,8 @@ const previewProto = new ProtoMsg(RecentContactBody);
 
 interface GrayTipUnreadTarget {
   snapshot: UnreadInfoSnapshot;
-  partition: bigint;
+  uid: string;
+  partition: bigint | null;
   seq: bigint;
   msgId: bigint | null;
   recall: boolean;
@@ -282,6 +283,7 @@ export class UnreadInfoDb {
   private protectedRecallCache: ProtectedRecallCache | null = null;
   private readonly qq: QqDb;
   private uniqueUnreadPeer?: Promise<boolean>;
+  private uidMappingTable?: Promise<boolean>;
   private readonly proto = new ProtoMsg(UnreadInfo);
   private readonly seqIndexes = new Map<string, Promise<boolean>>();
   private readonly unreadFields = new Map<string, { bytes: Uint8Array; decoded: UnreadFields }>();
@@ -400,6 +402,19 @@ export class UnreadInfoDb {
         throw error;
       });
     return this.uniqueUnreadPeer;
+  }
+
+  private hasUidMappingTable(): Promise<boolean> {
+    this.uidMappingTable ??= this.qq
+      .query(
+        `SELECT 1 FROM sqlite_master WHERE type='table' AND name='nt_uid_mapping_table' LIMIT 1`,
+      )
+      .then((rows) => rows.length > 0)
+      .catch((error: unknown) => {
+        this.uidMappingTable = undefined;
+        throw error;
+      });
+    return this.uidMappingTable;
   }
 
   private readFields(decoded: ReturnType<ProtoMsg<typeof UnreadInfo>['decode']>): UnreadFields {
@@ -914,9 +929,16 @@ export class UnreadInfoDb {
     // 小表此时只给灰条的发送者，不能拿它替代同序号正文的发送者。
     delete snapshot.latestSenderUid;
     const partition = positiveInt(chatType === 1 ? row[8] : uid);
-    if (!partition) return;
+    if (chatType === 2 && !partition) return;
     const batch = targets.get(chatType) ?? [];
-    batch.push({ snapshot, partition, seq, msgId: positiveInt(row[7]), recall: tip === 'recall' });
+    batch.push({
+      snapshot,
+      uid,
+      partition,
+      seq,
+      msgId: positiveInt(row[7]),
+      recall: tip === 'recall',
+    });
     targets.set(chatType, batch);
   }
 
@@ -931,29 +953,50 @@ export class UnreadInfoDb {
       this.seqIndexes.set(table, indexed);
     }
     if (!(await indexed)) return;
+    const useUidMap = chatType === 1 && (await this.hasUidMappingTable());
+    const validTargets = useUidMap ? targets : targets.filter((item) => item.partition !== null);
+    if (!validTargets.length) return;
 
     // 撤回可能改正文而不改原消息类型；只排除预览明确指向的原消息。
     const content = `m."40003" IS NOT NULL AND m."40011" IS NOT ${GRAY_TIP}
       AND NOT (t.recall=1 AND t.msgId IS NOT NULL AND m."40001" IS t.msgId)`;
-    for (let offset = 0; offset < targets.length; offset += 128) {
+    for (let offset = 0; offset < validTargets.length; offset += 128) {
       databaseRequestSignal()?.throwIfAborted();
-      const batch = targets.slice(offset, offset + 128);
+      const batch = validTargets.slice(offset, offset + 128);
       try {
-        const rows = await this.qq.query(
-          `WITH targets(idx, partition, seq, msgId, recall) AS (VALUES ${batch.map(() => '(?,?,?,?,?)').join(',')})
-           SELECT t.idx, MAX(m."40001"=t.msgId AND (t.recall=1 OR m."40011"=${GRAY_TIP})),
-             MIN(CASE WHEN ${content} THEN COALESCE(m."40020", '') END),
-             MAX(CASE WHEN ${content} THEN COALESCE(m."40020", '') END)
-           FROM targets t LEFT JOIN ${table} m ON m."40027"=t.partition AND m."40003"=t.seq
-           GROUP BY t.idx`,
-          batch.flatMap(({ partition, seq, msgId, recall }, idx) => [
-            BigInt(idx),
-            partition,
-            seq,
-            msgId,
-            recall ? 1n : 0n,
-          ]),
-        );
+        const rows = useUidMap
+          ? await this.qq.query(
+              `WITH targets(idx, uid, seq, msgId, recall) AS (VALUES ${batch.map(() => '(?,?,?,?,?)').join(',')})
+               SELECT t.idx, MAX(m."40001"=t.msgId AND (t.recall=1 OR m."40011"=${GRAY_TIP})),
+                 MIN(CASE WHEN ${content} THEN COALESCE(m."40020", '') END),
+                 MAX(CASE WHEN ${content} THEN COALESCE(m."40020", '') END)
+               FROM targets t
+               LEFT JOIN nt_uid_mapping_table u ON u."48902"=t.uid AND u."48901">0
+               LEFT JOIN ${table} m ON m."40027"=u."48901" AND m."40003"=t.seq
+               GROUP BY t.idx`,
+              batch.flatMap(({ uid, seq, msgId, recall }, idx) => [
+                BigInt(idx),
+                uid,
+                seq,
+                msgId,
+                recall ? 1n : 0n,
+              ]),
+            )
+          : await this.qq.query(
+              `WITH targets(idx, partition, seq, msgId, recall) AS (VALUES ${batch.map(() => '(?,?,?,?,?)').join(',')})
+               SELECT t.idx, MAX(m."40001"=t.msgId AND (t.recall=1 OR m."40011"=${GRAY_TIP})),
+                 MIN(CASE WHEN ${content} THEN COALESCE(m."40020", '') END),
+                 MAX(CASE WHEN ${content} THEN COALESCE(m."40020", '') END)
+               FROM targets t LEFT JOIN ${table} m ON m."40027"=t.partition AND m."40003"=t.seq
+               GROUP BY t.idx`,
+              batch.flatMap(({ partition, seq, msgId, recall }, idx) => [
+                BigInt(idx),
+                partition!,
+                seq,
+                msgId,
+                recall ? 1n : 0n,
+              ]),
+            );
         for (const [idx, matched, firstSender, lastSender] of rows) {
           const snapshot = batch[Number(idx)]?.snapshot;
           if (!snapshot) continue;

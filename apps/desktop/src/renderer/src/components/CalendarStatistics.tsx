@@ -10,6 +10,7 @@ export function CalendarStatistics({
   day,
   id,
   targets,
+  activeKey,
   busy,
   error,
   onLocate,
@@ -20,6 +21,7 @@ export function CalendarStatistics({
   day: string;
   id?: string;
   targets: Map<string, CalendarTarget>;
+  activeKey?: string;
   busy: boolean;
   error?: string;
   onLocate: (target: CalendarTarget, anchor: CalendarAnchor) => void;
@@ -55,6 +57,7 @@ export function CalendarStatistics({
         busy={busy}
         showEmpty={!error && snapshot?.enabledKinds?.length !== 0 && !snapshot?.emptyReason}
         targets={targets}
+        activeKey={activeKey}
         onLocate={onLocate}
         onLoadMore={onLoadMore}
       />

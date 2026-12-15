@@ -1,9 +1,9 @@
 import { currentAccountRuntime } from './context/account_runtime';
-import { Notification } from 'electron';
 import type { MailNotice } from '@weq/service/mail';
 import { getAppContext } from './context/app_context';
 import { getMainWindow } from './main_window';
-import { MAIL_NOTICE } from '../shared/notification_copy';
+import { MAIL_NOTICE, mailNotificationKey } from '../shared/notification_copy';
+import { systemNotifications } from './system_notifications';
 
 /** 系统层只给通用提醒，避免锁屏、录屏或隐私模式泄露邮件主题。 */
 export function handleMailNotification(uin: string, notice: MailNotice): void {
@@ -14,14 +14,14 @@ export function handleMailNotification(uin: string, notice: MailNotice): void {
     String(context.account?.context.uin) !== uin ||
     !mail.status().notifications ||
     context.bootstrap?.userConfig.getSettings().notificationEvents?.mail.system === false ||
-    !Notification.isSupported()
+    !systemNotifications.isSupported()
   )
     return;
   const window = getMainWindow();
   if (window && !window.isDestroyed() && window.isFocused() && !window.isMinimized()) return;
-  const notification = new Notification({ ...MAIL_NOTICE, silent: false });
-  notification.on(
-    'click',
+  const configId = context.services?.accountConfig?.getRecord()?.configId ?? '';
+  systemNotifications.show(
+    { ...MAIL_NOTICE, silent: false },
     currentAccountRuntime().bind(() => {
       const current = getAppContext();
       if (String(current.account?.context.uin) !== uin || current.services?.mail !== mail) return;
@@ -33,6 +33,11 @@ export function handleMailNotification(uin: string, notice: MailNotice): void {
       }
       mail.events.emit('change', { type: 'open', notice });
     }),
+    {
+      key: mailNotificationKey(uin, configId, notice.id),
+      account: { expectedAccountUin: uin, expectedAccountConfigId: configId },
+      mailId: notice.id,
+      containsPrivateContent: false,
+    },
   );
-  notification.show();
 }

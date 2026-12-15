@@ -1002,11 +1002,15 @@ export const dressupRouter = router({
    * 过期才重新发包；查询失败时回退到过期记录，失败提示只在前端静默处理。
    */
   peerQqShow: procedure
-    .input(z.object({ uin: z.string().regex(/^\d{5,}$/) }).merge(exportAccountBindingInput))
+    .input(
+      z
+        .object({ uin: z.string().regex(/^\d{5,}$/), force: z.boolean().optional() })
+        .merge(exportAccountBindingInput),
+    )
     .query(async ({ input }) => {
       const services = requireServices(input);
       try {
-        const result = await services.qqShow.resolveOne(input.uin);
+        const result = await services.qqShow.resolveOne(input.uin, { force: input.force });
         if (requireServices(input) !== services) throw new Error('账号已切换，请重新读取资料');
         return result;
       } catch {

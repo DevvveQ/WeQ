@@ -1,8 +1,10 @@
 import { act, createElement as h, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Storage } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AntiRecallDialog } from '../src/renderer/src/components/AntiRecallDialog';
 import { normalizeNotificationEvents } from '@weq/service/notification-settings';
+import { acceptAccountState, bindAccountState } from '../src/renderer/src/lib/clientPreferences';
 import { DialogHost } from '../src/renderer/src/components/Dialog';
 import { useDialog } from '../src/renderer/src/components/Dialog.shared';
 import { useAppLock } from '../src/renderer/src/state/lock';
@@ -27,6 +29,8 @@ const fixture = vi.hoisted(() => ({
   currentSource: true,
   freshSnapshots: false,
   emptyConversations: false,
+  accountRecords: {} as Record<string, Record<string, unknown>>,
+  accountRevision: 1,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => {
   const proxy = (path: string[] = []): unknown =>
@@ -106,6 +110,23 @@ vi.mock('../src/renderer/src/trpc/client', () => {
               };
             },
           });
+        if (key === 'mutate')
+          return async (input: Record<string, unknown>) => {
+            fixture.saves(path.at(-1), input);
+            if (path.at(-1) === 'accountPatch') {
+              const namespace = String(input.namespace);
+              fixture.accountRecords[namespace] = {
+                ...fixture.accountRecords[namespace],
+                ...(input.values as Record<string, unknown>),
+              };
+              return {
+                revision: ++fixture.accountRevision,
+                values: {},
+                records: structuredClone(fixture.accountRecords),
+              };
+            }
+            return {};
+          };
         if (key === 'setData')
           return (_input: unknown, value: typeof fixture.status) => {
             fixture.status = value;
@@ -120,13 +141,19 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 beforeEach(() => {
   useViewState.setState({ openedUin: 'synthetic' });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
   fixture.saves.mockReset();
   fixture.recordsError = false;
   fixture.staticPc = false;
   fixture.currentSource = true;
   fixture.freshSnapshots = false;
   fixture.emptyConversations = false;
+  fixture.accountRecords = {};
+  fixture.accountRevision = 1;
   fixture.queryOptions.clear();
+  const binding = { expectedAccountUin: 'synthetic', expectedAccountConfigId: 'live' };
+  bindAccountState(binding);
+  acceptAccountState({ revision: 1, values: {}, records: {} }, binding);
   fixture.status = {
     enabled: true,
     mode: 'selected',
@@ -142,12 +169,13 @@ beforeEach(() => {
   };
 });
 afterEach(() => {
+  bindAccountState(null);
   useViewState.setState({ openedUin: null });
   useAppLock.setState({ locked: false });
   useDialog.setState({ current: null });
   vi.unstubAllGlobals();
 });
-function mount(section: 'protection' | 'notifications' = 'protection', focusConversation = false) {
+function mount() {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -160,11 +188,6 @@ function mount(section: 'protection' | 'notifications' = 'protection', focusConv
       h('input', { 'aria-label': '底层设置草稿', defaultValue: '保留' }),
       h(AntiRecallDialog, {
         embedded: true,
-        section,
-        notificationConversation: focusConversation
-          ? { kind: 'group', conv: '20001', title: '合成群' }
-          : undefined,
-        notificationRevision: focusConversation ? 1 : undefined,
         onClose: close,
         onOpenRecalls: () => setDetails(true),
         onCloseRecalls: () => setDetails(false),
@@ -382,53 +405,66 @@ describe('页内防撤回摘要与按需工具', () => {
       f.dispose();
     }
   });
-  it('互动与防撤回页就地打开提醒会话选择，保存只修改名单', async () => {
+  it('防撤回未配置提醒范围时默认为空，点击选择提醒会话接入统一范围设置', async () => {
+    fixture.status = { ...fixture.status, notifyTargets: [] };
     const f = mount();
     try {
+      expect(f.host.textContent).toContain('未选择会话时不会发送撤回提醒。');
       click('选择提醒会话');
-      expect(document.querySelector('.weq-tool-modal')).not.toBeNull();
+      const modal = document.querySelector('.weq-tool-modal')!;
+      expect(modal).not.toBeNull();
       expect(f.close).not.toHaveBeenCalled();
-      click('清空');
+      const selectedMode = [...modal.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (button) => button.textContent === '指定会话',
+      )!;
+      expect(selectedMode.getAttribute('aria-checked')).toBe('true');
+      expect(modal.querySelector('.weq-exp-row')?.getAttribute('aria-pressed')).toBe('false');
+      const allMode = [...modal.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (button) => button.textContent === '全部适用会话',
+      )!;
+      act(() => allMode.click());
       await act(async () => click('保存选择'));
-      expect(fixture.saves.mock.calls).toEqual([
-        [
-          'setNotify',
-          { targets: [], expectedAccountUin: 'synthetic', expectedAccountConfigId: 'live' },
-        ],
-      ]);
+      expect(fixture.saves).toHaveBeenCalledWith('accountPatch', {
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: 'live',
+        namespace: 'notifications',
+        seed: false,
+        values: { recall: { mode: 'all', targets: [] } },
+      });
+      expect(f.host.textContent).toContain('当前提醒范围为「全部适用会话」。');
       expect(fixture.status.notifyEnabled).toBe(true);
     } finally {
       f.dispose();
     }
   });
-  it('通知页独立编辑原名单，不提供保护开关，也不清空已有选择', async () => {
-    const f = mount('notifications');
+  it('兼容旧撤回提醒名单并同步「通知与提醒」保存的范围变更', async () => {
+    const f = mount();
     try {
-      expect(f.host.querySelector('[aria-label="防撤回保护范围"]')).toBeNull();
-      expect(
-        f.host.querySelector('[aria-label="撤回时通知我"]')?.getAttribute('aria-checked'),
-      ).toBeUndefined();
-      expect(fixture.saves).not.toHaveBeenCalled();
-      click('撤回提醒：选择提醒会话');
+      expect(f.host.textContent).toContain('当前账号已选择 1 个提醒会话。');
+      click('选择提醒会话');
+      const modal = document.querySelector('.weq-tool-modal')!;
+      expect(modal.querySelector('.weq-exp-row')?.getAttribute('aria-pressed')).toBe('true');
+      click('清空');
       await act(async () => click('保存选择'));
-      expect(fixture.saves).toHaveBeenCalledWith('setNotify', {
-        targets: ['group:20001'],
+      expect(fixture.saves).toHaveBeenCalledWith('accountPatch', {
         expectedAccountUin: 'synthetic',
         expectedAccountConfigId: 'live',
+        namespace: 'notifications',
+        seed: false,
+        values: { recall: { mode: 'selected', targets: [] } },
       });
-      expect(fixture.saves).not.toHaveBeenCalledWith('setScope', expect.anything());
-    } finally {
-      f.dispose();
-    }
-  });
-  it('单会话直达只打开并筛选名单，不自动选择、保存或启用保护', () => {
-    const f = mount('notifications', true);
-    try {
-      expect(document.querySelector<HTMLInputElement>('.weq-tool-modal input')?.value).toBe(
-        '20001',
+      expect(f.host.textContent).toContain('未选择会话时不会发送撤回提醒。');
+      act(() =>
+        acceptAccountState(
+          {
+            revision: ++fixture.accountRevision,
+            values: {},
+            records: { notifications: { recall: { mode: 'nonMuted', targets: [] } } },
+          },
+          { expectedAccountUin: 'synthetic', expectedAccountConfigId: 'live' },
+        ),
       );
-      expect(fixture.saves).not.toHaveBeenCalled();
-      expect(fixture.status.notifyTargets).toEqual(['group:20001']);
+      expect(f.host.textContent).toContain('当前提醒范围为「非免打扰会话」。');
     } finally {
       f.dispose();
     }

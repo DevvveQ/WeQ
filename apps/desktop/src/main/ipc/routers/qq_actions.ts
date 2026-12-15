@@ -708,8 +708,15 @@ export function createQQActionsRouter(
       .input(binding.extend({ faceId: z.number().int().min(0).max(0xffffffff) }))
       .query(({ input: i }) => read(i, (s) => s.emoji.onlineSystemFace(i.faceId))),
     onlinePerson: procedure
-      .input(binding.extend({ uin: z.string().regex(/^[1-9]\d{4,15}$/) }))
-      .query(({ input: i }) => read(i, (s) => s.accountWrite.onlinePerson(i.uin))),
+      .input(
+        binding.extend({
+          uin: z.string().regex(/^[1-9]\d{4,15}$/),
+          force: z.boolean().optional(),
+        }),
+      )
+      .query(({ input: i }) =>
+        read(i, (s) => s.accountWrite.onlinePerson(i.uin, { force: i.force })),
+      ),
     deleteFriend: procedure
       .input(binding.extend({ targetUid: uid }))
       .mutation(async ({ input: i }) => {

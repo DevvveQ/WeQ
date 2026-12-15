@@ -18,7 +18,45 @@
  * `requireBootstrap()` / `requireGlobalConfig()` guards) is enough.
  */
 
+import { isGroupTempChatType } from '@weq/codec';
 import { archiveScheduledExportBatch } from '../task_archive';
+
+async function resolveNonFriendRemarkGroupId(
+  session: {
+    selfUid: string;
+    recentContacts: {
+      getByTargetUids: (
+        uids: string[],
+      ) => Promise<Array<{ chatType: string | number; tempSourceGroupCode: bigint }>>;
+    };
+  },
+  groupInfo: {
+    listUserGroupCodes: (
+      uid?: string,
+      uin?: string,
+      includeHistorical?: boolean,
+    ) => Promise<string[]>;
+    listGroupDirectory: () => Promise<Array<{ groupCode: string }>>;
+  },
+  uid: string,
+): Promise<number | null> {
+  if (!uid || uid === session.selfUid) return null;
+  const recent = await session.recentContacts.getByTargetUids([uid]);
+  const tempGroup = recent.find(
+    (item) => isGroupTempChatType(item.chatType) && item.tempSourceGroupCode > 0n,
+  )?.tempSourceGroupCode;
+  if (tempGroup && tempGroup > 0n && tempGroup <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    return Number(tempGroup);
+  }
+  const peerGroups = await groupInfo.listUserGroupCodes(uid, undefined, false);
+  if (peerGroups.length === 0) return null;
+  const directory = await groupInfo.listGroupDirectory();
+  const currentGroups = new Set(directory.map((item) => item.groupCode));
+  const shared = peerGroups.find((code) => currentGroups.has(code));
+  if (!shared || !/^[1-9]\d*$/.test(shared)) return null;
+  const numeric = Number(shared);
+  return Number.isSafeInteger(numeric) ? numeric : null;
+}
 import { resolveChildWorkerPath } from '../worker_path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AccountQqSync } from '../qq_sync/account';
@@ -48,12 +86,14 @@ import { overviewStatistics } from '../overview_statistics';
 import { withAccountInstance } from '../account_instance_scope';
 import { ConversationInteractionBadges } from './conversation_interactions';
 import { webNotices, type WebNoticeEvent, type WebNoticePayload } from '../web/notices';
-import { MAIL_NOTICE, mailBannerCopy } from '../../shared/notification_copy';
+import { inputNotificationKey, MAIL_NOTICE, mailBannerCopy } from '../../shared/notification_copy';
 import {
   groupKeywordContent,
   groupKeywordNotificationIncluded,
   recallContent,
+  recallNotificationIncluded,
 } from '../notification_content';
+import { hasRecallNotificationCandidates } from '@weq/service/notification-settings';
 import { clientStateStore } from '../client_state_store';
 import { initBackupContext, resetBackupContextForRecovery } from './backup_context';
 import { isStartupSafeMode } from '../startup_recovery';
@@ -145,6 +185,7 @@ import {
   getVoiceModel,
   MsgService,
   getHost,
+  tryGetHost,
   resolveSsoClientSnapshot,
   resolveExportSaveDirectory,
   resolveGeneratedResource,
@@ -448,15 +489,42 @@ function webNotice(session: AccountSession, notice: WebNoticePayload): void {
   const ctx = getAppContext();
   const configId = ctx.services?.accountConfig.getRecord()?.configId;
   if (ctx.account !== session || !configId) return;
+  const uin = String(session.context.uin);
+  if (notice.kind === 'mail-read') {
+    tryGetHost()?.dismissMailSystemNotifications?.(
+      { expectedAccountUin: uin, expectedAccountConfigId: configId },
+      notice.mailIds,
+    );
+  }
   webNotices.emit('notice', {
     ...notice,
-    uin: String(session.context.uin),
+    uin,
     configId,
   } satisfies WebNoticeEvent);
 }
 function recallNotificationsEnabled(config: UserConfigService): boolean {
   const { banner, system } = config.getSetting('notificationEvents').recall;
   return banner || system;
+}
+function recallNotificationRecords(configId: string): Readonly<Record<string, unknown>> {
+  const platform = getAppContext().platform;
+  if (!platform) return {};
+  return clientStateStore(platform.appDataRoot(), configId).snapshot().records.notifications ?? {};
+}
+function shouldNotifyRecall(
+  session: AccountSession,
+  configId: string,
+  event: RecallNotifyEvent,
+  legacyNotifyTargets: readonly string[],
+): Promise<boolean> {
+  const { account, services } = getAppContext();
+  if (account !== session || !services) return Promise.resolve(false);
+  return recallNotificationIncluded(
+    services,
+    event,
+    recallNotificationRecords(configId),
+    legacyNotifyTargets,
+  );
 }
 function observeInteractionRecall(session: AccountSession, event: RecallNotifyEvent): void {
   const ctx = getAppContext();
@@ -760,6 +828,11 @@ function mountDbWatch(session: AccountSession): void {
       const confirmedNotices = live ? new Set<object>() : undefined;
       const c2c = new Set((change.dataline ?? []).map((message) => message.targetUid));
       for (const row of change.c2c) {
+        if (isStoredIncomingMessage(row) && row.senderUid && row.senderUid !== session.selfUid) {
+          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now);
+          if (source)
+            tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(source, row.targetUid));
+        }
         sync?.observeStoredMessage('c2c', row.targetUid, row.msgSeq, row.msgRandom, row.senderUid);
         const confirmed = live?.confirm(
           {
@@ -2155,10 +2228,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         if (this.account === session)
           dbEventBus.emit('group-info-changed', { at: Date.now(), groupCode: String(groupId) });
       };
-      const profile = new ProfileService(session, {
-        nt: platform.native.ntHelper,
-        resolvePid: resolveOnlinePid,
-      });
+      const profile = new ProfileService(
+        session,
+        {
+          nt: platform.native.ntHelper,
+          resolvePid: resolveOnlinePid,
+        },
+        {
+          remarkOverridesPath: join(
+            userConfig.cacheDir('remark-overrides'),
+            `${exportConfigId}.json`,
+          ),
+        },
+      );
       // 收藏服务：网络优先(微云 collector)、拿不到 p_skey 回退 collection.db。
       // 既进 services，又喂给导出管理器的收藏拉取 dep（拍平投影）。
       const collectionSvc = new CollectionService(
@@ -2260,6 +2342,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           onRecall: (event) => notifyRecall(session, event),
           onObservedRecall: (event) => observeInteractionRecall(session, event),
           notificationsEnabled: () => recallNotificationsEnabled(userConfig),
+          hasNotificationTargets: (config) =>
+            hasRecallNotificationCandidates(
+              recallNotificationRecords(exportConfigId),
+              config.notifyTargets,
+            ),
+          shouldNotify: (event, config) =>
+            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
           preferences: sharedPreferencePersistence(
             userConfig,
             'antiRecall',
@@ -2386,11 +2475,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             if (rows) rows.push(row);
             else byConversation.set(key, [row]);
           }
+          const liveMessageAt = Date.now();
           for (const rows of byConversation.values()) {
             const { kind, conv, livePeer } = rows[rows.length - 1]!;
+            const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
+            if (kind === 'c2c' && incomingRows.length) {
+              this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt);
+              tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(exportConfigId, conv));
+            }
             this.services?.unreadInfo.observeLiveUnread(
               { chatType: kind === 'group' ? 2 : 1, uid: conv },
-              rows.filter((row) => row.senderUid !== session.selfUid).map((row) => row.msgSeq),
+              incomingRows.map((row) => row.msgSeq),
             );
             dbEventBus.emit('roaming', {
               session,
@@ -2416,6 +2511,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           if (this.account !== session) return;
           if (joins?.length) groupInfo.observeJoins(joins);
           this.services?.unreadInfo.observeProxyReads(reads);
+          if (reads.length) {
+            tryGetHost()?.dismissReadSystemNotifications?.(
+              {
+                expectedAccountUin: String(session.context.uin),
+                expectedAccountConfigId: exportConfigId,
+              },
+              reads.map(({ chatType, uid, sequence }) => ({
+                chatType,
+                uid,
+                readSeq: sequence,
+              })),
+            );
+          }
           this.services?.interactionBadges.observeProxyConversations(interactions);
           for (const { groupCode, sequence } of reactions)
             proxyReactions.observe(groupCode, sequence);
@@ -3057,6 +3165,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             selfUid: session.selfUid,
             getBuddy: (uid) => session.buddies.getBuddy(uid),
             listCategories: () => session.categories.listCategories(),
+            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
               const client = await resolveSsoClientSnapshot(
                 platform.native.ntHelper,
@@ -3425,7 +3534,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       groupInfo.setOperationGuard(() => {
         if (this.account !== session) throw new Error('账号或数据源已切换，请重新操作');
       });
-      const profile = new ProfileService(session);
+      const profile = new ProfileService(session, undefined, {
+        remarkOverridesPath: join(
+          userConfig.cacheDir('remark-overrides'),
+          `${exportConfigId}.json`,
+        ),
+      });
       // 收藏服务：离线时拿不到 p_skey → 自动回退 collection.db。
       const collectionSvc = new CollectionService(
         platform.native.ntHelper,
@@ -3501,6 +3615,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           onRecall: (event) => notifyRecall(session, event),
           onObservedRecall: (event) => observeInteractionRecall(session, event),
           notificationsEnabled: () => recallNotificationsEnabled(userConfig),
+          hasNotificationTargets: (config) =>
+            hasRecallNotificationCandidates(
+              recallNotificationRecords(exportConfigId),
+              config.notifyTargets,
+            ),
+          shouldNotify: (event, config) =>
+            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
           preferences: sharedPreferencePersistence(
             userConfig,
             'antiRecall',
@@ -4089,6 +4210,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             selfUid: session.selfUid,
             getBuddy: (uid) => session.buddies.getBuddy(uid),
             listCategories: () => session.categories.listCategories(),
+            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
               const client = await resolveSsoClientSnapshot(
                 platform.native.ntHelper,

@@ -143,7 +143,8 @@ export function ChatShell({
   useMobileWebViewport(root, sharedShell);
   const mainPageOpen = useWorkspaceMainPageOpen();
   const sidecarOpen = useWorkspaceSidecarOpen();
-  const sidebarHidden = settingsOpen || mainPageOpen || (view === 'messages' && sidecarOpen);
+  const sidebarHidden =
+    sidebarWidth <= 0 || settingsOpen || mainPageOpen || (view === 'messages' && sidecarOpen);
   // 宽屏主视图原位替换时淡入；单栏由 MobileNavigationRuntime 负责转场。
   const previousView = useRef(view);
   useLayoutEffect(() => {

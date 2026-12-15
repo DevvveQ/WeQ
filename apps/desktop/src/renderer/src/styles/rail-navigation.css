@@ -51,8 +51,12 @@ html
   color: var(--weq-accent-ink, var(--weq-fg-primary));
 }
 
-html .weq-rail-button:focus-visible,
-html .app-shell .app-rail :is(.rail-nav, .rail-footer) .weq-rail-button:focus-visible {
+html:not([data-weq-input-modality='pointer']) .weq-rail-button:focus-visible,
+html:not([data-weq-input-modality='pointer'])
+  .app-shell
+  .app-rail
+  :is(.rail-nav, .rail-footer)
+  .weq-rail-button:focus-visible {
   outline: 2px solid var(--weq-accent-ink, var(--weq-fg-primary));
   outline-offset: -2px;
 }

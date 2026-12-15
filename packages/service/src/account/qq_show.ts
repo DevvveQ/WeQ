@@ -150,13 +150,14 @@ export class ChatQqShowService {
     return out;
   }
 
-  /** 单个 uin（个性主页用）：缓存优先，失败时回退到过期记录，完全没有才抛错。 */
-  async resolveOne(uin: string): Promise<QqShowCached> {
+  /** 单个 uin（个性主页用）：缓存优先，失败时回退到过期记录，完全没有才抛错；force=true 时跳过本地缓存直接回源。 */
+  async resolveOne(uin: string, options?: { force?: boolean }): Promise<QqShowCached> {
     if (!validUin(uin)) throw new Error('无效的 QQ 号');
-    const cached = this.cached(uin);
+    const force = options?.force === true;
+    const cached = force ? null : this.cached(uin);
     if (cached) return cached;
     try {
-      await this.fetchOne(uin);
+      await this.fetchOne(uin, force);
       return this.withExpiry(this.entries.get(uin)!);
     } catch (error) {
       const stale = this.entries.get(uin);
@@ -177,10 +178,12 @@ export class ChatQqShowService {
     return this.retryAfter;
   }
 
-  private async fetchOne(uin: string): Promise<QqShowResolved> {
-    const cached = this.cached(uin);
-    if (cached?.displayStatus !== undefined && cached?.chatDisplayStatus !== undefined)
-      return cached;
+  private async fetchOne(uin: string, force = false): Promise<QqShowResolved> {
+    if (!force) {
+      const cached = this.cached(uin);
+      if (cached?.displayStatus !== undefined && cached?.chatDisplayStatus !== undefined)
+        return cached;
+    }
     const running = this.pending.get(uin);
     if (running) return running;
     // 所有批次和个性主页共用队列，避免多个调用各自限流后叠加并发。

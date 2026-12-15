@@ -360,6 +360,8 @@
   display: grid;
   aspect-ratio: 1;
   place-items: center;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 150px;
   padding: 0;
   border: 0;
   border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);

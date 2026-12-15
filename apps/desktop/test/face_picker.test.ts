@@ -61,7 +61,7 @@ it('状态模式只展示可用 QSid，并标记当前选中的图片表情', ()
   expect(f.host.querySelectorAll('.weq-face-cell')).toHaveLength(2);
   expect(f.host.querySelector('button[title="微笑"]')?.getAttribute('aria-pressed')).toBe('true');
   expect(f.host.querySelector('button[title="呲牙"] img')?.getAttribute('src')).toContain(
-    '/14/apng/14.png',
+    '/14/png/14.png',
   );
   act(() => f.host.querySelector<HTMLButtonElement>('button[title="呲牙"]')!.click());
   expect(f.onPick).toHaveBeenCalledWith({ faceId: 14, faceText: '呲牙' });

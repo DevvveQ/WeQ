@@ -42,7 +42,7 @@ const WATERMARK_BLOCK_SIZE = 64;
 const WATERMARK_BLOCK_LIMIT = 128;
 const MIN_SQLITE_ROWID = -(1n << 63n);
 const MAX_SQLITE_ROWID = (1n << 63n) - 1n;
-const PACKED_WATERMARKS = `WITH bounds(lo,hi) AS (
+const PACKED_WATERMARKS = (msgIdExpr: string, msgIdCheck: string) => `WITH bounds(lo,hi) AS (
     SELECT CAST(json_extract(value,'$[0]') AS INTEGER),CAST(json_extract(value,'$[1]') AS INTEGER)
     FROM json_each(?)
   )
@@ -50,10 +50,11 @@ const PACKED_WATERMARKS = `WITH bounds(lo,hi) AS (
     json_group_array(json_array(CASE WHEN typeof("40021") IN ('text','integer') THEN CAST("40021" AS TEXT) END,
       CASE WHEN typeof("40010") IN ('text','integer') THEN CAST("40010" AS TEXT) END,
       CASE WHEN typeof("40003") IN ('text','integer') THEN CAST("40003" AS TEXT) END,
-      CASE WHEN typeof("40050") IN ('text','integer') THEN CAST("40050" AS TEXT) END) ORDER BY r.rowid),
+      CASE WHEN typeof("40050") IN ('text','integer') THEN CAST("40050" AS TEXT) END,
+      ${msgIdExpr}) ORDER BY r.rowid),
     MAX(NOT (typeof("40021") IN ('text','integer','null')
       AND typeof("40010") IN ('text','integer','null') AND typeof("40003") IN ('text','integer','null')
-      AND typeof("40050") IN ('text','integer','null'))), COUNT(*)
+      AND typeof("40050") IN ('text','integer','null')${msgIdCheck})), COUNT(*)
   FROM bounds b CROSS JOIN recent_contact_v3_table r WHERE r.rowid BETWEEN b.lo AND b.hi
   GROUP BY b.lo ORDER BY b.lo`;
 
@@ -90,6 +91,8 @@ export interface RecentContactSeq {
   msgSeq: bigint;
   /** 40050 — latest message sendTime (unix seconds). */
   sendTime: bigint;
+  /** 40001 — latest message id (distinguishes same-seq tips such as pokes). */
+  msgId?: bigint;
 }
 
 interface WatermarkBlock {
@@ -154,6 +157,8 @@ export class RecentContactDb {
   private watermarkRanges?: string;
   private watermarkBlocks = new Map<string, WatermarkBlock>();
   private watermarks: readonly RecentContactSeq[] = [];
+  private uidMappingTable?: Promise<boolean>;
+  private hasMsgIdColumn?: Promise<boolean>;
 
   constructor(nt: NtHelperBinding, opts: RecentContactDbOptions) {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
@@ -211,13 +216,44 @@ export class RecentContactDb {
     return new Set(rows.map((row) => toStr(row[0])));
   }
 
+  private hasUidMappingTable(): Promise<boolean> {
+    this.uidMappingTable ??= this.qq
+      .query(
+        `SELECT 1 FROM sqlite_master WHERE type='table' AND name='nt_uid_mapping_table' LIMIT 1`,
+      )
+      .then((rows) => rows.length > 0)
+      .catch((error: unknown) => {
+        this.uidMappingTable = undefined;
+        throw error;
+      });
+    return this.uidMappingTable;
+  }
+
+  private hasRecentMsgIdColumn(): Promise<boolean> {
+    this.hasMsgIdColumn ??= this.qq
+      .tableColumns('recent_contact_v3_table')
+      .then((columns) => columns.has('40001'))
+      .catch((error: unknown) => {
+        this.hasMsgIdColumn = undefined;
+        throw error;
+      });
+    return this.hasMsgIdColumn;
+  }
+
   /** 读取完整水位快照，只对发生变化的目录块重新分配和解码行对象。 */
   async listSeqWatermarks(): Promise<readonly RecentContactSeq[]> {
+    const withMsgId = await this.hasRecentMsgIdColumn();
     if (this.canPackWatermarks) {
       try {
         const ranges = this.watermarkRanges ?? (await this.prepareWatermarkRanges());
         if (ranges) {
-          const rows = await this.qq.query(PACKED_WATERMARKS, [ranges]);
+          const sql = PACKED_WATERMARKS(
+            withMsgId
+              ? `CASE WHEN typeof("40001") IN ('text','integer') THEN CAST("40001" AS TEXT) END`
+              : 'NULL',
+            withMsgId ? ` AND typeof("40001") IN ('text','integer','null')` : '',
+          );
+          const rows = await this.qq.query(sql, [ranges]);
           if (rows.every((row) => Number(row[2]) === 0)) {
             // 穿过旧边界的新会话仍立即可见；某个范围变大时，下一轮重新划分。
             this.watermarkRanges = rows.some((row) => Number(row[3]) > WATERMARK_BLOCK_SIZE * 4)
@@ -239,7 +275,9 @@ export class RecentContactDb {
       this.watermarks = [];
     }
     const rows = await this.qq.query(
-      `SELECT "40021","40010","40003","40050" FROM recent_contact_v3_table`,
+      withMsgId
+        ? `SELECT "40021","40010","40003","40050","40001" FROM recent_contact_v3_table`
+        : `SELECT "40021","40010","40003","40050",NULL FROM recent_contact_v3_table`,
     );
     return rows.map(rowToWatermark);
   }
@@ -270,9 +308,13 @@ export class RecentContactDb {
   async listSeqWatermarksFor(targetUids: readonly string[]): Promise<readonly RecentContactSeq[]> {
     const targets = [...new Set(targetUids.filter(Boolean))];
     if (!targets.length) return [];
+    const withMsgId = await this.hasRecentMsgIdColumn();
     const marks = targets.map(() => '?').join(',');
     const rows = await this.qq.query(
-      `SELECT "40021","40010","40003","40050" FROM recent_contact_v3_table
+      withMsgId
+        ? `SELECT "40021","40010","40003","40050","40001" FROM recent_contact_v3_table
+        WHERE "40021" IN (${marks})`
+        : `SELECT "40021","40010","40003","40050",NULL FROM recent_contact_v3_table
         WHERE "40021" IN (${marks})`,
       targets,
     );
@@ -307,15 +349,22 @@ export class RecentContactDb {
   ): Promise<RecentInteractionWindow> {
     const targets = conversations ? [...new Set(conversations.filter(Boolean))] : [];
     if (conversations && !targets.length) return { latest: new Map(), tips: [] };
-    const scope = conversations ? `"40021" IN (${targets.map(() => '?').join(',')})` : '"40050">=?';
+    const useUidMap = kind === 'c2c' && (await this.hasUidMappingTable());
+    const scope = conversations
+      ? `r."40021" IN (${targets.map(() => '?').join(',')})`
+      : 'r."40050">=?';
     const table = kind === 'group' ? 'group_msg_table' : 'c2c_msg_table';
-    const partition = kind === 'group' ? 'CAST("40021" AS INTEGER)' : '"40027"';
+    // 真实库中 recent_contact_v3_table.40027 对私聊恒为 1，c2c_msg_table.40027 来自 nt_uid_mapping_table.48901。
+    const partition =
+      kind === 'group' ? 'CAST(r."40021" AS INTEGER)' : useUidMap ? 'u."48901"' : 'r."40027"';
+    const joinUidMap = useUidMap ? 'JOIN nt_uid_mapping_table u ON u."48902"=r."40021"' : '';
     const types = kind === 'group' ? ChatType.KCHATTYPEGROUP : DIRECT_INTERACTION_TYPES;
     const rows = await this.qq.query(
       `WITH targets(conv, partition, seq) AS MATERIALIZED (
-         SELECT "40021", ${partition}, MAX("40003") FROM recent_contact_v3_table
-         WHERE "40010" IN (${types}) AND ${scope} AND ${partition}>0
-         GROUP BY "40021", ${partition} ORDER BY MAX("40050") DESC LIMIT 128
+         SELECT r."40021", ${partition}, MAX(r."40003") FROM recent_contact_v3_table r
+         ${joinUidMap}
+         WHERE r."40010" IN (${types}) AND ${scope} AND ${partition}>0
+         GROUP BY r."40021", ${partition} ORDER BY MAX(r."40050") DESC LIMIT 128
        )
        SELECT t.conv, m."40003", m."40001", m."40050", m."40800", m."40020"
        FROM targets t CROSS JOIN ${table} m ON m."40027"=t.partition
@@ -355,12 +404,15 @@ export class RecentContactDb {
     targets: Array<{ conv: string; readSeq: bigint }>,
   ): Promise<Map<string, InteractionAnchors>> {
     const table = kind === 'group' ? 'group_msg_table' : 'c2c_msg_table';
+    const useUidMap = kind === 'c2c' && (await this.hasUidMappingTable());
     const partition =
       kind === 'group'
         ? 'CAST(t.conv AS INTEGER)'
-        : `(SELECT r."40027" FROM recent_contact_v3_table r WHERE r."40021"=t.conv
-            AND r."40010" IN (${DIRECT_INTERACTION_TYPES}) AND r."40027">0
-            ORDER BY r."40010"=1 DESC, r."40050" DESC LIMIT 1)`;
+        : useUidMap
+          ? `(SELECT u."48901" FROM nt_uid_mapping_table u WHERE u."48902"=t.conv AND u."48901">0 LIMIT 1)`
+          : `(SELECT r."40027" FROM recent_contact_v3_table r WHERE r."40021"=t.conv
+              AND r."40010" IN (${DIRECT_INTERACTION_TYPES}) AND r."40027">0
+              ORDER BY r."40010"=1 DESC, r."40050" DESC LIMIT 1)`;
     const result = new Map<string, InteractionAnchors>();
     for (let offset = 0; offset < targets.length; offset += 128) {
       const batch = targets.slice(offset, offset + 128);
@@ -587,11 +639,13 @@ export class RecentContactDb {
 }
 
 function rowToWatermark(row: SqlRow): RecentContactSeq {
+  const msgId = row[4] == null || row[4] === '' ? undefined : toBigint(row[4]);
   return {
     targetUid: toStr(row[0]),
     chatType: toNum(row[1]),
     msgSeq: toBigint(row[2]),
     sendTime: toBigint(row[3]),
+    ...(msgId !== undefined && msgId !== 0n ? { msgId } : {}),
   };
 }
 

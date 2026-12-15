@@ -68,7 +68,7 @@ try {
         await search.dispatchEvent('pointerout', { pointerType: 'touch', bubbles: true });
         await search.tap();
         await page.waitForFunction(
-          () => document.activeElement?.getAttribute('aria-label') === '搜索全部内容',
+          () => document.activeElement?.getAttribute('aria-label') === '搜索内容、功能与设置',
         );
         assert.equal(await search.getAttribute('aria-pressed'), 'true');
         assert.equal(await page.locator('.weq-titlebar-search-results').count(), 1);
@@ -421,6 +421,7 @@ try {
   await page.getByText('合成会话', { exact: true }).first().click();
   assert.equal(await page.locator('.chat-header [aria-label="连接菜单"]').count(), 0);
   await page.getByRole('button', { name: '更多会话操作' }).click();
+  await page.getByRole('menuitem', { name: '工具', exact: true }).click();
   await page.getByRole('menuitem', { name: '连接菜单' }).click();
   assert.equal(await page.locator('body').getAttribute('data-menu-calls'), '2');
   if (output) await page.screenshot({ path: resolve(output, 'remote-chat-dark.png') });

@@ -33,15 +33,15 @@ export function ConversationListBadgeRows() {
         name="showInteractionBadge"
         settingId="conversation-interaction-badge"
         label="会话互动红点"
-        desc="提示撤回和拍一拍。收到消息后优先显示未读数字。"
+        desc="提示撤回和戳一戳。收到消息后优先显示未读数字。"
         fallback={false}
       />
       <BadgeSettingRow
         name="showTypingBadge"
         settingId="conversation-typing-badge"
         label="正在输入红点"
-        desc="收到对方的输入状态时在私聊列表提示。已开启本地记录的会话，未查看的红点保留到打开会话或收到消息。"
-        fallback={true}
+        desc="在会话外收到对方的输入状态时在私聊列表提示。收到消息后优先显示未读数字。"
+        fallback={false}
       />
       {AGGREGATE_BADGE_SETTINGS.map(([, key, id, label]) => (
         <BadgeSettingRow

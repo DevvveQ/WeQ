@@ -63,6 +63,25 @@ it('未读更新沿用原排序，置顶、活动时间和目录增删后仍与�
   );
 });
 
+it('会话换位、同长度替换和重复 ID 恢复后，后续更新仍找到正确的行', () => {
+  const a = { id: 'a', updatedAt: '2026-12-01' };
+  const b = { id: 'b', updatedAt: '2026-12-02' };
+  const c = { id: 'c', updatedAt: '2026-12-03' };
+  const latest = { ...a, updatedAt: '2026-12-04' };
+  let order = updateConversationOrder([a, b]);
+  for (const rows of [
+    [b, a],
+    [b, latest],
+    [c, a],
+    [a, latest],
+    [c, latest],
+    [c, a],
+  ]) {
+    order = updateConversationOrder(rows, order);
+    expect(order.rows).toEqual(sortConversationRows(rows));
+  }
+});
+
 it('大目录排序每条会话只读取一次时间键，不在每次比较中重读', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());

@@ -12,6 +12,7 @@ import {
   guardToolWindowClose,
 } from './tool_window';
 import { readGroupResourceWindowName } from '../shared/group_resource_window';
+import { IMAGE_PREVIEW_WINDOW } from '../shared/image_preview_window';
 import { openBootstrapSettingsWindow } from './bootstrap_settings_window';
 import {
   allowMessageImageWindow,
@@ -532,6 +533,9 @@ function registerWindowLayoutIpc(): void {
   accountIpc.on('tool-window:focus', (event, name: unknown) => {
     toolWindows.focus(event.sender.id, name);
   });
+  accountIpc.on('tool-window:control', (event, name: unknown, action: unknown) => {
+    toolWindows.control(event.sender.id, name, action);
+  });
   accountIpc.on('db-repair:scope', (event, scope: unknown) => {
     if (!scope || typeof scope !== 'object' || !('uin' in scope) || typeof scope.uin !== 'string')
       return;
@@ -1045,7 +1049,24 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
       if (!options) return;
       labelPerformanceWindow(child, options.title ?? '应用工具窗口');
       const composition = details.frameName === 'weq-compose';
-      if (!composition) installWindowControls(child, details.options.frame === false);
+      const imagePreview = details.frameName === IMAGE_PREVIEW_WINDOW.name;
+      // 独立图片预览窗与合成窗同属本应用控制的空白子窗，在单视图内渲染自定义标题栏，
+      // 避免 macOS 下双 WebContentsView 叠加导致标题栏左半边拖拽区失效。
+      if (!composition && !imagePreview)
+        installWindowControls(child, details.options.frame === false);
+      if (imagePreview && details.options.frame === false) {
+        const markCustomControls = () => {
+          if (child.isDestroyed() || child.webContents.isDestroyed()) return;
+          void child.webContents
+            .executeJavaScript(
+              `document.documentElement.toggleAttribute('data-custom-window-controls', true)`,
+            )
+            .catch(() => undefined);
+        };
+        child.webContents.on('dom-ready', markCustomControls);
+        child.webContents.on('did-finish-load', markCustomControls);
+        markCustomControls();
+      }
       const focusPopup = () => {
         if (child.isDestroyed()) return;
         child.focus();

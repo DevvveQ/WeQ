@@ -277,4 +277,66 @@ describe('nt_msg watcher batch catch-up', () => {
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(calls).toHaveLength(count);
   });
+
+  it('同序号戳一戳推进 sendTime 或 msgId 时精准推送新行，不重复旧正文', async () => {
+    const baseMsg = {
+      msgSeq: 792n,
+      msgId: 7001n,
+      sendTime: 1000n,
+      targetUid: 'u_peer',
+      senderUid: 'u_self',
+      senderUin: 1541519346n,
+      elements: [],
+    } as unknown as C2cMsg;
+    const poke1 = {
+      ...baseMsg,
+      msgId: 7002n,
+      sendTime: 2000n,
+      senderUid: '',
+      senderUin: 0n,
+    } as unknown as C2cMsg;
+    const poke2 = {
+      ...baseMsg,
+      msgId: 7003n,
+      sendTime: 2000n,
+      senderUid: '',
+      senderUin: 0n,
+    } as unknown as C2cMsg;
+    const rows: C2cMsg[] = [baseMsg];
+    let watermark = { msgSeq: 792n, sendTime: 1000n, msgId: 7001n };
+    const listBySeqsInPartition = vi.fn(async (_target: unknown, seqs: bigint[]) =>
+      rows.filter((row) => seqs.includes(row.msgSeq)),
+    );
+    const session = {
+      msgDbPath: 'nt_msg.db',
+      recentContacts: {
+        listSeqWatermarks: vi.fn(async () => [{ targetUid: 'u_peer', chatType: 1, ...watermark }]),
+      },
+      c2cMsgs: {
+        listAfter: vi.fn(async () => []),
+        listBySeqsInPartition,
+      },
+      uidMap: { sortNoByUid: () => 284n },
+    } as unknown as AccountSession;
+    const onNewMessages = vi.fn();
+    const hook = createNtMsgDbHook(session, { onDbChanged: () => {}, onNewMessages });
+    mounted.push(hook);
+
+    await hook.onDbFileChangeHook(DB_CHANGE);
+    expect(onNewMessages).not.toHaveBeenCalled();
+
+    // 第一条戳一戳：同 msgSeq=792，sendTime 推进
+    rows.push(poke1);
+    watermark = { msgSeq: 792n, sendTime: 2000n, msgId: 7002n };
+    await hook.onDbFileChangeHook(DB_CHANGE);
+    expect(onNewMessages).toHaveBeenCalledTimes(1);
+    expect(onNewMessages.mock.calls[0]?.[0].c2c.map((m: C2cMsg) => m.msgId)).toEqual([7002n]);
+
+    // 第二条戳一戳：同 msgSeq=792、同秒 sendTime=2000，仅 msgId 变化
+    rows.push(poke2);
+    watermark = { msgSeq: 792n, sendTime: 2000n, msgId: 7003n };
+    await hook.onDbFileChangeHook(DB_CHANGE);
+    expect(onNewMessages).toHaveBeenCalledTimes(2);
+    expect(onNewMessages.mock.calls[1]?.[0].c2c.map((m: C2cMsg) => m.msgId)).toEqual([7003n]);
+  });
 });

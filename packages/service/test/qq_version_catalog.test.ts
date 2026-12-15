@@ -172,6 +172,21 @@ describe('mergeLatest', () => {
 });
 
 describe('registerPending', () => {
+  it('同版本换包后持续重试，验证通过或回到原包时清除待验项', () => {
+    const version = '9.9.38';
+    const old = { version, verifiedAt: 'x', url: 'old', sign: { ok: true } };
+    const supported = { platforms: { win: [old] }, pending: [] };
+    const next = latest({ win: { version, url: 'new' } });
+    const result = registerPending(supported, next);
+    expect(result.pending.map((p) => p.url)).toEqual(['new']);
+    expect(registerPending(result, next)).toEqual(result);
+    expect(registerPending(result, latest({ win: old })).pending).toEqual([]);
+    const newer = registerPending(result, latest({ win: { version, url: 'newer' } }));
+    expect(newer.pending.map((p) => p.url)).toEqual(['newer']);
+    result.platforms.win = [{ ...old, url: 'new' }];
+    expect(registerPending(result, next).pending).toEqual([]);
+  });
+
   it('只登记没验证过、也没登记过的版本', () => {
     const supported: SupportedFile = {
       platforms: { 'linux-x64': [{ version: '3.2.34', verifiedAt: 'x', sign: { ok: true } }] },
@@ -193,7 +208,7 @@ describe('registerPending', () => {
   it('已登记过的 pending 不重复添加', () => {
     const supported: SupportedFile = {
       platforms: {},
-      pending: [{ platform: 'linux-x64', version: '3.2.35', url: 'u', discoveredAt: 'old' }],
+      pending: [{ platform: 'linux-x64', version: '3.2.35', url: null, discoveredAt: 'old' }],
     };
     const result = registerPending(supported, latest({ 'linux-x64': { version: '3.2.35' } }));
     expect(result.pending).toHaveLength(1);

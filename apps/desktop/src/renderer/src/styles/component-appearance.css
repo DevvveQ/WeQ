@@ -404,7 +404,7 @@ html[data-component-style='classic'][data-theme] body .weq-page-head,
 html[data-component-style='classic'][data-theme]
   body
   :where(.chat-pane:not(:has(> .weq-chat-backdrop)))
-  > :is(.chat-header, .composer) {
+  > :is(.chat-header, .composer, .weq-int-suggest) {
   background: transparent;
   box-shadow: none;
 }

@@ -16,11 +16,11 @@ export const SETTINGS_PAGE_LABELS = {
   appearance: '主题与布局',
   global: '通知与提醒',
   'main-navigation': '主导航',
-  contacts: '联系人',
+  contacts: '联系人页',
   startup: '启动与退出',
   home: '主页',
   'weq-storage': 'WeQ 存储管理',
-  'chat-messages': '消息',
+  'chat-messages': '会话列表',
   'message-display': '会话浏览',
   'message-content': '消息显示',
   'chat-interaction': '消息发送',
@@ -279,7 +279,16 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },
   ...NOTIFICATION_EVENTS.filter(
-    (event) => !['directMessage', 'mail', 'recall', 'runtime', 'databaseDamage'].includes(event),
+    (event) =>
+      ![
+        'directMessage',
+        'mail',
+        'recall',
+        'poke',
+        'inputStatus',
+        'runtime',
+        'databaseDamage',
+      ].includes(event),
   ).map(
     (event): ItemRedirect => ({
       id: `notification-${event}`,
@@ -395,6 +404,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['toast-success', 'global', '成功通知停留时长'],
       ['toast-failure', 'global', '失败通知停留时长'],
       ['toast-message', 'global', '消息通知停留时长'],
+      ['toast-direction', 'global', '横幅排列方向'],
       ['startup-show-window', 'startup', '自启时显示窗口'],
       ['call-mode', 'call-recording', '录音来源'],
       ['call-system-audio', 'call-recording', '同时录电脑声音'],
@@ -1322,10 +1332,17 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['anti-recall', 'chat-interaction', 'global'],
   },
   {
+    id: 'poke-notifications',
+    section: 'global',
+    label: '戳一戳通知',
+    aliases: ['戳一戳', '拍一拍', '拍一拍通知', 'notification-poke'],
+    from: ['global'],
+  },
+  {
     id: 'input-status-notifications',
     section: 'global',
     label: '输入状态通知',
-    aliases: ['对方正在输入', '私聊输入提醒'],
+    aliases: ['对方正在输入', '私聊输入提醒', 'notification-inputStatus'],
     from: ['global'],
   },
   {

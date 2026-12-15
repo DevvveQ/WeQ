@@ -6,6 +6,7 @@ import {
   normalizeNotificationScope,
   notificationScopeIncludes,
   notificationScopeUsesConversationState,
+  resolveRecallNotificationScope,
 } from '@weq/service/notification-settings';
 import { groupKeywordCopy, notificationInlineText } from '../shared/notification_copy';
 import type { AccountServices } from './context/app_context';
@@ -35,6 +36,46 @@ export async function groupKeywordNotificationIncluded(
     conversation.groupAssistant = contactLevel === 2 || group?.notifyLevel === 2;
     conversation.muted =
       conversation.groupAssistant || mutedFromNotifyLevel(group?.notifyLevel ?? contactLevel);
+  }
+  return notificationScopeIncludes(scope, conversation);
+}
+
+export async function recallNotificationIncluded(
+  directory: {
+    recentContacts: Pick<AccountServices['recentContacts'], 'getByTargetUids'>;
+    groupInfo: Pick<AccountServices['groupInfo'], 'listGroupDirectory'>;
+  },
+  event: Pick<RecallNotifyEvent, 'kind' | 'conv'>,
+  records: Readonly<Record<string, unknown>>,
+  legacyNotifyTargets?: readonly string[],
+): Promise<boolean> {
+  const conversation = {
+    key: `${event.kind}:${event.conv}`,
+    muted: false,
+    groupAssistant: false,
+  };
+  const override = conversationNotificationOverride(records, 'recall', conversation.key);
+  if (override !== undefined) return override;
+  const scope = resolveRecallNotificationScope(records, legacyNotifyTargets);
+  if (notificationScopeUsesConversationState(scope)) {
+    if (event.kind === 'group') {
+      const [recent, [group]] = await Promise.all([
+        directory.recentContacts.getByTargetUids([event.conv]),
+        directory.groupInfo.listGroupDirectory(BigInt(event.conv)),
+      ]);
+      const contactLevel = recent.find(
+        (row) => classifyChatType(row.chatType) === 'group',
+      )?.notifyLevel;
+      conversation.groupAssistant = contactLevel === 2 || group?.notifyLevel === 2;
+      conversation.muted =
+        conversation.groupAssistant || mutedFromNotifyLevel(group?.notifyLevel ?? contactLevel);
+    } else if (event.kind === 'c2c') {
+      const recent = await directory.recentContacts.getByTargetUids([event.conv]);
+      const contactLevel = recent.find(
+        (row) => classifyChatType(row.chatType) === 'direct',
+      )?.notifyLevel;
+      conversation.muted = mutedFromNotifyLevel(contactLevel);
+    }
   }
   return notificationScopeIncludes(scope, conversation);
 }

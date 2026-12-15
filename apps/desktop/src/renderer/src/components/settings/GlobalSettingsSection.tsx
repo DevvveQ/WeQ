@@ -105,12 +105,10 @@ function StorageGroupItems({
 export function GlobalSettingsSection({
   section = 'general',
   heading = true,
-  recallNotifications,
   notificationTarget,
 }: {
   section?: 'general' | 'accounts' | 'storage' | 'logs' | 'network';
   heading?: boolean;
-  recallNotifications?: ReactNode;
   notificationTarget?: SettingsSearchTarget | null;
 }): ReactElement {
   const navigate = useContext(SettingsNavigateContext);
@@ -487,10 +485,7 @@ export function GlobalSettingsSection({
 
       {section === 'general' && (
         <>
-          <NotificationEventSettings
-            recallScope={recallNotifications}
-            target={notificationTarget}
-          />
+          <NotificationEventSettings target={notificationTarget} />
           <ToastSettingsCard />
           <Card icon={<AppWindow size={15} strokeWidth={1.8} />} resetId="application-badge">
             <BadgeSettingRow

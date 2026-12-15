@@ -25,10 +25,79 @@
   gap: 8px;
   flex-shrink: 0;
 }
+.weq-settings-reset-modal .weq-dialog-icon {
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+.weq-settings-reset-heading {
+  min-width: 0;
+}
+.weq-settings-reset-desc {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--weq-fg-secondary);
+}
+.weq-settings-reset-modal .weq-dialog-x:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .weq-settings-reset-items {
   max-height: 48vh;
   overflow-y: auto;
   margin: 12px 0;
+  padding-right: 2px;
+}
+.weq-settings-reset-items-grouped {
+  display: grid;
+  gap: 10px;
+  padding-right: 4px;
+}
+.weq-settings-reset-group {
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-bg-surface);
+  overflow: hidden;
+}
+.weq-settings-reset-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+  background: color-mix(in srgb, var(--weq-accent-effective) 6%, var(--weq-bg-surface));
+}
+.weq-settings-reset-group-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+.weq-settings-reset-group-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+}
+.weq-settings-reset-group-count {
+  margin-left: auto;
+  padding: 1px 7px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 999px;
+  background: var(--weq-bg-elevated);
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+.weq-settings-reset-group-body .weq-settings-reset-item {
+  padding: 8px 10px;
+}
+.weq-settings-reset-group-body .weq-settings-reset-item:last-child {
+  border-bottom: 0;
 }
 .weq-settings-reset-item {
   padding: 8px 0;
@@ -43,6 +112,44 @@
 .weq-settings-reset-item small {
   font-weight: 400;
   color: var(--weq-fg-secondary);
+}
+.weq-settings-reset-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: normal;
+}
+.weq-settings-reset-diff-part {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.weq-settings-reset-diff-label {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--weq-bg-elevated);
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  line-height: 18px;
+}
+.weq-settings-reset-diff-value {
+  color: var(--weq-fg-primary);
+  overflow-wrap: anywhere;
+}
+.weq-settings-reset-diff-part:last-child .weq-settings-reset-diff-label {
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+.weq-settings-reset-diff-arrow {
+  flex: none;
+  color: var(--weq-fg-muted);
 }
 .weq-settings-reset-preview {
   margin: 6px 0 0;

@@ -6,7 +6,11 @@ const recordSelector = '[data-weq-record-match]';
 const highlightName = 'weq-record-keyword';
 
 /** Highlight rendered text across inline elements without changing card or Markdown markup. */
-export function useRecordMatchHighlight(ref: RefObject<HTMLElement | null>, keyword: string) {
+export function useRecordMatchHighlight(
+  ref: RefObject<HTMLElement | null>,
+  keyword: string,
+  regex = false,
+) {
   const document = useRenderDocument();
   const view = document.defaultView;
   const registry = view?.CSS?.highlights;
@@ -17,7 +21,7 @@ export function useRecordMatchHighlight(ref: RefObject<HTMLElement | null>, keyw
     const highlight = registry.get(highlightName) ?? new view.Highlight();
     registry.set(highlightName, highlight);
     const byRow = new Map<Element, Range[]>();
-    const { findRanges } = createSearchHighlighter(keyword);
+    const { findRanges } = createSearchHighlighter(keyword, { regex });
 
     function refresh(row: Element) {
       for (const range of byRow.get(row) ?? []) highlight.delete(range);
@@ -83,6 +87,6 @@ export function useRecordMatchHighlight(ref: RefObject<HTMLElement | null>, keyw
       for (const ranges of byRow.values()) for (const range of ranges) highlight.delete(range);
       if (!highlight.size) registry.delete(highlightName);
     };
-  }, [ref, keyword, document, view, registry]);
+  }, [ref, keyword, regex, document, view, registry]);
   return Boolean(registry && view?.Highlight);
 }

@@ -8,6 +8,7 @@ import {
   useContactProfile,
   type ProfilePerson,
 } from '../hooks/useContactCard';
+import { useContactProfileRefresh } from '../hooks/useContactOnlinePerson';
 import { MemberProfileCardFrame } from './MemberProfileCardFrame';
 import { ProfileCardBody } from './ProfileCardBody';
 import { ProfileCardControls } from './ProfileCardControls';
@@ -72,6 +73,7 @@ export function MemberProfileCard({
           open({ kind: 'person', contact: { createdAt: '', ...person } });
         }
       : undefined;
+  const { canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
   // 关闭后把焦点还给打开名片的那个元素，键盘用户不会「丢了位置」。
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -87,7 +89,14 @@ export function MemberProfileCard({
           onClose={onClose}
           previewing={Boolean(previewContent)}
         >
-          <ProfileCardControls onExpand={openProfile} onClose={onClose} />
+          <ProfileCardControls
+            onRefresh={
+              !previewContent && !localClone && canRefresh ? () => void refresh() : undefined
+            }
+            refreshing={refreshing}
+            onExpand={openProfile}
+            onClose={onClose}
+          />
           {previewContent || (
             <>
               {/* 只有正文滚动，底部操作条是卡片 footer：正文在操作条上方干净裁切，
@@ -98,6 +107,7 @@ export function MemberProfileCard({
                   person={person}
                   settings={settings}
                   cardBody
+                  localOnly={!settings.ready}
                   pendant={settings.ready && settings.visible.pendant}
                 />
                 {!localClone ? (

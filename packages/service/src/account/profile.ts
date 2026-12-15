@@ -2,6 +2,8 @@
  * ProfileService — fetch user-related metadata (buddy list, categories, etc.).
  */
 
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
 import type {
@@ -32,15 +34,116 @@ export interface ProfileOnlineDeps {
   resolvePid: () => number;
 }
 
+export interface ProfileServiceOptions {
+  /** 可选持久化路径：记录经云端确认但本机 profile_info.db 尚未同步的备注覆盖。 */
+  remarkOverridesPath?: string;
+}
+
+interface RemarkOverrideEntry {
+  baseLocalRemark: string;
+  remark: string;
+}
+
 const SELF_PROFILE_CACHE_MS = 1_000;
 
 export class ProfileService {
   private cachedSelfProfile?: { result: Promise<UserProfile | null>; expiresAt: number };
+  private readonly remarkOverrides = new Map<string, RemarkOverrideEntry>();
+  private readonly remarkOverridesPath?: string;
+  private remarkOverridesLoaded = false;
 
   constructor(
     private readonly session: AccountSession,
     private readonly online?: ProfileOnlineDeps,
-  ) {}
+    options?: ProfileServiceOptions,
+  ) {
+    this.remarkOverridesPath = options?.remarkOverridesPath;
+  }
+
+  private ensureRemarkOverridesLoaded(): void {
+    if (this.remarkOverridesLoaded) return;
+    this.remarkOverridesLoaded = true;
+    if (!this.remarkOverridesPath) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.remarkOverridesPath, 'utf-8')) as unknown;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+      for (const [uid, entry] of Object.entries(raw as Record<string, unknown>)) {
+        if (
+          !uid ||
+          !entry ||
+          typeof entry !== 'object' ||
+          typeof (entry as RemarkOverrideEntry).baseLocalRemark !== 'string' ||
+          typeof (entry as RemarkOverrideEntry).remark !== 'string'
+        )
+          continue;
+        this.remarkOverrides.set(uid, {
+          baseLocalRemark: (entry as RemarkOverrideEntry).baseLocalRemark,
+          remark: (entry as RemarkOverrideEntry).remark,
+        });
+      }
+    } catch {
+      // 文件不存在或损坏时退回纯内存态，不影响正常读取。
+    }
+  }
+
+  private persistRemarkOverrides(): void {
+    if (!this.remarkOverridesPath) return;
+    try {
+      if (this.remarkOverrides.size === 0) {
+        unlinkSync(this.remarkOverridesPath);
+        return;
+      }
+      mkdirSync(dirname(this.remarkOverridesPath), { recursive: true });
+      const tmp = `${this.remarkOverridesPath}.tmp`;
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.remarkOverrides)), 'utf-8');
+      renameSync(tmp, this.remarkOverridesPath);
+    } catch {
+      // 缓存落盘失败不影响内存覆盖与正常读取。
+    }
+  }
+
+  /**
+   * 记录经 QQ 写入或云端读回确认的备注（含清空 `''`）。
+   * 仅当本机 `profile_info.db` 仍停留在记录时的旧值 `baseLocalRemark` 时生效；
+   * 一旦本机库被 QQ 客户端同步成其他值，覆盖条目会自动清除并让位给本机库。
+   */
+  async recordConfirmedRemark(
+    uid: string,
+    remark: string,
+    baseLocalRemark?: string,
+  ): Promise<void> {
+    if (!uid) return;
+    this.ensureRemarkOverridesLoaded();
+    const localRemark =
+      baseLocalRemark ?? (await this.session.profileInfo.getProfile(uid))?.remark ?? '';
+    if (localRemark === remark) {
+      if (this.remarkOverrides.delete(uid)) this.persistRemarkOverrides();
+      return;
+    }
+    const existing = this.remarkOverrides.get(uid);
+    if (existing && existing.baseLocalRemark === localRemark && existing.remark === remark) return;
+    this.remarkOverrides.set(uid, { baseLocalRemark: localRemark, remark });
+    this.persistRemarkOverrides();
+  }
+
+  private applyRemarkOverride<T extends { uid: string; remark: string }>(row: T): T {
+    this.ensureRemarkOverridesLoaded();
+    if (this.remarkOverrides.size === 0) return row;
+    const entry = this.remarkOverrides.get(row.uid);
+    if (!entry) return row;
+    if (row.remark === entry.baseLocalRemark) {
+      return row.remark === entry.remark ? row : { ...row, remark: entry.remark };
+    }
+    this.remarkOverrides.delete(row.uid);
+    this.persistRemarkOverrides();
+    return row;
+  }
+
+  private applyRemarkOverrides<T extends { uid: string; remark: string }>(rows: T[]): T[] {
+    this.ensureRemarkOverridesLoaded();
+    if (this.remarkOverrides.size === 0 || rows.length === 0) return rows;
+    return rows.map((row) => this.applyRemarkOverride(row));
+  }
 
   private requireOnline(): ProfileOnlineDeps {
     if (!this.online) throw new Error('该账号当前不在线，无法执行资料写操作。');
@@ -63,7 +166,9 @@ export class ProfileService {
     keyword: string,
     includePinyinCandidates = false,
   ): Promise<CachedContactSearchHit[]> {
-    return this.session.profileInfo.searchContacts(keyword, includePinyinCandidates);
+    return this.applyRemarkOverrides(
+      await this.session.profileInfo.searchContacts(keyword, includePinyinCandidates),
+    );
   }
 
   /** 导出选择器读取完整好友目录，不截断为亲密度榜前若干名。 */
@@ -102,7 +207,8 @@ export class ProfileService {
    * Get detailed profile for a user by UID.
    */
   async getProfile(uid: string): Promise<UserProfile | null> {
-    return this.session.profileInfo.getProfile(uid);
+    const profile = await this.session.profileInfo.getProfile(uid);
+    return profile ? this.applyRemarkOverride(profile) : null;
   }
 
   /** 来源人物先读本地群成员与资料，缺昵称或头像身份时才在线补全。 */
@@ -161,7 +267,8 @@ export class ProfileService {
    * Get detailed profile for a user by UIN.
    */
   async getProfileByUin(uin: bigint): Promise<UserProfile | null> {
-    return this.session.profileInfo.getProfileByUin(uin);
+    const profile = await this.session.profileInfo.getProfileByUin(uin);
+    return profile ? this.applyRemarkOverride(profile) : null;
   }
 
   /**
@@ -176,14 +283,14 @@ export class ProfileService {
   }
 
   async memberNamesByUids(uids: readonly string[]) {
-    return this.session.profileInfo.memberNamesByUids(uids);
+    return this.applyRemarkOverrides(await this.session.profileInfo.memberNamesByUids(uids));
   }
 
   /**
    * Batch-resolve full profiles by uid (cached profiles only).
    */
   async profilesByUids(uids: string[]): Promise<UserProfile[]> {
-    return this.session.profileInfo.profilesByUids(uids);
+    return this.applyRemarkOverrides(await this.session.profileInfo.profilesByUids(uids));
   }
 
   /**
@@ -219,7 +326,7 @@ export class ProfileService {
    * List all cached profiles with pagination.
    */
   async listProfiles(limit = 100, offset = 0): Promise<UserProfile[]> {
-    return this.session.profileInfo.listProfiles(limit, offset);
+    return this.applyRemarkOverrides(await this.session.profileInfo.listProfiles(limit, offset));
   }
 
   /**
@@ -230,7 +337,9 @@ export class ProfileService {
     limit = 100,
     offset = 0,
   ): Promise<Array<{ uid: string; uin: string; nick: string; remark: string; intimacy: number }>> {
-    return this.session.profileInfo.listFriendsByIntimacy(limit, offset);
+    return this.applyRemarkOverrides(
+      await this.session.profileInfo.listFriendsByIntimacy(limit, offset),
+    );
   }
 
   /**

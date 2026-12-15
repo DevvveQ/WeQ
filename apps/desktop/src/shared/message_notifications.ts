@@ -1,4 +1,10 @@
-import { RedbagType } from '@weq/codec';
+import {
+  POKE_DETAILED_ID,
+  RedbagType,
+  parsePokeDirection,
+  parsePokeParties,
+  type PokePartiesInput,
+} from '@weq/codec';
 import { plainContentText, type PlainElement } from '@weq/service/message-plain-text';
 import type {
   NotificationEvent,
@@ -11,6 +17,7 @@ const importantNoticeLabel = {
   replyMe: '回复你',
   mentionAll: '@全体成员',
   redPacket: '红包',
+  poke: '戳一戳',
   specialCare: '特别关心',
 } as const;
 
@@ -19,6 +26,7 @@ export const incomingNoticePriority = [
   'replyMe',
   'mentionAll',
   'redPacket',
+  'poke',
   'specialCare',
   'directMessage',
   'groupMessage',
@@ -34,10 +42,19 @@ export function incomingMessageCopy(options: {
 }) {
   const { event, elements, selfUid } = options;
   const label = importantNoticeLabel[event as keyof typeof importantNoticeLabel];
-  const count = options.count > 1 ? ` · ${options.count} 条新消息` : '';
+  const count =
+    options.count > 1
+      ? event === 'poke'
+        ? ` · ${options.count} 次`
+        : ` · ${options.count} 条新消息`
+      : '';
   const name = notificationInlineText(options.name, 28);
   const sender = notificationInlineText(options.sender, 24);
   const title = `${label ? `${label} · ` : ''}${name}${count}`;
+  if (event === 'poke') {
+    const body = `${sender || name}戳了戳你`;
+    return { title, body: notificationInlineText(body, 200), detail: body.slice(0, 2048) };
+  }
   const content = elements.flatMap((element) => {
     const data = (element.data ?? {}) as Record<string, unknown>;
     switch (element.type) {
@@ -143,6 +160,57 @@ export function incomingNoticeEligible(
       time >= Math.max(options.openedAt, options.observedAt) - options.freshSeconds &&
       time <= options.observedAt + options.freshSeconds,
   );
+}
+
+export function incomingPokeNoticeEligible(
+  message: IncomingNoticeMessage,
+  options: {
+    openedAt: number;
+    observedAt: number;
+    freshSeconds: number;
+    reading: boolean;
+  },
+) {
+  const time = Number(message.sendTime);
+  return Boolean(
+    message.conv &&
+      message.msgId &&
+      message.source !== 'roaming' &&
+      !options.reading &&
+      Number.isFinite(time) &&
+      time >= Math.max(options.openedAt, options.observedAt) - options.freshSeconds &&
+      time <= options.observedAt + options.freshSeconds,
+  );
+}
+
+export function incomingPokeEvent(
+  elements: readonly PlainElement[],
+  selfUin: string,
+  selfUid: string | undefined,
+): { actorId: string; actorName: string } | undefined {
+  const self = new Set([selfUid, selfUin].filter((value): value is string => Boolean(value)));
+  if (!self.size) return undefined;
+  for (const element of elements) {
+    if (element.type !== 'grayTipPoke' && element.type !== 'grayTipXml') continue;
+    const data = (element.data ?? {}) as PokePartiesInput & {
+      detailedId?: unknown;
+      detailId?: unknown;
+    };
+    if (element.type === 'grayTipXml') {
+      const detail = Number(data.detailedId ?? data.detailId);
+      if (detail !== POKE_DETAILED_ID) continue;
+    } else if (data.detailedId !== undefined && Number(data.detailedId) !== POKE_DETAILED_ID) {
+      continue;
+    }
+    const [actor, target] = parsePokeDirection(data);
+    if (!actor || !target || self.has(actor) || !self.has(target)) continue;
+    const parties = parsePokeParties(data);
+    return {
+      actorId: parties.initiatorUid || parties.initiatorUin || actor,
+      actorName: parties.initiatorName,
+    };
+  }
+  return undefined;
 }
 
 const redPacketTypes = new Set<number>([

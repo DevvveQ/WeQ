@@ -11,7 +11,11 @@ import type { RenderC2cMsg } from './msg';
 import type { C2cMsg } from '@weq/db';
 import { feedConversationPreview } from './ark_feed';
 import { toRenderElements } from './msg_view';
-import { readonlyConversationPage, type ReadonlyPageRequest } from './readonly_conversation';
+import {
+  readonlyConversationDayPage,
+  readonlyConversationPage,
+  type ReadonlyPageRequest,
+} from './readonly_conversation';
 import { messageReadPosition, messageReadCursor } from '../common/client_preferences';
 
 export interface ServiceAccountSummary {
@@ -64,6 +68,20 @@ export class ServiceAccountService {
 
   listMessages(appId: string, request: ReadonlyPageRequest) {
     return readonlyConversationPage(this.session, { kind: 'service', appId }, request);
+  }
+  listDayMessages(
+    appId: string,
+    range: { start: number; end: number },
+    cursor?: { time: number; rowId: string },
+    limit = 50,
+  ) {
+    return readonlyConversationDayPage(
+      this.session,
+      { kind: 'service', appId },
+      range,
+      cursor,
+      limit,
+    );
   }
   countUnread(appId: string, readSeq: string) {
     return this.session.serviceAssistantMsgs.countIncomingAfter(

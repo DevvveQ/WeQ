@@ -22,6 +22,7 @@ import { QzoneAutoPage } from './QzonePagination';
 import { LoadingStatus, QzoneMediaGrid, State } from './qzoneShared';
 import { QzonePageContext, type QzoneMorePane } from './qzoneShared.shared';
 import { QzoneVideoGrid } from './QzoneVideoGrid';
+import '../styles/qzone-album-dialog.css';
 import { hasNewQzoneItems, useQzoneRefresh } from './qzoneRefresh';
 
 const shareCategories = {

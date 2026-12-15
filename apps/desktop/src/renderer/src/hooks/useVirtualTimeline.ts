@@ -150,7 +150,10 @@ export function useVirtualTimeline({
   previousMode.current = { scope, active, windowed: enabled };
   const [margin, setMargin] = useState(26);
   const index = useMemo(() => {
-    const result = new Map(ids.map((id, position) => [id, position]));
+    const result = new Map<string, number>();
+    ids.forEach((id, position) => {
+      result.set(id, position);
+    });
     let following: number | undefined;
     for (let position = orderedIds.length - 1; position >= 0; position--) {
       const id = orderedIds[position]!;
@@ -168,11 +171,18 @@ export function useVirtualTimeline({
     rows: EMPTY_WARM_ROWS,
   });
   const warmRows = canPrewarm && warm.scope === scope ? warm.rows : EMPTY_WARM_ROWS;
-  const warmIndex = useMemo(() => new Map(keys.map((id, position) => [id, position])), [keys]);
+  const warmIndex = useMemo(() => {
+    if (!canPrewarm) return null;
+    const positions = new Map<string, number>();
+    keys.forEach((id, position) => {
+      positions.set(id, position);
+    });
+    return positions;
+  }, [canPrewarm, keys]);
   const warmPositions = useMemo(() => {
     const positions = new Set<number>();
     for (const id of warmRows) {
-      const position = warmIndex.get(id);
+      const position = warmIndex?.get(id);
       if (position !== undefined) positions.add(position);
     }
     return positions;
@@ -218,6 +228,23 @@ export function useVirtualTimeline({
         extend(near[0]! - 1, -1);
         extend(near[near.length - 1]! + 1, 1);
       }
+      // 快速折返时复用刚离开视口的行，只保留紧邻缓冲区且仍在预算内的已挂载内容。
+      const instance = instanceRef.current;
+      if (canPrewarm && instance?.isScrolling && warmBytesAt && near.length) {
+        const step = instance.scrollDirection === 'forward' ? -1 : 1;
+        const boundary = step < 0 ? near[0]! : near[near.length - 1]!;
+        let remaining = warmBudgetBytes;
+        for (const position of warmPositions) remaining -= warmBytesAt(position);
+        for (let distance = 1; distance <= 32 && remaining > 0; distance++) {
+          const position = boundary + step * distance;
+          if (rendered.has(position)) continue;
+          if (!mountedIndexes.current.has(position) || !instance.elementsCache.has(keys[position]!))
+            break;
+          remaining -= warmBytesAt(position);
+          if (remaining < 0) break;
+          rendered.add(position);
+        }
+      }
       const anchorId = thresholdAnchor.current?.anchorId;
       const anchorIndex = anchorId ? index.get(anchorId) : undefined;
       if (anchorIndex !== undefined) rendered.add(anchorIndex);
@@ -232,7 +259,7 @@ export function useVirtualTimeline({
       }
       return [...rendered].sort((a, b) => a - b);
     },
-    [index, keys.length, nearRows, scrollRef, warmPositions],
+    [index, keys, nearRows, scrollRef, warmPositions, canPrewarm, warmBytesAt, warmBudgetBytes],
   );
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: ids.length,
@@ -299,7 +326,7 @@ export function useVirtualTimeline({
   const prewarm = useEffectEvent((nearby: boolean) => {
     const range = virtualizer.range;
     const height = virtualizer.scrollRect?.height;
-    if (!canPrewarm || !warmBytesAt || !range || !height || document.hidden) return;
+    if (!warmIndex || !warmBytesAt || !range || !height || document.hidden) return;
     if (!nearby && virtualizer.isScrolling) return;
     const near = nearRows(
       { ...range, count: keys.length, overscan: TIMELINE_OVERSCAN },

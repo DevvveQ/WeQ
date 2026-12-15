@@ -16,6 +16,12 @@ import {
 } from '@weq/service/notification-settings';
 import { requireBootstrap } from '../../context/app_context';
 import { claimMessageSystemNotification } from '../../message_notification_dedupe';
+import {
+  inputNotificationKey,
+  PRIVATE_INPUT_STATUS_NOTICE,
+  PRIVATE_MESSAGE_NOTICE,
+  PRIVATE_POKE_NOTICE,
+} from '../../../shared/notification_copy';
 
 const binding = z.object({
   expectedAccountUin: z.string().min(1),
@@ -44,6 +50,12 @@ export function createMessageNotificationsRouter(
             kind: z.enum(['c2c', 'group']),
             conv: z.string().min(1),
             seq: z.string(),
+            readSeq: z.string().optional(),
+            replySeqs: z
+              .array(z.string().regex(/^[1-9]\d*$/))
+              .max(64)
+              .optional(),
+            dismissKey: z.string().min(1).max(256).optional(),
             inputStatus: z.literal(true).optional(),
             title: z.string().max(512),
             body: z.string().max(2048),
@@ -59,30 +71,43 @@ export function createMessageNotificationsRouter(
               .max(8)
               .optional(),
           })
-          .refine((value) =>
-            value.inputStatus
-              ? value.kind === 'c2c' && !value.seq && !value.reasons && !value.anchorId
-              : /^[1-9]\d*$/.test(value.seq),
-          ),
+          .refine((value) => {
+            if (value.inputStatus || value.reasons?.includes('inputStatus')) {
+              return (
+                value.kind === 'c2c' &&
+                !value.seq &&
+                !value.anchorId &&
+                (!value.reasons || value.reasons.every((reason) => reason === 'inputStatus'))
+              );
+            }
+            if (value.reasons?.includes('poke')) {
+              return !value.seq || value.seq === '0' || /^[1-9]\d*$/.test(value.seq);
+            }
+            return /^[1-9]\d*$/.test(value.seq);
+          }),
       )
       .mutation(({ input }) => {
-        const services = resolve(input);
+        resolve(input);
         const values = globalClientState().snapshot().values;
-        if (input.inputStatus) {
-          if (!services?.inputStatus.settings(input.conv).system) return false;
-        } else {
-          const events =
-            requireBootstrap().userConfig.getSettings().notificationEvents ??
-            normalizeNotificationEvents(undefined, {
-              messageNotifications: values.messageNotifications,
-            });
-          if (
-            !(input.reasons ?? [input.kind === 'group' ? 'groupMessage' : 'directMessage']).some(
-              (event) => events[event].system && (event !== 'replyMe' || input.kind === 'group'),
-            )
+        const events =
+          requireBootstrap().userConfig.getSettings().notificationEvents ??
+          normalizeNotificationEvents(undefined, {
+            messageNotifications: values.messageNotifications,
+          });
+        const reasons =
+          input.reasons ??
+          (input.inputStatus
+            ? (['inputStatus'] as NotificationEvent[])
+            : [input.kind === 'group' ? 'groupMessage' : 'directMessage']);
+        if (
+          !reasons.some(
+            (event) =>
+              events[event].system &&
+              (event !== 'replyMe' || input.kind === 'group') &&
+              (event !== 'inputStatus' || input.kind === 'c2c'),
           )
-            return false;
-        }
+        )
+          return false;
         const key = JSON.stringify([
           input.expectedAccountConfigId,
           input.kind,
@@ -90,8 +115,10 @@ export function createMessageNotificationsRouter(
           input.messageId,
         ]);
         if (shown.has(key)) return true;
+        const claimGroupSeq =
+          input.kind === 'group' && !reasons.includes('poke') && /^[1-9]\d*$/.test(input.seq);
         if (
-          input.kind === 'group' &&
+          claimGroupSeq &&
           !claimMessageSystemNotification(
             input.expectedAccountConfigId,
             input.kind,
@@ -101,24 +128,60 @@ export function createMessageNotificationsRouter(
         )
           return true;
         const hide = input.private || values.privacyMode === true;
+        const isInputStatus = Boolean(input.inputStatus || reasons.includes('inputStatus'));
+        const isPoke = reasons.includes('poke');
+        const privateNotice = isInputStatus
+          ? PRIVATE_INPUT_STATUS_NOTICE
+          : isPoke
+            ? PRIVATE_POKE_NOTICE
+            : PRIVATE_MESSAGE_NOTICE;
         const notice: WebNotice = {
           uin: input.expectedAccountUin,
           configId: input.expectedAccountConfigId,
           kind: 'message',
-          title: hide ? 'WeQ' : input.title,
-          body: hide ? (input.inputStatus ? '收到新提醒' : '收到新消息') : input.body,
+          title: hide ? privateNotice.title : input.title,
+          body: hide ? privateNotice.body : input.body,
           target: { kind: input.kind, conv: input.conv, seq: input.seq, msgId: input.anchorId },
         };
+        const readSeq =
+          input.readSeq && /^[1-9]\d*$/.test(input.readSeq)
+            ? input.readSeq
+            : /^[1-9]\d*$/.test(input.seq)
+              ? input.seq
+              : undefined;
         const supported =
           getHost().showMessageNotification?.(
             notice,
             () => pushMessageNoticeClick(notice),
             hide ? undefined : notice.target,
+            {
+              key:
+                input.dismissKey ??
+                (isInputStatus
+                  ? inputNotificationKey(input.expectedAccountConfigId, input.conv)
+                  : undefined),
+              account: {
+                expectedAccountUin: input.expectedAccountUin,
+                expectedAccountConfigId: input.expectedAccountConfigId,
+              },
+              ...(!isInputStatus && !isPoke && readSeq
+                ? {
+                    messageReadTarget: {
+                      chatType: input.kind === 'group' ? (2 as const) : (1 as const),
+                      uid: input.conv,
+                      seq: readSeq,
+                      ...(input.replySeqs?.length ? { replySeqs: input.replySeqs } : {}),
+                    },
+                  }
+                : {}),
+              containsPrivateContent: !hide,
+              privateNotice,
+            },
           ) ?? false;
         if (supported) {
           shown.add(key);
           while (shown.size > 5000) shown.delete(shown.values().next().value!);
-        } else
+        } else if (claimGroupSeq)
           claimMessageSystemNotification.release(
             input.expectedAccountConfigId,
             input.kind,
@@ -126,6 +189,33 @@ export function createMessageNotificationsRouter(
             input.seq,
           );
         return supported;
+      }),
+    dismissRead: procedure
+      .input(
+        binding.extend({
+          rows: z
+            .array(
+              z.object({
+                chatType: z.number().int(),
+                uid: z.string().min(1),
+                readSeq: z.string().optional(),
+                readError: z.boolean().optional(),
+                viewedReplySeqs: z.array(z.string()).max(128).optional(),
+              }),
+            )
+            .max(512),
+        }),
+      )
+      .mutation(({ input }) => {
+        return (
+          getHost().dismissReadSystemNotifications?.(
+            {
+              expectedAccountUin: input.expectedAccountUin,
+              expectedAccountConfigId: input.expectedAccountConfigId,
+            },
+            input.rows,
+          ) ?? 0
+        );
       }),
     consume: procedure.input(binding).mutation(({ input }) => {
       resolve(input);

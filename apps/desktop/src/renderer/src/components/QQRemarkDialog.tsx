@@ -8,6 +8,7 @@ import { Modal } from './Dialog';
 import { useDialog } from './Dialog.shared';
 import { QQWriteResult, QQWriteTextRow } from './QQWriteControls';
 import { withQQAccountScope } from './qq-actions/shared.shared';
+import { syncRemarkQueryCaches } from '../lib/qqPeerUpdates';
 import '../styles/qq-remark.css';
 
 function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClose: () => void }) {
@@ -36,7 +37,9 @@ function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClos
     },
   );
   const group = trpc.account.qqWrite.groupRemark.useMutation();
-  const label = target.kind === 'group' ? '群备注' : '好友备注';
+  const canEditC2c = Boolean(state.data?.friend || state.data?.canEditRemark);
+  const label =
+    target.kind === 'group' ? '群备注' : state.data && !state.data.friend ? '备注' : '好友备注';
   async function close() {
     if (session.busy) return;
     if (
@@ -82,23 +85,31 @@ function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClos
             label={label}
             initial={
               target.kind === 'c2c' && friendState.data
-                ? friendState.data.remark
-                : state.data.remark
+                ? (friendState.data.remark ?? '')
+                : (state.data.remark ?? '')
             }
             autoFocus
             onDirtyChange={setDirty}
-            disabled={
-              !session.available || session.busy || (target.kind === 'c2c' && !state.data.friend)
-            }
+            disabled={!session.available || session.busy || (target.kind === 'c2c' && !canEditC2c)}
             onSave={async (remark) => {
+              const effectiveGroupId =
+                target.kind === 'c2c' && !state.data.friend && state.data.remarkGroupId != null
+                  ? state.data.remarkGroupId
+                  : undefined;
               const ok = await session.run(
                 (binding) =>
                   target.kind === 'group'
                     ? group.mutateAsync({ ...binding, groupId: Number(target.conv), remark })
-                    : friend.mutateAsync({ ...binding, uid: target.conv, remark }),
+                    : friend.mutateAsync({
+                        ...binding,
+                        uid: target.conv,
+                        remark,
+                        ...(effectiveGroupId !== undefined ? { groupId: effectiveGroupId } : {}),
+                      }),
                 undefined,
                 {
                   profileUid: target.kind === 'c2c' ? target.conv : undefined,
+                  confirmedRemark: target.kind === 'c2c' ? remark : undefined,
                   groupCode: target.kind === 'group' ? target.conv : undefined,
                   readbackSuccessText: remark ? '备注已保存' : '备注已清空',
                   readback: async () => {
@@ -114,18 +125,18 @@ function QQRemarkDialogBody({ target, onClose }: { target: RoamingTarget; onClos
                 },
               );
               if (ok) {
-                void cache.invalidateQueries({
-                  queryKey: [
-                    'contact-cloud-name',
-                    session.binding,
-                    target.kind === 'group' ? 'group' : 'user',
-                    ...(target.kind === 'group' ? [target.conv] : []),
-                  ],
-                });
-                if (target.kind === 'group') {
-                  void cache.invalidateQueries({ queryKey: ['group-profile'] });
-                  void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
-                }
+                syncRemarkQueryCaches(
+                  cache,
+                  session.binding,
+                  target.kind === 'group'
+                    ? { kind: 'group', groupCode: target.conv }
+                    : {
+                        kind: 'user',
+                        uid: target.conv,
+                        uin: state.data.peerUin ?? state.data.friendUin,
+                      },
+                  remark,
+                );
               }
               return ok;
             }}

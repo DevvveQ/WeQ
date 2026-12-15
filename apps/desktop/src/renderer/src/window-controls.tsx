@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { Minus, Square, X } from 'lucide-react';
 import { ensureThemeInitialized, useThemeStore } from './state/theme';
 import './styles/index.css';
+import './lib/inputModality';
 import './styles/window-controls.css';
 
 ensureThemeInitialized();

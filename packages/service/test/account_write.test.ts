@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decode,
   encode,
+  FetchStrangerRemarks,
   SetFriendRemark,
   SetGroupMessagePolicy,
   GetFriendSnsPage,
@@ -14,12 +15,14 @@ function fixture() {
   const calls: Array<{ command: number; sub: number; body: Buffer }> = [];
   let live = true;
   let categoryId = 0;
+  let strangerRemark = '同群旧备注';
   const identity: AccountWriteIdentity = {
     uin: '10001',
     selfUid: 'u_self',
     getBuddy: async (uid) =>
       uid === 'u_friend' ? { uid, uin: 10002n, qid: '', categoryId: 0 } : null,
     listCategories: async () => [{ id: 5, name: '同学', buddyCount: 0 }],
+    resolveRemarkGroupId: async (uid) => (uid === 'u_group_peer' ? 888001 : null),
   };
   const service = new AccountWriteService(
     {
@@ -38,12 +41,42 @@ function fixture() {
           );
         if (command === MoveFriendCategory.command)
           categoryId = Number(decode(MoveFriendCategory.reqSchema, body).categoryId);
-        if (command === SetFriendRemark.command)
+        if (command === SetFriendRemark.command) {
+          const req = decode(SetFriendRemark.reqSchema, body) as {
+            change?: { target?: { uid?: string }; remark?: string };
+          };
+          const uid = req.change?.target?.uid ?? 'u_friend';
+          const remark = req.change?.remark ?? '同学';
+          if (uid !== 'u_friend') strangerRemark = remark;
           return Buffer.from(
             encode(SetFriendRemark.respSchema, {
-              result: { target: { uid: 'u_friend' }, remark: '同学' },
+              result: { target: { uid }, remark },
             }),
           );
+        }
+        if (command === 0x912f) {
+          strangerRemark = '';
+          return Buffer.alloc(0);
+        }
+        if (command === FetchStrangerRemarks.command) {
+          return Buffer.from(
+            encode(FetchStrangerRemarks.respSchema, {
+              items: strangerRemark
+                ? [
+                    {
+                      account: { uid: 'u_group_peer' },
+                      remark: strangerRemark,
+                      lastTime: 1700000100,
+                      nick: '群友昵称',
+                      uin: 30003n,
+                    },
+                  ]
+                : [],
+              nextBegin: 0n,
+              lastTime: 1700000100n,
+            }),
+          );
+        }
         if (command === SetGroupMessagePolicy.command)
           return Buffer.from(encode(SetGroupMessagePolicy.respSchema, { body: { groupId: 123 } }));
         return Buffer.alloc(0);
@@ -134,5 +167,52 @@ describe('账号写操作编排', () => {
     await f.service.groupMessagePolicy(123, 4);
     expect(f.calls[0]?.body.includes(Buffer.from('u_self'))).toBe(true);
     expect(await f.service.friendDisturb('u_friend', true)).toEqual({ state: 'unconfirmed' });
+  });
+
+  it('同群与临时会话非好友可设置、读取并清空备注，写入后失效缓存', async () => {
+    const f = fixture();
+    // 1. 通过 0x9130_0 读取非好友备注并命中短缓存
+    expect(await f.service.getFriendRemark('u_group_peer')).toEqual({
+      uid: 'u_group_peer',
+      remark: '同群旧备注',
+    });
+    expect(await f.service.getFriendRemark('u_group_peer')).toEqual({
+      uid: 'u_group_peer',
+      remark: '同群旧备注',
+    });
+    expect(f.calls.filter((c) => c.command === FetchStrangerRemarks.command)).toHaveLength(1);
+
+    // 2. 自动解析同群来源群号，发 0x912E_0 (scene=1) 并失效缓存
+    expect(await f.service.friendRemark('u_group_peer', '群友新备注')).toEqual({
+      state: 'confirmed',
+    });
+    const setCall = f.calls.find((c) => c.command === SetFriendRemark.command)!;
+    const setReq = decode(SetFriendRemark.reqSchema, setCall.body);
+    expect(setReq.scene).toBe(1);
+    expect(setReq.sign).toBeInstanceOf(Uint8Array);
+    expect(await f.service.getFriendRemark('u_group_peer')).toEqual({
+      uid: 'u_group_peer',
+      remark: '群友新备注',
+    });
+    expect(f.calls.filter((c) => c.command === FetchStrangerRemarks.command)).toHaveLength(2);
+
+    // 3. 临时会话显式传 tempChat 走 scene=2
+    expect(
+      await f.service.friendRemark('u_stranger', '临时会话备注', {
+        tempChat: { c2cType: 1, serviceType: 0, sig: Uint8Array.from([1, 2, 3]) },
+      }),
+    ).toEqual({ state: 'confirmed' });
+    const tempReq = decode(
+      SetFriendRemark.reqSchema,
+      f.calls.filter((c) => c.command === SetFriendRemark.command)[1]!.body,
+    );
+    expect(tempReq.scene).toBe(2);
+
+    // 4. 非好友清空备注走 0x912F_0，再读回为空
+    expect(await f.service.friendRemark('u_group_peer', '')).toEqual({ state: 'accepted' });
+    expect(await f.service.getFriendRemark('u_group_peer', { force: true })).toEqual({
+      uid: 'u_group_peer',
+      remark: null,
+    });
   });
 });

@@ -8,20 +8,25 @@ import {
   normalizeNotificationScope,
   notificationOverrideKey,
   conversationNotificationIncluded,
+  resolveRecallNotificationScope,
+  hasRecallNotificationCandidates,
+  isNotificationOverrideKey,
 } from '../src/common/notification_settings';
 import { configFixture } from './support/user_config';
 import { ClientStateStore } from '../src/bootstrap/client_state';
 import { join } from 'node:path';
 import { migrateSharedPreferences } from '../src/bootstrap/shared_preferences_migration';
 
-it('普通消息、重点消息和其他通知默认仅系统通知，红包关闭', () => {
+it('普通消息、重点消息和其他通知默认仅系统通知，红包和输入状态默认关闭', () => {
   expect(NOTIFICATION_GROUPS).toHaveLength(4);
-  expect(NOTIFICATION_EVENTS).toHaveLength(24);
+  expect(NOTIFICATION_EVENTS).toHaveLength(26);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
   const values = normalizeNotificationEvents(undefined);
   expect(values.redPacket).toEqual({ banner: false, system: false });
+  expect(values.inputStatus).toEqual({ banner: false, system: false });
   for (const event of NOTIFICATION_GROUPS.slice(0, 3).flatMap(({ events }) => [...events])) {
-    if (event !== 'redPacket') expect(values[event]).toEqual({ banner: false, system: true });
+    if (event !== 'redPacket' && event !== 'inputStatus')
+      expect(values[event]).toEqual({ banner: false, system: true });
   }
   expect(values.progress).toEqual({ banner: true, system: false });
   expect(values.taskComplete).toEqual({ banner: true, system: false });
@@ -249,4 +254,39 @@ it('仅定制一个事件不固化其他事件，随后迁入的旧提醒值仍�
   f.service.patchSharedPreference('antiRecall', { notifyEnabled: true });
   expect(f.open().getSettings().notificationEvents.recall.system).toBe(true);
   expect(f.open().getSettings().notificationEvents.mail).toEqual({ banner: true, system: true });
+});
+it('撤回提醒接入通用范围模型，默认范围为空并兼容旧 notifyTargets 与数据线覆盖', () => {
+  expect(resolveRecallNotificationScope(undefined, undefined)).toEqual({
+    mode: 'selected',
+    targets: [],
+  });
+  expect(resolveRecallNotificationScope({}, [])).toEqual({
+    mode: 'selected',
+    targets: [],
+  });
+  expect(hasRecallNotificationCandidates(undefined, undefined)).toBe(false);
+  expect(hasRecallNotificationCandidates({}, [])).toBe(false);
+  expect(resolveRecallNotificationScope({}, ['group:20001', 'dataline:123'])).toEqual({
+    mode: 'selected',
+    targets: ['group:20001', 'dataline:123'],
+  });
+  expect(
+    resolveRecallNotificationScope({ recall: { mode: 'nonMuted', targets: [] } }, ['group:20001']),
+  ).toEqual({
+    mode: 'nonMuted',
+    targets: [],
+  });
+  expect(hasRecallNotificationCandidates({ recall: { mode: 'selected', targets: [] } })).toBe(
+    false,
+  );
+  expect(
+    hasRecallNotificationCandidates({
+      recall: { mode: 'selected', targets: [] },
+      [notificationOverrideKey('recall', 'dataline:123')]: true,
+    }),
+  ).toBe(true);
+  expect(isNotificationOverrideKey(notificationOverrideKey('recall', 'dataline:123'))).toBe(true);
+  expect(isNotificationOverrideKey(notificationOverrideKey('mentionMe', 'dataline:123'))).toBe(
+    false,
+  );
 });

@@ -147,6 +147,10 @@ export async function fileResponse(
   request?: Request,
   opts: {
     revalidate?: boolean;
+    /** 稳定静态资源或按内容寻址的本地缓存文件可设强缓存秒数（附带 ETag 供过期后 304）。 */
+    maxAge?: number;
+    /** 配合 `maxAge` 使用：账号私有媒体设 `private`，随包静态资源默认 `public`。 */
+    private?: boolean;
     sniffImageType?: boolean;
     sniffMediaType?: boolean;
     privateCache?: { maxAge: number; revision: (stat: Stats) => string | null };
@@ -181,10 +185,14 @@ export async function fileResponse(
   // otherwise a sub-second mtime always reads as "newer" and we never 304.
   const lastModified = new Date(Math.floor(mtimeMs / 1000) * 1000);
   const revalidateHeaders =
-    opts.revalidate || privateCache
+    opts.revalidate || opts.maxAge !== undefined || privateCache
       ? {
           'Last-Modified': lastModified.toUTCString(),
-          'Cache-Control': privateCache ? `private, max-age=${privateCache.maxAge}` : 'no-cache',
+          'Cache-Control': privateCache
+            ? `private, max-age=${privateCache.maxAge}`
+            : opts.maxAge !== undefined
+              ? `${opts.private ? 'private' : 'public'}, max-age=${opts.maxAge}`
+              : 'no-cache',
           ETag: `W/"${revision ?? `${size.toString(16)}-${mtimeMs.toString(16)}`}"`,
           ...(privateCache ? { Vary: 'Cookie, Authorization' } : {}),
         }

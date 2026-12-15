@@ -1962,6 +1962,14 @@ export class GroupInfoService {
     return this.session.groupMembers.listUserGroups(uid, limit, offset);
   }
 
+  async listUserGroupCodes(
+    uid?: string,
+    uin?: string,
+    includeHistorical = true,
+  ): Promise<string[]> {
+    return this.session.groupMembers.listUserGroupCodes(uid, uin, includeHistorical);
+  }
+
   /**
    * List all group notifications (both normal and doubt).
    */

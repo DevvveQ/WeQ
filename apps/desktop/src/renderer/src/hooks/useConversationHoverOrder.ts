@@ -9,9 +9,12 @@ export function useConversationHoverOrder<T extends { id: string }>(
   const committed = useRef<{ key: string; ids: string[] } | null>(null);
   const ordered = useMemo(() => {
     if (!freeze || committed.current?.key !== resetKey) return rows;
+    const { ids } = committed.current;
+    if (ids.length === rows.length && rows.every((row, index) => row.id === ids[index]))
+      return rows;
     const remaining = new Map(rows.map((row) => [row.id, row]));
     const frozen: T[] = [];
-    for (const id of committed.current.ids) {
+    for (const id of ids) {
       const row = remaining.get(id);
       if (row) frozen.push(row);
       remaining.delete(id);

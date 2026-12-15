@@ -542,7 +542,10 @@ export class MediaDownloadService {
   private validRkeys(allowedTypes: number[]): DownloadRkey[] {
     const rkeys = this.accountConfig.getRecord()?.rkeys ?? [];
     const now = Date.now();
-    return rkeys.filter((r) => allowedTypes.includes(r.type) && rkeyExpiryMs(r) > now);
+    const order = new Map(allowedTypes.map((type, index) => [type, index]));
+    return rkeys
+      .filter((r) => order.has(r.type) && rkeyExpiryMs(r) > now)
+      .sort((a, b) => (order.get(a.type) ?? 0) - (order.get(b.type) ?? 0));
   }
 }
 
@@ -633,7 +636,8 @@ async function tryFetch(
         else if ((response.headers.get('content-type') ?? '').startsWith('text/')) {
           note('text-response');
           await response.body?.cancel();
-          throw new Error('媒体地址返回了文本');
+          // CDN 返回文本（常见于 rkey 场景不匹配或过期）属于非暂态错误，立即切换下一个候选而不重试 4 次。
+          return new Response(null, { status: 422, statusText: 'Text Response' });
         }
         return response;
       },

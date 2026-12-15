@@ -29,6 +29,7 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
 } from 'react';
 import '../../styles/private-preview.css';
 import { ArrowLeft, CloudOff, RefreshCw, X } from 'lucide-react';
@@ -105,7 +106,13 @@ export function GapMessagesModal({
   anchor: popoverAnchor,
   onRetry,
   title,
+  subtitle: providedSubtitle,
   backLabel = '返回资料',
+  backButtonClassName,
+  headerActions,
+  initialScrollTop,
+  onScrollPositionChange,
+  emptyText,
   messageNotice,
   onLocateMessage,
   onLocateReply,
@@ -142,7 +149,14 @@ export function GapMessagesModal({
   anchor?: HTMLElement;
   onRetry?: () => void;
   title?: string;
+  subtitle?: string;
   backLabel?: string;
+  backButtonClassName?: string;
+  headerActions?: ReactNode;
+  /** 切回已浏览过的预览时恢复上次滚动位置；未传入则默认定位到底部。 */
+  initialScrollTop?: number;
+  onScrollPositionChange?: (position: { scrollTop: number; atBottom: boolean }) => void;
+  emptyText?: string;
   /** 只读预览中逐条展示的附注，例如跳过发送的原因。 */
   messageNotice?: (message: Message) => string | undefined;
   onLocateMessage?: (target: ReplyJumpTarget) => void | Promise<void>;
@@ -232,7 +246,8 @@ export function GapMessagesModal({
         ? conversation.otherUser.id
         : '';
   const showSenderNames = independent || conversation.type !== 'direct';
-  const subtitle = isGroup ? conversation.group?.name : conversation.otherUser?.displayName;
+  const subtitle =
+    providedSubtitle ?? (isGroup ? conversation.group?.name : conversation.otherUser?.displayName);
   const groupMessages = useClientPreferences(() => preferenceValue('groupConsecutiveMessages'));
   const hidden = useMemo(
     () =>
@@ -293,7 +308,7 @@ export function GapMessagesModal({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const historyRef = useRef<HTMLDivElement | null>(null);
   const initialPositioned = useRef(false);
-  const followBottom = useRef(true);
+  const followBottom = useRef(initialScrollTop === undefined);
   const earlierPending = useRef(false);
   const anchor = useRef<ReturnType<typeof captureReadingAnchor> | null>(null);
   const replyScope = useRef(conversation.id);
@@ -346,6 +361,8 @@ export function GapMessagesModal({
     return false;
   }
 
+  const latestScrollPositionChange = useRef(onScrollPositionChange);
+  latestScrollPositionChange.current = onScrollPositionChange;
   const loadMore = useCallback(() => {
     if (!preview) {
       onLoadMore();
@@ -363,15 +380,20 @@ export function GapMessagesModal({
     if (!preview || !element) return;
     if (loading) {
       initialPositioned.current = false;
-      followBottom.current = true;
+      followBottom.current = initialScrollTop === undefined;
       anchor.current = null;
       earlierPending.current = false;
       return;
     }
     if (!initialPositioned.current && (messages.length || hasMore)) {
-      element.scrollTop = element.scrollHeight;
+      if (initialScrollTop !== undefined) {
+        element.scrollTop = initialScrollTop;
+        followBottom.current = false;
+      } else {
+        element.scrollTop = element.scrollHeight;
+        followBottom.current = true;
+      }
       initialPositioned.current = true;
-      followBottom.current = true;
     } else if (anchor.current && !loadingMore) {
       if (anchor.current.first !== messages[0]?.id) {
         const { id, top, height } = anchor.current;
@@ -383,8 +405,12 @@ export function GapMessagesModal({
       }
       anchor.current = null;
       earlierPending.current = false;
+      latestScrollPositionChange.current?.({
+        scrollTop: element.scrollTop,
+        atBottom: element.scrollHeight - element.clientHeight - element.scrollTop < 40,
+      });
     }
-  }, [preview, loading, loadingMore, messages, hasMore]);
+  }, [preview, loading, loadingMore, messages, hasMore, initialScrollTop]);
   useEffect(() => {
     if (!preview || !historyRef.current) return;
     const observer = new ResizeObserver(() => {
@@ -395,6 +421,16 @@ export function GapMessagesModal({
     observer.observe(historyRef.current);
     return () => observer.disconnect();
   }, [preview, loading, messages.length]);
+  useEffect(() => {
+    return () => {
+      const element = scrollRef.current;
+      if (!preview || !element || !initialPositioned.current) return;
+      latestScrollPositionChange.current?.({
+        scrollTop: element.scrollTop,
+        atBottom: followBottom.current,
+      });
+    };
+  }, [preview]);
 
   // 哨兵可见（距滚动容器底部 400px 内）即自动拉更新一页；失败/加载中时哨兵
   // 换成重试/加载态，观察器随之断开，避免空转重复请求。列表为空但 hasMore 时
@@ -425,7 +461,7 @@ export function GapMessagesModal({
           {embedded ? (
             <button
               type="button"
-              className="weq-compose-x"
+              className={cn('weq-compose-x', backButtonClassName)}
               onClick={onClose}
               title={backLabel}
               aria-label={backLabel}
@@ -439,6 +475,7 @@ export function GapMessagesModal({
             </strong>
             <span className="weq-compose-sub">{subtitle}</span>
           </div>
+          {headerActions}
           {!embedded ? (
             <button type="button" className="weq-compose-x" onClick={onClose} title="关闭">
               <X size={17} />
@@ -470,6 +507,12 @@ export function GapMessagesModal({
                 const element = event.currentTarget;
                 followBottom.current =
                   element.scrollHeight - element.clientHeight - element.scrollTop < 40;
+                if (initialPositioned.current) {
+                  latestScrollPositionChange.current?.({
+                    scrollTop: element.scrollTop,
+                    atBottom: followBottom.current,
+                  });
+                }
                 if (anchor.current?.first === messages[0]?.id && anchor.current)
                   anchor.current = captureReadingAnchor(element, messages[0]?.id);
                 if (element.scrollTop < 160 && !moreFailed) loadMore();
@@ -495,7 +538,7 @@ export function GapMessagesModal({
                 <div className="weq-deleted-empty">
                   <CloudOff size={26} />
                   <span className="weq-gap-empty-hint">
-                    {preview ? '没有本地聊天记录' : '没有可拉取的消息'}
+                    {emptyText ?? (preview ? '没有本地聊天记录' : '没有可拉取的消息')}
                   </span>
                 </div>
               ) : (

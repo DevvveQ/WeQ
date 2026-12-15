@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { AnimationConfigWithData, AnimationItem } from 'lottie-web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FaceEmoji } from '../src/renderer/src/components/FaceEmoji';
+import { clearFaceLottieCache } from '../src/renderer/src/lib/faceLottie';
 import { ScreenWidget } from '../src/renderer/src/components/ChatBackdrop';
 import { TabActivity } from '../src/renderer/src/components/RetainedTabs';
 
@@ -43,6 +44,7 @@ let nextFrame = 0;
 const frames = new Map<number, FrameRequestCallback>();
 
 beforeEach(() => {
+  clearFaceLottieCache();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   documentHidden = false;
   initiallyNear = true;
@@ -231,7 +233,7 @@ it.each([
     root.render(h(FaceEmoji, { element: { faceId, faceText: `[表情${faceId}]`, subType: 1 } })),
   );
   const recovered = node.querySelector('img');
-  expect(recovered?.getAttribute('src')).toContain(`/${faceId}/apng/${faceId}.png`);
+  expect(recovered?.getAttribute('src')).toContain(`/${faceId}/png/${faceId}.png`);
   expect(recovered?.getAttribute('aria-label')).toBe(label);
 });
 
@@ -499,7 +501,7 @@ it('换表情和卸载中止旧请求，迟到结果不创建播放器', async (
   expect(animations[0]!.destroy).toHaveBeenCalledTimes(1);
 });
 
-it('不同资源最多同时展开六份，循环动画轮转给排队资源', async () => {
+it('不同资源最多同时展开六份，未出首帧的排队表情快速让渡且轮转复用 JSON 缓存', async () => {
   await act(async () =>
     root.render(
       h(
@@ -511,11 +513,13 @@ it('不同资源最多同时展开六份，循环动画轮转给排队资源', a
       ),
     ),
   );
+  // 首次展开最多 6 份，且所有未出首帧的表情均有轻量静态底图占位避免白屏。
   expect(fetch).toHaveBeenCalledTimes(6);
+  expect(node.querySelectorAll('.face-emoji-lottie-placeholder')).toHaveLength(8);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(animations).toHaveLength(6);
+  // 第一帧绘制完成后，已画出首帧的槽位立刻让渡给尚未出首帧的第 7、8 个表情，不必硬等 2000ms。
   await tick();
-  await tick(2001);
   expect(fetch).toHaveBeenCalledTimes(8);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(animations.filter((animation) => animation.destroy.mock.calls.length === 0)).toHaveLength(
@@ -525,6 +529,12 @@ it('不同资源最多同时展开六份，循环动画轮转给排队资源', a
   expect(
     [...node.querySelectorAll('canvas')].every((canvas) => canvas.dataset.frame !== undefined),
   ).toBe(true);
+  // 首帧绘入 canvas 后静态底图无缝移除。
+  expect(node.querySelectorAll('.face-emoji-lottie-placeholder')).toHaveLength(0);
+  // 再次轮转回之前让出的表情时，直接命中内存 JSON 缓存，不再重复发起 fetch。
+  await tick(2001);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(fetch).toHaveBeenCalledTimes(8);
   await act(async () => root.render(null));
   expect(animations.every((animation) => animation.destroy.mock.calls.length === 1)).toBe(true);
 });

@@ -657,7 +657,7 @@ html[data-component-style='yunli']:not(
 }
 
 .unread-dock-button:hover,
-.unread-dock-button:focus-visible {
+:where(:root:not([data-weq-input-modality='pointer'])) .unread-dock-button:focus-visible {
   background: color-mix(in srgb, var(--dock-tone, #1598ff) 10%, var(--card, #ffffff));
   box-shadow:
     0 4px 14px rgba(0, 0, 0, 0.16),
@@ -727,7 +727,9 @@ html[data-component-style='yunli']:not(
   border-radius: 6px;
 }
 
-:is(.message-line, .weq-system-message-row).selection-mode:focus-visible > .message-select-mark {
+:where(:root:not([data-weq-input-modality='pointer']))
+  :is(.message-line, .weq-system-message-row).selection-mode:focus-visible
+  > .message-select-mark {
   outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
   outline-offset: 2px;
 }
@@ -771,7 +773,9 @@ html[data-theme] .message-line .message-avatar-button:focus-visible {
   outline: none;
 }
 
-.message-avatar-button:focus-visible :is(.avatar, .weq-qqshow-avatar:not([hidden])) {
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-avatar-button:focus-visible
+  :is(.avatar, .weq-qqshow-avatar:not([hidden])) {
   outline: 2px solid var(--weq-accent-ink, var(--weq-fg-primary));
   outline-offset: 0;
 }

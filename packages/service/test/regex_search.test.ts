@@ -79,3 +79,69 @@ it('错误或过长的表达式在查库前拒绝，允许中止和超时后重�
     null,
   ]);
 });
+
+it('带时间预算的正则搜索支持过滤条件、单会话分区和预算截断', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-regex-budget-'));
+  try {
+    const path = join(root, 'fts.db');
+    const sql = fixtureDb(path);
+    for (const table of ['buddy_msg_fts', 'group_msg_fts']) {
+      sql.exec(
+        `CREATE TABLE ${table} ("40001" INTEGER, "40010" INTEGER, "40021" TEXT, "40020" TEXT, "41701" TEXT, "40050" INTEGER, "41702" TEXT, "40003" INTEGER, "40027" TEXT)`,
+      );
+    }
+    const insertBuddy = sql.prepare(
+      `INSERT INTO buddy_msg_fts VALUES (?, 1, ?, ?, ?, ?, '', ?, ?)`,
+    );
+    insertBuddy.run(101, 'u_alice', 'u_me', '发票 NO-001', 1000, 1, '10');
+    insertBuddy.run(102, 'u_alice', 'u_alice', '发票 NO-002', 2000, 2, '10');
+    insertBuddy.run(103, 'u_bob', 'u_me', '发票 NO-003', 3000, 3, '20');
+
+    const insertGroup = sql.prepare(
+      `INSERT INTO group_msg_fts VALUES (?, 2, ?, ?, ?, ?, '', ?, ?)`,
+    );
+    insertGroup.run(201, '10086', 'u_me', '工单 TK-88', 1500, 1, '10086');
+    insertGroup.run(202, '10086', 'u_other', '工单 TK-99', 2500, 2, '10086');
+    insertGroup.run(203, '20000', 'u_me', '工单 TK-77', 3500, 3, '20000');
+
+    const nt = createSqliteStub();
+    const svc = new MsgSearchService({
+      buddyMsgFts: new BuddyMsgFtsDb(nt, { dbPath: path }),
+      groupMsgFts: new GroupMsgFtsDb(nt, { dbPath: path }),
+      uidMap: {
+        sortNoByUid: (uid: string) => (uid === 'u_alice' ? 10n : uid === 'u_bob' ? 20n : undefined),
+      },
+    } as never);
+
+    const buddyMine = await svc.searchBuddyRegexWithBudget(
+      'no-\\d+',
+      10,
+      {},
+      { bounds: { senderUid: 'u_me' } },
+    );
+    expect(buddyMine.timedOut).toBe(false);
+    expect(buddyMine.hits.map((h) => String(h.msgId))).toEqual(['103', '101']);
+
+    const aliceOnly = await svc.searchInBuddyConversationRegexWithBudget('u_alice', 'no-\\d+', 10);
+    expect(aliceOnly.hits.map((h) => String(h.msgId))).toEqual(['102', '101']);
+
+    const groupOnly = await svc.searchInGroupConversationRegexWithBudget(
+      '10086',
+      'tk-\\d+',
+      10,
+      {},
+      { bounds: { start: 2000 } },
+    );
+    expect(groupOnly.hits.map((h) => String(h.msgId))).toEqual(['202']);
+
+    const expired = new AbortController();
+    expired.abort();
+    const timedOut = await svc.searchGroupRegexWithBudget('tk-\\d+', 10, {
+      budgetSignal: expired.signal,
+    });
+    expect(timedOut).toEqual({ hits: [], timedOut: true });
+  } finally {
+    closeAllFixtureDbs();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

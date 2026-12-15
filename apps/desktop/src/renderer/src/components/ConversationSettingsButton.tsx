@@ -39,7 +39,7 @@ export function ProfileConversationSettingsButton({
   return (
     <>
       <ConversationSettingsButton
-        className="icon-button group-header-info-action weq-profile-page-settings"
+        className="weq-profile-page-settings"
         onClick={(button) => {
           if (navigate) navigate({ ...request, anchor: button });
           else setAnchor(button);

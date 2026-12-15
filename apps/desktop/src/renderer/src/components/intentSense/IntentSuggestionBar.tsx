@@ -8,6 +8,7 @@
 
 import { NumericText } from '../NumericText';
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
@@ -460,6 +461,12 @@ export function IntentSuggestionBar({
     track.addEventListener('wheel', onWheel, { passive: false });
     return () => track.removeEventListener('wheel', onWheel);
   }, [visible, kind, conv]);
+  const handleHistoryDetails = useCallback(
+    (id: string, anchor: HTMLButtonElement) => {
+      setDetail({ scope, id, anchor });
+    },
+    [scope],
+  );
   if (!visible) return null;
   const triggerManualRefresh = async (opts?: { skipImages?: boolean }) => {
     if (refreshPending.current || loading) return;
@@ -536,7 +543,7 @@ export function IntentSuggestionBar({
             history={history}
             currentRoundId={latestRound?.id === archivedRound?.id ? undefined : latestRound?.id}
             archivedWhileFetching={archivedWhileFetching}
-            onDetails={(id, anchor) => setDetail({ scope, id, anchor })}
+            onDetails={handleHistoryDetails}
             onInsert={onInsert}
             onLocate={onLocate}
           />

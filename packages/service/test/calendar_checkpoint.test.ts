@@ -572,3 +572,62 @@ it('重新获取的中间游标持久恢复，继续后不混入旧消息或重�
   expect(restored.snapshot(day).rows[0]).toMatchObject({ count: 2, anchor: { id: '3' } });
   restored.cancel();
 });
+
+it('检查点保留最后消息时间；缺少最后消息时间的旧多条检查点降级为重查明细而不阻塞持久化', async () => {
+  const second = { ...target, conv: 'second' };
+  const source: CalendarSource = {
+    kind: 'c2c',
+    count: async () => 0,
+    page: async () => ({
+      rows: [
+        { conv: target.conv, time, anchor: { id: '1', seq: '1', time } },
+        { conv: target.conv, time: time + 300, anchor: { id: '2', seq: '2', time: time + 300 } },
+        { conv: second.conv, time: time + 120, anchor: { id: '3', seq: '3', time: time + 120 } },
+      ],
+      done: true,
+    }),
+  };
+  const job = new ConversationCalendarJob('2026-11', [target, second], [source]);
+  job.keepAlive(day);
+  await finish(job);
+  const checkpoint = job.checkpoint();
+  const restored = new ConversationCalendarJob('2026-11', [target, second], [source]);
+  expect(restored.restore(checkpoint)).toBe(true);
+  expect(restored.snapshot(day).rows[0]).toMatchObject({
+    target,
+    count: 2,
+    lastTime: time + 300,
+    anchor: { id: '1' },
+  });
+  expect(restored.snapshot(day).rows[1]).toMatchObject({
+    target: second,
+    count: 1,
+    lastTime: time + 120,
+  });
+
+  // 模拟升级前遗留的无 lastTime 多条检查点：不阻塞恢复，保留计数并在查看该日时补全明细。
+  const legacy = structuredClone(checkpoint);
+  const legacyWork = legacy.work.find((item) => item.day === day && item.kind === 'c2c')!;
+  for (const item of legacyWork.rows) delete item.lastTime;
+  const reread = vi.fn(source.page);
+  const migrated = new ConversationCalendarJob(
+    '2026-11',
+    [target, second],
+    [{ kind: 'c2c', count: async () => 0, page: reread }],
+  );
+  expect(migrated.restore(legacy)).toBe(true);
+  expect(migrated.persistenceError).toBeUndefined();
+  expect(migrated.snapshot(day).days.find((item) => item.day === day)?.count).toBe(3);
+  expect(migrated.snapshot(day).complete).toBe(false);
+  migrated.keepAlive(day);
+  await finish(migrated);
+  expect(reread).toHaveBeenCalledOnce();
+  expect(migrated.snapshot(day).rows[0]).toMatchObject({
+    target,
+    count: 2,
+    lastTime: time + 300,
+  });
+  job.cancel();
+  restored.cancel();
+  migrated.cancel();
+});

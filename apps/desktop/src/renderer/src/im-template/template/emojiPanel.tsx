@@ -591,7 +591,14 @@ function FaceCell({
           <Smile size={22} strokeWidth={1.4} />
         </span>
       ) : (
-        <img src={src} alt={cell.title} draggable={false} onError={() => setBroken(true)} />
+        <img
+          src={src}
+          alt={cell.title}
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+        />
       )}
     </button>
   );

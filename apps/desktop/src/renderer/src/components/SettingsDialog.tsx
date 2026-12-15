@@ -5,6 +5,7 @@
  */
 
 import {
+  Suspense,
   useContext,
   useEffect,
   useState,
@@ -31,42 +32,13 @@ import {
   Type,
   UserRound,
 } from 'lucide-react';
-import { GlobalSettingsSection } from './settings/GlobalSettingsSection';
-import { DataSaverSettings } from './settings/DataSaverSettings';
-import { HelpSection } from './settings/HelpSection';
-import { VersionSection } from './settings/VersionSection';
-import { QzoneSettingsSection } from './settings/QzoneSettingsSection';
-import { CallRecordingSection, CallUdpTraceSettings } from './settings/CallRecordingSection';
-import { MailSettingsSection } from './settings/MailSettingsSection';
-import { PrivacySection } from './settings/PrivacySection';
 import { TypingStatusSettingsCard } from './settings/TypingStatusSettingsCard';
-import { AccountBasicsSection } from './settings/AccountBasicsSection';
-import { LongTermAuthorizationSection } from './settings/LongTermAuthorizationSection';
 import { ComponentAppearance } from './settings/ComponentAppearance';
 import { WindowAppearanceCard } from './settings/WindowAppearanceCard';
 import { DesktopOnly } from '../lib/target';
 import { SegmentedControl } from './SegmentedControl';
 import { EmptyState } from './EmptyState';
-import { AgentLabSection } from './settings/AgentLabSection';
-import { IntentSenseSection } from './settings/IntentSenseSection';
-import { InteractionProfileSection } from './settings/InteractionProfileSection';
-import { WeqAssistantSettingsSection } from '../views/agentlab/AssistantSettingsPanel';
-import { ReplySuggestionsSection } from './settings/ReplySuggestionsSection';
-import { TtsProvidersCard } from './settings/VoiceTranscribeSection';
-import { RecognitionSettingsSection } from './settings/RecognitionSettingsSection';
-import { EnhancementPacksSection } from './settings/EnhancementPacksSection';
-import { McpServerSection } from './settings/McpServerSection';
-import { OneBotSection } from './settings/OneBotSection';
-import { BrowserAccessSection, RemoteSection } from './settings/RemoteSection';
-import { BackupSection } from './settings/BackupSection';
-import { ExternalRkeySection } from './settings/ExternalRkeySection';
-import { SsePushSection } from './settings/SsePushSection';
-import { AssistantSection } from './settings/AssistantSection';
-import { StartupSection } from './settings/StartupSection';
-import { HomeSettingsSection } from './settings/HomeSettingsSection';
-import { DataMaintenanceSection, type MaintenanceTool } from './settings/DataMaintenanceSection';
-import { DatabaseManagementSection } from './settings/DatabaseManagementSection';
-import { ResourceManagementSection } from './settings/ResourceManagementSection';
+import type { MaintenanceTool } from './settings/DataMaintenanceSection';
 import { MissingMessageSettings } from './settings/MissingMessageSettings';
 import { ChatJumpSettings, ReadingPositionJumpSetting } from './settings/ChatJumpSettings';
 import { SlashEmojiSettings } from './settings/SlashEmojiSettings';
@@ -81,18 +53,12 @@ import {
 } from './settings/controls.shared';
 import { trpc } from '../trpc/client';
 import { DEFAULT_ACCENT, normalizeHex } from '../../../shared/theme_colors';
-import { AntiRecallDialog } from './AntiRecallDialog';
-import { LoginAccountPanel } from './LoginAccountPanel';
-import { ReverseTool } from './ReverseTool';
-import { SignerStatusCard } from './settings/SignerStatusCard';
-import { UsagePanel } from '../views/agentlab/UsagePanel';
 import type { SettingsSearchTarget } from './settings/searchTarget';
 import { RetainedTabs } from './RetainedTabs';
 import { PageSnapshotsFallback } from './PageSnapshots';
 import { useTabActive } from './RetainedTabs.shared';
 import { SettingsNotificationSource } from '../lib/notificationNavigation';
 import { RetainedSettingsPage } from './settings/RetainedSettingsPage';
-import LogPerformanceSettings from './settings/LogPerformanceSettings';
 import {
   SETTINGS_PAGE_LABELS,
   resolveSettingsTarget,
@@ -107,12 +73,53 @@ import {
   ConversationListBadgeRows,
   MainNavigationSettings,
 } from './settings/UnreadBadgeSettings';
-import { ContactCardSettings } from './settings/ContactCardSettings';
 import { useRemoteClient } from '../lib/remoteClient';
 import { OverviewSettingsSection } from './settings/OverviewSettingsSection';
-import { AccountEnvExport } from './settings/AccountEnvExport';
+import {
+  LazyAccountBasicsSection,
+  LazyAccountEnvExport,
+  LazyAgentLabSection,
+  LazyAntiRecallDialog,
+  LazyAssistantSection,
+  LazyBackupSection,
+  LazyBrowserAccessSection,
+  LazyCallRecordingSection,
+  LazyCallUdpTraceSettings,
+  LazyContactCardSettings,
+  LazyDatabaseManagementSection,
+  LazyDataMaintenanceSection,
+  LazyDataSaverSettings,
+  LazyEnhancementPacksSection,
+  LazyExternalRkeySection,
+  LazyGlobalSettingsSection,
+  LazyHelpSection,
+  LazyHomeSettingsSection,
+  LazyIntentSenseSection,
+  LazyInteractionProfileSection,
+  LazyLogPerformanceSettings,
+  LazyLoginAccountPanel,
+  LazyLongTermAuthorizationSection,
+  LazyMailSettingsSection,
+  LazyMcpServerSection,
+  LazyOneBotSection,
+  LazyPrivacySection,
+  LazyQzoneSettingsSection,
+  LazyRecognitionSettingsSection,
+  LazyRemoteSection,
+  LazyReplySuggestionsSection,
+  LazyResourceManagementSection,
+  LazyReverseTool,
+  LazySignerStatusCard,
+  LazySsePushSection,
+  LazyStartupSection,
+  LazyTtsProvidersCard,
+  LazyUsagePanel,
+  LazyVersionSection,
+  LazyWeqAssistantSettingsSection,
+} from './settings/lazyPages';
 
 import {
+  SettingsPageLoading,
   SettingsWorkspace,
   type SettingsWorkspaceProps,
   type SettingsPageContentProps,
@@ -132,13 +139,13 @@ const SETTINGS_PAGE_RENDERERS: Record<
   overview: (_, __, hasFeedbackDraft) => (
     <OverviewSettingsSection hasFeedbackDraft={hasFeedbackDraft} />
   ),
-  startup: () => <StartupSection />,
+  startup: () => <LazyStartupSection />,
   appearance: () => <AppearanceSection page="appearance" />,
-  home: () => <HomeSettingsSection />,
-  global: () => <GlobalSettingsSection />,
+  home: () => <LazyHomeSettingsSection />,
+  global: () => <LazyGlobalSettingsSection />,
   'main-navigation': () => <MainNavigationSettings />,
   contacts: () => <ContactAppearanceSettings />,
-  privacy: () => <PrivacySection />,
+  privacy: () => <LazyPrivacySection />,
   'chat-messages': () => <AppearanceSection page="chat-messages" />,
   'message-display': () => <AppearanceSection page="message-display" />,
   'message-content': () => <AppearanceSection page="message-content" />,
@@ -148,42 +155,42 @@ const SETTINGS_PAGE_RENDERERS: Record<
       <SectionHeader title={SETTINGS_PAGE_LABELS['anti-recall']} page="anti-recall" />
     </div>
   ),
-  'contact-card': () => <ContactCardSettings />,
-  'call-recording': () => <CallRecordingSection />,
-  qzone: () => <QzoneSettingsSection />,
-  mail: () => <MailSettingsSection />,
-  'enhancement-packs': () => <EnhancementPacksSection />,
-  recognition: () => <RecognitionSettingsSection />,
-  'weq-assistant': () => <WeqAssistantSettingsSection />,
-  'reply-suggestions': () => <ReplySuggestionsSection />,
-  'intent-sense': () => <IntentSenseSection />,
-  'interaction-profile': () => <InteractionProfileSection />,
+  'contact-card': () => <LazyContactCardSettings />,
+  'call-recording': () => <LazyCallRecordingSection />,
+  qzone: () => <LazyQzoneSettingsSection />,
+  mail: () => <LazyMailSettingsSection />,
+  'enhancement-packs': () => <LazyEnhancementPacksSection />,
+  recognition: () => <LazyRecognitionSettingsSection />,
+  'weq-assistant': () => <LazyWeqAssistantSettingsSection />,
+  'reply-suggestions': () => <LazyReplySuggestionsSection />,
+  'intent-sense': () => <LazyIntentSenseSection />,
+  'interaction-profile': () => <LazyInteractionProfileSection />,
   agentlab: () => (
     <>
-      <AgentLabSection />
+      <LazyAgentLabSection />
       <div className="weq-set">
-        <TtsProvidersCard />
+        <LazyTtsProvidersCard />
       </div>
     </>
   ),
   'model-usage': (_, target) => (
     <ModelUsageSection initialPeriod={target?.apiUsagePeriod} key={target?.apiUsagePeriod} />
   ),
-  account: () => <AccountBasicsSection />,
+  account: () => <LazyAccountBasicsSection />,
   'long-term-authorization': () => (
     <div className="weq-set">
       <SectionHeader
         page="long-term-authorization"
         title={SETTINGS_PAGE_LABELS['long-term-authorization']}
       />
-      <LongTermAuthorizationSection />
+      <LazyLongTermAuthorizationSection />
     </div>
   ),
   credentials: (onOpen) => (
-    <AccountBasicsSection
+    <LazyAccountBasicsSection
       page="credentials"
       databaseKeyTools={
-        <DataMaintenanceSection
+        <LazyDataMaintenanceSection
           title={null}
           onOpen={onOpen}
           tools={['key-scan', 'other-device-key']}
@@ -195,32 +202,32 @@ const SETTINGS_PAGE_RENDERERS: Record<
     <div className="weq-set">
       <SectionHeader title={SETTINGS_PAGE_LABELS['qq-accounts']} page="qq-accounts" />
       <div data-setting-id="qq-accounts">
-        <LoginAccountPanel />
+        <LazyLoginAccountPanel />
       </div>
     </div>
   ),
-  accounts: () => <GlobalSettingsSection section="accounts" />,
-  'browser-access': () => <BrowserAccessSection />,
-  remote: () => <RemoteSection />,
-  mcp: () => <McpServerSection />,
-  onebot: () => <OneBotSection />,
-  sse: () => <SsePushSection />,
-  assistant: () => <AssistantSection />,
+  accounts: () => <LazyGlobalSettingsSection section="accounts" />,
+  'browser-access': () => <LazyBrowserAccessSection />,
+  remote: () => <LazyRemoteSection />,
+  mcp: () => <LazyMcpServerSection />,
+  onebot: () => <LazyOneBotSection />,
+  sse: () => <LazySsePushSection />,
+  assistant: () => <LazyAssistantSection />,
   'resource-loading': () => (
     <>
-      <GlobalSettingsSection section="network" />
-      <AccountBasicsSection page="media" heading={false} />
-      <ExternalRkeySection />
+      <LazyGlobalSettingsSection section="network" />
+      <LazyAccountBasicsSection page="media" heading={false} />
+      <LazyExternalRkeySection />
     </>
   ),
   'data-saver': () => (
     <div className="weq-set">
       <SectionHeader title={SETTINGS_PAGE_LABELS['data-saver']} page="data-saver" />
-      <DataSaverSettings />
+      <LazyDataSaverSettings />
     </div>
   ),
   'qq-storage': (_, target) => (
-    <ResourceManagementSection
+    <LazyResourceManagementSection
       favoriteRevision={target?.settingId === 'favorite-emoji' ? target.revision : undefined}
     />
   ),
@@ -229,17 +236,17 @@ const SETTINGS_PAGE_RENDERERS: Record<
       <div className="weq-set">
         <SectionHeader title="WeQ 存储管理" page="weq-storage" />
       </div>
-      <GlobalSettingsSection section="storage" heading={false} />
+      <LazyGlobalSettingsSection section="storage" heading={false} />
     </>
   ),
-  'database-management': (onOpen) => <DatabaseManagementSection onOpen={onOpen} />,
-  backup: () => <BackupSection />,
+  'database-management': (onOpen) => <LazyDatabaseManagementSection onOpen={onOpen} />,
+  backup: () => <LazyBackupSection />,
   diagnostics: (onOpen) => <DiagnosticsSettingsSection onOpen={onOpen} />,
-  logs: () => <LogPerformanceSettings />,
-  version: () => <VersionSection />,
-  faq: () => <HelpSection page="faq" />,
+  logs: () => <LazyLogPerformanceSettings />,
+  version: () => <LazyVersionSection />,
+  faq: () => <LazyHelpSection page="faq" />,
   feedback: (_, __, ___, onOpenJoinedProjectGroup) => (
-    <HelpSection page="feedback" onOpenJoinedProjectGroup={onOpenJoinedProjectGroup} />
+    <LazyHelpSection page="feedback" onOpenJoinedProjectGroup={onOpenJoinedProjectGroup} />
   ),
 };
 
@@ -295,67 +302,56 @@ export function SettingsPageContent({
           <SettingsNotificationSource section={activePage}>
             <SettingsScopeContext.Provider value={settingsScopeFor(activePage)}>
               <SettingsNavigateContext.Provider value={navigateToSetting}>
-                {accountOnlyDetail ? (
-                  <div className="weq-set">
-                    <SectionHeader
-                      title={SETTINGS_PAGE_LABELS[activePage]}
-                      page={activePage}
-                      pageReset={false}
-                    />
-                    <Card>
-                      <EmptyState
-                        icon={<UserRound />}
-                        title="先打开 QQ 账号"
-                        body={accountOnlyDetail}
-                        action={
-                          <button
-                            type="button"
-                            className="weq-set-btn weq-set-btn-primary"
-                            onClick={requestClose}
-                          >
-                            返回账号列表
-                          </button>
-                        }
+                <Suspense fallback={<SettingsPageLoading activePage={activePage} />}>
+                  {accountOnlyDetail ? (
+                    <div className="weq-set">
+                      <SectionHeader
+                        title={SETTINGS_PAGE_LABELS[activePage]}
+                        page={activePage}
+                        pageReset={false}
                       />
-                    </Card>
-                  </div>
-                ) : activePage === 'anti-recall' ? (
-                  <>
-                    {SETTINGS_PAGE_RENDERERS[activePage](onOpenMaintenance)}
-                    <SettingsScopeContext.Provider value={null}>
-                      <AntiRecallDialog
-                        embedded
-                        onClose={() => {}}
-                        onOpenRecalls={onOpenRecalls}
-                        recallDetails={recallDetails}
-                        onCloseRecalls={onCloseRecalls}
-                        isCurrentSource={isCurrentSource}
-                      />
-                    </SettingsScopeContext.Provider>
-                  </>
-                ) : activePage === 'global' ? (
-                  <GlobalSettingsSection
-                    notificationTarget={linkedTarget ?? searchTarget}
-                    recallNotifications={
-                      <AntiRecallDialog
-                        embedded
-                        section="notifications"
-                        onClose={() => {}}
-                        onOpenRecalls={onOpenRecalls}
-                        isCurrentSource={isCurrentSource}
-                        notificationConversation={searchTarget?.conversation}
-                        notificationRevision={searchTarget?.revision}
-                      />
-                    }
-                  />
-                ) : (
-                  SETTINGS_PAGE_RENDERERS[activePage](
-                    onOpenMaintenance,
-                    linkedTarget ?? searchTarget,
-                    hasFeedbackDraft,
-                    onOpenJoinedProjectGroup,
-                  )
-                )}
+                      <Card>
+                        <EmptyState
+                          icon={<UserRound />}
+                          title="先打开 QQ 账号"
+                          body={accountOnlyDetail}
+                          action={
+                            <button
+                              type="button"
+                              className="weq-set-btn weq-set-btn-primary"
+                              onClick={requestClose}
+                            >
+                              返回账号列表
+                            </button>
+                          }
+                        />
+                      </Card>
+                    </div>
+                  ) : activePage === 'anti-recall' ? (
+                    <>
+                      {SETTINGS_PAGE_RENDERERS[activePage](onOpenMaintenance)}
+                      <SettingsScopeContext.Provider value={null}>
+                        <LazyAntiRecallDialog
+                          embedded
+                          onClose={() => {}}
+                          onOpenRecalls={onOpenRecalls}
+                          recallDetails={recallDetails}
+                          onCloseRecalls={onCloseRecalls}
+                          isCurrentSource={isCurrentSource}
+                        />
+                      </SettingsScopeContext.Provider>
+                    </>
+                  ) : activePage === 'global' ? (
+                    <LazyGlobalSettingsSection notificationTarget={linkedTarget ?? searchTarget} />
+                  ) : (
+                    SETTINGS_PAGE_RENDERERS[activePage](
+                      onOpenMaintenance,
+                      linkedTarget ?? searchTarget,
+                      hasFeedbackDraft,
+                      onOpenJoinedProjectGroup,
+                    )
+                  )}
+                </Suspense>
               </SettingsNavigateContext.Provider>
             </SettingsScopeContext.Provider>
           </SettingsNotificationSource>
@@ -396,15 +392,15 @@ function DiagnosticsSettingsSection({
           </button>
         }
       />
-      <CallUdpTraceSettings />
-      <SignerStatusCard />
-      <AccountEnvExport disabled={beforeLogin} />
+      <LazyCallUdpTraceSettings />
+      <LazySignerStatusCard />
+      <LazyAccountEnvExport disabled={beforeLogin} />
       <Card
         title="Protobuf / JCE 逆向"
         icon={<Code2 size={15} strokeWidth={1.8} />}
         settingId="reverse-tool"
       >
-        <ReverseTool />
+        <LazyReverseTool />
       </Card>
     </div>
   );
@@ -414,7 +410,7 @@ function ModelUsageSection({ initialPeriod }: { initialPeriod?: '24h' }): ReactE
   return (
     <div className="weq-set weq-settings-model-usage">
       <SectionHeader title="API 用量" page="model-usage" />
-      <UsagePanel initialPeriod={initialPeriod} />
+      <LazyUsagePanel initialPeriod={initialPeriod} />
     </div>
   );
 }

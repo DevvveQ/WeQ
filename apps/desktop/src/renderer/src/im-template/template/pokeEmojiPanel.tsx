@@ -241,7 +241,7 @@ export function PokeEmojiPanel({
                   onClick={() => selectRandomFace(face)}
                 >
                   <img
-                    src={emojiUrl(String(face.faceId), 'apng', `${face.faceId}.png`)}
+                    src={emojiUrl(String(face.faceId), 'png', `${face.faceId}.png`)}
                     alt=""
                     draggable={false}
                   />

@@ -1394,6 +1394,8 @@ export const bootstrapRouter = router({
         body: z.string().max(2048),
         clickId: z.string().uuid().optional(),
         dedupeKey: z.string().max(512).optional(),
+        dismissKey: z.string().min(1).max(512).optional(),
+        containsPrivateContent: z.boolean().optional(),
       }),
     )
     .mutation(({ input }) => {
@@ -1402,9 +1404,17 @@ export const bootstrapRouter = router({
       const key = input.dedupeKey && `${input.event}:${input.dedupeKey}`;
       if (key && configuredNotificationKeys.has(key)) return false;
       const shown =
-        getHost().showMessageNotification?.({ title: input.title, body: input.body }, () => {
-          if (input.clickId) pushNotificationClick(input.clickId);
-        }) ?? false;
+        getHost().showMessageNotification?.(
+          { title: input.title, body: input.body },
+          () => {
+            if (input.clickId) pushNotificationClick(input.clickId);
+          },
+          undefined,
+          {
+            key: input.dismissKey ?? key,
+            containsPrivateContent: input.containsPrivateContent ?? false,
+          },
+        ) ?? false;
       if (shown && key) {
         configuredNotificationKeys.add(key);
         if (configuredNotificationKeys.size > 5000)
@@ -1412,6 +1422,14 @@ export const bootstrapRouter = router({
       }
       return shown;
     }),
+
+  dismissConfiguredNotification: procedure
+    .input(z.object({ key: z.string().min(1).max(512) }))
+    .mutation(({ input }) => getHost().dismissSystemNotification?.(input.key) ?? 0),
+
+  dismissPrivateNotifications: procedure.mutation(
+    () => getHost().dismissPrivateSystemNotifications?.() ?? 0,
+  ),
 
   consumeNotificationClick: procedure.mutation(() => consumeNotificationClick()),
   onNotificationClick: procedure.subscription(() =>

@@ -60,6 +60,8 @@ const labels: Record<string, string> = {
   interrupt: '立即补充',
   boundary: '下一步补充',
   queue: '排队发送',
+  'top-to-bottom': '从上到下',
+  'bottom-to-top': '从下到上',
 };
 const selections = new Set([
   'typing:selection',

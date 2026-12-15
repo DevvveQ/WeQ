@@ -15,6 +15,8 @@ import {
   type C2cPartition,
   type FtsContentSearchBudget,
   type SearchFtsOptions,
+  type SourceSearchPartition,
+  sortHitsNewestFirst,
   withDatabaseSignal,
   withDatabaseWorkload,
 } from '@weq/db';
@@ -85,6 +87,126 @@ export class MsgSearchService {
         signal,
       ),
     );
+  }
+
+  /**
+   * 带时间预算的正则搜索（供 MCP 等统一搜索入口复用），支持时间、发送者、会话、额外词与游标过滤。
+   */
+  private async searchRegexWithBudget(
+    kind: 'c2c' | 'group',
+    pattern: string,
+    limit: number,
+    budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
+    partition?: SourceSearchPartition,
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    const db = kind === 'group' ? this.session.groupMsgFts : this.session.buddyMsgFts;
+    const { budgetSignal, callerSignal } = budget;
+    const budgetExpired = () => Boolean(budgetSignal?.aborted && !callerSignal?.aborted);
+    const activeSignals = [callerSignal, budgetSignal].filter((s): s is AbortSignal => Boolean(s));
+    const scanSignal = activeSignals.length > 1 ? AbortSignal.any(activeSignals) : activeSignals[0];
+
+    callerSignal?.throwIfAborted();
+    if (budgetExpired()) return { hits: [], timedOut: true };
+
+    const hits: BuddyMsgFtsHit[] = [];
+    let timedOut = false;
+    let cursor: string | undefined;
+    try {
+      await searchWithSignal(scanSignal, () =>
+        withMessageRegex(
+          pattern,
+          async (match) => {
+            for (;;) {
+              callerSignal?.throwIfAborted();
+              if (budgetExpired()) {
+                timedOut = true;
+                break;
+              }
+              const rows = await db.regexRows(cursor, {
+                partition,
+                bounds: options.bounds,
+                limit: 256,
+              });
+              if (!rows.length) break;
+              const texts = rows.flatMap((row) => [row.content, row.fileName || '']);
+              const matches = await match(texts);
+              for (const [i, row] of rows.entries()) {
+                cursor = row.rowId;
+                const matchedContent = Boolean(row.content && matches[i * 2]);
+                const matchedFile = Boolean(row.fileName && matches[i * 2 + 1]);
+                if (!matchedContent && !matchedFile) continue;
+                const { rowId: _rowId, ...hit } = row;
+                hits.push(hit);
+                if (hits.length >= limit) return;
+              }
+              if (rows.length < 256) break;
+            }
+          },
+          scanSignal,
+        ),
+      );
+    } catch (error) {
+      if (budgetExpired()) {
+        timedOut = true;
+      } else {
+        throw error;
+      }
+    }
+    const ordered = sortHitsNewestFirst(hits).slice(0, limit);
+    return { hits: ordered, timedOut };
+  }
+
+  /** 带时间预算的私聊正则检索。 */
+  searchBuddyRegexWithBudget(
+    pattern: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    return this.searchRegexWithBudget('c2c', pattern, limit, budget, options);
+  }
+
+  /** 带时间预算的群聊正则检索。 */
+  searchGroupRegexWithBudget(
+    pattern: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    return this.searchRegexWithBudget('group', pattern, limit, budget, options);
+  }
+
+  /** 带时间预算的单私聊会话正则检索。 */
+  searchInBuddyConversationRegexWithBudget(
+    targetUid: string,
+    pattern: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    const part = this.c2cPartition(targetUid);
+    const partition: SourceSearchPartition =
+      'sortNo' in part
+        ? { column: '40027', value: part.sortNo }
+        : 'appId' in part
+          ? { column: '40035', value: part.appId }
+          : { column: '40021', value: part.uid };
+    return this.searchRegexWithBudget('c2c', pattern, limit, budget, options, partition);
+  }
+
+  /** 带时间预算的单群聊会话正则检索。 */
+  searchInGroupConversationRegexWithBudget(
+    groupCode: string,
+    pattern: string,
+    limit = 20,
+    budget: FtsContentSearchBudget = {},
+    options: SearchFtsOptions = {},
+  ): Promise<{ hits: BuddyMsgFtsHit[]; timedOut: boolean }> {
+    return this.searchRegexWithBudget('group', pattern, limit, budget, options, {
+      column: '40027',
+      value: groupCode,
+    });
   }
 
   /**

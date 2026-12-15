@@ -56,8 +56,14 @@ html[data-theme='dark'] .weq-mail-workspace {
 }
 .weq-mail-workspace button:focus-visible,
 .weq-mail-workspace input:focus-visible,
-.weq-mail-workspace textarea:focus-visible,
-.weq-mail-rich-editor:focus-visible {
+.weq-mail-workspace textarea:focus-visible {
+  outline: 2px solid var(--mail-accent-ink);
+  outline-offset: 1px;
+}
+.weq-mail-rich-editor:focus {
+  outline: none;
+}
+:where(:root:not([data-weq-input-modality='pointer'])) .weq-mail-rich-editor:focus-visible {
   outline: 2px solid var(--mail-accent-ink);
   outline-offset: 1px;
 }

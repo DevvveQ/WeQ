@@ -10,6 +10,9 @@ const state = vi.hoisted(() => ({
   configId: 'source-a',
   remark: '原备注' as string | null,
   friend: true,
+  canEditRemark: false,
+  remarkGroupId: null as number | null,
+  peerUin: '20002' as string | null,
   confirm: vi.fn(async () => true),
   write: vi.fn(async (_input: unknown): Promise<QQWriteOutcome> => ({ state: 'accepted' })),
   refetch: vi.fn(
@@ -62,7 +65,14 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         },
         peerState: {
           useQuery: () => ({
-            data: { remark: state.remark, friend: state.friend },
+            data: {
+              remark: state.remark,
+              friend: state.friend,
+              friendUin: state.friend ? state.peerUin : null,
+              peerUin: state.peerUin,
+              canEditRemark: state.friend || state.canEditRemark,
+              remarkGroupId: state.remarkGroupId,
+            },
             refetch: state.refetch,
           }),
         },
@@ -78,6 +88,9 @@ beforeEach(() => {
   state.configId = 'source-a';
   state.remark = '原备注';
   state.friend = true;
+  state.canEditRemark = false;
+  state.remarkGroupId = null;
+  state.peerUin = '20002';
   state.write.mockReset().mockImplementation(async (input) => {
     if (input && typeof input === 'object' && 'remark' in input && typeof input.remark === 'string')
       state.remark = input.remark;
@@ -121,7 +134,7 @@ function fixture(kind: 'group' | 'c2c') {
     host.remove();
   });
   render();
-  return { host, render, close, invalidateSpy };
+  return { host, render, close, invalidateSpy, queryClient };
 }
 function input(host: HTMLElement, value: string) {
   const node = host.querySelector('input')!;
@@ -165,10 +178,45 @@ describe('右键备注编辑器', () => {
   );
   it.each(['group', 'c2c'] as const)('%s 清空备注后读回返回 null 仍视为已清空', async (kind) => {
     const f = fixture(kind);
+    const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+    if (kind === 'c2c') {
+      f.queryClient.setQueryData(['contact-cloud-name', binding, 'user', '20002'], {
+        name: '昵称',
+        remark: '原备注',
+      });
+      f.queryClient.setQueryData(['contact-profile', '10001', 'source-a', 'u_peer'], {
+        uid: 'u_peer',
+        uin: '20002',
+        remark: '原备注',
+      });
+    } else {
+      f.queryClient.setQueryData(['group-profile', binding, '123'], {
+        groupCode: '123',
+        remark: '原备注',
+      });
+    }
     state.refetch.mockResolvedValueOnce({ error: null, data: { remark: null } });
     input(f.host, '');
     await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label^="保存"]')!.click());
     expect(state.lastReadback).toBe(true);
+    if (kind === 'c2c') {
+      expect(f.queryClient.getQueryData(['contact-cloud-name', binding, 'user', '20002'])).toEqual({
+        name: '昵称',
+        remark: '',
+      });
+      expect(
+        f.queryClient.getQueryData(['contact-profile', '10001', 'source-a', 'u_peer']),
+      ).toEqual({
+        uid: 'u_peer',
+        uin: '20002',
+        remark: '',
+      });
+    } else {
+      expect(f.queryClient.getQueryData(['group-profile', binding, '123'])).toEqual({
+        groupCode: '123',
+        remark: '',
+      });
+    }
   });
   it('未保存的修改关闭前确认，同号切数据源不保留旧草稿', async () => {
     const f = fixture('c2c');
@@ -183,10 +231,39 @@ describe('右键备注编辑器', () => {
     expect(f.host.querySelector('input')!.value).toBe('原备注');
     expect(state.write).not.toHaveBeenCalled();
   });
-  it('不是好友时不提供可用的备注写入', () => {
+  it('不是好友且无共同群上下文时不提供可用的备注写入', () => {
     state.friend = false;
+    state.canEditRemark = false;
     const f = fixture('c2c');
     expect(f.host.querySelector('input')!.disabled).toBe(true);
     expect(f.host.querySelector<HTMLButtonElement>('[aria-label^="保存"]')!.disabled).toBe(true);
+  });
+  it('同群或临时会话非好友可编辑备注、透传群号并同步名片缓存', async () => {
+    state.friend = false;
+    state.canEditRemark = true;
+    state.remarkGroupId = 987654;
+    state.peerUin = '30003';
+    const f = fixture('c2c');
+    const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' };
+    f.queryClient.setQueryData(['contact-cloud-name', binding, 'user', '30003'], {
+      name: '群友昵称',
+      remark: '原备注',
+    });
+    expect(f.host.querySelector('input')!.disabled).toBe(false);
+    input(f.host, '群友新备注');
+    await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label^="保存"]')!.click());
+    expect(state.write).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedAccountUin: '10001',
+        expectedAccountConfigId: 'source-a',
+        uid: 'u_peer',
+        remark: '群友新备注',
+        groupId: 987654,
+      }),
+    );
+    expect(f.queryClient.getQueryData(['contact-cloud-name', binding, 'user', '30003'])).toEqual({
+      name: '群友昵称',
+      remark: '群友新备注',
+    });
   });
 });

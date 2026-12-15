@@ -197,6 +197,30 @@ export class GuildDirectMsgDb {
     return rows.map(rowToGuildDirectMsg);
   }
 
+  /** 按发送时间窗倒序分页读取单会话频道私聊记录（日历原地预览用，从当日最晚向上翻页）。 */
+  async listByTimeRange(
+    nodeId: bigint,
+    range: { start: number; end: number },
+    cursor?: { time: bigint; id: bigint },
+    limit = 50,
+  ): Promise<GuildDirectMsg[]> {
+    const where = ['"40027" = ?', '"40050" >= ?', '"40050" <= ?'];
+    const params: SqlValue[] = [nodeId, BigInt(range.start), BigInt(range.end)];
+    if (cursor) {
+      where.push('("40050", "40001") < (?, ?)');
+      params.push(cursor.time, cursor.id);
+    }
+    params.push(BigInt(limit));
+    const rows = await this.qq.query(
+      `SELECT ${SELECT_COLUMNS} FROM guild_msg_table
+        WHERE ${where.join(' AND ')}
+        ORDER BY "40050" DESC, "40001" DESC
+        LIMIT ?`,
+      params,
+    );
+    return rows.map(rowToGuildDirectMsg);
+  }
+
   /** Drop the cached native connection. */
   close(): void {
     this.qq.close();

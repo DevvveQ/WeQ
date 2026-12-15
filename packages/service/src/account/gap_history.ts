@@ -368,6 +368,9 @@ export class GapHistoryService {
   calendarConversations(kind: 'c2c' | 'group', convs: readonly string[]) {
     return this.cache.calendarConversations(kind, convs);
   }
+  calendarSenderGroups(uid?: string, uin?: string) {
+    return this.cache.calendarSenderGroups(uid, uin);
+  }
   calendarPage(
     kind: 'c2c' | 'group',
     conv: string,

@@ -224,7 +224,20 @@ button.weq-overview-tile:enabled:hover .weq-overview-chevron {
   font-weight: 600;
 }
 
-.weq-overview-preset-name > svg {
+.weq-overview-preset-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.weq-overview-preset-title > svg {
+  flex: none;
+  color: var(--weq-accent-effective);
+}
+
+.weq-overview-preset-check {
+  display: inline-flex;
   flex: none;
   color: var(--weq-accent-effective);
 }

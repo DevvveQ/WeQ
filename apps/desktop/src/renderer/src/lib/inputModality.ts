@@ -10,29 +10,49 @@
  */
 const ATTRIBUTE = 'data-weq-input-modality';
 
-type Modality = 'keyboard' | 'pointer';
+export type InputModality = 'keyboard' | 'pointer';
+
+export function getInputModality(targetDocument?: Document): InputModality {
+  const doc = targetDocument ?? (typeof document !== 'undefined' ? document : undefined);
+  return doc?.documentElement.getAttribute(ATTRIBUTE) === 'keyboard' ? 'keyboard' : 'pointer';
+}
+
+/** 供测试或特殊入口手动同步（正常使用无需调用）。 */
+export function setInputModality(value: InputModality, targetDocument?: Document): void {
+  const doc = targetDocument ?? (typeof document !== 'undefined' ? document : undefined);
+  doc?.documentElement.setAttribute(ATTRIBUTE, value);
+}
+
+/** 在指定文档上初始化并监听最近一次输入方式，返回清理函数。 */
+export function installInputModality(
+  targetDocument: Document,
+  initial: InputModality = getInputModality(),
+): () => void {
+  const set = (value: InputModality) =>
+    targetDocument.documentElement.setAttribute(ATTRIBUTE, value);
+  set(initial);
+  const markPointer = () => set('pointer');
+  const markKeyboard = (event: KeyboardEvent) => {
+    if (event.key === 'Tab') set('keyboard');
+  };
+  targetDocument.addEventListener('pointerdown', markPointer, { capture: true, passive: true });
+  targetDocument.addEventListener('mousedown', markPointer, { capture: true, passive: true });
+  targetDocument.addEventListener('contextmenu', markPointer, { capture: true, passive: true });
+  targetDocument.addEventListener('keydown', markKeyboard, true);
+  return () => {
+    targetDocument.removeEventListener('pointerdown', markPointer, true);
+    targetDocument.removeEventListener('mousedown', markPointer, true);
+    targetDocument.removeEventListener('contextmenu', markPointer, true);
+    targetDocument.removeEventListener('keydown', markKeyboard, true);
+  };
+}
 
 let installed = false;
 
 function install(): void {
   if (installed || typeof document === 'undefined') return;
   installed = true;
-  const root = document.documentElement;
-  const set = (value: Modality) => root.setAttribute(ATTRIBUTE, value);
-  set('pointer');
-  document.addEventListener('pointerdown', () => set('pointer'), { capture: true, passive: true });
-  document.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key === 'Tab') set('keyboard');
-    },
-    true,
-  );
+  installInputModality(document, 'pointer');
 }
 
 install();
-
-/** 供测试或特殊入口手动同步（正常使用无需调用）。 */
-export function setInputModality(value: Modality): void {
-  if (typeof document !== 'undefined') document.documentElement.setAttribute(ATTRIBUTE, value);
-}

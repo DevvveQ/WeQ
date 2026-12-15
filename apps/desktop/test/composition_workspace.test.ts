@@ -918,15 +918,21 @@ describe('合成工作窗口', () => {
         mall.click();
       });
       expect(owner.querySelector('[aria-label="选择装扮"]')).not.toBeNull();
+      const card = owner.querySelector<HTMLElement>('[aria-label="选择装扮"]')!;
       const back = owner.querySelector<HTMLButtonElement>('.weq-mf-mall-card button')!;
+      expect(owner.activeElement).toBe(card);
+      const dispatchTab = (target: Element) => {
+        const tab = new popup.KeyboardEvent('keydown', {
+          key: 'Tab',
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => target.dispatchEvent(tab));
+        return tab;
+      };
+      expect(dispatchTab(card).defaultPrevented).toBe(true);
       expect(owner.activeElement).toBe(back);
-      const tab = new popup.KeyboardEvent('keydown', {
-        key: 'Tab',
-        bubbles: true,
-        cancelable: true,
-      });
-      act(() => back.dispatchEvent(tab));
-      expect(tab.defaultPrevented).toBe(true);
+      expect(dispatchTab(back).defaultPrevented).toBe(true);
       expect(owner.activeElement).toBe(back);
       act(() =>
         owner.dispatchEvent(new popup.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),

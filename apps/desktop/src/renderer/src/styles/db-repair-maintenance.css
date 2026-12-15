@@ -155,7 +155,8 @@ html[data-theme='dark'] .weq-dbm {
   cursor: pointer;
 }
 
-.weq-dbm-state:is(:hover, :focus-visible) {
+.weq-dbm-state:hover,
+:where(:root:not([data-weq-input-modality='pointer'])) .weq-dbm-state:focus-visible {
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
@@ -781,7 +782,8 @@ button.weq-dbm-db:hover,
   cursor: pointer;
 }
 
-.weq-dbm-db:has(.weq-dbm-db-input:focus-visible) {
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-dbm-db:has(.weq-dbm-db-input:focus-visible) {
   outline: 2px solid var(--weq-accent-effective);
 }
 

@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Storage } from 'happy-dom';
 import { DEFAULT_APP_SETTINGS } from '@weq/service';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SettingsDialog, type SectionId } from '../src/renderer/src/components/SettingsDialog';
+import { preloadAllSettingsPages } from '../src/renderer/src/components/settings/lazyPages';
 import { HelpSection } from '../src/renderer/src/components/settings/HelpSection';
 import type { SettingsSearchTarget } from '../src/renderer/src/components/settings/searchTarget';
 import { useUpdateStore } from '../src/renderer/src/state/update';
@@ -78,6 +79,10 @@ vi.mock('../src/renderer/src/components/settings/FaqPanel', () => ({
 vi.mock('../src/renderer/src/components/settings/BugReportPanel', () => ({
   BugReportPanel: () => '合成反馈表单',
 }));
+
+beforeAll(async () => {
+  await preloadAllSettingsPages();
+}, 60_000);
 
 afterEach(() => {
   conditional.settings = undefined;
@@ -432,7 +437,9 @@ describe('设置归位后的实际页面', () => {
     const f = mount('chat-messages');
     try {
       expect(f.body().querySelector('[role="tablist"]')).toBeNull();
-      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe('消息');
+      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
+        '会话列表',
+      );
       expect(f.body().querySelector('[data-setting-id="read-sync"]')).toBeNull();
       expect(f.body().querySelector('[data-setting-id="clear-local-read-records"]')).toBeNull();
       expect(f.body().querySelector('[data-setting-id="message-system-notifications"]')).toBeNull();
@@ -523,8 +530,10 @@ describe('设置归位后的实际页面', () => {
         f.body().querySelector('[data-search-highlight]')?.getAttribute('data-setting-id'),
       ).toBe('link-screenshot');
       const tabs = [...f.host.querySelectorAll<HTMLButtonElement>('.weq-settings-nav-item')];
-      act(() => tabs.find((tab) => tab.textContent === '消息')!.click());
-      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe('消息');
+      act(() => tabs.find((tab) => tab.textContent === '会话列表')!.click());
+      expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
+        '会话列表',
+      );
       expect(f.body().querySelector('[data-setting-id="link-screenshot"]')).toBeNull();
       f.render('chat-messages', { ...target, revision: 2 });
       expect(
@@ -605,7 +614,7 @@ describe('设置归位后的实际页面', () => {
     ['message-display', '显示消息汇总红点', 'message-unread-badge', '主导航'],
     ['main-navigation', '联系人导航未读角标', 'contact-navigation-badge', '主导航'],
     ['notification-badges', '应用图标未读角标', 'application-unread-badge', '通知与提醒'],
-    ['notification-badges', '好友与群通知未读角标', 'contact-request-badge', '联系人'],
+    ['notification-badges', '好友与群通知未读角标', 'contact-request-badge', '联系人页'],
     ['chat-messages', '纯文本消息自动渲染为 Markdown', 'text-markdown', '消息显示'],
     ['chat-messages', '语音消息自动转文字', 'auto-transcribe-voice', '消息显示'],
     ['chat-messages', '图片预览内存预算', 'chat-image-cache', '资源加载'],

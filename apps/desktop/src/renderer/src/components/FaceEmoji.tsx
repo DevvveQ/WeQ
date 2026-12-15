@@ -147,6 +147,7 @@ export function FaceEmoji({
   }
 
   const idStr = String(faceId);
+  const staticSrc = emojiUrl(idStr, 'png', `${faceId}.png`);
   const apngSrc = emojiUrl(idStr, 'apng', `${faceId}.png`);
 
   // subType=5 poke faces: static PNG from the bundled pokeemoji set. Ids run
@@ -183,6 +184,7 @@ export function FaceEmoji({
         key={sources.join('|')}
         sources={sources}
         loop={!HOLD_RESULT_FACES.has(faceId)}
+        placeholderSrc={staticSrc}
         fallbackSrc={apngSrc}
         label={label}
         style={boxStyle}
@@ -200,6 +202,7 @@ export function FaceEmoji({
         key={apngSrc}
         sources={[emojiUrl(idStr, 'lottie', `${faceId}.json`)]}
         loop
+        placeholderSrc={staticSrc}
         fallbackSrc={apngSrc}
         label={label}
         style={boxStyle}
@@ -211,7 +214,7 @@ export function FaceEmoji({
 
   return (
     <FaceImage
-      src={apngSrc}
+      src={staticSrc}
       label={label}
       style={boxStyle}
       className={className}
@@ -458,6 +461,7 @@ function FaceImage({
 function FaceLottie({
   sources,
   loop = false,
+  placeholderSrc,
   fallbackSrc,
   label,
   style,
@@ -468,6 +472,8 @@ function FaceLottie({
   sources: string[];
   /** 最后一段是否持续循环。 */
   loop?: boolean;
+  /** 首帧就绪前先展示的轻量静态底图，消除排队或加载时的空白占位。 */
+  placeholderSrc?: string;
   fallbackSrc?: string;
   label: string;
   style?: { width: string; height: string };
@@ -477,6 +483,8 @@ function FaceLottie({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
+  const [hasFrame, setHasFrame] = useState(false);
+  const [placeholderBroken, setPlaceholderBroken] = useState(false);
   const [aspectRatio, setAspectRatio] = useState(1);
   const active = useLottieActive(containerRef, !failed);
   const [index, setIndex] = useState(0);
@@ -517,6 +525,9 @@ function FaceLottie({
       },
       onFrame(frame) {
         position.current.frame = frame;
+      },
+      onFirstFrame() {
+        if (!cancelled) setHasFrame(true);
       },
       onComplete() {
         if (cancelled) return;
@@ -563,6 +574,17 @@ function FaceLottie({
       title={label}
     >
       <canvas ref={canvasRef} width={0} height={0} aria-hidden="true" />
+      {!hasFrame && placeholderSrc && !placeholderBroken ? (
+        <img
+          className="face-emoji-lottie-placeholder"
+          src={placeholderSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          decoding="async"
+          onError={() => setPlaceholderBroken(true)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { isTemporaryGroupFile } from '@weq/service/qq-permissions';
 import { NumericText } from './NumericText';
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -9,6 +10,7 @@ import {
   type DragEvent,
   type ReactNode,
 } from 'react';
+import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowLeft,
   ArrowDown,
@@ -207,11 +209,38 @@ function GroupFileManagerBody({
       setDropTarget(null);
     }
   }, [active]);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const deferredQuery = useDeferredValue(query);
   const all = useMemo(() => groupFileEntries(files, folders, '', 'name'), [files, folders]);
   const rows = useMemo(
-    () => groupFileEntries(files, folders, query, sort, order),
-    [files, folders, query, sort, order],
+    () => groupFileEntries(files, folders, deferredQuery, sort, order),
+    [files, folders, deferredQuery, sort, order],
   );
+  const rowVirtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => tableScrollRef.current,
+    getItemKey: (index) => rows[index]!.key,
+    estimateSize: () => 48,
+    overscan: 10,
+    initialRect: { width: 0, height: 640 },
+    observeElementRect: (instance, update) =>
+      observeElementRect(instance, (rect) => {
+        if (rect.height > 0) update(rect);
+      }),
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  useEffect(() => {
+    if (!highlightedFileId) return;
+    const index = rows.findIndex(
+      (row) => row.kind === 'file' && row.file.fileId === highlightedFileId,
+    );
+    if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: 'center' });
+  }, [highlightedFileId, rows, rowVirtualizer]);
+  const paddingTop = virtualRows.length > 0 ? virtualRows[0]!.start : 0;
+  const paddingBottom =
+    virtualRows.length > 0
+      ? Math.max(0, rowVirtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end)
+      : 0;
   const chosen = all.filter((row) => selected.has(row.key));
   const manageable = (row: GroupFileEntryRow, action: 'delete' | 'rename' | 'move' = 'delete') =>
     canManageGroupFile(row, manager, permissions.data?.selfUin, action);
@@ -1002,6 +1031,7 @@ function GroupFileManagerBody({
         </div>
       )}
       <div
+        ref={tableScrollRef}
         className="weq-file-manager-table-scroll"
         tabIndex={0}
         role="region"
@@ -1043,209 +1073,224 @@ function GroupFileManagerBody({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr
-                {...multi.itemProps(row.key)}
-                key={row.key}
-                data-file-id={row.kind === 'file' ? row.file.fileId : undefined}
-                aria-selected={selected.has(row.key)}
-                className={cn(
-                  row.kind === 'file' && row.file.fileId === highlightedFileId
-                    ? 'is-search-hit'
-                    : undefined,
-                  dropTarget === row.key && 'is-drop-target',
-                )}
-                draggable={row.kind === 'file' && manageable(row, 'move') && !locked}
-                onDragStart={(event) => {
-                  if (row.kind !== 'file' || !a.binding) return;
-                  if (
-                    selected.has(row.key) &&
-                    chosen.some((item) => item.kind !== 'file' || !manageable(item, 'move'))
-                  ) {
-                    event.preventDefault();
-                    setError('选择包含文件夹或无权移动的文件');
-                    return;
-                  }
-                  const keys = selected.has(row.key)
-                    ? chosen.filter((item) => item.kind === 'file').map((item) => item.key)
-                    : [row.key];
-                  if (!selected.has(row.key)) selectOne(row.key);
-                  event.dataTransfer.setData(
-                    GROUP_FILE_DRAG_TYPE,
-                    JSON.stringify({
-                      version: 1,
-                      groupId,
-                      directory,
-                      uin: a.binding.expectedAccountUin,
-                      configId: a.binding.expectedAccountConfigId,
-                      ids: keys.map((key) => key.slice(5)),
-                    }),
-                  );
-                  event.dataTransfer.effectAllowed = 'move';
-                }}
-                onDragOver={(event) => {
-                  if (
-                    row.kind === 'folder' &&
-                    !locked &&
-                    (event.dataTransfer.types.includes(GROUP_FILE_DRAG_TYPE) ||
-                      event.dataTransfer.types.includes('Files'))
-                  ) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    event.dataTransfer.dropEffect = event.dataTransfer.types.includes(
+            {paddingTop > 0 ? (
+              <tr aria-hidden="true" style={{ height: paddingTop }}>
+                <td colSpan={6} style={{ padding: 0, border: 0 }} />
+              </tr>
+            ) : null}
+            {virtualRows.map((virtualRow) => {
+              const row = rows[virtualRow.index]!;
+              return (
+                <tr
+                  {...multi.itemProps(row.key)}
+                  key={row.key}
+                  data-file-id={row.kind === 'file' ? row.file.fileId : undefined}
+                  aria-selected={selected.has(row.key)}
+                  className={cn(
+                    row.kind === 'file' && row.file.fileId === highlightedFileId
+                      ? 'is-search-hit'
+                      : undefined,
+                    dropTarget === row.key && 'is-drop-target',
+                  )}
+                  draggable={row.kind === 'file' && manageable(row, 'move') && !locked}
+                  onDragStart={(event) => {
+                    if (row.kind !== 'file' || !a.binding) return;
+                    if (
+                      selected.has(row.key) &&
+                      chosen.some((item) => item.kind !== 'file' || !manageable(item, 'move'))
+                    ) {
+                      event.preventDefault();
+                      setError('选择包含文件夹或无权移动的文件');
+                      return;
+                    }
+                    const keys = selected.has(row.key)
+                      ? chosen.filter((item) => item.kind === 'file').map((item) => item.key)
+                      : [row.key];
+                    if (!selected.has(row.key)) selectOne(row.key);
+                    event.dataTransfer.setData(
                       GROUP_FILE_DRAG_TYPE,
+                      JSON.stringify({
+                        version: 1,
+                        groupId,
+                        directory,
+                        uin: a.binding.expectedAccountUin,
+                        configId: a.binding.expectedAccountConfigId,
+                        ids: keys.map((key) => key.slice(5)),
+                      }),
+                    );
+                    event.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragOver={(event) => {
+                    if (
+                      row.kind === 'folder' &&
+                      !locked &&
+                      (event.dataTransfer.types.includes(GROUP_FILE_DRAG_TYPE) ||
+                        event.dataTransfer.types.includes('Files'))
+                    ) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      event.dataTransfer.dropEffect = event.dataTransfer.types.includes(
+                        GROUP_FILE_DRAG_TYPE,
+                      )
+                        ? 'move'
+                        : 'copy';
+                      setDropActive(false);
+                      setDropTarget(row.key);
+                    }
+                  }}
+                  onDragLeave={(event) => {
+                    if (
+                      !(event.relatedTarget instanceof NodeClass) ||
+                      !event.currentTarget.contains(event.relatedTarget)
                     )
-                      ? 'move'
-                      : 'copy';
-                    setDropActive(false);
-                    setDropTarget(row.key);
+                      setDropTarget((old) => (old === row.key ? null : old));
+                  }}
+                  onDrop={
+                    row.kind === 'folder'
+                      ? (event) => drop(event, row.folder.folderId, row.name)
+                      : undefined
                   }
-                }}
-                onDragLeave={(event) => {
-                  if (
-                    !(event.relatedTarget instanceof NodeClass) ||
-                    !event.currentTarget.contains(event.relatedTarget)
-                  )
-                    setDropTarget((old) => (old === row.key ? null : old));
-                }}
-                onDrop={
-                  row.kind === 'folder'
-                    ? (event) => drop(event, row.folder.folderId, row.name)
-                    : undefined
-                }
-                onClick={(event) => {
-                  if (
-                    !(event.target instanceof ElementClass && event.target.closest('button,input'))
-                  )
-                    selectOne(row.key);
-                }}
-                onDoubleClick={() => {
-                  if (row.kind === 'folder' && !locked) void openFolder(row.folder);
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.target === event.currentTarget &&
-                    event.key === 'Enter' &&
-                    row.kind === 'folder' &&
-                    !locked
-                  ) {
+                  onClick={(event) => {
+                    if (
+                      !(
+                        event.target instanceof ElementClass && event.target.closest('button,input')
+                      )
+                    )
+                      selectOne(row.key);
+                  }}
+                  onDoubleClick={() => {
+                    if (row.kind === 'folder' && !locked) void openFolder(row.folder);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.target === event.currentTarget &&
+                      event.key === 'Enter' &&
+                      row.kind === 'folder' &&
+                      !locked
+                    ) {
+                      event.preventDefault();
+                      void openFolder(row.folder);
+                    }
+                  }}
+                  onContextMenu={(event) => {
                     event.preventDefault();
-                    void openFolder(row.folder);
-                  }
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  const keys = selected.has(row.key) ? [...selected] : [row.key];
-                  if (!selected.has(row.key)) selectionAnchor.current = row.key;
-                  setSelected(new Set(keys));
-                  setMenu({ x: event.clientX, y: event.clientY, keys });
-                }}
-              >
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={`选择 ${row.name}`}
-                    checked={selected.has(row.key)}
-                    disabled={loading || a.pending}
-                    onChange={() => multi.toggle(row.key)}
-                  />
-                </td>
-                <td>
-                  <div className="weq-file-manager-name">
-                    <img
-                      src={resourceForRenderDocument(
-                        fileIconUrl(row.kind === 'folder' ? 'folder.png' : fileExtIcon(row.name)),
-                        renderDocument,
-                      )}
-                      alt=""
-                      draggable={false}
+                    const keys = selected.has(row.key) ? [...selected] : [row.key];
+                    if (!selected.has(row.key)) selectionAnchor.current = row.key;
+                    setSelected(new Set(keys));
+                    setMenu({ x: event.clientX, y: event.clientY, keys });
+                  }}
+                >
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${row.name}`}
+                      checked={selected.has(row.key)}
+                      disabled={loading || a.pending}
+                      onChange={() => multi.toggle(row.key)}
                     />
-                    <span className="weq-file-manager-name-content">
+                  </td>
+                  <td>
+                    <div className="weq-file-manager-name">
+                      <img
+                        src={resourceForRenderDocument(
+                          fileIconUrl(row.kind === 'folder' ? 'folder.png' : fileExtIcon(row.name)),
+                          renderDocument,
+                        )}
+                        alt=""
+                        draggable={false}
+                      />
+                      <span className="weq-file-manager-name-content">
+                        <button
+                          type="button"
+                          title={row.name}
+                          data-privacy-sensitive
+                          disabled={loading}
+                          onClick={() =>
+                            row.kind === 'folder' ? void openFolder(row.folder) : selectOne(row.key)
+                          }
+                        >
+                          {row.name || '未命名'}
+                        </button>
+                        <small className="weq-file-manager-name-meta">
+                          <span className="weq-file-manager-size-inline">
+                            {row.kind === 'folder' ? (
+                              <NumericText>{`${row.folder.totalFileCount} 个文件`}</NumericText>
+                            ) : (
+                              <span className="weq-number weq-number-inherit">
+                                {formatSize(row.file.fileSize)}
+                              </span>
+                            )}{' '}
+                            ·{' '}
+                          </span>
+                          <span data-privacy-sensitive>
+                            {row.kind === 'folder' ? row.folder.creatorName : row.file.uploaderName}
+                          </span>
+                          {' · '}
+                          <span className="weq-number weq-number-inherit">
+                            {formatFileTime(
+                              row.kind === 'folder'
+                                ? row.folder.modifiedTime || row.folder.createTime
+                                : row.file.modifiedTime || row.file.uploadedTime,
+                            )}
+                          </span>
+                        </small>
+                        {row.kind === 'file' && row.file.expireTime > 0 && (
+                          <small className="weq-file-manager-expiry">
+                            <NumericText>{`到期 ${formatFileTime(row.file.expireTime)}`}</NumericText>
+                          </small>
+                        )}
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    {row.kind === 'folder' ? (
+                      <NumericText>{`${row.folder.totalFileCount} 个文件`}</NumericText>
+                    ) : (
+                      <span className="weq-number weq-number-inherit">
+                        {formatSize(row.file.fileSize)}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <span data-privacy-sensitive>
+                      {row.kind === 'folder' ? row.folder.creatorName : row.file.uploaderName}
+                    </span>
+                  </td>
+                  <td>
+                    <span className="weq-number weq-number-inherit">
+                      {formatFileTime(
+                        row.kind === 'folder'
+                          ? row.folder.modifiedTime || row.folder.createTime
+                          : row.file.modifiedTime || row.file.uploadedTime,
+                      )}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="weq-file-row-tools">
+                      {row.kind === 'file' && renderFileAction?.(row.file)}
                       <button
                         type="button"
-                        title={row.name}
-                        data-privacy-sensitive
-                        disabled={loading}
-                        onClick={() =>
-                          row.kind === 'folder' ? void openFolder(row.folder) : selectOne(row.key)
-                        }
+                        className="weq-set-iconbtn"
+                        title={`操作 ${row.name}`}
+                        aria-label={`操作 ${row.name}`}
+                        onClick={(event) => {
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          const keys = selected.has(row.key) ? [...selected] : [row.key];
+                          setMenu({ x: rect.left, y: rect.bottom, keys });
+                        }}
                       >
-                        {row.name || '未命名'}
+                        <MoreHorizontal size={16} />
                       </button>
-                      <small className="weq-file-manager-name-meta">
-                        <span className="weq-file-manager-size-inline">
-                          {row.kind === 'folder' ? (
-                            <NumericText>{`${row.folder.totalFileCount} 个文件`}</NumericText>
-                          ) : (
-                            <span className="weq-number weq-number-inherit">
-                              {formatSize(row.file.fileSize)}
-                            </span>
-                          )}{' '}
-                          ·{' '}
-                        </span>
-                        <span data-privacy-sensitive>
-                          {row.kind === 'folder' ? row.folder.creatorName : row.file.uploaderName}
-                        </span>
-                        {' · '}
-                        <span className="weq-number weq-number-inherit">
-                          {formatFileTime(
-                            row.kind === 'folder'
-                              ? row.folder.modifiedTime || row.folder.createTime
-                              : row.file.modifiedTime || row.file.uploadedTime,
-                          )}
-                        </span>
-                      </small>
-                      {row.kind === 'file' && row.file.expireTime > 0 && (
-                        <small className="weq-file-manager-expiry">
-                          <NumericText>{`到期 ${formatFileTime(row.file.expireTime)}`}</NumericText>
-                        </small>
-                      )}
-                    </span>
-                  </div>
-                </td>
-                <td>
-                  {row.kind === 'folder' ? (
-                    <NumericText>{`${row.folder.totalFileCount} 个文件`}</NumericText>
-                  ) : (
-                    <span className="weq-number weq-number-inherit">
-                      {formatSize(row.file.fileSize)}
-                    </span>
-                  )}
-                </td>
-                <td>
-                  <span data-privacy-sensitive>
-                    {row.kind === 'folder' ? row.folder.creatorName : row.file.uploaderName}
-                  </span>
-                </td>
-                <td>
-                  <span className="weq-number weq-number-inherit">
-                    {formatFileTime(
-                      row.kind === 'folder'
-                        ? row.folder.modifiedTime || row.folder.createTime
-                        : row.file.modifiedTime || row.file.uploadedTime,
-                    )}
-                  </span>
-                </td>
-                <td>
-                  <div className="weq-file-row-tools">
-                    {row.kind === 'file' && renderFileAction?.(row.file)}
-                    <button
-                      type="button"
-                      className="weq-set-iconbtn"
-                      title={`操作 ${row.name}`}
-                      aria-label={`操作 ${row.name}`}
-                      onClick={(event) => {
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        const keys = selected.has(row.key) ? [...selected] : [row.key];
-                        setMenu({ x: rect.left, y: rect.bottom, keys });
-                      }}
-                    >
-                      <MoreHorizontal size={16} />
-                    </button>
-                  </div>
-                </td>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {paddingBottom > 0 ? (
+              <tr aria-hidden="true" style={{ height: paddingBottom }}>
+                <td colSpan={6} style={{ padding: 0, border: 0 }} />
               </tr>
-            ))}
+            ) : null}
           </tbody>
         </table>
       </div>

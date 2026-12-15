@@ -6,9 +6,11 @@ import { ProfileInteractionWrites } from './profile_interactions';
 import {
   ClearFriendRemark,
   DeleteFriend,
+  FetchStrangerRemarks,
   FetchUserProfile,
   FetchRobotUinRanges,
   isRobotUin,
+  REMARK_SCENE,
   SetFriendRemark,
   SetGroupRemark,
   SetPeerPin,
@@ -16,6 +18,8 @@ import {
   GetFriendSnsPage,
   SetFriendSpecialCare,
   type FriendSnsPage,
+  type RemarkSign,
+  type StrangerRemarkItem,
   getCloudProfile,
   getCommonAttributes,
   getCommonFriendCount,
@@ -46,7 +50,16 @@ export interface AccountWriteIdentity {
   selfUid: string;
   getBuddy: (uid: string) => Promise<Buddy | null>;
   listCategories: () => Promise<Category[]>;
+  /** 解析非好友备注所需的交集来源群号（优先群临时会话来源群，其次当前共同群）。 */
+  resolveRemarkGroupId?: (uid: string) => Promise<number | null>;
   clientVersion?: () => string | Promise<string>;
+}
+
+export interface RemarkWriteContext {
+  /** 同群非好友所在群号（显式指定时优先使用）。 */
+  groupId?: number;
+  /** 临时会话非好友的签名上下文（无同群关系时使用）。 */
+  tempChat?: { c2cType: number; serviceType: number; sig: Uint8Array };
 }
 
 export interface AccountWriteOutcome {
@@ -54,11 +67,41 @@ export interface AccountWriteOutcome {
   state: 'confirmed' | 'accepted' | 'unconfirmed' | 'unchanged';
 }
 
+const ONLINE_PERSON_CACHE_MS = 5 * 60_000;
+const ONLINE_PERSON_ERROR_COOLDOWN_MS = 60_000;
+const ONLINE_PERSON_CACHE_LIMIT = 200;
+const STRANGER_REMARKS_CACHE_MS = 30_000;
+
+export interface OnlinePersonResult extends Awaited<ReturnType<typeof FetchUserProfile.invoke>> {
+  robotCandidate: boolean;
+}
+
 /** 编排账号操作及配套读回；不写 QQ 原库、不自动重发写请求。 */
 export class AccountWriteService {
   contactMetrics?: ContactMetricsService;
   private displaySettingsService?: SelfProfileDisplayService;
   private interactionWrites?: ProfileInteractionWrites;
+  private readonly onlinePersonCache = new Map<
+    string,
+    { at: number; value?: OnlinePersonResult; error?: Error }
+  >();
+  private readonly onlinePersonInflight = new Map<string, Promise<OnlinePersonResult>>();
+  private robotRangesCache?: {
+    pid: number;
+    at: number;
+    value: Awaited<ReturnType<typeof FetchRobotUinRanges.invoke>> | null;
+  };
+  private strangerRemarksCache?: {
+    pid: number;
+    at: number;
+    items: Map<string, StrangerRemarkItem>;
+  };
+  private strangerRemarksInflight?: {
+    pid: number;
+    version: number;
+    promise: Promise<Map<string, StrangerRemarkItem>>;
+  };
+  private strangerRemarksVersion = 0;
   constructor(
     private readonly nt: PacketNative,
     private readonly identity: AccountWriteIdentity,
@@ -122,16 +165,63 @@ export class AccountWriteService {
     return this.profileDisplay.set(field, value);
   }
 
-  async onlinePerson(uin: string) {
+  private async fetchRobotRanges(pid: number, force: boolean) {
+    const cached = this.robotRangesCache;
+    if (!force && cached && cached.pid === pid && Date.now() - cached.at < ONLINE_PERSON_CACHE_MS)
+      return cached.value;
+    const value = await FetchRobotUinRanges.invoke(this.nt, pid).catch(() => null);
+    if (this.resolvePid() === pid && value !== null)
+      this.robotRangesCache = { pid, at: Date.now(), value };
+    return value;
+  }
+
+  async onlinePerson(uin: string, options?: { force?: boolean }): Promise<OnlinePersonResult> {
     const pid = this.resolvePid();
     const number = Number(uin);
     if (!Number.isSafeInteger(number) || number <= 0) throw new Error('QQ 号不合法');
-    const [profile, robots] = await Promise.all([
-      FetchUserProfile.invoke(this.nt, pid, { uin: number }),
-      FetchRobotUinRanges.invoke(this.nt, pid).catch(() => null),
-    ]);
-    this.assertCurrentPid(pid);
-    return { ...profile, robotCandidate: robots !== null && isRobotUin(robots, number) };
+    const force = options?.force === true;
+    const key = `${pid}:${uin}`;
+    const now = Date.now();
+    if (!force) {
+      const cached = this.onlinePersonCache.get(key);
+      if (cached) {
+        if (cached.value && now - cached.at < ONLINE_PERSON_CACHE_MS) return cached.value;
+        if (cached.error && now - cached.at < ONLINE_PERSON_ERROR_COOLDOWN_MS) throw cached.error;
+      }
+    }
+    const existing = this.onlinePersonInflight.get(key);
+    if (existing) return existing;
+    const task = (async () => {
+      try {
+        const [profile, robots] = await Promise.all([
+          FetchUserProfile.invoke(this.nt, pid, { uin: number }),
+          this.fetchRobotRanges(pid, force),
+        ]);
+        this.assertCurrentPid(pid);
+        const result: OnlinePersonResult = {
+          ...profile,
+          robotCandidate: robots !== null && isRobotUin(robots, number),
+        };
+        this.onlinePersonCache.delete(key);
+        this.onlinePersonCache.set(key, { at: Date.now(), value: result });
+        if (this.onlinePersonCache.size > ONLINE_PERSON_CACHE_LIMIT)
+          this.onlinePersonCache.delete(this.onlinePersonCache.keys().next().value!);
+        return result;
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        if (this.resolvePid() === pid) {
+          this.onlinePersonCache.delete(key);
+          this.onlinePersonCache.set(key, { at: Date.now(), error: err });
+          if (this.onlinePersonCache.size > ONLINE_PERSON_CACHE_LIMIT)
+            this.onlinePersonCache.delete(this.onlinePersonCache.keys().next().value!);
+        }
+        throw err;
+      } finally {
+        this.onlinePersonInflight.delete(key);
+      }
+    })();
+    this.onlinePersonInflight.set(key, task);
+    return task;
   }
 
   async exactProfile(kind: 'user' | 'group', target: string) {
@@ -277,29 +367,125 @@ export class AccountWriteService {
     };
   }
 
-  async friendRemark(uid: string, remark: string): Promise<AccountWriteOutcome> {
-    if (remark !== '') SetFriendRemark.serialize({ uid, remark });
+  async resolveRemarkGroupId(uid: string, hintGroupId?: number): Promise<number | null> {
+    if (!uid || uid === this.identity.selfUid) return null;
+    if (hintGroupId !== undefined && Number.isSafeInteger(hintGroupId) && hintGroupId > 0) {
+      return hintGroupId;
+    }
+    const resolved = await this.identity.resolveRemarkGroupId?.(uid);
+    return resolved !== null &&
+      resolved !== undefined &&
+      Number.isSafeInteger(resolved) &&
+      resolved > 0
+      ? resolved
+      : null;
+  }
+
+  private invalidateStrangerRemarksCache(): void {
+    this.strangerRemarksVersion += 1;
+    this.strangerRemarksCache = undefined;
+    this.strangerRemarksInflight = undefined;
+  }
+
+  private async loadStrangerRemarkMap(force = false): Promise<Map<string, StrangerRemarkItem>> {
     const pid = this.resolvePid();
-    await this.friend(uid);
+    const cached = this.strangerRemarksCache;
+    if (
+      !force &&
+      cached &&
+      cached.pid === pid &&
+      Date.now() - cached.at < STRANGER_REMARKS_CACHE_MS
+    ) {
+      return cached.items;
+    }
+    if (!force && this.strangerRemarksInflight?.pid === pid) {
+      return this.strangerRemarksInflight.promise;
+    }
+    const version = force ? ++this.strangerRemarksVersion : this.strangerRemarksVersion;
+    const task = (async () => {
+      const result = await FetchStrangerRemarks.fetchAll(this.nt, pid);
+      this.assertCurrentPid(pid);
+      const map = new Map(result.items.map((item) => [item.uid, item]));
+      if (this.strangerRemarksVersion === version) {
+        this.strangerRemarksCache = { pid, at: Date.now(), items: map };
+      }
+      return map;
+    })();
+    this.strangerRemarksInflight = { pid, version, promise: task };
+    try {
+      return await task;
+    } finally {
+      if (this.strangerRemarksInflight?.promise === task) {
+        this.strangerRemarksInflight = undefined;
+      }
+    }
+  }
+
+  async listStrangerRemarks(options?: { force?: boolean }): Promise<StrangerRemarkItem[]> {
+    const map = await this.loadStrangerRemarkMap(options?.force === true);
+    return [...map.values()];
+  }
+
+  async friendRemark(
+    uid: string,
+    remark: string,
+    context?: RemarkWriteContext,
+  ): Promise<AccountWriteOutcome> {
+    if (uid === this.identity.selfUid) throw new Error('不能给自己设置备注');
+    const pid = this.resolvePid();
+    const buddy = await this.identity.getBuddy(uid);
+    const isFriend = Boolean(buddy && buddy.uid === uid);
+
+    let sign: RemarkSign | undefined;
+    if (remark !== '') {
+      if (isFriend) {
+        SetFriendRemark.serialize({ uid, remark });
+      } else if (context?.groupId !== undefined) {
+        sign = { scene: REMARK_SCENE.GROUP, groupCode: context.groupId };
+        SetFriendRemark.serialize({ uid, remark, sign });
+      } else if (context?.tempChat) {
+        sign = { scene: REMARK_SCENE.TEMP_CHAT, ...context.tempChat };
+        SetFriendRemark.serialize({ uid, remark, sign });
+      } else {
+        const groupId = await this.resolveRemarkGroupId(uid);
+        if (groupId === null) {
+          throw new Error('目标不是当前账号的好友，且缺少同群或临时会话来源，无法设置备注');
+        }
+        sign = { scene: REMARK_SCENE.GROUP, groupCode: groupId };
+        SetFriendRemark.serialize({ uid, remark, sign });
+      }
+    } else if (!isFriend) {
+      ClearFriendRemark.serialize({ uid });
+    }
+
     this.assertCurrentPid(pid);
     try {
       if (remark === '') {
         await ClearFriendRemark.invoke(this.nt, pid, { uid });
+        if (!isFriend) this.invalidateStrangerRemarksCache();
         this.assertCurrentPid(pid);
         return { state: 'accepted' };
       }
-      await SetFriendRemark.invoke(this.nt, pid, { uid, remark });
+      await SetFriendRemark.invoke(this.nt, pid, sign ? { uid, remark, sign } : { uid, remark });
+      if (!isFriend) this.invalidateStrangerRemarksCache();
       this.assertCurrentPid(pid);
       return { state: 'confirmed' };
     } catch {
+      if (!isFriend) this.invalidateStrangerRemarksCache();
       this.assertCurrentPid(pid);
       return { state: 'unconfirmed' };
     }
   }
 
-  async getFriendRemark(uid: string) {
-    const row = await this.friendSns(uid, false, true);
-    return { uid, remark: row.remark ?? null };
+  async getFriendRemark(uid: string, options?: { force?: boolean }) {
+    const buddy = await this.identity.getBuddy(uid);
+    if (buddy && buddy.uid === uid) {
+      const row = await this.friendSns(uid, false, true);
+      return { uid, remark: row.remark ?? null };
+    }
+    const map = await this.loadStrangerRemarkMap(options?.force === true);
+    const entry = map.get(uid);
+    return { uid, remark: entry?.remark ? entry.remark : null };
   }
 
   async groupRemark(groupId: number, remark: string): Promise<AccountWriteOutcome> {

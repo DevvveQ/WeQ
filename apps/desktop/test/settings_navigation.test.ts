@@ -21,6 +21,20 @@ describe('设置的两级导航', () => {
     },
   );
   it.each([
+    ['会话列表', 'chat-messages', '会话列表'],
+    ['消息', 'chat-messages', '会话列表'],
+    ['联系人页', 'contacts', '联系人页'],
+    ['联系人', 'contacts', '联系人页'],
+  ] as const)('设置页搜索 %s 定位外观下的 %s', (keyword, section, label) => {
+    expect(SETTINGS_PAGE_LABELS[section]).toBe(label);
+    const page = searchAppEntries(keyword).find((entry) => entry.id === `settings.page.${section}`);
+    expect(page).toMatchObject({
+      title: label,
+      path: `设置 / 外观 / ${label}`,
+      target: { kind: 'setting', section },
+    });
+  });
+  it.each([
     ['引用自动提及', 'quote-auto-mention', 'chat-interaction'],
     ['退格取消引用', 'quote-backspace-remove', 'chat-interaction'],
     ['表情自动替换', 'slash-emoji-auto-replace', 'chat-interaction'],

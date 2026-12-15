@@ -113,36 +113,47 @@ it('初始四组折叠，展开显示全部事件，官方公告只有横幅渠�
   expect(button(host, '普通消息：系统通知').getAttribute('aria-checked')).toBe('true');
   for (const label of ['普通消息', '重点消息', '其他通知', '应用与任务'])
     act(() => button(host, label).click());
-  expect(host.querySelectorAll('.weq-notification-event')).toHaveLength(
-    NOTIFICATION_EVENTS.length + 1,
-  );
+  expect(host.querySelectorAll('.weq-notification-event')).toHaveLength(NOTIFICATION_EVENTS.length);
   expect(
     host
       .querySelector('[data-setting-id="recall-notifications"]')
+      ?.nextElementSibling?.getAttribute('data-setting-id'),
+  ).toBe('poke-notifications');
+  expect(
+    host
+      .querySelector('[data-setting-id="poke-notifications"]')
       ?.nextElementSibling?.getAttribute('data-setting-id'),
   ).toBe('input-status-notifications');
   expect(button(host, '重要官方公告：应用内横幅通知').getAttribute('aria-checked')).toBe('true');
   expect(button(host, '重要官方公告：系统通知')).toBeUndefined();
   for (const label of ['普通私聊消息', '普通群聊消息', '收到助手或克隆体的新回复'])
     expect(button(host, `${label}：应用内横幅通知`).getAttribute('aria-checked')).toBe('false');
-  for (const label of ['特别关心', '群友回复', '群关键词'])
+  for (const label of ['特别关心', '群友回复', '群关键词', '撤回提醒', '戳一戳', '输入状态通知'])
     expect(button(host, `${label}：选择提醒会话`)).toBeDefined();
   expect(host.textContent).not.toMatch(/N\d{2}/);
   expect(host.textContent).not.toContain('收到点赞');
 });
-it('定位输入状态通知，独立切换三档并跟随其他通知的系统列', async () => {
+it('定位输入状态通知与戳一戳，统一支持双渠道与范围选择', async () => {
   const host = mount('input-status-notifications');
   expect(button(host, '其他通知').getAttribute('aria-expanded')).toBe('true');
-  for (const label of ['全开', '全关', '按联系人']) {
-    await act(async () => button(host, label).click());
-    expect(button(host, label).getAttribute('aria-checked')).toBe('true');
-  }
-  expect(state.save).not.toHaveBeenCalled();
-  const group = button(host, '其他通知：系统通知');
-  await act(async () => group.click());
-  expect(state.mode).toBe('all');
-  await act(async () => group.click());
-  expect(state.mode).toBe('off');
+  const inputBanner = button(host, '输入状态通知：应用内横幅通知');
+  const inputSystem = button(host, '输入状态通知：系统通知');
+  expect(inputBanner.getAttribute('aria-checked')).toBe('false');
+  expect(inputSystem.getAttribute('aria-checked')).toBe('false');
+  await act(async () => inputBanner.click());
+  expect(state.save).toHaveBeenLastCalledWith({
+    events: ['inputStatus'],
+    channel: 'banner',
+    enabled: true,
+  });
+  await act(async () => inputSystem.click());
+  expect(state.save).toHaveBeenLastCalledWith({
+    events: ['inputStatus'],
+    channel: 'system',
+    enabled: true,
+  });
+  expect(button(host, '戳一戳：应用内横幅通知').getAttribute('aria-checked')).toBe('false');
+  expect(button(host, '戳一戳：系统通知').getAttribute('aria-checked')).toBe('true');
 });
 it('数据库异常旧深链展开应用与任务，默认仅横幅开启，两个渠道独立保存', async () => {
   const host = mount('damage-reminder');

@@ -65,7 +65,7 @@
   color: var(--weq-fg-secondary);
 }
 
-.weq-record-search-input:focus-within {
+:root[data-weq-input-modality='keyboard'] .weq-record-search-input:has(input:focus-visible) {
   outline: 1px solid var(--weq-accent-effective);
 }
 
