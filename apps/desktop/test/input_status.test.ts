@@ -17,53 +17,31 @@ afterEach(() => {
   store.dispose();
   rmSync(root, { recursive: true, force: true });
 });
-it('全开覆盖空名单和新联系人，重启仍有效，连续输入只提醒一次', () => {
-  expect(observe(1).notify).toBeFalsy();
-  store.setNotificationMode('all');
-  expect(observe(2).notify).toBe(true);
-  expect(observe(3).notify).toBeFalsy();
-  store.dispose();
-  expect(observe(4, false, 6004, 'u_other').notify).toBe(true);
-  expect(store.list('u_other').items).toEqual([]);
-});
-it('全关保留记录和联系人选择，切回按联系人恢复原名单', () => {
-  store.set(uid, 'system', true);
-  store.setNotificationMode('off');
-  store.set(uid, 'record', true);
-  store.dispose();
-  expect(observe(1)).toMatchObject({ notify: false, recorded: true });
-  store.setNotificationMode('all');
-  store.set('u_other', 'record', true);
-  store.setNotificationMode('contacts');
+it('连续输入只标记一次通知并忽略讲话和过期事件，不主动创建空库', () => {
+  expect(observe(1).notify).toBe(true);
+  expect(observe(2).notify).toBeFalsy();
+  expect(observe(7000, true).notify).toBeFalsy();
+  expect(observe(7000, false, 7000).notify).toBeFalsy();
   expect(observe(7000).notify).toBe(true);
-  expect(observe(7000, false, 13000, 'u_other')).toMatchObject({ notify: false, recorded: true });
+  expect(observe(7000, false, 13000, 'u_other').notify).toBe(true);
 });
-it('默认关闭，通知独立启用，忽略讲话和过期事件', () => {
-  expect(store.settings(uid)).toEqual({ record: false, system: false });
-  expect(observe(1).notify).toBeFalsy();
-  store.set(uid, 'system', true);
-  expect(observe(2, true).notify).toBeFalsy();
-  expect(observe(3, false, 3).notify).toBeFalsy();
-  expect(observe(4).notify).toBe(true);
-  expect(store.list(uid).items).toEqual([]);
-});
-it('连续输入延长有效期，按会话隔离，重开后保留历史', () => {
+it('连续输入延长有效期，按会话隔离本地记录，重开后保留历史', () => {
   store.set(uid, 'record', true);
-  expect(observe(1).notify).toBe(false);
+  expect(observe(1)).toMatchObject({ notify: true, recorded: true });
   expect(observe(4000).recorded).toBeFalsy();
   expect(observe(9000).recorded).toBeFalsy();
-  expect(observe(15000).recorded).toBe(true);
-  expect(observe(15001, false, 21001, 'u_other').recorded).toBeFalsy();
+  expect(observe(15000)).toMatchObject({ notify: true, recorded: true });
+  expect(observe(15001, false, 21001, 'u_other')).toMatchObject({ notify: true });
+  expect(observe(15002, false, 21002, 'u_other').recorded).toBeFalsy();
   store.dispose();
-  expect(store.settings(uid).record).toBe(true);
+  expect(store.contactSettings(uid).record).toBe(true);
   store.set(uid, 'record', false);
   expect(observe(23000).recorded).toBeFalsy();
   expect(store.list(uid).items.map((row) => row.at)).toEqual([15000, 1]);
   expect(store.list('u_other').items).toEqual([]);
 });
-it('同时开启时通知并记录，翻页期间新增不影响游标', () => {
+it('开启本地记录时通知并记录，翻页期间新增不影响游标', () => {
   store.set(uid, 'record', true);
-  store.set(uid, 'system', true);
   for (let i = 1; i <= 51; i++)
     expect(observe(i * 6000)).toMatchObject({ notify: true, recorded: true });
   const page = store.list(uid);

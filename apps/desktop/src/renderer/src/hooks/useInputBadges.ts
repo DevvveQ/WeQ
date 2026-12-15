@@ -5,7 +5,7 @@ import type { RecentContactWire } from '../views/workspace/types';
 type Contacts = ReadonlyMap<string, Pick<RecentContactWire, 'senderUid' | 'sendTime' | 'msgSeq'>>;
 type Pending = Map<string, { at: number; seq?: string; until: number; unseen: boolean }>;
 
-/** 当前会话也显示实时输入。仅未查看且允许记录的事件可以在输入结束后保留。 */
+/** 仅在会话外显示输入红点。已开启本地记录的事件在输入结束后可保留到查看或收到消息。 */
 export function remainingInputBadges(
   pending: Pending,
   contacts: Contacts,
@@ -73,8 +73,9 @@ export function useInputBadges(scope: string, contacts: Contacts, peer: string) 
     const labels = new Map<string, string>();
     if (scope && scope === pending?.scope) {
       for (const [uid, entry] of pending.entries) {
+        if (uid === viewed) continue;
         if (entry.until) labels.set(uid, '对方正在输入');
-        else if (entry.unseen && uid !== viewed) labels.set(uid, '对方曾输入，尚未收到消息');
+        else if (entry.unseen) labels.set(uid, '对方曾输入，尚未收到消息');
       }
     }
     return labels;
@@ -97,5 +98,5 @@ export function useInputBadges(scope: string, contacts: Contacts, peer: string) 
       return { scope, entries };
     });
   }
-  return { record, conversations };
+  return { record, conversations, focused };
 }

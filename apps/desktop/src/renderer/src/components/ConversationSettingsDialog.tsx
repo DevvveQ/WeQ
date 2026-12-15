@@ -20,7 +20,6 @@ import {
 } from '../lib/clientPreferences';
 import {
   Bell,
-  Keyboard,
   BellRing,
   BrainCircuit,
   MessageSquareText,
@@ -264,30 +263,25 @@ export function ConversationSettingsDialog({
       value={section}
       onValueChange={setSection}
       sectionDescription={
-        section === 'input-status'
-          ? '完整模式连接本机 QQ 后生效'
-          : section === 'dress'
-            ? '当前会话在 WeQ 中的背景和挂件'
-            : section === 'group-management' || section === 'notifications'
-              ? undefined
-              : section === 'qq'
-                ? kind === 'group'
-                  ? '置顶、消息接收与本群身份'
-                  : '置顶、免打扰与特别关心'
-                : section === 'intentsense'
-                  ? '本会话的消息意图与互动画像'
-                  : section === 'keyword'
-                    ? '命中即提醒；每个词可单独限定发言人'
-                    : '保留对方撤回的消息'
+        section === 'dress'
+          ? '当前会话在 WeQ 中的背景和挂件'
+          : section === 'group-management' || section === 'notifications'
+            ? undefined
+            : section === 'qq'
+              ? kind === 'group'
+                ? '置顶、消息接收与本群身份'
+                : '置顶、免打扰与特别关心'
+              : section === 'intentsense'
+                ? '本会话的消息意图与互动画像'
+                : section === 'keyword'
+                  ? '命中即提醒；每个词可单独限定发言人'
+                  : '保留对方撤回的消息'
       }
       sections={[
         ...(kind !== 'dataline'
           ? [{ id: 'qq' as const, label: '会话偏好', icon: <Settings2 size={16} /> }]
           : [{ id: 'antirecall' as const, label: '防撤回', icon: <ShieldCheck size={16} /> }]),
         { id: 'notifications', label: '消息提醒', icon: <Bell size={16} /> },
-        ...(kind === 'c2c' && conv.startsWith('u_')
-          ? [{ id: 'input-status' as const, label: '输入状态', icon: <Keyboard size={16} /> }]
-          : []),
         ...(kind === 'group'
           ? [{ id: 'group-management' as const, label: '群管理', icon: <UsersRound size={16} /> }]
           : []),
@@ -305,9 +299,7 @@ export function ConversationSettingsDialog({
           : []),
       ]}
     >
-      {section === 'input-status' && kind === 'c2c' ? (
-        <InputStatusSettings key={conv} uid={conv} />
-      ) : section === 'notifications' ? (
+      {section === 'notifications' ? (
         <ConversationNotificationSettings
           key={`${kind}:${conv}`}
           kind={kind}
@@ -359,6 +351,9 @@ export function ConversationSettingsDialog({
             title={title}
             section={section === 'group-management' ? 'group-management' : 'conversation'}
           />
+          {section === 'qq' && kind === 'c2c' && conv.startsWith('u_') ? (
+            <InputStatusSettings key={conv} uid={conv} />
+          ) : null}
         </div>
       ) : section === 'intentsense' ? (
         <div className="weq-cvs-body-scroll">

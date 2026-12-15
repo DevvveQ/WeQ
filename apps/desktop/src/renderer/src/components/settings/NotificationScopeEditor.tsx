@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Save, SlidersHorizontal } from 'lucide-react';
 import { classifyChatType } from '@weq/codec';
 import {
+  C2C_ONLY_NOTIFICATION_EVENTS,
+  GROUP_ONLY_NOTIFICATION_EVENTS,
   normalizeNotificationScope,
   NOTIFICATION_LABELS,
   NOTIFICATION_SCOPE_OPTIONS,
@@ -42,10 +44,18 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
     if (!active || locked || sourceKey !== JSON.stringify(source.current)) setOpen(false);
   }, [active, locked, sourceKey]);
   const saved = normalizeNotificationScope(sharedAccountRecords('notifications')[event]);
-  const groupOnly = event === 'replyMe' || event === 'keyword';
+  const groupOnly = GROUP_ONLY_NOTIFICATION_EVENTS.has(event);
+  const c2cOnly = C2C_ONLY_NOTIFICATION_EVENTS.has(event);
+  const scopeOptions = c2cOnly
+    ? NOTIFICATION_SCOPE_OPTIONS.filter((option) => option.value !== 'nonGroupAssistant')
+    : NOTIFICATION_SCOPE_OPTIONS;
+  const savedMode: NotificationScopeMode =
+    c2cOnly && saved.mode === 'nonGroupAssistant' ? 'all' : saved.mode;
   const savedTargets = groupOnly
     ? saved.targets.filter((target) => target.startsWith('group:'))
-    : saved.targets;
+    : c2cOnly
+      ? saved.targets.filter((target) => target.startsWith('c2c:'))
+      : saved.targets;
   const query = trpc.account.listConversations.useQuery(undefined, {
     enabled: open && hasAccount && active && !locked,
     refetchOnWindowFocus: false,
@@ -54,7 +64,9 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
     () =>
       (query.data ?? []).flatMap((row) => {
         const type = classifyChatType(row.chatType);
-        if (type !== 'group' && (groupOnly || type !== 'direct')) return [];
+        if (groupOnly && type !== 'group') return [];
+        if (c2cOnly && type !== 'direct') return [];
+        if (type !== 'group' && type !== 'direct') return [];
         const kind = type === 'group' ? ('group' as const) : ('c2c' as const);
         return [
           {
@@ -66,7 +78,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
           },
         ];
       }),
-    [groupOnly, query.data],
+    [c2cOnly, groupOnly, query.data],
   );
   return (
     <>
@@ -78,7 +90,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
         disabled={!hasAccount || !isAccountStateReady()}
         onClick={() => {
           source.current = accountBinding();
-          setMode(saved.mode);
+          setMode(savedMode);
           setSelected(new Set(savedTargets));
           setError('');
           setOpen(true);
@@ -91,7 +103,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
           title={`${NOTIFICATION_LABELS[event]} · 默认提醒范围`}
           presentation="modal"
           draft={
-            mode !== saved.mode ||
+            mode !== savedMode ||
             JSON.stringify([...selected].sort()) !== JSON.stringify([...savedTargets].sort())
               ? [mode, [...selected].sort()]
               : null
@@ -135,7 +147,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
                   <SegmentedControl
                     label="默认提醒范围"
                     value={mode}
-                    options={NOTIFICATION_SCOPE_OPTIONS}
+                    options={scopeOptions}
                     onChange={setMode}
                   />
                   {error && <p role="alert">{error}</p>}

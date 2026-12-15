@@ -10555,6 +10555,25 @@ function MainWorkspace(): ReactElement {
       ? selectedUid
       : '',
   );
+  const viewedConversationKey =
+    inputBadges.focused &&
+    messagesTabActive &&
+    !interactionViewportLocked &&
+    !settingsOpen &&
+    !dressUpOpen &&
+    !(mobileLayout && mobileConversationList) &&
+    selectedConversation &&
+    selectedConversation.type !== 'merged'
+      ? `${selectedConversation.type === 'group' ? 'group' : 'c2c'}:${selectedConversation.id}`
+      : '';
+  const visibleInteractionBadges = useMemo(() => {
+    if (!showInteractionBadge) return undefined;
+    if (!viewedConversationKey || !interactionBadges.badgeConversations.has(viewedConversationKey))
+      return interactionBadges.badgeConversations;
+    const next = new Set(interactionBadges.badgeConversations);
+    next.delete(viewedConversationKey);
+    return next;
+  }, [showInteractionBadge, viewedConversationKey, interactionBadges.badgeConversations]);
   const qqPeerTyping = useQqLiveBusiness(
     pinSession.binding,
     selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
@@ -14054,9 +14073,7 @@ function MainWorkspace(): ReactElement {
                             view: conversationView,
                             views: conversationViews,
                             rows: currentViewRows,
-                            interactionBadges: showInteractionBadge
-                              ? interactionBadges.badgeConversations
-                              : undefined,
+                            interactionBadges: visibleInteractionBadges,
                             typingBadges: inputBadges.conversations,
                             returnToRegular,
                             searchReturnView,

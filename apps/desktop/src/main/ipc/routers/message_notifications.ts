@@ -59,30 +59,43 @@ export function createMessageNotificationsRouter(
               .max(8)
               .optional(),
           })
-          .refine((value) =>
-            value.inputStatus
-              ? value.kind === 'c2c' && !value.seq && !value.reasons && !value.anchorId
-              : /^[1-9]\d*$/.test(value.seq),
-          ),
+          .refine((value) => {
+            if (value.inputStatus || value.reasons?.includes('inputStatus')) {
+              return (
+                value.kind === 'c2c' &&
+                !value.seq &&
+                !value.anchorId &&
+                (!value.reasons || value.reasons.every((reason) => reason === 'inputStatus'))
+              );
+            }
+            if (value.reasons?.includes('poke')) {
+              return !value.seq || value.seq === '0' || /^[1-9]\d*$/.test(value.seq);
+            }
+            return /^[1-9]\d*$/.test(value.seq);
+          }),
       )
       .mutation(({ input }) => {
-        const services = resolve(input);
+        resolve(input);
         const values = globalClientState().snapshot().values;
-        if (input.inputStatus) {
-          if (!services?.inputStatus.settings(input.conv).system) return false;
-        } else {
-          const events =
-            requireBootstrap().userConfig.getSettings().notificationEvents ??
-            normalizeNotificationEvents(undefined, {
-              messageNotifications: values.messageNotifications,
-            });
-          if (
-            !(input.reasons ?? [input.kind === 'group' ? 'groupMessage' : 'directMessage']).some(
-              (event) => events[event].system && (event !== 'replyMe' || input.kind === 'group'),
-            )
+        const events =
+          requireBootstrap().userConfig.getSettings().notificationEvents ??
+          normalizeNotificationEvents(undefined, {
+            messageNotifications: values.messageNotifications,
+          });
+        const reasons =
+          input.reasons ??
+          (input.inputStatus
+            ? (['inputStatus'] as NotificationEvent[])
+            : [input.kind === 'group' ? 'groupMessage' : 'directMessage']);
+        if (
+          !reasons.some(
+            (event) =>
+              events[event].system &&
+              (event !== 'replyMe' || input.kind === 'group') &&
+              (event !== 'inputStatus' || input.kind === 'c2c'),
           )
-            return false;
-        }
+        )
+          return false;
         const key = JSON.stringify([
           input.expectedAccountConfigId,
           input.kind,
@@ -90,8 +103,9 @@ export function createMessageNotificationsRouter(
           input.messageId,
         ]);
         if (shown.has(key)) return true;
+        const claimGroupSeq = input.kind === 'group' && /^[1-9]\d*$/.test(input.seq);
         if (
-          input.kind === 'group' &&
+          claimGroupSeq &&
           !claimMessageSystemNotification(
             input.expectedAccountConfigId,
             input.kind,
@@ -101,12 +115,18 @@ export function createMessageNotificationsRouter(
         )
           return true;
         const hide = input.private || values.privacyMode === true;
+        const privateBody =
+          input.inputStatus || reasons.includes('inputStatus')
+            ? '收到新提醒'
+            : reasons.includes('poke')
+              ? '有人拍了拍你'
+              : '收到新消息';
         const notice: WebNotice = {
           uin: input.expectedAccountUin,
           configId: input.expectedAccountConfigId,
           kind: 'message',
           title: hide ? 'WeQ' : input.title,
-          body: hide ? (input.inputStatus ? '收到新提醒' : '收到新消息') : input.body,
+          body: hide ? privateBody : input.body,
           target: { kind: input.kind, conv: input.conv, seq: input.seq, msgId: input.anchorId },
         };
         const supported =
@@ -118,7 +138,7 @@ export function createMessageNotificationsRouter(
         if (supported) {
           shown.add(key);
           while (shown.size > 5000) shown.delete(shown.values().next().value!);
-        } else
+        } else if (claimGroupSeq)
           claimMessageSystemNotification.release(
             input.expectedAccountConfigId,
             input.kind,

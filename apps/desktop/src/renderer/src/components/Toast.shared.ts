@@ -341,6 +341,8 @@ const toastStore = create<ToastStore>((set, get) => ({
         'redPacket',
         'keyword',
         'recall',
+        'poke',
+        'inputStatus',
         'mail',
       ].includes(toast.event)
     )

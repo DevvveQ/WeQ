@@ -14,14 +14,16 @@ import { ClientStateStore } from '../src/bootstrap/client_state';
 import { join } from 'node:path';
 import { migrateSharedPreferences } from '../src/bootstrap/shared_preferences_migration';
 
-it('普通消息、重点消息和其他通知默认仅系统通知，红包关闭', () => {
+it('普通消息、重点消息和其他通知默认仅系统通知，红包和输入状态默认关闭', () => {
   expect(NOTIFICATION_GROUPS).toHaveLength(4);
-  expect(NOTIFICATION_EVENTS).toHaveLength(24);
+  expect(NOTIFICATION_EVENTS).toHaveLength(26);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
   const values = normalizeNotificationEvents(undefined);
   expect(values.redPacket).toEqual({ banner: false, system: false });
+  expect(values.inputStatus).toEqual({ banner: false, system: false });
   for (const event of NOTIFICATION_GROUPS.slice(0, 3).flatMap(({ events }) => [...events])) {
-    if (event !== 'redPacket') expect(values[event]).toEqual({ banner: false, system: true });
+    if (event !== 'redPacket' && event !== 'inputStatus')
+      expect(values[event]).toEqual({ banner: false, system: true });
   }
   expect(values.progress).toEqual({ banner: true, system: false });
   expect(values.taskComplete).toEqual({ banner: true, system: false });

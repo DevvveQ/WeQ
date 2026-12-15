@@ -1322,10 +1322,17 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['anti-recall', 'chat-interaction', 'global'],
   },
   {
+    id: 'poke-notifications',
+    section: 'global',
+    label: '拍一拍通知',
+    aliases: ['拍一拍', '戳一戳', 'notification-poke'],
+    from: ['global'],
+  },
+  {
     id: 'input-status-notifications',
     section: 'global',
     label: '输入状态通知',
-    aliases: ['对方正在输入', '私聊输入提醒'],
+    aliases: ['对方正在输入', '私聊输入提醒', 'notification-inputStatus'],
     from: ['global'],
   },
   {

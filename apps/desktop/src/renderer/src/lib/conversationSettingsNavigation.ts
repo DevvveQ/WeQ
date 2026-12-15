@@ -5,7 +5,6 @@ import type { GroupResourceRequest } from '../hooks/useGroupResourceWindows';
 
 export type ConversationSettingsSection =
   | 'qq'
-  | 'input-status'
   | 'notifications'
   | 'group-management'
   | 'antirecall'

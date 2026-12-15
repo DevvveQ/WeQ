@@ -5,9 +5,10 @@ import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolic
 import { useMessageNotifications } from '../src/renderer/src/hooks/useMessageNotifications';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 import type { NewMessagesWire } from '../src/main/ipc/routers/account';
-import type {
-  NotificationScope,
-  ScopedNotificationEvent,
+import {
+  normalizeNotificationEvents,
+  type NotificationScope,
+  type ScopedNotificationEvent,
 } from '@weq/service/notification-settings';
 
 const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
@@ -137,9 +138,13 @@ function Probe(props: Partial<Options>) {
   return null;
 }
 it.each([false, true])(
-  '输入提醒独立于普通消息和前台状态，保留隐私与免打扰（Web=%s）',
+  '输入提醒走统一双渠道与范围，前台会话静默，免打扰默认仍提醒，保留隐私（Web=%s）',
   async (web) => {
     f.web = web;
+    useNotificationPolicy.getState().setEvents({
+      ...normalizeNotificationEvents(undefined),
+      inputStatus: { banner: true, system: true },
+    });
     const root = createRoot(document.createElement('div'));
     const notify = web ? f.browserNotify : f.notify;
     try {
@@ -150,20 +155,60 @@ it.each([false, true])(
           body: '测试联系人正在输入中',
           ...(web
             ? { target: { kind: 'c2c', conv: 'peer', seq: '' } }
-            : { conv: 'peer', inputStatus: true, seq: '' }),
+            : { conv: 'peer', inputStatus: true, reasons: ['inputStatus'], seq: '' }),
         }),
       );
+      expect(useToast.getState().toasts.some((toast) => toast.event === 'inputStatus')).toBe(true);
       f.locked = true;
       await act(async () => root.render(createElement(Probe)));
       notifyInput('peer', 18000);
       expect(notify).toHaveBeenLastCalledWith(
         expect.objectContaining({ title: 'WeQ', body: '收到新提醒' }),
       );
+      f.locked = false;
       vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
       await act(async () => root.render(createElement(Probe, { foregroundConversation: 'peer' })));
       notifyInput('peer', 24000);
+      expect(notify).toHaveBeenCalledTimes(2);
+      await act(async () =>
+        root.render(
+          createElement(Probe, {
+            foregroundConversation: 'other',
+            preferences: { peer: { muted: true } } as Options['preferences'],
+          }),
+        ),
+      );
+      notifyInput('peer', 30000);
       expect(notify).toHaveBeenCalledTimes(3);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
+it.each([false, true])(
+  '拍一拍通知支持双渠道与范围，不受免打扰影响，前台会话静默（Web=%s）',
+  async (web) => {
+    f.web = web;
+    useNotificationPolicy.getState().setEvents({
+      ...normalizeNotificationEvents(undefined),
+      directMessage: { banner: false, system: false },
+      groupMessage: { banner: false, system: false },
+      poke: { banner: true, system: true },
+    });
+    const root = createRoot(document.createElement('div'));
+    const notify = web ? f.browserNotify : f.notify;
+    const pokeElements = [
+      {
+        type: 'grayTipPoke',
+        data: {
+          detailedId: 1061,
+          grayTipXmlContent:
+            '<gtip><qq uin="peer" nm="测试联系人" /><nor txt="拍了拍" /><qq uin="self" /></gtip>',
+        },
+      },
+    ];
+    try {
       await act(async () =>
         root.render(
           createElement(Probe, {
@@ -171,8 +216,42 @@ it.each([false, true])(
           }),
         ),
       );
-      notifyInput('peer', 30000);
-      expect(notify).toHaveBeenCalledTimes(3);
+      await act(async () => {
+        f.receive?.(
+          batch('0', {
+            msgId: '9001',
+            msgSeq: '0',
+            senderUid: 'self',
+            senderUin: '10001',
+            elements: pokeElements,
+          }),
+        );
+      });
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '拍一拍 · 测试联系人',
+          body: '测试联系人拍了拍你',
+          ...(web
+            ? { target: { kind: 'c2c', conv: 'peer', seq: '', msgId: '9001' } }
+            : { conv: 'peer', reasons: ['poke'], seq: '' }),
+        }),
+      );
+      expect(useToast.getState().toasts.some((toast) => toast.event === 'poke')).toBe(true);
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      await act(async () => root.render(createElement(Probe, { foregroundConversation: 'peer' })));
+      await act(async () => {
+        f.receive?.(
+          batch('0', {
+            msgId: '9002',
+            msgSeq: '0',
+            senderUid: 'peer',
+            senderUin: '10002',
+            elements: pokeElements,
+          }),
+        );
+      });
+      expect(notify).toHaveBeenCalledTimes(1);
     } finally {
       await act(async () => root.unmount());
     }

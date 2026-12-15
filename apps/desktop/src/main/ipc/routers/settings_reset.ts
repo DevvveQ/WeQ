@@ -502,14 +502,6 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         }),
       );
     const record = services?.accountConfig.getRecord();
-    if (record && services?.inputStatus && selected.has('notification-events')) {
-      bind(
-        'notification-events:inputStatusMode',
-        services.inputStatus.notificationMode(),
-        'contacts',
-        async () => services.inputStatus.setNotificationMode('contacts'),
-      );
-    }
     if (record && selected.has('notification-scopes')) {
       const clientState = clientStateRouter.createCaller(ctx);
       const account = { expectedAccountUin: record.uin, expectedAccountConfigId: record.configId };

@@ -13,7 +13,6 @@ const pageSize = 50;
 export class InputStatusStore {
   private db?: DatabaseSync;
   private readonly active = new Map<string, number>();
-  private enabled?: boolean;
   private mode?: NotificationMode;
 
   constructor(private readonly path: string) {}
@@ -48,7 +47,6 @@ export class InputStatusStore {
   setNotificationMode(mode: NotificationMode) {
     this.open().prepare('INSERT OR REPLACE INTO notification_mode VALUES(1,?)').run(mode);
     this.mode = mode;
-    this.enabled = undefined;
     return mode;
   }
 
@@ -74,29 +72,23 @@ export class InputStatusStore {
       this.open().prepare('DELETE FROM settings WHERE uid=?').run(uid);
       if (this.notificationMode() !== 'all') this.active.delete(uid);
     }
-    this.enabled = undefined;
     return next;
   }
 
   observe(event: InputEvent, now: number) {
     if (event.speaking || event.expiresAt <= now) return;
-    this.enabled ??=
-      (this.db !== undefined || existsSync(this.path)) &&
-      (this.notificationMode() === 'all' ||
-        !!this.open().prepare('SELECT 1 FROM settings LIMIT 1').get());
-    if (!this.enabled) return;
     const { uid, expiresAt } = event;
     const previous = this.active.get(uid) ?? 0;
     if (previous > now) {
       this.active.set(uid, Math.max(previous, expiresAt));
       return;
     }
-    const options = this.settings(uid);
-    if (!options.record && !options.system) return;
     for (const [peer, end] of this.active) if (end <= now) this.active.delete(peer);
     this.active.set(uid, expiresAt);
-    event.notify = options.system;
-    if (options.record) {
+    event.notify = true;
+    const hasStore = this.db !== undefined || existsSync(this.path);
+    if (!hasStore) return;
+    if (this.contactSettings(uid).record) {
       this.open().prepare('INSERT INTO history(uid,at) VALUES(?,?)').run(uid, now);
       event.recorded = true;
     }
@@ -117,6 +109,5 @@ export class InputStatusStore {
     this.db?.close();
     this.db = undefined;
     this.mode = undefined;
-    this.enabled = undefined;
   }
 }

@@ -34,7 +34,7 @@ vi.mock('@tanstack/react-query', async (importActual) => ({
   useQueryClient: () => live.query,
 }));
 
-it('私聊推送无需记录即可实时亮点，前台超时清除，后台已记录提示可留到查看或收信', async () => {
+it('会话内不亮输入红点，会话外实时亮点且超时清除，已记录提示可留到查看或收信', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -66,14 +66,16 @@ it('私聊推送无需记录即可实时亮点，前台超时清除，后台已�
     fire('u_expired', false, false, -1);
     expect(badges!.conversations.size).toBe(0);
     fire('u_current');
-    expect(label('u_current')).toBe('对方正在输入');
-    expect(live.invalidate).not.toHaveBeenCalled();
-    advance(4000);
-    fire('u_current');
-    advance(2100);
-    expect(label('u_current')).toBe('对方正在输入');
-    advance(4000);
     expect(label('u_current')).toBeUndefined();
+    expect(live.invalidate).not.toHaveBeenCalled();
+    fire('u_peer');
+    expect(label('u_peer')).toBe('对方正在输入');
+    advance(4000);
+    fire('u_peer');
+    advance(2100);
+    expect(label('u_peer')).toBe('对方正在输入');
+    advance(4000);
+    expect(label('u_peer')).toBeUndefined();
     focus.mockReturnValue(false);
     act(() => {
       window.dispatchEvent(new Event('blur'));
@@ -81,6 +83,7 @@ it('私聊推送无需记录即可实时亮点，前台超时清除，后台已�
     fire('u_current', true);
     fire('u_peer', true);
     fire('u_temporary');
+    expect(label('u_current')).toBe('对方正在输入');
     advance(6100);
     expect(label('u_current')).toContain('曾输入');
     expect(label('u_temporary')).toBeUndefined();
@@ -99,7 +102,7 @@ it('私聊推送无需记录即可实时亮点，前台超时清除，后台已�
     await render('one');
     expect(label('u_peer')).toBeUndefined();
     fire('u_current', true);
-    expect(label('u_current')).toBe('对方正在输入');
+    expect(label('u_current')).toBeUndefined();
     advance(6100);
     expect(label('u_current')).toBeUndefined();
     fire('u_peer', true);

@@ -21,8 +21,14 @@ import {
   incomingImportantEvents,
   incomingMessageCopy,
   incomingNoticePriority,
+  incomingPokeEvent,
+  incomingPokeNoticeEligible,
 } from '../../../shared/message_notifications';
-import { PRIVATE_MESSAGE_NOTICE } from '../../../shared/notification_copy';
+import {
+  PRIVATE_INPUT_STATUS_NOTICE,
+  PRIVATE_MESSAGE_NOTICE,
+  PRIVATE_POKE_NOTICE,
+} from '../../../shared/notification_copy';
 import { WEB_NOTICE_OPEN, browserNoticeChannel } from '../lib/browserNotifications';
 import { useNotificationPolicy, claimMessageBanner } from '../lib/notificationPolicy';
 import {
@@ -76,6 +82,7 @@ export function useMessageNotifications(options: {
       'mentionAll',
       'replyMe',
       'redPacket',
+      'poke',
     ] as const
   ).some((event) => notificationEvents[event].banner || notificationEvents[event].system);
   const privacy = privacyPreference || locked;
@@ -160,6 +167,7 @@ export function useMessageNotifications(options: {
           elements: PlainElement[];
           reasons: NotificationEvent[];
           keywordNotifies: boolean;
+          pokeActor?: { actorId: string; actorName: string };
         }[];
       }
     >();
@@ -204,6 +212,36 @@ export function useMessageNotifications(options: {
         document.visibilityState === 'visible' &&
         document.hasFocus() &&
         latest.current.foregroundConversation === message.conv;
+      const elements = message.elements.filter((element): element is PlainElement =>
+        Boolean(element && typeof element === 'object'),
+      );
+      const poke = incomingPokeEvent(elements, options.selfUin, options.selfUid);
+      if (poke) {
+        if (
+          !incomingPokeNoticeEligible(message, {
+            openedAt: openedAt.current,
+            observedAt,
+            freshSeconds: NEW_CONV_FRESH_SEC,
+            reading,
+          }) ||
+          !isAccountStateReady() ||
+          !conversationNotificationIncluded(scopes, 'poke', policy)
+        )
+          continue;
+        let notice = notices.get(policy.key);
+        if (!notice) {
+          notice = { name: policy.name, items: [] };
+          notices.set(policy.key, notice);
+        }
+        notice.items.push({
+          message,
+          elements,
+          reasons: ['poke'],
+          keywordNotifies: false,
+          pokeActor: poke,
+        });
+        continue;
+      }
       if (
         !incomingNoticeEligible(message, {
           selfUin: options.selfUin,
@@ -215,9 +253,6 @@ export function useMessageNotifications(options: {
         })
       )
         continue;
-      const elements = message.elements.filter((element): element is PlainElement =>
-        Boolean(element && typeof element === 'object'),
-      );
       // QQ 的 NULL 空壳没有可展示正文，纯灰条也不作为普通聊天消息提醒。
       if (
         elements.length === 0 ||
@@ -282,7 +317,7 @@ export function useMessageNotifications(options: {
         if (!event) return;
         const matching = eligible.filter((item) => item.reasons.includes(event));
         // 合并提醒从第一条匹配消息读起，预览和点击必须指向同一条。
-        const { message, elements } = matching[0]!;
+        const { message, elements, pokeActor } = matching[0]!;
         const show = (resolvedName = '') => {
           if (
             generation.current !== currentGeneration ||
@@ -294,13 +329,21 @@ export function useMessageNotifications(options: {
               latest.current.foregroundConversation === message.conv)
           )
             return;
+          const fallbackSenderUin =
+            event === 'poke' && pokeActor && /^[1-9]\d*$/.test(pokeActor.actorId)
+              ? pokeActor.actorId
+              : message.senderUin;
           const sender =
             message.kind === 'group'
               ? resolvedName.trim() ||
-                (/^[1-9]\d*$/.test(message.senderUin) ? message.senderUin : '群成员')
+                (event === 'poke' ? pokeActor?.actorName.trim() : '') ||
+                (/^[1-9]\d*$/.test(fallbackSenderUin) ? fallbackSenderUin : '群成员')
               : '';
           const { title, body, detail } = latest.current.privacy
-            ? { ...PRIVATE_MESSAGE_NOTICE, detail: undefined }
+            ? {
+                ...(event === 'poke' ? PRIVATE_POKE_NOTICE : PRIVATE_MESSAGE_NOTICE),
+                detail: undefined,
+              }
             : incomingMessageCopy({
                 name: name.trim() || (message.kind === 'group' ? `群聊 ${message.conv}` : '私聊'),
                 sender,
@@ -309,10 +352,11 @@ export function useMessageNotifications(options: {
                 count: matching.length,
                 selfUid: options.selfUid,
               });
+          const seq = /^[1-9]\d*$/.test(message.msgSeq) ? message.msgSeq : '';
           const target = {
             kind: message.kind,
             conv: message.conv,
-            seq: message.msgSeq,
+            seq,
             msgId: message.live ? message.noticeIdentity : message.msgId,
           };
           const notice: WebNotice = {
@@ -327,23 +371,29 @@ export function useMessageNotifications(options: {
           if (destination === 'banner') {
             if (
               message.kind === 'group' &&
-              !claimMessageBanner(notice.configId, 'group', message.conv, message.msgSeq)
+              seq &&
+              !claimMessageBanner(notice.configId, 'group', message.conv, seq)
             )
               return;
+            const readSeq = (event === 'replyMe' ? matching : eligible).at(-1)!.message.msgSeq;
             useToast.getState().push({
               event,
               title,
               summary: body,
               detail,
-              messageReadTarget: {
-                binding: scope,
-                chatType: message.kind === 'group' ? 2 : 1,
-                uid: message.conv,
-                seq: (event === 'replyMe' ? matching : eligible).at(-1)!.message.msgSeq,
-                ...(event === 'replyMe'
-                  ? { replySeqs: matching.map(({ message }) => message.msgSeq) }
-                  : {}),
-              },
+              ...(/^[1-9]\d*$/.test(readSeq)
+                ? {
+                    messageReadTarget: {
+                      binding: scope,
+                      chatType: message.kind === 'group' ? 2 : 1,
+                      uid: message.conv,
+                      seq: readSeq,
+                      ...(event === 'replyMe'
+                        ? { replySeqs: matching.map(({ message }) => message.msgSeq) }
+                        : {}),
+                    },
+                  }
+                : {}),
               action: {
                 label: '定位消息',
                 icon: 'conversation',
@@ -375,11 +425,21 @@ export function useMessageNotifications(options: {
           show();
           return;
         }
-        const key = message.senderUid || message.senderUin;
+        const senderMessage =
+          event === 'poke' && pokeActor
+            ? {
+                ...message,
+                senderUid: pokeActor.actorId.startsWith('u_')
+                  ? pokeActor.actorId
+                  : message.senderUid,
+                senderUin: /^\d+$/.test(pokeActor.actorId) ? pokeActor.actorId : message.senderUin,
+              }
+            : message;
+        const key = senderMessage.senderUid || senderMessage.senderUin;
         let senderName = names.get(key);
         if (!senderName) {
           senderName = Promise.resolve()
-            .then(() => resolve(message))
+            .then(() => resolve(senderMessage))
             .catch((error: unknown) => {
               console.warn('[message-notifications] 发送者名称未补全', error);
               return '';
@@ -465,23 +525,54 @@ export function useMessageNotifications(options: {
   return (uid: string, expiresAt: number) => {
     const scope = accountBinding();
     if (!scope || JSON.stringify(scope) !== scopeKey) return;
+    const reading =
+      document.visibilityState === 'visible' &&
+      document.hasFocus() &&
+      latest.current.foregroundConversation === uid;
+    if (reading) return;
+    const activeEvents = currentNoticeEvents().inputStatus;
+    if (!activeEvents.banner && !activeEvents.system) return;
+    if (!isAccountStateReady()) return;
     const peer = policyRef.current.get(`c2c:${uid}`);
-    if (peer?.muted || latest.current.preferences[uid]?.muted) return;
+    const peerPolicy = peer ?? {
+      key: `c2c:${uid}`,
+      muted: Boolean(latest.current.preferences[uid]?.muted),
+      groupAssistant: false,
+    };
+    const scopes = sharedAccountRecords('notifications');
+    if (!conversationNotificationIncluded(scopes, 'inputStatus', peerPolicy)) return;
     const hidden = latest.current.privacy;
-    const title = hidden ? 'WeQ' : '输入状态';
-    const body = hidden ? '收到新提醒' : `${peer?.name.trim() || '对方'}正在输入中`;
+    const title = hidden ? PRIVATE_INPUT_STATUS_NOTICE.title : '输入状态';
+    const body = hidden
+      ? PRIVATE_INPUT_STATUS_NOTICE.body
+      : `${peer?.name.trim() || '对方'}正在输入中`;
     const identity = `input:${uid}:${expiresAt}`;
     const target = { kind: 'c2c' as const, conv: uid, seq: '' };
-    if (IS_WEB) {
-      channel.current?.show({
-        uin: scope.expectedAccountUin,
-        configId: scope.expectedAccountConfigId,
-        kind: 'message',
+    const notice: WebNotice = {
+      uin: scope.expectedAccountUin,
+      configId: scope.expectedAccountConfigId,
+      kind: 'message',
+      title,
+      body,
+      noticeIdentity: identity,
+      target,
+    };
+    if (activeEvents.banner) {
+      useToast.getState().push({
+        event: 'inputStatus',
+        key: identity,
         title,
-        body,
-        noticeIdentity: identity,
-        target,
+        summary: body,
+        action: {
+          label: '查看会话',
+          icon: 'conversation',
+          run: () => window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: notice })),
+        },
       });
+    }
+    if (!activeEvents.system) return;
+    if (IS_WEB) {
+      channel.current?.show(notice);
       return;
     }
     void client.account.messageNotifications.notify
@@ -489,6 +580,7 @@ export function useMessageNotifications(options: {
         ...scope,
         ...target,
         inputStatus: true,
+        reasons: ['inputStatus'],
         messageId: identity,
         title,
         body,

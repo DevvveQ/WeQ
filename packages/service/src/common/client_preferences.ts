@@ -50,7 +50,7 @@ export const preferenceDefaults = {
   showMessageUnreadBadge: true,
   showContactNavigationBadge: true,
   showInteractionBadge: false,
-  showTypingBadge: true,
+  showTypingBadge: false,
   showContactUnreadCount: false,
   showGroupAssistantMessageCount: false,
   showOfficialUnreadBadge: false,

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  C2C_ONLY_NOTIFICATION_EVENTS,
   conversationNotificationOverride,
   GROUP_ONLY_NOTIFICATION_EVENTS,
   mutedFromNotifyLevel,
@@ -29,6 +30,9 @@ import { NotificationSettingsLink } from './settings/NotificationSettingsLink';
 const privateEvents = SCOPED_NOTIFICATION_EVENTS.filter(
   (event) => !GROUP_ONLY_NOTIFICATION_EVENTS.has(event),
 );
+const groupEvents = SCOPED_NOTIFICATION_EVENTS.filter(
+  (event) => !C2C_ONLY_NOTIFICATION_EVENTS.has(event),
+);
 
 export function ConversationNotificationSettings({
   kind,
@@ -57,8 +61,7 @@ export function ConversationNotificationSettings({
   const [saving, setSaving] = useState<Partial<Record<ScopedNotificationEvent, boolean>>>({});
   const [error, setError] = useState('');
   const key = `${kind}:${conv}`;
-  const scopedEvents =
-    kind === 'group' ? SCOPED_NOTIFICATION_EVENTS : kind === 'c2c' ? privateEvents : [];
+  const scopedEvents = kind === 'group' ? groupEvents : kind === 'c2c' ? privateEvents : [];
   const rows = scopedEvents.map((event) => ({
     event,
     scope: normalizeNotificationScope(records[event]),

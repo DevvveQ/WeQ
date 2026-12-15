@@ -40,6 +40,7 @@ const clientValues = {
   componentStyle: ['qqnt', 'yunli'],
   specialNumberFont: [false, true],
   showInteractionBadge: [false, true],
+  showTypingBadge: [false, true],
   groupConsecutiveMessages: [false, true],
   showEmptyMessages: [false, true],
   showUnreadDivider: [false, true],
@@ -108,6 +109,8 @@ const notificationEvents = [
   'keyword',
   'redPacket',
   'recall',
+  'poke',
+  'inputStatus',
   'contact',
   'mail',
 ] as const satisfies readonly NotificationEvent[];
@@ -199,7 +202,7 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
 
   const notifications: NotificationEventOverrides = {};
   for (const event of notificationEvents) {
-    for (const channel of event === 'redPacket'
+    for (const channel of event === 'redPacket' || event === 'inputStatus'
       ? (['banner', 'system'] as const)
       : (['banner'] as const)) {
       const label = `${NOTIFICATION_LABELS[event]} · ${channel === 'banner' ? '应用内横幅' : '系统通知'}`;
