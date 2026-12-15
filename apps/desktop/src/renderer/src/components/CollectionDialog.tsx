@@ -71,6 +71,7 @@ import { EmptyState } from './EmptyState';
 import { useMultiSelection, type MultiSelectionItemProps } from '../hooks/useMultiSelection';
 import { useContentMultiSelect } from '../state/contentSelection.shared';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
+import '../styles/collection-dialog.css';
 import '../styles/collection-search.css';
 
 interface PicWire {

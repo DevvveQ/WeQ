@@ -25,8 +25,21 @@ export function RemoteRequests() {
 function DesktopRemoteRequests() {
   const [dismissed, setDismissed] = useState<string[] | null>(null);
   const { data, refetch } = trpc.remote.status.useQuery(undefined, {
-    refetchInterval: 1500,
+    // 仅在有待处理配对/账号申请或处于邀请窗口时高频轮询；Remote 关闭时大幅降频并在后台暂停。
+    refetchInterval: (current) => {
+      if (!current) return 3_000;
+      if (
+        current.pending.length > 0 ||
+        (current.accountRequests?.length ?? 0) > 0 ||
+        current.invitationExpiresAt
+      )
+        return 1_500;
+      if (current.enabled) return 5_000;
+      if (typeof document !== 'undefined' && document.hidden) return false;
+      return 30_000;
+    },
     refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const current = useDialog((state) => state.current);

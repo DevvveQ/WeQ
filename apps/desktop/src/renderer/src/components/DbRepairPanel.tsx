@@ -285,7 +285,12 @@ export function DbRepairPanel({
   const status = trpc.dbRepair.status.useQuery(scope, { enabled: !!scope.uin, retry: false });
   const maintenance = trpc.dbRepair.maintenance.useQuery(scope, {
     enabled: !!scope.uin,
-    refetchInterval: 2000,
+    refetchInterval: (current) =>
+      !current ||
+      current.operation?.status === 'running' ||
+      (current.state !== 'ended' && current.state !== 'waiting')
+        ? 2_000
+        : 10_000,
     refetchOnMount: 'always',
     retry: false,
   });

@@ -150,6 +150,9 @@ describe('群聊名单导出工具', () => {
         expect(host.querySelector('.weq-save-options')).toBeNull();
         act(() => host.querySelector<HTMLButtonElement>('.weq-exp-primary')!.click());
         await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        await act(async () => {
           host.querySelector<HTMLButtonElement>('[aria-label="确认名单导出"]')!.click();
           await vi.waitFor(() => expect(state.start).toHaveBeenCalledTimes(multiple ? 2 : 1));
         });

@@ -43,6 +43,7 @@ import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
 import { EditorDialog } from '../EditorDialog';
 import { Card, QueryError, Row, Toggle } from './controls';
+import '../../styles/external-rkey-servers.css';
 import '../../styles/settings-services.css';
 import {
   connectionTestKey,

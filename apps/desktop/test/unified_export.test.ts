@@ -575,6 +575,9 @@ describe('统一导出实际界面', () => {
     try {
       click(f.host, '导出');
       await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      await act(async () => {
         click(f.host, '夹具确认导出');
         await vi.dynamicImportSettled();
       });

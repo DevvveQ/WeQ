@@ -11,7 +11,15 @@ import * as timeFormat from '@weq/time';
 import { eventTimeFormatter } from '@weq/time';
 /** 统一导出工具：内容选择与执行配置；任务工具独立管理执行结果和计划。 */
 
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { useMultiSelection } from '../hooks/useMultiSelection';
 import { ReferenceExportTool } from './export/ReferenceExportTool';
 import { EXPORT_MODE_ICONS } from '../lib/featureIcons.shared';
@@ -63,13 +71,11 @@ import { TaskQuickActions } from '../components/tasks/TaskQuickActions';
 import { EmptyState } from '../components/EmptyState';
 
 import { preflightExportEstimate } from './export/preflight';
-import { ExportLightbox, type LightboxResult, type LightboxVariant } from './export/ExportLightbox';
-import { AlbumExportLightbox, type AlbumExportResult } from './export/AlbumExportLightbox';
-import {
-  GroupFileExportLightbox,
-  type GroupFileExportResult,
-} from './export/GroupFileExportLightbox';
-import { FailureLightbox } from './export/FailureLightbox';
+import type { LightboxResult, LightboxVariant } from './export/ExportLightbox';
+import type { AlbumExportResult } from './export/AlbumExportLightbox';
+import type { GroupFileExportResult } from './export/GroupFileExportLightbox';
+import { lazyPanel } from '../lib/lazyPanel';
+import { surfaceLoading } from '../components/DeferredSurfaceLoading.shared';
 import { ocrReadiness, preflightQqOnline } from './export/preflight';
 import {
   buildChatExportMedia,
@@ -133,6 +139,34 @@ import {
   QzoneTargetInput,
   QzoneContentSelector,
 } from './export/ResourceExportPanes';
+
+const LazyExportLightbox = lazyPanel<
+  ComponentProps<typeof import('./export/ExportLightbox').ExportLightbox>
+>(
+  () => import('./export/ExportLightbox').then((m) => ({ default: m.ExportLightbox })),
+  surfaceLoading('导出选项', { width: 620 }),
+);
+const LazyAlbumExportLightbox = lazyPanel<
+  ComponentProps<typeof import('./export/AlbumExportLightbox').AlbumExportLightbox>
+>(
+  () => import('./export/AlbumExportLightbox').then((m) => ({ default: m.AlbumExportLightbox })),
+  surfaceLoading('导出群相册', { width: 680 }),
+);
+const LazyGroupFileExportLightbox = lazyPanel<
+  ComponentProps<typeof import('./export/GroupFileExportLightbox').GroupFileExportLightbox>
+>(
+  () =>
+    import('./export/GroupFileExportLightbox').then((m) => ({
+      default: m.GroupFileExportLightbox,
+    })),
+  surfaceLoading('导出群文件', { width: 680 }),
+);
+const LazyFailureLightbox = lazyPanel<
+  ComponentProps<typeof import('./export/FailureLightbox').FailureLightbox>
+>(
+  () => import('./export/FailureLightbox').then((m) => ({ default: m.FailureLightbox })),
+  surfaceLoading('失败详情', { width: 560 }),
+);
 
 interface ModeDef {
   id: ExportMode;
@@ -2864,7 +2898,7 @@ function ExportToolBody({
       ) : null}
 
       {failureView ? (
-        <FailureLightbox
+        <LazyFailureLightbox
           taskName={failureView.name}
           failures={failureView.failures}
           onClose={() => setFailureView(null)}
@@ -2872,7 +2906,7 @@ function ExportToolBody({
       ) : null}
 
       {lightbox ? (
-        <ExportLightbox
+        <LazyExportLightbox
           allowContinuation={!initialSelection?.owner.forwardTarget}
           localMessagesOnly={
             lightbox === 'full' &&
@@ -2963,7 +2997,7 @@ function ExportToolBody({
       ) : null}
 
       {albumExport ? (
-        <AlbumExportLightbox
+        <LazyAlbumExportLightbox
           groupCode={albumExport.group.id}
           groupName={albumExport.group.name}
           submitting={submitting}
@@ -2973,7 +3007,7 @@ function ExportToolBody({
       ) : null}
 
       {fileExport ? (
-        <GroupFileExportLightbox
+        <LazyGroupFileExportLightbox
           groupCode={fileExport.group.id}
           groupName={fileExport.group.name}
           submitting={submitting}
