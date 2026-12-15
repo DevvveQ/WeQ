@@ -219,4 +219,44 @@ describe('主内容页的会话列表可见性', () => {
       }
     },
   );
+
+  it.each(['home', 'collections', 'mail', 'qzone', 'annual'] as const)(
+    '通栏视图 %s（sidebarWidth=0）隐藏侧栏与拖拽条，避免给主区留出分栏间距',
+    (view) => {
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      const host = document.createElement('div');
+      const root = createRoot(host);
+      const render = (currentView: typeof view | 'messages', sidebarWidth: number) =>
+        act(() =>
+          root.render(
+            h(
+              WorkspacePages,
+              { navigationKey: currentView },
+              h(ChatShell, {
+                view: currentView,
+                sidebarWidth,
+                sidebarContent: h('div', null, '列表'),
+                mainContent: h(WorkspaceContent, null, currentView),
+              }),
+            ),
+          ),
+        );
+      try {
+        render(view, 0);
+        const sidebar = host.querySelector<HTMLElement>('.sidebar')!;
+        const shell = host.querySelector<HTMLElement>('.app-shell')!;
+        expect(sidebar.hidden).toBe(true);
+        expect(shell.style.getPropertyValue('--sidebar-width')).toBe('0px');
+        expect(host.querySelector('.sidebar-resize')).toBeNull();
+
+        render('messages', 320);
+        expect(sidebar.hidden).toBe(false);
+        expect(shell.style.getPropertyValue('--sidebar-width')).toBe('320px');
+        expect(host.querySelector('.sidebar-resize')).not.toBeNull();
+      } finally {
+        act(() => root.unmount());
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });
