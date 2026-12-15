@@ -1,20 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
-import type { AssistantConfig, AssistantSessionGeneration } from '@weq/service';
-import { isDefaultModelSelection, modelSelectionKey } from '@weq/agentlab/model-selection';
 import { ConversationActionsMenu } from '../../components/ConversationActionsMenu';
-import { useConversationModels } from '../../components/settings/useConversationModels';
-import { providerDisplayLabels } from '../../lib/providerDisplayLabels';
-
-const OFF = 'off';
-
-function effortLabel(effort: string) {
-  return effort === OFF ? '不指定' : effort;
-}
-
-function effortValues(declared: string[] | undefined, selected: string) {
-  return [...new Set([OFF, ...(declared ?? []), ...(selected ? [selected] : [])])];
-}
+import { EffortSlider } from './EffortSlider';
+import { useAssistantGeneration, type AssistantGenerationProps } from './useAssistantGeneration';
 
 function InlineChoice({
   label,
@@ -44,7 +32,7 @@ function InlineChoice({
     if (rect) setPoint({ x: rect.right, y: rect.top - 4 });
   };
   return (
-    <div className="weq-assistant-parameter">
+    <div className="weq-assistant-parameter weq-assistant-model-choice">
       <span>{label}</span>
       <button
         ref={trigger}
@@ -89,81 +77,33 @@ function InlineChoice({
   );
 }
 
-export function AssistantGenerationControls({
-  defaults,
-  selection,
-  disabled,
-  onChange,
-}: {
-  defaults?: AssistantConfig;
-  selection: AssistantSessionGeneration;
-  disabled: boolean;
-  onChange: (patch: AssistantSessionGeneration) => void;
-}) {
-  const { findModel, providers } = useConversationModels();
-  const defaultModel = findModel(defaults?.model);
-  const defaultLabel = defaultModel?.label || defaultModel?.id;
-  const model = selection.model ?? defaults?.model;
-  const declared = findModel(model)?.reasoningEfforts;
-  const requestedEffort = defaults?.reasoningEffort ?? OFF;
-  const inheritedEffort = declared && !declared.includes(requestedEffort) ? OFF : requestedEffort;
-  const effort = selection.reasoningEffort ?? '';
-  const chosenKey = modelSelectionKey(selection.model);
-  const labels = providerDisplayLabels(providers.data ?? []);
-  const models = (providers.data ?? []).flatMap((provider) =>
-    provider.models
-      .filter((item) => item.capabilities.includes('chat'))
-      .map((item) => ({
-        ref: { providerId: provider.id, model: item.id },
-        label: `${item.label || item.id} · ${labels.get(provider.id) ?? provider.name}`,
-        summary: item.label || item.id,
-      })),
+/** 模型选择单独放在输入区左下角工具栏，避免和思考强度挤在一起。 */
+export function AssistantModelChoice(props: AssistantGenerationProps) {
+  const { modelChoice } = useAssistantGeneration(props);
+  return (
+    <InlineChoice
+      label="模型"
+      scopeLabel="本会话模型"
+      value={modelChoice.value}
+      summary={modelChoice.summary}
+      options={modelChoice.options}
+      disabled={modelChoice.disabled}
+      onChange={modelChoice.onChange}
+    />
   );
-  const chosen = models.find((item) => modelSelectionKey(item.ref) === chosenKey);
-  const modelOptions = [
-    { value: '', label: defaultLabel ? `跟随默认（${defaultLabel}）` : '跟随默认' },
-    ...models.map((item) => ({ value: modelSelectionKey(item.ref), label: item.label })),
-  ];
-  const selectedModel =
-    selection.model && !isDefaultModelSelection(selection.model)
-      ? selection.model.model
-      : undefined;
-  if (selectedModel && !chosen)
-    modelOptions.push({ value: chosenKey, label: `${selectedModel}（不可用）` });
+}
+
+export function AssistantGenerationControls(props: AssistantGenerationProps) {
+  const { effortSlider } = useAssistantGeneration(props);
   return (
     <div className="weq-assistant-generation-tools">
-      <InlineChoice
-        label="模型"
-        scopeLabel="本会话模型"
-        value={chosenKey}
-        summary={chosen?.summary ?? selectedModel ?? defaultLabel ?? '跟随默认'}
-        options={modelOptions}
-        disabled={disabled || providers.isLoading}
-        onChange={(value) => {
-          if (value === chosenKey) return;
-          const next = models.find((item) => modelSelectionKey(item.ref) === value)?.ref ?? null;
-          const supported = findModel(next ?? defaults?.model)?.reasoningEfforts;
-          onChange({
-            model: next,
-            ...(effort && effort !== OFF && supported && !supported.includes(effort)
-              ? { reasoningEffort: null }
-              : {}),
-          });
-        }}
-      />
-      <InlineChoice
-        label="思考"
-        scopeLabel="本会话思考强度"
-        value={effort}
-        summary={effortLabel(effort || inheritedEffort)}
-        options={[
-          { value: '', label: `跟随默认（${effortLabel(inheritedEffort)}）` },
-          ...effortValues(declared, effort).map((value) => ({ value, label: effortLabel(value) })),
-        ]}
-        disabled={disabled}
-        onChange={(value) => {
-          if (value !== effort) onChange({ reasoningEffort: value || null });
-        }}
+      <EffortSlider
+        key={effortSlider.resetKey}
+        inherited={effortSlider.inherited}
+        levels={effortSlider.levels}
+        value={effortSlider.value}
+        disabled={effortSlider.disabled}
+        onChange={effortSlider.onChange}
       />
     </div>
   );

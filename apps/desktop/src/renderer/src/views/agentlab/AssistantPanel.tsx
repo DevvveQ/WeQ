@@ -35,7 +35,7 @@ import {
 import { AssistantReplyContent, type AssistantReplyActions } from './AssistantReplyContent';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { timeDate } from '@weq/time';
-import { AssistantGenerationControls } from './AssistantGenerationControls';
+import { AssistantGenerationControls, AssistantModelChoice } from './AssistantGenerationControls';
 import { WeqAssistantSettingsSection } from './AssistantSettingsPanel';
 import {
   applyAssistantStep,
@@ -632,7 +632,12 @@ export function AssistantPanel({
             onBack={onBackToDirectory ?? onBack}
             hasExternalAttachments={parseAiImageDraft(input).images.length > 0}
             composerAttachments={attachments}
-            composerToolbar={imageButton}
+            composerToolbar={
+              <>
+                {imageButton}
+                <AssistantModelChoice {...generationControls} />
+              </>
+            }
             composerParameters={
               <>
                 <AssistantGenerationControls {...generationControls} />
