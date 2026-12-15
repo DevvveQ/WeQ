@@ -5037,9 +5037,10 @@ function MainWorkspace(): ReactElement {
         if (target.kind === 'profile') {
           await refreshProfileCache([target.uid], current, async (uids) => {
             const rows = await client.account.qqWrite.profileDetails.query({ ...binding, uids });
-            if (target.confirmedRemark === undefined) return rows;
+            const confirmedRemark = target.confirmedRemark;
+            if (confirmedRemark === undefined) return rows;
             return rows.map((row) =>
-              row.uid === target.uid ? { ...row, remark: target.confirmedRemark } : row,
+              row.uid === target.uid ? { ...row, remark: confirmedRemark } : row,
             );
           });
           return;
