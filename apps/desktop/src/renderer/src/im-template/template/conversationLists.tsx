@@ -312,6 +312,7 @@ export function ConversationList({
   const [actionMenu, setActionMenu] = useState<{
     conversation: Conversation;
     ids: string[];
+    anchor: HTMLElement;
     x: number;
     y: number;
   } | null>(null);
@@ -1027,6 +1028,7 @@ export function ConversationList({
                   setActionMenu({
                     conversation,
                     ids: menuIds(conversation),
+                    anchor: event.currentTarget,
                     x: event.clientX,
                     y: event.clientY,
                   });
@@ -1040,6 +1042,7 @@ export function ConversationList({
                   setActionMenu({
                     conversation,
                     ids: menuIds(conversation),
+                    anchor: event.currentTarget,
                     x: rect.left + 20,
                     y: rect.top + 20,
                   });
@@ -1247,6 +1250,7 @@ export function ConversationList({
           }
           x={actionMenu.x}
           y={actionMenu.y}
+          scrollAnchor={actionMenu.anchor}
           label={
             actionMenu.ids.length > 1
               ? `已选 ${actionMenu.ids.length} 个会话的操作`
@@ -1486,6 +1490,7 @@ export function GroupList({
   const [actionMenu, setActionMenu] = useState<{
     conversation: Conversation;
     ids: string[];
+    anchor: HTMLElement;
     x: number;
     y: number;
   } | null>(null);
@@ -1775,6 +1780,7 @@ export function GroupList({
         <ConversationActionsMenu
           x={actionMenu.x}
           y={actionMenu.y}
+          scrollAnchor={actionMenu.anchor}
           onClose={() => setActionMenu(null)}
           actions={[
             ...batch.readStateMenuActions(actionMenu.ids),
@@ -1917,6 +1923,7 @@ function GroupNotificationSection({
                       selection.selectionMode && selection.selectedIds.has(conversation.id)
                         ? [...selection.selectedIds]
                         : [conversation.id],
+                    anchor: event.currentTarget,
                     x: event.clientX,
                     y: event.clientY,
                   });
@@ -1932,6 +1939,7 @@ function GroupNotificationSection({
                       selection.selectionMode && selection.selectedIds.has(conversation.id)
                         ? [...selection.selectedIds]
                         : [conversation.id],
+                    anchor: event.currentTarget,
                     x: rect.left + 20,
                     y: rect.top + 20,
                   });
@@ -2227,14 +2235,18 @@ const ContactListContent = memo(function ContactListContent({
   const deleteFriend = useDeleteFriend('contact-directory', { passive: true });
   const requestExport = useRequestContentExport();
   const [actionMenu, setActionMenu] = useState<{
+    anchor: HTMLElement;
     x: number;
     y: number;
     contact: Contact;
     ids: string[];
   } | null>(null);
-  const [categoryMenu, setCategoryMenu] = useState<{ x: number; y: number; id: number } | null>(
-    null,
-  );
+  const [categoryMenu, setCategoryMenu] = useState<{
+    anchor: HTMLElement;
+    x: number;
+    y: number;
+    id: number;
+  } | null>(null);
   const [dragTarget, setDragTarget] = useState<{
     id: number;
     position: 'before' | 'after' | 'inside';
@@ -2544,6 +2556,7 @@ const ContactListContent = memo(function ContactListContent({
       event.preventDefault();
       setCategoryMenu(null);
       setActionMenu({
+        anchor: event.currentTarget,
         x: event.clientX,
         y: event.clientY,
         contact,
@@ -2557,7 +2570,13 @@ const ContactListContent = memo(function ContactListContent({
       if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
-      setActionMenu({ x: rect.left, y: rect.bottom, contact, ids: [contact.id] });
+      setActionMenu({
+        anchor: event.currentTarget,
+        x: rect.left,
+        y: rect.bottom,
+        contact,
+        ids: [contact.id],
+      });
     },
   });
 
@@ -2727,7 +2746,12 @@ const ContactListContent = memo(function ContactListContent({
                   if (typeof category.id !== 'number') return;
                   event.preventDefault();
                   setActionMenu(null);
-                  setCategoryMenu({ x: event.clientX, y: event.clientY, id: category.id });
+                  setCategoryMenu({
+                    anchor: event.currentTarget,
+                    x: event.clientX,
+                    y: event.clientY,
+                    id: category.id,
+                  });
                 }}
                 onKeyDown={(event) => {
                   if (
@@ -2738,7 +2762,12 @@ const ContactListContent = memo(function ContactListContent({
                   event.preventDefault();
                   const rect = event.currentTarget.getBoundingClientRect();
                   setActionMenu(null);
-                  setCategoryMenu({ x: rect.left, y: rect.bottom, id: category.id });
+                  setCategoryMenu({
+                    anchor: event.currentTarget,
+                    x: rect.left,
+                    y: rect.bottom,
+                    id: category.id,
+                  });
                 }}
                 aria-expanded={open}
                 onClick={() =>
@@ -2834,6 +2863,7 @@ const ContactListContent = memo(function ContactListContent({
         <FriendConversationActionsMenu
           x={actionMenu.x}
           y={actionMenu.y}
+          scrollAnchor={actionMenu.anchor}
           onClose={() => setActionMenu(null)}
           label="联系人操作"
           removeFriend={
@@ -2924,6 +2954,7 @@ const ContactListContent = memo(function ContactListContent({
         <ConversationActionsMenu
           x={categoryMenu.x}
           y={categoryMenu.y}
+          scrollAnchor={categoryMenu.anchor}
           onClose={() => setCategoryMenu(null)}
           label="分组操作"
           actions={[

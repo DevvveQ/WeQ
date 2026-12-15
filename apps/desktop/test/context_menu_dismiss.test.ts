@@ -201,4 +201,60 @@ describe('右键菜单外部点击', () => {
     expect(parentClose).not.toHaveBeenCalled();
     expect(action).not.toHaveBeenCalled();
   });
+
+  it('无关容器或退出快照滚动不会误关菜单，仅包含锚点的容器或根文档滚动才关闭', () => {
+    const closeWithoutAnchor = vi.fn();
+    const unrelated = document.createElement('div');
+    const exiting = document.createElement('div');
+    exiting.className = 'weq-surface-exiting';
+    const exitingScroll = document.createElement('div');
+    exiting.append(exitingScroll);
+    host.append(unrelated, exiting);
+
+    act(() => {
+      root.render(
+        createElement(ConversationActionsMenu, {
+          x: 20,
+          y: 20,
+          actions: [{ label: '重要消息', icon: null, action: vi.fn() }],
+          onClose: closeWithoutAnchor,
+        }),
+      );
+    });
+    act(() => {
+      unrelated.dispatchEvent(new Event('scroll'));
+      exitingScroll.dispatchEvent(new Event('scroll'));
+    });
+    expect(closeWithoutAnchor).not.toHaveBeenCalled();
+    act(() => {
+      document.dispatchEvent(new Event('scroll'));
+    });
+    expect(closeWithoutAnchor).toHaveBeenCalledOnce();
+
+    const closeWithAnchor = vi.fn();
+    const list = document.createElement('div');
+    const row = document.createElement('button');
+    list.append(row);
+    host.append(list);
+    act(() => {
+      root.render(
+        createElement(ConversationActionsMenu, {
+          x: 20,
+          y: 20,
+          scrollAnchor: row,
+          actions: [{ label: '置顶', icon: null, action: vi.fn() }],
+          onClose: closeWithAnchor,
+        }),
+      );
+    });
+    act(() => {
+      unrelated.dispatchEvent(new Event('scroll'));
+      exitingScroll.dispatchEvent(new Event('scroll'));
+    });
+    expect(closeWithAnchor).not.toHaveBeenCalled();
+    act(() => {
+      list.dispatchEvent(new Event('scroll'));
+    });
+    expect(closeWithAnchor).toHaveBeenCalledOnce();
+  });
 });

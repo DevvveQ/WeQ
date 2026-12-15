@@ -172,4 +172,21 @@ describe('会话消息与工具菜单', () => {
       f.close();
     }
   });
+
+  it('点击消息按钮打开菜单后，无关列表滚动不会关闭菜单', () => {
+    const f = mount(group, { onRecalled: vi.fn() });
+    const messageScroll = document.createElement('div');
+    document.body.append(messageScroll);
+    try {
+      f.open('消息');
+      expect(f.host.querySelector('[role="menu"]')).not.toBeNull();
+      act(() => {
+        messageScroll.dispatchEvent(new Event('scroll'));
+      });
+      expect(f.host.querySelector('[role="menu"]')).not.toBeNull();
+    } finally {
+      messageScroll.remove();
+      f.close();
+    }
+  });
 });

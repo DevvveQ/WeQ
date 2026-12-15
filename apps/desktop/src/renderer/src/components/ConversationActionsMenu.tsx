@@ -60,25 +60,37 @@ export function ConversationActionsMenu({
   const submenuId = useId();
   const [expanded, setExpanded] = useState<string | null>(null);
   const focusSubmenu = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
-    const close = ({ target }: Event) => {
+    const close = () => onCloseRef.current();
+    const closeOnScroll = ({ target }: Event) => {
       if (target instanceof window.Node) {
         if (ref.current?.contains(target)) return;
-        if (scrollAnchor && !target.contains(scrollAnchor)) return;
+        if (target instanceof window.Element && target.closest('.weq-surface-exiting')) return;
+        if (scrollAnchor) {
+          if (!target.contains(scrollAnchor)) return;
+        } else if (
+          target !== document &&
+          target !== document.documentElement &&
+          target !== document.body
+        ) {
+          return;
+        }
       }
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener('resize', close);
     window.visualViewport?.addEventListener('resize', close);
     window.visualViewport?.addEventListener('scroll', close);
-    document.addEventListener('scroll', close, true);
+    document.addEventListener('scroll', closeOnScroll, true);
     return () => {
       window.removeEventListener('resize', close);
       window.visualViewport?.removeEventListener('resize', close);
       window.visualViewport?.removeEventListener('scroll', close);
-      document.removeEventListener('scroll', close, true);
+      document.removeEventListener('scroll', closeOnScroll, true);
     };
-  }, [onClose, document, window, scrollAnchor]);
+  }, [document, window, scrollAnchor]);
   useLayoutEffect(() => {
     const menu = ref.current;
     if (!menu) return;
@@ -98,13 +110,13 @@ export function ConversationActionsMenu({
     (
       menu?.querySelector<HTMLButtonElement>('button[aria-checked="true"]:not(:disabled)') ??
       menu?.querySelector<HTMLButtonElement>('button:not(:disabled)')
-    )?.focus();
+    )?.focus({ preventScroll: true });
   }, [x, y, window, dropdown]);
   useLayoutEffect(() => {
     if (expanded && focusSubmenu.current) {
       ref.current
         ?.querySelector<HTMLButtonElement>('.weq-conversation-submenu button:not(:disabled)')
-        ?.focus();
+        ?.focus({ preventScroll: true });
     }
     focusSubmenu.current = false;
   }, [expanded]);
