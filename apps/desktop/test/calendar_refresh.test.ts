@@ -5,8 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   calendarMonthDays,
   CALENDAR_SOURCE_ORDER,
+  type CalendarRow,
   type CalendarTarget,
 } from '@weq/service/conversation-calendar';
+import { CalendarConversationList } from '../src/renderer/src/components/CalendarConversationList';
 import { ConversationOverviewCalendar } from '../src/renderer/src/components/ConversationOverviewCalendar';
 import {
   calendarCloneRevision,
@@ -682,5 +684,66 @@ it('快速跨年切月时丢弃迟到任务，不重启旧月份轮询', async (
     expect(fixture.poll.mock.lastCall?.[0]).toMatchObject({ id: 'job-jan', day: '2027-01-01' });
   } finally {
     view.close();
+  }
+});
+
+it('会话列表行显示当日最后消息时间与条数，并保留最早定位锚点', async () => {
+  const firstAnchorTime = Date.parse('2026-11-10T08:05:00+08:00') / 1000;
+  const firstLastTime = Date.parse('2026-11-10T21:43:12+08:00') / 1000;
+  const rows: CalendarRow[] = [
+    {
+      target: defaultTargets[0]!,
+      count: 15,
+      lastTime: firstLastTime,
+      anchor: { id: 'anchor-1', seq: '1', time: firstAnchorTime },
+    },
+  ];
+  const onLocate = vi.fn();
+  const actualVirtualizer = vi.mocked(useVirtualizer).getMockImplementation();
+  vi.mocked(useVirtualizer).mockImplementation(
+    (options) =>
+      ({
+        getTotalSize: () => options.count * 66,
+        getVirtualItems: () =>
+          Array.from({ length: options.count }, (_, index) => ({
+            key: options.getItemKey?.(index) ?? index,
+            index,
+            start: index * 66,
+            size: 66,
+            end: (index + 1) * 66,
+            lane: 0,
+          })),
+      }) as ReturnType<typeof useVirtualizer>,
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(CalendarConversationList, {
+          rows,
+          total: 1,
+          complete: true,
+          busy: false,
+          showEmpty: true,
+          targets: new Map([['group:42', defaultTargets[0]!]]),
+          onLocate,
+          onLoadMore: () => {},
+        }),
+      ),
+    );
+    const row = host.querySelector<HTMLButtonElement>('.weq-overview-calendar-row')!;
+    const timeEl = row.querySelector('time.weq-overview-calendar-time')!;
+    expect(timeEl.textContent).toBe('21:43:12');
+    expect(timeEl.getAttribute('title')).toBe('2026-11-10 21:43:12（北京时间）');
+    expect(timeEl.hasAttribute('tabindex')).toBe(false);
+    expect(row.querySelector('.weq-overview-calendar-count')?.textContent).toBe('15 条');
+    await act(async () => row.click());
+    expect(onLocate).toHaveBeenCalledWith(defaultTargets[0], rows[0]!.anchor);
+  } finally {
+    if (actualVirtualizer) vi.mocked(useVirtualizer).mockImplementation(actualVirtualizer);
+    act(() => root.unmount());
+    host.remove();
   }
 });

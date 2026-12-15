@@ -14,7 +14,8 @@ const target: CalendarTarget = {
   avatar: null,
   ancestors: [],
 };
-const anchor = { id: '1', seq: '1', time: 1 };
+const anchorTime = Date.parse('2026-11-08T09:15:00+08:00') / 1000;
+const anchor = { id: '1', seq: '1', time: anchorTime };
 const completed = new URLSearchParams(location.search).has('completed');
 const controls: { month: CalendarControlState; day: CalendarControlState } = {
   month: completed ? 'complete' : 'running',
@@ -63,6 +64,7 @@ function calendarResult(input: {
     ? Array.from({ length: 80 }, (_, i) => ({
         target: { ...target, conv: String(i), name: `${target.name} ${i}` },
         anchor,
+        lastTime: anchorTime + (80 - i) * 60,
         count: 100 + i,
       }))
     : [];

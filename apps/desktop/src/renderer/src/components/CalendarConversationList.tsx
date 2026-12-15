@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { formatClock } from '@weq/time';
 import { LoadingIndicator } from './LoadingIndicator';
 import { AvatarPicture } from './AvatarPicture';
+import { TimeLabel } from './TimeLabel';
 import {
   CALENDAR_SOURCE_LABELS,
   calendarTargetKey,
@@ -57,6 +59,8 @@ export const CalendarConversationList = memo(function CalendarConversationList({
         {list.getVirtualItems().map((item) => {
           const stored = rows[item.index]!;
           const target = targets.get(calendarTargetKey(stored.target)) ?? stored.target;
+          const lastTime = stored.lastTime ?? stored.anchor.time;
+          const timeMs = lastTime * 1000;
           return (
             <button
               key={item.key}
@@ -75,12 +79,17 @@ export const CalendarConversationList = memo(function CalendarConversationList({
                 <strong title={target.name}>{target.name}</strong>
                 <small>{CALENDAR_SOURCE_LABELS[target.kind]}</small>
               </span>
-              <span
-                className="weq-number weq-number-inherit"
-                title={`${stored.count.toLocaleString('zh-CN')} 条`}
-              >
-                {stored.count.toLocaleString('zh-CN')}
-                {complete ? '' : '+'}
+              <span className="weq-overview-calendar-meta">
+                <TimeLabel className="weq-overview-calendar-time" value={timeMs} tabbable={false}>
+                  {formatClock(timeMs)}
+                </TimeLabel>
+                <span
+                  className="weq-number weq-number-inherit weq-overview-calendar-count"
+                  title={`${stored.count.toLocaleString('zh-CN')} 条`}
+                >
+                  {stored.count.toLocaleString('zh-CN')}
+                  {complete ? '' : '+'} 条
+                </span>
               </span>
             </button>
           );

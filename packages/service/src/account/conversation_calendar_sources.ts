@@ -137,6 +137,7 @@ function generatedSource(
             const anchor = { id: message.id, seq: '', time, sessionId: bucket.sessionId };
             if (previous) {
               previous.count = (previous.count ?? 1) + 1;
+              previous.lastTime = Math.max(previous.lastTime ?? previous.time, time);
               if (
                 time < previous.time ||
                 (time === previous.time && compareMessageIds(message.id, previous.anchor.id) < 0)
@@ -145,7 +146,13 @@ function generatedSource(
                 previous.anchor = anchor;
               }
             } else {
-              summary.rows.set(stamp, { conv: bucket.target.conv, time, anchor, count: 1 });
+              summary.rows.set(stamp, {
+                conv: bucket.target.conv,
+                time,
+                lastTime: time,
+                anchor,
+                count: 1,
+              });
               summary.bytes +=
                 256 +
                 (bucket.target.conv.length + message.id.length + (bucket.sessionId?.length ?? 0)) *

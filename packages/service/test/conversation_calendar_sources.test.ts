@@ -62,6 +62,7 @@ it('助手日历仅扫描所选独立会话，锚点保留会话身份且不读�
       conv: 'selected-session',
       count: 1,
       time: time / 1000,
+      lastTime: time / 1000,
       anchor: { id: 'a-message', seq: '', time: time / 1000, sessionId: 'selected-session' },
     },
   ]);
@@ -127,7 +128,11 @@ it('生成对话兼容旧检查点 offset，仅汇总尚未处理的记录，非
     () => {},
   )[0]!;
   const remaining = await source.page(start, start + 86400, { bucket: 0, offset: 1 }, 256);
-  expect(remaining.rows[0]).toMatchObject({ count: 2, anchor: { id: '1' } });
+  expect(remaining.rows[0]).toMatchObject({
+    count: 2,
+    lastTime: start + 2,
+    anchor: { id: '1' },
+  });
   const narrow = await source.page(start + 1, start + 2, undefined, 256);
   expect(narrow.rows[0]).toMatchObject({ count: 1, anchor: { id: '1' } });
 });
