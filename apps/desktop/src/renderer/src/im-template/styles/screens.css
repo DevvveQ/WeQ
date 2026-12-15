@@ -113,7 +113,7 @@ html[data-theme='dark'] .unread-dock-button.tone-info {
 }
 
 html[data-theme='dark'] .unread-dock-button:hover,
-html[data-theme='dark'] .unread-dock-button:focus-visible {
+html[data-theme='dark']:not([data-weq-input-modality='pointer']) .unread-dock-button:focus-visible {
   background: color-mix(in srgb, var(--dock-tone, #4db3ff) 18%, #23262a);
   box-shadow:
     0 6px 22px rgba(0, 0, 0, 0.48),

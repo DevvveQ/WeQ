@@ -121,7 +121,7 @@ html[data-component-style='yunli'] {
     outline: none;
   }
 
-  .app-title-bar-logo-wrap:focus-visible::before {
+  &:not([data-weq-input-modality='pointer']) .app-title-bar-logo-wrap:focus-visible::before {
     outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
     outline-offset: -1px;
   }

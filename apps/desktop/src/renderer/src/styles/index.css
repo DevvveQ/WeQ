@@ -17015,6 +17015,10 @@ html[data-theme='dark'] .weq-totp-digit {
 html[data-theme='dark'] .weq-totp-digit:focus {
   border-color: var(--weq-accent-effective);
   background: #222a34;
+  box-shadow: none;
+}
+
+html[data-theme='dark'][data-weq-input-modality='keyboard'] .weq-totp-digit:focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--weq-accent-effective) 26%, transparent);
 }
 

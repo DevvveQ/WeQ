@@ -20,7 +20,10 @@ function install(): void {
   const root = document.documentElement;
   const set = (value: Modality) => root.setAttribute(ATTRIBUTE, value);
   set('pointer');
-  document.addEventListener('pointerdown', () => set('pointer'), { capture: true, passive: true });
+  const markPointer = () => set('pointer');
+  document.addEventListener('pointerdown', markPointer, { capture: true, passive: true });
+  document.addEventListener('mousedown', markPointer, { capture: true, passive: true });
+  document.addEventListener('contextmenu', markPointer, { capture: true, passive: true });
   document.addEventListener(
     'keydown',
     (event) => {
