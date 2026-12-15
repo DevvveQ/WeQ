@@ -660,4 +660,20 @@ describe('QQ 写 IPC 边界', () => {
       groupId: 667788,
     });
   });
+
+  it('清空备注成功及云端读回为空时，同步记录到 profile 备注覆盖', async () => {
+    const f = fixture();
+    const recordConfirmedRemark = vi.fn(async () => undefined);
+    f.services.profile.recordConfirmedRemark = recordConfirmedRemark;
+    await f.caller.friendRemark({ ...binding, uid: 'u_peer', remark: '' });
+    expect(recordConfirmedRemark).toHaveBeenCalledWith('u_peer', '');
+
+    recordConfirmedRemark.mockClear();
+    vi.mocked(f.services.accountWrite.getFriendRemark).mockResolvedValueOnce({
+      uid: 'u_peer',
+      remark: null,
+    });
+    await f.caller.friendRemarkState({ ...binding, uid: 'u_peer' });
+    expect(recordConfirmedRemark).toHaveBeenCalledWith('u_peer', '');
+  });
 });

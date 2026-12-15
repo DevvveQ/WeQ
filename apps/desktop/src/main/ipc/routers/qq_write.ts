@@ -59,7 +59,9 @@ export interface QQWriteServices {
   profile: Pick<
     AccountServices['profile'],
     'getProfile' | 'getBuddy' | 'getSelfProfile' | 'invalidateSelfProfile' | 'profilesByUids'
-  >;
+  > & {
+    recordConfirmedRemark?: AccountServices['profile']['recordConfirmedRemark'];
+  };
   groupInfo: Pick<
     AccountServices['groupInfo'],
     | 'getGroupDetail'
@@ -155,6 +157,7 @@ export function createQQWriteRouter(
       const result = await services.accountWrite.getFriendRemark(input.uid, { force: true });
       if (resolve(input) !== services) throw new Error('账号已切换，请重新读取备注');
       if (result.uid !== input.uid) throw new Error('返回好友与读取目标不一致');
+      await services.profile.recordConfirmedRemark?.(input.uid, result.remark ?? '');
       return { ...result, source: 'qq-server' as const };
     }),
     profileRegions: procedure.query(() => ({ regions: QQ_REGIONS, professions: QQ_PROFESSIONS })),
@@ -461,13 +464,18 @@ export function createQQWriteRouter(
       }),
     friendRemark: procedure
       .input(binding.extend({ uid, remark, groupId: groupId.optional() }))
-      .mutation(({ input }) =>
-        input.groupId !== undefined
-          ? resolve(input).accountWrite.friendRemark(input.uid, input.remark, {
-              groupId: input.groupId,
-            })
-          : resolve(input).accountWrite.friendRemark(input.uid, input.remark),
-      ),
+      .mutation(async ({ input }) => {
+        const services = resolve(input);
+        const outcome =
+          input.groupId !== undefined
+            ? await services.accountWrite.friendRemark(input.uid, input.remark, {
+                groupId: input.groupId,
+              })
+            : await services.accountWrite.friendRemark(input.uid, input.remark);
+        if (outcome.state === 'confirmed' || outcome.state === 'accepted')
+          await services.profile.recordConfirmedRemark?.(input.uid, input.remark);
+        return outcome;
+      }),
     groupRemark: procedure
       .input(binding.extend({ groupId, remark }))
       .mutation(({ input }) =>

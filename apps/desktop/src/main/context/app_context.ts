@@ -2228,10 +2228,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         if (this.account === session)
           dbEventBus.emit('group-info-changed', { at: Date.now(), groupCode: String(groupId) });
       };
-      const profile = new ProfileService(session, {
-        nt: platform.native.ntHelper,
-        resolvePid: resolveOnlinePid,
-      });
+      const profile = new ProfileService(
+        session,
+        {
+          nt: platform.native.ntHelper,
+          resolvePid: resolveOnlinePid,
+        },
+        {
+          remarkOverridesPath: join(
+            userConfig.cacheDir('remark-overrides'),
+            `${exportConfigId}.json`,
+          ),
+        },
+      );
       // 收藏服务：网络优先(微云 collector)、拿不到 p_skey 回退 collection.db。
       // 既进 services，又喂给导出管理器的收藏拉取 dep（拍平投影）。
       const collectionSvc = new CollectionService(
@@ -3525,7 +3534,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       groupInfo.setOperationGuard(() => {
         if (this.account !== session) throw new Error('账号或数据源已切换，请重新操作');
       });
-      const profile = new ProfileService(session);
+      const profile = new ProfileService(session, undefined, {
+        remarkOverridesPath: join(
+          userConfig.cacheDir('remark-overrides'),
+          `${exportConfigId}.json`,
+        ),
+      });
       // 收藏服务：离线时拿不到 p_skey → 自动回退 collection.db。
       const collectionSvc = new CollectionService(
         platform.native.ntHelper,
