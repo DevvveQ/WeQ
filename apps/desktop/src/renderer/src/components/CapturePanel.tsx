@@ -34,8 +34,17 @@ import * as timeFormat from '@weq/time';
  * 照常 start / poll / stop（工具条会标出「提权」）。抓包会读原始流量，用完请「停止」。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { createPortal } from 'react-dom';
+import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertTriangle,
   ArrowDown,
@@ -849,8 +858,9 @@ export function CapturePanel({
       .sort((a, b) => a.order - b.order);
   }, [frames]);
 
+  const deferredQuery = useDeferredValue(query);
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return groups.filter((g) => {
       if (dirFilter === 'c2s' && !g.c2s) return false;
       if (dirFilter === 's2c' && !g.s2c) return false;
@@ -858,7 +868,19 @@ export function CapturePanel({
       const cmd = `${g.c2s?.cmd ?? ''} ${g.s2c?.cmd ?? ''}`.toLowerCase();
       return cmd.includes(q) || String(g.seq).includes(q);
     });
-  }, [groups, dirFilter, query]);
+  }, [groups, dirFilter, deferredQuery]);
+  const rowVirtualizer = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => scrollRef.current,
+    getItemKey: (index) => visible[index]!.key,
+    estimateSize: () => 25,
+    overscan: 16,
+    initialRect: { width: 0, height: 600 },
+    observeElementRect: (instance, update) =>
+      observeElementRect(instance, (rect) => {
+        if (rect.height > 0) update(rect);
+      }),
+  });
 
   const newestKey = groups.length > 0 ? groups[groups.length - 1]!.key : null;
   const activeKey = selectedKey ?? newestKey;
@@ -1271,38 +1293,50 @@ export function CapturePanel({
                     : '没有符合过滤条件的包'}
               </div>
             ) : (
-              visible.map((g) => {
-                const cmd = g.c2s?.cmd ?? g.s2c?.cmd ?? null;
-                const totalBytes = groupRawBytes(g);
-                const failed = [g.c2s, g.s2c].some((f) => f && frameState(f) === 'failed');
-                return (
-                  <button
-                    key={g.key}
-                    type="button"
-                    className={`weq-cap-row${activeKey === g.key ? ' is-sel' : ''}`}
-                    onClick={() => setSelectedKey(g.key)}
-                  >
-                    <span className="is-cmd" title={cmd ?? undefined}>
-                      {cmd ?? '（无命令字）'}
-                    </span>
-                    <span
-                      className={`is-dir is-${g.c2s && g.s2c ? 'both' : g.c2s ? 'c2s' : 's2c'}`}
+              <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
+                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                  const g = visible[virtualRow.index]!;
+                  const cmd = g.c2s?.cmd ?? g.s2c?.cmd ?? null;
+                  const totalBytes = groupRawBytes(g);
+                  const failed = [g.c2s, g.s2c].some((f) => f && frameState(f) === 'failed');
+                  return (
+                    <button
+                      key={g.key}
+                      type="button"
+                      className={`weq-cap-row${activeKey === g.key ? ' is-sel' : ''}`}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        transform: `translateY(${virtualRow.start}px)`,
+                      }}
+                      onClick={() => setSelectedKey(g.key)}
                     >
-                      {dirGlyph(g)}
-                    </span>
-                    <span className="is-seq">
-                      <span className="weq-number weq-number-inherit">{g.seq}</span>
-                    </span>
-                    <span className={`is-size${failed ? ' is-bad' : ''}`}>
-                      {failed ? '密文 ' : ''}
-                      <span className="weq-number weq-number-inherit">{fmtBytes(totalBytes)}</span>
-                    </span>
-                    <span className="is-id">
-                      <span className="weq-number weq-number-inherit">{g.order + 1}</span>
-                    </span>
-                  </button>
-                );
-              })
+                      <span className="is-cmd" title={cmd ?? undefined}>
+                        {cmd ?? '（无命令字）'}
+                      </span>
+                      <span
+                        className={`is-dir is-${g.c2s && g.s2c ? 'both' : g.c2s ? 'c2s' : 's2c'}`}
+                      >
+                        {dirGlyph(g)}
+                      </span>
+                      <span className="is-seq">
+                        <span className="weq-number weq-number-inherit">{g.seq}</span>
+                      </span>
+                      <span className={`is-size${failed ? ' is-bad' : ''}`}>
+                        {failed ? '密文 ' : ''}
+                        <span className="weq-number weq-number-inherit">
+                          {fmtBytes(totalBytes)}
+                        </span>
+                      </span>
+                      <span className="is-id">
+                        <span className="weq-number weq-number-inherit">{g.order + 1}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
 

@@ -25,6 +25,7 @@ import {
   useState,
   type ReactElement,
 } from 'react';
+import { measureElement, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
 import { useQQReadActivity } from '../../hooks/useQQAutoRefresh';
 import { ArrowDownToLine, FileText, Loader2, Pause, Play } from 'lucide-react';
@@ -250,14 +251,15 @@ export function LogViewerPanel(): ReactElement {
   const generation = useRef(0);
   const loadedPath = useRef('');
   const followCurrentFile = useRef(true);
-  const prepend = useRef<{ row: HTMLElement; contentTop: number } | null>(null);
+  const prepend = useRef<{ prevScrollHeight: number } | null>(null);
   const pushToast = useToast((s) => s.push);
+  const [followTail, setFollowTail] = useState(true);
   const list = trpc.help.listLogFiles.useQuery(undefined, {
     enabled: active,
     refetchOnWindowFocus: false,
     staleTime: 0,
     refetchOnMount: 'always',
-    refetchInterval: active ? 4000 : false,
+    refetchInterval: active ? (followTail ? 4_000 : 15_000) : false,
   });
   const files = list.data?.files ?? NO_FILES;
   const activePath = list.data?.activePath;
@@ -270,7 +272,6 @@ export function LogViewerPanel(): ReactElement {
     warn: true,
     error: true,
   });
-  const [followTail, setFollowTail] = useState(true);
   const [loading, setLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [buffer, setBuffer] = useState<LogBuffer>({
@@ -495,9 +496,8 @@ export function LogViewerPanel(): ReactElement {
     prepend.current = null;
     if (followTail) {
       el.scrollTop = el.scrollHeight;
-    } else if (anchor && el.contains(anchor.row)) {
-      const contentTop = anchor.row.getBoundingClientRect().top + el.scrollTop;
-      el.scrollTop += contentTop - anchor.contentTop;
+    } else if (anchor) {
+      el.scrollTop += Math.max(0, el.scrollHeight - anchor.prevScrollHeight);
     }
   }, [active, buffer.lines, followTail]);
 
@@ -534,9 +534,7 @@ export function LogViewerPanel(): ReactElement {
         return;
       }
       const el = scrollRef.current;
-      const row = el?.querySelector<HTMLElement>('.weq-log-line');
-      if (row && el)
-        prepend.current = { row, contentTop: row.getBoundingClientRect().top + el.scrollTop };
+      if (el) prepend.current = { prevScrollHeight: el.scrollHeight };
       setBuffer((prev) => {
         if (!current()) return prev;
         // 丢弃新分块末尾的残缺行（续接进现有首行）
@@ -592,6 +590,22 @@ export function LogViewerPanel(): ReactElement {
     () => buffer.lines.filter((line) => levels[line.level] && (!scope || line.scope === scope)),
     [buffer.lines, levels, scope],
   );
+  const lineVirtualizer = useVirtualizer({
+    count: visibleLines.length,
+    getScrollElement: () => scrollRef.current,
+    getItemKey: (index) => visibleLines[index]!.id,
+    estimateSize: () => 22,
+    overscan: 16,
+    initialRect: { width: 0, height: 600 },
+    observeElementRect: (instance, update) =>
+      observeElementRect(instance, (rect) => {
+        if (rect.height > 0) update(rect);
+      }),
+    measureElement: (element, entry, instance) => {
+      const actual = measureElement(element, entry, instance);
+      return actual > 0 ? actual : 22;
+    },
+  });
 
   const levelSelection = useMultiSelection({
     ids: LEVEL_ORDER,
@@ -715,25 +729,42 @@ export function LogViewerPanel(): ReactElement {
             {loading ? '正在读取日志…' : buffer.lines.length ? '当前筛选无匹配记录' : '无日志内容'}
           </div>
         ) : (
-          visibleLines.map((line) => (
-            <div key={line.id} className={`weq-log-line is-${line.level}`}>
-              {line.ts ? (
-                <TimeLabel
-                  className="weq-log-ts"
-                  value={line.ts}
-                  precision={/:\d{2}\.\d+/.test(line.ts) ? 'millisecond' : 'second'}
+          <div style={{ height: lineVirtualizer.getTotalSize(), position: 'relative' }}>
+            {lineVirtualizer.getVirtualItems().map((virtualRow) => {
+              const line = visibleLines[virtualRow.index]!;
+              return (
+                <div
+                  key={line.id}
+                  ref={lineVirtualizer.measureElement}
+                  data-index={virtualRow.index}
+                  className={`weq-log-line is-${line.level}`}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
                 >
-                  {fmtClock(line.ts)}
-                </TimeLabel>
-              ) : null}
-              <span className="weq-log-lv">{line.level.toUpperCase()}</span>
-              <span className="weq-log-msg">
-                {line.scope ? <span className="weq-log-scope">{line.scope} · </span> : null}
-                {line.message}
-                {line.context ? <span className="weq-log-ctx"> · {line.context}</span> : null}
-              </span>
-            </div>
-          ))
+                  {line.ts ? (
+                    <TimeLabel
+                      className="weq-log-ts"
+                      value={line.ts}
+                      precision={/:\d{2}\.\d+/.test(line.ts) ? 'millisecond' : 'second'}
+                    >
+                      {fmtClock(line.ts)}
+                    </TimeLabel>
+                  ) : null}
+                  <span className="weq-log-lv">{line.level.toUpperCase()}</span>
+                  <span className="weq-log-msg">
+                    {line.scope ? <span className="weq-log-scope">{line.scope} · </span> : null}
+                    {line.message}
+                    {line.context ? <span className="weq-log-ctx"> · {line.context}</span> : null}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         )}
         {!followTail ? (
           <div className="weq-help-log-scrollhint">已离开最新位置，点击「回到最新」继续跟随</div>
