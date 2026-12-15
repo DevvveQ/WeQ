@@ -50,7 +50,7 @@ test('缺少按账号资源时，补回的经典表情仍返回 PNG', async () =
 });
 
 test('随包补齐的 QFace 与手Q 表情静态图可按同一路径返回', async () => {
-  for (const faceId of ['148', '443', '504', '517', '520', '534']) {
+  for (const faceId of ['62', '72', '90', '91', '148', '443', '504', '517', '520', '534']) {
     const response = await handleResourceRequest(
       new Request(`weq-asset://emoji/${faceId}/apng/${faceId}.png`),
     );
