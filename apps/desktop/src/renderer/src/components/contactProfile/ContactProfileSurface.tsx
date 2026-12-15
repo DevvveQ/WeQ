@@ -4,6 +4,7 @@ import { DraftCloseContext, useDraftClose } from '../../lib/draftClose';
 import type { Contact } from '../../im-template/template/types';
 import type { ContactWorkspaceTab } from '../../lib/profileNavigation';
 import { useContactCardSettings, useContactProfile } from '../../hooks/useContactCard';
+import { useContactProfileRefresh } from '../../hooks/useContactOnlinePerson';
 import { MemberProfileCard } from '../MemberProfileCard';
 import { ContactWorkspace } from '../ContactWorkspace';
 import { ContactIdentity } from './ContactContent';
@@ -80,6 +81,7 @@ function ContactProfilePage({
     20,
   );
   const person: Contact = { createdAt: '', ...profile };
+  const { canRefresh, refreshing, refresh } = useContactProfileRefresh(person);
   return (
     <ProfilePreviewSourceContext.Provider value="contact">
       <DraftCloseContext.Provider value={closing.drafts}>
@@ -97,6 +99,8 @@ function ContactProfilePage({
             {!previewContent ? (
               <ProfilePageHeader
                 title={title}
+                onRefresh={canRefresh ? () => void refresh() : undefined}
+                refreshing={refreshing}
                 conversationSettings={
                   !person.clone && /^u_/.test(person.uid || person.id)
                     ? {

@@ -22,6 +22,7 @@ function useDetails(uin: string) {
   const target = useTarget(uin);
   const query = trpc.account.profileExtras.details.useQuery(target.input, {
     ...PROFILE_QUERY_OPTIONS,
+    retryOnMount: false,
     enabled: target.enabled,
   });
   const data = query.data?.targetUin === uin ? query.data : null;
@@ -38,13 +39,28 @@ function ReadState({
   fetching,
   error,
   retry,
+  fallbackValue,
+  onActivate,
+  activateTitle,
 }: {
   label: string;
   enabled: boolean;
   fetching: boolean;
   error: unknown;
   retry: () => unknown;
+  fallbackValue?: string;
+  onActivate?: (anchor: HTMLElement) => void;
+  activateTitle?: string;
 }) {
+  if (fallbackValue)
+    return (
+      <ContactRow
+        label={label}
+        value={fallbackValue}
+        onActivate={onActivate}
+        activateTitle={activateTitle}
+      />
+    );
   if (!enabled) return null;
   if (fetching) return <ContactRow label={label} value="读取中…" />;
   if (error)
@@ -55,7 +71,13 @@ function ReadState({
     );
   return null;
 }
-export function ContactOnlineOccupation({ uin }: { uin: string }) {
+export function ContactOnlineOccupation({
+  uin,
+  fallbackValue,
+}: {
+  uin: string;
+  fallbackValue?: string;
+}) {
   const query = useDetails(uin);
   const value = occupationText(query.usable?.profession);
   return value ? (
@@ -67,13 +89,21 @@ export function ContactOnlineOccupation({ uin }: { uin: string }) {
       fetching={query.isFetching}
       error={query.failure || query.usable?.errors.profession}
       retry={query.refetch}
+      fallbackValue={fallbackValue}
     />
   );
 }
-export function ContactOnlineRegion({ uin }: { uin: string }) {
+export function ContactOnlineRegion({
+  uin,
+  fallbackValue,
+}: {
+  uin: string;
+  fallbackValue?: string;
+}) {
   const target = useTarget(uin);
   const query = trpc.account.profileExtras.region.useQuery(target.input, {
     ...PROFILE_QUERY_OPTIONS,
+    retryOnMount: false,
     enabled: target.enabled,
   });
   const data = query.data?.targetUin === uin ? query.data : null;
@@ -86,22 +116,26 @@ export function ContactOnlineRegion({ uin }: { uin: string }) {
       fetching={query.isFetching}
       error={query.error || (query.data && !data ? new Error('资料目标不匹配') : null)}
       retry={query.refetch}
+      fallbackValue={fallbackValue}
     />
   );
 }
 export function ContactOnlineSchool({
   uin,
   cachedDegree,
+  fallbackValue,
   onOpen,
 }: {
   uin: string;
   cachedDegree?: string;
+  fallbackValue?: string;
   onOpen: (anchor: HTMLElement) => void;
 }) {
   const details = useDetails(uin);
   const legacySchool = details.usable?.school?.trim();
   const education = trpc.account.profileExtras.educationHistory.useQuery(details.input, {
     ...PROFILE_QUERY_OPTIONS,
+    retryOnMount: false,
     enabled:
       details.enabled && !legacySchool && (details.data !== undefined || Boolean(details.failure)),
   });
@@ -116,7 +150,7 @@ export function ContactOnlineSchool({
       ? [record.schoolName?.trim(), degree || educationDegree(record.degree)]
           .filter(Boolean)
           .join(' · ')
-      : degree;
+      : fallbackValue || degree;
   if (value)
     return (
       <ContactRow label="学校" value={value} onActivate={onOpen} activateTitle="查看教育经历" />
@@ -133,6 +167,9 @@ export function ContactOnlineSchool({
         details.usable?.errors.school
       }
       retry={() => Promise.all([details.refetch(), education.refetch()])}
+      fallbackValue={fallbackValue}
+      onActivate={onOpen}
+      activateTitle="查看教育经历"
     />
   );
 }

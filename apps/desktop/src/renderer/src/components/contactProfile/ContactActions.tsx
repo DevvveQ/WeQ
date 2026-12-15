@@ -1,14 +1,6 @@
-import { NumericText } from '../NumericText';
 import { useContext, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import {
-  AlertCircle,
-  BarChart3,
-  CalendarDays,
-  Eye,
-  Footprints,
-  MessageSquareText,
-} from 'lucide-react';
+import { BarChart3, CalendarDays, Eye, Footprints, MessageSquareText } from 'lucide-react';
 import { QQSportsDialog } from '../QQSportsDialog';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
@@ -19,94 +11,11 @@ import {
 import { PersonCalendarNavigationContext } from '../../lib/calendarNavigation';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { QzoneNavigationContext } from '../../lib/qzoneNavigation';
-import { client, trpc } from '../../trpc/client';
+import { client } from '../../trpc/client';
 import { useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { PROFILE_QUERY_OPTIONS, type ProfilePerson } from '../../hooks/useContactCard';
 import { MemberAnalyticsDialog } from '../MemberAnalyticsDialog';
 import type { AnalysisTarget } from '../../views/analysis/model';
-
-import { EditorDialog } from '../EditorDialog';
-import { LoadingIndicator } from '../LoadingIndicator';
-import { QQLevel } from '../QQLevel';
-import '../../styles/online-person-card.css';
-
-function OnlinePersonCard({ uin, onClose }: { uin: string; onClose: () => void }) {
-  const session = useQQWriteSession(`online-profile:${uin}`);
-  const query = trpc.account.qqActions.onlinePerson.useQuery(
-    { ...session.binding!, uin },
-    { enabled: session.available, retry: false },
-  );
-  const profile = query.data;
-  return (
-    <EditorDialog title="在线 QQ 资料" width={440} onClose={onClose}>
-      {query.isFetching ? (
-        <p className="weq-online-person-status" role="status">
-          <LoadingIndicator>正在读取资料…</LoadingIndicator>
-        </p>
-      ) : null}
-      {query.error ? (
-        <p className="weq-online-person-status" role="alert">
-          <AlertCircle size={16} aria-hidden />
-          <span>{query.error.message}</span>
-        </p>
-      ) : null}
-      {profile ? (
-        <dl className="weq-online-person-fields">
-          <div>
-            <dt>QQ 号</dt>
-            <dd className="weq-number weq-number-inherit">{profile.uin}</dd>
-          </div>
-          {profile.nickname ? (
-            <div>
-              <dt>昵称</dt>
-              <dd>{profile.nickname}</dd>
-            </div>
-          ) : null}
-          {profile.qid ? (
-            <div>
-              <dt>QID</dt>
-              <dd>{profile.qid}</dd>
-            </div>
-          ) : null}
-          {profile.sign ? (
-            <div>
-              <dt>签名</dt>
-              <dd className="weq-online-person-signature">{profile.sign}</dd>
-            </div>
-          ) : null}
-          {profile.age > 0 ? (
-            <div>
-              <dt>年龄</dt>
-              <dd>
-                <NumericText>{profile.age}</NumericText>
-              </dd>
-            </div>
-          ) : null}
-          {profile.sex !== 'unknown' ? (
-            <div>
-              <dt>性别</dt>
-              <dd>{profile.sex === 'male' ? '男' : '女'}</dd>
-            </div>
-          ) : null}
-          {profile.level > 0 ? (
-            <div>
-              <dt>QQ 等级</dt>
-              <dd>
-                <QQLevel level={profile.level} />
-              </dd>
-            </div>
-          ) : null}
-          {profile.robotCandidate ? (
-            <div>
-              <dt>账号线索</dt>
-              <dd>命中机器人号段</dd>
-            </div>
-          ) : null}
-        </dl>
-      ) : null}
-    </EditorDialog>
-  );
-}
 
 /** 名片操作全部常驻，窄窗口内沿用操作区的自动换行。 */
 export function ContactActions({
@@ -135,7 +44,7 @@ export function ContactActions({
   const openPersonCalendar = useContext(PersonCalendarNavigationContext);
   const directory = useContext(ConversationDirectoryContext);
   const session = useQQWriteSession(`contact-actions:${person.id}`, true);
-  const [groupView, setGroupView] = useState<'analysis' | 'online-profile' | null>(null);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
   const [sportsOpen, setSportsOpen] = useState(false);
   const uid = person.uid || (person.id.startsWith('u_') ? person.id : '');
   const known =
@@ -229,13 +138,6 @@ export function ContactActions({
           }),
         ),
     });
-  if (!groupOnly && qq && session.available && person.identityValue.length <= 16)
-    secondary.push({
-      key: 'online-profile',
-      label: '在线资料',
-      icon: <Eye size={14} />,
-      run: () => setGroupView('online-profile'),
-    });
   if (group)
     secondary.push({
       key: 'group-analysis',
@@ -249,7 +151,7 @@ export function ContactActions({
               memberUid: uid,
               memberUin: person.identityValue,
             })
-          : setGroupView('analysis'),
+          : setAnalysisOpen(true),
     });
   return (
     <>
@@ -286,9 +188,6 @@ export function ContactActions({
           </button>
         ))}
       </div>
-      {groupView === 'online-profile' && session.available ? (
-        <OnlinePersonCard uin={person.identityValue} onClose={() => setGroupView(null)} />
-      ) : null}
       {sportsOpen && selfSports ? (
         <QQSportsDialog
           key={`${session.binding?.expectedAccountConfigId}:${person.identityValue}`}
@@ -296,7 +195,7 @@ export function ContactActions({
           onClose={() => setSportsOpen(false)}
         />
       ) : null}
-      {groupView === 'analysis' && group ? (
+      {analysisOpen && group ? (
         <MemberAnalyticsDialog
           groupCode={group.groupCode}
           groupName={group.groupName}
@@ -306,7 +205,7 @@ export function ContactActions({
             uin: person.identityValue,
             avatarUrl: person.avatarUrl,
           }}
-          onClose={() => setGroupView(null)}
+          onClose={() => setAnalysisOpen(false)}
         />
       ) : null}
     </>

@@ -54,11 +54,29 @@ export interface AccountWriteOutcome {
   state: 'confirmed' | 'accepted' | 'unconfirmed' | 'unchanged';
 }
 
+const ONLINE_PERSON_CACHE_MS = 5 * 60_000;
+const ONLINE_PERSON_ERROR_COOLDOWN_MS = 60_000;
+const ONLINE_PERSON_CACHE_LIMIT = 200;
+
+export interface OnlinePersonResult extends Awaited<ReturnType<typeof FetchUserProfile.invoke>> {
+  robotCandidate: boolean;
+}
+
 /** 编排账号操作及配套读回；不写 QQ 原库、不自动重发写请求。 */
 export class AccountWriteService {
   contactMetrics?: ContactMetricsService;
   private displaySettingsService?: SelfProfileDisplayService;
   private interactionWrites?: ProfileInteractionWrites;
+  private readonly onlinePersonCache = new Map<
+    string,
+    { at: number; value?: OnlinePersonResult; error?: Error }
+  >();
+  private readonly onlinePersonInflight = new Map<string, Promise<OnlinePersonResult>>();
+  private robotRangesCache?: {
+    pid: number;
+    at: number;
+    value: Awaited<ReturnType<typeof FetchRobotUinRanges.invoke>> | null;
+  };
   constructor(
     private readonly nt: PacketNative,
     private readonly identity: AccountWriteIdentity,
@@ -122,16 +140,63 @@ export class AccountWriteService {
     return this.profileDisplay.set(field, value);
   }
 
-  async onlinePerson(uin: string) {
+  private async fetchRobotRanges(pid: number, force: boolean) {
+    const cached = this.robotRangesCache;
+    if (!force && cached && cached.pid === pid && Date.now() - cached.at < ONLINE_PERSON_CACHE_MS)
+      return cached.value;
+    const value = await FetchRobotUinRanges.invoke(this.nt, pid).catch(() => null);
+    if (this.resolvePid() === pid && value !== null)
+      this.robotRangesCache = { pid, at: Date.now(), value };
+    return value;
+  }
+
+  async onlinePerson(uin: string, options?: { force?: boolean }): Promise<OnlinePersonResult> {
     const pid = this.resolvePid();
     const number = Number(uin);
     if (!Number.isSafeInteger(number) || number <= 0) throw new Error('QQ 号不合法');
-    const [profile, robots] = await Promise.all([
-      FetchUserProfile.invoke(this.nt, pid, { uin: number }),
-      FetchRobotUinRanges.invoke(this.nt, pid).catch(() => null),
-    ]);
-    this.assertCurrentPid(pid);
-    return { ...profile, robotCandidate: robots !== null && isRobotUin(robots, number) };
+    const force = options?.force === true;
+    const key = `${pid}:${uin}`;
+    const now = Date.now();
+    if (!force) {
+      const cached = this.onlinePersonCache.get(key);
+      if (cached) {
+        if (cached.value && now - cached.at < ONLINE_PERSON_CACHE_MS) return cached.value;
+        if (cached.error && now - cached.at < ONLINE_PERSON_ERROR_COOLDOWN_MS) throw cached.error;
+      }
+    }
+    const existing = this.onlinePersonInflight.get(key);
+    if (existing) return existing;
+    const task = (async () => {
+      try {
+        const [profile, robots] = await Promise.all([
+          FetchUserProfile.invoke(this.nt, pid, { uin: number }),
+          this.fetchRobotRanges(pid, force),
+        ]);
+        this.assertCurrentPid(pid);
+        const result: OnlinePersonResult = {
+          ...profile,
+          robotCandidate: robots !== null && isRobotUin(robots, number),
+        };
+        this.onlinePersonCache.delete(key);
+        this.onlinePersonCache.set(key, { at: Date.now(), value: result });
+        if (this.onlinePersonCache.size > ONLINE_PERSON_CACHE_LIMIT)
+          this.onlinePersonCache.delete(this.onlinePersonCache.keys().next().value!);
+        return result;
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        if (this.resolvePid() === pid) {
+          this.onlinePersonCache.delete(key);
+          this.onlinePersonCache.set(key, { at: Date.now(), error: err });
+          if (this.onlinePersonCache.size > ONLINE_PERSON_CACHE_LIMIT)
+            this.onlinePersonCache.delete(this.onlinePersonCache.keys().next().value!);
+        }
+        throw err;
+      } finally {
+        this.onlinePersonInflight.delete(key);
+      }
+    })();
+    this.onlinePersonInflight.set(key, task);
+    return task;
   }
 
   async exactProfile(kind: 'user' | 'group', target: string) {

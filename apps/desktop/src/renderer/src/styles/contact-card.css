@@ -56,6 +56,10 @@ html[data-theme='dark'] .weq-contact-card {
   --weq-profile-card-controls-inset: calc(var(--weq-profile-card-control-size) * 2 + 16px);
 }
 
+.weq-contact-card:has(.weq-profile-card-controls > button:nth-child(3)) {
+  --weq-profile-card-controls-inset: calc(var(--weq-profile-card-control-size) * 3 + 32px);
+}
+
 .weq-profile-card-controls {
   position: absolute;
   /* 给按钮外扩的 8px 点击热区留足空间，避免撑出名片滚动范围。 */
@@ -96,6 +100,11 @@ html[data-theme='dark'] .weq-contact-card {
 .weq-profile-card-controls > button:hover {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-primary);
+}
+
+.weq-profile-card-controls > button:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 .weq-profile-card-controls > button:focus-visible {
@@ -697,7 +706,8 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   color: var(--weq-fg-primary);
 }
 
-.weq-profile-page-close {
+.weq-profile-page-close,
+.weq-profile-page-refresh {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -711,12 +721,19 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   cursor: pointer;
 }
 
-.weq-profile-page-close:hover {
+.weq-profile-page-close:hover,
+.weq-profile-page-refresh:hover {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-primary);
 }
 
-.weq-profile-page-close:focus-visible {
+.weq-profile-page-refresh:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.weq-profile-page-close:focus-visible,
+.weq-profile-page-refresh:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
 }
