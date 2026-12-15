@@ -1,16 +1,14 @@
 import type { AgentLabProviderCatalogEntry } from './types';
 
 /**
- * 厂商模板。新建 provider 时一键带入 baseUrl + 推荐模型（含 capability）。
- * 硅基流动 SiliconFlow 重点推荐：一个 key 同时覆盖聊天 / 向量 / 视觉，最省心。
+ * 厂商模板。新建 provider 时一键带入 baseUrl 和预设模型（含 capability）。
  */
 export const AGENTLAB_PROVIDER_CATALOG: AgentLabProviderCatalogEntry[] = [
   {
     vendor: 'siliconflow',
-    label: '硅基流动 SiliconFlow（推荐）',
+    label: '硅基流动 SiliconFlow',
     baseUrl: 'https://api.siliconflow.cn/v1',
     apiKeyHint: 'sk-...（在 siliconflow.cn 控制台获取）',
-    recommended: true,
     models: [
       { id: 'deepseek-ai/DeepSeek-V3', label: 'DeepSeek-V3（聊天）', capabilities: ['chat'] },
       { id: 'Qwen/Qwen2.5-72B-Instruct', label: 'Qwen2.5-72B（聊天）', capabilities: ['chat'] },
