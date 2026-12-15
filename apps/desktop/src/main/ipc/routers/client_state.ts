@@ -1,4 +1,5 @@
 import { assertQqDatabaseWriteAllowed, qqDatabaseReadOnly } from '@weq/db';
+import { tryGetHost } from '@weq/service';
 import { createReadStream, constants } from 'node:fs';
 import { copyFile, mkdir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -186,6 +187,7 @@ function savePreferences(input: PreferencePatch, receiptId?: string, seeded = fa
     if (input.dataSaverMode !== undefined || input.dataSaverOnMetered !== undefined)
       dataSaverSession.clearTemporary('settings');
   }
+  if (input.privacyMode === true) tryGetHost()?.dismissPrivateSystemNotifications?.();
   return preferenceSnapshot();
 }
 function preferenceSnapshot() {

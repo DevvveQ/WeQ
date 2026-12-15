@@ -25,12 +25,17 @@ import {
   incomingPokeNoticeEligible,
 } from '../../../shared/message_notifications';
 import {
+  inputNotificationKey,
   PRIVATE_INPUT_STATUS_NOTICE,
   PRIVATE_MESSAGE_NOTICE,
   PRIVATE_POKE_NOTICE,
 } from '../../../shared/notification_copy';
 import { WEB_NOTICE_OPEN, browserNoticeChannel } from '../lib/browserNotifications';
-import { useNotificationPolicy, claimMessageBanner } from '../lib/notificationPolicy';
+import {
+  claimMessageBanner,
+  dismissNotificationSystem,
+  useNotificationPolicy,
+} from '../lib/notificationPolicy';
 import {
   conversationNotificationIncluded,
   normalizeNotificationEvents,
@@ -128,6 +133,9 @@ export function useMessageNotifications(options: {
   policyRef.current = policies;
   const seen = useRef(new Set<string>());
   const pending = useRef(new Map<string, { message: IncomingMessage; observedAt: number }>());
+  const activeInputNotices = useRef(
+    new Map<string, { scopeKey: string; configId: string; lastMessageId?: string }>(),
+  );
   const openedAt = useRef(Date.now() / 1000);
   const generation = useRef(0);
   const channel = useRef<ReturnType<typeof browserNoticeChannel> | null>(null);
@@ -144,6 +152,17 @@ export function useMessageNotifications(options: {
       return;
     if (batch) latest.current.onMessageBatch?.(batch.messages);
     for (const message of batch?.messages ?? []) {
+      if (
+        message.kind === 'c2c' &&
+        message.senderUid !== options.selfUid &&
+        message.senderUin !== options.selfUin
+      ) {
+        const entry = activeInputNotices.current.get(message.conv);
+        if (entry && entry.scopeKey === scopeKey) {
+          activeInputNotices.current.delete(message.conv);
+          useToast.getState().resolve(inputNotificationKey(entry.configId, message.conv));
+        }
+      }
       const key = JSON.stringify([
         message.kind,
         message.conv,
@@ -368,6 +387,22 @@ export function useMessageNotifications(options: {
             ...(message.noticeIdentity ? { noticeIdentity: message.noticeIdentity } : {}),
             target,
           };
+          const readSeq = (event === 'replyMe' ? matching : eligible).at(-1)!.message.msgSeq;
+          const validReadSeq = /^[1-9]\d*$/.test(readSeq) ? readSeq : undefined;
+          const replySeqs =
+            event === 'replyMe'
+              ? matching
+                  .map(({ message }) => message.msgSeq)
+                  .filter((candidate) => /^[1-9]\d*$/.test(candidate))
+              : undefined;
+          const readTarget = validReadSeq
+            ? {
+                chatType: message.kind === 'group' ? (2 as const) : (1 as const),
+                uid: message.conv,
+                seq: validReadSeq,
+                ...(replySeqs?.length ? { replySeqs } : {}),
+              }
+            : undefined;
           if (destination === 'banner') {
             if (
               message.kind === 'group' &&
@@ -376,22 +411,16 @@ export function useMessageNotifications(options: {
               !claimMessageBanner(notice.configId, 'group', message.conv, seq)
             )
               return;
-            const readSeq = (event === 'replyMe' ? matching : eligible).at(-1)!.message.msgSeq;
             useToast.getState().push({
               event,
               title,
               summary: body,
               detail,
-              ...(/^[1-9]\d*$/.test(readSeq)
+              ...(readTarget
                 ? {
                     messageReadTarget: {
                       binding: scope,
-                      chatType: message.kind === 'group' ? 2 : 1,
-                      uid: message.conv,
-                      seq: readSeq,
-                      ...(event === 'replyMe'
-                        ? { replySeqs: matching.map(({ message }) => message.msgSeq) }
-                        : {}),
+                      ...readTarget,
                     },
                   }
                 : {}),
@@ -403,7 +432,10 @@ export function useMessageNotifications(options: {
               },
             });
           } else if (IS_WEB) {
-            channel.current?.show(notice);
+            channel.current?.show(notice, {
+              messageReadTarget: readTarget,
+              containsPrivateContent: !latest.current.privacy,
+            });
           } else {
             void client.account.messageNotifications.notify
               .mutate({
@@ -413,6 +445,8 @@ export function useMessageNotifications(options: {
                 kind: message.kind,
                 conv: message.conv,
                 seq: target.seq,
+                ...(validReadSeq ? { readSeq: validReadSeq } : {}),
+                ...(replySeqs?.length ? { replySeqs } : {}),
                 title,
                 body,
                 private: latest.current.privacy,
@@ -467,10 +501,45 @@ export function useMessageNotifications(options: {
     };
   }, [scopeKey, enabled]);
   useEffect(() => {
-    if (!scopeKey) return;
-    const notices = channel.current;
-    return () => notices?.close();
-  }, [scopeKey]);
+    const clearViewed = () => {
+      const uid = latest.current.foregroundConversation;
+      if (!uid || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      const entry = activeInputNotices.current.get(uid);
+      if (!entry || entry.scopeKey !== scopeKey) return;
+      activeInputNotices.current.delete(uid);
+      useToast.getState().resolve(inputNotificationKey(entry.configId, uid));
+    };
+    clearViewed();
+    window.addEventListener('focus', clearViewed);
+    document.addEventListener('visibilitychange', clearViewed);
+    return () => {
+      window.removeEventListener('focus', clearViewed);
+      document.removeEventListener('visibilitychange', clearViewed);
+    };
+  }, [scopeKey, options.foregroundConversation]);
+  useEffect(() => {
+    if (!activeInputNotices.current.size) return;
+    for (const [uid, entry] of [...activeInputNotices.current]) {
+      if (entry.scopeKey !== scopeKey) {
+        activeInputNotices.current.delete(uid);
+        continue;
+      }
+      const conversation = options.conversations.find(
+        (item) => item.type === 'direct' && item.id === uid,
+      );
+      const last = conversation?.lastMessage;
+      if (
+        last &&
+        last.id !== entry.lastMessageId &&
+        last.senderId &&
+        last.senderId !== options.selfUin &&
+        last.senderId !== options.selfUid
+      ) {
+        activeInputNotices.current.delete(uid);
+        useToast.getState().resolve(inputNotificationKey(entry.configId, uid));
+      }
+    }
+  }, [scopeKey, options.conversations, options.selfUin, options.selfUid]);
   useEffect(() => {
     process.current();
   }, [policies]);
@@ -526,11 +595,15 @@ export function useMessageNotifications(options: {
   return (uid: string, expiresAt: number) => {
     const scope = accountBinding();
     if (!scope || JSON.stringify(scope) !== scopeKey) return;
+    const stableKey = inputNotificationKey(scope.expectedAccountConfigId, uid);
     const reading =
       document.visibilityState === 'visible' &&
       document.hasFocus() &&
       latest.current.foregroundConversation === uid;
-    if (reading) return;
+    if (reading) {
+      if (activeInputNotices.current.delete(uid)) useToast.getState().resolve(stableKey);
+      return;
+    }
     const activeEvents = currentNoticeEvents().inputStatus;
     if (!activeEvents.banner && !activeEvents.system) return;
     if (!isAccountStateReady()) return;
@@ -558,12 +631,25 @@ export function useMessageNotifications(options: {
       noticeIdentity: identity,
       target,
     };
+    const currentConversation = latest.current.conversations.find(
+      (item) => item.type === 'direct' && item.id === uid,
+    );
+    activeInputNotices.current.set(uid, {
+      scopeKey,
+      configId: scope.expectedAccountConfigId,
+      lastMessageId: currentConversation?.lastMessage?.id,
+    });
     if (activeEvents.banner) {
       useToast.getState().push({
         event: 'inputStatus',
-        key: identity,
+        key: stableKey,
         title,
         summary: body,
+        onManualDismiss: () => {
+          activeInputNotices.current.delete(uid);
+          dismissNotificationSystem(stableKey);
+          void client.account.inputStatus.suppress.mutate({ ...scope, uid }).catch(() => undefined);
+        },
         action: {
           label: '查看会话',
           icon: 'conversation',
@@ -573,7 +659,10 @@ export function useMessageNotifications(options: {
     }
     if (!activeEvents.system) return;
     if (IS_WEB) {
-      channel.current?.show(notice);
+      channel.current?.show(notice, {
+        key: stableKey,
+        containsPrivateContent: !hidden,
+      });
       return;
     }
     void client.account.messageNotifications.notify
@@ -583,6 +672,7 @@ export function useMessageNotifications(options: {
         inputStatus: true,
         reasons: ['inputStatus'],
         messageId: identity,
+        dismissKey: stableKey,
         title,
         body,
         private: hidden,

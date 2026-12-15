@@ -13,6 +13,14 @@ export const PRIVATE_POKE_NOTICE = { title: 'WeQ', body: '有人戳了戳你' };
 export const PRIVATE_INPUT_STATUS_NOTICE = { title: 'WeQ', body: '收到新提醒' };
 export const MAIL_NOTICE = { title: 'QQ 邮箱收到新邮件', body: '' };
 
+export function inputNotificationKey(configId: string, uid: string): string {
+  return `input:${configId}:${uid}`;
+}
+
+export function mailNotificationKey(uin: string, configId: string, id: string): string {
+  return JSON.stringify(['mail', uin, configId, id]);
+}
+
 const chatNotices = new Set<NotificationEvent>(
   NOTIFICATION_GROUPS.flatMap(({ id, events }) =>
     id === 'app' || id === 'activity' ? [] : [...events],

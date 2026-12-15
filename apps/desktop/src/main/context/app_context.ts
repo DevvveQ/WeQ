@@ -48,7 +48,7 @@ import { overviewStatistics } from '../overview_statistics';
 import { withAccountInstance } from '../account_instance_scope';
 import { ConversationInteractionBadges } from './conversation_interactions';
 import { webNotices, type WebNoticeEvent, type WebNoticePayload } from '../web/notices';
-import { MAIL_NOTICE, mailBannerCopy } from '../../shared/notification_copy';
+import { inputNotificationKey, MAIL_NOTICE, mailBannerCopy } from '../../shared/notification_copy';
 import {
   groupKeywordContent,
   groupKeywordNotificationIncluded,
@@ -145,6 +145,7 @@ import {
   getVoiceModel,
   MsgService,
   getHost,
+  tryGetHost,
   resolveSsoClientSnapshot,
   resolveExportSaveDirectory,
   resolveGeneratedResource,
@@ -448,9 +449,16 @@ function webNotice(session: AccountSession, notice: WebNoticePayload): void {
   const ctx = getAppContext();
   const configId = ctx.services?.accountConfig.getRecord()?.configId;
   if (ctx.account !== session || !configId) return;
+  const uin = String(session.context.uin);
+  if (notice.kind === 'mail-read') {
+    tryGetHost()?.dismissMailSystemNotifications?.(
+      { expectedAccountUin: uin, expectedAccountConfigId: configId },
+      notice.mailIds,
+    );
+  }
   webNotices.emit('notice', {
     ...notice,
-    uin: String(session.context.uin),
+    uin,
     configId,
   } satisfies WebNoticeEvent);
 }
@@ -760,6 +768,11 @@ function mountDbWatch(session: AccountSession): void {
       const confirmedNotices = live ? new Set<object>() : undefined;
       const c2c = new Set((change.dataline ?? []).map((message) => message.targetUid));
       for (const row of change.c2c) {
+        if (isStoredIncomingMessage(row) && row.senderUid && row.senderUid !== session.selfUid) {
+          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now);
+          if (source)
+            tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(source, row.targetUid));
+        }
         sync?.observeStoredMessage('c2c', row.targetUid, row.msgSeq, row.msgRandom, row.senderUid);
         const confirmed = live?.confirm(
           {
@@ -2386,11 +2399,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             if (rows) rows.push(row);
             else byConversation.set(key, [row]);
           }
+          const liveMessageAt = Date.now();
           for (const rows of byConversation.values()) {
             const { kind, conv, livePeer } = rows[rows.length - 1]!;
+            const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
+            if (kind === 'c2c' && incomingRows.length) {
+              this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt);
+              tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(exportConfigId, conv));
+            }
             this.services?.unreadInfo.observeLiveUnread(
               { chatType: kind === 'group' ? 2 : 1, uid: conv },
-              rows.filter((row) => row.senderUid !== session.selfUid).map((row) => row.msgSeq),
+              incomingRows.map((row) => row.msgSeq),
             );
             dbEventBus.emit('roaming', {
               session,
@@ -2416,6 +2435,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           if (this.account !== session) return;
           if (joins?.length) groupInfo.observeJoins(joins);
           this.services?.unreadInfo.observeProxyReads(reads);
+          if (reads.length) {
+            tryGetHost()?.dismissReadSystemNotifications?.(
+              {
+                expectedAccountUin: String(session.context.uin),
+                expectedAccountConfigId: exportConfigId,
+              },
+              reads.map(({ chatType, uid, sequence }) => ({
+                chatType,
+                uid,
+                readSeq: sequence,
+              })),
+            );
+          }
           this.services?.interactionBadges.observeProxyConversations(interactions);
           for (const { groupCode, sequence } of reactions)
             proxyReactions.observe(groupCode, sequence);

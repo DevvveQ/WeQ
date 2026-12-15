@@ -378,7 +378,7 @@ export function RestrictedModeHost() {
     previous.current = '';
     recoveryPending.current = false;
     fullModeSeen.current = false;
-    notificationToast.resolve(NOTICE_KEY);
+    notificationToast.resolve(NOTICE_KEY, { system: false });
     useRestrictedMode.getState().setOpen(false);
     useRestrictedMode.getState().endEntering();
   }, [sourceKey, notificationToast]);

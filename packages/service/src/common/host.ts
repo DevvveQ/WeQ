@@ -35,6 +35,38 @@ export interface AppAutostartStatus {
   migrationError?: string;
 }
 
+export interface SystemNotificationAccount {
+  expectedAccountUin: string;
+  expectedAccountConfigId: string;
+}
+
+export interface SystemNotificationReadTarget {
+  chatType: 1 | 2;
+  uid: string;
+  seq: string;
+  replySeqs?: readonly string[];
+}
+
+export interface SystemNotificationMeta {
+  /** 稳定键：同键弹出前先关闭旧系统通知，也用于状态解除/已读时定向收起。 */
+  key?: string;
+  account?: SystemNotificationAccount;
+  messageReadTarget?: SystemNotificationReadTarget;
+  mailId?: string;
+  /** 通知内容是否包含需要隐私模式/锁定保护的明文信息。 */
+  containsPrivateContent?: boolean;
+  /** 异步加载图标期间切换隐私模式时的通用回退文案。 */
+  privateNotice?: { title: string; body: string };
+}
+
+export interface SystemNotificationReadRow {
+  chatType: number;
+  uid: string;
+  readSeq?: string;
+  readError?: boolean;
+  viewedReplySeqs?: readonly string[];
+}
+
 export interface HostBridge {
   /** 独立账号窗口不管理系统登录自启，也不自行调度默认账号的启动任务。 */
   readonly startupReadOnly?: boolean;
@@ -117,7 +149,18 @@ export interface HostBridge {
     notice: { title: string; body: string },
     onClick: () => void,
     conversation?: { kind: 'c2c' | 'group'; conv: string },
+    meta?: SystemNotificationMeta,
   ): boolean;
+  dismissSystemNotification?(key: string): number;
+  dismissReadSystemNotifications?(
+    binding: SystemNotificationAccount,
+    rows: readonly SystemNotificationReadRow[],
+  ): number;
+  dismissMailSystemNotifications?(
+    binding: SystemNotificationAccount,
+    mailIds: readonly string[],
+  ): number;
+  dismissPrivateSystemNotifications?(): number;
   setApplicationBadge?(count: number): boolean;
   /** Whether {@link revealPath} does anything — the UI hides the button when false. */
   readonly canReveal: boolean;
@@ -197,9 +240,12 @@ export function setHost(host: HostBridge): void {
   installed = host;
 }
 
+export function tryGetHost(): HostBridge | null {
+  return requestHost.getStore() ?? installed;
+}
+
 export function getHost(): HostBridge {
-  const scoped = requestHost.getStore();
-  if (scoped) return scoped;
-  if (!installed) throw new Error('HostBridge not installed — call setHost() at startup.');
-  return installed;
+  const host = tryGetHost();
+  if (!host) throw new Error('HostBridge not installed — call setHost() at startup.');
+  return host;
 }

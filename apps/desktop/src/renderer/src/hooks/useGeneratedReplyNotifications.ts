@@ -8,7 +8,11 @@ import {
   useAccountRecords,
 } from '../lib/clientPreferences';
 import { notificationSource, openNotificationSource } from '../lib/notificationNavigation.shared';
-import { notificationEnabled, publishNotificationSystem } from '../lib/notificationPolicy';
+import {
+  dismissNotificationSystem,
+  notificationEnabled,
+  publishNotificationSystem,
+} from '../lib/notificationPolicy';
 import { IS_WEB } from '../lib/target.shared';
 import { useAppLock } from '../state/lock';
 import { client, trpc } from '../trpc/client';
@@ -40,6 +44,7 @@ function replyCopy(reply: GeneratedReply, privacy: boolean) {
 }
 
 type PendingReply = {
+  bannerId?: number;
   scope: string;
   key: string;
   ts?: number;
@@ -54,16 +59,21 @@ export function useGeneratedReplyNotifications(uin: string, configId: string, re
   reading.current = readingId;
   const scope = uin && configId ? JSON.stringify([uin, configId]) : '';
   const reads = useAccountRecords('reads', scope);
-  const pending = useRef(new Map<number, PendingReply>());
+  const pending = useRef(new Map<string, PendingReply>());
   useEffect(() => {
     if (!pending.current.size) return;
     const toast = useToast.getState();
     const active = new Set(toast.toasts.map(({ id }) => id));
-    for (const [id, reply] of pending.current) {
-      if (!active.has(id) || reply.scope !== scope) pending.current.delete(id);
-      else if (reply.ts !== undefined && replyRead(reads, reply.key, reply.ts)) {
-        toast.dismiss(id);
-        pending.current.delete(id);
+    for (const [systemKey, reply] of pending.current) {
+      if (reply.scope !== scope) {
+        pending.current.delete(systemKey);
+        continue;
+      }
+      if (reply.ts !== undefined && replyRead(reads, reply.key, reply.ts)) {
+        if (reply.bannerId !== undefined && active.has(reply.bannerId))
+          toast.dismiss(reply.bannerId);
+        dismissNotificationSystem(systemKey);
+        pending.current.delete(systemKey);
       }
     }
   }, [scope, reads]);
@@ -90,11 +100,12 @@ export function useGeneratedReplyNotifications(uin: string, configId: string, re
           const patches = new Map<number, ReturnType<typeof replyCopy>>();
           const active = new Set(useToast.getState().toasts.map(({ id }) => id));
           const privacy = useAppLock.getState().locked || preferenceValue('privacyMode');
-          for (const [id, item] of pending.current) {
-            if (!active.has(id) || item.scope !== scope) {
-              pending.current.delete(id);
+          for (const [systemKey, item] of pending.current) {
+            if (item.scope !== scope) {
+              pending.current.delete(systemKey);
               continue;
             }
+            if (item.bannerId === undefined || !active.has(item.bannerId)) continue;
             const titleChanged =
               item.reply.kind === reply.conversationKind &&
               item.reply.conversationId === reply.conversationId;
@@ -108,7 +119,7 @@ export function useGeneratedReplyNotifications(uin: string, configId: string, re
               ...(titleChanged ? { title: reply.name } : {}),
               ...(senderChanged ? { senderName: reply.name } : {}),
             };
-            patches.set(id, replyCopy(item.reply, item.privacy || privacy));
+            patches.set(item.bannerId, replyCopy(item.reply, item.privacy || privacy));
           }
           // 更名只修改文案，保留原消息目标、已读位置、发生时间和关闭计时。
           if (patches.size)
@@ -162,9 +173,11 @@ export function useGeneratedReplyNotifications(uin: string, configId: string, re
         const readKey = `${reply.kind === 'group' ? 'clone-group' : reply.kind}:${reply.conversationId}`;
         const ts = reply.ts;
         const trackRead = ts !== undefined && Number.isSafeInteger(ts) && ts > 0;
-        if (banner && !(trackRead && replyRead(sharedAccountRecords('reads'), readKey, ts))) {
+        const alreadyRead = trackRead && replyRead(sharedAccountRecords('reads'), readKey, ts);
+        let bannerId: number | undefined;
+        if (banner && !alreadyRead) {
           const toast = useToast.getState();
-          const bannerId = toast.push({
+          bannerId = toast.push({
             key,
             event,
             title,
@@ -173,12 +186,17 @@ export function useGeneratedReplyNotifications(uin: string, configId: string, re
             source,
             system: false,
           });
-          if (pending.current.size >= 256) {
-            const active = new Set(toast.toasts.map(({ id }) => id));
-            for (const id of pending.current.keys())
-              if (!active.has(id)) pending.current.delete(id);
-          }
-          pending.current.set(bannerId, {
+        }
+        if (system && !alreadyRead)
+          publishNotificationSystem(event, title, body, () => openNotificationSource(source), key, {
+            dismissKey: key,
+            containsPrivateContent: !privacy,
+          });
+        if (!alreadyRead && (bannerId !== undefined || system)) {
+          while (pending.current.size >= 256)
+            pending.current.delete(pending.current.keys().next().value!);
+          pending.current.set(key, {
+            bannerId,
             scope,
             key: readKey,
             ts: trackRead ? ts : undefined,
@@ -186,8 +204,6 @@ export function useGeneratedReplyNotifications(uin: string, configId: string, re
             privacy,
           });
         }
-        if (system)
-          publishNotificationSystem(event, title, body, () => openNotificationSource(source), key);
       },
     });
     return () => subscription.unsubscribe();

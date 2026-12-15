@@ -77,6 +77,8 @@ import { FileUploadStaging, StagedUploadUnavailable } from './album_video_stagin
 import { accountUploadPersistence, pickedBrowserFiles } from '../../browser_files';
 import { saveAnalyticsFromWeb } from '../../analytics_save';
 import { webNotices, type WebNoticeEvent } from '../../web/notices';
+import { interactionBannerPrefix } from '../../../shared/conversation_interaction';
+import { inputNotificationKey } from '../../../shared/notification_copy';
 import {
   BROWSER_FILE_CHUNK_BYTES,
   BROWSER_FILE_MAX_BYTES,
@@ -265,6 +267,7 @@ import {
   toObservedRenderElements,
   COMPOSE_IMAGE_EXTENSIONS,
   getHost,
+  tryGetHost,
   getVoiceModel,
   probeBotWebUi,
   prepareFavoriteEmojiElements,
@@ -1468,6 +1471,12 @@ export const accountRouter = router({
     history: procedure
       .input(inputStatusPeer.extend({ cursor: z.number().int().positive().safe().optional() }))
       .query(({ input }) => inputStatusStore(input).list(input.uid, input.cursor)),
+    suppress: procedure.input(inputStatusPeer).mutation(({ input }) => {
+      inputStatusStore(input).suppress(input.uid, Date.now());
+      tryGetHost()?.dismissSystemNotification?.(
+        inputNotificationKey(input.expectedAccountConfigId, input.uid),
+      );
+    }),
   }),
   outgoing: outgoingRouter,
   transfers: transferProgressRouter,
@@ -1559,6 +1568,12 @@ export const accountRouter = router({
           input.expectedAccountConfigId,
         );
         if (!qqDatabaseReadOnly()) interactionBadges.acknowledge(input.ids, input.bannerOnly);
+        const prefix = interactionBannerPrefix(
+          input.expectedAccountUin,
+          input.expectedAccountConfigId,
+        );
+        const host = tryGetHost();
+        for (const id of input.ids) host?.dismissSystemNotification?.(prefix + id);
       }),
   }),
   noticeRead: noticeRead.router,

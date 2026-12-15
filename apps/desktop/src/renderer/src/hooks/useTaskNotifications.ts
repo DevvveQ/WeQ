@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TaskNotificationTracker } from '../lib/taskNotificationState';
 import type { WorkspaceTaskIndicator } from '../lib/workspaceIndicators';
 import { useToast } from '../components/Toast.shared';
+import { dismissNotificationSystem } from '../lib/notificationPolicy';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { notificationSource } from '../lib/notificationNavigation.shared';
 import { takeTaskStarts } from '../lib/taskNotifications';
@@ -45,7 +46,7 @@ export function useTaskNotifications(
           item.event === 'progress' &&
           item.key?.startsWith(`task-notice:${previousScope.current}:`)
         )
-          toast.resolve(item.key);
+          toast.dismiss(item.id);
       previousScope.current = scope;
     }
     const started = ready
@@ -54,13 +55,23 @@ export function useTaskNotifications(
           items.map((item) => item.id),
         )
       : undefined;
-    if (visible)
+    if (visible) {
       for (const item of toast.toasts)
         if (
           item.key?.startsWith(`task-notice:${scope}:`) &&
           (item.event === 'progress' || item.event === 'taskComplete' || item.event === 'success')
-        )
+        ) {
           toast.remove(item.id);
+          dismissNotificationSystem(item.key);
+        }
+      for (const task of items) {
+        if (
+          task.activity === 'running' ||
+          (task.activity === 'finished' && !task.waiting && task.result !== 'failed')
+        )
+          dismissNotificationSystem(taskNotificationKey(scope, task.id));
+      }
+    }
     for (const { task, event, phase } of tracker.current.update(scope, items, ready, {
       visible,
       autoOpen: foreground && !hidden,
@@ -99,6 +110,7 @@ export function useTaskNotifications(
           )
           .map(({ id }) => id),
       );
+      for (const taskId of finished) dismissNotificationSystem(taskNotificationKey(scope, taskId));
       for (const item of current.toasts) {
         if (!item.taskId || !finished.has(item.taskId) || item.loading) continue;
         const binding = item.source?.binding;

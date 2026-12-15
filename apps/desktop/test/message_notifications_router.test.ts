@@ -9,7 +9,10 @@ import {
 const f = vi.hoisted(() => ({
   values: { applicationBadge: true, messageNotifications: false, privacyMode: false },
   badge: vi.fn(() => true),
-  notify: vi.fn((_notice: WebNotice, _onClick: () => void, _conversation?: unknown) => true),
+  notify: vi.fn(
+    (_notice: WebNotice, _onClick: () => void, _conversation?: unknown, _meta?: unknown) => true,
+  ),
+  dismissRead: vi.fn(() => 1),
   policy: undefined as NotificationEvents | undefined,
 }));
 vi.mock('../src/main/context/app_context', () => ({
@@ -19,7 +22,11 @@ vi.mock('../src/main/context/app_context', () => ({
 }));
 vi.mock('@weq/service', () => ({
   logRequest: (_source: string, _path: string, _type: string, run: () => unknown) => run(),
-  getHost: () => ({ setApplicationBadge: f.badge, showMessageNotification: f.notify }),
+  getHost: () => ({
+    setApplicationBadge: f.badge,
+    showMessageNotification: f.notify,
+    dismissReadSystemNotifications: f.dismissRead,
+  }),
 }));
 vi.mock('../src/main/ipc/routers/client_state', () => ({
   globalClientState: () => ({ snapshot: () => ({ values: f.values }) }),
@@ -169,7 +176,19 @@ it('原生桥复核共享开关、隐私和去重，关闭角标清零', async (
     expect.objectContaining({ title: 'WeQ', body: '收到新消息' }),
     expect.any(Function),
     undefined,
+    expect.objectContaining({
+      account: binding,
+      containsPrivateContent: false,
+      messageReadTarget: { chatType: 1, uid: 'peer', seq: '1' },
+    }),
   );
+  expect(
+    await api.dismissRead({
+      ...binding,
+      rows: [{ chatType: 1, uid: 'peer', readSeq: '1' }],
+    }),
+  ).toBe(1);
+  expect(f.dismissRead).toHaveBeenCalledWith(binding, [{ chatType: 1, uid: 'peer', readSeq: '1' }]);
   await api.badge({ ...binding, count: 8 });
   expect(f.badge).toHaveBeenLastCalledWith(8);
   f.values.applicationBadge = false;

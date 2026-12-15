@@ -10,9 +10,29 @@ type NotificationMode = 'off' | 'contacts' | 'all';
 type InputEvent = Extract<QqLiveBusinessEvent, { kind: 'input-status' }>;
 const pageSize = 50;
 
+/** 连续输入/短暂停顿的合并间隔（毫秒）：既用于静默续期，也用于合并本地输入历史记录。 */
+export const INPUT_STATUS_ACTIVE_GAP_MS = 30_000;
+/** 同一联系人输入状态通知的最小冷却期（毫秒），避免短时间内反复弹窗。 */
+export const INPUT_STATUS_NOTIFY_COOLDOWN_MS = 90_000;
+/** 收到对方私聊新消息后的输入通知静默期（毫秒），避免与消息通知交替刷屏。 */
+export const INPUT_STATUS_AFTER_MESSAGE_COOLDOWN_MS = 30_000;
+
+interface PeerState {
+  lastSeenAt: number;
+  lastNotifiedAt: number;
+  lastRecordSeenAt: number;
+  lastMessageAt: number;
+}
+
+const PRUNE_AFTER_MS = Math.max(
+  INPUT_STATUS_ACTIVE_GAP_MS,
+  INPUT_STATUS_NOTIFY_COOLDOWN_MS,
+  INPUT_STATUS_AFTER_MESSAGE_COOLDOWN_MS,
+);
+
 export class InputStatusStore {
   private db?: DatabaseSync;
-  private readonly active = new Map<string, number>();
+  private readonly peers = new Map<string, PeerState>();
   private mode?: NotificationMode;
 
   constructor(private readonly path: string) {}
@@ -34,6 +54,33 @@ export class InputStatusStore {
     } catch (error) {
       db.close();
       throw error;
+    }
+  }
+
+  private peerState(uid: string): PeerState {
+    let state = this.peers.get(uid);
+    if (!state) {
+      state = {
+        lastSeenAt: Number.NEGATIVE_INFINITY,
+        lastNotifiedAt: Number.NEGATIVE_INFINITY,
+        lastRecordSeenAt: Number.NEGATIVE_INFINITY,
+        lastMessageAt: Number.NEGATIVE_INFINITY,
+      };
+      this.peers.set(uid, state);
+    }
+    return state;
+  }
+
+  private prune(now: number): void {
+    if (this.peers.size < 64) return;
+    for (const [uid, state] of this.peers) {
+      const latest = Math.max(
+        state.lastSeenAt,
+        state.lastNotifiedAt,
+        state.lastRecordSeenAt,
+        state.lastMessageAt,
+      );
+      if (now - latest >= PRUNE_AFTER_MS) this.peers.delete(uid);
     }
   }
 
@@ -70,22 +117,51 @@ export class InputStatusStore {
         .run(uid, +next.record, +next.system);
     } else {
       this.open().prepare('DELETE FROM settings WHERE uid=?').run(uid);
-      if (this.notificationMode() !== 'all') this.active.delete(uid);
     }
     return next;
   }
 
+  /**
+   * 对方发出私聊消息后，本轮输入已转化为消息：
+   * 重置活跃输入与记录段落，并进入发消息后的短静默期，避免连发消息时交替弹窗。
+   */
+  observeIncomingMessage(uid: string, now: number): void {
+    if (!uid) return;
+    const state = this.peerState(uid);
+    state.lastMessageAt = Math.max(state.lastMessageAt, now);
+    state.lastSeenAt = Number.NEGATIVE_INFINITY;
+    state.lastRecordSeenAt = Number.NEGATIVE_INFINITY;
+    this.prune(now);
+  }
+
+  /** 手动关闭横幅或前台阅读抑制时同步延长冷却，避免短时间内再次弹出。 */
+  suppress(uid: string, now: number): void {
+    if (!uid) return;
+    const state = this.peerState(uid);
+    state.lastNotifiedAt = Math.max(state.lastNotifiedAt, now);
+    state.lastSeenAt = Math.max(state.lastSeenAt, now);
+    this.prune(now);
+  }
+
   observe(event: InputEvent, now: number) {
     if (event.speaking || event.expiresAt <= now) return;
-    const { uid, expiresAt } = event;
-    const previous = this.active.get(uid) ?? 0;
-    if (previous > now) {
-      this.active.set(uid, Math.max(previous, expiresAt));
-      return;
+    const { uid } = event;
+    this.prune(now);
+    const state = this.peerState(uid);
+    const continuousTyping = now - state.lastSeenAt < INPUT_STATUS_ACTIVE_GAP_MS;
+    const withinNotifyCooldown = now - state.lastNotifiedAt < INPUT_STATUS_NOTIFY_COOLDOWN_MS;
+    const withinPostMessageCooldown =
+      now - state.lastMessageAt < INPUT_STATUS_AFTER_MESSAGE_COOLDOWN_MS;
+    state.lastSeenAt = now;
+
+    if (!continuousTyping && !withinNotifyCooldown && !withinPostMessageCooldown) {
+      state.lastNotifiedAt = now;
+      event.notify = true;
     }
-    for (const [peer, end] of this.active) if (end <= now) this.active.delete(peer);
-    this.active.set(uid, expiresAt);
-    event.notify = true;
+
+    const continuousRecord = now - state.lastRecordSeenAt < INPUT_STATUS_ACTIVE_GAP_MS;
+    state.lastRecordSeenAt = now;
+    if (continuousRecord) return;
     const hasStore = this.db !== undefined || existsSync(this.path);
     if (!hasStore) return;
     if (this.contactSettings(uid).record) {
@@ -105,7 +181,7 @@ export class InputStatusStore {
   }
 
   dispose() {
-    this.active.clear();
+    this.peers.clear();
     this.db?.close();
     this.db = undefined;
     this.mode = undefined;

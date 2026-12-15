@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   onData: undefined as ((reply: GeneratedReplyEvent) => void) | undefined,
   invalidate: vi.fn(),
   publish: vi.fn(),
+  dismiss: vi.fn(),
   banner: true,
   system: true,
   private: false,
@@ -32,6 +33,7 @@ vi.mock('../src/renderer/src/lib/clientPreferences', () => ({
 vi.mock('../src/renderer/src/lib/notificationPolicy', () => ({
   notificationEnabled: (_event: string, channel: 'system' | 'banner') => fixture[channel],
   publishNotificationSystem: fixture.publish,
+  dismissNotificationSystem: fixture.dismiss,
 }));
 vi.mock('../src/renderer/src/trpc/client', () => {
   const utils = {

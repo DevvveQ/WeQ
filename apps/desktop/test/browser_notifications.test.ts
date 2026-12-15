@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   browserNoticeChannel,
+  dismissBrowserNotificationByKey,
+  dismissMailBrowserNotifications,
+  dismissPrivateBrowserNotifications,
+  dismissReadBrowserNotifications,
   WEB_NOTICE_OPEN,
 } from '../src/renderer/src/lib/browserNotifications';
 import type { WebNotice } from '../src/main/web/notices';
@@ -86,5 +90,104 @@ it('私聊代理提醒和另一通知通道补来的本地 ID 共用一次浏览
   } finally {
     first.close();
     second.close();
+  }
+});
+
+it('浏览器通知支持按 key、已读水位、单封邮件和隐私模式定向收起', () => {
+  const items: TestNotification[] = [];
+  class TestNotification {
+    static permission = 'granted';
+    onclose?: () => void;
+    closed = false;
+    constructor(readonly title: string) {
+      items.push(this);
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      this.onclose?.();
+    }
+  }
+  vi.stubGlobal('Notification', TestNotification);
+  const channel = browserNoticeChannel();
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'dismiss-fixture' };
+  try {
+    channel.show(
+      {
+        uin: binding.expectedAccountUin,
+        configId: binding.expectedAccountConfigId,
+        kind: 'message',
+        title: '联系人',
+        body: '正文',
+        noticeIdentity: 'm-10',
+        target: { kind: 'c2c', conv: 'u_peer', seq: '10' },
+      },
+      {
+        messageReadTarget: { chatType: 1, uid: 'u_peer', seq: '10' },
+        containsPrivateContent: true,
+      },
+    );
+    channel.show(
+      {
+        uin: binding.expectedAccountUin,
+        configId: binding.expectedAccountConfigId,
+        kind: 'mail',
+        title: 'QQ 邮箱收到新邮件',
+        body: '',
+        mail: { folderId: 1, id: 'mail-1' },
+      },
+      { mailId: 'mail-1', containsPrivateContent: false },
+    );
+    channel.show(
+      {
+        uin: binding.expectedAccountUin,
+        configId: binding.expectedAccountConfigId,
+        kind: 'message',
+        title: '输入状态',
+        body: '对方正在输入中',
+        noticeIdentity: 'input:u_peer:6000',
+        target: { kind: 'c2c', conv: 'u_peer', seq: '' },
+      },
+      { key: 'input:dismiss-fixture:u_peer', containsPrivateContent: true },
+    );
+    expect(items).toHaveLength(3);
+    expect(dismissBrowserNotificationByKey('input:dismiss-fixture:u_peer')).toBe(1);
+    expect(items[2]!.closed).toBe(true);
+    expect(dismissMailBrowserNotifications(binding, ['mail-1'])).toBe(1);
+    expect(items[1]!.closed).toBe(true);
+    expect(
+      dismissReadBrowserNotifications(binding, [{ chatType: 1, uid: 'u_peer', readSeq: '10' }]),
+    ).toBe(1);
+    expect(items[0]!.closed).toBe(true);
+
+    // 隐私模式仅关闭含明文的通知
+    channel.show(
+      {
+        uin: binding.expectedAccountUin,
+        configId: binding.expectedAccountConfigId,
+        kind: 'message',
+        title: '联系人',
+        body: '敏感正文',
+        noticeIdentity: 'm-11',
+        target: { kind: 'c2c', conv: 'u_peer', seq: '11' },
+      },
+      { containsPrivateContent: true },
+    );
+    channel.show(
+      {
+        uin: binding.expectedAccountUin,
+        configId: binding.expectedAccountConfigId,
+        kind: 'mail',
+        title: 'QQ 邮箱收到新邮件',
+        body: '',
+        mail: { folderId: 1, id: 'mail-2' },
+      },
+      { mailId: 'mail-2', containsPrivateContent: false },
+    );
+    expect(dismissPrivateBrowserNotifications()).toBe(1);
+    expect(items[3]!.closed).toBe(true);
+    expect(items[4]!.closed).toBe(false);
+  } finally {
+    channel.close();
   }
 });

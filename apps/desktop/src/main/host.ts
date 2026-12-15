@@ -7,14 +7,14 @@
 import { type AccountRuntime, currentAccountRuntime } from './context/account_runtime';
 import { getAppContext } from './context/app_context';
 import { assertQqFileWriteAllowed } from '@weq/db';
-import { app, dialog, shell, nativeImage, Notification } from 'electron';
+import { app, dialog, shell, nativeImage } from 'electron';
 import { makeSolidPng } from '@weqbot/protocol';
 import { applicationBadgeBitmap } from '../shared/message_notifications';
 import { getMainWindow } from './main_window';
 import { spawn } from 'node:child_process';
 import { basename, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
-import type { HostBridge, SaveTarget, StorageRoot } from '@weq/service';
+import type { HostBridge, SaveTarget, StorageRoot, SystemNotificationMeta } from '@weq/service';
 import { clearStorageAfterExit, clearStorageNow, storageCleanupResult } from './storage_cleanup';
 import { DialogLocations } from './dialog_locations';
 import { AppAutostart } from './autostart';
@@ -24,16 +24,15 @@ import { networkFetch } from '@weq/network';
 import { scheduleApplicationRelaunch } from './app_quit_lifecycle';
 import { appImageRelaunchCommand } from './linux_window_backend';
 import {
-  type ConversationIcon,
   conversationNotificationIcon,
   conversationNotificationOptions,
 } from './conversation_notification_icon';
 import { globalClientState } from './ipc/routers/client_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
+import { systemNotifications } from './system_notifications';
 
 let startup: AppAutostart | null = null;
 let applicationRestart: AbortController | undefined;
-const messageNotifications = new Set<Notification>();
 const accountBadges = new Map<AccountRuntime, number>();
 
 export function cancelApplicationRestart(): void {
@@ -190,31 +189,11 @@ function desktopStorageRoots(): StorageRoot[] {
   return roots.map((root) => (root.protected ? root : { ...root, clearableAfterExit: true }));
 }
 
-function showMessageToast(
-  notice: { title: string; body: string },
-  onClick: () => void,
-  icon?: ConversationIcon,
-): void {
-  const notification = new Notification(conversationNotificationOptions(notice, icon));
-  messageNotifications.add(notification);
-  notification.on('close', () => messageNotifications.delete(notification));
-  notification.on('failed', (_event, error) => {
-    messageNotifications.delete(notification);
-    console.warn('[message-notifications] 系统未展示通知', error);
+function bindNotificationClick(onClick: () => void): () => void {
+  return currentAccountRuntime().bind(() => {
+    electronHost.showMainWindow?.();
+    onClick();
   });
-  notification.on(
-    'click',
-    currentAccountRuntime().bind(() => {
-      electronHost.showMainWindow?.();
-      onClick();
-    }),
-  );
-  notification.show();
-  while (messageNotifications.size > 20) {
-    const first = messageNotifications.values().next().value!;
-    first.close();
-    messageNotifications.delete(first);
-  }
 }
 
 export const electronHost: HostBridge = {
@@ -245,24 +224,47 @@ export const electronHost: HostBridge = {
     window.setOverlayIcon(image, count > 0 ? `${count} 条未读消息` : '没有未读消息');
     return true;
   },
-  showMessageNotification(notice, onClick, conversation) {
-    if (!Notification.isSupported()) return false;
+  showMessageNotification(notice, onClick, conversation, meta?: SystemNotificationMeta) {
+    if (!systemNotifications.isSupported()) return false;
+    const handleClick = bindNotificationClick(onClick);
     if (!conversation) {
-      showMessageToast(notice, onClick);
-      return true;
+      return systemNotifications.show(conversationNotificationOptions(notice), handleClick, meta);
     }
+    const pending = systemNotifications.reserve(meta);
     const services = getAppContext().services;
     void conversationNotificationIcon(conversation)
       .then((icon) => {
-        if (getAppContext().services !== services) return;
+        if (pending.cancelled || getAppContext().services !== services) {
+          pending.cancel();
+          return;
+        }
         if (globalClientState().snapshot().values.privacyMode === true) {
-          showMessageToast(PRIVATE_MESSAGE_NOTICE, onClick);
+          pending.commit(
+            conversationNotificationOptions(meta?.privateNotice ?? PRIVATE_MESSAGE_NOTICE),
+            handleClick,
+            { containsPrivateContent: false },
+          );
         } else {
-          showMessageToast(notice, onClick, icon);
+          pending.commit(conversationNotificationOptions(notice, icon), handleClick);
         }
       })
-      .catch((error: unknown) => console.warn('[message-notifications] 系统未展示通知', error));
+      .catch((error: unknown) => {
+        pending.cancel();
+        console.warn('[message-notifications] 系统未展示通知', error);
+      });
     return true;
+  },
+  dismissSystemNotification(key) {
+    return systemNotifications.dismissByKey(key);
+  },
+  dismissReadSystemNotifications(binding, rows) {
+    return systemNotifications.dismissReadMessages(binding, rows);
+  },
+  dismissMailSystemNotifications(binding, mailIds) {
+    return systemNotifications.dismissReadMails(binding, mailIds);
+  },
+  dismissPrivateSystemNotifications() {
+    return systemNotifications.dismissPrivateContent();
   },
   storageRoots: desktopStorageRoots,
   clearStorageAfterExit,

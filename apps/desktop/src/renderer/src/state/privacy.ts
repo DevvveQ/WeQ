@@ -11,6 +11,7 @@
 
 import { create } from 'zustand';
 import { changePreference, preferenceValue, PREFERENCES_CHANGED } from '../lib/clientPreferences';
+import { dismissPrivateNotificationSystem } from '../lib/notificationPolicy';
 import { WEQ_MENU_CAPTURE_PRIVACY_KEY as CAPTURE_PRIVACY_STORAGE_KEY } from '@weq/service/backup-client';
 export { CAPTURE_PRIVACY_STORAGE_KEY };
 
@@ -52,9 +53,11 @@ function persist(key: string, enabled: boolean): void {
 export const usePrivacyStore = create<PrivacyState>((set, get) => {
   const owners = new Set<symbol>();
   const sync = (enabled = get().enabled) => {
+    const wasEnabled = get().enabled;
     const effective = enabled || owners.size > 0;
     apply(effective);
     set({ enabled, effective });
+    if (enabled && !wasEnabled) dismissPrivateNotificationSystem();
   };
   return {
     ...DEFAULT_PRIVACY_SETTINGS,

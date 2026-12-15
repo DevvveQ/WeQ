@@ -5,7 +5,11 @@
 import { useContext, useMemo, type ReactElement, type ReactNode } from 'react';
 import { create, useStore, type StoreApi } from 'zustand';
 import { NOTIFICATION_GROUPS, type NotificationEvent } from '@weq/service/notification-settings';
-import { publishNotificationSystem } from '../lib/notificationPolicy';
+import {
+  dismissNotificationSystem,
+  dismissReadNotificationSystem,
+  publishNotificationSystem,
+} from '../lib/notificationPolicy';
 import { useRenderDocument } from '../lib/renderDocument';
 import { taskNotificationPresented } from '../lib/taskNotificationPresentation';
 import {
@@ -144,7 +148,7 @@ interface ToastStore {
   /** 触发退场动画。手动关闭后，同一操作的后续进度保持隐藏。 */
   dismiss(id: number, reason?: 'manual'): void;
   /** 结束当前提示并清除手动关闭记忆，不受停留时长或悬停暂停影响。 */
-  resolve(key: string): void;
+  resolve(key: string, options?: { system?: boolean }): void;
   dismissReadMessages(
     binding: MessageBannerBinding,
     rows: readonly {
@@ -354,6 +358,7 @@ const toastStore = create<ToastStore>((set, get) => ({
         appWide && key
           ? JSON.stringify([key, textOf(actualTitle), textOf(summary)]).slice(0, 512)
           : undefined,
+        key ? { dismissKey: key } : undefined,
       );
     set({
       seq: Math.max(state.seq, id),
@@ -390,6 +395,8 @@ const toastStore = create<ToastStore>((set, get) => ({
             textOf(next.title),
             textOf(next.summary ?? next.detail),
             next.source ? () => openNotificationSource(next.source!) : next.action?.run,
+            undefined,
+            next.key ? { dismissKey: next.key } : undefined,
           );
         if (
           patch.tone !== undefined ||
@@ -430,8 +437,9 @@ const toastStore = create<ToastStore>((set, get) => ({
     set({ leaving: [...leaving, id] });
     if (reason === 'manual') toast.onManualDismiss?.();
   },
-  resolve(key) {
+  resolve(key, options) {
     manuallyDismissedProgress.delete(key);
+    if (options?.system !== false) dismissNotificationSystem(key);
     const state = get();
     const ids = state.toasts
       .filter((toast) => toast.key === key && !state.leaving.includes(toast.id))
@@ -439,6 +447,7 @@ const toastStore = create<ToastStore>((set, get) => ({
     if (ids.length) set({ leaving: [...state.leaving, ...ids] });
   },
   dismissReadMessages(binding, rows) {
+    dismissReadNotificationSystem(binding, rows);
     const state = get();
     const banners = state.toasts.filter(
       ({ id, messageReadTarget: target }) =>

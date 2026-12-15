@@ -21,6 +21,11 @@ const f = vi.hoisted(() => ({
   receive: undefined as undefined | ((batch: NewMessagesWire) => void),
   notify: vi.fn(async (_input: { conv: string; reasons: string[] }) => true),
   browserNotify: vi.fn(() => true),
+  dismissBrowserByKey: vi.fn(() => 0),
+  dismissReadBrowser: vi.fn(() => 0),
+  dismissMailBrowser: vi.fn(() => 0),
+  dismissPrivateBrowser: vi.fn(() => 0),
+  suppressInput: vi.fn(async () => undefined),
   badge: vi.fn(async () => true),
   unsubscribe: vi.fn(),
 }));
@@ -45,6 +50,10 @@ beforeEach(() => {
 vi.mock('../src/renderer/src/lib/browserNotifications', () => ({
   WEB_NOTICE_OPEN: 'weq:notice-open',
   browserNoticeChannel: () => ({ show: f.browserNotify, close() {} }),
+  dismissBrowserNotificationByKey: f.dismissBrowserByKey,
+  dismissReadBrowserNotifications: f.dismissReadBrowser,
+  dismissMailBrowserNotifications: f.dismissMailBrowser,
+  dismissPrivateBrowserNotifications: f.dismissPrivateBrowser,
 }));
 vi.mock('../src/renderer/src/lib/target', () => ({
   get IS_WEB() {
@@ -80,9 +89,17 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       messageNotifications: {
         notify: { mutate: f.notify },
         badge: { mutate: f.badge },
+        dismissRead: { mutate: async () => 0 },
         consume: { mutate: async () => null },
         onClick: { subscribe: () => ({ unsubscribe() {} }) },
       },
+      inputStatus: {
+        suppress: { mutate: f.suppressInput },
+      },
+    },
+    bootstrap: {
+      dismissConfiguredNotification: { mutate: async () => 0 },
+      dismissPrivateNotifications: { mutate: async () => 0 },
     },
   },
 }));
@@ -100,6 +117,11 @@ afterEach(() => {
   f.receive = undefined;
   f.notify.mockClear();
   f.browserNotify.mockClear();
+  f.dismissBrowserByKey.mockClear();
+  f.dismissReadBrowser.mockClear();
+  f.dismissMailBrowser.mockClear();
+  f.dismissPrivateBrowser.mockClear();
+  f.suppressInput.mockClear();
   f.badge.mockClear();
   f.unsubscribe.mockClear();
   useToast.setState({ toasts: [], leaving: [], seq: 0 });
@@ -150,25 +172,56 @@ it.each([false, true])(
     try {
       await act(async () => root.render(createElement(Probe)));
       notifyInput('peer', 12000);
-      expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({
-          body: '测试联系人正在输入中',
-          ...(web
-            ? { target: { kind: 'c2c', conv: 'peer', seq: '' } }
-            : { conv: 'peer', inputStatus: true, reasons: ['inputStatus'], seq: '' }),
-        }),
-      );
-      expect(useToast.getState().toasts.some((toast) => toast.event === 'inputStatus')).toBe(true);
+      if (web) {
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({
+            body: '测试联系人正在输入中',
+            target: { kind: 'c2c', conv: 'peer', seq: '' },
+          }),
+          expect.objectContaining({
+            key: 'input:fixture:peer',
+            containsPrivateContent: true,
+          }),
+        );
+      } else {
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({
+            body: '测试联系人正在输入中',
+            conv: 'peer',
+            inputStatus: true,
+            reasons: ['inputStatus'],
+            dismissKey: 'input:fixture:peer',
+            seq: '',
+          }),
+        );
+      }
+      expect(
+        useToast.getState().toasts.filter((toast) => toast.event === 'inputStatus'),
+      ).toHaveLength(1);
       f.locked = true;
       await act(async () => root.render(createElement(Probe)));
       notifyInput('peer', 18000);
-      expect(notify).toHaveBeenLastCalledWith(
-        expect.objectContaining({ title: 'WeQ', body: '收到新提醒' }),
-      );
+      // 稳定 key 原地替换横幅，不堆叠多条
+      expect(
+        useToast.getState().toasts.filter((toast) => toast.event === 'inputStatus'),
+      ).toHaveLength(1);
+      if (web) {
+        expect(notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ title: 'WeQ', body: '收到新提醒' }),
+          expect.objectContaining({ key: 'input:fixture:peer', containsPrivateContent: false }),
+        );
+      } else {
+        expect(notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ title: 'WeQ', body: '收到新提醒' }),
+        );
+      }
       f.locked = false;
       vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
       await act(async () => root.render(createElement(Probe, { foregroundConversation: 'peer' })));
+      // 切入并聚焦该私聊后自动收起已有输入状态横幅与系统通知
+      expect(useToast.getState().leaving.length).toBeGreaterThan(0);
+      expect(f.dismissBrowserByKey).toHaveBeenCalledWith('input:fixture:peer');
       notifyInput('peer', 24000);
       expect(notify).toHaveBeenCalledTimes(2);
       await act(async () =>
@@ -227,15 +280,26 @@ it.each([false, true])(
           }),
         );
       });
-      expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: '戳一戳 · 测试联系人',
-          body: '测试联系人戳了戳你',
-          ...(web
-            ? { target: { kind: 'c2c', conv: 'peer', seq: '', msgId: '9001' } }
-            : { conv: 'peer', reasons: ['poke'], seq: '' }),
-        }),
-      );
+      if (web) {
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: '戳一戳 · 测试联系人',
+            body: '测试联系人戳了戳你',
+            target: { kind: 'c2c', conv: 'peer', seq: '', msgId: '9001' },
+          }),
+          expect.objectContaining({ containsPrivateContent: true }),
+        );
+      } else {
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: '戳一戳 · 测试联系人',
+            body: '测试联系人戳了戳你',
+            conv: 'peer',
+            reasons: ['poke'],
+            seq: '',
+          }),
+        );
+      }
       expect(useToast.getState().toasts.some((toast) => toast.event === 'poke')).toBe(true);
       vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
@@ -301,23 +365,45 @@ it.each([false, true])('合并群通知的预览与点击目标来自同一条�
     );
     expect(resolveGroupSenderName).toHaveBeenCalledOnce();
     expect(resolveGroupSenderName).toHaveBeenCalledWith(first.messages[0]);
-    expect(web ? f.browserNotify : f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        title: '测试群 · 2 条新消息',
-        body: '本地群名片：第一条正文',
-      }),
-    );
-    expect(web ? f.browserNotify : f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining(
-        web
-          ? { target: { seq: '20', msgId: '20', kind: 'group', conv: '10003' } }
-          : { seq: '20', anchorId: '20', messageId: '20' },
-      ),
-    );
+    const expectedMeta = expect.objectContaining({
+      containsPrivateContent: true,
+      messageReadTarget: { chatType: 2, uid: '10003', seq: '21' },
+    });
+    if (web) {
+      expect(f.browserNotify).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: '测试群 · 2 条新消息',
+          body: '本地群名片：第一条正文',
+          target: { seq: '20', msgId: '20', kind: 'group', conv: '10003' },
+        }),
+        expectedMeta,
+      );
+    } else {
+      expect(f.notify).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: '测试群 · 2 条新消息',
+          body: '本地群名片：第一条正文',
+          seq: '20',
+          readSeq: '21',
+          anchorId: '20',
+          messageId: '20',
+        }),
+      );
+    }
     await act(async () => f.receive?.(batch('22')));
-    expect(web ? f.browserNotify : f.notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
-    );
+    if (web) {
+      expect(f.browserNotify).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
+        expect.objectContaining({
+          containsPrivateContent: true,
+          messageReadTarget: { chatType: 1, uid: 'peer', seq: '22' },
+        }),
+      );
+    } else {
+      expect(f.notify).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
+      );
+    }
   } finally {
     await act(async () => root.unmount());
   }
@@ -945,13 +1031,21 @@ it.each([false, true])('普通代理提醒可先发，入库补齐时仍只通�
     );
     const notify = web ? f.browserNotify : f.notify;
     expect(notify).toHaveBeenCalledOnce();
-    expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining(
-        web
-          ? { target: { kind: 'c2c', conv: 'peer', seq: '42', msgId: identity } }
-          : { seq: '42', messageId: identity, anchorId: identity },
-      ),
-    );
+    if (web) {
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target: { kind: 'c2c', conv: 'peer', seq: '42', msgId: identity },
+        }),
+        expect.objectContaining({
+          containsPrivateContent: true,
+          messageReadTarget: { chatType: 1, uid: 'peer', seq: '42' },
+        }),
+      );
+    } else {
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({ seq: '42', messageId: identity, anchorId: identity }),
+      );
+    }
     await act(async () =>
       f.receive?.(
         batch('123456', {
