@@ -780,9 +780,27 @@ async function resolveChatImageFileInner(
   const transfer = originalOnly
     ? transferIdInput.safeParse(q.get('transferId') ?? undefined)
     : null;
+  // 非省流量模式下请求聊天缩略图时，优先拉取消息自带的官方小图（198/720），避免为缩略图等待整张原图下载。
+  if (
+    q.get('v') === 'thumb' &&
+    picType === 'pic' &&
+    !originalOnly &&
+    q.get('autoOriginal') !== '1' &&
+    !transfer?.success
+  ) {
+    const small = q.get('small');
+    if (small && small !== q.get('orig')) {
+      const thumbnail = await services.mediaDownload.thumbnail?.(small, false, signal);
+      check();
+      if (thumbnail) return { path: thumbnail, variant: 'thumb' as const };
+    }
+  }
+  const scene = q.get('scene');
+  const rkeyTypes = scene === 'group' ? [20, 10] : scene === 'c2c' ? [10, 20] : undefined;
   const opts = {
     originalUrl: q.get('orig') ?? '',
     signal,
+    rkeyTypes,
     reportActivity: Boolean(transfer?.success && transfer.data && q.get('autoOriginal') !== '1'),
   };
   const page = transferIdInput.safeParse(q.get('pageId') ?? undefined);

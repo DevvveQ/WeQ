@@ -7,7 +7,8 @@ import { networkFetch } from '@weq/network';
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
 import type { Platform } from '@weq/platform';
@@ -296,6 +297,11 @@ export class EmojiService {
   private packDetailCache = new Map<string, Promise<MarketPackDetail | null>>();
   /** packId → 解密密钥，会话内缓存（native 恢复较快但结果稳定，缓存省重复爆破）。 */
   private packKeyCache = new Map<string, Promise<MarketPackKey | null>>();
+  /** `${itemId}:${emojiHash}` → 在途商城表情解析/下载去重。 */
+  private marketFaceInFlight = new Map<string, Promise<string | null>>();
+  /** `${itemId}:${emojiHash}` → 商城表情 CDN 全失败冷却时刻（ms）。 */
+  private marketFaceFailedAt = new Map<string, number>();
+  private marketFaceWriteSeq = 0;
 
   constructor(
     private readonly session: Pick<AccountSession, 'context'>,
@@ -1091,63 +1097,90 @@ export class EmojiService {
     if (existsSync(packCachePath)) return packCachePath;
     if (existsSync(pngCachePath)) return pngCachePath;
 
-    // 2. Check QQ's local cache. A sticker is stored as the raw encrypted GIF
-    //    (`<hash>` with no extension, XOR-obfuscated) and/or a plaintext PNG
-    //    whose name is the hash plus a suffix (`<hash>_aio.png`, `<hash>_thu.png`
-    //    or a bare `<hash>.png`). Prefer the animated GIF; fall back to the PNG.
-    //    Crucially the PNG is copied as-is — it must NOT be XOR-"decrypted".
-    const uin = this.session.context.uin;
-    const qqMarketFaceDir = this.platform.marketFaceDir(uin);
-    if (qqMarketFaceDir) {
-      const itemDir = join(qqMarketFaceDir, itemId);
+    const key = `${itemId}:${emojiHash.toLowerCase()}`;
+    const existing = !localOnly ? this.marketFaceInFlight.get(key) : undefined;
+    if (existing) return existing;
 
-      // (a) encrypted GIF: exactly `<hash>`, no extension → XOR-decrypt.
-      const rawPath = join(itemDir, emojiHash);
-      if (isFile(rawPath)) {
-        try {
-          const decrypted = this.decrypt(readFileSync(rawPath));
-          mkdirSync(weqCacheDir, { recursive: true });
-          writeFileSync(gifCachePath, decrypted);
-          return gifCachePath;
-        } catch {
-          // Fall through to PNG / CDN if decryption/save fails.
+    const resolveFace = async (): Promise<string | null> => {
+      // 2. Check QQ's local cache. A sticker is stored as the raw encrypted GIF
+      //    (`<hash>` with no extension, XOR-obfuscated) and/or a plaintext PNG
+      //    whose name is the hash plus a suffix (`<hash>_aio.png`, `<hash>_thu.png`
+      //    or a bare `<hash>.png`). Prefer the animated GIF; fall back to the PNG.
+      //    Crucially the PNG is copied as-is — it must NOT be XOR-"decrypted".
+      const uin = this.session.context.uin;
+      const qqMarketFaceDir = this.platform.marketFaceDir(uin);
+      if (qqMarketFaceDir) {
+        const itemDir = join(qqMarketFaceDir, itemId);
+
+        // (a) encrypted GIF: exactly `<hash>`, no extension → XOR-decrypt.
+        const rawPath = join(itemDir, emojiHash);
+        if (isFile(rawPath)) {
+          try {
+            const decrypted = this.decrypt(await readFile(rawPath));
+            await this.atomicWriteFile(gifCachePath, decrypted);
+            this.marketFaceFailedAt.delete(key);
+            return gifCachePath;
+          } catch {
+            // Fall through to PNG / CDN if decryption/save fails.
+          }
+        }
+
+        // (b) plaintext PNG: `<hash>` + suffix + `.png` → copy verbatim.
+        const localPng = findLocalPng(itemDir, emojiHash);
+        if (localPng) {
+          try {
+            await this.atomicWriteFile(pngCachePath, await readFile(localPng));
+            this.marketFaceFailedAt.delete(key);
+            return pngCachePath;
+          } catch {
+            // Fall through to CDN if copy fails.
+          }
         }
       }
 
-      // (b) plaintext PNG: `<hash>` + suffix + `.png` → copy verbatim.
-      const localPng = findLocalPng(itemDir, emojiHash);
-      if (localPng) {
-        try {
-          mkdirSync(weqCacheDir, { recursive: true });
-          writeFileSync(pngCachePath, readFileSync(localPng));
-          return pngCachePath;
-        } catch {
-          // Fall through to CDN if copy fails.
+      if (localOnly || !scopedNetworkAllowed('emoji')) return null;
+      const failedAt = this.marketFaceFailedAt.get(key);
+      if (failedAt !== undefined && Date.now() - failedAt < 60_000) return null;
+
+      // 3. Fallback to CDN. CDN bytes are PLAINTEXT — unlike QQ's local encrypted
+      // GIF (step 2a) they are NOT XOR-encrypted, so they're saved as-is.
+      const hashPrefix = emojiHash.slice(0, 2);
+      const baseUrl = `https://i.gtimg.cn/club/item/parcel/item/${hashPrefix}/${emojiHash}`;
+
+      // Try GIF sizes 300, 200.
+      for (const size of [300, 200]) {
+        const gifUrl = `${baseUrl}/raw${size}.gif`;
+        const result = await this.download(gifUrl, gifCachePath);
+        if (result) {
+          this.marketFaceFailedAt.delete(key);
+          return result;
         }
       }
-    }
 
-    if (localOnly || !scopedNetworkAllowed('emoji')) return null;
-    // 3. Fallback to CDN. CDN bytes are PLAINTEXT — unlike QQ's local encrypted
-    // GIF (step 2a) they are NOT XOR-encrypted, so they're saved as-is.
-    const hashPrefix = emojiHash.slice(0, 2);
-    const baseUrl = `https://i.gtimg.cn/club/item/parcel/item/${hashPrefix}/${emojiHash}`;
+      // Try PNG fallback sizes 300, 200.
+      for (const size of [300, 200]) {
+        const pngUrl = `${baseUrl}/${size}x${size}.png`;
+        const result = await this.download(pngUrl, pngCachePath);
+        if (result) {
+          this.marketFaceFailedAt.delete(key);
+          return result;
+        }
+      }
 
-    // Try GIF sizes 300, 200.
-    for (const size of [300, 200]) {
-      const gifUrl = `${baseUrl}/raw${size}.gif`;
-      const result = await this.download(gifUrl, gifCachePath);
-      if (result) return result;
-    }
+      this.marketFaceFailedAt.set(key, Date.now());
+      if (this.marketFaceFailedAt.size > 512) {
+        const oldest = this.marketFaceFailedAt.keys().next().value;
+        if (oldest !== undefined) this.marketFaceFailedAt.delete(oldest);
+      }
+      return null;
+    };
 
-    // Try PNG fallback sizes 300, 200.
-    for (const size of [300, 200]) {
-      const pngUrl = `${baseUrl}/${size}x${size}.png`;
-      const result = await this.download(pngUrl, pngCachePath);
-      if (result) return result;
-    }
-
-    return null;
+    if (localOnly) return resolveFace();
+    const task = resolveFace().finally(() => {
+      if (this.marketFaceInFlight.get(key) === task) this.marketFaceInFlight.delete(key);
+    });
+    this.marketFaceInFlight.set(key, task);
+    return task;
   }
 
   async localMarketFaceVariants(itemId: string, emojiHash: string): Promise<string[]> {
@@ -1197,6 +1230,19 @@ export class EmojiService {
     return output;
   }
 
+  /** 异步原子落盘，避免阻塞事件循环或并发踩写半截文件。 */
+  private async atomicWriteFile(targetPath: string, data: Uint8Array): Promise<void> {
+    await mkdir(join(targetPath, '..'), { recursive: true });
+    const tmp = `${targetPath}.${process.pid}.${++this.marketFaceWriteSeq}.tmp`;
+    try {
+      await writeFile(tmp, data);
+      await rename(tmp, targetPath);
+    } catch (error) {
+      await unlink(tmp).catch(() => {});
+      throw error;
+    }
+  }
+
   /** Download CDN bytes and save as-is (CDN content is plaintext). */
   private async download(url: string, targetPath: string): Promise<string | null> {
     try {
@@ -1208,8 +1254,7 @@ export class EmojiService {
       const data = Buffer.from(await res.arrayBuffer());
       if (data.length === 0) return null;
 
-      mkdirSync(join(targetPath, '..'), { recursive: true });
-      writeFileSync(targetPath, data);
+      await this.atomicWriteFile(targetPath, data);
       return targetPath;
     } catch {
       return null;

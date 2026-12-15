@@ -260,7 +260,13 @@ export function QqImage({
   const isAnimatedEmoji = num(data, 'subType') === 1;
 
   // 定位规则升级后换 URL，避免继续命中此前空文件名误选图片的浏览器缓存。
-  const params: Record<string, string | number> = { t: sendTimeMs, name, token, lookup: 2 };
+  const params: Record<string, string | number> = {
+    t: sendTimeMs,
+    name,
+    token,
+    lookup: 2,
+    scene: conv ? 'group' : 'c2c',
+  };
   if (cacheScope && !isAnimatedEmoji) params.cacheScope = cacheScope;
   if (isAnimatedEmoji) params.recv = 1;
   if (orig) params.orig = orig;

@@ -662,7 +662,7 @@ describe('个人资料编辑入口', () => {
     expect(f.host.querySelector('[title="[动态]"]')).toBeNull();
     act(() => f.host.querySelector<HTMLButtonElement>('button[title="[微笑]"]')!.click());
     expect(f.host.querySelector('[aria-label="状态表情"] img')?.getAttribute('src')).toContain(
-      '/0/apng/0.png',
+      '/0/png/0.png',
     );
     expect(f.host.querySelector('.weq-face-picker')).toBeNull();
     expect(state.mutate).not.toHaveBeenCalled();
@@ -695,7 +695,7 @@ describe('个人资料编辑入口', () => {
     expect(f.host.querySelectorAll('.weq-face-cell')).toHaveLength(1);
     act(() => f.host.querySelector<HTMLButtonElement>('.weq-face-cell')!.click());
     expect(f.host.querySelector('[aria-label="状态表情"] img')?.getAttribute('src')).toContain(
-      '/14/apng/14.png',
+      '/14/png/14.png',
     );
     await act(async () =>
       f.host.querySelector<HTMLButtonElement>('[aria-label="保存在线状态"]')!.click(),

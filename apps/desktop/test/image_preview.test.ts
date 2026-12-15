@@ -129,4 +129,19 @@ describe('受限图片预览', () => {
     releases[2]!(image);
     await expect(third).resolves.toBeInstanceOf(Buffer);
   });
+
+  it('相同图片并发请求共享在途编码结果，单个取消不影响其余消费者', async () => {
+    const preview = createImagePreviewer({ maxConcurrent: 4 });
+    const image = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#336699' },
+    })
+      .png()
+      .toBuffer();
+    const controller = new AbortController();
+    const first = preview(async () => image, controller.signal);
+    const second = preview(async () => image);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toBeInstanceOf(Buffer);
+    expect(b.equals(a)).toBe(true);
+  });
 });

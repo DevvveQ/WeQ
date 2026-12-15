@@ -3,6 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { downloadUrlToFile } from '../src/account/media_url';
+import {
+  GROUP_IMAGE_RKEY_TYPE,
+  MediaDownloadService,
+  PRIVATE_IMAGE_RKEY_TYPE,
+} from '../src/account/media_download';
+import type { AccountConfigService } from '../src/account/user_config';
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
@@ -171,5 +177,41 @@ describe('verified media publication', () => {
       }),
     ).toMatchObject({ ok: false });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('按 rkeyTypes 优先顺序尝试且遇到文本错误响应不重试直接切换候选', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const config = {
+      getRecord: () => ({
+        rkeys: [
+          {
+            type: PRIVATE_IMAGE_RKEY_TYPE,
+            rkey: '&rkey=priv',
+            createTime: nowSec,
+            ttlSeconds: 3600,
+          },
+          { type: GROUP_IMAGE_RKEY_TYPE, rkey: '&rkey=grp', createTime: nowSec, ttlSeconds: 3600 },
+        ],
+      }),
+    } as unknown as AccountConfigService;
+    const requested: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.includes('rkey=grp')) return response('wrong scene', 'text/plain');
+        return response(png, 'image/png');
+      }),
+    );
+    const service = new MediaDownloadService(config, directory);
+    const saved = await service.download('tok-scene', {
+      rkeyTypes: [GROUP_IMAGE_RKEY_TYPE, PRIVATE_IMAGE_RKEY_TYPE],
+    });
+    expect(saved).not.toBeNull();
+    // 群场景 rkey 优先尝试，收到 text/plain 后零重试立刻切换到私聊 rkey 成功。
+    expect(requested).toHaveLength(2);
+    expect(requested[0]).toContain('appid=1407');
+    expect(requested[1]).toContain('appid=1406');
   });
 });

@@ -80,7 +80,7 @@ export function systemFaceItem(faceId: string | number, desc: string, large = fa
     id,
     name: desc || bundledSystemFaceText(id) || `[表情${id}]`,
     token: large ? `[[chat:face:${id}:big]]` : `[[chat:face:${id}]]`,
-    src: emojiUrl(id, 'apng', `${id}.png`),
+    src: emojiUrl(id, 'png', `${id}.png`),
     glyph: '',
     large,
   };

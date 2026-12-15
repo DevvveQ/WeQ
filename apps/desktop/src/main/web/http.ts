@@ -17,6 +17,8 @@
  */
 
 import http from 'node:http';
+import { Readable } from 'node:stream';
+import { createGzip } from 'node:zlib';
 import { servicePortCandidates } from '@weq/service/service-ports';
 import { withHost, type HostBridge } from '@weq/service';
 import { type AuthGate, AuthUnavailableError, peerKey } from './auth';
@@ -25,6 +27,7 @@ import { toProtocolRequest, writeResponse } from './protocol_adapter';
 import { lookupDownload } from './host';
 import { streamArchiveDownload } from './archive_download';
 import { serveStatic } from './static';
+import { acceptsGzip } from './compression';
 import { handleMediaRequest } from '../media_protocol';
 import { handleAvatarRequest } from '../avatar_protocol';
 import { handleResourceRequest } from '../resource_protocol';
@@ -180,6 +183,53 @@ export async function handleRequest(
         out.headers.get('Cache-Control') === 'no-cache'
       )
         out.headers.set('Cache-Control', 'private, max-age=300');
+      const contentType = out.headers.get('Content-Type') ?? '';
+      const rawLength = out.headers.get('Content-Length');
+      const contentLength = rawLength ? Number(rawLength) : Number.NaN;
+      if (
+        route.prefix === '/_asset' &&
+        out.status === 200 &&
+        out.body !== null &&
+        !req.headers.range &&
+        !out.headers.get('Content-Encoding') &&
+        /^application\/json\b/i.test(contentType) &&
+        (!Number.isFinite(contentLength) || contentLength >= 1024) &&
+        acceptsGzip(String(req.headers['accept-encoding'] ?? ''))
+      ) {
+        const headers: Record<string, string> = {};
+        out.headers.forEach((value, key) => {
+          if (key.toLowerCase() !== 'content-length') headers[key] = value;
+        });
+        headers['content-encoding'] = 'gzip';
+        headers.vary = headers.vary ? `${headers.vary}, Accept-Encoding` : 'Accept-Encoding';
+        res.writeHead(out.status, headers);
+        const nodeStream = Readable.fromWeb(out.body as Parameters<typeof Readable.fromWeb>[0]);
+        const gzip = createGzip();
+        nodeStream.pipe(gzip).pipe(res);
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const done = (destroyStreams: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (destroyStreams) {
+              nodeStream.destroy();
+              gzip.destroy();
+            }
+            resolve();
+          };
+          res.once('finish', () => done(false));
+          res.once('close', () => done(true));
+          nodeStream.once('error', () => {
+            res.destroy();
+            done(true);
+          });
+          gzip.once('error', () => {
+            res.destroy();
+            done(true);
+          });
+        });
+        return;
+      }
       return await writeResponse(res, out);
     } finally {
       res.off('close', abort);
