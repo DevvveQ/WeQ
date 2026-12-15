@@ -127,6 +127,7 @@ interface Entry {
   senderFilter?: CalendarSenderFilter;
   senderKey?: string;
   retiring?: boolean;
+  suppressAbortSync?: boolean;
   receiptStore?: CalendarReceipts;
   job: ConversationCalendarJob;
   session: AccountSession;
@@ -180,8 +181,37 @@ onAccountClosing((session: AccountSession | null) => {
   }
 });
 
-function syncTask(value: Entry) {
-  if (!value.taskId) return;
+function linkedBackgroundTask(value: Pick<Entry, 'taskId'>): BackgroundTask | undefined {
+  return value.taskId
+    ? backgroundTasks.snapshot().find((task) => task.id === value.taskId)
+    : undefined;
+}
+
+function isCalendarTaskArchived(
+  services: AccountServices,
+  task: BackgroundTask | undefined,
+): boolean {
+  const appDataRoot = getAppContext().platform?.appDataRoot?.();
+  const configId = services.accountConfig.getRecord()?.configId;
+  return Boolean(
+    task &&
+      appDataRoot &&
+      configId &&
+      isTaskArchived(
+        taskArchiveStore(appDataRoot, configId).get(`background:host:${task.id}`),
+        backgroundResult(task),
+      ),
+  );
+}
+
+function isActiveBackgroundTask(task: BackgroundTask | undefined): boolean {
+  return task?.status === 'running' || task?.status === 'paused';
+}
+
+function syncTask(value: Entry, reopen = false) {
+  if (!value.taskId || value.suppressAbortSync) return;
+  const previous = backgroundTasks.snapshot().find((task) => task.id === value.taskId);
+  if (!previous) return;
   const snapshot = value.job.snapshot(value.day, 0, true, 0);
   const { completedSources: done, totalSources: total, failedSources: failed } = snapshot.progress;
   const complete = done === total && snapshot.complete && !snapshot.hasPending;
@@ -194,8 +224,12 @@ function syncTask(value: Entry) {
       : !snapshot.canRun || snapshot.controls.month.state === 'empty'
         ? 'paused'
         : 'running';
-  const previous = backgroundTasks.snapshot().find((task) => task.id === value.taskId);
-  if (!previous) return;
+  if (
+    !reopen &&
+    (previous.status === 'completed' || previous.status === 'cancelled') &&
+    status !== previous.status
+  )
+    return;
   const patch = {
     progress: total ? (done / total) * 100 : 0,
     note:
@@ -258,7 +292,7 @@ function syncTask(value: Entry) {
   }
 }
 
-function runInBackground(value: Entry) {
+function runInBackground(value: Entry, reopen = false) {
   withDatabasePriority(
     'background',
     () =>
@@ -271,7 +305,7 @@ function runInBackground(value: Entry) {
       ),
     value.job.controller.signal,
   );
-  syncTask(value);
+  syncTask(value, reopen);
   void value.job.settled().then(() => syncTask(value));
 }
 
@@ -322,7 +356,7 @@ function calendarActions(
         }
         value.job.retryTimedOut();
         value.job.control('month', 'continue');
-        runInBackground(value);
+        runInBackground(value, true);
       },
     },
   ];
@@ -444,7 +478,9 @@ async function openCalendarTask(
   const record = calendarReceipts(session, scope)?.data.find((item) => item.id === taskId);
   if (!record) throw new Error('日历任务已结束');
   const { id } = await startCalendar(record.request, true);
-  return [id, entry({ ...input, id })];
+  const value = entry({ ...input, id });
+  if (!value.taskId) value.taskId = taskId;
+  return [id, value];
 }
 
 function entry(input: z.infer<typeof requestInput>): Entry {
@@ -498,18 +534,41 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
   ]);
   const receiptKey = createHash('sha256').update(key).digest('hex');
   const receipt = receiptStore?.data.find((item) => item.key === receiptKey);
+  const receiptTask = receipt
+    ? backgroundTasks.snapshot().find((task) => task.id === receipt.id)
+    : undefined;
+  const receiptArchived = isCalendarTaskArchived(services, receiptTask);
+  const attachReceipt = Boolean(
+    receipt &&
+      (inspectOnly || (receiptTask && !receiptArchived && receiptTask.status !== 'cancelled')),
+  );
   const existing = [...cache].find(([, value]) => value.key === key);
   if (existing) {
     const [id, value] = existing;
     await value.ready;
     if (current(input).session !== session) throw new Error('账号或数据源已切换');
-    const status = backgroundTasks.snapshot().find((task) => task.id === value.taskId)?.status;
+    const task = linkedBackgroundTask(value);
+    const archived = isCalendarTaskArchived(value.services, task);
+    if (!inspectOnly && (!task || archived || task.status === 'cancelled')) {
+      value.taskId = undefined;
+      value.job.leaveBackground();
+    }
+    const activeTask =
+      !inspectOnly && Boolean(value.taskId) && !archived && isActiveBackgroundTask(task);
+    const status = value.taskId ? task?.status : undefined;
     if (!value.taskId) value.scopeLabel = input.scopeLabel;
     if (inspectOnly || (!input.refresh && status === 'paused')) {
       if (!inspectOnly && input.kinds) value.job.setKinds(input.kinds);
-      return { id, day: value.day, background: value.job.inBackground };
+      return { id, day: value.day, background: value.job.inBackground || activeTask };
     }
-    if (input.refresh) value.job.cancel();
+    if (input.refresh) {
+      value.suppressAbortSync = true;
+      try {
+        value.job.cancel();
+      } finally {
+        value.suppressAbortSync = false;
+      }
+    }
     if (value.job.controller.signal.aborted) {
       await value.job.settled();
       current(input);
@@ -523,7 +582,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     value.job.setKinds(input.kinds ?? [...CALENDAR_SOURCE_ORDER]);
     runJob(value, value.day);
     syncTask(value);
-    return { id, day: value.day, background: value.job.inBackground };
+    return { id, day: value.day, background: value.job.inBackground || activeTask };
   }
   if (
     unique.some(
@@ -603,12 +662,12 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     key,
     job,
     day: input.day,
-    scopeLabel: receipt?.request.scopeLabel ?? input.scopeLabel,
-    taskKinds: receipt?.request.kinds,
+    scopeLabel: (attachReceipt ? receipt?.request.scopeLabel : undefined) ?? input.scopeLabel,
+    taskKinds: attachReceipt ? receipt?.request.kinds : undefined,
     senderFilter,
     senderKey,
     loaded: true,
-    taskId: receipt?.id,
+    taskId: attachReceipt ? receipt?.id : undefined,
     receiptStore,
   };
   cache.set(id, tracked);
@@ -650,7 +709,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
           }
       }
       entry.day = job.day ?? input.day;
-      if (receipt) {
+      if (attachReceipt && receipt) {
         if (entry.taskKinds) job.setKinds(entry.taskKinds);
         else entry.taskKinds = job.snapshot(undefined, 0, false, 0).enabledKinds;
         if (receipt.status !== 'completed') job.suspend();
@@ -673,14 +732,18 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     retire(cache.get(first));
     cache.delete(first);
   }
-  if (!inspectOnly && (!receipt || input.refresh || receipt.status === 'completed')) {
-    if (receipt && input.refresh) job.invalidate();
+  if (!inspectOnly && (!attachReceipt || input.refresh || receipt?.status === 'completed')) {
+    if (attachReceipt && receipt && input.refresh) job.invalidate();
     job.retryTimedOut();
     job.setKinds(input.kinds ?? [...CALENDAR_SOURCE_ORDER]);
     runJob(tracked);
     entry.store?.schedule();
   }
-  return { id, day: tracked.day, background: false };
+  return {
+    id,
+    day: tracked.day,
+    background: Boolean(attachReceipt && !receiptArchived && isActiveBackgroundTask(receiptTask)),
+  };
 }
 
 const calendarTaskInput = exportAccountBindingInput.extend({ taskId: z.string().uuid() });
@@ -1004,7 +1067,7 @@ export const conversationCalendarRouter = router({
         }
       }
     }
-    runInBackground(value);
+    runInBackground(value, existingTask?.status !== 'completed');
     return { taskId: value.taskId };
   }),
   poll: procedure
@@ -1070,6 +1133,12 @@ export const conversationCalendarRouter = router({
     }),
   stop: procedure.input(requestInput).mutation(({ input }) => {
     const value = entry(input);
+    const task = linkedBackgroundTask(value);
+    if (
+      value.job.inBackground ||
+      (task && !isCalendarTaskArchived(value.services, task) && isActiveBackgroundTask(task))
+    )
+      return value.store?.flush().then(() => true) ?? true;
     value.job.cancel();
     return value.store?.flush().then(() => true) ?? true;
   }),
@@ -1091,16 +1160,19 @@ export const conversationCalendarRouter = router({
           once: true,
         });
       }
+      const reopen =
+        input.action === 'retry' ||
+        (input.action === 'continue' && linkedBackgroundTask(value)?.status !== 'completed');
       value.job.control(input.scope, input.action, input.day);
       if (
         input.action !== 'pause' &&
         value.taskId &&
         backgroundTasks.snapshot().some((task) => task.id === value.taskId)
       ) {
-        runInBackground(value);
+        runInBackground(value, reopen);
       } else {
         runJob(value);
-        syncTask(value);
+        syncTask(value, reopen);
         void value.job.settled().then(() => syncTask(value));
       }
       await value.store?.flush();

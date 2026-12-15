@@ -456,6 +456,97 @@ it('已归档的日历任务再次点击后台进行会注册新任务到当前�
   );
 });
 
+it('重启恢复后普通打开日历再切月（stop），不会把暂停或已完成的后台任务误标记为已停止', async () => {
+  vi.setSystemTime(new Date('2026-11-09T12:00:00+08:00'));
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-month-switch-stop-'));
+  const firstRead = Promise.withResolvers<{ rows: never[]; done: boolean }>();
+  fixture.read.mockReturnValueOnce(firstRead.promise).mockResolvedValue({ rows: [], done: true });
+  const caller = conversationCalendarRouter.createCaller({});
+  const scope = { uin: binding.expectedAccountUin, configId: binding.expectedAccountConfigId };
+  const input = { ...binding, month: '2026-11', day: '2026-11-08', targets: [] };
+
+  // 1. 暂停中的后台任务在重启并普通打开该月后切月，保持 paused，不变成 cancelled
+  const first = await caller.start(input);
+  const { taskId: pausedTaskId } = await caller.background({ ...binding, id: first.id });
+  await vi.advanceTimersByTimeAsync(100);
+  emitAccountClosing(fixture.session as never);
+  firstRead.resolve({ rows: [], done: true });
+  await waitForCalendarWrites();
+  fixture.session = { ...fixture.session };
+  restoreCalendarTasks(scope);
+  expect(backgroundTasks.snapshot().find((task) => task.id === pausedTaskId)?.status).toBe(
+    'paused',
+  );
+
+  const reopenedPaused = await caller.start(input);
+  expect(reopenedPaused.background).toBe(true);
+  await caller.stop({ ...binding, id: reopenedPaused.id });
+  expect(backgroundTasks.snapshot().find((task) => task.id === pausedTaskId)?.status).toBe(
+    'paused',
+  );
+
+  // 2. 已完成的后台任务在其他日期未扫描详情时被普通打开再切月，保持 completed，不变成 cancelled
+  await backgroundTasks.act(pausedTaskId!, 'resume');
+  await vi.runAllTimersAsync();
+  expect(backgroundTasks.snapshot().find((task) => task.id === pausedTaskId)?.status).toBe(
+    'completed',
+  );
+  emitAccountClosing(fixture.session as never);
+  await waitForCalendarWrites();
+  fixture.session = { ...fixture.session };
+  restoreCalendarTasks(scope);
+
+  const dayRead = Promise.withResolvers<{ rows: never[]; done: boolean }>();
+  fixture.read.mockReturnValueOnce(dayRead.promise);
+  const reopenedCompleted = await caller.start({ ...input, day: '2026-11-09' });
+  await caller.poll({ ...binding, id: reopenedCompleted.id, day: '2026-11-09' });
+  await caller.stop({ ...binding, id: reopenedCompleted.id });
+  dayRead.resolve({ rows: [], done: true });
+  await vi.runAllTimersAsync();
+  expect(backgroundTasks.snapshot().find((task) => task.id === pausedTaskId)?.status).toBe(
+    'completed',
+  );
+});
+
+it('取消或已归档的后台任务所在月份再次打开并切月时，不触发状态翻转或重新取消', async () => {
+  vi.setSystemTime(new Date('2026-11-09T12:00:00+08:00'));
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-cancelled-month-switch-'));
+  const firstRead = Promise.withResolvers<{ rows: never[]; done: boolean }>();
+  fixture.read.mockReturnValueOnce(firstRead.promise).mockResolvedValue({ rows: [], done: true });
+  const caller = conversationCalendarRouter.createCaller({});
+  const scope = { uin: binding.expectedAccountUin, configId: binding.expectedAccountConfigId };
+  const input = { ...binding, month: '2026-11', day: '2026-11-08', targets: [] };
+
+  const first = await caller.start(input);
+  const { taskId } = await caller.background({ ...binding, id: first.id });
+  await vi.advanceTimersByTimeAsync(100);
+  await backgroundTasks.act(taskId!, 'stop');
+  firstRead.resolve({ rows: [], done: true });
+  await vi.runAllTimersAsync();
+  expect(backgroundTasks.snapshot().find((task) => task.id === taskId)?.status).toBe('cancelled');
+
+  // 重启恢复后普通打开同一月份再切月，不应把 cancelled 翻成 paused 再翻回 cancelled
+  emitAccountClosing(fixture.session as never);
+  await waitForCalendarWrites();
+  fixture.session = { ...fixture.session };
+  restoreCalendarTasks(scope);
+  const observedStatuses: string[] = [];
+  const unsubscribe = backgroundTasks.subscribe(() => {
+    const current = backgroundTasks.snapshot().find((task) => task.id === taskId);
+    if (current) observedStatuses.push(current.status);
+  });
+  try {
+    const reopened = await caller.start(input);
+    expect(reopened.background).toBe(false);
+    await caller.poll({ ...binding, id: reopened.id, day: '2026-11-09' });
+    await caller.stop({ ...binding, id: reopened.id });
+    expect(observedStatuses).toEqual([]);
+    expect(backgroundTasks.snapshot().find((task) => task.id === taskId)?.status).toBe('cancelled');
+  } finally {
+    unsubscribe();
+  }
+});
+
 it('personTargets 合并本地成员、漫游缓存与在线共同群，且带 senderFilter 的日历与全量缓存隔离', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-person-'));
   fixture.session.uidMap.uidByUin.mockImplementation((uin) =>

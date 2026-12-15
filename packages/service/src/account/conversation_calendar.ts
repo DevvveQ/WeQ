@@ -790,6 +790,16 @@ export class ConversationCalendarJob {
   get inBackground(): boolean {
     return this.background;
   }
+  leaveBackground(): void {
+    if (!this.background) return;
+    this.background = false;
+    this.leaseUntil = Date.now() + 5000;
+    clearTimeout(this.leaseTimer);
+    if (this.running)
+      this.leaseTimer = setTimeout(() => {
+        if (this.running) this.cancel();
+      }, 5000);
+  }
   resume(): void {
     if (this.running) throw new Error('旧统计读取尚未结束');
     if (this.controller.signal.aborted) this.controller = new AbortController();
