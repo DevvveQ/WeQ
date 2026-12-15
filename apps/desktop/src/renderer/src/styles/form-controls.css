@@ -289,6 +289,9 @@ html:root[data-theme][data-component-style] body
 html:root[data-theme][data-component-style] body
   :is(
     .search-box,
+    .weq-channel-search,
+    .weq-mail-search,
+    .weq-settings-search,
     .group-info-member-search,
     .group-album-search,
     .weq-group-call-search,
@@ -349,6 +352,29 @@ html:root[data-theme][data-component-style] body
 
   /* 搜索只用底色区分，焦点放在整组而非内部输入框上。 */
   &:is(
+      .search-box,
+      .weq-channel-search,
+      .weq-mail-search,
+      .weq-settings-search,
+      .group-album-search,
+      .weq-group-call-search,
+      .weq-clone-add-search,
+      .weq-cache-search,
+      .weq-filebrowser-search,
+      .weq-db-cards-search,
+      .weq-analysis-search,
+      .weq-roaming-search,
+      .weq-dress-search,
+      .weq-collection-search,
+      .weq-exp-search,
+      .group-keyword-search,
+      .weq-msglist-search,
+      .weq-face-search,
+      .weq-mf-search,
+      .weq-mf-mall-search,
+      .weq-gift-search,
+      .weq-grouppick-search,
+      .ark-search,
       .weq-titlebar-search,
       .weq-analysis-reports-search,
       .weq-group-sections .group-info-member-search

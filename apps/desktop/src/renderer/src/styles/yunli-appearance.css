@@ -1,0 +1,129 @@
+/* 窗口、卡片、普通控件和内嵌选区共享同一套半径。菜单和组合输入框从皮肤变量取值。 */
+html[data-theme][data-component-style='yunli'],
+.weq-style-preview[data-component-preview='yunli'] {
+  --weq-pane-radius: 17px;
+  --weq-radius-card: 13px;
+  --weq-radius-row: 11px;
+  --weq-radius-control: 9px;
+  --weq-radius-inset: 7px;
+  --weq-skin-radius: var(--weq-radius-control);
+  --weq-skin-input-radius: var(--weq-radius-control);
+  --weq-skin-popup-radius: var(--weq-radius-card);
+}
+
+/* 按用途覆盖自绘表面。圆形头像、开关、角标、媒体和贴边整行不套按钮形状。 */
+html[data-theme][data-component-style='yunli'] body {
+  &
+    :is(
+      .primary-button,
+      .secondary-button,
+      .mode-button,
+      .icon-button,
+      .selection-action,
+      .composer-send,
+      .composer-send-expanded,
+      .composer-tools button,
+      .message-action-button,
+      .weq-action-primary,
+      .weq-action-soft,
+      .weq-danger-button,
+      .weq-icon-button,
+      .weq-set-btn,
+      .weq-set-iconbtn,
+      .weq-settings-theme-option,
+      .weq-workspace-control,
+      .weq-directory-toolbar button,
+      .weq-conversation-selection-toolbar button,
+      .weq-group-content-actions button,
+      .weq-qq-inline-keyboard-button,
+      .weq-picker-trigger,
+      .weq-asst-select,
+      .weq-clean-go,
+      .weq-clean-cancel,
+      .weq-channel-button,
+      .weq-channel-icon-button,
+      .weq-channel-text-button,
+      .weq-channel-post-action,
+      .weq-channel-comment-button,
+      .weq-channel-sidebar-heading button,
+      .weq-qzn button,
+      .weq-qzn-composer button,
+      .weq-qzn-visit-popover button,
+      .weq-mail-workspace button,
+      .weq-mail-file,
+      .weq-modal footer button,
+      .weq-dialog-actions button,
+      .weq-confirm-dialog button,
+      .weq-tool-modal footer button,
+      .weq-group-feature-layer footer button,
+      .weq-cache-btn,
+      .weq-cache-dbpick-btn,
+      .weq-graph-pick-btn,
+      .weq-graph-icon-btn,
+      .weq-filecard-actions button,
+      .weq-filerow-actions button,
+      .weq-db-cards-tools button,
+      .weq-analysis-foot button,
+      .notice-request-buttons button,
+      .voice-btn,
+      .link-card-btn,
+      .ai-voice-btn,
+      .redpacket-btn,
+      .flash-btn
+    ):not(
+      :where(
+        .weq-mail-row-main,
+        .weq-qzn-pictures > button,
+        .weq-qzn-video > button,
+        [role='radio']
+      )
+    ) {
+    border-radius: var(--weq-control-radius, var(--weq-radius-control));
+  }
+
+  &
+    :is(
+      .weq-channel-guild-entry,
+      .weq-channel-subchannel-entry,
+      .weq-mail-folders > button,
+      .weq-qzn-navigation nav > button,
+      .weq-settings-nav-item,
+      .weq-wtools-nav-item
+    ) {
+    border-radius: var(--weq-radius-row);
+  }
+
+  &
+    :is(
+      .weq-channel-tabs,
+      .weq-segmented,
+      .contact-tab-switch,
+      .voice-mode-switch,
+      .weq-graph-seg,
+      .redpacket-seg
+    ) {
+    border-radius: var(--weq-radius-row);
+    & > button {
+      border-radius: var(--weq-radius-inset);
+    }
+  }
+
+  &
+    :is(
+      .weq-channel-post,
+      .weq-channel-search-hit,
+      .weq-qzn-related-card,
+      .weq-qzn-repost,
+      .weq-qzn-feed-link,
+      .weq-analysis-card,
+      .weq-db-card,
+      .weq-wtools-card,
+      .weq-mpack-card,
+      .notice-card,
+      .weq-set-card,
+      .weq-overview-card,
+      .weq-overview-presets
+    ) {
+    border-radius: var(--weq-radius-card);
+  }
+}

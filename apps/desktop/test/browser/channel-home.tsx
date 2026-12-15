@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { ChannelView } from '../../src/renderer/src/views/ChannelView';
+import { ensureThemeInitialized, useThemeStore } from '../../src/renderer/src/state/theme';
 import '../../src/renderer/src/styles/index.css';
 
 const theme = new URLSearchParams(location.search).get('theme');
-if (theme === 'dark') document.documentElement.dataset.theme = 'dark';
+ensureThemeInitialized();
+useThemeStore.getState().setComponentStyle('yunli');
+useThemeStore.getState().setPreference(theme === 'dark' ? 'dark' : 'light');
 
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient()}>

@@ -1,10 +1,4 @@
 /* 桌面分栏留出底色。保留栏宽、拖动手柄坐标和消息列表的滚动容器。 */
-html[data-theme][data-component-style='yunli'] {
-  --weq-pane-radius: 17px;
-  --weq-radius-card: 13px;
-  --weq-radius-control: 9px;
-}
-
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .app-shell-root {
   --weq-pane-gap: 8px;
   --weq-pane-frame: var(--weq-qqnt-chrome, var(--weq-bg-muted, var(--muted)));

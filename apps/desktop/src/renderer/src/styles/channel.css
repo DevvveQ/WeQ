@@ -301,7 +301,7 @@
 
 .weq-channel-content {
   padding: 18px clamp(12px, 3vw, 30px) 26px;
-  background: var(--weq-bg-app);
+  background: var(--weq-qqnt-canvas, var(--weq-bg-app));
 }
 
 /* ---- 顶部全局搜索 ---- */
@@ -313,7 +313,7 @@
   min-width: 0;
   padding: 0 10px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 999px;
+  border-radius: var(--weq-skin-input-radius, 8px);
   background: var(--weq-bg-app);
   color: var(--weq-fg-muted);
   transition: border-color var(--weq-motion-switch) var(--weq-motion-ease);
@@ -327,6 +327,7 @@
 .weq-channel-search input {
   flex: 1;
   min-width: 0;
+  height: 34px;
   border: 0;
   padding: 6px 0;
   background: transparent;
@@ -490,7 +491,7 @@
 .weq-channel-tabs {
   display: flex;
   gap: 2px;
-  padding: 2px;
+  padding: 3px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 8px;
   background: var(--weq-bg-surface);
