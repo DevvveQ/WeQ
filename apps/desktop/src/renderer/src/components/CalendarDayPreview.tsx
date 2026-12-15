@@ -35,6 +35,7 @@ import {
 import type { ChatMsgWire } from '../../../main/ipc/serde';
 import { AiImageGallery } from './AiImageComposer';
 import type { RenderElement } from './QqMessageContent.shared';
+import { SegmentedControl } from './SegmentedControl';
 import { GapMessagesModal } from './compose/GapMessagesModal';
 import {
   conversationForCalendarTarget,
@@ -50,11 +51,17 @@ type CloneGroupRow = Extract<DayPreviewResult, { mode: 'cloneGroup' }>['items'][
 type AssistantRow = Extract<DayPreviewResult, { mode: 'assistant' }>['items'][number];
 
 const PAGE_SIZE = 50;
+const groupPreviewScopeOptions = [
+  { value: 'sender', label: '仅 TA 发言' },
+  { value: 'all', label: '群全部消息' },
+] as const;
 
 export function CalendarDayPreview({
   target,
   day,
   senderFilter,
+  groupMode = 'sender',
+  onGroupModeChange,
   binding,
   context,
   locating,
@@ -67,6 +74,8 @@ export function CalendarDayPreview({
   target: CalendarTarget;
   day: string;
   senderFilter?: { uid?: string; uin?: string };
+  groupMode?: 'sender' | 'all';
+  onGroupModeChange?: (mode: 'sender' | 'all') => void;
   binding: QQWriteBinding;
   context: CalendarPreviewContext;
   locating: boolean;
@@ -80,10 +89,12 @@ export function CalendarDayPreview({
     record?: CalendarLocated['record'],
   ) => void;
 }) {
-  const effectiveSender = target.kind === 'group' ? senderFilter : undefined;
+  const isGroup = target.kind === 'group';
+  const canToggleGroupScope =
+    isGroup && Boolean(calendarSenderFilterKey(senderFilter)) && Boolean(onGroupModeChange);
+  const effectiveSender = isGroup && groupMode === 'sender' ? senderFilter : undefined;
   const senderKey = calendarSenderFilterKey(effectiveSender);
   const targetKey = calendarTargetKey(target);
-  const isGroup = target.kind === 'group';
   const isQqChat = target.kind === 'c2c' || target.kind === 'group' || target.kind === 'dataline';
 
   const query = useInfiniteQuery({
@@ -467,14 +478,16 @@ export function CalendarDayPreview({
     [isQqChat, isGroup, locateMessage, onLocateMessage, target],
   );
 
-  const subtitle = `${day} · ${CALENDAR_SOURCE_LABELS[target.kind]}${effectiveSender ? ' · 仅 TA 发言' : ''}`;
+  const subtitle = `${day} · ${CALENDAR_SOURCE_LABELS[target.kind]}${
+    canToggleGroupScope ? (effectiveSender ? ' · 仅 TA 发言' : ' · 群全部消息') : ''
+  }`;
   const errorText =
     query.error instanceof Error ? query.error.message : query.isError ? '读取当天消息失败' : null;
 
   return (
     <section className="weq-overview-calendar-preview" aria-label="当天消息预览">
       <GapMessagesModal
-        key={`${day}:${targetKey}:${senderKey}`}
+        key={`${day}:${targetKey}:${senderKey ?? ''}`}
         preview
         embedded
         independent={Boolean(effectiveSender)}
@@ -487,6 +500,14 @@ export function CalendarDayPreview({
         emptyText={effectiveSender ? '当天没有 TA 的发言' : '当天没有可显示的消息'}
         headerActions={
           <div className="weq-calendar-preview-actions">
+            {canToggleGroupScope ? (
+              <SegmentedControl
+                label="群消息范围"
+                options={groupPreviewScopeOptions}
+                value={groupMode}
+                onChange={onGroupModeChange!}
+              />
+            ) : null}
             <button
               type="button"
               className="weq-set-btn weq-set-btn-soft weq-calendar-preview-jump"

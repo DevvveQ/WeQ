@@ -44,12 +44,7 @@ const personKindOptions = [
   { value: 'c2c', label: '私聊' },
   { value: 'group', label: '群聊' },
 ] as const;
-const groupScopeOptions = [
-  { value: 'sender', label: '仅 TA 发言' },
-  { value: 'all', label: '含群全部消息' },
-] as const;
 type KindFilter = (typeof kindOptions)[number]['value'];
-type GroupScopeFilter = (typeof groupScopeOptions)[number]['value'];
 const calendarKinds: Record<KindFilter, CalendarKind[]> = {
   all: [...CALENDAR_SOURCE_ORDER],
   c2c: ['c2c'],
@@ -85,7 +80,7 @@ export function ConversationOverviewCalendar({
   const [month, setMonth] = useState(() => task?.month ?? beijingDay().slice(0, 7));
   const [day, setDay] = useState(() => task?.day ?? (task ? `${task.month}-01` : beijingDay()));
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
-  const [groupMode, setGroupMode] = useState<GroupScopeFilter>('sender');
+  const [previewGroupMode, setPreviewGroupMode] = useState<'sender' | 'all'>('sender');
   const [rowLimit, setRowLimit] = useState(50);
   const [previewSelection, setPreviewSelection] = useState<{
     target: CalendarTarget;
@@ -123,11 +118,11 @@ export function ConversationOverviewCalendar({
   latestKinds.current = kinds;
   const senderFilter = useMemo(() => {
     if (task?.senderFilter) return task.senderFilter;
-    if (!person || groupMode !== 'sender') return undefined;
+    if (!person) return undefined;
     const uid = person.uid?.trim() || undefined;
     const uin = person.uin?.trim() || undefined;
     return uid || uin ? { ...(uid ? { uid } : {}), ...(uin ? { uin } : {}) } : undefined;
-  }, [task?.senderFilter, person, groupMode]);
+  }, [task?.senderFilter, person]);
   const senderKey = calendarSenderFilterKey(senderFilter);
   const latestSenderFilter = useRef(senderFilter);
   latestSenderFilter.current = senderFilter;
@@ -159,6 +154,7 @@ export function ConversationOverviewCalendar({
   );
   useEffect(() => {
     setPreviewSelection(null);
+    setPreviewGroupMode('sender');
     previewScrollMemory.current.clear();
   }, [binding]);
   const selected = useMemo(
@@ -393,6 +389,7 @@ export function ConversationOverviewCalendar({
       if (value === day) return;
       setAutoRefreshPending(false);
       setPreviewSelection(null);
+      setPreviewGroupMode('sender');
       setSnapshot((current) =>
         current ? { ...current, rows: [], totalRows: 0, complete: false } : current,
       );
@@ -403,6 +400,7 @@ export function ConversationOverviewCalendar({
   );
   const changeMonth = useCallback((value: string) => {
     setPreviewSelection(null);
+    setPreviewGroupMode('sender');
     setSnapshot(undefined);
     setMonth(value);
     setDay(`${value}-01`);
@@ -412,14 +410,8 @@ export function ConversationOverviewCalendar({
     if (value === kindFilter) return;
     latestKinds.current = calendarKinds[value];
     setPreviewSelection(null);
+    setPreviewGroupMode('sender');
     setKindFilter(value);
-    setSnapshot(undefined);
-    setRowLimit(50);
-    setError('');
-  }
-  function changeGroupMode(value: GroupScopeFilter) {
-    if (value === groupMode) return;
-    setGroupMode(value);
     setSnapshot(undefined);
     setRowLimit(50);
     setError('');
@@ -472,10 +464,16 @@ export function ConversationOverviewCalendar({
       if (live.current) setBusy(false);
     }
   }
+  const latestPreviewSelection = useRef(previewSelection);
+  latestPreviewSelection.current = previewSelection;
   const selectConversation = useCallback(
     (target: CalendarTarget, anchor: CalendarAnchor) => {
       if (preview && binding) {
         setError('');
+        const current = latestPreviewSelection.current;
+        if (!current || calendarTargetKey(current.target) !== calendarTargetKey(target)) {
+          setPreviewGroupMode('sender');
+        }
         setPreviewSelection({ target, anchor });
         return;
       }
@@ -496,9 +494,14 @@ export function ConversationOverviewCalendar({
   const activePreviewTarget = previewSelection
     ? (selectedByKey.get(activePreviewKey!) ?? previewSelection.target)
     : undefined;
+  const previewSenderFilter =
+    activePreviewTarget?.kind === 'group' && previewGroupMode === 'sender'
+      ? senderFilter
+      : undefined;
+  const previewSenderKey = calendarSenderFilterKey(previewSenderFilter);
   const activePreviewMemoryKey =
     activePreviewTarget && activePreviewKey
-      ? `${day}:${activePreviewKey}:${activePreviewTarget.kind === 'group' ? senderKey : ''}`
+      ? `${day}:${activePreviewKey}:${activePreviewTarget.kind === 'group' ? (previewSenderKey ?? '') : ''}`
       : undefined;
   const savedPreviewScroll = activePreviewMemoryKey
     ? previewScrollMemory.current.get(activePreviewMemoryKey)
@@ -599,27 +602,10 @@ export function ConversationOverviewCalendar({
             onLocate={selectConversation}
             onLoadMore={loadMore}
           >
-            {canFilterKinds && person ? (
-              <div className="weq-overview-calendar-filters">
-                <SegmentedControl
-                  label="会话类型"
-                  options={personKindOptions}
-                  value={kindFilter}
-                  onChange={changeKindFilter}
-                  disabled={busy}
-                />
-                <SegmentedControl
-                  label="群聊范围"
-                  options={groupScopeOptions}
-                  value={groupMode}
-                  onChange={changeGroupMode}
-                  disabled={busy || kindFilter === 'c2c'}
-                />
-              </div>
-            ) : canFilterKinds ? (
+            {canFilterKinds ? (
               <SegmentedControl
                 label="会话类型"
-                options={kindOptions}
+                options={person ? personKindOptions : kindOptions}
                 value={kindFilter}
                 onChange={changeKindFilter}
                 disabled={busy}
@@ -632,6 +618,8 @@ export function ConversationOverviewCalendar({
               target={activePreviewTarget}
               day={day}
               senderFilter={senderFilter}
+              groupMode={previewGroupMode}
+              onGroupModeChange={setPreviewGroupMode}
               binding={binding}
               context={preview}
               locating={busy || !id}

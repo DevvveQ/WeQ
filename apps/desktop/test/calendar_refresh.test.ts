@@ -812,7 +812,7 @@ it('会话列表行显示当日最后消息时间与条数，并保留最早定�
   }
 });
 
-it('个人会话日历默认按仅 TA 群发言启动，并支持切换含群全部消息', async () => {
+it('个人会话日历固定按仅 TA 群发言统计月历，不在会话筛选栏重扫全群', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -837,15 +837,14 @@ it('个人会话日历默认按仅 TA 群发言启动，并支持切换含群全
     );
     await tick();
     expect(host.querySelector('h3')?.textContent).toBe('会话日历（林同学 · 私聊与共同群）');
+    expect(fixture.start).toHaveBeenCalledTimes(1);
     expect(fixture.start.mock.lastCall?.[0]).toMatchObject({
       senderFilter: { uid: 'u_peer', uin: '10002' },
     });
-    const allGroupOption = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
-      (button) => button.textContent === '含群全部消息',
-    )!;
-    act(() => allGroupOption.click());
-    await tick();
-    expect(fixture.start.mock.lastCall?.[0].senderFilter).toBeUndefined();
+    expect(host.querySelector('[aria-label="群聊范围"]')).toBeNull();
+    expect(
+      [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].map((b) => b.textContent),
+    ).toEqual(['全部', '私聊', '群聊']);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -983,12 +982,15 @@ it('点击当天会话原地展开三栏预览，支持连续切换、群聊范�
     expect(rows).toHaveLength(2);
     expect(host.querySelector('.weq-overview-calendar-preview')).toBeNull();
 
-    // 点击私聊行：原地展开三栏预览，默认定位到当日底部，不关闭日历也不直接跳转
+    // 点击私聊行：不显示群消息范围切换，原地展开三栏预览并定位到当日底部
     await act(async () => rows[0]!.click());
     await tick();
     expect(onClose).not.toHaveBeenCalled();
     expect(onLocate).not.toHaveBeenCalled();
     expect(host.querySelector('.weq-overview-calendar-modal.is-preview-open')).not.toBeNull();
+    expect(
+      host.querySelector('.weq-overview-calendar-preview [aria-label="群消息范围"]'),
+    ).toBeNull();
     expect(rows[0]!.getAttribute('aria-current')).toBe('true');
     expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
       '私聊当天消息',
@@ -1003,13 +1005,16 @@ it('点击当天会话原地展开三栏预览，支持连续切换、群聊范�
       firstScroll.dispatchEvent(new Event('scroll'));
     });
 
-    // 直接点切共同群行：无需返回即可原地切换到共同群预览，并携带「仅 TA 发言」过滤
+    // 直接点切共同群行：无需返回即可原地切换到共同群预览，默认携带「仅 TA 发言」过滤且预览头部显示局部范围切换
     await act(async () => rows[1]!.click());
     await tick();
     expect(rows[1]!.getAttribute('aria-current')).toBe('true');
     expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
       '共同群里仅 TA 发言',
     );
+    expect(
+      host.querySelector('.weq-overview-calendar-preview [aria-label="群消息范围"]'),
+    ).not.toBeNull();
 
     // 切回私聊行：恢复上次记录的 scrollTop = 120，而非重置到底部
     await act(async () => rows[0]!.click());
@@ -1017,16 +1022,32 @@ it('点击当天会话原地展开三栏预览，支持连续切换、群聊范�
     const restoredScroll = host.querySelector<HTMLDivElement>('.weq-private-preview-scroll')!;
     expect(restoredScroll.scrollTop).toBe(120);
 
-    // 再次切回共同群并切换「含群全部消息」：保持预览打开并按新范围重拉
+    // 再次切回共同群并在预览头部切换「群全部消息」：仅重拉预览上下文，不重跑月历统计
+    const startCallsBeforeToggle = fixture.start.mock.calls.length;
     await act(async () => rows[1]!.click());
     await tick();
-    const allGroupOption = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
-      (button) => button.textContent === '含群全部消息',
-    )!;
+    const allGroupOption = [
+      ...host.querySelectorAll<HTMLButtonElement>(
+        '.weq-overview-calendar-preview [aria-label="群消息范围"] [role="radio"]',
+      ),
+    ].find((button) => button.textContent === '群全部消息')!;
     await act(async () => allGroupOption.click());
     await tick();
+    expect(fixture.start).toHaveBeenCalledTimes(startCallsBeforeToggle);
     expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
       '共同群全部消息',
+    );
+    expect(
+      host.querySelector('.weq-overview-calendar-preview .weq-compose-sub')?.textContent,
+    ).toContain('群全部消息');
+
+    // 切回私聊再切回共同群：重置回「仅 TA 发言」以匹配会话列表的 TA 发言计数
+    await act(async () => rows[0]!.click());
+    await tick();
+    await act(async () => rows[1]!.click());
+    await tick();
+    expect(host.querySelector('.weq-overview-calendar-preview')?.textContent).toContain(
+      '共同群里仅 TA 发言',
     );
 
     // 点击「定位会话」才调用 locate 并关闭日历

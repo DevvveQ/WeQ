@@ -141,20 +141,32 @@
   background: transparent;
 }
 .weq-overview-calendar-preview .weq-compose-head {
+  flex-wrap: wrap;
   padding: 0 0 10px;
   gap: 8px;
 }
 .weq-overview-calendar-preview .weq-compose-titlewrap {
-  min-width: 0;
+  min-width: 120px;
 }
 .weq-overview-calendar-preview .weq-deleted-scroll {
   padding-inline: 2px;
 }
 .weq-calendar-preview-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-inline-start: auto;
+}
+.weq-calendar-preview-actions .weq-segmented {
+  padding: 2px;
+}
+.weq-calendar-preview-actions .weq-segmented > button {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .weq-calendar-preview-jump {
   display: inline-flex;
@@ -215,13 +227,6 @@
 }
 .weq-overview-calendar-conversations > .weq-segmented {
   align-self: flex-start;
-  margin-bottom: 12px;
-}
-.weq-overview-calendar-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   margin-bottom: 12px;
 }
 .weq-overview-calendar-body > .weq-overview-calendar-conversations > .weq-overview-calendar-rows {
