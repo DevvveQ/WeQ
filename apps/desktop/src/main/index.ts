@@ -71,6 +71,7 @@ import { migrateStaticAccountIdentity } from './static_account_identity_migratio
 import { getIntentSenseLocalEngine } from './intent_sense/bridge';
 import { probeQqProtocolHandler } from './context/qq_protocol';
 import { appRouter } from './ipc/router';
+import { beginStartupRecovery, isStartupSafeMode } from './startup_recovery';
 import { desktopStartupAccount, openStartupAccount, startupWindowLayout } from './startup_account';
 import { guardTrpcReply } from './ipc/reply_guard';
 import { resolveResource } from './resource';
@@ -129,6 +130,7 @@ import {
   registerWindowUnloadConfirmation,
 } from './app_quit_lifecycle';
 import { createRendererRecovery } from './renderer_recovery';
+import { guardDevelopmentStdio } from './development_stdio';
 import { registerRendererRecoveryIpc } from './renderer_recovery_ipc';
 import {
   finishPerformanceRecordingReset,
@@ -204,6 +206,7 @@ import { connectDesktopServices, desktopWebStatus } from './desktop_services/hos
 import { setAccountInstanceScope } from './account_instance_scope';
 import type { AccountInstanceInfo } from '../shared/account_instances';
 const moduleDir = dirname(fileURLToPath(import.meta.url));
+if (is.dev && process.env.WEQ_DEV_CONSOLE === '1') guardDevelopmentStdio();
 
 // Wayland 会话默认走 XWayland（见 linux_window_backend.ts）：这里**不能**用
 // `appendSwitch`，ozone 后端必须在 Electron 启动参数里指定。开发时由
@@ -920,13 +923,17 @@ function createWindow(
     automatic: true,
     unavailable: () => win.isDestroyed() || win.webContents.isDestroyed(),
     quitting: () => isQuitting,
-    showDialog: async () => {
+    showDialog: async (reason) => {
+      const failedLoad = reason === 'load';
       const result = await dialog.showMessageBox(win, {
         type: 'error',
-        title: 'WeQ 界面已停止运行',
-        message: '界面进程意外退出，后台进程仍在运行。',
-        detail:
-          '自动恢复未成功、短时间内再次退出或此类退出需要手动处理。可以重新加载界面或退出 WeQ。未保存的界面内容可能丢失；已提交操作的结果可能尚未显示，请先核对，不要直接重复提交。重新加载不会自动重发操作。',
+        title: failedLoad ? 'WeQ 界面加载失败' : 'WeQ 界面已停止运行',
+        message: failedLoad ? '无法加载 WeQ 界面' : '界面进程意外退出，后台进程仍在运行。',
+        detail: failedLoad
+          ? is.dev && process.env.ELECTRON_RENDERER_URL
+            ? '请确认开发服务正在运行，再重新加载界面。如果服务已经停止，请退出 WeQ 后在项目目录运行 pnpm dev。'
+            : '请重新加载界面。如果仍然失败，请退出并重新打开 WeQ。'
+          : '可以重新加载界面或退出 WeQ。未保存的界面内容可能丢失，请先核对已提交操作的结果。重新加载不会自动重发操作。',
         buttons: ['重新加载界面', '退出 WeQ', '稍后处理'],
         defaultId: 0,
         cancelId: 2,
@@ -934,7 +941,7 @@ function createWindow(
       });
       return result.response;
     },
-    reload: () => win.webContents.reload(),
+    reload: () => loadApplicationRenderer(win),
     quit: () => {
       app.quit();
     },
@@ -949,7 +956,7 @@ function createWindow(
   rendererRecoveries.set(win.webContents.id, recovery);
   win.webContents.on('did-finish-load', () => recovery.loaded());
   win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-    if (isMainFrame && code !== -3) recovery.failed();
+    if (isMainFrame) recovery.loadFailed(code);
   });
   const recoveryId = win.webContents.id;
   win.once(
@@ -1010,7 +1017,7 @@ function createWindow(
   );
 
   registerApplicationToolWindows(win, runtime);
-  void loadApplicationRenderer(win);
+  recovery.load();
   return win;
 }
 
@@ -1039,6 +1046,13 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
       labelPerformanceWindow(child, options.title ?? '应用工具窗口');
       const composition = details.frameName === 'weq-compose';
       if (!composition) installWindowControls(child, details.options.frame === false);
+      const focusPopup = () => {
+        if (child.isDestroyed()) return;
+        child.focus();
+        if (!child.webContents.isDestroyed()) child.webContents.focus();
+      };
+      child.once('show', focusPopup);
+      if (child.isVisible()) focusPopup();
       const owner = win.webContents.id;
       toolWindows.register(owner, details.frameName, child);
       if (composition || readGroupResourceWindowName(details.frameName)?.kind === 'files')
@@ -1222,6 +1236,13 @@ async function startDesktop(): Promise<void> {
     app.exit(0);
     return;
   }
+  const recovery = beginStartupRecovery(app.getPath('userData'), process.argv, (error) =>
+    logger.warn('无法更新启动检测记录', logErrorContext(error)),
+  );
+  app.once('quit', recovery.finish);
+  const safeMode = isStartupSafeMode();
+  if (safeMode)
+    logger.warn('本次以安全模式启动', { event: 'startup-safe-mode', manual: recovery.manual });
   try {
     const storage = new DesktopStorage(defaultDataRoot);
     primaryWindow.storage = storage;
@@ -1358,7 +1379,7 @@ async function startDesktop(): Promise<void> {
       });
     });
   }
-  if (userConfig?.getSettings().weqAssistant.enabled) {
+  if (!safeMode && userConfig?.getSettings().weqAssistant.enabled) {
     void getAppContext()
       .applyWeqAssistant(userConfig.getSettings().weqAssistant)
       .catch((error: unknown) => {
@@ -1534,6 +1555,7 @@ async function startDesktop(): Promise<void> {
   if (
     userConfig &&
     !getAppContext().nativeError &&
+    !safeMode &&
     !isQuitting &&
     (!developmentProfile || primaryWindow.startupConfigId)
   )
@@ -1545,13 +1567,37 @@ async function startDesktop(): Promise<void> {
         primaryWindow.startupConfigId,
       ),
     );
-  mainWindowLifecycle.open({
-    show: shouldShowStartupWindow({
-      autostart,
-      showWindowOnAutostart: userConfig?.getSettings().showWindowOnAutostart ?? false,
-      trayAvailable: tray !== null,
-      manualRequested: mainWindowRequested,
-    }),
+  const startupWindow = mainWindowLifecycle.open({
+    show:
+      safeMode ||
+      shouldShowStartupWindow({
+        autostart,
+        showWindowOnAutostart: userConfig?.getSettings().showWindowOnAutostart ?? false,
+        trayAvailable: tray !== null,
+        manualRequested: mainWindowRequested,
+      }),
+  });
+  startupWindow?.once('ready-to-show', () => {
+    void desktopStartupAccount().wait().then(recovery.settled);
+    if (safeMode) {
+      void dialog
+        .showMessageBox(startupWindow, {
+          type: 'info',
+          title: 'WeQ 安全模式',
+          message: recovery.manual
+            ? '已按启动参数进入安全模式'
+            : '连续两次启动未完成，已进入安全模式',
+          detail:
+            '本次跳过自动进入账号和签名器预热，暂停 QQ 在线能力。你可以在账号选择页打开设置，检查签名方式或关闭自动进入。已保存的偏好不变。正常重启后退出安全模式。',
+          buttons: ['继续使用安全模式', '正常重启'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        .then(({ response }) => {
+          if (response === 1 && !isQuitting) restartFromMenu();
+        })
+        .catch((error: unknown) => logger.warn('安全模式提示失败', logErrorContext(error)));
+    }
   });
   logger.info('main window created', { event: 'create-window', autostart });
   const locale = app.getPreferredSystemLanguages()[0] ?? app.getLocale();
@@ -1717,7 +1763,8 @@ app.on('will-quit', (event) => {
     try {
       const ctx = getAppContext();
       ctx.bootstrap?.enhancements.updates.stop();
-      if (!developmentProfile) ctx.bootstrap?.userConfig.setSkipAutoEnterOnce(!ctx.account);
+      if (!developmentProfile && !isStartupSafeMode())
+        ctx.bootstrap?.userConfig.setSkipAutoEnterOnce(!ctx.account);
     } catch (error) {
       logger.warn('failed to save login exit state', {
         event: 'login-exit-state-failed',

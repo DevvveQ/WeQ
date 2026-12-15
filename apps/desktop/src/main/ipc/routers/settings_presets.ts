@@ -37,7 +37,7 @@ const appValues = {
 const clientValues = {
   accent: ['', '#8b5cf6'],
   background: ['plain', 'dots'],
-  componentStyle: ['qqnt', 'classic'],
+  componentStyle: ['qqnt', 'yunli'],
   specialNumberFont: [false, true],
   showInteractionBadge: [false, true],
   groupConsecutiveMessages: [false, true],

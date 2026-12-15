@@ -143,7 +143,12 @@ export async function checkForUpdate(force = false): Promise<UpdateState> {
     kind: 'checking',
     mirrors: Math.min(3, FILE_MIRRORS.length),
   } satisfies UpdateEvent);
-  const best = await resolveBestMirror(undefined, includePrerelease, !(await hostDataSaver()));
+  const best = await resolveBestMirror(
+    undefined,
+    includePrerelease,
+    !(await hostDataSaver()),
+    force,
+  );
   if (revision !== preferenceRevision) throw new Error('更新检查选项已改变，请重新检查');
   const hasUpdate = isNewer(best.version, current);
   const state: UpdateState = {

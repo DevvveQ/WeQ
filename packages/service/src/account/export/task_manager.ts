@@ -826,6 +826,7 @@ export interface MediaDeps {
   accountDir?: string;
   /** Account built-in system-emoji resource dir (platform.emojiResourceDir), for HTML face images. */
   emojiDir?: string | null;
+  emojiCacheDir?: string;
   /**
    * Pre-resolved `nt_data` directory for the open account. Preferred over
    * `accountDir` because the platform already knows the per-OS account layout
@@ -3730,8 +3731,10 @@ export class ExportTaskManager extends EventEmitter {
           let ok = 0;
           let failed = 0;
           if (sysIds.length > 0) {
-            const emojiDir = this.deps.emojiDir;
-            if (!emojiDir) {
+            const emojiDir = [this.deps.emojiDir, this.deps.emojiCacheDir].filter(
+              (dir): dir is string => !!dir,
+            );
+            if (!emojiDir.length) {
               failed += sysIds.length;
               this.log(id, 'sysface', '未找到系统表情资源目录，跳过系统表情', 'warn');
             } else {
@@ -4402,6 +4405,7 @@ export class ExportTaskManager extends EventEmitter {
           dressManifest,
           faces,
           emojiDir: this.deps.emojiDir,
+          emojiCacheDir: this.deps.emojiCacheDir,
           marketFaceVariants: this.deps.marketFaceVariants,
           signal: abort.signal,
           copyPrimary: false,
@@ -4441,6 +4445,7 @@ export class ExportTaskManager extends EventEmitter {
             dressManifest,
             faces,
             emojiDir: this.deps.emojiDir,
+            emojiCacheDir: this.deps.emojiCacheDir,
             marketFaceVariants: this.deps.marketFaceVariants,
             signal: abort.signal,
           }))

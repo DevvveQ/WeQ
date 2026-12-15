@@ -37,6 +37,14 @@ async function run(request: ImageRequest & { id: number }): Promise<void> {
     if (request.operation === 'metadata') {
       const { width, height, pageHeight, pages } = await image.metadata();
       reply = { id: request.id, result: { width, height, pageHeight, pages } };
+    } else if (request.operation === 'flashCover') {
+      // JPEG 是详情图的格式。文件集封面统一发 PNG，限制尺寸以免超过 1 MB。
+      const result = await image
+        .rotate()
+        .resize({ width: 640, height: 360, fit: 'inside', withoutEnlargement: true })
+        .png()
+        .toBuffer();
+      reply = { id: request.id, result };
     } else if (request.operation === 'rgba') {
       const side = request.maxSide ?? QR_DECODE_MAX_SIDE;
       const { data, info } = await image

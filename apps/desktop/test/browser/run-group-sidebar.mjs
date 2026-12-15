@@ -176,6 +176,13 @@ try {
       [320, 640],
     ]) {
       await page.setViewportSize({ width, height });
+      // resize 后让成员列表和浮层完成一轮布局，再测实际可滚动范围。
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
       await checkLayout(page, `sidebar-${width}x${height}-${theme}`);
     }
   }
@@ -225,7 +232,8 @@ try {
   await page.locator('.group-info-member-list').evaluate((element) => {
     element.scrollTop = 0;
   });
-  await page.getByRole('button', { name: '打卡', exact: true }).click();
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('menuitem', { name: '群打卡', exact: true }).click();
   await popover(page).waitFor();
   await popover(page)
     .getByRole('button', { name: /^打卡日期/ })
@@ -297,7 +305,8 @@ try {
   assert.equal(await page.getByRole('menu', { name: '待办操作', exact: true }).count(), 0);
   assert.equal(await popover(page).count(), 1, 'Escape closed parent with child menu');
   await shot(page, 'todo-popover-light');
-  await page.getByRole('button', { name: '打卡', exact: true }).click();
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('menuitem', { name: '群打卡', exact: true }).click();
   await popover(page)
     .getByRole('button', { name: /^打卡日期/ })
     .waitFor();
@@ -409,6 +418,47 @@ try {
   );
   await checkLayout(page, 'sidebar-errors-1180x640');
   assert.deepEqual((await metrics(page)).summaries, readySummaries, 'error changed summary height');
+  await page.evaluate(() => {
+    window.groupSidebarQa.theme.getState().setComponentStyle('yunli');
+    window.groupSidebarQa.setMode('ready');
+    window.groupSidebarQa.setError('');
+    const rail = document.querySelector('.qa-group-rail');
+    rail.classList.add('chat-pane', 'with-group-info');
+    rail.style.setProperty('--group-info-panel-width', '224px');
+    rail.style.width = '224px';
+  });
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(
+      (value) => window.groupSidebarQa.theme.getState().setPreference(value),
+      theme,
+    );
+    const buttons = page.locator('.weq-group-content-actions button');
+    await buttons.first().waitFor();
+    const slots = await buttons.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const icon = node.querySelector('svg').getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        return {
+          width: box.width,
+          centered: Math.abs(icon.left + icon.width / 2 - box.left - box.width / 2) < 1,
+          stacked:
+            getComputedStyle(node).flexDirection === 'column' &&
+            icon.bottom < box.bottom - 12 &&
+            node.scrollWidth <= node.clientWidth,
+        };
+      }),
+    );
+    assert.equal(slots.length, 4);
+    assert.ok(
+      slots.every(
+        (slot) => slot.centered && slot.stacked && Math.abs(slot.width - slots[0].width) < 1,
+      ),
+      JSON.stringify(slots),
+    );
+    await page
+      .locator('.group-info-panel')
+      .screenshot({ path: resolve(output, 'yunli-tools-' + theme + '.png') });
+  }
   assert.deepEqual(report.errors, [], 'browser emitted runtime errors');
   await writeFile(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ shots: report.shots.length, errors: report.errors }));

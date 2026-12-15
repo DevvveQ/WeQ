@@ -194,7 +194,7 @@ try {
         return {
           accountTools: rect('.weq-account-section-tools'),
           accountHeader: rect('.weq-account-section-head'),
-          toast: rect('.weq-toast-host'),
+          toast: rect('.weq-toast'),
           indicator: rect('.weq-restricted-indicator'),
           settings: box.toJSON(),
           heading: rect('.weq-account-heading'),
@@ -243,7 +243,13 @@ try {
         metrics.accountTools.right <= metrics.accountHeader.right,
         '账号管理操作留在列表标题栏',
       );
-      assert(metrics.toast.top >= metrics.accountTools.bottom, '桌面横幅不能压住账号管理操作');
+      assert(
+        metrics.toast.bottom <= metrics.accountTools.top ||
+          metrics.toast.top >= metrics.accountTools.bottom ||
+          metrics.toast.left >= metrics.accountTools.right ||
+          metrics.toast.right <= metrics.accountTools.left,
+        '桌面横幅不能压住账号管理操作',
+      );
       if (process.env.WEQ_STARTUP_ARTIFACTS) {
         await mkdir(process.env.WEQ_STARTUP_ARTIFACTS, { recursive: true });
         await page.screenshot({
@@ -291,7 +297,8 @@ try {
     await page.setViewportSize({ width: 1180, height: 760 });
     for (const name of ['资源管理', 'API 用量', 'OneBot']) {
       await nav.getByRole('button', { name, exact: true }).click();
-      await returnToAccounts.waitFor();
+      if (name === 'API 用量') await page.locator('.weq-settings-model-usage').waitFor();
+      else await returnToAccounts.waitFor();
     }
     await nav.getByRole('button', { name: '数据库管理' }).click();
     assert(await page.getByRole('button', { name: '打开数据库浏览' }).isDisabled());
@@ -333,9 +340,9 @@ try {
     });
     await page.locator('.weq-toast-host').evaluate((host) => host.classList.add('is-web'));
     assert.equal(
-      await page.locator('.weq-toast-host').evaluate((host) => getComputedStyle(host).bottom),
-      '76px',
-      'Web 手机端仍保留底栏避让',
+      await page.locator('.weq-toast-host').evaluate((host) => getComputedStyle(host).top),
+      '44px',
+      'Web 手机端在标题栏下方展示通知',
     );
   }
   for (const surface of settingsOnly ? ['loading'] : ['main', 'loading']) {

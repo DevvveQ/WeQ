@@ -7,13 +7,16 @@ import {
   type PushEvent,
 } from '@weqbot/protocol';
 import { clientReadTargets } from '@weqbot/protocol/qq-sync';
-import type { QqLiveBusinessEvent, QqLivePeer } from '../../shared/qq_live_business';
+import {
+  INPUT_STATUS_MS,
+  type QqLiveBusinessEvent,
+  type QqLivePeer,
+} from '../../shared/qq_live_business';
 
 const LIVE_WINDOW_MS = 30_000;
 const LIMIT = 512;
 const pushRegistry = createMsgPushRegistry();
 const uidPattern = /^u_[A-Za-z0-9_-]+$/;
-const INPUT_STATUS_MS = 6000;
 const CHAT_PUSH_TYPES = new Set([82, 141, 166, 9, 208, 529]);
 const PRIVATE_CONTROL_COMMANDS = new Set([1, 73, 75, 129, 131, 133, 135, 192]);
 const LIVE_ELEMENT_FIELDS = new Set([
@@ -168,6 +171,7 @@ function hasRenderableLiveElements(elements: readonly Record<string, unknown>[])
 }
 
 export interface LivePushUpdates {
+  joins?: Array<{ groupCode: string; uid: string; at: number; method: 'invite' | 'approve' }>;
   reads: Array<{ chatType: 1 | 2; uid: string; sequence: string }>;
   groups: Array<{ groupCode: string; directory: boolean }>;
   reactions: Array<{ groupCode: string; sequence: number }>;
@@ -270,6 +274,23 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
         event.groupUin > 0
       ) {
         const code = String(event.groupUin);
+        if (
+          event.kind === 'group-member' &&
+          event.action === 'join' &&
+          event.joinType &&
+          uidPattern.test(event.memberUid) &&
+          event.time > 0 &&
+          age >= -5000 &&
+          age <= LIVE_WINDOW_MS
+        ) {
+          updates.joins ??= [];
+          updates.joins.push({
+            groupCode: code,
+            uid: event.memberUid,
+            at: event.time,
+            method: event.joinType,
+          });
+        }
         const directory =
           event.kind === 'group-member' &&
           (event.action === 'self-join' ||

@@ -96,7 +96,12 @@ export function useOverlayAnchor(
           top + height - placedHeight - 8,
         ),
       );
+      // 以实际按钮中心在弹层边缘的投影为原点，翻转或贴边时也不会从远处飞入。
+      const ox = Math.min(cardWidth, Math.max(0, target.left + target.width / 2 - x));
+      const oy = Math.min(placedHeight, Math.max(0, target.top + target.height / 2 - y));
       setPosition({
+        '--weq-popover-origin': [`${ox}px`, `${oy}px`].join(' '),
+        '--weq-popover-offset': beside !== null ? '0px' : above ? '5px' : '-5px',
         '--weq-popover-left': `${x}px`,
         '--weq-popover-top': `${y}px`,
         '--weq-popover-max-height': maxHeight === undefined ? undefined : `${maxHeight}px`,

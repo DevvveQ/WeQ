@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useToast } from '../src/renderer/src/components/Toast.shared';
 import { ClientStateSync } from '../src/renderer/src/components/ClientStateSync';
 import { setRemoteWorkspaceCheckPending } from '../src/renderer/src/lib/remoteWorkspaceCheck';
 
@@ -70,6 +71,7 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   setRemoteWorkspaceCheckPending(false);
+  useToast.setState({ toasts: [], leaving: [] });
   vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
@@ -203,17 +205,25 @@ it('真正的读取失败可以关闭，重试成功也会收起提示', async (
   const fail = async () => {
     throw new Error('test failure');
   };
-  const { container } = await fixture(fail);
-  const status = () => container.querySelector('[role="status"]');
-  expect(status()?.textContent).not.toContain('test failure');
-  const [retry, dismiss] = status()!.querySelectorAll('button');
-  await act(async () => retry!.click());
+  await fixture(fail);
+  const status = () => {
+    const { toasts, leaving } = useToast.getState();
+    return toasts.find(
+      (item) => item.key === 'client-preferences-sync' && !leaving.includes(item.id),
+    );
+  };
+  const first = status()!;
+  expect(first.title).toBe('共享设置读取失败');
+  expect(first.ttl).toBe(0);
+  await act(async () => first.action!.run());
   expect(mocks.initialize).toHaveBeenCalledTimes(2);
-  await act(async () => dismiss!.click());
-  expect(status()).toBeNull();
+  expect(status()?.id).toBe(first.id);
+  expect(status()?.timerRevision).toBeGreaterThan(first.timerRevision);
+  await act(async () => useToast.getState().dismiss(first.id, 'manual'));
+  expect(status()).toBeUndefined();
   const refresh = mocks.subscribe.mock.calls[0]![1].onStarted;
   await act(async () => refresh());
   mocks.initialize.mockResolvedValue(undefined);
-  await act(async () => status()!.querySelector('button')!.click());
-  expect(status()).toBeNull();
+  await act(async () => status()!.action!.run());
+  expect(status()).toBeUndefined();
 });

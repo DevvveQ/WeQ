@@ -11,6 +11,7 @@ import { handleMediaRequest } from '../src/main/media_protocol';
 const state = vi.hoisted(() => ({
   root: '',
   source: null as string | null,
+  cover: null as string | null,
   sentVideo: null as string | null,
   localAttachment: null as string | null,
   sign: vi.fn(),
@@ -18,7 +19,12 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../src/main/context/app_context', () => {
   const makeServices = () => ({
-    fileSearch: { findFile: async () => ({ source: state.source }) },
+    fileSearch: {
+      findFile: async (_time: number, name: string) => ({
+        source: state.source,
+        thumb: name === 'standalone.jpg' ? state.cover : null,
+      }),
+    },
     mediaDownload: {
       sentMedia: {
         find: (kind: string, token: string) =>
@@ -65,6 +71,7 @@ const movUrl = 'weq-media://file?name=clip.MOV&token=synthetic-file&msgId=41&con
 beforeEach(async () => {
   state.root = await mkdtemp(join(tmpdir(), 'weq-video-preview-'));
   state.source = null;
+  state.cover = null;
   state.sentVideo = null;
   state.localAttachment = null;
   state.sign.mockReset().mockResolvedValue('https://fixture.invalid/video.mp4');
@@ -194,4 +201,15 @@ it('MOV 附件优先从对应的本地文件分段播放', async () => {
   expect(response.headers.get('Content-Type')).toBe('video/quicktime');
   expect(await response.text()).toBe('mov');
   expect(state.signFile).not.toHaveBeenCalled();
+});
+
+it('手机转发的封面与原片不同名时按独立封面名查找本地缩略图', async () => {
+  state.cover = join(state.root, 'standalone.jpg');
+  const jpeg = Buffer.from([255, 216, 255, 224]);
+  await writeFile(state.cover, jpeg);
+  const response = await handleMediaRequest(
+    new Request('weq-media://video?v=thumb&t=1&name=video.mp4&cover=standalone.jpg'),
+  );
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(jpeg);
+  expect(state.sign).not.toHaveBeenCalled();
 });

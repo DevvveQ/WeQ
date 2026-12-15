@@ -1,4 +1,4 @@
-import { Menu } from 'lucide-react';
+import { ListIcon } from '@phosphor-icons/react/dist/csr/List';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { WorkspaceStatusDot } from './WorkspaceStatusDot';
 import { summarizeNavigationBadges } from '../lib/navigationBadges';
@@ -29,7 +29,7 @@ export function WorkspaceMenuButton() {
       onFocus={() => preloadWorkspace('export')}
       onClick={(event) => toggle(event.currentTarget)}
     >
-      <Menu size={22} strokeWidth={1.75} aria-hidden />
+      <ListIcon size={27} weight={anchor ? 'bold' : 'regular'} aria-hidden />
       <WorkspaceStatusDot badge={badge} />
     </button>
   );

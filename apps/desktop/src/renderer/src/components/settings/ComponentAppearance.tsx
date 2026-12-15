@@ -135,7 +135,6 @@ export function ComponentAppearance() {
     <>
       <Card
         title="组件风格"
-        desc="会话列表、气泡与按钮的整体造型"
         icon={<Palette size={15} strokeWidth={1.8} />}
         resetId="theme-components"
         settingId="component-style"
@@ -160,7 +159,6 @@ export function ComponentAppearance() {
       </Card>
       <Card
         title="界面密度"
-        desc="调整设置、列表与工具栏的行高与留白"
         icon={<LayoutGrid size={15} strokeWidth={1.8} />}
         settingId="interface-density"
       >
@@ -184,7 +182,6 @@ export function ComponentAppearance() {
       </Card>
       <Card
         title="字体"
-        desc="选择时间、编号与统计读数的数字字体"
         icon={<Type size={15} strokeWidth={1.8} />}
         resetId="theme-font"
         settingId="special-number-font"

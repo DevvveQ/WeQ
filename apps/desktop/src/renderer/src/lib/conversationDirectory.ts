@@ -82,6 +82,7 @@ export const ConversationDirectoryContext = createContext<{
   groupAssistantIds?: ReadonlySet<string>;
   showContactUnreadCount?: boolean;
   interactionBadges?: ReadonlySet<string>;
+  typingBadges?: ReadonlyMap<string, string>;
   locate?: ConversationLocateRequest | null;
   onListInteraction?: () => void;
   onVirtual: (item: VirtualConversation) => void;

@@ -25,6 +25,7 @@ export async function collectContentResources(
     dressManifest?: DressExportManifest | null;
     faces?: Iterable<string>;
     emojiDir?: string | null;
+    emojiCacheDir?: string;
     marketFaceVariants?: (pack: string, hash: string) => Promise<string[]>;
     signal?: AbortSignal;
     copyPrimary?: boolean;
@@ -153,9 +154,14 @@ export async function collectContentResources(
           face.slice(0, face.indexOf(':')),
           face.slice(face.indexOf(':') + 1),
         )) ?? [])
-      : options.emojiDir
-        ? await localFaceVariants(options.emojiDir, face)
-        : [];
+      : await (async () => {
+          for (const root of [options.emojiDir, options.emojiCacheDir]) {
+            if (!root) continue;
+            const variants = await localFaceVariants(root, face);
+            if (variants.length) return variants;
+          }
+          return [];
+        })();
     const variants: NonNullable<ResourceDirectoryEntry['variants']> = [];
     for (const path of paths)
       variants.push({

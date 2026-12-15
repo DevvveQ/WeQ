@@ -296,6 +296,7 @@ describe('设置预设', () => {
     expect(await api.presetMatch()).toBe('geek');
     const result = config.getSettings();
     expect(result.sharedPreferences.client).toMatchObject({
+      componentStyle: 'yunli',
       showEmptyMessages: true,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
@@ -322,8 +323,17 @@ describe('设置预设', () => {
       suggestionCount: 5,
       analysisMode: 'manual',
     });
-    config.patchSharedPreference('client', { accent: '#8B5CF6', componentStyle: 'minimal' });
+    config.patchSharedPreference('client', { accent: '#8B5CF6' });
     expect(await api.presetMatch()).toBe('geek');
+    config.patchSharedPreference('client', { componentStyle: 'minimal' });
+    expect(await api.presetMatch()).toBeNull();
+    expect((await api.previewPreset('geek')).items).toEqual([
+      expect.objectContaining({
+        id: 'theme-components:style',
+        current: 'classic',
+        defaultValue: 'yunli',
+      }),
+    ]);
 
     const friendly = await api.previewPreset('friendly');
     await api.applyPreset({ preset: 'friendly', revision: friendly.revision });

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { localFileUrl, mediaUrl } from '../lib/resourceUrl';
+import { localFileUrl, mediaUrl, videoCoverUrl } from '../lib/resourceUrl';
 import { timelineRowKey } from '../../../shared/roaming_timeline';
 import type { PreviewMedia } from './mediaPreviewTypes';
 import { mediaTransferTarget, messageTransferTarget } from '../../../shared/transfer_progress';
@@ -235,15 +235,7 @@ export function galleryMedia(
               : { kind: 'url', url: src, name },
           title: name || (image ? '聊天图片' : '聊天视频'),
           fallbackSources: !preview && src !== proxy ? [proxy] : [],
-          poster: image
-            ? undefined
-            : mediaUrl('video', {
-                t,
-                name,
-                token: String(data.videoToken ?? ''),
-                v: 'thumb',
-                ...(browseThumbnails ? { intent: 'interactive' } : {}),
-              }),
+          poster: image ? undefined : videoCoverUrl(data, t, browseThumbnails),
           ocr:
             image && token && width > 0 && height > 0
               ? {

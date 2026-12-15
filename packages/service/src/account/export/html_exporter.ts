@@ -1,3 +1,4 @@
+import { systemFaceLabel } from '../../common/system_face_text';
 /**
  * HTML exporter — render a conversation as a self-contained web page of chat
  * bubbles (QQ / WeChat style), streamed to disk one message at a time.
@@ -369,7 +370,7 @@ function mediaBoxStyle(width: number, height: number, maxWidth: number, maxHeigh
 function renderFace(el: RenderElement, collectFaces?: Set<string>): string {
   const data = el.data as { faceId?: number; faceText?: string };
   const faceId = data.faceId;
-  const label = data.faceText ? `[${data.faceText}]` : '[表情]';
+  const label = systemFaceLabel(faceId, data.faceText);
 
   if (typeof faceId === 'number') {
     const glyph = resolveUnicodeFaceGlyph(faceId);

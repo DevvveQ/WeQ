@@ -4,16 +4,8 @@
  * 与 PeerStatsService 同构：注入发生在账号 bootstrap，这里只负责在已注入的
  * 在线 pid 上发包。QQ 离线 / 风控失败原样上抛，由 router 统一转成用户提示。
  *
- * 通用路径（sendFlashTransfer）的时序是「**封面传完才发、主文件后台传**」：申请 fileset
- * → commit/complete → 封面（缩略图）prepare/apply/分片 **传完** → 0x93d7 发消息 →
- * 主文件字节在后台传。
- *
- * 封面必须在 0x93d7 **之前**就绪 —— 实机抓包（2026-10-10，含时间线）里 QQ 是「传完才
- * 发」：0x93cf → 0x93d0 → 0x93db → 0x12a9（封面/主文件 prepare/apply + 分片）→ 0x93d1
- * →（约 25 秒后）0x93d7。封面晚于 0x93d7 时，对端一收到消息就拉 fileset、此时封面还没
- * 登记，卡片只会显示默认封面，且不会重拉。主文件字节仍丢后台，避免大文件卡住发送；
- * 对端靠 commit 的元数据就能看到文件清单。上传结果只写日志（进度另走
- * FlashTransferFilesService）。群反馈路径（uploadBundleToGroup）复用同一条。
+ * 发送前完成文件清单登记和封面上传。单张图片还要等主文件确认后再投递卡片，
+ * 避免接收端首次读取文件集时只能拿到占位图。其他文件保留后台上传和进度回调。
  */
 import type { AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
@@ -44,16 +36,10 @@ export class FlashTransferService {
   /**
    * 发一条闪传（fileset）消息给私聊 / 群聊 —— 输入框「闪传」用的通用路径。
    *
-   * 时序（**封面传完才发、主文件后台传**）：申请 fileset（0x93cf）→ commit/complete
-   * （0x93d0/0x93db）→ 封面缩略图（0x12a9 三段 + 分片）**传完** → 0x93d7 发消息 →
-   * **立刻返回**；只有主文件分片上传在返回后于后台跑。
-   *
-   * 封面必须排在 0x93d7 之前：对端一收到消息就拉 fileset，封面没登记就只会显示默认
-   * 封面（实机抓包见类注释）。主文件仍不阻塞调用方；调用方要等上传收尾时可 await
-   * 返回的 `uploaded`。
+   * 单图等待上传确认，其余文件可通过返回的 uploaded 等待收尾。
    *
    * 与 `uploadBundleToGroup` 的差别只有目标与命名：这条接受任意私聊 / 群聊目标，
-   * 且可以由调用方给封面 PNG 路径（`thumbPath`）。
+   * 且可以由调用方给封面 PNG / JPEG 路径（`thumbPath`）。
    */
   async sendFlashTransfer(params: {
     files: FlashUploadItem[];
@@ -64,8 +50,10 @@ export class FlashTransferService {
     tempGroupCode?: string | number;
     /** fileset 标题（卡片名）；缺省单文件用文件名、多文件用「<首文件>等N个文件」。 */
     name?: string;
-    /** 可选封面：**真实 PNG** 路径（协议会读 IHDR 取宽高并上传为缩略图）。 */
+    /** 可选封面：PNG / JPEG 路径。 */
     thumbPath?: string;
+    /** 在发消息前准备本地预览，避免接收回显比发送回执更早。 */
+    beforePublish?: (filesetUuid: string) => Promise<void>;
     uploader: FlashUploaderInfo;
     onUpload?: (
       filesetUuid: string,
@@ -85,39 +73,47 @@ export class FlashTransferService {
       uploader: params.uploader,
     });
 
-    // commit/complete 登记文件清单，并把**封面在发消息前传完**（stage = commit +
-    // 封面 prepare/apply/分片）。两步都必须在 0x93d7 之前：前者让对端点开就有文件
-    // 清单，后者让卡片一到就有封面而不是默认图（见类注释的实机时序）。
+    // 先登记清单、上传封面，避免接收端首次拉取时只有占位图。
     await stageFlashFileset(this.nt, pid, pending);
 
-    if (params.peerType === 'group') {
-      const groupId = Number(params.targetId.trim());
-      if (!Number.isSafeInteger(groupId) || groupId <= 0) {
-        throw new Error(`群号不合法：${params.targetId}`);
-      }
-      await SendFlashMsg.invoke(this.nt, pid, { filesetUuid: pending.filesetUuid, groupId });
-    } else {
-      await SendFlashMsg.invoke(this.nt, pid, {
-        filesetUuid: pending.filesetUuid,
-        targetUid: this.resolveUid(params.targetId),
-      });
+    const { filesetUuid, shareUrl } = pending;
+    const groupId = params.peerType === 'group' ? Number(params.targetId.trim()) : undefined;
+    if (groupId !== undefined && (!Number.isSafeInteger(groupId) || groupId <= 0)) {
+      throw new Error(`群号不合法：${params.targetId}`);
     }
+    const recipient =
+      groupId === undefined ? { targetUid: this.resolveUid(params.targetId) } : { groupId };
+    const send = async () => {
+      await params.beforePublish?.(filesetUuid);
+      return SendFlashMsg.invoke(this.nt, pid, { filesetUuid, ...recipient });
+    };
+    const upload = async () => {
+      params.onUpload?.(filesetUuid, 'preparing', undefined, undefined, shareUrl);
+      try {
+        await uploadFlashMainFiles(this.nt, pid, pending, (received, total) =>
+          params.onUpload?.(
+            filesetUuid,
+            total ? 'upload' : 'confirming',
+            received,
+            total,
+            shareUrl,
+          ),
+        );
+        params.onUpload?.(filesetUuid, 'done', undefined, undefined, shareUrl);
+      } catch (error) {
+        params.onUpload?.(filesetUuid, 'failed', undefined, undefined, shareUrl);
+        throw error;
+      }
+    };
 
-    // 消息已发出；只剩主文件的字节上传丢后台（封面刚才已就绪）。
-    params.onUpload?.(pending.filesetUuid, 'preparing', undefined, undefined, pending.shareUrl);
-    const uploaded = (async () => {
-      await uploadFlashMainFiles(this.nt, pid, pending, (received, total) =>
-        params.onUpload?.(
-          pending.filesetUuid,
-          total ? 'upload' : 'confirming',
-          received,
-          total,
-          pending.shareUrl,
-        ),
-      );
-      params.onUpload?.(pending.filesetUuid, 'done', undefined, undefined, pending.shareUrl);
-    })().catch((error: unknown) => {
-      params.onUpload?.(pending.filesetUuid, 'failed', undefined, undefined, pending.shareUrl);
+    // 图片类型码为 26。手机 QQ 在消息送达时就取预览，先等主图状态确认再发卡。
+    if (pending.items.length === 1 && pending.items[0]?.formatCode === 26) {
+      await upload();
+      await send();
+      return { filesetUuid, shareUrl, uploaded: Promise.resolve() };
+    }
+    await send();
+    const uploaded = upload().catch((error: unknown) => {
       logger.error('flash upload failed in background', {
         event: 'flash-upload-failed',
         filesetUuid: pending.filesetUuid,
@@ -125,7 +121,7 @@ export class FlashTransferService {
       });
     });
 
-    return { filesetUuid: pending.filesetUuid, shareUrl: pending.shareUrl, uploaded };
+    return { filesetUuid, shareUrl, uploaded };
   }
 
   /** 分享已有文件集；与 Android 的转发入口相同，不下载、重传或自行拼 Markdown。 */

@@ -6,8 +6,8 @@
  *
  * 1. **内容原地替换**：主视图切换时 DOM 节点不重建，CSS 动画不会重放，
  *    只能用 Web Animations 在切换后跑一次淡入（与 `MobileNavigationRuntime`
- *    手机端返回同一套 120ms 做法）。
- * 2. **统一的减少动态效果判断**：新动效必须和现有 113 处 `prefers-reduced-motion`
+ *    手机端返回同一套做法）。
+ * 2. **统一的减少动态效果判断**：新动效必须和现有 `prefers-reduced-motion`
  *    一样能关掉。
  *
  * 数值与 `styles/index.css` 的 `--weq-motion-*` 保持一致，改一处要同步另一处。
@@ -15,13 +15,14 @@
 
 export const surfaceMotionTiming = {
   /** 视图/内容原地替换：高频操作，只做最短的淡入。 */
-  switch: 120,
+  switch: 105,
   /** 面板、浮层、列表行进场。 */
-  enter: 160,
+  enter: 150,
   /** 关闭后短暂收尾，交互由调用方立即释放。 */
-  exit: 120,
+  exit: 110,
   /** 整页进场。 */
-  page: 220,
+  page: 180,
+  toast: 260,
   easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
 } as const;
 
@@ -43,7 +44,7 @@ export function fadeInSurface(
   if (!element || typeof element.animate !== 'function' || prefersReducedMotion(element)) return;
   const animation = element.animate([{ opacity: from }, { opacity: 1 }], {
     duration,
-    easing: 'ease-out',
+    easing: surfaceMotionTiming.easing,
   });
   void animation.finished.catch(() => {});
   return animation;

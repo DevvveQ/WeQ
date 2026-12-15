@@ -5,7 +5,9 @@ html[data-theme] body .sidebar:has(.sidebar-header-contacts) {
   background: var(--weq-contact-directory-surface);
 }
 
-html[data-component-style='qqnt'][data-theme] body .sidebar:has(.sidebar-header-contacts) {
+html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
+  body
+  .sidebar:has(.sidebar-header-contacts) {
   --weq-contact-directory-surface: var(--weq-qqnt-canvas);
 }
 

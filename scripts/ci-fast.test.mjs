@@ -163,3 +163,28 @@ test('--skip-tests 保留增量类型检查，--skip-typecheck 才跳过类型�
   }).map((s) => s.id);
   assert.deepEqual(commitSteps, ['biome']);
 });
+
+test('改动发布控制脚本或发布配置时在 push/working 触发秒级 release-gate 校验，staged 与普通改动不触发', () => {
+  for (const file of [
+    'scripts/release-control.mjs',
+    'scripts/set-version.mjs',
+    '.github/workflows/release.yml',
+    'apps/desktop/electron-builder.yml',
+  ]) {
+    const pushIds = planFastChecks([file], { mode: 'push', skipTests: true }).map((s) => s.id);
+    assert.ok(pushIds.includes('release-gate'), `${file} 在 push 应触发 release-gate`);
+
+    const stagedIds = planFastChecks([file], {
+      mode: 'staged',
+      skipTypecheck: true,
+      skipTests: true,
+    }).map((s) => s.id);
+    assert.ok(!stagedIds.includes('release-gate'), `${file} 在 staged 不应触发 release-gate`);
+  }
+
+  const normalIds = planFastChecks(['apps/desktop/src/renderer/src/App.tsx'], {
+    mode: 'push',
+    skipTests: true,
+  }).map((s) => s.id);
+  assert.ok(!normalIds.includes('release-gate'));
+});

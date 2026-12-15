@@ -7256,7 +7256,7 @@ export const AI_TOOLS: AiTool[] = [
       '⚠️ 真实发送，不能撤回；需要 QQ 在线。' +
       '\n【elements 写法】JSON 数组文本，每项必须有 kind：' +
       '\n  {"kind":"text","textContent":"你好"}' +
-      '\n  {"kind":"at","atTargetUin":123456} / {"kind":"at","atTargetUid":"u_xxx"} / {"kind":"at","all":true}' +
+      '\n  {"kind":"at","atTargetUin":123456,"atTargetUid":"u_xxx","textContent":"@昵称 "} / {"kind":"at","all":true}（atTargetUin 与 atTargetUid 可只填其一，textContent 可省：发送前会自动按本地群名片/昵称与 uid 目录补齐）' +
       '\n  {"kind":"face","faceId":178} 经典小黄脸；普通动态表情 {"kind":"face","faceId":324,"smallFace":true}；' +
       '超级/动态表情需目录信息 {"kind":"face","faceId":358,"superSticker":{"packId":"1","stickerId":"33"}}' +
       '\n  {"kind":"mface","marketEmoticonId":"<32位hex>","emojiPackId":123}（商城贴纸，id 从收消息的元素里拿）' +

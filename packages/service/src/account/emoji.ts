@@ -1,3 +1,6 @@
+import supplement from '../../../../resources/emoji/supplement.json';
+import { bundledSystemFaceCatalog } from '../common/system_face_text';
+import { JsonStore } from '../common/json_store';
 import { networkFetch } from '@weq/network';
 /**
  * EmojiService — handles QQ "Market Face" (store emoji) decryption and fallback.
@@ -220,7 +223,63 @@ export interface MarketPackKey {
   source: string;
 }
 
+type FaceDefinition = NonNullable<Awaited<ReturnType<typeof FetchSysFace.invoke>>>;
+function catalogEntry(face: FaceDefinition): SysEmoji | undefined {
+  if (
+    !/^\d{1,4}$/.test(face.qSid) ||
+    !face.qDes?.trim() ||
+    face.qDes.length > 100 ||
+    !face.advUrl?.startsWith('https://wa.qq.com/') ||
+    face.advUrl.length > 1024
+  )
+    return;
+  const { aniStickerType: type, aniStickerPackId: pack, aniStickerId: stickerId } = face;
+  if (type === 5) return;
+  const sticker = Boolean(type && [1, 2, 3].includes(type) && pack && stickerId);
+  return {
+    id: face.qSid,
+    desc: face.qDes,
+    unicodeId: 0,
+    emojiType: 1,
+    special: 0,
+    category: '补充表情',
+    sticker,
+    packId: sticker ? String(pack) : '',
+    stickerId: sticker ? String(stickerId) : '',
+    stickerType: sticker ? Number(type) : 0,
+    staticUrl: face.url ?? '',
+    apngUrl: face.advUrl,
+  };
+}
+
 export class EmojiService {
+  private readonly catalog?: JsonStore<SysEmoji[]>;
+  cachedSystemFaces() {
+    return this.catalog?.data ?? [];
+  }
+
+  private rememberFaces(definitions: FaceDefinition[]) {
+    if (!this.catalog) return;
+    const merged = new Map(this.cachedSystemFaces().map((row) => [row.id, row]));
+    let changed = false;
+    for (const item of definitions) {
+      const row = catalogEntry(item);
+      if (!row || (merged.get(row.id)?.sticker && !row.sticker)) continue;
+      merged.set(row.id, row);
+      changed = true;
+    }
+    if (!changed) return;
+    this.catalog.replace([...merged.values()].slice(-1024));
+    this.sysFaces = null;
+    this.sysFaceRaw = null;
+    this.shortcutFaces = null;
+  }
+
+  async refreshSystemFaces() {
+    if (!this.online || !this.catalog || !scopedNetworkAllowed('emoji')) return;
+    const packs = await this.onlineSystemFaces();
+    this.rememberFaces(packs.flatMap((pack) => pack.emojis));
+  }
   /** emoji.db 是只读静态表，一个账号会话内缓存一次。 */
   private sysFaces: SystemFaceEntry[] | null = null;
   /** base_sys_emoji_table 原始行（带分类 81266），面板用。 */
@@ -243,7 +302,30 @@ export class EmojiService {
     private readonly platform: Platform,
     private readonly online?: EmojiOnlineDeps,
     favoriteCacheDir?: string,
+    systemCacheDir?: string,
   ) {
+    if (systemCacheDir)
+      this.catalog = new JsonStore<SysEmoji[]>(join(systemCacheDir, 'catalog.json'), () => [], {
+        normalize: (raw) =>
+          Array.isArray(raw)
+            ? raw
+                .filter(
+                  (row) =>
+                    row &&
+                    typeof row.id === 'string' &&
+                    /^\d{1,4}$/.test(row.id) &&
+                    typeof row.desc === 'string' &&
+                    typeof row.apngUrl === 'string' &&
+                    row.apngUrl.startsWith('https://wa.qq.com/') &&
+                    typeof row.staticUrl === 'string' &&
+                    typeof row.packId === 'string' &&
+                    typeof row.stickerId === 'string' &&
+                    typeof row.sticker === 'boolean' &&
+                    Number.isInteger(row.stickerType),
+                )
+                .slice(-1024)
+            : [],
+      });
     this.favoriteCache = new FavoriteEmojiCache(favoriteCacheDir);
   }
 
@@ -263,6 +345,7 @@ export class EmojiService {
     const item = await FetchSysFace.invoke(online.nt, pid, { faceId });
     if (online.resolvePid() !== pid) throw new Error('QQ 会话已切换');
     if (item && item.qSid !== String(faceId)) throw new Error('表情回包与查询目标不一致');
+    if (item) this.rememberFaces([item]);
     return item;
   }
 
@@ -296,10 +379,6 @@ export class EmojiService {
     }
   }
 
-  /**
-   * 列出内置系统表情（id + 外显文字），用于前端把克隆体回复里的 `/捂脸` 这类
-   * faceText 渲染成表情图。读 emoji.db 的 base_sys_emoji_table，失败/缺库返回空表。
-   */
   /** emoji.db 的绝对路径，不存在返回 null。 */
   private emojiDbPath(): string | null {
     const dir = this.platform.ntDbDir(this.session.context.uin);
@@ -325,14 +404,45 @@ export class EmojiService {
   private async loadSysFaceRows(): Promise<SysEmoji[]> {
     if (this.sysFaceRaw) return this.sysFaceRaw;
     const dbPath = this.emojiDbPath();
-    if (!dbPath) return [];
-    try {
-      const db = new BaseSysEmojiDb(this.platform.native.ntHelper, this.emojiDbOptions(dbPath));
-      this.sysFaceRaw = await db.listAll();
-      return this.sysFaceRaw;
-    } catch {
-      return [];
+    let rows: SysEmoji[] = [];
+    if (dbPath) {
+      try {
+        const db = new BaseSysEmojiDb(this.platform.native.ntHelper, this.emojiDbOptions(dbPath));
+        rows = await db.listAll().finally(() => db.close());
+      } catch {
+        /* 静态备份可能没有可读取的表情库。 */
+      }
     }
+    const known = new Set(rows.map((row) => row.id));
+    for (const row of this.cachedSystemFaces())
+      if (!known.has(row.id)) {
+        rows.push(row);
+        known.add(row.id);
+      }
+    const extra = new Map(supplement.map((row) => [row.id, row]));
+    for (const { id, desc, hidden } of bundledSystemFaceCatalog()) {
+      if (hidden || known.has(id)) continue;
+      const metadata = extra.get(id);
+      const sticker = Boolean(
+        metadata?.pack && metadata.sticker && [1, 2, 3].includes(metadata.type),
+      );
+      rows.push({
+        id,
+        desc,
+        unicodeId: 0,
+        emojiType: 1,
+        special: 0,
+        category: metadata ? '补充表情' : '小黄脸表情',
+        sticker,
+        packId: sticker ? String(metadata!.pack) : '',
+        stickerId: sticker ? String(metadata!.sticker) : '',
+        stickerType: sticker ? metadata!.type : 0,
+        staticUrl: '',
+        apngUrl: '',
+      });
+    }
+    this.sysFaceRaw = rows;
+    return rows;
   }
 
   /**
@@ -359,7 +469,7 @@ export class EmojiService {
 
   /**
    * 面板用：按 `81266` 分类列出内置表情。字符表情（`81214` 非 0，id 是字形）
-   * 单独成组（`unicode: true`），不与小黄脸等图片表情混排。失败/缺库返回空表。
+   * 单独成组（`unicode: true`），不与小黄脸等图片表情混排。缺库时仍可使用内置目录。
    *
    * QQ 原目录优先，普通表情补齐有静态资源的缺项；大号能力只使用真实贴纸字段。
    */

@@ -303,6 +303,25 @@ describe('页内防撤回摘要与按需工具', () => {
       }
     },
   );
+  it.each([true, false])('切换灰条为 %s 时立即按当前账号和版本重写触发器', async (recallTip) => {
+    fixture.status = { ...fixture.status, triggerRevision: 3, recallTip: !recallTip };
+    const f = mount();
+    try {
+      fixture.saves.mockResolvedValueOnce({ ...fixture.status, recallTip });
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('[aria-label="拦截后显示灰条"]')!.click(),
+      );
+      expect(fixture.saves).toHaveBeenCalledWith('applyTriggers', {
+        action: 'install',
+        recallTip,
+        expectedRevision: 3,
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: 'live',
+      });
+    } finally {
+      f.dispose();
+    }
+  });
   it('目录和详情在同一模态切换，返回保留目录，Escape 关闭后归还焦点与设置草稿', () => {
     const f = mount();
     try {

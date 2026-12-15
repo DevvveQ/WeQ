@@ -129,6 +129,7 @@ git checkout -b feat/your-feature
 1. 从工作流选出的上一正式版标签对照到本次候选提交，整理 `Unreleased` 中整个周期的变化。合并同类、拆开混杂条目并按重要性排序，校对事实、格式和每行长度。正文应可直接发布。
 2. 将整理后的章节改为 `## <版本号> - <YYYY-MM-DD>`，版本与发布标签一致，日期用北京时间的发布日期。在下方写一个贴合本版主题、延续历史语气的简短 `###` 标题，在上方留出新的 `## Unreleased - 进行中`。
 3. 用 `git diff --shortstat <上一正式版标签> <候选提交>` 实算同一范围的新增和删除行数。在条目后空一行，沿用 `**变更规模**：这是一次规模适中的综合性更新。增加了 6,626 行，删除了 18,537 行。` 的格式；按实际规模和更新性质选词，数字用千位分隔。
+4. 在 `dev` 分支运行 `pnpm release:prepare <版本号>`，统一更新仓库根及全部 workspace `package.json` 的版本号并提交 `chore(release): v<版本号>`，再将 `dev` 合入 `main` 并推送 `v<版本号>` 标签。禁止仅在 `main` 上单独修改版本号（发布工作流 `gate` 门禁会校验正式版源码版本号与 `dev` 血缘一致性）。
 
 ## 界面实现
 
@@ -145,7 +146,7 @@ git checkout -b feat/your-feature
 
 ## 文档维护
 
-文档站正文位于 WeqDocs 子模块。用户手册放 `docs/guide/`，开发专题与原理放 `docs/develop/`，字段与表结构放 `docs/database/`，计算器放 `docs/tools/`。过程记录放在 [`notes`](./docs/notes/README.md)，由子模块保存供追溯。
+文档站正文位于 WeqDocs 子模块。用户手册放 `docs/guide/`，开发专题与原理放 `docs/develop/`，字段与表结构放 `docs/database/`，计算器放 `docs/tools/`。过程记录与研究归档见私有 `internal` 仓库。
 
 - 站内文档引用主仓源码、贡献指南或更新日志时，用 GitHub 的 `blob/dev` 绝对链接。跨仓链接在文档仓独立检出时也应能打开。
 - 提示块使用 VitePress 的 `::: tip`、`::: info`、`::: warning` 或 `::: danger`。尖括号占位符放在反引号中或改用全角括号。

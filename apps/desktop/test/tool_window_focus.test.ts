@@ -113,6 +113,10 @@ function nativeWindow() {
     restore: vi.fn(),
     show: vi.fn(),
     focus: vi.fn(),
+    webContents: {
+      isDestroyed: vi.fn(() => false),
+      focus: vi.fn(),
+    },
     once: vi.fn((_event: 'closed', listener: () => void) => {
       closed = listener;
     }),
@@ -129,10 +133,14 @@ it('重复打开由主进程恢复最小化原窗，显示后再聚焦，不改�
   expect(win.restore).toHaveBeenCalledOnce();
   expect(win.show).toHaveBeenCalledOnce();
   expect(win.focus).toHaveBeenCalledOnce();
+  expect(win.webContents.focus).toHaveBeenCalledOnce();
   expect(win.restore.mock.invocationCallOrder[0]).toBeLessThan(
     win.show.mock.invocationCallOrder[0]!,
   );
   expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(win.focus.mock.invocationCallOrder[0]!);
+  expect(win.focus.mock.invocationCallOrder[0]).toBeLessThan(
+    win.webContents.focus.mock.invocationCallOrder[0]!,
+  );
 });
 
 it('已显示的后台原窗仍显示并聚焦，不调用还原', () => {

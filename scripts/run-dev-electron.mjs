@@ -4,6 +4,11 @@ import { tsImport } from 'tsx/esm/api';
 import { startupLog } from './dev-process.mjs';
 
 const require = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
+const { guardDevelopmentStdio } = await tsImport(
+  '../apps/desktop/src/main/development_stdio.ts',
+  import.meta.url,
+);
+guardDevelopmentStdio();
 const { createServer } = await import(pathToFileURL(require.resolve('electron-vite')).href);
 const { DEVELOPMENT_MENU_RESTART, DEVELOPMENT_RESTART_EXIT_CODE } = await tsImport(
   '../apps/desktop/src/main/development_restart.ts',

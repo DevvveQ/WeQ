@@ -72,11 +72,7 @@ export function CallRecordingSection(): ReactElement {
 
   return (
     <div className="weq-set">
-      <SectionHeader
-        title="通话与录音"
-        desc="配置通话连接方式、录音内容与保存位置。"
-        page="call-recording"
-      />
+      <SectionHeader title="通话与录音" page="call-recording" />
 
       <Card title="录制内容" icon={<PhoneCall size={15} strokeWidth={1.8} />}>
         <Row
@@ -138,7 +134,7 @@ export function CallRecordingSection(): ReactElement {
       <Card title="连接方式" icon={<Waypoints size={15} strokeWidth={1.8} />}>
         <Row
           label="禁用 P2P 直连"
-          desc="强制媒体全程走腾讯服务器中继。如果通话画面特别卡、而对端网络正常，可以打开对比一下。改动只对之后发起的通话生效。"
+          desc="后续通话的音视频全程经腾讯服务器中转。"
           control={
             <Toggle
               checked={disableP2P}

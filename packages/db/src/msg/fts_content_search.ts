@@ -10,6 +10,22 @@ import { toBigint, toStr } from './util';
 import type { SourceMsgSearchDb, SourceSearchPartition } from './source_search';
 import type { FtsRecordBounds } from './fts_record_candidates';
 
+/** 正则不走 LIKE，按 rowid 向前分页，避免深 OFFSET 和返回整库文本。 */
+export async function readRegexRows(
+  db: QqDb,
+  table: 'buddy_msg_fts' | 'group_msg_fts',
+  before?: string,
+) {
+  const rows = await db.query(
+    'SELECT "40001","40010","40021","40020","41701","40050","41702","40003",rowid FROM ' +
+      table +
+      (before ? ' WHERE rowid < ?' : '') +
+      ' ORDER BY rowid DESC LIMIT 256',
+    before ? [BigInt(before)] : [],
+  );
+  return rows.map((row) => ({ ...ftsRowToHit(row), rowId: String(row[8]) }));
+}
+
 const SCAN_ROWS = 512;
 const DETAIL_ROWS = 64;
 const PARTIAL_DETAIL_GRACE_MS = 3_000;

@@ -3,8 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MobileWebNavigation } from '../../src/renderer/src/components/MobileWebNavigation';
 import { SidebarHeader } from '../../src/renderer/src/im-template/template/sidebarHeader';
 import { ChatHeader } from '../../src/renderer/src/components/ChatHeader';
-import { ConversationActionsMenu } from '../../src/renderer/src/components/ConversationActionsMenu';
-import { Ellipsis } from 'lucide-react';
+import { ConversationMessageActions } from '../../src/renderer/src/components/ConversationMessageActions';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SettingsDialog } from '../../src/renderer/src/components/SettingsDialog';
 import { DialogHost, Modal } from '../../src/renderer/src/components/Dialog';
@@ -59,8 +58,8 @@ window.weqRemoteShell = {
 function Fixture() {
   const root = useRef<HTMLDivElement>(null);
   useMobileWebViewport(root, true);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [menu, setMenu] = useState(false);
   const [dialog, setDialog] = useState(false);
   const shell = useChatShellController({
     conversations,
@@ -91,6 +90,9 @@ function Fixture() {
         hidden={shell.mainOpen || settings}
         query=""
         onQueryChange={noop}
+        onSearchFocus={() => setSearchFocused(true)}
+        onSearchDismiss={() => setSearchFocused(false)}
+        searchPanel={searchFocused ? <div>搜索结果</div> : null}
         messageBadgeCount={0}
         contactBadgeCount={0}
         onViewChange={shell.switchView}
@@ -141,14 +143,7 @@ function Fixture() {
                   <ChatHeader
                     title="合成会话"
                     actions={
-                      <button
-                        type="button"
-                        className="icon-button"
-                        aria-label="更多会话操作"
-                        onClick={() => setMenu(true)}
-                      >
-                        <Ellipsis size={22} />
-                      </button>
+                      <ConversationMessageActions compact conversation={conversations[0]!} />
                     }
                     onBack={shell.backConversation}
                   />
@@ -179,16 +174,6 @@ function Fixture() {
           </div>
         ))}
       </div>
-      {menu && (
-        <ConversationActionsMenu
-          dropdown
-          label="会话操作"
-          x={376}
-          y={56}
-          actions={[]}
-          onClose={() => setMenu(false)}
-        />
-      )}
       <Modal
         open={dialog}
         onClose={() => setDialog(false)}

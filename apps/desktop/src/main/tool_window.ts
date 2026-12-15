@@ -1,9 +1,10 @@
-import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
+import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from 'electron';
 import { compositionPopupOptions } from './composition_window';
 import { floatingWindowTypeOption } from './linux_window_backend';
 import { windowDecorationOptions } from './window_controls_events';
 import { readGroupResourceWindowName } from '../shared/group_resource_window';
 import { MONITOR_WINDOWS } from '../shared/monitor_window';
+import { IMAGE_PREVIEW_WINDOW } from '../shared/image_preview_window';
 import { DATABASE_BROWSER_WINDOW } from '../shared/database_window';
 import { TOOL_WINDOW_CLOSE_REQUEST } from '../shared/tool_window_close';
 
@@ -39,7 +40,10 @@ export function guardToolWindowClose(win: BrowserWindow, quitting: () => boolean
 type ToolWindow = Pick<
   BrowserWindow,
   'isDestroyed' | 'isMinimized' | 'restore' | 'show' | 'focus'
-> & { once(event: 'closed', listener: () => void): unknown };
+> & {
+  webContents?: Pick<WebContents, 'isDestroyed' | 'focus'>;
+  once(event: 'closed', listener: () => void): unknown;
+};
 
 /** 网页 focus 无法可靠恢复原生最小化窗口，按所属主窗和工具名在主进程唤出。 */
 export function createToolWindowRegistry() {
@@ -66,6 +70,7 @@ export function createToolWindowRegistry() {
       if (window.isMinimized()) window.restore();
       window.show();
       window.focus();
+      if (window.webContents && !window.webContents.isDestroyed()) window.webContents.focus();
       return true;
     },
     clear(owner: number) {
@@ -81,7 +86,7 @@ export function applicationToolPopupOptions(
 ): BrowserWindowConstructorOptions | null {
   const monitor =
     url === 'about:blank'
-      ? [...Object.values(MONITOR_WINDOWS), DATABASE_BROWSER_WINDOW].find(
+      ? [...Object.values(MONITOR_WINDOWS), DATABASE_BROWSER_WINDOW, IMAGE_PREVIEW_WINDOW].find(
           (item) => item.name === frameName,
         )
       : undefined;

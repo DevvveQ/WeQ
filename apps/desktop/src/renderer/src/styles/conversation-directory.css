@@ -251,6 +251,11 @@
   overflow: auto;
   align-content: start;
 }
+/* 离屏联系人沿用各密度的行高，进入视口附近再排版头像、签名和徽标。 */
+.weq-contact-directory-scroll .contact-cat-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 0px;
+}
 .weq-contact-directory .row-unread {
   position: static;
   flex: none;

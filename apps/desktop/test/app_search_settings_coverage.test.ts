@@ -30,10 +30,12 @@ const pages = {
 describe('功能目录与真实设置控件同步', () => {
   it('独立 Web 搜索和功能链接均不跳到占位管理页', () => {
     expect(findLinkedAppEntry('settings.page.remote')).toBeDefined();
+    expect(findLinkedAppEntry('setting:mcp-account-access')).toBeDefined();
     surface.client = 'standalone-web';
     try {
       expect(findLinkedAppEntry('settings.page.remote')).toBeUndefined();
       expect(findLinkedAppEntry('setting:startup-enabled')).toBeUndefined();
+      expect(findLinkedAppEntry('setting:mcp-account-access')).toBeUndefined();
       expect(
         searchAppEntries('手机连接').some((entry) => entry.id === 'settings.page.remote'),
       ).toBe(false);

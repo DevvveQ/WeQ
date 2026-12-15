@@ -29,7 +29,7 @@ import { useToast } from './Toast.shared';
 import { LoadingIndicator } from './LoadingIndicator';
 import { SegmentedControl } from './SegmentedControl';
 import { QqProxySettingsLink } from './QqProxyConnection';
-import { Card, Row, QueryError, SettingsScopeBadge } from './settings/controls';
+import { Card, Row, Toggle, QueryError, SettingsScopeBadge } from './settings/controls';
 import { ConversationPicker } from '../views/export/ConversationPicker';
 import { convAvatarUrl, fmtCount, type PickItem } from '../views/export/types';
 import { isDataline, deviceAvatarDataUri } from '../lib/deviceAvatar';
@@ -392,15 +392,23 @@ export function AntiRecallDialog({
     }
   }
 
-  async function onApplyTriggers(): Promise<void> {
+  async function onApplyTriggers(recallTip?: boolean): Promise<void> {
     const current = mutationGuard();
     const { uin, configId } = config.data ?? {};
     const expectedRevision = status.data?.triggerRevision;
-    if (!current() || !triggerNotice || !uin || !configId || expectedRevision === undefined) return;
-    const { action } = triggerNotice;
+    if (
+      !current() ||
+      (!triggerNotice && recallTip === undefined) ||
+      !uin ||
+      !configId ||
+      expectedRevision === undefined
+    )
+      return;
+    const action = recallTip === undefined ? triggerNotice!.action : 'install';
     try {
       const result = await applyTriggers.mutateAsync({
         action,
+        recallTip,
         expectedRevision,
         expectedAccountUin: uin,
         expectedAccountConfigId: configId,
@@ -511,6 +519,28 @@ export function AntiRecallDialog({
               options={SCOPE_OPTIONS}
               disabled={busy || !status.data}
               onChange={(scope) => void onSetScope(scope)}
+            />
+          }
+        />
+      )}
+      {method === 'database' && (
+        <Row
+          label="拦截后显示灰条"
+          desc="你或对方撤回消息时，在本机 QQ 原消息下方显示拦截提示。开关都会重写当前账号的触发器。"
+          control={
+            <Toggle
+              label="拦截后显示灰条"
+              checked={status.data?.recallTip ?? false}
+              disabled={
+                busy ||
+                locked ||
+                !active ||
+                !hasAccount ||
+                isStaticPcOnly ||
+                !status.data ||
+                (mode === 'selected' && !status.data.targets.length)
+              }
+              onChange={(checked) => void onApplyTriggers(checked)}
             />
           }
         />

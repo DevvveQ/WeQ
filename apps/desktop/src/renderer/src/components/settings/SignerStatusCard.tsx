@@ -66,7 +66,11 @@ export function QqSigningSettingsCard({ mode }: { mode?: QqSigningMode }) {
       <Row
         settingId="qq-signing-mode"
         label="签名方式"
-        desc="用于 WeQ 借用的 QQ 会话。已在线的账号会在下次刷新会话时应用。"
+        desc={
+          status.data?.safeMode
+            ? '安全模式下暂停签名。修改后请正常重启 WeQ 以应用设置。'
+            : '用于 WeQ 借用的 QQ 会话。已在线的账号会在下次刷新会话时应用。'
+        }
         control={
           <SegmentedControl<QqSigningMode>
             label="签名方式"
@@ -150,6 +154,17 @@ export function SignerStatusCard(): ReactElement {
       setError(err instanceof Error ? err.message : String(err));
     }
   }
+
+  if (data?.safeMode)
+    return (
+      <Card
+        title="签名器（wrapper.node）"
+        icon={<ShieldCheck size={15} strokeWidth={1.8} />}
+        settingId="signer-status"
+      >
+        <p className="weq-set-note">安全模式下暂停签名器预热和扫描。正常重启 WeQ 后可重新扫描。</p>
+      </Card>
+    );
 
   return (
     <Card

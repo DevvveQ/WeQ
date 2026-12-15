@@ -8,6 +8,7 @@ import { toBigint } from './util';
 import { QqDb } from '../qq_db';
 import { ftsRecordCandidates, type FtsRecordBounds } from './fts_record_candidates';
 import {
+  readRegexRows,
   ftsLikePattern,
   ftsRowToHit,
   rankHitsByRelevance,
@@ -54,6 +55,10 @@ export class GroupMsgFtsDb {
   constructor(nt: NtHelperBinding, opts: GroupMsgFtsDbOptions) {
     this.dbPath = opts.dbPath;
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
+  }
+
+  regexRows(before?: string) {
+    return readRegexRows(this.qq, 'group_msg_fts', before);
   }
 
   searchRecordCandidates(

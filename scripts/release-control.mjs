@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mismatchedPackageVersions } from './set-version.mjs';
 import { versionInput } from './version-input.mjs';
 
 export const RELEASE_CHECKS = [
@@ -189,26 +190,78 @@ export async function publishRelease(plan, id, needs, api) {
   return published;
 }
 
-function git(args) {
-  return execFileSync('git', args, { encoding: 'utf8' }).trim();
+function git(args, cwd) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 }
-function ancestor(commit, ref) {
-  const result = spawnSync('git', ['merge-base', '--is-ancestor', commit, ref]);
+function ancestor(commit, ref, cwd) {
+  const result = spawnSync('git', ['merge-base', '--is-ancestor', commit, ref], { cwd });
   if (result.status !== 0 && result.status !== 1) throw new Error(`无法核对发布分支 ${ref}`);
   return result.status === 0;
 }
-export function planFromGit(tag) {
+function packageVersionAtCommit(commit, file, cwd) {
+  const raw = git(['show', `${commit}:${file}`], cwd);
+  const parsed = JSON.parse(raw);
+  return typeof parsed?.version === 'string' ? parsed.version : '';
+}
+
+/**
+ * 正式版门禁：
+ * 1. 当前提交的根 package.json 及全部 workspace package.json 版本必须已等于发布标签版本；
+ * 2. 版本号变更必须先落在 dev 再合入 main（通过 merge-base(HEAD, origin/dev) 核验，
+ *    同时兼容 fast-forward 与 GitHub PR merge commit，拦截仅在 main 上单独改版本号发版）。
+ */
+export function assertStableReleaseVersions(
+  plan,
+  { cwd = process.cwd(), devRef = 'refs/remotes/origin/dev' } = {},
+) {
+  if (plan.prerelease) return;
+  const mismatches = mismatchedPackageVersions(cwd, plan.version);
+  if (mismatches.length > 0) {
+    const preview = mismatches
+      .slice(0, 5)
+      .map((item) => `${item.file}=${item.version || '<missing>'}`)
+      .join(', ');
+    const suffix = mismatches.length > 5 ? ` 等共 ${mismatches.length} 处` : '';
+    throw new Error(
+      `正式版 ${plan.tag} 的源码版本号未对齐（应为 ${plan.version}）：${preview}${suffix}。请先在 dev 运行 pnpm release:prepare ${plan.version} 提交后再合入 main 发版`,
+    );
+  }
+
+  let base;
+  try {
+    base = git(['merge-base', plan.commit, devRef], cwd);
+  } catch {
+    throw new Error(`无法计算 ${plan.tag} 与 ${devRef} 的共同祖先，请确认正式版提交来自 dev 分支`);
+  }
+  for (const file of ['package.json', 'apps/desktop/package.json']) {
+    let baseVersion = '';
+    try {
+      baseVersion = packageVersionAtCommit(base, file, cwd);
+    } catch {
+      throw new Error(`无法读取 ${devRef} 共同祖先提交 ${base.slice(0, 9)} 中的 ${file}`);
+    }
+    if (baseVersion !== plan.version) {
+      throw new Error(
+        `正式版 ${plan.tag} 的版本号尚未落入 dev 分支（${file} 在共同祖先 ${base.slice(0, 9)} 中仍为 ${baseVersion || '<missing>'}）。禁止仅在 main 上单独改版本号，请先在 dev 运行 pnpm release:prepare ${plan.version} 并合入 main`,
+      );
+    }
+  }
+}
+
+export function planFromGit(tag, { cwd = process.cwd() } = {}) {
   if (!versionInput(tag) || !tag.startsWith('v')) throw new Error('发布标签无效');
-  const commit = git(['rev-parse', 'HEAD']);
-  if (git(['rev-parse', '--verify', `${tag}^{commit}`]) !== commit)
+  const commit = git(['rev-parse', 'HEAD'], cwd);
+  if (git(['rev-parse', '--verify', `${tag}^{commit}`], cwd) !== commit)
     throw new Error('标签指向与当前检出不一致');
-  return releasePlan({
+  const plan = releasePlan({
     tag,
     commit,
-    subject: git(['log', '-1', '--pretty=format:%s']),
-    onMain: ancestor(commit, 'refs/remotes/origin/main'),
-    onDev: ancestor(commit, 'refs/remotes/origin/dev'),
+    subject: git(['log', '-1', '--pretty=format:%s'], cwd),
+    onMain: ancestor(commit, 'refs/remotes/origin/main', cwd),
+    onDev: ancestor(commit, 'refs/remotes/origin/dev', cwd),
   });
+  assertStableReleaseVersions(plan, { cwd });
+  return plan;
 }
 
 export function frozenPlan({ tag, commit, prerelease }) {

@@ -161,7 +161,11 @@ export function OverlayScrollbar({
       scheduleUpdate();
     }
 
-    target.addEventListener('scroll', scheduleUpdate, { passive: true });
+    // 触摸、键盘和程序定位时，隐藏的滑块无需逐帧读取布局。
+    function updateVisibleScrollbar(): void {
+      if (hoverRef.current || draggingRef.current) scheduleUpdate();
+    }
+    target.addEventListener('scroll', updateVisibleScrollbar, { passive: true });
     target.addEventListener('mouseenter', showScrollbar);
     target.addEventListener('mouseleave', hideScrollbar);
     window.addEventListener('resize', scheduleTrackUpdate);
@@ -174,9 +178,7 @@ export function OverlayScrollbar({
     const windowed = content?.matches('.weq-virtual-timeline.is-windowed');
     if (content && !windowed) resizeObserver.observe(content);
 
-    const mutationObserver = new MutationObserver(() => {
-      if (hoverRef.current || draggingRef.current) scheduleUpdate();
-    });
+    const mutationObserver = new MutationObserver(updateVisibleScrollbar);
     mutationObserver.observe(target, { childList: true, subtree: true });
     // 时间线总高由虚拟列表直接写入，不再从父层 RO 反向订阅行高变化。
     if (content && windowed)
@@ -186,7 +188,7 @@ export function OverlayScrollbar({
 
     return () => {
       dragCleanup.current?.();
-      target.removeEventListener('scroll', scheduleUpdate);
+      target.removeEventListener('scroll', updateVisibleScrollbar);
       target.removeEventListener('mouseenter', showScrollbar);
       target.removeEventListener('mouseleave', hideScrollbar);
       window.removeEventListener('resize', scheduleTrackUpdate);

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { validatePreferencePatch } from '../src/common/client_preferences';
 import {
   applyWeqClientSettings,
   snapshotWeqClientSettings,
@@ -215,4 +216,11 @@ it.each([
   expect(() => validateWeqClientSettings(input)).toThrow();
   expect(() => applyWeqClientSettings(source.value, input)).toThrow();
   expect(source.value.getItem('weq.theme-preference')).toBe('dark');
+});
+
+it.each(['qqnt', 'yunli'])('支持单独保存与还原组件风格 %s', (style) => {
+  expect(() => validatePreferencePatch({ componentStyle: style })).not.toThrow();
+  const target = storage();
+  applyWeqClientSettings(target.value, { 'weq.theme-component-style': style });
+  expect(target.value.getItem('weq.theme-component-style')).toBe(style);
 });

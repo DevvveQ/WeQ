@@ -134,11 +134,17 @@ function assertOk(body: { retcode?: number; message?: string }, what: string): v
 }
 
 export class FlashTransferClient {
-  private async post<T>(path: string, oidbCmd: string, payload: unknown): Promise<T> {
+  private async post<T>(
+    path: string,
+    oidbCmd: string,
+    payload: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     let res: Response;
     try {
       res = await networkFetch(`${BASE_URL}${path}`, {
         method: 'POST',
+        signal,
         headers: {
           'Content-Type': 'application/json',
           Cookie: ANON_COOKIE,
@@ -148,6 +154,7 @@ export class FlashTransferClient {
         body: JSON.stringify(payload),
       });
     } catch (error) {
+      signal?.throwIfAborted();
       logger.error('qfile http request failed', {
         event: 'qfile-http',
         path,
@@ -168,34 +175,55 @@ export class FlashTransferClient {
     return json;
   }
 
+  private async filePage(
+    filesetId: string,
+    parentId: string,
+    count: number,
+    pagination: string | null,
+    signal?: AbortSignal,
+  ) {
+    const payload: FileFolderRequest = {
+      fileset_id: filesetId,
+      req_infos: [
+        {
+          parent_id: parentId,
+          req_depth: 1,
+          count,
+          pagination_info: pagination,
+          filter_condition: { file_category: 0 },
+          sort_conditions: [{ sort_field: 0, sort_order: 0 }],
+        },
+      ],
+      support_folder_status: true,
+      scene_type: 103,
+    };
+    const resp = await this.post<RawListResponse>(
+      '/http2rpc/gotrpc/noauth/trpc.file.FileFlashTrans/GetFileList',
+      '{"uint32_command":"0x93d4", "uint32_service_type":"1"}',
+      payload,
+      signal,
+    );
+    assertOk(resp, 'GetFileList');
+    return resp.data?.file_lists?.[0];
+  }
+
+  /** 卡片只需判定根目录中是否恰好有一个文件，不展开目录或继续翻页。 */
+  async singleFile(filesetId: string, signal: AbortSignal): Promise<FlashListFile | null> {
+    const list = await this.filePage(filesetId, '', 2, null, signal);
+    if (list?.file_list?.length !== 1 || (!list.is_end && list.pagination_info)) return null;
+    const item = mapFile(list.file_list[0]!);
+    if (item.isDir || !item.physicalId || (item.filesetId && item.filesetId !== filesetId))
+      return null;
+    return item;
+  }
+
   /** 拉取普通目录的完整文件列表（自动翻页到 isEnd）。 */
   async listFiles(filesetId: string, parentId: string): Promise<FlashListFile[]> {
     const out: FlashListFile[] = [];
     let pagination: string | null = null;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const payload: FileFolderRequest = {
-        fileset_id: filesetId,
-        req_infos: [
-          {
-            parent_id: parentId,
-            req_depth: 1,
-            count: PAGE_SIZE,
-            pagination_info: pagination,
-            filter_condition: { file_category: 0 },
-            sort_conditions: [{ sort_field: 0, sort_order: 0 }],
-          },
-        ],
-        support_folder_status: true,
-        scene_type: 103,
-      };
-      const resp = await this.post<RawListResponse>(
-        '/http2rpc/gotrpc/noauth/trpc.file.FileFlashTrans/GetFileList',
-        '{"uint32_command":"0x93d4", "uint32_service_type":"1"}',
-        payload,
-      );
-      assertOk(resp, 'GetFileList');
-      const list = resp.data?.file_lists?.[0];
+      const list = await this.filePage(filesetId, parentId, PAGE_SIZE, pagination);
       if (!list) break;
       out.push(...(list.file_list ?? []).map(mapFile));
       if (list.is_end || !list.pagination_info) break;
@@ -243,7 +271,7 @@ export class FlashTransferClient {
   }
 
   /** 按 physicalId 换下载直链（batchId 与 fileUuid 都用 physicalId，OpenList 同款）。 */
-  async getDownloadUrl(physicalId: string): Promise<string> {
+  async getDownloadUrl(physicalId: string, signal?: AbortSignal): Promise<string> {
     const payload: DownloadUrlRequest = {
       req_head: { agent: 8 },
       download_info: [
@@ -261,6 +289,7 @@ export class FlashTransferClient {
       '/http2rpc/gotrpc/noauth/trpc.qqntv2.richmedia.InnerProxy/BatchDownload',
       '{"uint32_command":"0x9248", "uint32_service_type":"4"}',
       payload,
+      signal,
     );
     assertOk(resp, 'BatchDownload');
     const url = resp.data?.download_rsp?.[0]?.url;

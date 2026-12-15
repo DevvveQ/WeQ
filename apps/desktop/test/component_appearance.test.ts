@@ -23,7 +23,12 @@ afterEach(() => {
 
 describe('组件风格与独立密度', () => {
   it('默认采用纯净背景与首位的 QQ NT 风格，并保留其他预设', () => {
-    expect(componentStyles.map((style) => style.value)).toEqual(['qqnt', 'classic', 'retro']);
+    expect(componentStyles.map((style) => style.value)).toEqual([
+      'qqnt',
+      'yunli',
+      'classic',
+      'retro',
+    ]);
     expect(useThemeStore.getState().componentStyle).toBe('qqnt');
     expect(useThemeStore.getState().background).toBe('plain');
     expect(document.documentElement.dataset.componentStyle).toBe('qqnt');

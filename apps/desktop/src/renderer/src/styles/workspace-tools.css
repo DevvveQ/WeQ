@@ -673,3 +673,67 @@ html[data-theme='dark'] .weq-tools-modal {
   height: calc(100dvh - 96px);
   max-height: calc(100dvh - 72px);
 }
+
+.weq-regex-results {
+  display: block;
+  overflow-y: auto;
+  max-height: min(60vh, 580px);
+  padding: 8px;
+}
+.weq-regex-results section + section {
+  border-top: 1px solid var(--weq-border-subtle);
+  margin-top: 8px;
+}
+.weq-regex-caption {
+  padding: 8px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+.weq-regex-row {
+  display: grid;
+  text-align: left;
+  width: 100%;
+  color: var(--weq-fg-primary);
+  background: transparent;
+  border: 0;
+  padding: 8px;
+  gap: 4px;
+  cursor: pointer;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.weq-regex-row strong {
+  font-weight: 500;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+.weq-regex-row span,
+.weq-regex-row strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.weq-regex-row:hover {
+  background: var(--muted);
+}
+.weq-regex-row mark {
+  color: var(--weq-accent-effective);
+  background: transparent;
+  font-weight: 600;
+}
+.weq-record-search-input .weq-regex-toggle,
+.weq-titlebar-search > .weq-regex-toggle {
+  border: 0;
+  cursor: pointer;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  color: var(--weq-fg-secondary);
+  background: transparent;
+}
+.weq-regex-toggle[aria-pressed='true']:is(button) {
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+}

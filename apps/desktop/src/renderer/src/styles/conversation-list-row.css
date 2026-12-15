@@ -9,7 +9,7 @@ html[data-component-style]:not([data-component-style='classic']) {
   --weq-list-row-selected-background: var(--weq-skin-selection);
   --weq-list-row-selected-shadow: var(--weq-skin-selection-shadow);
 }
-html[data-component-style='qqnt'] {
+html:is([data-component-style='qqnt'], [data-component-style='yunli']) {
   --weq-list-row-hover-background: color-mix(
     in srgb,
     var(--weq-qqnt-selection) 60%,
@@ -21,16 +21,20 @@ html[data-component-style='qqnt'] {
 html[data-theme] :is(.conversation-row, .contact-row).active:not(.is-multiselected) {
   color: var(--weq-skin-selection-fg, var(--weq-fg-primary));
 }
-html[data-theme] :is(.conversation-row, .contact-row).active:not(.pinned, .is-multiselected),
-html[data-theme] .conversation-row.pinned.active:not(.is-multiselected)::before {
+html[data-theme]:where(:not([data-component-style='yunli']))
+  :is(.conversation-row, .contact-row).active:not(.pinned, .is-multiselected),
+html[data-theme]:where(:not([data-component-style='yunli']))
+  .conversation-row.pinned.active:not(.is-multiselected)::before {
   background: var(--weq-list-row-selected-background);
   box-shadow: var(--weq-list-row-selected-shadow);
 }
-html[data-theme] .conversation-row.pinned:not(.is-multiselected) {
+html[data-theme]:where(:not([data-component-style='yunli']))
+  .conversation-row.pinned:not(.is-multiselected) {
   isolation: isolate;
 }
 /* 底色独立留边，保留虚拟列表的固定行高和整行点击区域。 */
-html[data-theme] .conversation-row.pinned:not(.is-multiselected)::before {
+html[data-theme]:where(:not([data-component-style='yunli']))
+.conversation-row.pinned:not(.is-multiselected)::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -53,21 +57,103 @@ html[data-theme][data-component-style='qqnt']
     );
   }
 }
-html[data-theme] .conversation-row.pinned:not(.active, .is-multiselected)::before {
+html[data-theme]:where(:not([data-component-style='yunli']))
+  .conversation-row.pinned:not(.active, .is-multiselected)::before {
   background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
 }
-html[data-theme] .conversation-row .row-pinned {
+html[data-theme]:where(:not([data-component-style='yunli'])) .conversation-row .row-pinned {
   flex: 0 0 auto;
   color: var(--weq-accent-ink, var(--weq-fg-secondary));
 }
 @media (hover: hover) and (pointer: fine) {
-  html[data-theme]
+  html[data-theme]:where(:not([data-component-style='yunli']))
     :is(.conversation-row, .contact-row):hover:not(.pinned, .active, .is-multiselected) {
     background: var(--weq-list-row-hover-background);
     box-shadow: var(--weq-list-row-hover-shadow);
   }
-  html[data-theme] .conversation-row.pinned:hover:not(.active, .is-multiselected)::before {
+  html[data-theme]:where(:not([data-component-style='yunli']))
+    .conversation-row.pinned:hover:not(.active, .is-multiselected)::before {
     background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
+  }
+}
+/* 点击区域和实际行高保持不变。底层把连续置顶行连成一块，中层仅在交互时着色。 */
+html[data-theme][data-component-style='yunli'] .weq-conversation-window .conversation-row {
+  --weq-row-inset: 9px;
+  --weq-row-radius: 11px;
+  isolation: isolate;
+  border-radius: var(--weq-row-radius);
+}
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row.pinned:not(.is-multiselected)::after {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  pointer-events: none;
+  inset: 0 calc(var(--weq-row-inset) - 4px);
+  background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
+}
+html[data-theme][data-component-style='yunli'] .conversation-row.pin-start::after {
+  border-start-start-radius: calc(var(--weq-row-radius) + 4px);
+  border-start-end-radius: calc(var(--weq-row-radius) + 4px);
+}
+html[data-theme][data-component-style='yunli'] .conversation-row.pin-end::after {
+  border-end-start-radius: calc(var(--weq-row-radius) + 4px);
+  border-end-end-radius: calc(var(--weq-row-radius) + 4px);
+}
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row:not(.is-multiselected)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 2px var(--weq-row-inset);
+  border-radius: inherit;
+}
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row.pin-start:not(.is-multiselected)::before {
+  top: 4px;
+}
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row.pin-end:not(.is-multiselected)::before {
+  bottom: 4px;
+}
+html[data-theme][data-component-style='yunli'] .contact-row.active:not(.is-multiselected),
+html[data-theme][data-component-style='yunli']
+  .conversation-row.active:not(.is-multiselected)::before {
+  background: var(--weq-list-row-selected-background);
+  box-shadow: var(--weq-list-row-selected-shadow);
+}
+html[data-theme][data-component-style='yunli'] .weq-conversation-window {
+  --weq-list-row-selected-background: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 10%,
+    var(--weq-qqnt-selection)
+  );
+  --weq-list-row-selected-shadow: none;
+  --weq-list-row-hover-shadow: none;
+  --weq-list-row-hover-background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+}
+html[data-theme][data-component-style='yunli'] .conversation-row .row-pinned {
+  flex: 0 0 auto;
+  color: var(--weq-fg-muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme][data-component-style='yunli'] .contact-row:hover:not(.active, .is-multiselected),
+  html[data-theme][data-component-style='yunli']
+    .conversation-row:hover:not(.active, .is-multiselected)::before {
+    background: var(--weq-list-row-hover-background);
+    box-shadow: var(--weq-list-row-hover-shadow);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme][data-component-style='yunli']
+    .weq-conversation-window
+    .conversation-row::before {
+    transition: background-color var(--weq-motion-switch) ease-out;
   }
 }
 .weq-conversation-row-content {

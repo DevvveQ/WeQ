@@ -50,6 +50,9 @@ const proxy = (path = ''): unknown =>
                         ]
                       : []
                     : null;
+      if (key === 'query' && path.endsWith('clientState.snapshot'))
+        return async () => ({ serverId: 'fixture', revision: 1, values: {}, records: {} });
+      if (key === 'mutate' && path.endsWith('clientState.seed')) return async () => undefined;
       if (key === 'useQuery')
         return () => ({
           data: data(),

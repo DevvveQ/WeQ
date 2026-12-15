@@ -18,6 +18,7 @@ import {
   withDatabaseSignal,
   withDatabaseWorkload,
 } from '@weq/db';
+import { withMessageRegex } from './regex_search';
 import type { UnifiedSearchService } from './unified_search';
 
 function searchWithSignal<T>(signal: AbortSignal | undefined, read: () => Promise<T>): Promise<T> {
@@ -29,6 +30,62 @@ export class MsgSearchService {
     private readonly session: AccountSession,
     private readonly indexes?: Pick<UnifiedSearchService, 'messageIndex'>,
   ) {}
+
+  /** 全局正则只查本机 QQ 的私聊与群聊文本索引。分别返回可续查的游标。 */
+  regexPage(pattern: string, kind: 'c2c' | 'group', before?: string, signal?: AbortSignal) {
+    const db = kind === 'group' ? this.session.groupMsgFts : this.session.buddyMsgFts;
+    return searchWithSignal(signal, () =>
+      withMessageRegex(
+        pattern,
+        async (match) => {
+          const hits: Array<{
+            kind: 'c2c' | 'group';
+            conv: string;
+            msgId: string;
+            msgSeq: string;
+            sendTime: number;
+            before: string;
+            matched: string;
+            after: string;
+          }> = [];
+          let cursor = before;
+          let scanned = 0;
+          for (let batch = 0; batch < 16; batch++) {
+            signal?.throwIfAborted();
+            const rows = await db.regexRows(cursor);
+            // 正文和附件名分开匹配，保留 ^ 和 $ 的字段边界，命中两个字段时只展示一次。
+            const texts = rows.flatMap((row) => [row.content, row.fileName || '']);
+            const matches = await match(texts);
+            for (const [i, row] of rows.entries()) {
+              scanned++;
+              cursor = row.rowId;
+              const field = row.content && matches[i * 2] ? i * 2 : i * 2 + 1;
+              const range = matches[field];
+              const text = texts[field];
+              if (!range || !row.targetUid || !text) continue;
+              const [start, length] = range;
+              const end = start + length;
+              hits.push({
+                kind,
+                conv: row.targetUid,
+                msgId: String(row.msgId),
+                msgSeq: String(row.msgSeq),
+                sendTime: Number(row.sendTime),
+                before: text.slice(Math.max(0, start - 42), start),
+                matched: text.slice(start, Math.min(start + 90, end)),
+                after: text.slice(end, end + 70),
+              });
+              if (hits.length >= 24) return { hits, scanned, cursor };
+            }
+            if (rows.length < 256) return { hits, scanned, cursor: null };
+            if (hits.length) break;
+          }
+          return { hits, scanned, cursor };
+        },
+        signal,
+      ),
+    );
+  }
 
   /**
    * Find friend messages whose text or filename matches `keyword`.

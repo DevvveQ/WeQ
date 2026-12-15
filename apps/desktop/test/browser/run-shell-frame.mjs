@@ -47,6 +47,43 @@ try {
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/shell-frame.html`,
   );
   await page.waitForSelector('.app-rail .weq-rail-button');
+  await page.evaluate(() => window.shellQa.theme.getState().setComponentStyle('yunli'));
+  const resize = await page.evaluate(async () => {
+    const shell = document.querySelector('.app-shell');
+    const handle = shell.querySelector('.sidebar-resize');
+    const post = (type, clientX) =>
+      handle.dispatchEvent(new PointerEvent(type, { pointerId: 2, bubbles: true, clientX }));
+    const writes = new MutationObserver(() => {});
+    writes.observe(shell, { attributeFilter: ['style'] });
+    post('pointerdown', 300);
+    for (let x = 301; x <= 440; x++) post('pointermove', x);
+    const beforeFrame = writes.takeRecords().length;
+    await new Promise(requestAnimationFrame);
+    const preview = getComputedStyle(shell).gridTemplateColumns.split(' ')[1];
+    const during = [...window.shellQa.widths];
+    post('pointerup', 445);
+    post('pointerdown', 300);
+    post('pointermove', 10);
+    post('pointercancel', 10);
+    await new Promise(requestAnimationFrame);
+    writes.disconnect();
+    return {
+      beforeFrame,
+      preview,
+      during,
+      commits: window.shellQa.widths,
+      stale: shell.style.getPropertyValue('--weq-drag-width'),
+      dragging: document.body.classList.contains('is-resizing-column'),
+    };
+  });
+  assert.deepEqual(resize, {
+    beforeFrame: 0,
+    preview: '420px',
+    during: [],
+    commits: [425],
+    stale: '',
+    dragging: false,
+  });
   const report = [];
   for (const [width, height] of [
     [1280, 900],
@@ -86,17 +123,26 @@ try {
               w: Math.round(rect.width),
               h: Math.round(rect.height),
               icon: svgRect ? `${Math.round(svgRect.width)}x${Math.round(svgRect.height)}` : null,
-              stroke: svg ? getComputedStyle(svg).strokeWidth : null,
-              lucide: Boolean(svg?.classList.contains('lucide')),
+              weight: svg?.dataset.railWeight,
+              active: button.getAttribute('aria-current') === 'page',
               radius: getComputedStyle(button).borderRadius,
             };
           })
           .filter(Boolean);
+        const home = document.querySelector('.app-title-bar-logo-wrap');
+        const plate = getComputedStyle(home, '::before');
         return {
+          homeBorder: getComputedStyle(home).borderRightWidth,
+          homePlate: [plate.width, plate.height, plate.borderRadius],
+          homeFill: plate.backgroundColor,
+          homeIcon: box('.app-title-bar-logo'),
           overflow: document.documentElement.scrollWidth > innerWidth + 1,
           bar: box('.app-title-bar'),
+          titleLine: getComputedStyle(document.querySelector('.app-title-bar')).borderBottomWidth,
           logo: box('.app-title-bar-logo-wrap'),
           search: box('.weq-titlebar-search'),
+          searchBorder: getComputedStyle(document.querySelector('.weq-titlebar-search'))
+            .borderWidth,
           searchInput: box('.weq-titlebar-search input'),
           restriction: box('.weq-titlebar-restriction'),
           rail: box('.app-rail'),
@@ -134,15 +180,20 @@ try {
   assert.equal(sizes.size, 1, '左侧 rail 入口尺寸必须一致');
   const railIcons = new Set(report[0].buttons.map((button) => button.icon));
   assert.equal(railIcons.size, 1, '左侧 rail 图标尺寸必须一致');
-  // 品牌图标（QQ 空间）是实心路径，stroke-width 对它没有意义；线框图标必须同一线宽。
-  const strokes = new Set(
-    report[0].buttons
-      .filter((button) => button.stroke !== null && button.lucide)
-      .map((button) => button.stroke),
-  );
-  assert.equal(strokes.size, 1, '左侧 rail 线框图标线宽必须一致');
+  assert.ok(railIcons.has('27x27'), '桌面主导航图标应为 27px');
+  for (const button of report[0].buttons) {
+    if (button.weight) assert.equal(button.weight, button.active ? 'fill' : 'regular');
+  }
   for (const row of report) assert.equal(row.overflow, false, `${row.width} 不能横向溢出`);
   for (const row of report) {
+    assert.equal(row.searchBorder, '0px', '标题栏搜索框不应有常驻描边');
+    assert.equal(row.titleLine, '0px', '标题栏下方不应出现横线');
+    assert.equal(row.homeBorder, '0px', '主页按钮旁不应出现竖线');
+    assert.deepEqual(row.homePlate, ['36px', '36px', '11px']);
+    assert.notEqual(row.homeFill, 'rgba(0, 0, 0, 0)', '主页激活时只给圆角底色着色');
+    assert.ok(row.logo.w > row.homeIcon.w && row.logo.h > row.homeIcon.h);
+    assert.equal(row.logo.x * 2 + row.logo.w, row.homeIcon.x * 2 + row.homeIcon.w);
+    assert.equal(row.logo.y * 2 + row.logo.h, row.homeIcon.y * 2 + row.homeIcon.h);
     assert.ok(row.badges.length >= 3, '必须覆盖消息、联系人及邮箱角标');
     for (const badge of row.badges) {
       assert.equal(

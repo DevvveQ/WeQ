@@ -7,6 +7,8 @@ import { EditorDialog } from './EditorDialog';
 import { NumericText } from './NumericText';
 import { ContactRow } from './contactProfile/ContactRow';
 import '../styles/qq-sports.css';
+
+const MAX_STEPS = 99_999;
 const milestones = Array.from({ length: 24 }, (_, i) => (i + 1) * 500);
 
 function useSports(uin: string) {
@@ -61,6 +63,7 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
   const scope = `${input.expectedAccountUin}:${input.expectedAccountConfigId}:${uin}`;
   const latest = useRef(scope);
   latest.current = scope;
+  const initialValue = data ? String(Math.min(data.steps, MAX_STEPS)) : '';
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -68,18 +71,18 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
     };
   }, []);
   useEffect(() => {
-    if (!initialized.current && data) {
+    if (!initialized.current && initialValue !== '') {
       initialized.current = true;
-      setValue(String(data.steps));
+      setValue(initialValue);
     }
-  }, [data]);
+  }, [initialValue]);
   const steps = Number(value);
-  const valid = /^\d+$/.test(value) && Number.isInteger(steps) && steps >= 0 && steps <= 0xffffffff;
+  const valid = /^\d+$/.test(value) && steps <= MAX_STEPS;
   const canWrite = session.available && session.binding?.expectedAccountUin === uin;
-  const changed = initialized.current && value !== String(data?.steps);
+  const changed = initialized.current && value !== initialValue;
   function adjust(delta: number) {
     initialized.current = true;
-    setValue(String(Math.max(0, Math.min(0xffffffff, (valid ? steps : 0) + delta))));
+    setValue(String(Math.max(0, Math.min(MAX_STEPS, (valid ? steps : 0) + delta))));
     setFeedback(null);
   }
   async function submit() {
@@ -191,11 +194,12 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
                 value={value}
                 aria-invalid={value !== '' && !valid}
                 aria-describedby="weq-sports-hint"
-                maxLength={10}
                 placeholder="0"
                 onChange={(event) => {
                   initialized.current = true;
-                  setValue(event.target.value);
+                  const next = event.target.value;
+                  const overLimit = /^\d+$/.test(next) && Number(next) > MAX_STEPS;
+                  setValue(overLimit ? String(MAX_STEPS) : next);
                   setFeedback(null);
                 }}
               />
@@ -206,7 +210,7 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
               className="weq-sports-icon"
               aria-label="增加 1000 步"
               title="增加 1000 步"
-              disabled={session.busy || (valid && steps === 0xffffffff)}
+              disabled={session.busy || steps >= MAX_STEPS}
               onClick={() => adjust(1000)}
             >
               <Plus size={18} />
@@ -231,8 +235,8 @@ export function QQSportsDialog({ uin, onClose }: { uin: string; onClose: () => v
           </div>
           <p id="weq-sports-hint" className="weq-sports-hint">
             {value !== '' && !valid
-              ? '请输入 0 至 4,294,967,295 之间的整数'
-              : '上报的是今日累计步数，最终以 QQ 同步结果为准。'}
+              ? `请输入 0 至 ${MAX_STEPS} 之间的整数`
+              : `今日累计步数最多可上报 ${MAX_STEPS} 步，最终以 QQ 同步结果为准。`}
           </p>
         </section>
         {feedback ? (

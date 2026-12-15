@@ -144,7 +144,7 @@ export function DataSaverSettings() {
       <Card
         title="图片与媒体"
         icon={<Images size={15} strokeWidth={1.8} />}
-        desc="省流量模式生效时按以下设置加载，已有缓存照常使用。"
+        desc="省流量时仍可读取缓存。"
       >
         <Row
           label="聊天图片自动加载"
@@ -165,11 +165,7 @@ export function DataSaverSettings() {
           <BooleanRow key={name} name={name} label={label} />
         ))}
       </Card>
-      <Card
-        title="下载与任务"
-        icon={<Download size={15} strokeWidth={1.8} />}
-        desc="设置省流量期间如何暂停任务，以及限制解除后如何继续。"
-      >
+      <Card title="下载与任务" icon={<Download size={15} strokeWidth={1.8} />}>
         {taskOptions.map(([name, label, desc]) => (
           <BooleanRow key={name} name={name} label={label} desc={desc} />
         ))}

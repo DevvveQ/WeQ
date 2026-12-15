@@ -109,19 +109,19 @@ try {
   await page.evaluate(() => window.notificationQa.reset(true));
   const openMail = page.getByRole('button', { name: '打开这封邮件' });
   await openMail.waitFor();
-  const stackBottomBefore = await page
+  const stackTopBefore = await page
     .locator('.weq-toast-host')
-    .evaluate((stack) => stack.getBoundingClientRect().bottom);
+    .evaluate((stack) => stack.getBoundingClientRect().top);
   await openMail.click();
   const mail = await page.evaluate(() => ({
     arrived: !document.querySelector('.weq-mail-retained').hidden,
     bannerVisible: Boolean(document.querySelector('[aria-label="打开这封邮件"]')),
-    stackBottom: document.querySelector('.weq-toast-host').getBoundingClientRect().bottom,
+    stackTop: document.querySelector('.weq-toast-host').getBoundingClientRect().top,
   }));
   if (!mail.arrived || mail.bannerVisible)
     throw Error(`打开邮箱时应立即收起已点的通知：${JSON.stringify(mail)}`);
-  if (mail.stackBottom !== stackBottomBefore)
-    throw Error(`进入邮箱后其他横幅的底边移动：${stackBottomBefore}px → ${mail.stackBottom}px`);
+  if (mail.stackTop !== stackTopBefore)
+    throw Error(`进入邮箱后其他横幅的顶边移动：${stackTopBefore}px → ${mail.stackTop}px`);
   if (errors.length) throw Error(errors.join('\n'));
   console.log(
     JSON.stringify({

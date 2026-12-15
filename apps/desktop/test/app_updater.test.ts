@@ -364,7 +364,7 @@ describe.each(['win32', 'linux'])('更新安装动作（%s）', (platform) => {
       includePrerelease: true,
       hasUpdate: true,
     });
-    expect(mirrors.resolveBestMirror).toHaveBeenCalledWith(undefined, true, true);
+    expect(mirrors.resolveBestMirror).toHaveBeenCalledWith(undefined, true, true, true);
     await updater.startDownload();
     expect(autoUpdater.allowPrerelease).toBe(true);
     expect(autoUpdater.channel).toBe('beta');

@@ -109,7 +109,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
     .selection-action
   ):not(
     :where(
-      html[data-component-style='qqnt'] button,
+      html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action
@@ -145,7 +145,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
     )
   ):not(
     :where(
-      html[data-component-style='qqnt'] button,
+      html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
       .weq-profile-data-action,
       .weq-profile-section-action,
       .weq-group-text-action
@@ -173,7 +173,7 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
     )
   ):not(:disabled, [aria-disabled='true'], [data-danger]):not(
     :where(
-      html[data-component-style='qqnt'] button,
+      html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
       .weq-rail-button,
       .primary,
       .danger,
@@ -186,6 +186,32 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
   border-color: var(--weq-skin-border);
   background: var(--weq-control-bg, var(--weq-skin-surface));
   color: var(--weq-control-fg, var(--weq-fg-primary));
+}
+
+/* 窗口圆角不传给内层菜单和提示。 */
+@property --weq-window-radius {
+  syntax: '*';
+  inherits: false;
+}
+html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
+  body
+  :is(
+    .weq-dialog-layer:not(.is-popover) > .weq-modal,
+    .weq-overlay-layer > [role='dialog'][aria-modal='true'],
+    .weq-window-layer > .weq-window-surface,
+    .weq-tool-scrim > .weq-tool-modal,
+    .weq-confirm-dialog,
+    .confirm-dialog,
+    .weq-qr-dialog
+  ) {
+  --weq-window-radius: var(--weq-pane-radius, 17px);
+  border-radius: var(--weq-window-radius);
+}
+
+@media (max-width: 650px) {
+  html[data-theme][data-component-style='yunli'] body .weq-tool-scrim > .weq-tool-modal {
+    --weq-window-radius: 0px;
+  }
 }
 
 /* 只给真实浮层加外框。内嵌页面及页面内的结果列表不属于浮层。 */
@@ -235,7 +261,6 @@ html[data-component-style][data-theme]
     .weq-slash-emoji-menu,
     .weq-mf-at-menu,
     .weq-hover-tooltip,
-    .weq-toast,
     [role='menu'],
     .weq-tool-modal
   ):not(
@@ -247,7 +272,7 @@ html[data-component-style][data-theme]
     )
   ) {
   border: var(--weq-skin-popup-border-width) solid var(--weq-skin-border);
-  border-radius: var(--weq-skin-popup-radius);
+  border-radius: var(--weq-window-radius, var(--weq-skin-popup-radius));
   background: var(--weq-skin-popup-surface);
   box-shadow: var(--weq-skin-popup-shadow);
 }
@@ -323,7 +348,7 @@ html[data-component-style='retro'][data-theme]
 
 html[data-component-style][data-theme]:not(
     [data-component-style='classic'],
-    [data-component-style='qqnt']
+    :is([data-component-style='qqnt'], [data-component-style='yunli'])
   )
   body
   :is(
@@ -340,7 +365,7 @@ html[data-component-style][data-theme]:not(
 
 html[data-component-style][data-theme]:not(
     [data-component-style='classic'],
-    [data-component-style='qqnt']
+    :is([data-component-style='qqnt'], [data-component-style='yunli'])
   )
   body
   :is(
@@ -435,21 +460,21 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
 }
 html[data-component-style][data-theme]:not(
     [data-component-style='classic'],
-    [data-component-style='qqnt']
+    :is([data-component-style='qqnt'], [data-component-style='yunli'])
   )
   body
   .weq-directory-scope-menu
   button[aria-checked='true'],
 html[data-component-style][data-theme]:not(
     [data-component-style='classic'],
-    [data-component-style='qqnt']
+    :is([data-component-style='qqnt'], [data-component-style='yunli'])
   )
   body
   .weq-directory-toolbar
   button:hover,
 html[data-component-style][data-theme]:not(
     [data-component-style='classic'],
-    [data-component-style='qqnt']
+    :is([data-component-style='qqnt'], [data-component-style='yunli'])
   )
   body
   .weq-directory-toolbar
@@ -471,7 +496,7 @@ html[data-component-style='retro']
 html[data-component-style][data-theme]:not([data-component-style='classic'])
   body
   :is(.weq-action-soft, .secondary-button, .weq-set-btn):focus-visible:not(
-    :where(html[data-component-style='qqnt'] button)
+    :where(html:is([data-component-style='qqnt'], [data-component-style='yunli']) button)
   ) {
   outline: 2px solid var(--weq-accent-ink);
   outline-offset: 2px;
@@ -567,8 +592,17 @@ html:where([data-weq-layout='single'])[data-density='compact']
 .weq-style-options {
   container-type: inline-size;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+/* 窄窗口保留两列，宽窗口四种风格放在一行。 */
+.weq-style-options:has(> .weq-style-option:nth-child(4)) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (max-width: 535px) {
+  .weq-style-options:has(> .weq-style-option:nth-child(4)) > .weq-style-option {
+    grid-column: span 2;
+  }
 }
 .weq-style-option {
   display: grid;
@@ -666,11 +700,21 @@ html:where([data-weq-layout='single'])[data-density='compact']
 :where(html[data-theme='dark']) .weq-style-preview {
   --weq-preview-canvas: color-mix(in srgb, var(--weq-bg-app) 70%, var(--weq-bg-surface));
 }
-.weq-style-preview[data-component-preview='qqnt'] {
+.weq-style-preview:is([data-component-preview='qqnt'], [data-component-preview='yunli']) {
   --weq-preview-row-radius: var(--weq-skin-input-radius);
   --weq-preview-button-radius: 7px;
   --weq-preview-bubble-radius: 12px;
   --weq-preview-canvas: var(--weq-qqnt-canvas);
+}
+.weq-style-preview[data-component-preview='yunli'] {
+  --weq-preview-row-radius: 9px;
+  --weq-preview-button-radius: 7px;
+  border-radius: 13px;
+  border-color: transparent;
+  background: var(--weq-qqnt-chrome);
+}
+.weq-style-preview[data-component-preview='yunli'] .weq-style-preview-item:not(.is-selected) {
+  background: var(--weq-qqnt-canvas);
 }
 .weq-style-preview[data-component-preview='retro'] {
   --weq-preview-bubble-radius: 0px;
@@ -813,7 +857,8 @@ html:where([data-weq-layout='single'])[data-density='compact']
   color: var(--weq-accent-solid-foreground);
 }
 html[data-theme='dark'] .weq-style-preview-bubble.is-mine,
-[data-component-preview='qqnt'] .weq-style-preview-bubble.is-mine {
+:is([data-component-preview='qqnt'], [data-component-preview='yunli'])
+  .weq-style-preview-bubble.is-mine {
   color: var(--weq-fg-primary);
 }
 .weq-style-preview-bubble::after {
@@ -874,7 +919,7 @@ html[data-theme='dark'] .weq-style-preview-bubble.is-mine,
   }
   html[data-component-style][data-theme]:not(
       [data-component-style='classic'],
-      [data-component-style='qqnt']
+      :is([data-component-style='qqnt'], [data-component-style='yunli'])
     )
     body
     :is(
@@ -887,7 +932,7 @@ html[data-theme='dark'] .weq-style-preview-bubble.is-mine,
     ):hover,
   html[data-component-style][data-theme]:not(
       [data-component-style='classic'],
-      [data-component-style='qqnt']
+      :is([data-component-style='qqnt'], [data-component-style='yunli'])
     )
     body
     :is(

@@ -194,6 +194,7 @@ export const CLIENT_SETTING_FIELDS = (
       'conversation-interaction-badge',
       '会话互动红点',
     ],
+    ['conversation-markers', 'showTypingBadge', 'conversation-typing-badge', '正在输入红点'],
     ...AGGREGATE_BADGE_SETTINGS.filter(([, key]) => key !== 'showGroupAssistantMessageCount').map(
       ([, key, id, label]) => ['conversation-markers', key, id, label] as const,
     ),
