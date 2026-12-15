@@ -1,4 +1,9 @@
-import { observedBackgroundTask } from '../../../shared/task_archive';
+import {
+  backgroundResult,
+  isTaskArchived,
+  observedBackgroundTask,
+} from '../../../shared/task_archive';
+import { taskArchiveStore } from '../../task_archive';
 import { JsonStore, OperationError } from '@weq/service';
 import { z } from 'zod/v3';
 import {
@@ -930,14 +935,28 @@ export const conversationCalendarRouter = router({
   background: procedure.input(requestInput).mutation(({ input }) => {
     const value = entry(input);
     if (value.job.controller.signal.aborted) throw new Error('日历任务已停止，请重新打开日历');
-    if (!value.taskId || !backgroundTasks.snapshot().some((task) => task.id === value.taskId)) {
+    const existingTask = value.taskId
+      ? backgroundTasks.snapshot().find((task) => task.id === value.taskId)
+      : undefined;
+    const appDataRoot = getAppContext().platform?.appDataRoot?.();
+    const configId = value.services.accountConfig.getRecord()?.configId;
+    const existingArchived = Boolean(
+      existingTask &&
+        appDataRoot &&
+        configId &&
+        isTaskArchived(
+          taskArchiveStore(appDataRoot, configId).get(`background:host:${existingTask.id}`),
+          backgroundResult(existingTask),
+        ),
+    );
+    if (!existingTask || existingArchived) {
       value.taskId = backgroundTasks.start({
         name: `会话日历 · ${value.job.month}`,
         display: { action: '统计会话日历', subject: value.job.month, numericSubject: true },
         kind: 'calendar',
         scope: {
           uin: value.session.context.uin,
-          configId: value.services.accountConfig.getRecord()?.configId,
+          configId,
         },
       });
       value.taskKinds = value.job.snapshot(undefined, 0, false, 0).enabledKinds;
@@ -959,7 +978,7 @@ export const conversationCalendarRouter = router({
           updatedAt: now,
           request: {
             expectedAccountUin: value.session.context.uin,
-            expectedAccountConfigId: value.services.accountConfig.getRecord()?.configId,
+            expectedAccountConfigId: configId,
             month: value.job.month,
             targets: value.targets,
             day: value.day,

@@ -6,6 +6,8 @@ import {
   removeCalendarTask,
 } from '../src/main/ipc/routers/conversation_calendar';
 import { backgroundTasks } from '../src/main/background_tasks';
+import { taskArchiveStore } from '../src/main/task_archive';
+import { backgroundResult } from '../src/shared/task_archive';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -118,7 +120,10 @@ vi.mock('../src/main/context/app_context', () => ({
         commonRelationships: fixture.commonRelationships,
       },
     },
-    platform: { native: { ntHelper: { executeSqlBudgeted: () => [] } } },
+    platform: {
+      appDataRoot: () => fixture.root,
+      native: { ntHelper: { executeSqlBudgeted: () => [] } },
+    },
   }),
 }));
 vi.mock('@weq/service/conversation-calendar-sources', () => ({
@@ -421,6 +426,34 @@ it('后台统计取消后提供重试，沿用同一任务且拒绝旧账号动�
   await vi.runAllTimersAsync();
   expect(backgroundTasks.snapshot()).toHaveLength(1);
   expect(backgroundTasks.snapshot()[0]?.status).toBe('completed');
+});
+
+it('已归档的日历任务再次点击后台进行会注册新任务到当前列表', async () => {
+  vi.setSystemTime(new Date('2026-11-09T12:00:00+08:00'));
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-archived-rebackground-'));
+  fixture.read.mockResolvedValue({ rows: [], done: true });
+  const caller = conversationCalendarRouter.createCaller({});
+  const input = { ...binding, month: '2026-11', day: '2026-11-08', targets: [] };
+  const first = await caller.start(input);
+  const { taskId: firstTaskId } = await caller.background({ ...binding, id: first.id });
+  await vi.runAllTimersAsync();
+  const completed = backgroundTasks.snapshot().find((task) => task.id === firstTaskId)!;
+  expect(completed.status).toBe('completed');
+  taskArchiveStore(fixture.root, 'live').update({
+    [`background:host:${firstTaskId}`]: {
+      result: backgroundResult(completed),
+      archivedAt: Date.now(),
+      seen: true,
+    },
+  });
+  const reopened = await caller.start(input);
+  const { taskId: secondTaskId } = await caller.background({ ...binding, id: reopened.id });
+  await vi.runAllTimersAsync();
+  expect(secondTaskId).toBeTruthy();
+  expect(secondTaskId).not.toBe(firstTaskId);
+  expect(backgroundTasks.snapshot().find((task) => task.id === secondTaskId)?.status).toBe(
+    'completed',
+  );
 });
 
 it('personTargets 合并本地成员、漫游缓存与在线共同群，且带 senderFilter 的日历与全量缓存隔离', async () => {

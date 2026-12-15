@@ -15,7 +15,7 @@ import {
   type CalendarControlAction,
 } from '@weq/service/conversation-calendar';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
-import { client } from '../trpc/client';
+import { client, trpc } from '../trpc/client';
 import { beijingDay } from '../lib/messageCalendar';
 import { calendarTargetsWithHiddenMessages } from '../lib/calendarHiddenMessages';
 import { calendarTargetSetKey } from '../lib/calendarSourceRevision';
@@ -81,6 +81,7 @@ export function ConversationOverviewCalendar({
   onClose: () => void;
   onLocate: (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => void;
 }) {
+  const utils = trpc.useUtils?.();
   const [month, setMonth] = useState(() => task?.month ?? beijingDay().slice(0, 7));
   const [day, setDay] = useState(() => task?.day ?? (task ? `${task.month}-01` : beijingDay()));
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
@@ -460,6 +461,7 @@ export function ConversationOverviewCalendar({
     backgroundIds.current.add(id);
     try {
       await client.account.calendarOverview.background.mutate({ ...binding, id });
+      void utils?.backgroundTasks?.list?.invalidate?.();
       if (live.current && latestId.current === id) onClose();
     } catch (failure) {
       backgroundIds.current.delete(id);

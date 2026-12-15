@@ -30,6 +30,7 @@ const fixture = vi.hoisted(() => ({
   dayPreview: vi.fn(),
   background: vi.fn(),
   control: vi.fn(),
+  invalidateBackgroundTasks: vi.fn(),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
@@ -46,7 +47,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     },
   },
   trpc: {
-    useUtils: () => ({}),
+    useUtils: () => ({
+      backgroundTasks: { list: { invalidate: fixture.invalidateBackgroundTasks } },
+    }),
     bootstrap: {
       getSettings: {
         useQuery: () => ({ data: undefined }),
@@ -155,6 +158,7 @@ beforeEach(() => {
     nextCursor: null,
   });
   fixture.control.mockReset().mockImplementation(async () => structuredClone(state));
+  fixture.invalidateBackgroundTasks.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -351,6 +355,7 @@ it('后台进行复用当前月份任务，关闭日历不再取消；普通关�
     await tick();
     expect(fixture.background).toHaveBeenCalledTimes(1);
     expect(fixture.background.mock.calls[0]?.[0].id).toBe('job-1');
+    expect(fixture.invalidateBackgroundTasks).toHaveBeenCalledTimes(1);
   } finally {
     view.close();
   }
@@ -368,6 +373,7 @@ it('后台交接失败时显示错误，直接关闭仍然停止任务', async (
     await tick();
     expect(view.host.textContent).toContain('交接失败');
     expect(button.disabled).toBe(false);
+    expect(fixture.invalidateBackgroundTasks).not.toHaveBeenCalled();
   } finally {
     view.close();
   }
