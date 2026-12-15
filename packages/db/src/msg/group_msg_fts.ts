@@ -57,8 +57,8 @@ export class GroupMsgFtsDb {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
   }
 
-  regexRows(before?: string) {
-    return readRegexRows(this.qq, 'group_msg_fts', before);
+  regexRows(before?: string, options?: Parameters<typeof readRegexRows>[3]) {
+    return readRegexRows(this.qq, 'group_msg_fts', before, options);
   }
 
   searchRecordCandidates(

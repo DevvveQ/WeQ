@@ -440,42 +440,135 @@ export class MsgService {
   ) {
     if (filter.regex && filter.keyword) {
       const plain = { ...filter, keyword: undefined, regex: false };
+      const recalls = await this.recallMapFor(kind, conv);
+      const matches = compileMessageFilter(plain);
       return withMessageRegex(
         filter.keyword,
         async (match) => {
-          const found: Awaited<ReturnType<MsgService['browsePlain']>>['items'] = [];
+          const items: Array<RenderGroupMsg | RenderC2cMsg> = [];
           let scanned = 0;
           let next = cursor;
-          for (;;) {
+          let hasMore = true;
+          let scannedTime: number | undefined;
+          const MAX_REGEX_SCAN = 3200;
+          while (items.length < limit && scanned < MAX_REGEX_SCAN) {
             signal?.throwIfAborted();
-            const positions: Array<{ time: number; rowId: string }> = [];
-            const page = await this.browsePlain(kind, conv, plain, next, 160, false, positions);
-            const hits = await match(page.items.map((row) => row.content));
-            for (const [index, row] of page.items.entries()) {
-              if (!hits[index]) continue;
-              found.push(row);
-              if (found.length === limit) {
-                const hasMore = page.hasMore || index + 1 < page.items.length;
-                return {
-                  ...page,
-                  items: found,
-                  scanned: scanned + index + 1,
-                  hasMore,
-                  cursor: hasMore ? positions[index]! : null,
-                  scannedTime: Number(row.sendTime),
-                };
+            const batchSize = Math.min(160, MAX_REGEX_SCAN - scanned);
+            const page =
+              kind === 'group'
+                ? await this.session.groupMsgs.browseRows(conv, plain, next, batchSize)
+                : await this.c2cDbFor(conv).browseRows(
+                    this.c2cPartition(conv),
+                    plain,
+                    next,
+                    batchSize,
+                  );
+            if (!page.length) {
+              hasMore = false;
+              break;
+            }
+            type Candidate = {
+              row: (typeof page)[number];
+              pos: { time: number; rowId: string };
+              scannedAt: number;
+              scannedTime: number | undefined;
+              text: string;
+              rendered?: RenderGroupMsg | RenderC2cMsg;
+            };
+            const candidates: Candidate[] = [];
+            for (const row of page) {
+              scanned++;
+              const time = Number(row.time);
+              if (time > 0) scannedTime = time;
+              next = { time, rowId: row.rowId };
+              if (!row.body) continue;
+              const key = `${kind}:${conv}:${row.rowId}`;
+              const cached = this.recordSearchIndex.get(key, row.body);
+              if (cached !== undefined) {
+                if (cached) {
+                  candidates.push({
+                    row,
+                    pos: next,
+                    scannedAt: scanned,
+                    scannedTime,
+                    text: cached,
+                  });
+                }
+                continue;
+              }
+              const rendered =
+                kind === 'group'
+                  ? this.renderGroupWithState(row.decode() as GroupMsg, recalls)
+                  : this.renderC2cWithState(row.decode() as C2cMsg, recalls);
+              if (!matches(rendered)) continue;
+              const text = messageSearchText(rendered.elements);
+              this.recordSearchIndex.set(key, row.body, text);
+              if (text) {
+                candidates.push({
+                  row,
+                  pos: next,
+                  scannedAt: scanned,
+                  scannedTime,
+                  text,
+                  rendered,
+                });
               }
             }
-            scanned += page.scanned;
-            if (!page.cursor || found.length || scanned >= 3200)
-              return { ...page, items: found, scanned };
-            next = page.cursor;
+            const hits = await match(candidates.map((c) => c.text));
+            let reachedLimit = false;
+            for (const [idx, candidate] of candidates.entries()) {
+              if (!hits[idx]) continue;
+              const rendered =
+                candidate.rendered ??
+                (kind === 'group'
+                  ? this.renderGroupWithState(candidate.row.decode() as GroupMsg, recalls)
+                  : this.renderC2cWithState(candidate.row.decode() as C2cMsg, recalls));
+              if (!candidate.rendered && !matches(rendered)) continue;
+              items.push(rendered);
+              if (items.length === limit) {
+                const moreInPage = candidate.pos.rowId !== page.at(-1)?.rowId;
+                const pageWasFull = page.length >= batchSize;
+                hasMore = moreInPage || pageWasFull;
+                next = hasMore ? candidate.pos : undefined;
+                scanned = candidate.scannedAt;
+                scannedTime = candidate.scannedTime;
+                reachedLimit = true;
+                break;
+              }
+            }
+            if (reachedLimit) break;
+            if (page.length < batchSize && next?.rowId === page.at(-1)?.rowId) {
+              hasMore = false;
+              break;
+            }
+            if (firstPage && items.length > 0) break;
           }
+          const hydrated = await this.hydrateBrowsedItems(items);
+          return {
+            items: hydrated,
+            cursor: hasMore && next ? next : null,
+            hasMore,
+            scanned,
+            scannedTime,
+          };
         },
         signal,
       );
     }
     return this.browsePlain(kind, conv, filter, cursor, limit, firstPage);
+  }
+
+  private async hydrateBrowsedItems(items: Array<RenderGroupMsg | RenderC2cMsg>) {
+    if (!items.length) return [];
+    const profiles = await this.session.profileInfo
+      .profilesByUids([...new Set(items.map((m) => m.senderUid))])
+      .catch(() => []);
+    const names = new Map(profiles.map((p) => [p.uid, p.remark || p.nick]));
+    return items.map((m) => ({
+      ...m,
+      senderName: names.get(m.senderUid) || String(m.senderUin),
+      content: elementsToText(m.elements),
+    }));
   }
 
   private async browsePlain(
@@ -485,7 +578,6 @@ export class MsgService {
     cursor: { time: number; rowId: string } | undefined,
     limit: number,
     firstPage: boolean,
-    positions?: Array<{ time: number; rowId: string }>,
   ) {
     const items: Array<RenderGroupMsg | RenderC2cMsg> = [];
     let scanned = 0;
@@ -526,7 +618,6 @@ export class MsgService {
           if (!text.includes(keyword)) continue;
         }
         items.push(rendered);
-        positions?.push(next);
         if (items.length === limit) break;
       }
       if (page.length < batchSize && next?.rowId === page.at(-1)?.rowId) {
@@ -535,16 +626,8 @@ export class MsgService {
       }
       if (firstPage && items.length) break;
     }
-    const profiles = await this.session.profileInfo
-      .profilesByUids([...new Set(items.map((m) => m.senderUid))])
-      .catch(() => []);
-    const names = new Map(profiles.map((p) => [p.uid, p.remark || p.nick]));
     return {
-      items: items.map((m) => ({
-        ...m,
-        senderName: names.get(m.senderUid) || String(m.senderUin),
-        content: elementsToText(m.elements),
-      })),
+      items: await this.hydrateBrowsedItems(items),
       cursor: hasMore ? next : null,
       scannedTime,
       scanned,

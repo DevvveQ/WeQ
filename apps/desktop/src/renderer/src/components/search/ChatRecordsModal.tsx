@@ -15,6 +15,11 @@ import {
   type ReactElement,
 } from 'react';
 import { CalendarDays, LocateFixed, Regex, Search, SearchX, X } from 'lucide-react';
+import {
+  compileMessageRegex,
+  MESSAGE_REGEX_MAX_LENGTH,
+  validateMessageRegexPattern,
+} from '@weq/service/regex-search-pattern';
 import { ChatRecordsHeader } from './ChatRecordsHeader';
 import { RecordSearchCalendar } from './RecordSearchCalendar';
 import { RecordSenderAvatar, RecordSenderPicker, type RecordSender } from './RecordSenderPicker';
@@ -159,6 +164,11 @@ export function ChatRecordsModal({
   const keyword = embeddedKeyword ?? localKeyword;
   const [regex, setRegex] = useState(false);
   const trimmedKeyword = regex ? keyword : keyword.trim();
+  const regexValidation = useMemo(
+    () => (regex && trimmedKeyword ? validateMessageRegexPattern(trimmedKeyword) : null),
+    [regex, trimmedKeyword],
+  );
+  const regexError = regexValidation && !regexValidation.ok ? regexValidation.error : '';
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [senderOpen, setSenderOpen] = useState(false);
   const calendarAnchor = useRef<HTMLButtonElement>(null);
@@ -521,6 +531,17 @@ export function ChatRecordsModal({
       setMsgLoading(false);
       return;
     }
+    if (regexError) {
+      msgRunRef.current = null;
+      localMatches.current = [];
+      setMessages([]);
+      setMsgTotal(0);
+      setBrowseHasMore(false);
+      setMsgLoading(false);
+      setMsgError(regexError);
+      setSettledFilter(filter);
+      return;
+    }
     // 筛选切换时滚动回调仍可能看到上一轮的分页状态，首屏和续页共用这个同步标记。
     const run = { controller: new AbortController(), requestPending: !localMode };
     const { signal } = run.controller;
@@ -528,10 +549,13 @@ export function ChatRecordsModal({
     const cancel = () => run.controller.abort();
     if (localMode) {
       const selectedSenders = new Set(filter.senders);
-      const keyword = filter.keyword?.toLocaleLowerCase();
+      const regexMatcher =
+        filter.regex && filter.keyword ? compileMessageRegex(filter.keyword, 'iu') : null;
+      const keyword = filter.regex ? undefined : filter.keyword?.toLocaleLowerCase();
       const rows = localRows.filter((message) => {
         const time = Number(message.sendTime);
         return (
+          (!regexMatcher || regexMatcher.test(message.content)) &&
           (!keyword || message.content.toLocaleLowerCase().includes(keyword)) &&
           (filter.start == null || time >= filter.start) &&
           (filter.end == null || time <= filter.end) &&
@@ -580,7 +604,7 @@ export function ChatRecordsModal({
         setMsgTotal(r.total ?? r.items.length);
       })
       .catch((err) => {
-        if (!signal.aborted) setMsgError(String(err));
+        if (!signal.aborted) setMsgError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
         run.requestPending = false;
@@ -590,7 +614,7 @@ export function ChatRecordsModal({
         }
       });
     return cancel;
-  }, [hasSearch, filter, localRows, localMode, queryMessages, browsingRecent]);
+  }, [hasSearch, regexError, filter, localRows, localMode, queryMessages, browsingRecent]);
 
   const loadMoreMessages = useCallback(() => {
     if (localSource) {
@@ -615,7 +639,7 @@ export function ChatRecordsModal({
         setMsgTotal(r.total ?? resultMessages.length + r.items.length);
       })
       .catch((err) => {
-        if (!signal.aborted) setMsgError(String(err));
+        if (!signal.aborted) setMsgError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
         run.requestPending = false;
@@ -899,11 +923,12 @@ export function ChatRecordsModal({
   const mediaType = category === 'media' || category === 'emoji' ? category : undefined;
   const highlightRichText = useRecordMatchHighlight(
     msgScrollRef,
-    hasSearch && !regex && !mediaType && !suspended ? trimmedKeyword : '',
+    hasSearch && !regexError && !mediaType && !suspended ? trimmedKeyword : '',
+    regex,
   );
   const highlighter = useMemo(
-    () => createSearchHighlighter(regex ? '' : trimmedKeyword),
-    [regex, trimmedKeyword],
+    () => createSearchHighlighter(regexError ? '' : trimmedKeyword, { regex }),
+    [regex, regexError, trimmedKeyword],
   );
   if (suspended) return null;
   const dateLabel = startDay
@@ -987,7 +1012,7 @@ export function ChatRecordsModal({
             <input
               type="search"
               value={keyword}
-              maxLength={regex ? 256 : 512}
+              maxLength={regex ? MESSAGE_REGEX_MAX_LENGTH : 512}
               aria-label="搜索本会话"
               onChange={(event) => {
                 setKeyword(event.target.value);
@@ -997,7 +1022,7 @@ export function ChatRecordsModal({
               placeholder={regex ? '输入正则表达式' : '搜索本会话'}
               data-weq-autofocus
             />
-            {fixed && !localSource && (
+            {fixed && (
               <button
                 type="button"
                 className="weq-regex-toggle"

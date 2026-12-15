@@ -7424,6 +7424,9 @@ function MainWorkspace(): ReactElement {
   const [regexSearch, setRegexSearch] = useState(false);
   const searchQuery = shell.query.trim();
   const searchAccountKey = noticeAccountKey || openedUin;
+  useEffect(() => {
+    setRegexSearch(false);
+  }, [searchAccountKey]);
   const [searchResourceGroup, setSearchResourceGroup] = useState<{
     accountKey: string;
     resource: 'group-files' | 'group-albums';
@@ -12554,9 +12557,11 @@ function MainWorkspace(): ReactElement {
                 <RegexResults
                   pattern={shell.query}
                   binding={pinSession.binding ?? undefined}
-                  label={(id) => {
+                  label={(id, kind) => {
                     const row = recentContactsByUid.get(id);
-                    return row?.targetRemark || row?.targetDisplayName || id;
+                    if (row) return row.targetRemark || row.targetDisplayName || id;
+                    if (kind === 'group') return groupNameByCode.get(id) || id;
+                    return id;
                   }}
                   open={(hit) => {
                     dismissGlobalSearch();

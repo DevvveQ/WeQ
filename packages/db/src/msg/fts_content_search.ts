@@ -10,18 +10,42 @@ import { toBigint, toStr } from './util';
 import type { SourceMsgSearchDb, SourceSearchPartition } from './source_search';
 import type { FtsRecordBounds } from './fts_record_candidates';
 
-/** 正则不走 LIKE，按 rowid 向前分页，避免深 OFFSET 和返回整库文本。 */
+export interface ReadRegexRowsOptions {
+  partition?: SourceSearchPartition;
+  bounds?: FtsRecordBounds;
+  limit?: number;
+}
+
+/** 正则不走 LIKE，按 rowid 向前分页并纳入后台低优先级调度，支持复用会话分区与时间/发送者过滤。 */
 export async function readRegexRows(
   db: QqDb,
   table: 'buddy_msg_fts' | 'group_msg_fts',
   before?: string,
+  options: ReadRegexRowsOptions = {},
 ) {
-  const rows = await db.query(
-    'SELECT "40001","40010","40021","40020","41701","40050","41702","40003",rowid FROM ' +
-      table +
-      (before ? ' WHERE rowid < ?' : '') +
-      ' ORDER BY rowid DESC LIMIT 256',
-    before ? [BigInt(before)] : [],
+  const signal = databaseRequestSignal();
+  const limit = Math.max(1, Math.min(options.limit ?? 256, 512));
+  const boundSql = buildBoundsFilters(options.bounds, false);
+  const clauses: string[] = [];
+  const args: SqlValue[] = [...boundSql.args];
+  if (options.partition) {
+    clauses.push(`"${options.partition.column}" = ?`);
+    args.push(options.partition.value);
+  }
+  clauses.push(...boundSql.clauses);
+  if (before) {
+    clauses.push('rowid < ?');
+    args.push(BigInt(before));
+  }
+  const prefix = boundSql.ctes.length ? `WITH ${boundSql.ctes.join(', ')} ` : '';
+  const where = clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '';
+  const sql =
+    `${prefix}SELECT "40001","40010","40021","40020","41701","40050","41702","40003",rowid FROM ${table}` +
+    `${where} ORDER BY rowid DESC LIMIT ${limit}`;
+  const rows = await withDatabasePriority(
+    'background',
+    () => withDatabaseWorkload('bulk', () => db.query(sql, args)),
+    signal,
   );
   return rows.map((row) => ({ ...ftsRowToHit(row), rowId: String(row[8]) }));
 }

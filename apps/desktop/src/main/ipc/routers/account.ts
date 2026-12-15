@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
 import { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES, OperationError } from '@weq/service';
+import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
 import { qqActionUnavailable } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 
@@ -4086,7 +4087,7 @@ export const accountRouter = router({
   regexMessages: procedure
     .input(
       exportAccountBindingInput.required().extend({
-        pattern: z.string().min(1).max(256),
+        pattern: z.string().min(1).max(MESSAGE_REGEX_MAX_LENGTH),
         kind: z.enum(['group', 'c2c']),
         before: z
           .string()
@@ -4105,7 +4106,47 @@ export const accountRouter = router({
         databaseRequestSignal(),
       );
       if (current() !== services) throw new Error('账号或数据源已切换');
-      return result;
+      const uniqueConvs = [...new Set(result.hits.map((h) => h.conv).filter(Boolean))];
+      const convMeta = new Map<string, { name?: string; uin?: string; avatarUrl?: string }>();
+      if (uniqueConvs.length) {
+        if (input.kind === 'c2c') {
+          const profiles = await services.profile.profilesByUids(uniqueConvs).catch(() => []);
+          for (const profile of profiles) {
+            convMeta.set(profile.uid, {
+              name: profile.remark || profile.nick || undefined,
+              uin: profile.uin ? String(profile.uin) : undefined,
+              avatarUrl: profile.avatarUrl || undefined,
+            });
+          }
+        } else {
+          await Promise.all(
+            uniqueConvs.map(async (code) => {
+              if (!/^\d+$/.test(code)) return;
+              const detail = await services.groupInfo
+                .getGroupDetail(BigInt(code))
+                .catch(() => null);
+              if (detail) {
+                convMeta.set(code, {
+                  name: detail.remark || detail.groupName || undefined,
+                });
+              }
+            }),
+          );
+        }
+      }
+      if (current() !== services) throw new Error('账号或数据源已切换');
+      return {
+        ...result,
+        hits: result.hits.map((hit) => {
+          const meta = convMeta.get(hit.conv);
+          return {
+            ...hit,
+            convName: meta?.name,
+            convUin: meta?.uin,
+            convAvatar: meta?.avatarUrl,
+          };
+        }),
+      };
     }),
 
   browseConversation: procedure

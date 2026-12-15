@@ -71,6 +71,7 @@
     "./roaming-timeline": "./src/common/roaming_timeline.ts",
     "./gap-history": "./src/account/gap_history.ts",
     "./search-policy": "./src/account/search_policy.ts",
+    "./regex-search-pattern": "./src/common/regex_search_pattern.ts",
     "./report-time": "./src/account/annual_report/time.ts",
     "./report-assets": "./src/account/annual_report/report-assets.ts",
     "./report-mate": "./src/account/annual_report/report-mate.ts",

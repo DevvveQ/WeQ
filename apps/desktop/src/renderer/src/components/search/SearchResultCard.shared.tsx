@@ -1,6 +1,7 @@
 /** Renders one unified-search hit as a card (dropdown row + "more" modal row). */
 
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
+import { compileMessageRegex } from '@weq/service/regex-search-pattern';
 import { Fragment, type ReactElement } from 'react';
 
 /** Group avatar CDN: https://p.qlogo.cn/gh/<code>/<code>/0 */
@@ -87,14 +88,41 @@ export function fileExtIcon(fileName: string): string {
   return map[ext] ?? 'unknown.png';
 }
 
-export function createSearchHighlighter(keyword: string, matchPinyin = false) {
-  const needle = keyword.trim();
-  const literal = needle && new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-  const pinyin = matchPinyin ? createPinyinMatcher(needle) : undefined;
+const MAX_REGEX_HIGHLIGHT_TEXT = 16_384;
+const MAX_REGEX_HIGHLIGHT_MATCHES = 64;
+
+export function createSearchHighlighter(
+  keyword: string,
+  options: boolean | { matchPinyin?: boolean; regex?: boolean } = false,
+) {
+  const matchPinyin = typeof options === 'boolean' ? options : Boolean(options.matchPinyin);
+  const regexMode = typeof options === 'object' && Boolean(options.regex);
+  const needle = regexMode ? keyword : keyword.trim();
+  const pattern = !needle
+    ? null
+    : regexMode
+      ? compileMessageRegex(needle, 'giu')
+      : new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+  const pinyin = !regexMode && matchPinyin ? createPinyinMatcher(needle) : undefined;
   const findRanges = (text: string): readonly (readonly [number, number])[] => {
-    if (!literal) return [];
+    if (!pattern || !text) return [];
+    if (regexMode) {
+      const sample =
+        text.length > MAX_REGEX_HIGHLIGHT_TEXT ? text.slice(0, MAX_REGEX_HIGHLIGHT_TEXT) : text;
+      const matcher = new RegExp(pattern.source, pattern.flags);
+      const ranges: Array<readonly [number, number]> = [];
+      for (let match = matcher.exec(sample); match !== null; match = matcher.exec(sample)) {
+        if (match[0].length > 0) {
+          ranges.push([match.index, match.index + match[0].length] as const);
+          if (ranges.length >= MAX_REGEX_HIGHLIGHT_MATCHES) break;
+        } else {
+          matcher.lastIndex += 1;
+        }
+      }
+      return ranges;
+    }
     const matches = Array.from(
-      text.matchAll(literal),
+      text.matchAll(pattern),
       ({ index, 0: match }) => [index, index + match.length] as const,
     );
     return matches.length ? matches : (pinyin?.findRanges(text) ?? []);
