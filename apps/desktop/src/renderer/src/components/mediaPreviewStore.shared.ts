@@ -1,5 +1,36 @@
+import { createContext } from 'react';
 import { create } from 'zustand';
+import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
 import type { MediaPreviewOptions } from './mediaPreviewTypes';
+
+export type PreviewWindowHeaderState = {
+  title: string;
+  count?: string;
+};
+
+export const MediaPreviewWindowHeaderContext = createContext<
+  ((next: PreviewWindowHeaderState) => void) | null
+>(null);
+
+export function formatPreviewWindowTitle(title: string, count?: string): string {
+  const trimmedTitle = title.trim();
+  const trimmedCount = count?.trim();
+  if (!trimmedTitle) return trimmedCount || IMAGE_PREVIEW_WINDOW.title;
+  return trimmedCount ? `${trimmedTitle} · ${trimmedCount}` : trimmedTitle;
+}
+
+export function initialPreviewWindowHeader(session?: PreviewSession): PreviewWindowHeaderState {
+  if (!session) return { title: IMAGE_PREVIEW_WINDOW.title };
+  const index = session.initialKey
+    ? session.items.findIndex((item) => item.key === session.initialKey)
+    : (session.initialIndex ?? 0);
+  const safeIndex = index >= 0 && index < session.items.length ? index : 0;
+  const item = session.items[safeIndex];
+  if (!item) return { title: session.label ?? '媒体预览' };
+  const title = item.title || session.label || (item.kind === 'image' ? '图片预览' : '视频预览');
+  const count = `${safeIndex + 1} / ${session.items.length}${session.hasOlder || session.hasNewer ? ' · 已加载，可继续浏览' : ''}${item.isLivePhoto ? ' · 实况' : ''}`;
+  return { title, count };
+}
 
 type OpenMediaPreviewOptions = Omit<MediaPreviewOptions, 'onClose'> & { onClose?: () => void };
 export type PreviewSession = MediaPreviewOptions & { id: number; detached: boolean };

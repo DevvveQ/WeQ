@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,10 @@ import { useViewState } from '../state/view';
 import { useRenderDocument } from '../lib/renderDocument';
 import { fadeRemovedSurface } from '../lib/surfaceExit';
 import { prepareMediaPreviewExit } from '../lib/mediaPreviewExit';
+import {
+  MediaPreviewWindowHeaderContext,
+  formatPreviewWindowTitle,
+} from './mediaPreviewStore.shared';
 import '../styles/unified-media-preview.css';
 
 const ownershipEvent = 'weq-media-preview-open';
@@ -52,9 +57,17 @@ export function MediaPreviewShell({
 }) {
   const contextDocument = useRenderDocument();
   const ownerDocument = suppliedDocument ?? contextDocument;
+  const updateWindowHeader = useContext(MediaPreviewWindowHeaderContext);
+  const standaloneWindow = Boolean(updateWindowHeader);
+  const countText = typeof count === 'string' ? count : undefined;
   const root = useMemo(() => ({ current: null as HTMLDivElement | null }), [ownerDocument]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  useLayoutEffect(() => {
+    if (!active || !updateWindowHeader) return;
+    ownerDocument.title = formatPreviewWindowTitle(title, countText);
+    updateWindowHeader({ title, count: countText });
+  }, [active, updateWindowHeader, ownerDocument, title, countText]);
   const account = useViewState((state) => state.openedUin);
   const previousAccount = useRef(account);
   useLayoutEffect(() => {
@@ -159,23 +172,25 @@ export function MediaPreviewShell({
       style={{ zIndex: layer, display: active ? undefined : 'none' }}
       onKeyDown={onKeyDown}
     >
-      <header className="weq-preview-header">
-        <span className="weq-preview-title" title={title}>
-          {title}
-        </span>
-        <span className="weq-preview-count" aria-live="polite">
-          <span className="weq-number weq-number-inherit">{count}</span>
-        </span>
-        <button
-          type="button"
-          className="weq-lightbox-close"
-          aria-label="关闭预览"
-          title="关闭预览"
-          onClick={onClose}
-        >
-          <X size={22} />
-        </button>
-      </header>
+      {!standaloneWindow ? (
+        <header className="weq-preview-header">
+          <span className="weq-preview-title" title={title}>
+            {title}
+          </span>
+          <span className="weq-preview-count" aria-live="polite">
+            <span className="weq-number weq-number-inherit">{count}</span>
+          </span>
+          <button
+            type="button"
+            className="weq-lightbox-close"
+            aria-label="关闭预览"
+            title="关闭预览"
+            onClick={onClose}
+          >
+            <X size={22} />
+          </button>
+        </header>
+      ) : null}
       <div
         className="weq-preview-viewport"
         onPointerDown={onMediaPointerDown}

@@ -74,16 +74,16 @@ body:has(.weq-account-section-tools:not([hidden], [hidden] *))
   max-height: calc(100dvh - 80px);
 }
 
-/* 独立图片预览窗顶栏高度 56px，横幅从关闭按钮下方展开，不挡住关闭操作。 */
+/* 独立图片预览窗已移除内部顶栏，横幅从窗口顶部或自定义标题栏下方展开。 */
 body.weq-image-preview-window .weq-toast-host:not(.is-bottom-to-top) {
-  top: calc(56px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
-  max-height: calc(100dvh - 64px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
+  top: var(--weq-window-safe-top, env(safe-area-inset-top, 0px));
+  max-height: calc(100dvh - 8px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
 }
 html[data-custom-window-controls]
   body.weq-image-preview-window
   .weq-toast-host:not(.is-bottom-to-top) {
-  top: calc(88px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
-  max-height: calc(100dvh - 96px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
+  top: calc(32px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
+  max-height: calc(100dvh - 40px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
 }
 
 .weq-toast-host .weq-toast {

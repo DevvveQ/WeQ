@@ -90,14 +90,15 @@ export function mirrorCompositionStyles(
   titleText = 'WeQ · 合成聊天记录',
   bodyClass = 'weq-composition-window-body',
 ): () => void {
-  target.title = titleText;
+  if (!target.title) target.title = titleText;
   const sync = () => {
+    const currentTitle = target.title || titleText;
     const head = target.createDocumentFragment();
     const base = target.createElement('base');
     base.href = source.baseURI;
     head.append(base);
     const title = target.createElement('title');
-    title.textContent = titleText;
+    title.textContent = currentTitle;
     head.append(title);
     for (const element of source.head.querySelectorAll('style, link[rel="stylesheet"]'))
       head.append(target.importNode(element, true));

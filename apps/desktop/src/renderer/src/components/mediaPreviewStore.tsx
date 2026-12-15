@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Minus, RefreshCw, Square, X } from 'lucide-react';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
@@ -10,9 +10,12 @@ import { LoadingIndicator } from './LoadingIndicator';
 import { ToastHost } from './Toast';
 import '../styles/window-controls.css';
 import {
+  MediaPreviewWindowHeaderContext,
+  initialPreviewWindowHeader,
   usePreviews,
   type PreviewComponent,
   type PreviewSession,
+  type PreviewWindowHeaderState,
   loadedPreview,
   loadPreview,
   closeMediaPreview,
@@ -22,6 +25,17 @@ export function MediaPreviewHost() {
   const sessions = usePreviews((state) => state.sessions);
   const main = sessions.get(document);
   const imageWindow = useImageWindow(main);
+  const [windowHeader, setWindowHeader] = useState<PreviewWindowHeaderState>(() =>
+    initialPreviewWindowHeader(main),
+  );
+  const updateWindowHeader = useCallback((next: PreviewWindowHeaderState) => {
+    setWindowHeader((current) =>
+      current.title === next.title && current.count === next.count ? current : next,
+    );
+  }, []);
+  useLayoutEffect(() => {
+    setWindowHeader(initialPreviewWindowHeader(main));
+  }, [main]);
   const [Preview, setPreview] = useState<PreviewComponent | undefined>(() => loadedPreview);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -55,41 +69,54 @@ export function MediaPreviewHost() {
       {[...sessions.values()].map((session) => {
         const target = session === main ? imageWindow : session.ownerDocument;
         if (!target) return null;
+        const standaloneWindow = session === main && target !== document;
+        const loadingHeader = initialPreviewWindowHeader(session);
         return (
           <RenderDocumentContext.Provider key={session.id} value={target}>
-            {target !== document ? <ImagePreviewWindowHeader ownerDocument={target} /> : null}
-            {target !== document ? <ToastHost ownerDocument={target} /> : null}
-            {Preview ? (
-              <Preview
-                key={session.id}
-                {...session}
-                ownerDocument={target}
-                onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
-              />
-            ) : (
-              <MediaPreviewShell
-                key={session.id}
-                title={session.label ?? '媒体预览'}
-                active={session.active}
-                ownerDocument={target}
-                onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
-              >
-                <div className="weq-panel-loading" role={failed ? 'alert' : 'status'}>
-                  {failed ? (
-                    <button
-                      type="button"
-                      className="weq-set-btn"
-                      onClick={() => setRetry((value) => value + 1)}
-                    >
-                      <RefreshCw size={16} aria-hidden />
-                      重新加载预览
-                    </button>
-                  ) : (
-                    <LoadingIndicator />
-                  )}
-                </div>
-              </MediaPreviewShell>
-            )}
+            <MediaPreviewWindowHeaderContext.Provider
+              value={standaloneWindow ? updateWindowHeader : null}
+            >
+              {standaloneWindow ? (
+                <ImagePreviewWindowHeader
+                  ownerDocument={target}
+                  title={windowHeader.title}
+                  count={windowHeader.count}
+                />
+              ) : null}
+              {target !== document ? <ToastHost ownerDocument={target} /> : null}
+              {Preview ? (
+                <Preview
+                  key={session.id}
+                  {...session}
+                  ownerDocument={target}
+                  onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
+                />
+              ) : (
+                <MediaPreviewShell
+                  key={session.id}
+                  title={loadingHeader.title}
+                  count={loadingHeader.count}
+                  active={session.active}
+                  ownerDocument={target}
+                  onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
+                >
+                  <div className="weq-panel-loading" role={failed ? 'alert' : 'status'}>
+                    {failed ? (
+                      <button
+                        type="button"
+                        className="weq-set-btn"
+                        onClick={() => setRetry((value) => value + 1)}
+                      >
+                        <RefreshCw size={16} aria-hidden />
+                        重新加载预览
+                      </button>
+                    ) : (
+                      <LoadingIndicator />
+                    )}
+                  </div>
+                </MediaPreviewShell>
+              )}
+            </MediaPreviewWindowHeaderContext.Provider>
           </RenderDocumentContext.Provider>
         );
       })}
@@ -122,7 +149,15 @@ function useImageWindow(session?: PreviewSession) {
   return popup && !popup.closed ? popup.document : null;
 }
 
-function ImagePreviewWindowHeader({ ownerDocument }: { ownerDocument: Document }) {
+function ImagePreviewWindowHeader({
+  ownerDocument,
+  title,
+  count,
+}: {
+  ownerDocument: Document;
+  title: string;
+  count?: string;
+}) {
   const control = (action: 'minimize' | 'toggle-maximize' | 'close') => {
     const ipc = window.electron?.ipcRenderer;
     if (ipc) ipc.send('tool-window:control', IMAGE_PREVIEW_WINDOW.name, action);
@@ -133,7 +168,16 @@ function ImagePreviewWindowHeader({ ownerDocument }: { ownerDocument: Document }
       className="weq-native-window-header weq-image-preview-window-header"
       onDoubleClick={() => control('toggle-maximize')}
     >
-      <span>{IMAGE_PREVIEW_WINDOW.title}</span>
+      <div className="weq-image-preview-window-meta">
+        <span className="weq-image-preview-window-title" title={title}>
+          {title}
+        </span>
+        {count ? (
+          <span className="weq-image-preview-window-count" aria-live="polite">
+            <span className="weq-number weq-number-inherit">{count}</span>
+          </span>
+        ) : null}
+      </div>
       <div className="app-title-bar-actions">
         <button
           type="button"

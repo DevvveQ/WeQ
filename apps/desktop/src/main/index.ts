@@ -1064,6 +1064,7 @@ function registerApplicationToolWindows(win: BrowserWindow, runtime: AccountRunt
             .catch(() => undefined);
         };
         child.webContents.on('dom-ready', markCustomControls);
+        child.webContents.on('did-finish-load', markCustomControls);
         markCustomControls();
       }
       const focusPopup = () => {
