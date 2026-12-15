@@ -58,7 +58,8 @@ export function ChatMediaGallery({
   const latest = useRef(getItems);
   latest.current = getItems;
   useEffect(() => {
-    handle.current?.update(getItems());
+    // 未打开预览时不计算整窗媒体，只有已打开的预览需要跟随消息更新。
+    if (handle.current) handle.current.update(getItems());
   }, [getItems]);
   useEffect(
     () => () => {
