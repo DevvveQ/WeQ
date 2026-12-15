@@ -6,6 +6,7 @@ import { useContext, useMemo, type ReactElement, type ReactNode } from 'react';
 import { create, useStore, type StoreApi } from 'zustand';
 import { NOTIFICATION_GROUPS, type NotificationEvent } from '@weq/service/notification-settings';
 import { publishNotificationSystem } from '../lib/notificationPolicy';
+import { useRenderDocument } from '../lib/renderDocument';
 import { taskNotificationPresented } from '../lib/taskNotificationPresentation';
 import {
   NotificationSourceContext,
@@ -48,6 +49,8 @@ interface MessageBannerTarget {
 export interface Toast {
   id: number;
   appWide?: boolean;
+  /** 仅在独立子窗口内展示时指向该子窗口文档；主窗口横幅省略。 */
+  ownerDocument?: Document;
   onManualDismiss?: () => void;
   event: NotificationEvent;
   /** 任务身份独立于导航来源，专用进度可继续提供会话等快捷入口。 */
@@ -109,6 +112,7 @@ interface ToastStore {
   push(input: {
     appWide?: boolean;
     account?: ToastAccount;
+    ownerDocument?: Document;
     onManualDismiss?: () => void;
     event?: NotificationEvent;
     taskId?: string;
@@ -153,6 +157,8 @@ interface ToastStore {
   ): void;
   /** 退场动画结束后真正移除 */
   remove(id: number): void;
+  /** 子窗口关闭时清理绑定到该文档的横幅，避免持有已关闭文档引用。 */
+  clearDocument(ownerDocument: Document): void;
 }
 
 function toastTtl(
@@ -230,6 +236,7 @@ const toastStore = create<ToastStore>((set, get) => ({
   push({
     appWide,
     account,
+    ownerDocument,
     onManualDismiss,
     event,
     taskId,
@@ -290,9 +297,12 @@ const toastStore = create<ToastStore>((set, get) => ({
       if (actualEvent === 'progress') return dismissedId;
       manuallyDismissedProgress.delete(key);
     }
+    const resolvedOwnerDocument =
+      ownerDocument && ownerDocument !== document ? ownerDocument : undefined;
     const toast: Toast = {
       id,
       appWide,
+      ownerDocument: resolvedOwnerDocument,
       onManualDismiss,
       taskId: taskId ?? (source?.target.kind === 'task' ? source.target.id : undefined),
       event: actualEvent,
@@ -467,6 +477,17 @@ const toastStore = create<ToastStore>((set, get) => ({
       leaving: get().leaving.filter((lid) => lid !== id),
     });
   },
+  clearDocument(ownerDocument) {
+    const state = get();
+    const removedIds = new Set(
+      state.toasts.filter((t) => t.ownerDocument === ownerDocument).map((t) => t.id),
+    );
+    if (!removedIds.size) return;
+    set({
+      toasts: state.toasts.filter((t) => !removedIds.has(t.id)),
+      leaving: state.leaving.filter((id) => !removedIds.has(id)),
+    });
+  },
 }));
 
 /** 来源绑定在发起操作的渲染闭包中，迟到结果不读取后来切换到的页面。 */
@@ -480,12 +501,14 @@ export function sourceToastPush(
 function accountToastPush(
   account: ToastStore['account'],
   source: NotificationSource | null,
+  ownerDocument?: Document,
 ): ToastStore['push'] {
   return (input) => {
     const current = toastStore.getState();
     if (!input.appWide && account !== undefined && account !== current.account) return 0;
     return current.push({
       ...input,
+      ownerDocument: input.ownerDocument ?? ownerDocument,
       account: input.account ?? source?.binding ?? undefined,
       source:
         input.source !== undefined
@@ -505,8 +528,9 @@ function accountToastPush(
 function scopedToastStore(
   account: ToastStore['account'],
   source: NotificationSource | null,
+  ownerDocument?: Document,
 ): StoreApi<ToastStore> {
-  const push = accountToastPush(account, source);
+  const push = accountToastPush(account, source, ownerDocument);
   let previous: ToastStore | undefined;
   let snapshot: ToastStore;
   const getState = () => {
@@ -525,9 +549,14 @@ export const useToast = Object.assign(function useToast<T = ToastStore>(
   origin?: NotificationSource | null,
 ): T {
   const inherited = useContext(NotificationSourceContext);
+  const renderDocument = useRenderDocument();
+  const targetDocument = renderDocument !== document ? renderDocument : undefined;
   const source = origin === undefined ? inherited : origin;
   const account = toastStore((state) => state.account);
-  const store = useMemo(() => scopedToastStore(account, source), [account, source]);
+  const store = useMemo(
+    () => scopedToastStore(account, source, targetDocument),
+    [account, source, targetDocument],
+  );
   return useStore(store, selector);
 }, toastStore);
 
@@ -536,19 +565,24 @@ export function useToastApi(
   origin?: NotificationSource | null,
 ): Pick<ToastStore, 'push' | 'update' | 'dismiss' | 'resolve' | 'remove' | 'setDurations'> {
   const inherited = useContext(NotificationSourceContext);
+  const renderDocument = useRenderDocument();
+  const targetDocument = renderDocument !== document ? renderDocument : undefined;
   const source = origin === undefined ? inherited : origin;
   const account = toastStore((state) => state.account);
   return useMemo(() => {
     const { push, update, dismiss, resolve, remove, setDurations } = toastStore.getState();
     return {
-      push: source || account !== undefined ? accountToastPush(account, source) : push,
+      push:
+        source || account !== undefined || targetDocument
+          ? accountToastPush(account, source, targetDocument)
+          : push,
       update,
       dismiss,
       resolve,
       remove,
       setDurations,
     };
-  }, [account, source]);
+  }, [account, source, targetDocument]);
 }
 
 /** 尽量把 ReactNode 还原成纯文本，用于复制（拿不到字符串时返回空串）。 */

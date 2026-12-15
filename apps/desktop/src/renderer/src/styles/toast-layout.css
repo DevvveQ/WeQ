@@ -44,6 +44,12 @@ body:has(.weq-account-section-tools:not([hidden], [hidden] *)) .weq-toast-host:n
   max-height: calc(100dvh - 80px);
 }
 
+/* 独立图片预览窗顶栏高度 56px，横幅从关闭按钮下方展开，不挡住关闭操作。 */
+body.weq-image-preview-window .weq-toast-host {
+  top: calc(56px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
+  max-height: calc(100dvh - 64px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
+}
+
 .weq-toast-host .weq-toast {
   flex-shrink: 0;
   min-height: 0;

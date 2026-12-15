@@ -2,6 +2,7 @@ import { NumericText } from './NumericText';
 import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
 import { prefersReducedMotion, surfaceMotionTiming } from '../lib/surfaceMotion';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 import { useNotificationPolicy } from '../lib/notificationPolicy';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { taskNotificationPresented } from '../lib/taskNotificationPresentation';
@@ -41,20 +42,21 @@ const TONE_CONFIG: Record<ToastTone, { icon: ReactElement }> = {
   success: { icon: <CircleCheck size={20} strokeWidth={2} aria-hidden /> },
 };
 
-async function copyText(text: string): Promise<boolean> {
+async function copyText(text: string, ownerDocument: Document = document): Promise<boolean> {
+  const clipboard = ownerDocument.defaultView?.navigator.clipboard ?? navigator.clipboard;
   try {
-    await navigator.clipboard.writeText(text);
+    await clipboard.writeText(text);
     return true;
   } catch {
     try {
-      const ta = document.createElement('textarea');
+      const ta = ownerDocument.createElement('textarea');
       ta.value = text;
       ta.setAttribute('readonly', '');
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
-      document.body.appendChild(ta);
+      ownerDocument.body.appendChild(ta);
       ta.select();
-      const ok = document.execCommand('copy');
+      const ok = ownerDocument.execCommand('copy');
       ta.remove();
       return ok;
     } catch {
@@ -98,7 +100,15 @@ function sameActionValue(left: unknown, right: unknown): boolean {
   return [...keys].every((key) => sameActionValue(a[key], b[key]));
 }
 
-function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }): ReactElement {
+function ToastRow({
+  toast,
+  hidePreview,
+  ownerDocument,
+}: {
+  toast: Toast;
+  hidePreview: boolean;
+  ownerDocument: Document;
+}): ReactElement {
   const enabled = useNotificationPolicy((state) => state.events[toast.event ?? 'success'].banner);
   const presented = useWorkspaceMenu((state) =>
     taskNotificationPresented(toast.event, toast.source, state.taskPanelScope, toast.taskId),
@@ -204,6 +214,7 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
             text,
           ].join('\n')
         : text,
+      ownerDocument,
     );
     if (ok) {
       setCopied(true);
@@ -401,8 +412,18 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
 }
 
 /** 每个窗口挂载一次，提示从标题栏下方向下排列。 */
-export function ToastHost(): ReactElement | null {
-  const toasts = useToast((s) => s.toasts);
+export function ToastHost({
+  ownerDocument,
+}: {
+  ownerDocument?: Document;
+} = {}): ReactElement | null {
+  const hostDocument = ownerDocument ?? document;
+  const allToasts = useToast((s) => s.toasts);
+  const toasts = allToasts.filter((toast) =>
+    hostDocument === document
+      ? !toast.ownerDocument || toast.ownerDocument === document
+      : toast.ownerDocument === hostDocument,
+  );
   const layer = useToastLayer();
   const locked = useAppLock((s) => s.locked);
   const privacy = useClientPreferences(() => preferenceValue('privacyMode') === true);
@@ -411,6 +432,10 @@ export function ToastHost(): ReactElement | null {
   const follow = useRef(true);
   const lastScrollTop = useRef(0);
   const hasToasts = toasts.length > 0;
+  useEffect(() => {
+    if (hostDocument === document) return;
+    return () => useToast.getState().clearDocument(hostDocument);
+  }, [hostDocument]);
   useLayoutEffect(() => {
     const scroll = host.current;
     const content = stack.current;
@@ -431,7 +456,7 @@ export function ToastHost(): ReactElement | null {
     return () => resize.disconnect();
   }, [hasToasts]);
   if (!hasToasts) return null;
-  return (
+  const content = (
     <div
       ref={host}
       className={`weq-toast-host${IS_WEB ? ' is-web' : ''}`}
@@ -451,10 +476,16 @@ export function ToastHost(): ReactElement | null {
     >
       <div className="weq-toast-stack" ref={stack}>
         {toasts.map((t) => (
-          <ToastRow key={t.id} toast={t} hidePreview={locked || privacy} />
+          <ToastRow
+            key={t.id}
+            toast={t}
+            hidePreview={locked || privacy}
+            ownerDocument={hostDocument}
+          />
         ))}
       </div>
     </div>
   );
+  return hostDocument === document ? content : createPortal(content, hostDocument.body);
 }
 export type { ToastTone, ToastDurationKind, ToastPatch, ToastAction } from './Toast.shared';

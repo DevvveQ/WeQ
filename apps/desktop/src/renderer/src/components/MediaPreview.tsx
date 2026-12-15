@@ -314,6 +314,12 @@ function MediaPreviewItemBody({
   const [sourceIndex, setSourceIndex] = useState(0);
   const [status, setStatus] = useState<MediaLoadState>('loading');
   const [request, setRequest] = useState<OriginalImageRequest>();
+  const originalWaiters = useRef<
+    Array<{
+      key: string;
+      resolve: (src: string | null) => void;
+    }>
+  >([]);
   const originalRequest = request?.key === item.key ? request : undefined;
   const originalProgress = useTransferProgress(originalRequest?.id);
   const autoOriginal = useClientPreferences(() => preferenceValue('autoDownloadPreviewOriginal'));
@@ -418,7 +424,28 @@ function MediaPreviewItemBody({
     setDetailError(false);
     setAttempt(0);
     setRequest(undefined);
+    for (const waiter of originalWaiters.current.splice(0)) waiter.resolve(null);
   }, [item.key, showingStaticPhoto]);
+  useEffect(
+    () => () => {
+      for (const waiter of originalWaiters.current.splice(0)) waiter.resolve(null);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!originalRequest) return;
+    if (originalRequest.phase !== 'ready' && originalRequest.phase !== 'failed') return;
+    const resolvedSrc =
+      originalRequest.phase === 'ready' && original
+        ? resourceForRenderDocument(original.src, ownerDocument)
+        : null;
+    const remaining: typeof originalWaiters.current = [];
+    for (const waiter of originalWaiters.current) {
+      if (waiter.key === originalRequest.key) waiter.resolve(resolvedSrc);
+      else remaining.push(waiter);
+    }
+    originalWaiters.current = remaining;
+  }, [originalRequest, original, ownerDocument]);
   const measure = useCallback(() => {
     if (!image.current) return;
     const { offsetWidth: width, offsetHeight: height } = image.current;
@@ -510,6 +537,48 @@ function MediaPreviewItemBody({
   const originalSize = originalMiB
     ? `（${originalMiB < 0.01 ? '<0.01' : originalMiB.toFixed(2)} MiB）`
     : '';
+  const loadOriginalForQr = useCallback(() => {
+    if (!original) return Promise.resolve<string | null>(null);
+    if (originalReady)
+      return Promise.resolve(resourceForRenderDocument(original.src, ownerDocument));
+    const pending = new Promise<string | null>((resolve) => {
+      originalWaiters.current.push({ key: item.key, resolve });
+    });
+    if (!originalPending) {
+      void Promise.resolve(taskPage())
+        .then((pageId) => startOriginal(item.key, original.src, false, pageId, item.messageSource))
+        .catch(() => {
+          const remaining: typeof originalWaiters.current = [];
+          for (const waiter of originalWaiters.current) {
+            if (waiter.key === item.key) waiter.resolve(null);
+            else remaining.push(waiter);
+          }
+          originalWaiters.current = remaining;
+        });
+    }
+    return pending;
+  }, [
+    original,
+    originalReady,
+    originalPending,
+    ownerDocument,
+    item.key,
+    item.messageSource,
+    taskPage,
+    startOriginal,
+  ]);
+  const qrOriginalFallback = useMemo(
+    () =>
+      usingThumbnail && original
+        ? {
+            sizeLabel: originalSize,
+            dataSaver,
+            downloading: originalPending,
+            loadOriginal: loadOriginalForQr,
+          }
+        : undefined,
+    [usingThumbnail, original, originalSize, dataSaver, originalPending, loadOriginalForQr],
+  );
   async function copy() {
     const result = await exportMedia({ url: src, previewImage: image.current }, ownerDocument);
     notificationToast.push(
@@ -840,8 +909,10 @@ function MediaPreviewItemBody({
       ) : null}
       {current.kind === 'image' && imageFrame && qrActions ? (
         <PreviewQr
-          key={`qr:${eventKey}:${originalSource ?? ''}`}
+          key={`qr:${item.key}:${attempt}`}
           src={src}
+          itemKey={`${item.key}:${attempt}`}
+          originalFallback={qrOriginalFallback}
           getImage={getImage}
           ownerDocument={ownerDocument}
           frame={imageFrame}

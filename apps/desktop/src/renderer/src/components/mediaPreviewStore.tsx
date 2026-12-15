@@ -6,6 +6,7 @@ import { IS_ELECTRON } from '../lib/target.shared';
 import { RenderDocumentContext } from '../lib/renderDocument';
 import { MediaPreviewShell } from './MediaPreviewShell';
 import { LoadingIndicator } from './LoadingIndicator';
+import { ToastHost } from './Toast';
 import {
   usePreviews,
   type PreviewComponent,
@@ -54,6 +55,7 @@ export function MediaPreviewHost() {
         if (!target) return null;
         return (
           <RenderDocumentContext.Provider key={session.id} value={target}>
+            {target !== document ? <ToastHost ownerDocument={target} /> : null}
             {Preview ? (
               <Preview
                 key={session.id}
