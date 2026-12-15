@@ -146,7 +146,7 @@ function mount() {
           : ['在消息图标上显示红点', '增强包更新', '软件更新'].includes(label)
             ? '主导航'
             : label === '在联系人界面显示未读消息数'
-              ? '联系人'
+              ? '联系人页'
               : [
                     '显示会话预览',
                     '鼠标停留时保持会话位置',
@@ -154,7 +154,7 @@ function mount() {
                     '正在输入红点',
                     '群助手显示总消息数',
                   ].includes(label)
-                ? '消息'
+                ? '会话列表'
                 : '会话浏览';
       act(() =>
         [...host.querySelectorAll<HTMLButtonElement>('.weq-settings-nav-item')]
@@ -221,7 +221,7 @@ const toggles = [
   ['向下浏览时显示「回到最新」按钮', 'showScrollToBottomButton', true],
 ] as const;
 
-it('主导航直接配置消息角标，常规视图角标由消息页配置', () => {
+it('主导航直接配置消息角标，常规视图角标由会话列表页配置', () => {
   const f = mount();
   try {
     f.toggle('在消息图标上显示红点');
