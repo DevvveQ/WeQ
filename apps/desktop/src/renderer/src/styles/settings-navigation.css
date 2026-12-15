@@ -1,22 +1,139 @@
 .weq-settings-dialog {
   --weq-settings-heading-height: 30px;
+  --settings-header-height: 68px;
+  --settings-directory-bg: light-dark(#f1f2f4, #1c1c1e);
+  --settings-directory-card: light-dark(#fff, #2b2b2e);
 }
 
 .weq-settings-dialog .weq-settings-nav {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
 
-.weq-settings-dialog .weq-settings-nav-title {
-  flex-shrink: 0;
+html[data-theme] .weq-settings-dialog.weq-mobile-settings .weq-settings-nav {
+  padding: 0;
+  background: var(--settings-directory-bg);
+}
+
+.weq-settings-nav-heading {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--settings-header-height);
+  padding: 2px 15px 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 1;
+}
+
+/* 固定文字和按钮，只在内容经过标题下方时逐渐虚化。遮罩不拦截列表操作。 */
+.weq-settings-nav-heading::before,
+.weq-mobile-settings-header::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset: 0 0 -12px;
+  background: color-mix(in srgb, var(--settings-directory-bg) 78%, transparent);
+  backdrop-filter: blur(12px) saturate(1.2);
+  mask-image: linear-gradient(#000 45%, rgb(0 0 0 / 85%) 68%, transparent);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .weq-settings-nav-heading::before,
+  .weq-mobile-settings-header::before {
+    bottom: 0;
+    background: var(--settings-directory-bg);
+    mask-image: none;
+    backdrop-filter: none;
+  }
+}
+
+html[data-theme] .weq-settings-dialog .weq-settings-nav .weq-settings-nav-title {
+  margin: 0;
+}
+
+.weq-settings-dialog .weq-settings-search-open,
+.weq-settings-dialog .weq-settings-search button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  cursor: pointer;
+  color: var(--weq-fg-primary);
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+}
+
+.weq-settings-dialog button.weq-settings-search-open {
+  margin-inline-start: auto;
+  background: color-mix(in srgb, var(--settings-directory-card) 85%, transparent);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 5%);
+}
+
+.weq-settings-dialog .weq-settings-search-open:hover,
+.weq-settings-dialog .weq-settings-search button:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--settings-directory-card));
+}
+
+.weq-settings-search {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding-inline-start: 10px;
+  font-size: 14px;
+}
+.weq-settings-search input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+
+.weq-settings-results p {
+  text-align: center;
+  color: var(--weq-fg-secondary);
+  font-size: 14px;
+}
+
+.weq-settings-result-label {
+  overflow-wrap: anywhere;
+}
+.weq-settings-result-label small {
+  display: block;
+  font-size: 12px;
+  color: var(--weq-fg-secondary);
 }
 
 .weq-settings-nav-groups {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  padding: var(--settings-header-height) 12px 20px;
+  scroll-padding-block: var(--settings-header-height) 12px;
+}
+
+.weq-settings-nav-group ul {
+  border-radius: var(--weq-radius-card, 13px);
+  background: var(--settings-directory-card);
+}
+
+html[data-theme] .weq-settings-dialog .weq-settings-nav-group ul {
+  gap: 0;
+  padding: 4px;
+}
+
+html[data-theme] .weq-settings-dialog .weq-settings-nav-group .weq-settings-nav-item {
+  grid-template-columns: 30px minmax(0, 1fr);
+  padding: 5px 8px;
+  color: var(--weq-fg-primary);
 }
 
 .weq-settings-nav-group + .weq-settings-nav-group {
@@ -30,10 +147,6 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 18px;
-}
-
-:where(html[data-weq-layout='single']) .weq-mobile-settings .weq-settings-nav-group-title {
-  padding: 8px 20px 4px;
 }
 
 .weq-settings-body .weq-set-head-title {
@@ -141,12 +254,15 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single']) .
   & > .weq-settings-nav,
   & > .weq-settings-pages {
     border: 0;
+    overflow: hidden;
     border-radius: var(--weq-pane-radius);
     background: var(--weq-qqnt-canvas, var(--background));
   }
 
-  & .weq-settings-nav-item {
-    border-radius: 10px;
+  & > .weq-settings-nav {
+    isolation: isolate;
+    clip-path: inset(0 round var(--weq-pane-radius));
+    background: var(--settings-directory-bg);
   }
 }
 
@@ -163,7 +279,7 @@ html[data-theme][data-component-style='yunli']
       .weq-segmented > button,
       .weq-set-input,
       .weq-select-trigger,
-      .weq-overview-tile,
+      .weq-overview-preset,
       .weq-onebot-server-card
     ) {
     border-radius: var(--weq-radius-control);

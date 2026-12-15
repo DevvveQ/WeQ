@@ -62,7 +62,14 @@ const metrics = (page) =>
       };
     };
     const summaries = [...panel.querySelectorAll(':scope > .weq-group-summary')].map(box);
+    const badges = [...list.querySelectorAll('.member-badge')].slice(0, 4);
     return {
+      badgeEdges: badges.map((badge) => badge.getBoundingClientRect().right),
+      badgeGaps: badges.map(
+        (badge) =>
+          badge.getBoundingClientRect().left -
+          badge.parentElement.querySelector('.member-display-name').getBoundingClientRect().right,
+      ),
       panel: box(panel),
       list: box(list),
       summaries,
@@ -77,6 +84,12 @@ const checkLayout = async (page, name) => {
   const result = await metrics(page);
   assert.equal(result.overview, false, `${name}: sidebar still contains group overview`);
   assert.equal(result.memberRows, 300, `${name}: expected complete member fixture`);
+  assert.equal(result.badgeEdges.length, 4);
+  assert.equal(new Set(result.badgeEdges).size, 1, `${name}: 头衔右边缘未对齐`);
+  assert.ok(
+    result.badgeGaps.every((gap) => gap > 0),
+    `${name}: 头衔遮盖昵称`,
+  );
   assert.equal(result.summaries.length, 2, `${name}: expected announcement and todo summaries`);
   assert.ok(result.memberRatio >= 0.65, `${name}: member ratio ${result.memberRatio} < 0.65`);
   assert.ok(result.docScrollWidth <= result.innerWidth, `${name}: horizontal document overflow`);

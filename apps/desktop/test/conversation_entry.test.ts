@@ -20,7 +20,7 @@ function fixture() {
     after: vi.fn<(seq: string, limit: number) => Promise<Row[]>>().mockResolvedValue([row('11')]),
     latest: vi.fn<(limit: number) => Promise<Row[]>>().mockResolvedValue([row('12'), row('11')]),
     current: vi.fn().mockReturnValue(true),
-    show: vi.fn<(window: EntryWindow<Row>, first: boolean) => void>(),
+    show: vi.fn<(window: EntryWindow<Row>, first: boolean, complete?: boolean) => void>(),
   };
 }
 
@@ -41,7 +41,7 @@ describe('会话分阶段打开', () => {
     });
     expect(f.show).toHaveBeenCalledOnce();
     expect(f.show.mock.calls[0]![0].rows).toEqual([row('9'), row('10')]);
-    expect(f.show.mock.calls[0]).toHaveLength(3);
+    expect(f.show.mock.calls[0]!.slice(1)).toEqual([true, false]);
     finish([row('11'), row('10')]);
     await task;
     expect(f.show).toHaveBeenLastCalledWith(
@@ -93,7 +93,7 @@ describe('会话分阶段打开', () => {
       readFromFirstUnread: false,
       resolveReadSeq,
     });
-    expect(f.show).toHaveBeenCalledWith(window, true);
+    expect(f.show).toHaveBeenCalledWith(window, true, false);
     expect(resolveReadSeq).not.toHaveBeenCalled();
     release([row('12'), row('11')]);
     await task;

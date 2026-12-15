@@ -6,6 +6,7 @@ import '../styles/component-appearance.css';
 import '../styles/qqnt-appearance.css';
 import '../styles/retro-appearance.css';
 import '../styles/form-controls.css';
+import '../styles/yunli-appearance.css';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ThemeResolved = 'light' | 'dark';

@@ -90,6 +90,9 @@ try {
   assert.match(await preset.innerText(), /当前\s*消息\s*应用后\s*主页/);
   await preset.getByRole('button', { name: '取消', exact: true }).click();
   await preset.waitFor({ state: 'hidden' });
+  await page.evaluate(() =>
+    window.settingsNavigationQa.theme.getState().setComponentStyle('yunli'),
+  );
   const overviewLayout = await overview.evaluate((body) => {
     const stats = body.querySelector('.weq-overview-metrics');
     const cards = [...body.querySelectorAll('.weq-overview-card')];
@@ -107,12 +110,42 @@ try {
   });
   assert.equal(overviewLayout.columns, 3);
   assert.equal(overviewLayout.metrics, 4);
+  assert.deepEqual(
+    await page
+      .locator('.weq-overview-metric')
+      .evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).borderRadius)),
+    ['0px', '0px', '0px', '0px'],
+  );
+  assert.equal(
+    await settingsNav(page).evaluate((nav) => getComputedStyle(nav).borderTopRightRadius),
+    '17px',
+  );
+  const iconStyle = (icon) => {
+    const { color, backgroundColor, borderRadius, width, height } = getComputedStyle(icon);
+    return [
+      color,
+      backgroundColor,
+      borderRadius,
+      width,
+      height,
+      icon.querySelector('svg').getAttribute('fill'),
+    ];
+  };
+  const headingStyle = await overview.locator('.weq-set-head-icon').evaluate(iconStyle);
+  const home = settingsNav(page).getByRole('button', { name: '主页', exact: true });
+  assert.deepEqual(await home.locator('.weq-settings-nav-icon').evaluate(iconStyle), headingStyle);
+  assert.equal(await home.locator('.lucide-house').count(), 1);
   assert.equal(overviewLayout.presetsFit, true);
   assert(
     overviewLayout.remaining >= 8 && overviewLayout.remaining <= 110,
     `默认窗口第三排下方余量为 ${overviewLayout.remaining}px`,
   );
-  if (output) await page.screenshot({ path: resolve(output, 'settings-overview-1180.png') });
+  if (output) {
+    await page.mouse.move(0, 0);
+    await page
+      .locator('.weq-settings-dialog')
+      .screenshot({ path: resolve(output, 'settings-overview-1180.png') });
+  }
   await overview.getByRole('button', { name: /AI 功能.*已开启 2 \/ 3 项/ }).waitFor();
   await apiMetric.click();
   const rolling = page.getByRole('radio', { name: '近 24 小时' });
@@ -127,6 +160,7 @@ try {
       );
       await page.evaluate((theme) => {
         window.settingsNavigationQa.theme.getState().setPreference(theme);
+        window.settingsNavigationQa.theme.getState().setComponentStyle('yunli');
         window.settingsNavigationQa.theme
           .getState()
           .setAccent(theme === 'light' ? '#b5243e' : '#81c995');
@@ -232,11 +266,40 @@ try {
             .getByRole('button')
             .allTextContents()
         ).slice(0, 2),
+        // 本夹具是独立 Web，长期授权只在支持它的宿主显示。
         ['增强包', '隐私'],
       );
       for (const name of ['QQ 空间', 'QQ 邮箱', '长期授权']) {
         assert.equal(await nav.getByRole('button', { name, exact: true }).count(), 0);
       }
+      const search = page.getByRole('button', { name: '搜索设置', exact: true });
+      const groups = nav.locator('.weq-settings-nav-groups').first();
+      const headerTop = (await search.boundingBox()).y;
+      const savedTop = await groups.evaluate((list) => list.scrollTop);
+      await groups.evaluate((list) => {
+        list.scrollTop = 117;
+      });
+      assert.equal((await search.boundingBox()).y, headerTop);
+      if (output)
+        await page.screenshot({ path: resolve(output, `scrolled-${width}-${theme}.png`) });
+      await search.click();
+      const field = page.getByRole('textbox', { name: '搜索设置' });
+      await field.fill('消息显示');
+      await nav
+        .getByRole('list', { name: '搜索结果' })
+        .getByRole('button', { name: '消息显示', exact: true })
+        .waitFor();
+      await nav
+        .getByRole('list', { name: '搜索结果' })
+        .locator('.weq-set-head-icon svg')
+        .first()
+        .waitFor();
+      await field.press('Escape');
+      await search.waitFor();
+      assert.equal(await groups.evaluate((list) => list.scrollTop), 117);
+      await groups.evaluate((list, top) => {
+        list.scrollTop = top;
+      }, savedTop);
       if (width <= 760) await openSetting(page, 'OneBot');
       if (width > 760) {
         const navBounds = await nav.boundingBox();

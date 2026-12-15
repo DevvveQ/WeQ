@@ -71,6 +71,7 @@ type MessageGroupKey = {
   senderSnapshotId?: string;
   historicalSenderName?: string | null;
   time: number;
+  dayIndex?: number;
   provisionalTime?: boolean;
 };
 
@@ -84,7 +85,7 @@ export function consecutiveMessageGroups<T>(
   let previousDay: number | undefined;
   for (const [index, message] of messages.entries()) {
     const key = keyFor(message);
-    const day = calendarParts(key?.time)?.dayIndex;
+    const day = key && (key.dayIndex ?? calendarParts(key.time)?.dayIndex);
     if (previous && key && day !== undefined && day === previousDay) {
       const sameId = !!key.senderId && key.senderId === previous.senderId;
       const sameUid = !!key.senderUid && key.senderUid === previous.senderUid;
@@ -128,6 +129,19 @@ export function consecutiveMessageGroups<T>(
   return result;
 }
 
+// 翻页和尾部追加会保留旧消息对象。只缓存时间解析结果，分组边界和作者仍按当前快照判断。
+const groupTimes = new WeakMap<Message, { createdAt: string; time: number; dayIndex?: number }>();
+function groupTime(message: Message) {
+  const { createdAt } = message;
+  const cached = groupTimes.get(message);
+  if (cached?.createdAt === createdAt) return cached;
+  const time = timeDate(createdAt)?.getTime();
+  if (time === undefined) return;
+  const result = { createdAt, time, dayIndex: calendarParts(time)?.dayIndex };
+  groupTimes.set(message, result);
+  return result;
+}
+
 export function messageGroups(
   messages: readonly Message[],
   {
@@ -149,8 +163,8 @@ export function messageGroups(
         standalone(message)
       )
         return;
-      const time = timeDate(message.createdAt)?.getTime();
-      if (time !== undefined) {
+      const stamp = groupTime(message);
+      if (stamp) {
         return {
           senderId: message.senderId,
           senderUid: message.senderUid,
@@ -160,7 +174,8 @@ export function messageGroups(
             (message.historicalSenderNamePending || message.optimistic || message.outgoingId
               ? undefined
               : null),
-          time,
+          time: stamp.time,
+          dayIndex: stamp.dayIndex,
           provisionalTime: Boolean(message.optimistic),
         };
       }

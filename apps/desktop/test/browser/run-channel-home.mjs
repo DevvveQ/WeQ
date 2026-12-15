@@ -158,6 +158,7 @@ try {
     ['without-size', 1280, 'images=url'],
   ]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
     // 头像代理在夹具里不可用，其余外部请求一律拦截。
     await page.route('**/*', (route) =>
@@ -165,6 +166,37 @@ try {
     );
     await page.goto(`${base}?${query}`);
     await page.locator('.weq-channel-post img').first().waitFor();
+    const search = page.getByRole('textbox', { name: '搜索频道内容' });
+    for (const focused of [false, true]) {
+      if (focused) await search.focus();
+      const corners = await search.evaluate((input) => {
+        const radius = (selector) =>
+          getComputedStyle(document.querySelector(selector)).borderRadius;
+        return {
+          input: getComputedStyle(input).borderWidth,
+          inner: getComputedStyle(input).backgroundColor,
+          search: radius('.weq-channel-search'),
+          home: radius('.weq-channel-guild-entry'),
+          tabs: radius('.weq-channel-tabs'),
+          tab: radius('.weq-channel-tabs button'),
+          post: radius('.weq-channel-post'),
+        };
+      });
+      assert.deepEqual(
+        corners,
+        {
+          input: '0px',
+          inner: 'rgba(0, 0, 0, 0)',
+          search: '9px',
+          home: '11px',
+          tabs: '11px',
+          tab: '7px',
+          post: '13px',
+        },
+        name,
+      );
+    }
+    await search.blur();
     const posts = await page.evaluate(() =>
       [...document.querySelectorAll('.weq-channel-post-images')].map((grid) => ({
         count: Number(grid.getAttribute('data-count')),

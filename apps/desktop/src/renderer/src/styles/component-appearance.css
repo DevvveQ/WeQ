@@ -707,9 +707,9 @@ html:where([data-weq-layout='single'])[data-density='compact']
   --weq-preview-canvas: var(--weq-qqnt-canvas);
 }
 .weq-style-preview[data-component-preview='yunli'] {
-  --weq-preview-row-radius: 9px;
-  --weq-preview-button-radius: 7px;
-  border-radius: 13px;
+  --weq-preview-row-radius: var(--weq-radius-row);
+  --weq-preview-button-radius: var(--weq-radius-control);
+  border-radius: var(--weq-radius-card);
   border-color: transparent;
   background: var(--weq-qqnt-chrome);
 }

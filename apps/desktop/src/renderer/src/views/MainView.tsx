@@ -976,6 +976,7 @@ function MainWorkspace(): ReactElement {
   const {
     refresh: refreshRecentTargets,
     previewRows: recentContactPreviewRows,
+    prefetchPreviews,
     setAssistantPreview,
   } = useRecentContactTargets(pinSession.binding, messageActivity.enabled, visibleConversationIds);
   const firstContactsReady = Boolean(contacts.data) || contacts.isError;
@@ -6057,8 +6058,7 @@ function MainWorkspace(): ReactElement {
     groupExt.data,
     user,
   ]);
-  // "loading" only until the first page lands; gating on this (not react-query)
-  // keeps a switch-into from flashing "还没有消息" before the query resolves.
+  // 空态只等首批消息，时间线则要等本地页与最新页校准完才结束进入定位。
   const loadingInitialMessages =
     Boolean(selectedConversation) && messagesLoading && loaded.length === 0;
 
@@ -13005,7 +13005,7 @@ function MainWorkspace(): ReactElement {
                             messages={templateMessages}
                             peerTyping={qqPeerTyping}
                             messageRenderers={messageRenderers}
-                            loadingMessages={loadingInitialMessages}
+                            loadingMessages={messagesLoading}
                             locatingMessage={locatingMessage}
                             loadError={
                               failedStage === 'entry'
@@ -14405,6 +14405,7 @@ function MainWorkspace(): ReactElement {
                                 : (rows, unread) => void changeConversationReadState(rows, unread),
                               readStateBusy,
                               onVisibleConversations: prefetchVisibleConversations,
+                              onPreviewWindow: prefetchPreviews,
                               onConversationIntent: (row) => {
                                 if (
                                   !row.generated &&

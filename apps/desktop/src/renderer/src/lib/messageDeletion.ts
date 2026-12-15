@@ -17,6 +17,7 @@ export function hiddenDeletionSequences(
   messages: readonly Message[],
   hidden: ReadonlySet<string>,
 ): string[] {
+  if (!hidden.size) return [];
   const sequences = new Set<string>();
   for (const id of hidden) {
     const match = /^roaming:(?:(?:native|protocol):)?([1-9]\d*):-?\d+$/.exec(id);

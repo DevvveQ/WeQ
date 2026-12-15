@@ -89,6 +89,14 @@ function fixture() {
     render,
     refresh: (ids?: string[]) => observed.refresh(ids),
     previews: () => observed.previewRows,
+    prefetch: (ids: string[]) =>
+      observed.prefetchPreviews?.(
+        ids.map((id) => ({
+          id,
+          type: 'direct',
+          lastMessage: { previewDeferred: true },
+        })) as Parameters<NonNullable<typeof observed.prefetchPreviews>>[0],
+      ),
     setAssistantPreview: (id: string) => observed.setAssistantPreview(id),
     directoryKey,
     rows: () =>
@@ -97,6 +105,27 @@ function fixture() {
         .pages.flatMap((page) => page.items),
   };
 }
+
+it('桌面连续滚动只预读最新窗口，迟到的上一屏预览可供回滑复用', async () => {
+  api.web = false;
+  const f = fixture();
+  const first = Promise.withResolvers<ReturnType<typeof row>[]>();
+  api.read.mockReturnValueOnce(first.promise).mockResolvedValue([row('u_1001')]);
+  f.render();
+  act(() => f.prefetch(['u_1000']));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(api.read).toHaveBeenCalledOnce();
+  act(() => {
+    f.prefetch(['u_skip']);
+    f.prefetch(['u_1001']);
+    first.resolve([row('u_1000')]);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(api.read.mock.calls.map(([input]) => input.targetUids)).toEqual([['u_1000'], ['u_1001']]);
+  expect([...f.previews().keys()]).toEqual(['u_1000', 'u_1001']);
+  f.render([], 'another-account');
+  expect(f.previews().size).toBe(0);
+});
 
 it('桌面旧行只持久保留摘要，可见行和群助手入口按需补全', async () => {
   api.web = false;

@@ -126,6 +126,22 @@ describe('会话阅读窗口缓存', () => {
     expect(toJSON).toHaveBeenCalledOnce();
     expect(cache.get('chat')).toBeUndefined();
   });
+  it('切回同一批消息只更新窗口信息，换行后才重新核算预算', () => {
+    vi.useFakeTimers();
+    const cache = new ConversationWindowCache<{ toJSON: () => string }>();
+    const toJSON = vi.fn(() => 'preview');
+    cache.put('chat', { ...window(0), rows: [{ toJSON }] });
+    const restored = cache.get('chat')!;
+    cache.put('chat', { ...restored, revision: 1 });
+    vi.runAllTimers();
+    cache.put('chat', { ...restored, revision: 2, dirty: true });
+    vi.runAllTimers();
+    expect(toJSON).toHaveBeenCalledOnce();
+    expect(cache.get('chat')).toMatchObject({ revision: 2, dirty: true });
+    cache.put('chat', { ...restored, rows: [{ toJSON }] });
+    vi.runAllTimers();
+    expect(toJSON).toHaveBeenCalledTimes(2);
+  });
   it('长窗口只保留锚点附近上下文，仍可双向翻页', () => {
     const cache = new ConversationWindowCache<{ id: number }>();
     const input = window(1000);

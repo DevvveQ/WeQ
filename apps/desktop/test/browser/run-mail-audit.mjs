@@ -32,7 +32,10 @@ const out = process.env.WEQ_MAIL_AUDIT_ARTIFACTS;
 try {
   await server.listen();
   const readerOnly = process.argv.includes('--reader-scroll');
-  browser = await (readerOnly ? webkit : chromium).launch({ headless: true });
+  browser = await (readerOnly ? webkit : chromium).launch({
+    headless: true,
+    executablePath: readerOnly ? undefined : process.env.WEQ_BROWSER_EXECUTABLE,
+  });
   if (out) await mkdir(out, { recursive: true });
   const errors = [];
   const page = await browser.newPage();
@@ -58,9 +61,18 @@ try {
         await page.goto(base(scenario));
         await page.evaluate((theme) => {
           window.mailAuditQa.theme.getState().setPreference(theme);
+          window.mailAuditQa.theme.getState().setComponentStyle('yunli');
           window.mailAuditQa.theme.getState().setAccent(theme === 'light' ? '#b5243e' : '#81c995');
         }, theme);
         await page.waitForTimeout(700);
+        if (scenario === 'ready') {
+          const folders = page.locator('.weq-mail-folders > button');
+          await folders.nth(1).hover();
+          const radii = await folders.evaluateAll((rows) =>
+            rows.map((row) => getComputedStyle(row).borderRadius),
+          );
+          assert.deepEqual([...new Set(radii)], ['11px']);
+        }
         if (out)
           await page.screenshot({
             path: resolve(out, `mail-${width}-${theme}-${scenario}.png`),

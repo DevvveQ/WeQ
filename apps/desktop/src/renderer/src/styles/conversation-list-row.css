@@ -93,7 +93,7 @@ html[data-theme]:where(:not([data-component-style='yunli'])) .conversation-row .
 /* 点击区域和实际行高保持不变。底层把连续置顶行连成一块，中层仅在交互时着色。 */
 html[data-theme][data-component-style='yunli'] .weq-conversation-window .conversation-row {
   --weq-row-inset: 9px;
-  --weq-row-radius: 11px;
+  --weq-row-radius: var(--weq-radius-row);
   isolation: isolate;
   border-radius: var(--weq-row-radius);
 }

@@ -1770,7 +1770,6 @@ html[data-theme='dark']
   background: rgba(255, 255, 255, 0.98);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
   font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
-  -webkit-font-smoothing: antialiased;
 }
 
 .message-context-menu button {
@@ -2182,8 +2181,9 @@ button.group-info-heading {
 }
 
 .group-info-member-row .member-name-with-badge > .member-badge {
+  margin-inline-start: auto;
   flex: 0 0 auto;
-  max-inline-size: calc(100% - 1.5rem);
+  max-inline-size: min(48%, 10em);
 }
 
 .group-info-member-row.has-sort-detail {

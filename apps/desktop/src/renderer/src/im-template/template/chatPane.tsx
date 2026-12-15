@@ -388,7 +388,7 @@ import type { ConversationReadingPosition } from '../../lib/conversationReadingP
 import { MessageTimeDivider } from './messageTime';
 import { shouldShowMessageTime } from './messageTime.shared';
 import { MessageGapDivider, MessageLoadFailure } from './messageGap';
-import { isSeqBetween, messageGapCount } from './messageGap.shared';
+import { indexEmptySequences, isSeqBetween, messageGapCount } from './messageGap.shared';
 import { defaultConversationPreference } from './preferences';
 import { Avatar, EmptyState } from './primitives';
 import { GroupJoinEffect } from './groupJoinEffect';
@@ -1690,11 +1690,14 @@ function ChatPaneContent({
     [hiddenMessageIds, hiddenDeletedKeys],
   );
   const visibleMessages = useMemo(
-    () => messages.filter((message) => !isTimelineMessageHidden(message.id)),
-    [messages, isTimelineMessageHidden],
+    () =>
+      hiddenMessageIds.size || hiddenDeletedKeys.size
+        ? messages.filter((message) => !isTimelineMessageHidden(message.id))
+        : messages,
+    [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden],
   );
   const waitingForEntry = Boolean(loading && !loadError && visibleMessages.length === 0);
-  const mediaGalleryMessages = useMemo(
+  const mediaGalleryMessages = useCallback(
     () =>
       visibleMessages.map((message) => ({
         msgId: message.msgId || message.id,
@@ -1719,6 +1722,7 @@ function ChatPaneContent({
   const timelineGaps = useMemo(() => {
     const gaps = new Map<string, SelectionGap & { id: string; autoFetch: boolean }>();
     if (restrictedSource) return gaps;
+    const countEmpty = indexEmptySequences(knownEmptySeqs);
     let predecessor: Message | undefined;
     for (const message of visibleMessages) {
       const previous = predecessor;
@@ -1731,7 +1735,7 @@ function ChatPaneContent({
         previous,
         message,
         selectionMode || deleted || autoFetchGaps,
-        knownEmptySeqs,
+        countEmpty,
       );
       // 跳转落在默认隐藏的单条缺口时，仍给这次跳转一个拉取入口。
       if (
@@ -1865,11 +1869,16 @@ function ChatPaneContent({
     [visibleMessages],
   );
   // 选中的消息（按时间线顺序）—— 合并转发 / 删除 / 复制 JSON 都用它。
+  const selectableMessages = useMemo(
+    () =>
+      restrictedSource
+        ? visibleMessages.filter((message) => !message.generatedPending)
+        : visibleMessages,
+    [restrictedSource, visibleMessages],
+  );
   const selectionFlow = useMessageSelectionFlow({
     conversation: conversation ?? null,
-    messages: restrictedSource
-      ? visibleMessages.filter((message) => !message.generatedPending)
-      : visibleMessages,
+    messages: selectableMessages,
     selection,
     onLoad: onLoadSelectionMessages,
     sequenceGaps: !restrictedSource,

@@ -23,7 +23,10 @@ export type GalleryOpen = (
   clicked?: Partial<PreviewMedia>,
 ) => boolean;
 export const GalleryContext = createContext<GalleryOpen | null>(null);
-export const GalleryItemsContext = createContext<readonly PreviewMedia[]>([]);
+const emptyItems: readonly PreviewMedia[] = [];
+// 命名函数避免内联箭头被热更新编译器登记成组件，连带把本文件的导出判为组件模块。
+const emptyGalleryItems = () => emptyItems;
+export const GalleryItemsContext = createContext<() => readonly PreviewMedia[]>(emptyGalleryItems);
 export const MediaItemKeyContext = createContext('');
 export const MediaItemIndexContext = createContext(0);
 export const MediaMessageKeyContext = createContext('');
@@ -33,7 +36,7 @@ export function useChatMediaOpen() {
 }
 
 export function useChatMediaItems() {
-  return useContext(GalleryItemsContext);
+  return useContext(GalleryItemsContext)();
 }
 
 export function chatImageLocalPath(data: Record<string, unknown>) {

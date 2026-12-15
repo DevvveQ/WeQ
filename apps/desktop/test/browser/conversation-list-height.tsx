@@ -13,6 +13,13 @@ const seed = createTemplateDemoData().conversations.find((row) => row.type === '
 const conversations = Array.from({ length: 200 }, (_, index) => ({
   ...seed,
   id: `fixture-${index}`,
+  lastMessage: {
+    id: `message-${index}`,
+    senderId: null,
+    createdAt: undefined,
+    body: `会话预览 ${index}`,
+    previewNodes: null,
+  },
 }));
 
 const root = createRoot(document.getElementById('root')!);
