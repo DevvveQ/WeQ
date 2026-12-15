@@ -87,6 +87,7 @@ export function publishNotificationSystem(
     body = '有新的通知';
   }
   const dismissKey = options?.dismissKey;
+  if (dismissKey) markNotificationSystemActive(dismissKey);
   const containsPrivateContent =
     !privacy && (options?.containsPrivateContent ?? isPrivateContentNotificationEvent(event));
   void (async () => {
@@ -134,6 +135,17 @@ export function publishNotificationSystem(
   })().catch((error: unknown) => console.warn('[notifications] 系统通知未提交', error));
 }
 
+const DISMISS_READ_BATCH_SIZE = 512;
+const MAX_DISMISSED_SYSTEM_KEYS = 2048;
+const MAX_READ_CACHE_ENTRIES = 8192;
+const dismissedSystemKeys = new Set<string>();
+const lastDismissedRead = new Map<string, string>();
+
+/** 标记某个带 dismissKey 的系统通知已重新发出，允许后续再次向主进程发送收起请求。 */
+export function markNotificationSystemActive(key: string | undefined): void {
+  if (key) dismissedSystemKeys.delete(key);
+}
+
 export function dismissNotificationSystem(key: string): void {
   if (!key) return;
   for (const entry of [...webPolicyNotifications]) {
@@ -141,9 +153,15 @@ export function dismissNotificationSystem(key: string): void {
   }
   dismissBrowserNotificationByKey(key);
   if (IS_WEB) return;
+  if (dismissedSystemKeys.has(key)) return;
+  dismissedSystemKeys.add(key);
+  while (dismissedSystemKeys.size > MAX_DISMISSED_SYSTEM_KEYS)
+    dismissedSystemKeys.delete(dismissedSystemKeys.values().next().value!);
   void import('../trpc/client')
     .then(({ client }) => client.bootstrap?.dismissConfiguredNotification?.mutate({ key }))
-    .catch(() => undefined);
+    .catch(() => {
+      dismissedSystemKeys.delete(key);
+    });
 }
 
 export function dismissReadNotificationSystem(
@@ -153,26 +171,68 @@ export function dismissReadNotificationSystem(
   if (!rows.length) return;
   dismissReadBrowserNotifications(binding, rows);
   if (IS_WEB) return;
-  const payload = rows.filter(
-    (row) =>
-      (!row.readError && row.readSeq && /^\d+$/.test(row.readSeq)) ||
-      (row.chatType === 2 && Boolean(row.viewedReplySeqs?.length)),
-  );
-  if (!payload.length) return;
+  const accountKey = `${binding.expectedAccountUin}\0${binding.expectedAccountConfigId}`;
+  const changed: Array<{
+    cacheKey: string;
+    signature: string;
+    row: {
+      chatType: number;
+      uid: string;
+      readSeq?: string;
+      readError?: boolean;
+      viewedReplySeqs?: string[];
+    };
+  }> = [];
+  for (const row of rows) {
+    const hasReadSeq = !row.readError && Boolean(row.readSeq && /^\d+$/.test(row.readSeq));
+    const viewedReplySeqs =
+      row.chatType === 2 && row.viewedReplySeqs?.length ? [...row.viewedReplySeqs] : undefined;
+    if (!hasReadSeq && !viewedReplySeqs) continue;
+    const cacheKey = `${accountKey}\0${row.chatType}:${row.uid}`;
+    const signature = `${hasReadSeq ? row.readSeq : ''}\0${viewedReplySeqs ? viewedReplySeqs.join(',') : ''}`;
+    if (lastDismissedRead.get(cacheKey) === signature) continue;
+    lastDismissedRead.set(cacheKey, signature);
+    changed.push({
+      cacheKey,
+      signature,
+      row: {
+        chatType: row.chatType,
+        uid: row.uid,
+        ...(hasReadSeq && row.readSeq ? { readSeq: row.readSeq } : {}),
+        ...(row.readError !== undefined ? { readError: row.readError } : {}),
+        ...(viewedReplySeqs ? { viewedReplySeqs } : {}),
+      },
+    });
+  }
+  while (lastDismissedRead.size > MAX_READ_CACHE_ENTRIES)
+    lastDismissedRead.delete(lastDismissedRead.keys().next().value!);
+  if (!changed.length) return;
   void import('../trpc/client')
-    .then(({ client }) =>
-      client.account?.messageNotifications?.dismissRead?.mutate({
-        ...binding,
-        rows: payload.map((row) => ({
-          chatType: row.chatType,
-          uid: row.uid,
-          ...(row.readSeq ? { readSeq: row.readSeq } : {}),
-          ...(row.readError !== undefined ? { readError: row.readError } : {}),
-          ...(row.viewedReplySeqs?.length ? { viewedReplySeqs: [...row.viewedReplySeqs] } : {}),
-        })),
-      }),
-    )
+    .then(async ({ client }) => {
+      const mutate = client.account?.messageNotifications?.dismissRead?.mutate;
+      if (!mutate) return;
+      for (let offset = 0; offset < changed.length; offset += DISMISS_READ_BATCH_SIZE) {
+        const batch = changed.slice(offset, offset + DISMISS_READ_BATCH_SIZE);
+        try {
+          await mutate({
+            ...binding,
+            rows: batch.map((item) => item.row),
+          });
+        } catch {
+          for (const item of batch) {
+            if (lastDismissedRead.get(item.cacheKey) === item.signature)
+              lastDismissedRead.delete(item.cacheKey);
+          }
+        }
+      }
+    })
     .catch(() => undefined);
+}
+
+/** 仅用于单测重置模块级去重状态。 */
+export function resetNotificationSystemDismissCacheForTest(): void {
+  dismissedSystemKeys.clear();
+  lastDismissedRead.clear();
 }
 
 export function dismissMailNotificationSystem(

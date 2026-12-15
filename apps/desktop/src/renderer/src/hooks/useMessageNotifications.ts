@@ -38,6 +38,7 @@ import { WEB_NOTICE_OPEN, browserNoticeChannel } from '../lib/browserNotificatio
 import {
   claimMessageBanner,
   dismissNotificationSystem,
+  markNotificationSystemActive,
   useNotificationPolicy,
 } from '../lib/notificationPolicy';
 import {
@@ -455,6 +456,7 @@ export function useMessageNotifications(options: {
               containsPrivateContent: !latest.current.privacy,
             });
           } else {
+            markNotificationSystemActive(pokeDismissKey);
             void client.account.messageNotifications.notify
               .mutate({
                 ...scope,
@@ -684,6 +686,7 @@ export function useMessageNotifications(options: {
       });
       return;
     }
+    markNotificationSystemActive(stableKey);
     void client.account.messageNotifications.notify
       .mutate({
         ...scope,

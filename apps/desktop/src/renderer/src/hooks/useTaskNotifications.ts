@@ -20,6 +20,7 @@ export function useTaskNotifications(
 ) {
   const tracker = useRef(new TaskNotificationTracker());
   const previousScope = useRef(scope);
+  const dismissedKeys = useRef(new Set<string>());
   const [foreground, setForeground] = useState(taskNotificationForeground);
   const visible = listOpen && foreground && !hidden;
   useLayoutEffect(() => {
@@ -48,7 +49,15 @@ export function useTaskNotifications(
         )
           toast.dismiss(item.id);
       previousScope.current = scope;
+      dismissedKeys.current.clear();
     }
+    const dismissSystemOnce = (key: string) => {
+      if (dismissedKeys.current.has(key)) return;
+      dismissedKeys.current.add(key);
+      while (dismissedKeys.current.size > 1024)
+        dismissedKeys.current.delete(dismissedKeys.current.values().next().value!);
+      dismissNotificationSystem(key);
+    };
     const started = ready
       ? takeTaskStarts(
           scope,
@@ -62,14 +71,14 @@ export function useTaskNotifications(
           (item.event === 'progress' || item.event === 'taskComplete' || item.event === 'success')
         ) {
           toast.remove(item.id);
-          dismissNotificationSystem(item.key);
+          dismissSystemOnce(item.key);
         }
       for (const task of items) {
         if (
           task.activity === 'running' ||
           (task.activity === 'finished' && !task.waiting && task.result !== 'failed')
         )
-          dismissNotificationSystem(taskNotificationKey(scope, task.id));
+          dismissSystemOnce(taskNotificationKey(scope, task.id));
       }
     }
     for (const { task, event, phase } of tracker.current.update(scope, items, ready, {
@@ -77,12 +86,15 @@ export function useTaskNotifications(
       autoOpen: foreground && !hidden,
       started,
     })) {
+      const key = taskNotificationKey(scope, task.id);
       if (!event) {
-        toast.resolve(taskNotificationKey(scope, task.id));
+        dismissedKeys.current.add(key);
+        toast.resolve(key);
         continue;
       }
+      dismissedKeys.current.delete(key);
       toast.push({
-        key: taskNotificationKey(scope, task.id),
+        key,
         event,
         title: `${phase}：${task.notificationName || task.name || '后台任务'}`,
         summary: task.waiting ? undefined : task.notificationSummary,
@@ -110,7 +122,7 @@ export function useTaskNotifications(
           )
           .map(({ id }) => id),
       );
-      for (const taskId of finished) dismissNotificationSystem(taskNotificationKey(scope, taskId));
+      for (const taskId of finished) dismissSystemOnce(taskNotificationKey(scope, taskId));
       for (const item of current.toasts) {
         if (!item.taskId || !finished.has(item.taskId) || item.loading) continue;
         const binding = item.source?.binding;
