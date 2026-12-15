@@ -227,7 +227,7 @@ html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-them
 
 html:is([data-component-style='qqnt'], [data-component-style='yunli'])[data-theme]
   body
-  :is(.chat-header, .composer) {
+  :is(.chat-header, .composer, .weq-int-suggest) {
   background: var(--weq-bar-surface);
   border-color: var(--weq-border-subtle);
   box-shadow: none;

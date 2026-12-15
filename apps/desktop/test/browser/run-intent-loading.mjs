@@ -241,7 +241,11 @@ try {
       })),
     );
   });
-  await page.waitForFunction(() => document.querySelectorAll('.weq-int-history-row').length === 30);
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.weq-int-history-row .weq-int-suggest-text')].some(
+      (node) => node.textContent === '历史推荐 30',
+    ),
+  );
   await page.waitForFunction(
     () =>
       Math.abs(
@@ -250,16 +254,34 @@ try {
   );
   const historyChecks = await page.locator('.weq-int-history').evaluate((node) => ({
     bottom: Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop) <= 1,
-    first: node.querySelector('.weq-int-history-row .weq-int-suggest-text').textContent,
+    renderedRows: node.querySelectorAll('.weq-int-history-row').length,
+    scrollHeight: node.scrollHeight,
     last: [...node.querySelectorAll('.weq-int-history-row .weq-int-suggest-text')].at(-1)
       .textContent,
     height: node.getBoundingClientRect().height,
   }));
   assert.equal(historyChecks.bottom, true);
-  assert.equal(historyChecks.first, '历史推荐 1');
+  assert.ok(historyChecks.renderedRows < 30, '长历史应按可见窗口虚拟化渲染，避免一次性挂载全部行');
+  assert.equal(historyChecks.scrollHeight, 30 * 34);
   assert.equal(historyChecks.last, '历史推荐 30');
   assert.ok(Math.abs(historyChecks.height - (34 * 3.5 + 1)) <= 1);
   assert.equal(await historyAligned(), true);
+  await page.locator('.weq-int-history').evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.weq-int-history-row .weq-int-suggest-text')?.textContent ===
+      '历史推荐 1',
+  );
+  await page.locator('.weq-int-history').evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('.weq-int-history-row .weq-int-suggest-text')].at(-1)
+        ?.textContent === '历史推荐 30',
+  );
   if (output) await page.screenshot({ path: resolve(output, 'history-long.png') });
   await page.getByLabel('收起回复历史', { exact: true }).click();
   assert.deepEqual(await geometry(), ready, '收起历史恢复原消息区高度');
