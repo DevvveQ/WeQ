@@ -196,6 +196,7 @@
 }
 :where(html[data-weq-layout='single']) .weq-mobile-self-identity {
   flex: 1;
+  min-height: 44px;
   min-width: 0;
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);

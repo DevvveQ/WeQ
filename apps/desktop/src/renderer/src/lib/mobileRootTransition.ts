@@ -8,15 +8,18 @@ export function mobileRootTab(value: string | undefined | null): MobileRootTab |
 /** 过渡副本不可交互；保留列表坐标与输入值，不复制监听器或触发业务挂载。 */
 function copyPage(source: HTMLElement) {
   const copy = source.cloneNode(true) as HTMLElement;
-  const originals = [source, ...source.querySelectorAll<HTMLElement>('*')];
-  const copies = [copy, ...copy.querySelectorAll<HTMLElement>('*')];
+  // 两棵树结构一致，只配对可滚动的目录、工具栏和表单。行内图标和文本无需读取布局。
+  const selector =
+    '[data-page-snapshot], [data-weq-windowed-list], .weq-contact-directory-scroll, .list-stack, .weq-directory-toolbar, input, textarea, select, [contenteditable]';
+  const originals = [source, ...source.querySelectorAll<HTMLElement>(selector)];
+  const copies = [copy, ...copy.querySelectorAll<HTMLElement>(selector)];
+  copy.removeAttribute('id');
+  for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
   const scrolls: Array<{ node: HTMLElement; top: number; left: number }> = [];
-  // 先读原页面全部坐标；副本挂载后只恢复实际滚动过的容器。
   originals.forEach((node, index) => {
     const target = copies[index]!;
     const { scrollTop: top, scrollLeft: left } = node;
     if (top || left) scrolls.push({ node: target, top, left });
-    if (target.id) target.removeAttribute('id');
     if (node instanceof HTMLInputElement && target instanceof HTMLInputElement) {
       target.value = node.value;
       target.checked = node.checked;
@@ -96,11 +99,11 @@ export function createMobileRootTransition(
   outgoing.append(oldPage.copy);
   incoming.append(newPage.copy);
   layer.append(outgoing, incoming);
+  const width = root.clientWidth;
   root.append(layer);
   oldPage.restore();
   newPage.restore();
   const direction = mobileRootTabs.indexOf(to) > mobileRootTabs.indexOf(from) ? 1 : -1;
-  const width = root.clientWidth;
   const offset = (distance: number) =>
     reduced
       ? [

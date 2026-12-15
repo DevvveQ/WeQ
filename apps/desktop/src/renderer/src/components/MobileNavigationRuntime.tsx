@@ -6,7 +6,7 @@ import {
   mobileBackEntry,
   mobileBackTarget,
 } from '../hooks/useMobileNavigation';
-import { isSingleColumnLayout, subscribeResponsiveLayout } from '../lib/responsiveLayout';
+import { getSingleColumnLayoutSnapshot, subscribeResponsiveLayout } from '../lib/responsiveLayout';
 import { shouldCompleteMobileSwipe, type MobileNavigationChange } from '../lib/mobileNavigation';
 import { containingSurface, topSurface } from '../lib/surfaceEscape';
 import { setMobileNavigationBusy } from '../lib/mobilePageLoading';
@@ -187,10 +187,9 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
     };
     const clickTab = (event: MouseEvent) => {
       if (
-        !isSingleColumnLayout() ||
+        !getSingleColumnLayoutSnapshot() ||
         skipRootClick ||
-        element.hasAttribute('data-mobile-detail') ||
-        topMobileSurface()
+        element.hasAttribute('data-mobile-detail')
       )
         return;
       const button =
@@ -199,7 +198,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
           : null;
       const from = mobileRootTab(element.dataset.mobileRootView);
       const to = mobileRootTab(button?.dataset.mobileTab);
-      if (!from || !to || from === to) return;
+      if (!from || !to || from === to || topMobileSurface()) return;
       removeRootTransition();
       completing = false;
       clearSwipe();
@@ -215,7 +214,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         return;
       }
       if (
-        !isSingleColumnLayout() ||
+        !getSingleColumnLayoutSnapshot() ||
         element.hasAttribute('data-mobile-navigation-zoomed') ||
         event.touches.length !== 1 ||
         completing
@@ -225,6 +224,14 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       const origin = event.target instanceof Element ? event.target : null;
       if (!origin) return;
       const edge = touch.clientX <= 24;
+      if (!edge && element.hasAttribute('data-mobile-detail')) return;
+      if (
+        document.getSelection()?.isCollapsed === false ||
+        origin.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], video[controls], audio[controls], [data-no-swipe-back], .weq-mobile-header, .weq-mobile-tabs',
+        )
+      )
+        return;
       const navigation = element.querySelector('.weq-mobile-navigation');
       const rootPage =
         !element.hasAttribute('data-mobile-detail') &&
@@ -234,7 +241,7 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
       if (!edge && (!rootPage || !element.contains(origin))) return;
       const entry = mobileBackEntry();
       const backTarget = entry?.target?.();
-      const surface = topMobileSurface();
+      const surface = edge ? topMobileSurface() : undefined;
       // Portal 和主页面共用手势入口，但只能操作当前最上层，不能穿过不可关闭的弹窗。
       if (surface) {
         if (!backTarget || !surface.contains(backTarget) || !surface.contains(origin)) return;
@@ -247,13 +254,6 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
             : null;
       const target = kind === 'back' ? backTarget : contentTarget();
       if (!kind || !target) return;
-      if (
-        document.getSelection()?.isCollapsed === false ||
-        origin.closest(
-          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"], video[controls], audio[controls], [data-no-swipe-back], .weq-mobile-header, .weq-mobile-tabs',
-        )
-      )
-        return;
       swipe = {
         x: touch.clientX,
         y: touch.clientY,
@@ -302,6 +302,11 @@ export function MobileNavigationRuntime({ root }: { root: RefObject<HTMLElement 
         }
         const prefersReducedMotion = reduced();
         if (swipe.kind === 'tab') {
+          // 非边缘触摸先判定方向，纵向滚动和轻点无需扫描整页浮层。
+          if (topMobileSurface()) {
+            abandonCandidate();
+            return;
+          }
           const direction = dx < 0 ? 1 : -1;
           const from = mobileRootTab(element.dataset.mobileRootView);
           const to = mobileRootTab(adjacentTab(direction)?.dataset.mobileTab);

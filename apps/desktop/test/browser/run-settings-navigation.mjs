@@ -232,9 +232,9 @@ try {
             .getByRole('button')
             .allTextContents()
         ).slice(0, 2),
-        ['增强包', '长期授权'],
+        ['增强包', '隐私'],
       );
-      for (const name of ['QQ 空间', 'QQ 邮箱']) {
+      for (const name of ['QQ 空间', 'QQ 邮箱', '长期授权']) {
         assert.equal(await nav.getByRole('button', { name, exact: true }).count(), 0);
       }
       if (width <= 760) await openSetting(page, 'OneBot');

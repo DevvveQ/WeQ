@@ -1,5 +1,6 @@
 import {
   Component,
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -95,6 +96,31 @@ class WindowedListMotion<T> extends Component<ListMotionProps<T>> {
     return this.props.children;
   }
 }
+
+// 列表自身滚动时，重叠区间沿用已有行。父组件换渲染函数时仍更新事件和选中状态。
+function WindowedRowContent<T>({
+  item,
+  index,
+  rowHeight,
+  motionKey,
+  renderItem,
+}: {
+  item: T;
+  index: number;
+  rowHeight: number;
+  motionKey?: string;
+  renderItem: (item: T, index: number) => ReactNode;
+}) {
+  return (
+    <div
+      data-weq-layout-row={motionKey}
+      style={{ position: 'absolute', top: index * rowHeight, height: rowHeight, left: 0, right: 0 }}
+    >
+      {renderItem(item, index)}
+    </div>
+  );
+}
+const WindowedRow = memo(WindowedRowContent) as typeof WindowedRowContent;
 
 /** 固定行高的会话选择器共用，DOM 数量只随可视区域增长。 */
 export function WindowedList<T>({
@@ -290,19 +316,14 @@ export function WindowedList<T>({
         {items.slice(range.start, range.end).map((item, offset) => {
           const key = itemKey(item);
           return (
-            <div
+            <WindowedRow
               key={key}
-              data-weq-layout-row={layoutMotion ? key : undefined}
-              style={{
-                position: 'absolute',
-                top: (range.start + offset) * rowHeight,
-                height: rowHeight,
-                left: 0,
-                right: 0,
-              }}
-            >
-              {renderItem(item, range.start + offset)}
-            </div>
+              motionKey={layoutMotion ? key : undefined}
+              item={item}
+              index={range.start + offset}
+              rowHeight={rowHeight}
+              renderItem={renderItem}
+            />
           );
         })}
       </div>
