@@ -28,6 +28,7 @@ test('浮屏挂件 JSON 经协议读取时带跨源头', async () => {
 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('access-control-allow-origin'), '*');
+  assert.equal(response.headers.get('cache-control'), 'no-cache');
   assert.match(response.headers.get('content-type') ?? '', /^application\/json/);
   assert.ok((await response.json()) as object);
 });

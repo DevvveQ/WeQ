@@ -114,7 +114,9 @@ async function routeResourceRequest(request: Request): Promise<Response> {
   const target = containedPath(root, relative);
   if (!target) return new Response('forbidden', { status: 403 });
 
-  return fileResponse(target, request, { maxAge: 86400 });
+  // 非表情的随包资源需保留按次协商（no-cache），避免桌面端开发/更新后命中旧资源；
+  // Web 端由 web/http.ts 统一升级为五分钟私有复用。
+  return fileResponse(target, request, { revalidate: true });
 }
 
 /**
