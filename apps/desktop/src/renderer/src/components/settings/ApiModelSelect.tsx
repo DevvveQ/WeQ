@@ -1,4 +1,5 @@
 import { FormSelect } from '../FormSelect';
+import { reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
 import type { AgentLabModelSelection } from '@weq/agentlab/model-selection';
 import { isDefaultModelSelection, modelSelectionKey } from '@weq/agentlab/model-selection';
 import { trpc } from '../../trpc/client';
@@ -74,9 +75,9 @@ export function ApiReasoningEffortRow({
         (item) => item.id === ref.model && item.capabilities?.includes(capability) !== false,
       );
   const declared = selectedModel?.reasoningEfforts;
-  const hasDeclared = Boolean(declared?.length);
+  const options = reasoningEffortOptions(selectedModel);
   const baseEfforts = allowLowest ? ['lowest', 'off'] : ['off'];
-  const efforts = [...new Set([...baseEfforts, ...(declared ?? [])])];
+  const efforts = [...new Set([...baseEfforts, ...options])];
   const value = effort || (allowLowest ? 'lowest' : 'off');
   const storedEffort = !efforts.includes(value);
   const usesStoredEffort = Boolean(selectedModel && declared === undefined);
@@ -87,7 +88,7 @@ export function ApiReasoningEffortRow({
       indent={indent}
       label={label}
       desc={
-        selectedModel && !hasDeclared && !(storedEffort && usesStoredEffort)
+        selectedModel && !options.length && !(storedEffort && usesStoredEffort)
           ? '此模型未配置可选档位。'
           : undefined
       }

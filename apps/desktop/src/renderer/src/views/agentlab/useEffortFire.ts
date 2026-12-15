@@ -27,8 +27,8 @@ export function useEffortFire(
   const ultraStartRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (!canvasRef.current) return;
     const canvas = canvasRef.current;
-    if (!canvas) return;
 
     let gl: WebGL2RenderingContext | null = null;
     try {

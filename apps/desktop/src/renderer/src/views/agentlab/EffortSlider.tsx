@@ -93,7 +93,7 @@ export function EffortSlider({
       </div>
       <div className="weq-effort-slider__track">
         <div className="weq-effort-slider__dots" aria-hidden="true">
-          {[0, 1, 2, 3, 4].map((dot) => (
+          {levels.map((dot) => (
             <span key={dot} className="weq-effort-slider__dot" />
           ))}
         </div>

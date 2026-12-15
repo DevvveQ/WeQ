@@ -245,7 +245,10 @@ html[data-theme='dark'] .weq-effort-slider {
 .weq-effort-slider .weq-effort-slider__dots {
   position: absolute;
   z-index: 1;
-  inset: 0;
+  inset: 0 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   pointer-events: none;
 }
 .composer-tools
@@ -253,33 +256,15 @@ html[data-theme='dark'] .weq-effort-slider {
   .weq-effort-slider
   .weq-effort-slider__dots
   > .weq-effort-slider__dot {
-  position: absolute;
-  top: 50%;
   display: block;
   flex: none;
   width: 4px;
   height: 4px;
   border-radius: 1px;
   background: color-mix(in srgb, var(--weq-fg-secondary) 38%, transparent);
-  transform: translateY(-50%);
   transition:
     opacity 0.6s,
     background-color 0.3s;
-}
-.weq-effort-slider .weq-effort-slider__dot:nth-child(1) {
-  left: 10%;
-}
-.weq-effort-slider .weq-effort-slider__dot:nth-child(2) {
-  left: 30%;
-}
-.weq-effort-slider .weq-effort-slider__dot:nth-child(3) {
-  left: 50%;
-}
-.weq-effort-slider .weq-effort-slider__dot:nth-child(4) {
-  left: 70%;
-}
-.weq-effort-slider .weq-effort-slider__dot:nth-child(5) {
-  left: 90%;
 }
 .weq-effort-slider[data-active='true'] .weq-effort-slider__dot {
   opacity: 0.25;

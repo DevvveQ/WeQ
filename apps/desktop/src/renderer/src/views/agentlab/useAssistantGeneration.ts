@@ -2,6 +2,7 @@ import { isDefaultModelSelection, modelSelectionKey } from '@weq/agentlab/model-
 import type { AssistantConfig, AssistantSessionGeneration } from '@weq/service';
 import { useConversationModels } from '../../components/settings/useConversationModels';
 import { providerDisplayLabels } from '../../lib/providerDisplayLabels';
+import { reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
 
 const OFF = 'off';
 
@@ -22,7 +23,8 @@ export function useAssistantGeneration({
   const defaultModel = findModel(defaults?.model);
   const defaultLabel = defaultModel?.label || defaultModel?.id;
   const model = selection.model ?? defaults?.model;
-  const declared = findModel(model)?.reasoningEfforts;
+  const activeModel = findModel(model);
+  const declared = activeModel?.reasoningEfforts;
   const requestedEffort = defaults?.reasoningEffort ?? OFF;
   const inheritedEffort = declared && !declared.includes(requestedEffort) ? OFF : requestedEffort;
   const effort = selection.reasoningEffort ?? '';
@@ -70,7 +72,7 @@ export function useAssistantGeneration({
   const effortSlider = {
     resetKey: chosenKey,
     inherited: inheritedEffort,
-    levels: [...new Set(['', OFF, ...(declared ?? [])])],
+    levels: [...new Set(['', OFF, ...reasoningEffortOptions(activeModel)])],
     value: effort,
     disabled: disabled || providers.isLoading,
     onChange: (value: string) => onChange({ reasoningEffort: value || null }),
