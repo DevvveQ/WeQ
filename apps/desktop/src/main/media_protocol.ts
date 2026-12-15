@@ -312,6 +312,11 @@ function fileResponse(path: string): Promise<Response> {
   return streamFile(path, currentRequest.getStore());
 }
 
+/** 按内容寻址或只读不变的本地媒体（如商城表情、收藏表情），允许各端强缓存并在过期后 304 复验。 */
+function cachedMediaFileResponse(path: string): Promise<Response> {
+  return streamFile(path, currentRequest.getStore(), { maxAge: 86400, private: true });
+}
+
 function movPlaybackResponse(response: Response): Response {
   if (!response.ok) return response;
   const headers = new Headers(response.headers);
@@ -1159,6 +1164,10 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             request.signal,
           );
           check();
+          const thumbCacheRoot = context.platform?.appDataRoot();
+          const thumbCacheDir = thumbCacheRoot
+            ? join(thumbCacheRoot, 'cache', 'chat-thumbs')
+            : undefined;
           const respond = (path: string) =>
             wantThumb && picType !== 'emoji'
               ? chatImageResponse(
@@ -1168,8 +1177,11 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
                   q.get('ds') === '1',
                   scope,
                   Boolean(scopedUrl),
+                  thumbCacheDir,
                 )
-              : fileResponse(path);
+              : picType === 'emoji'
+                ? cachedMediaFileResponse(path)
+                : fileResponse(path);
           if (deferred)
             return new Response('省流量模式：点击加载', {
               status: 409,
@@ -1390,10 +1402,10 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             const key = q.get('key') ?? '';
             let path = await services.emoji.getMarketPackImage(pack, hash, key || undefined);
             if (!path) path = await services.emoji.getMarketFace(pack, hash);
-            return path ? fileResponse(path) : notFound('mface not found');
+            return path ? cachedMediaFileResponse(path) : notFound('mface not found');
           }
           const path = await services.emoji.getMarketFace(pack, hash);
-          return path ? fileResponse(path) : notFound('mface not found');
+          return path ? cachedMediaFileResponse(path) : notFound('mface not found');
         }
         case 'sticker': {
           // AgentLab 克隆体的自定义表情包（蒸馏期缓存到 agentlab/stickers/<md5>.png）。

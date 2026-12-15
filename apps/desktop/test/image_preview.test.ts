@@ -98,4 +98,35 @@ describe('受限图片预览', () => {
     await expect(next).resolves.toEqual(await first);
     expect(load).not.toHaveBeenCalled();
   });
+
+  it('支持有界并发解码，超出并发上限才进入排队', async () => {
+    const preview = createImagePreviewer({ maxConcurrent: 2, maxPending: 1 });
+    const releases: Array<(data: Buffer) => void> = [];
+    let started = 0;
+    const makeTask = () =>
+      preview(
+        () =>
+          new Promise<Buffer>((resolve) => {
+            started++;
+            releases.push(resolve);
+          }),
+      );
+    const first = makeTask();
+    const second = makeTask();
+    const third = makeTask();
+    expect(started).toBe(2);
+    await expect(preview(async () => Buffer.from('bad'))).rejects.toThrow('preview capacity');
+    const image = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: '#123456' },
+    })
+      .png()
+      .toBuffer();
+    releases[0]!(image);
+    releases[1]!(image);
+    await expect(first).resolves.toBeInstanceOf(Buffer);
+    await expect(second).resolves.toBeInstanceOf(Buffer);
+    expect(started).toBe(3);
+    releases[2]!(image);
+    await expect(third).resolves.toBeInstanceOf(Buffer);
+  });
 });

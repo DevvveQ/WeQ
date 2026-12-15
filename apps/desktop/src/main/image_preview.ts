@@ -7,15 +7,25 @@ const MAX_CACHE_BYTES = 16 * 1024 * 1024;
 
 /** 在读取原图前排队；缓存按内容共享，不能用 CSS 缩放代替像素限制。 */
 export function createImagePreviewer(
-  options: { maxPending?: number; maxPixels?: number; preserveAnimation?: boolean } = {},
+  options: {
+    maxPending?: number;
+    maxConcurrent?: number;
+    maxPixels?: number;
+    preserveAnimation?: boolean;
+    maxCacheEntries?: number;
+    maxCacheBytes?: number;
+  } = {},
 ) {
+  const maxConcurrent = Math.max(1, Math.floor(options.maxConcurrent ?? 1));
+  const maxCacheEntries = Math.max(1, Math.floor(options.maxCacheEntries ?? 64));
+  const maxCacheBytes = Math.max(1, Math.floor(options.maxCacheBytes ?? MAX_CACHE_BYTES));
   const waiting = new Set<() => void>();
   const cache = new Map<string, Buffer>();
   let cacheBytes = 0;
-  let active = false;
+  let active = 0;
   return async (load: () => Promise<Uint8Array>, signal?: AbortSignal): Promise<Buffer> => {
     signal?.throwIfAborted();
-    if (active) {
+    if (active >= maxConcurrent) {
       if (waiting.size >= (options.maxPending ?? 128)) throw new Error('preview capacity');
       await new Promise<void>((resolve, reject) => {
         const cancel = () => {
@@ -30,7 +40,7 @@ export function createImagePreviewer(
         waiting.add(start);
         signal?.addEventListener('abort', cancel, { once: true });
       });
-    } else active = true;
+    } else active++;
     try {
       signal?.throwIfAborted();
       const input = await load();
@@ -49,13 +59,13 @@ export function createImagePreviewer(
         options.maxPixels ?? 32 * 1024 * 1024,
         options.preserveAnimation ?? false,
       );
-      while (cache.size >= 64 || cacheBytes + output.byteLength > MAX_CACHE_BYTES) {
+      while (cache.size >= maxCacheEntries || cacheBytes + output.byteLength > maxCacheBytes) {
         const oldest = cache.keys().next().value;
         if (oldest === undefined) break;
         cacheBytes -= cache.get(oldest)?.byteLength ?? 0;
         cache.delete(oldest);
       }
-      if (output.byteLength <= MAX_CACHE_BYTES) {
+      if (output.byteLength <= maxCacheBytes) {
         cache.set(key, output);
         cacheBytes += output.byteLength;
       }
@@ -63,7 +73,7 @@ export function createImagePreviewer(
     } finally {
       const next = waiting.values().next().value;
       if (next) next();
-      else active = false;
+      else active--;
     }
   };
 }

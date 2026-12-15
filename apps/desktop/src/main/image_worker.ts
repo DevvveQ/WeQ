@@ -64,7 +64,10 @@ async function run(request: ImageRequest & { id: number }): Promise<void> {
         result: { width: info.width, height: info.height, data },
       };
     } else {
-      if (request.preserveAnimation && ((await image.metadata()).pages ?? 1) > 1)
+      // JPEG 与已解码 BMP 不可能是多页动画，跳过额外的 metadata 解析。
+      const isJpeg =
+        Buffer.isBuffer(input) && input.byteLength >= 2 && input[0] === 0xff && input[1] === 0xd8;
+      if (request.preserveAnimation && !bmp && !isJpeg && ((await image.metadata()).pages ?? 1) > 1)
         throw new Error('animated preview');
       const result = await image
         .rotate()
@@ -87,9 +90,22 @@ async function run(request: ImageRequest & { id: number }): Promise<void> {
     });
 }
 
-// 多个预览器共用单一原生解码队列；主进程断开时不遗留后台进程。
-let queue = Promise.resolve();
+// 允许有限并发，在 libuv 线程池中并行解码与重编码；主进程断开时不遗留后台进程。
+const MAX_CONCURRENT = 4;
+let active = 0;
+const pending: Array<ImageRequest & { id: number }> = [];
+function drain(): void {
+  while (active < MAX_CONCURRENT && pending.length > 0) {
+    const next = pending.shift()!;
+    active++;
+    void run(next).finally(() => {
+      active--;
+      drain();
+    });
+  }
+}
 process.on('message', (request: ImageRequest & { id: number }) => {
-  queue = queue.then(() => run(request));
+  pending.push(request);
+  drain();
 });
 process.once('disconnect', () => process.exit(0));

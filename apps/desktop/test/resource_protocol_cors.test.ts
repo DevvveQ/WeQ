@@ -54,3 +54,19 @@ test('随包补齐的 QFace 与手Q 表情静态图可按同一路径返回', as
     assert.match(response.headers.get('content-type') ?? '', /^image\/png/);
   }
 });
+
+test('静态表情资源返回强缓存头并支持 ETag 304 复验', async () => {
+  const first = await handleResourceRequest(new Request('weq-asset://emoji/54/apng/54.png'));
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('cache-control'), 'public, max-age=86400');
+  const etag = first.headers.get('etag');
+  assert.ok(etag);
+
+  const revalidated = await handleResourceRequest(
+    new Request('weq-asset://emoji/54/apng/54.png', {
+      headers: { 'if-none-match': etag },
+    }),
+  );
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get('cache-control'), 'public, max-age=86400');
+});
