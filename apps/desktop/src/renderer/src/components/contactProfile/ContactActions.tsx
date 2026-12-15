@@ -1,7 +1,6 @@
 import { useContext, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, CalendarDays, Eye, Footprints, MessageSquareText } from 'lucide-react';
-import { QQSportsDialog } from '../QQSportsDialog';
+import { BarChart3, CalendarDays, Eye, MessageSquareText } from 'lucide-react';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
   ChatNavigationContext,
@@ -45,7 +44,6 @@ export function ContactActions({
   const directory = useContext(ConversationDirectoryContext);
   const session = useQQWriteSession(`contact-actions:${person.id}`, true);
   const [analysisOpen, setAnalysisOpen] = useState(false);
-  const [sportsOpen, setSportsOpen] = useState(false);
   const uid = person.uid || (person.id.startsWith('u_') ? person.id : '');
   const known =
     directory?.profileConversationExists?.(person) ||
@@ -80,15 +78,6 @@ export function ContactActions({
   const primary = !groupOnly && (onOpenChat || openChat);
   const secondary: Array<{ key: string; label: string; icon: React.ReactNode; run: () => void }> =
     [];
-  const selfSports =
-    !groupOnly && qq && person.identityValue === session.binding?.expectedAccountUin;
-  if (selfSports)
-    secondary.push({
-      key: 'sports',
-      label: 'QQ 运动',
-      icon: <Footprints size={14} aria-hidden />,
-      run: () => setSportsOpen(true),
-    });
   if (!groupOnly && (exists || person.clone) && onPreviewChat)
     secondary.push({
       key: 'chat-preview',
@@ -188,13 +177,6 @@ export function ContactActions({
           </button>
         ))}
       </div>
-      {sportsOpen && selfSports ? (
-        <QQSportsDialog
-          key={`${session.binding?.expectedAccountConfigId}:${person.identityValue}`}
-          uin={person.identityValue}
-          onClose={() => setSportsOpen(false)}
-        />
-      ) : null}
       {analysisOpen && group ? (
         <MemberAnalyticsDialog
           groupCode={group.groupCode}

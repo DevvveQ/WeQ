@@ -695,20 +695,12 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
   border-top: 0;
 }
 
-/* 页头设置按钮复用 header 图标按钮的尺寸，但颜色必须走语义 token：
-   group-header-info-action 自带 #444444，在深色主题下几乎看不见。 */
-.weq-profile-page-toolbar .weq-profile-page-settings {
-  flex: 0 0 auto;
-  color: var(--weq-fg-secondary);
-}
-
-.weq-profile-page-toolbar .weq-profile-page-settings:hover {
-  color: var(--weq-fg-primary);
-}
-
+/* 页头按钮统一 30px 尺寸、语义前景色与触控热区，避免复用会话图标按钮时尺寸/配色不一致。 */
 .weq-profile-page-close,
-.weq-profile-page-refresh {
+.weq-profile-page-refresh,
+.weq-profile-page-toolbar .weq-profile-page-settings {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   width: 30px;
@@ -722,18 +714,21 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
 }
 
 .weq-profile-page-close:hover,
-.weq-profile-page-refresh:hover {
+.weq-profile-page-refresh:hover,
+.weq-profile-page-toolbar .weq-profile-page-settings:hover {
   background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
   color: var(--weq-fg-primary);
 }
 
-.weq-profile-page-refresh:disabled {
+.weq-profile-page-refresh:disabled,
+.weq-profile-page-toolbar .weq-profile-page-settings:disabled {
   cursor: default;
   opacity: 0.65;
 }
 
 .weq-profile-page-close:focus-visible,
-.weq-profile-page-refresh:focus-visible {
+.weq-profile-page-refresh:focus-visible,
+.weq-profile-page-toolbar .weq-profile-page-settings:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
 }
@@ -775,7 +770,9 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
 }
 
 @media (pointer: coarse) {
-  .weq-profile-page-close {
+  .weq-profile-page-close,
+  .weq-profile-page-refresh,
+  .weq-profile-page-toolbar .weq-profile-page-settings {
     width: 44px;
     height: 44px;
   }

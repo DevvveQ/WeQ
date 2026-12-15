@@ -12,7 +12,7 @@ import type { ProfilePerson } from '../src/renderer/src/hooks/useContactCard';
 import { createQueryRoot } from './support/query_root';
 
 vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
-  useQQWriteSession: () => ({ binding: { configId: 'fixture' } }),
+  useQQWriteSession: () => ({ binding: { configId: 'fixture', expectedAccountUin: '10001' } }),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: { account: { conversationBoundary: { query: async () => null } } },
@@ -117,7 +117,7 @@ it('全部适用操作直接常驻，打开会话、预览、空间和分析仍�
       buttons[0],
     ]);
     expect(host.querySelector('details')).toBeNull();
-    for (const label of ['查看消息', '更多操作', '预览空间', '赞资料卡'])
+    for (const label of ['查看消息', '更多操作', '预览空间', '赞资料卡', 'QQ 运动'])
       expect(host.textContent).not.toContain(label);
     act(() => buttons[0]!.click());
     expect(open).toHaveBeenCalledOnce();
@@ -215,3 +215,22 @@ it.each([
     }
   },
 );
+
+it('本人名片与资料卡操作区不再显示「QQ 运动」按钮', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createQueryRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(ContactActions, {
+          person: { ...person, identityValue: '10001', profileContext: undefined },
+          onOpenChat: vi.fn(),
+        }),
+      ),
+    );
+    expect(host.textContent).not.toContain('QQ 运动');
+  } finally {
+    act(() => root.unmount());
+  }
+});
