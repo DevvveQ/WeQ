@@ -9,11 +9,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { CalendarCheckpointStore } from '@weq/service/conversation-calendar-store';
 import type { AccountSession } from '@weq/account';
-import { type CalendarMetadataDb, withDatabasePriority, withDatabaseReadBudget } from '@weq/db';
+import {
+  type CalendarMetadataDb,
+  normalizeCalendarSender,
+  type CalendarSenderFilter,
+  withDatabasePriority,
+  withDatabaseReadBudget,
+} from '@weq/db';
 import {
   CALENDAR_CACHE_BYTES,
   ConversationCalendarJob,
   calendarMonthDays,
+  calendarSenderFilterKey,
   calendarToday,
   calendarTargetKey,
   CALENDAR_SOURCE_ORDER,
@@ -60,12 +67,20 @@ const dayInput = z
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .optional();
 const kindsInput = z.array(targetInput.shape.kind).max(CALENDAR_SOURCE_ORDER.length).optional();
+const senderFilterInput = z.object({
+  uid: z.string().max(128).optional(),
+  uin: z
+    .string()
+    .regex(/^[1-9]\d{0,19}$/)
+    .optional(),
+});
 const calendarStartInput = exportAccountBindingInput.extend({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
   targets: z.array(targetInput).max(12000),
   day: dayInput,
   kinds: kindsInput,
   scopeLabel: z.string().max(128).optional(),
+  senderFilter: senderFilterInput.optional(),
   refresh: z.boolean().default(false),
 });
 const calendarReceipt = z.object({
@@ -92,6 +107,8 @@ interface Entry {
   day?: string;
   scopeLabel?: string;
   taskKinds?: CalendarKind[];
+  senderFilter?: CalendarSenderFilter;
+  senderKey?: string;
   retiring?: boolean;
   receiptStore?: CalendarReceipts;
   job: ConversationCalendarJob;
@@ -453,11 +470,14 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     Object.entries(target.hiddenIds ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, ids]) => [key, [...ids].sort()]);
+  const senderFilter = normalizeCalendarSender(input.senderFilter);
+  const senderKey = calendarSenderFilterKey(senderFilter);
   const key = JSON.stringify([
     input.month,
     unique
       .map((target) => [calendarTargetKey(target), visibility(target)])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    ...(senderKey ? [senderKey] : []),
   ]);
   const receiptKey = createHash('sha256').update(key).digest('hex');
   const receipt = receiptStore?.data.find((item) => item.key === receiptKey);
@@ -504,6 +524,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     services,
     targets: unique,
     readers: new Map<CalendarKind, CalendarMetadataDb>(),
+    sender: senderFilter,
   };
   let tracked: Entry | undefined;
   const sources = createCalendarSources(value, native, () => {
@@ -558,6 +579,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
       }
     },
     coverage,
+    senderKey,
   );
   tracked = {
     ...value,
@@ -566,6 +588,8 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     day: input.day,
     scopeLabel: receipt?.request.scopeLabel ?? input.scopeLabel,
     taskKinds: receipt?.request.kinds,
+    senderFilter,
+    senderKey,
     loaded: true,
     taskId: receipt?.id,
     receiptStore,
@@ -583,7 +607,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
       (message) => {
         job.persistenceError = message;
       },
-      JSON.stringify([...sourceScope, input.month]),
+      JSON.stringify([...sourceScope, input.month, ...(senderKey ? [senderKey] : [])]),
     );
     entry.store = store;
     entry.ready = (async () => {
@@ -594,7 +618,12 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
       if (!input.refresh && !inspectOnly && !job.persistenceError && job.canReuseCompleted) {
         for (const other of [...pool.values()].reverse()) {
           if (!job.canReuseCompleted) break;
-          if (other !== entry && other.loaded && other.job.month === input.month)
+          if (
+            other !== entry &&
+            other.loaded &&
+            other.job.month === input.month &&
+            other.senderKey === senderKey
+          )
             job.reuseCompleted(other.job.checkpoint());
         }
         if (job.canReuseCompleted)
@@ -656,8 +685,82 @@ export const conversationCalendarRouter = router({
       targets: value.targets,
       scopeLabel: value.scopeLabel,
       kinds: value.taskKinds ?? [...CALENDAR_SOURCE_ORDER],
+      ...(value.senderFilter ? { senderFilter: value.senderFilter } : {}),
     };
   }),
+  personTargets: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        uid: z.string().max(128).optional(),
+        uin: z
+          .string()
+          .regex(/^[1-9]\d{0,19}$/)
+          .optional(),
+        allowOnlineCommon: z.boolean().default(false),
+        knownGroupCodes: z.array(z.string().max(32)).max(64).optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const { session, services } = current(input);
+      let uid = input.uid?.trim() || '';
+      let uin = input.uin?.trim() || '';
+      if (!uid && uin === session.context.uin) uid = session.selfUid || '';
+      if (!uid && uin && /^[1-9]\d{0,19}$/.test(uin))
+        uid = session.uidMap.uidByUin(BigInt(uin)) ?? '';
+      if (uid && !uin) {
+        if (uid === session.selfUid) uin = session.context.uin;
+        else {
+          const mapped = session.uidMap.uinByUid(uid);
+          if (mapped && mapped > 0n) uin = String(mapped);
+        }
+      }
+      if (!uid && !uin) return { uid: '', uin: '', groups: [] };
+      const groupNames = new Map<string, string>();
+      const [memberCodes, roamingCodes] = await Promise.all([
+        services.groupInfo.listUserGroupCodes(uid, uin, true),
+        services.gapHistory.calendarSenderGroups(uid, uin).catch(() => [] as string[]),
+      ]);
+      if (current(input).session !== session) throw new Error('账号或数据源已切换');
+      const codes = new Set<string>([
+        ...memberCodes,
+        ...roamingCodes,
+        ...(input.knownGroupCodes ?? []).filter((code) => /^[1-9]\d{0,19}$/.test(code)),
+      ]);
+      if (input.allowOnlineCommon && uin && uin !== session.context.uin && services.accountWrite) {
+        try {
+          const online = await Promise.race([
+            services.accountWrite.commonRelationships(uin, 0, 'attributes'),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+          ]);
+          if (current(input).session !== session) throw new Error('账号或数据源已切换');
+          for (const group of online?.groups ?? []) {
+            if (!group.groupCode) continue;
+            codes.add(group.groupCode);
+            if (group.name) groupNames.set(group.groupCode, group.name);
+          }
+        } catch (error) {
+          if (String(error).includes('账号或数据源已切换')) throw error;
+        }
+      }
+      const codeList = [...codes].filter((code) => /^[1-9]\d{0,19}$/.test(code));
+      for (let offset = 0; offset < codeList.length; offset += 500) {
+        const chunk = codeList.slice(offset, offset + 500).map((code) => BigInt(code));
+        const details = await services.groupInfo.listAllGroups(chunk.length, 0, chunk);
+        for (const detail of details) {
+          const code = detail.groupCode.toString();
+          const label = detail.remark?.trim() || detail.groupName?.trim();
+          if (label) groupNames.set(code, label);
+        }
+      }
+      if (current(input).session !== session) throw new Error('账号或数据源已切换');
+      return {
+        uid,
+        uin,
+        groups: codeList
+          .sort((a, b) => a.localeCompare(b, 'en'))
+          .map((groupCode) => ({ groupCode, name: groupNames.get(groupCode) })),
+      };
+    }),
   background: procedure.input(requestInput).mutation(({ input }) => {
     const value = entry(input);
     if (value.job.controller.signal.aborted) throw new Error('日历任务已停止，请重新打开日历');
@@ -696,6 +799,7 @@ export const conversationCalendarRouter = router({
             day: value.day,
             scopeLabel: value.scopeLabel,
             kinds: value.taskKinds,
+            ...(value.senderFilter ? { senderFilter: value.senderFilter } : {}),
             refresh: false,
           },
         };

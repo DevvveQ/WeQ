@@ -15,7 +15,10 @@ import {
   calendarAssistantRevision,
 } from '../src/renderer/src/lib/calendarSourceRevision';
 import type { ConversationView } from '../src/renderer/src/lib/conversationViews';
-import type { CalendarTaskOpening } from '../src/renderer/src/lib/calendarNavigation';
+import type {
+  CalendarTaskOpening,
+  PersonCalendarOpening,
+} from '../src/renderer/src/lib/calendarNavigation';
 import type { CalendarControlState } from '@weq/service/conversation-calendar';
 
 const fixture = vi.hoisted(() => ({
@@ -743,6 +746,46 @@ it('会话列表行显示当日最后消息时间与条数，并保留最早定�
     expect(onLocate).toHaveBeenCalledWith(defaultTargets[0], rows[0]!.anchor);
   } finally {
     if (actualVirtualizer) vi.mocked(useVirtualizer).mockImplementation(actualVirtualizer);
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('个人会话日历默认按仅 TA 群发言启动，并支持切换含群全部消息', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const person: PersonCalendarOpening = { uid: 'u_peer', uin: '10002', name: '林同学' };
+  const targets: CalendarTarget[] = [
+    { kind: 'c2c', conv: 'u_peer', name: '林同学', avatar: null, ancestors: [] },
+    { kind: 'group', conv: '42', name: '共同群', avatar: null, ancestors: [] },
+  ];
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationOverviewCalendar, {
+          person,
+          targets,
+          scope: 'regular',
+          ready: true,
+          binding: { expectedAccountUin: 'fixture', expectedAccountConfigId: 'fixture' },
+          onClose: () => {},
+          onLocate: () => {},
+        }),
+      ),
+    );
+    await tick();
+    expect(host.querySelector('h3')?.textContent).toBe('会话日历（林同学 · 私聊与共同群）');
+    expect(fixture.start.mock.lastCall?.[0]).toMatchObject({
+      senderFilter: { uid: 'u_peer', uin: '10002' },
+    });
+    const allGroupOption = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+      (button) => button.textContent === '含群全部消息',
+    )!;
+    act(() => allGroupOption.click());
+    await tick();
+    expect(fixture.start.mock.lastCall?.[0].senderFilter).toBeUndefined();
+  } finally {
     act(() => root.unmount());
     host.remove();
   }

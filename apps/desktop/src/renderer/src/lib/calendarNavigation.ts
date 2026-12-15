@@ -18,3 +18,15 @@ export type CalendarTaskOpening = Awaited<
 export const CalendarTaskNavigationContext = createContext<
   ((taskId: string) => Promise<void>) | null
 >(null);
+
+export interface PersonCalendarOpening {
+  uid?: string;
+  uin?: string;
+  name: string;
+  avatarUrl?: string | null;
+  allowOnlineCommon?: boolean;
+  knownGroupCodes?: string[];
+}
+export const PersonCalendarNavigationContext = createContext<
+  ((target: PersonCalendarOpening) => void) | null
+>(null);

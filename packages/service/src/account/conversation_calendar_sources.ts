@@ -1,7 +1,15 @@
 import { dirname, join } from 'node:path';
 import { algoFor, type AccountSession } from '@weq/account';
 import type { NtHelperBinding } from '@weq/native';
-import { CalendarMetadataDb, QqDb, type CalendarCursor, type CalendarTable } from '@weq/db';
+import {
+  CalendarMetadataDb,
+  matchesCalendarSender,
+  normalizeCalendarSender,
+  QqDb,
+  type CalendarCursor,
+  type CalendarSenderFilter,
+  type CalendarTable,
+} from '@weq/db';
 import { mergeRoamingTimeline, timelineRowKey, type TimelineRow } from '../common/roaming_timeline';
 import {
   calendarMonthDays,
@@ -38,6 +46,7 @@ export interface CalendarSourceContext {
   services: CalendarSourceServices;
   targets: CalendarTarget[];
   readers: Map<CalendarKind, CalendarMetadataDb>;
+  sender?: CalendarSenderFilter;
 }
 
 const tableFor: Partial<Record<CalendarKind, CalendarTable>> = {
@@ -233,6 +242,7 @@ export function createCalendarSources(
       ),
     );
     const ark = kind === 'official' || kind === 'service';
+    const groupSender = kind === 'group' ? normalizeCalendarSender(value.sender) : undefined;
     const cached =
       (kind === 'c2c' || kind === 'group' || kind === 'dataline') &&
       value.services.gapHistory.hasCalendarCache();
@@ -268,7 +278,7 @@ export function createCalendarSources(
             count: async (start: number, end: number) => {
               check();
               if (cached && (await getCachedTargets()).length) return null;
-              return reader.count(convs, start, end, [...hidden]);
+              return reader.count(convs, start, end, [...hidden], groupSender);
             },
           }
         : {}),
@@ -319,13 +329,24 @@ export function createCalendarSources(
               : '';
           const localIds = new Set(local.map((message) => message.msgId));
           const localIdentities = new Set(local.map(identity).filter(Boolean));
-          const merged = mergeRoamingTimeline<TimelineRow>(cacheKind, local, matching, {
-            allowZeroSeq: kind === 'dataline',
-          }).filter(
+          const merged = mergeRoamingTimeline<TimelineRow & { senderUin?: string }>(
+            cacheKind,
+            local,
+            matching,
+            {
+              allowZeroSeq: kind === 'dataline',
+            },
+          ).filter(
             (message) =>
               message.source === 'roaming' &&
               !localIds.has(message.msgId) &&
-              !localIdentities.has(identity(message)),
+              !localIdentities.has(identity(message)) &&
+              (!groupSender ||
+                matchesCalendarSender(
+                  message.senderUid ?? '',
+                  message.senderUin ?? '',
+                  groupSender,
+                )),
           );
           const last = messages.at(-1);
           const more = messages.length >= limit && last;
@@ -370,6 +391,7 @@ export function createCalendarSources(
           limit,
           ark,
           convs.length === 1 ? convs[0] : undefined,
+          groupSender,
         );
         const scanned = (state?.phase === 'native' ? (state.scanned ?? 0) : 0) + page.scanned;
         return {

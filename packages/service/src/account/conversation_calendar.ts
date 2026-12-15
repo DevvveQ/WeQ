@@ -89,6 +89,17 @@ export const CALENDAR_SOURCE_LABELS: Record<CalendarKind, string> = {
   cloneGroup: '克隆群聊',
   assistant: 'WeQ 助手会话',
 };
+export interface CalendarSenderFilter {
+  uid?: string;
+  uin?: string;
+}
+export function calendarSenderFilterKey(sender?: CalendarSenderFilter): string | undefined {
+  if (!sender) return undefined;
+  const uid = sender.uid?.trim() || '';
+  const rawUin = sender.uin?.trim() || '';
+  const uin = /^[1-9]\d{0,19}$/.test(rawUin) ? rawUin : '';
+  return uid || uin ? `${uid}:${uin}` : undefined;
+}
 export function calendarTargetKey(target: Pick<CalendarTarget, 'kind' | 'conv'>): string {
   return `${target.kind}:${target.conv}`;
 }
@@ -197,6 +208,7 @@ export interface CalendarCheckpoint {
   scan?: { day: string; kind: CalendarKind };
   dayFocus?: string;
   coverage?: Array<[string, string]>;
+  senderKey?: string;
 }
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -380,6 +392,7 @@ export class ConversationCalendarJob {
       scan: this.lastScan ? { day: this.lastScan.day, kind: this.lastScan.source.kind } : undefined,
       dayFocus: this.dayFocus,
       coverage: this.reuseCoverage ? [...this.reuseCoverage] : undefined,
+      ...(this.senderKey ? { senderKey: this.senderKey } : {}),
     };
   }
   restore(raw: unknown): boolean {
@@ -426,6 +439,8 @@ export class ConversationCalendarJob {
       (raw.day !== undefined && (typeof raw.day !== 'string' || !days.has(raw.day))) ||
       (raw.dayFocus !== undefined &&
         (typeof raw.dayFocus !== 'string' || !days.has(raw.dayFocus))) ||
+      (raw.senderKey !== undefined && typeof raw.senderKey !== 'string') ||
+      (raw.senderKey ?? undefined) !== this.senderKey ||
       !raw.pausedDays.every((day) => typeof day === 'string' && days.has(day))
     )
       return false;
@@ -488,6 +503,8 @@ export class ConversationCalendarJob {
       !record(raw) ||
       raw.schema !== 1 ||
       raw.month !== this.month ||
+      (raw.senderKey !== undefined && typeof raw.senderKey !== 'string') ||
+      (raw.senderKey ?? undefined) !== this.senderKey ||
       !Array.isArray(raw.work) ||
       raw.work.length > 31 * CALENDAR_SOURCE_ORDER.length
     )
@@ -873,6 +890,7 @@ export class ConversationCalendarJob {
     private readonly reserve?: (bytes: number) => boolean,
     private readonly onProgress?: () => void,
     private readonly reuseCoverage?: ReadonlyMap<string, string>,
+    private readonly senderKey?: string,
   ) {
     this.targets = new Map(targets.map((target) => [calendarTargetKey(target), target]));
     this.bytes =

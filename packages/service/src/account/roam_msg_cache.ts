@@ -550,6 +550,34 @@ export class RoamMsgCacheDb {
     return matches;
   }
 
+  /** 枚举漫游缓存中指定发送者出现过的群号（本地只读，不联网）。 */
+  async calendarSenderGroups(uid?: string, uin?: string): Promise<string[]> {
+    const trimmedUid = uid?.trim() || '';
+    const trimmedUin = uin?.trim() || '';
+    const validUin = /^[1-9]\d{0,19}$/.test(trimmedUin) ? trimmedUin : '';
+    if ((!trimmedUid && !validUin) || !existsSync(this.dbPath)) return [];
+    await this.ensureSchema();
+    const match = (uidExpr: string, uinExpr: string): { sql: string; params: SqlValue[] } => {
+      if (trimmedUid && validUin)
+        return { sql: `(${uidExpr}=? OR ${uinExpr}=?)`, params: [trimmedUid, validUin] };
+      if (trimmedUid) return { sql: `${uidExpr}=?`, params: [trimmedUid] };
+      return { sql: `${uinExpr}=?`, params: [validUin] };
+    };
+    const legacy = match('sender_uid', 'sender_uin');
+    const json = match(
+      "json_extract(payload,'$.senderUid')",
+      "json_extract(payload,'$.senderUin')",
+    );
+    const qq = new QqDb(this.nt as NtHelperBinding, { dbPath: this.dbPath });
+    const rows = await qq.query(
+      `SELECT conv FROM ${TABLE} WHERE kind='group' AND ${legacy.sql}
+       UNION SELECT conv FROM ${NATIVE_TABLE} WHERE kind='group' AND accepted=1 AND ${json.sql}
+       UNION SELECT conv FROM ${PROTOCOL_TABLE} WHERE kind='group' AND ${json.sql}`,
+      [...legacy.params, ...json.params, ...json.params],
+    );
+    return rows.map((row) => String(row[0] ?? '')).filter(Boolean);
+  }
+
   /** 只读身份和时间列，隐藏记录与未确认的私聊不进入分析对象目录。 */
   async listConversations(): Promise<
     Array<{ kind: 'c2c' | 'group'; conv: string; lastMessageTime: number }>

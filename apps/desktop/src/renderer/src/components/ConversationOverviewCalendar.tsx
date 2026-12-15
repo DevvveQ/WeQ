@@ -6,6 +6,7 @@ import { ListTodo, X } from 'lucide-react';
 import {
   filterCalendarTargets,
   CALENDAR_SOURCE_ORDER,
+  calendarSenderFilterKey,
   calendarTargetKey,
   type CalendarAnchor,
   type CalendarKind,
@@ -18,7 +19,7 @@ import { client } from '../trpc/client';
 import { beijingDay } from '../lib/messageCalendar';
 import { calendarTargetsWithHiddenMessages } from '../lib/calendarHiddenMessages';
 import { calendarTargetSetKey } from '../lib/calendarSourceRevision';
-import type { CalendarTaskOpening } from '../lib/calendarNavigation';
+import type { CalendarTaskOpening, PersonCalendarOpening } from '../lib/calendarNavigation';
 import { Modal } from './Dialog';
 import { MessageCalendar } from './MessageCalendar';
 import { CalendarStatistics } from './CalendarStatistics';
@@ -36,7 +37,17 @@ const kindOptions = [
   { value: 'c2c', label: '私聊' },
   { value: 'group', label: '群聊' },
 ] as const;
+const personKindOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'c2c', label: '私聊' },
+  { value: 'group', label: '群聊' },
+] as const;
+const groupScopeOptions = [
+  { value: 'sender', label: '仅 TA 发言' },
+  { value: 'all', label: '含群全部消息' },
+] as const;
 type KindFilter = (typeof kindOptions)[number]['value'];
+type GroupScopeFilter = (typeof groupScopeOptions)[number]['value'];
 const calendarKinds: Record<KindFilter, CalendarKind[]> = {
   all: [...CALENDAR_SOURCE_ORDER],
   c2c: ['c2c'],
@@ -45,6 +56,7 @@ const calendarKinds: Record<KindFilter, CalendarKind[]> = {
 
 export function ConversationOverviewCalendar({
   task,
+  person,
   targets,
   scope,
   ready,
@@ -55,6 +67,7 @@ export function ConversationOverviewCalendar({
   onLocate,
 }: {
   task?: CalendarTaskOpening;
+  person?: PersonCalendarOpening;
   targets: CalendarTarget[];
   scope: ConversationView;
   ready: boolean;
@@ -67,6 +80,7 @@ export function ConversationOverviewCalendar({
   const [month, setMonth] = useState(() => task?.month ?? beijingDay().slice(0, 7));
   const [day, setDay] = useState(() => task?.day ?? (task ? `${task.month}-01` : beijingDay()));
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const [groupMode, setGroupMode] = useState<GroupScopeFilter>('sender');
   const [rowLimit, setRowLimit] = useState(50);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState('');
@@ -88,15 +102,34 @@ export function ConversationOverviewCalendar({
   const backgroundIds = useRef(new Set<string>());
   const sentRefreshRevision = useRef(0);
   const canFilterKinds =
-    !task && (scope === 'regular' || scope === 'all' || scope === 'hidden' || scope === 'deleted');
+    !task &&
+    (Boolean(person) ||
+      scope === 'regular' ||
+      scope === 'all' ||
+      scope === 'hidden' ||
+      scope === 'deleted');
   const kinds = task?.kinds ?? calendarKinds[canFilterKinds ? kindFilter : 'all'];
   const latestKinds = useRef(kinds);
   latestKinds.current = kinds;
+  const senderFilter = useMemo(() => {
+    if (task?.senderFilter) return task.senderFilter;
+    if (!person || groupMode !== 'sender') return undefined;
+    const uid = person.uid?.trim() || undefined;
+    const uin = person.uin?.trim() || undefined;
+    return uid || uin ? { ...(uid ? { uid } : {}), ...(uin ? { uin } : {}) } : undefined;
+  }, [task?.senderFilter, person, groupMode]);
+  const senderKey = calendarSenderFilterKey(senderFilter);
+  const latestSenderFilter = useRef(senderFilter);
+  latestSenderFilter.current = senderFilter;
   const viewLabel =
     scope === 'regular' || scope === 'all'
       ? CONVERSATION_VIEW_LABELS[scope]
       : `${scope === 'assistant' ? '仅 ' : '仅'}${CONVERSATION_VIEW_LABELS[scope]}`;
-  const scopeLabel = task ? (task.scopeLabel ?? '任务范围') : viewLabel;
+  const scopeLabel = task
+    ? (task.scopeLabel ?? '任务范围')
+    : person
+      ? `${person.name} · 私聊与共同群`
+      : viewLabel;
   const latestScopeLabel = useRef(scopeLabel);
   latestScopeLabel.current = scopeLabel;
   useEffect(() => {
@@ -128,8 +161,8 @@ export function ConversationOverviewCalendar({
   const latestDay = useRef(day);
   latestDay.current = day;
   const request = useMemo(
-    () => ({ month, selectionKey, binding, ready, active, visible, revision, task }),
-    [month, selectionKey, binding, ready, active, visible, revision, task],
+    () => ({ month, selectionKey, binding, ready, active, visible, revision, task, senderKey }),
+    [month, selectionKey, binding, ready, active, visible, revision, task, senderKey],
   );
   const [job, setJob] = useState<{ id: string; request: typeof request }>();
   // 渲染切换时便停用旧句柄，不能等 effect 清空 ID 后才阻止旧月份轮询。
@@ -213,6 +246,7 @@ export function ConversationOverviewCalendar({
         targets,
         kinds: latestKinds.current,
         scopeLabel: latestScopeLabel.current,
+        ...(latestSenderFilter.current ? { senderFilter: latestSenderFilter.current } : {}),
         refresh,
         day: latestDay.current.startsWith(`${month}-`) ? latestDay.current : undefined,
       });
@@ -366,6 +400,13 @@ export function ConversationOverviewCalendar({
     setRowLimit(50);
     setError('');
   }
+  function changeGroupMode(value: GroupScopeFilter) {
+    if (value === groupMode) return;
+    setGroupMode(value);
+    setSnapshot(undefined);
+    setRowLimit(50);
+    setError('');
+  }
   const loadedRows = snapshot?.rows.length ?? 0;
   const totalRows = snapshot?.totalRows ?? 0;
   const loadMore = useCallback(() => {
@@ -493,7 +534,24 @@ export function ConversationOverviewCalendar({
             onLocate={locate}
             onLoadMore={loadMore}
           >
-            {canFilterKinds ? (
+            {canFilterKinds && person ? (
+              <div className="weq-overview-calendar-filters">
+                <SegmentedControl
+                  label="会话类型"
+                  options={personKindOptions}
+                  value={kindFilter}
+                  onChange={changeKindFilter}
+                  disabled={busy}
+                />
+                <SegmentedControl
+                  label="群聊范围"
+                  options={groupScopeOptions}
+                  value={groupMode}
+                  onChange={changeGroupMode}
+                  disabled={busy || kindFilter === 'c2c'}
+                />
+              </div>
+            ) : canFilterKinds ? (
               <SegmentedControl
                 label="会话类型"
                 options={kindOptions}

@@ -290,6 +290,34 @@ export class GroupMemberDb {
     );
     return rows.map(rowToMember);
   }
+
+  /** 查询用户所在或曾加入的全部群号（含已退群记录，支持按 uid 或 uin 匹配）。 */
+  async listUserGroupCodes(
+    uid?: string,
+    uin?: string,
+    includeHistorical = true,
+  ): Promise<string[]> {
+    const trimmedUid = uid?.trim() || '';
+    const trimmedUin = uin?.trim() || '';
+    const validUin = /^[1-9]\d{0,19}$/.test(trimmedUin) ? trimmedUin : '';
+    const clauses: string[] = [];
+    const params: SqlValue[] = [];
+    if (trimmedUid) {
+      clauses.push('"1000" = ?');
+      params.push(trimmedUid);
+    }
+    if (validUin) {
+      clauses.push('"1002" = ?');
+      params.push(BigInt(validUin));
+    }
+    if (!clauses.length) return [];
+    const active = includeHistorical ? '' : ` AND ${ACTIVE_MEMBERSHIP}`;
+    const rows = await this.qq.query(
+      `SELECT DISTINCT "60001" FROM group_member3 WHERE (${clauses.join(' OR ')})${active}`,
+      params,
+    );
+    return rows.map((row) => String(row[0] ?? '')).filter(Boolean);
+  }
   async selfJoinTimes(uid: string, uin: string) {
     const rows = await this.qq.query(
       `SELECT "60001","64007","1000" FROM group_member3

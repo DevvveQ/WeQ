@@ -390,3 +390,76 @@ it('全部八类来源只读取所属会话，卡片源沿用可展示性，克�
   await group.page(time - 1, time + 1, undefined, 256);
   expect(reads.mock.calls.every(([, query]) => !query.includes('40800'))).toBe(true);
 });
+
+it('带发送者过滤时仅群聊过滤指定成员，私聊保留双方往来且包含漫游缓存', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-calendar-person-sources-'));
+  roots.push(root);
+  const path = join(root, 'nt_msg.db');
+  const nt = createSqliteStub();
+  const time = Date.parse('2026-11-08T12:00:00+08:00') / 1000;
+  const sql = fixtureDb(path);
+  sql.exec(
+    `CREATE TABLE group_msg_table("40001" INTEGER PRIMARY KEY,"40003" INTEGER,"40002" INTEGER,"40020" TEXT,"40033" INTEGER,"40050" INTEGER,"40027" INTEGER,"40040" INTEGER);
+     CREATE INDEX group_time ON group_msg_table("40050","40040");
+     INSERT INTO group_msg_table VALUES(1,1,0,'u_peer',10002,${time},42,0),(2,2,0,'u_other',20003,${time + 1},42,0);
+     CREATE TABLE c2c_msg_table("40001" INTEGER PRIMARY KEY,"40003" INTEGER,"40002" INTEGER,"40020" TEXT,"40033" INTEGER,"40050" INTEGER,"40021" TEXT,"40027" INTEGER,"40040" INTEGER);
+     CREATE INDEX c2c_time ON c2c_msg_table("40050","40040");
+     INSERT INTO c2c_msg_table VALUES(10,1,0,'u_self',10001,${time},'u_peer',1,1),(11,2,0,'u_peer',10002,${time + 5},'u_peer',1,0);`,
+  );
+  const targets: CalendarTarget[] = [
+    { kind: 'c2c', conv: 'u_peer', name: '朋友', avatar: null, ancestors: [] },
+    { kind: 'group', conv: '42', name: '共同群', avatar: null, ancestors: [] },
+  ];
+  const roamingRows = [
+    {
+      kind: 'group' as const,
+      conv: '42',
+      msgId: '90',
+      msgSeq: '90',
+      sendTime: String(time + 10),
+      senderUid: 'u_other',
+      senderUin: '20003',
+      elements: [],
+    },
+    {
+      kind: 'group' as const,
+      conv: '42',
+      msgId: '91',
+      msgSeq: '91',
+      sendTime: String(time + 20),
+      senderUid: 'u_peer',
+      senderUin: '10002',
+      elements: [],
+    },
+  ];
+  const sources = createCalendarSources(
+    {
+      session: {
+        msgDbPath: path,
+        context: { dbKey: '', algos: {} },
+        uidMap: { sortNoByUid: () => undefined },
+      } as unknown as AccountSession,
+      services: {
+        msgs: { getHiddenDeletedMsgIds: () => [] },
+        gapHistory: {
+          hasCalendarCache: () => true,
+          calendarConversations: async (kind) => (kind === 'group' ? ['42'] : []),
+          calendarPage: async () => roamingRows,
+        },
+        agentLab: {} as CalendarSourceServices['agentLab'],
+      },
+      targets,
+      readers: new Map(),
+      sender: { uid: 'u_peer', uin: '10002' },
+    },
+    nt,
+    () => {},
+  );
+  const c2c = sources.find((source) => source.kind === 'c2c')!;
+  const group = sources.find((source) => source.kind === 'group')!;
+  expect((await c2c.page(time - 1, time + 60, undefined, 50)).rows).toHaveLength(2);
+  const page1 = await group.page(time - 1, time + 60, undefined, 50);
+  expect(page1.rows.map((row) => row.anchor.id)).toEqual(['1']);
+  const page2 = await group.page(time - 1, time + 60, page1.cursor, 50);
+  expect(page2.rows.map((row) => row.anchor.seq)).toEqual(['91']);
+});

@@ -12,9 +12,25 @@ import { tmpdir } from 'node:os';
 import { waitForCalendarWrites } from '@weq/service/conversation-calendar-store';
 
 const fixture = vi.hoisted(() => ({
-  session: { context: { uin: 'fixture' }, msgDbPath: '/fixture/messages.db' },
+  session: {
+    context: { uin: 'fixture' },
+    selfUid: 'u_self',
+    msgDbPath: '/fixture/messages.db',
+    uidMap: {
+      uidByUin: vi.fn<(uin: bigint) => string | undefined>(() => undefined),
+      uinByUid: vi.fn<(uid: string) => bigint | undefined>(() => undefined),
+    },
+  },
   root: undefined as string | undefined,
   read: vi.fn(),
+  listUserGroupCodes: vi.fn(async () => [] as string[]),
+  listAllGroups: vi.fn(
+    async () => [] as Array<{ groupCode: bigint; groupName: string; remark: string }>,
+  ),
+  calendarSenderGroups: vi.fn(async () => [] as string[]),
+  commonRelationships: vi.fn(async () => ({
+    groups: [] as Array<{ groupCode: string; name?: string }>,
+  })),
 }));
 vi.mock('../src/main/context/app_context', () => ({
   accountRuntimeCacheRoot: () => fixture.root,
@@ -23,6 +39,16 @@ vi.mock('../src/main/context/app_context', () => ({
     services: {
       accountConfig: { getRecord: () => ({ configId: 'live' }) },
       msgs: { getHiddenDeletedMsgIds: () => [] },
+      groupInfo: {
+        listUserGroupCodes: fixture.listUserGroupCodes,
+        listAllGroups: fixture.listAllGroups,
+      },
+      gapHistory: {
+        calendarSenderGroups: fixture.calendarSenderGroups,
+      },
+      accountWrite: {
+        commonRelationships: fixture.commonRelationships,
+      },
     },
     platform: { native: { ntHelper: { executeSqlBudgeted: () => [] } } },
   }),
@@ -34,8 +60,18 @@ vi.mock('@weq/service/conversation-calendar-sources', () => ({
 const binding = { expectedAccountUin: 'fixture', expectedAccountConfigId: 'live' };
 beforeEach(() => {
   vi.useFakeTimers();
-  fixture.session = { ...fixture.session };
+  fixture.session = {
+    ...fixture.session,
+    uidMap: {
+      uidByUin: vi.fn(() => undefined),
+      uinByUid: vi.fn(() => undefined),
+    },
+  };
   fixture.read.mockReset();
+  fixture.listUserGroupCodes.mockReset().mockResolvedValue([]);
+  fixture.listAllGroups.mockReset().mockResolvedValue([]);
+  fixture.calendarSenderGroups.mockReset().mockResolvedValue([]);
+  fixture.commonRelationships.mockReset().mockResolvedValue({ groups: [] });
 });
 
 it('后台任务重开先恢复原任务，打开详情不扫描，继续后才读取；移除不会重新出现', async () => {
@@ -300,4 +336,70 @@ it('后台统计取消后提供重试，沿用同一任务且拒绝旧账号动�
   await vi.runAllTimersAsync();
   expect(backgroundTasks.snapshot()).toHaveLength(1);
   expect(backgroundTasks.snapshot()[0]?.status).toBe('completed');
+});
+
+it('personTargets 合并本地成员、漫游缓存与在线共同群，且带 senderFilter 的日历与全量缓存隔离', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-calendar-person-'));
+  fixture.session.uidMap.uidByUin.mockImplementation((uin) =>
+    uin === 10002n ? 'u_peer' : undefined,
+  );
+  fixture.listUserGroupCodes.mockResolvedValue(['101']);
+  fixture.calendarSenderGroups.mockResolvedValue(['102']);
+  fixture.listAllGroups.mockResolvedValue([
+    { groupCode: 101n, groupName: '本地群', remark: '' },
+    { groupCode: 102n, groupName: '', remark: '备注群名' },
+  ]);
+  fixture.commonRelationships.mockRejectedValue(new Error('offline'));
+  const caller = conversationCalendarRouter.createCaller({});
+  const resolved = await caller.personTargets({
+    ...binding,
+    uin: '10002',
+    allowOnlineCommon: true,
+    knownGroupCodes: ['103'],
+  });
+  expect(resolved).toEqual({
+    uid: 'u_peer',
+    uin: '10002',
+    groups: [
+      { groupCode: '101', name: '本地群' },
+      { groupCode: '102', name: '备注群名' },
+      { groupCode: '103', name: undefined },
+    ],
+  });
+  expect(fixture.listUserGroupCodes).toHaveBeenCalledWith('u_peer', '10002', true);
+  // 对机器人/不可在线查询账号禁用在线共同关系时，不调用 commonRelationships
+  fixture.commonRelationships.mockClear();
+  await caller.personTargets({ ...binding, uid: 'u_bot', uin: '20002', allowOnlineCommon: false });
+  expect(fixture.commonRelationships).not.toHaveBeenCalled();
+
+  const date = '2026-10-08';
+  const time = Date.parse(`${date}T12:00:00+08:00`) / 1000;
+  const targets = [
+    { kind: 'c2c' as const, conv: 'u_peer', name: '林同学', avatar: null, ancestors: [] },
+  ];
+  fixture.read.mockResolvedValueOnce({
+    rows: [{ conv: 'u_peer', time, anchor: { id: '1', seq: '1', time } }],
+    done: true,
+  });
+  const unfiltered = await caller.start({ ...binding, month: '2026-10', day: date, targets });
+  await vi.runAllTimersAsync();
+  expect((await caller.poll({ ...binding, id: unfiltered.id, day: date })).rows[0]?.count).toBe(1);
+
+  fixture.read.mockResolvedValueOnce({ rows: [], done: true });
+  const filtered = await caller.start({
+    ...binding,
+    month: '2026-10',
+    day: date,
+    targets,
+    scopeLabel: '林同学 · 私聊与共同群',
+    senderFilter: { uid: 'u_peer', uin: '10002' },
+  });
+  expect(filtered.id).not.toBe(unfiltered.id);
+  const { taskId } = await caller.background({ ...binding, id: filtered.id });
+  await vi.runAllTimersAsync();
+  expect(await caller.openTask({ ...binding, taskId: taskId! })).toMatchObject({
+    scopeLabel: '林同学 · 私聊与共同群',
+    senderFilter: { uid: 'u_peer', uin: '10002' },
+  });
+  expect((await caller.poll({ ...binding, id: filtered.id, day: date })).rows).toEqual([]);
 });

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ContactActions } from '../src/renderer/src/components/contactProfile/ContactActions';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { QzoneNavigationContext } from '../src/renderer/src/lib/qzoneNavigation';
+import { PersonCalendarNavigationContext } from '../src/renderer/src/lib/calendarNavigation';
 import {
   GroupSpeechPreviewContext,
   ProfilePreviewSourceContext,
@@ -164,3 +165,53 @@ it('没有历史会话时仍显示发起会话，不额外展示不适用操作'
     act(() => root.unmount());
   }
 });
+
+it.each([
+  { label: '普通账号', extra: {}, allowOnlineCommon: true },
+  { label: '机器人账号', extra: { kind: 'bot' as const }, allowOnlineCommon: false },
+  {
+    label: '企业账号',
+    extra: { extInfo: { isEnterprise: true, album: [], interactMarks: [], privileges: [] } },
+    allowOnlineCommon: false,
+  },
+])(
+  '存在个人日历上下文时对 $label 显示会话日历按钮并传递正确查询权限',
+  async ({ extra, allowOnlineCommon }) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createQueryRoot(host);
+    const openPersonCalendar = vi.fn();
+    const close = vi.fn();
+    try {
+      await act(async () =>
+        root.render(
+          h(
+            PersonCalendarNavigationContext.Provider,
+            { value: openPersonCalendar },
+            h(ContactActions, {
+              person: { ...person, ...extra },
+              onClose: close,
+              onOpenChat: vi.fn(),
+            }),
+          ),
+        ),
+      );
+      const calendarButton = [...host.querySelectorAll('button')].find(
+        (button) => button.textContent === '会话日历',
+      )!;
+      expect(calendarButton).toBeDefined();
+      act(() => calendarButton.click());
+      expect(close).toHaveBeenCalledOnce();
+      expect(openPersonCalendar).toHaveBeenCalledWith({
+        uid: 'u_fixture',
+        uin: '10002',
+        name: '合成联系人',
+        avatarUrl: null,
+        allowOnlineCommon,
+        knownGroupCodes: ['10003'],
+      });
+    } finally {
+      act(() => root.unmount());
+    }
+  },
+);

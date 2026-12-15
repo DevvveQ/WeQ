@@ -172,6 +172,13 @@
   align-self: flex-start;
   margin-bottom: 12px;
 }
+.weq-overview-calendar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
 .weq-overview-calendar-body > .weq-overview-calendar-conversations > .weq-overview-calendar-rows {
   flex: 1;
   height: auto;

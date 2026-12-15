@@ -1,7 +1,14 @@
 import { NumericText } from '../NumericText';
 import { useContext, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, BarChart3, Eye, Footprints, MessageSquareText } from 'lucide-react';
+import {
+  AlertCircle,
+  BarChart3,
+  CalendarDays,
+  Eye,
+  Footprints,
+  MessageSquareText,
+} from 'lucide-react';
 import { QQSportsDialog } from '../QQSportsDialog';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import {
@@ -9,6 +16,7 @@ import {
   GroupSpeechPreviewContext,
   ProfilePreviewSourceContext,
 } from '../../lib/chatNavigation';
+import { PersonCalendarNavigationContext } from '../../lib/calendarNavigation';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
 import { QzoneNavigationContext } from '../../lib/qzoneNavigation';
 import { client, trpc } from '../../trpc/client';
@@ -124,6 +132,7 @@ export function ContactActions({
   const previewSpeech = useContext(GroupSpeechPreviewContext);
   const previewSource = useContext(ProfilePreviewSourceContext);
   const openSpace = useContext(QzoneNavigationContext);
+  const openPersonCalendar = useContext(PersonCalendarNavigationContext);
   const directory = useContext(ConversationDirectoryContext);
   const session = useQQWriteSession(`contact-actions:${person.id}`, true);
   const [groupView, setGroupView] = useState<'analysis' | 'online-profile' | null>(null);
@@ -191,6 +200,34 @@ export function ContactActions({
       label: '查看空间',
       icon: <FEATURE_ICONS.qzone size={14} aria-hidden />,
       run: () => navigate(() => openSpace(person.identityValue, person.nick || person.displayName)),
+    });
+  if (!groupOnly && !person.clone && (Boolean(uid) || qq) && openPersonCalendar)
+    secondary.push({
+      key: 'person-calendar',
+      label: '会话日历',
+      icon: <CalendarDays size={14} aria-hidden />,
+      run: () =>
+        navigate(() =>
+          openPersonCalendar({
+            uid: uid || undefined,
+            uin: qq ? person.identityValue : undefined,
+            name:
+              person.remark?.trim() ||
+              person.nick?.trim() ||
+              person.displayName ||
+              person.identityValue ||
+              uid,
+            avatarUrl: person.avatarUrl,
+            allowOnlineCommon:
+              qq &&
+              person.kind !== 'bot' &&
+              !person.extInfo?.isEnterprise &&
+              person.identityValue !== session.binding?.expectedAccountUin,
+            knownGroupCodes: person.profileContext?.groupCode
+              ? [person.profileContext.groupCode]
+              : undefined,
+          }),
+        ),
     });
   if (!groupOnly && qq && session.available && person.identityValue.length <= 16)
     secondary.push({

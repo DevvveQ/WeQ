@@ -556,8 +556,10 @@ import { encodeSelectedDressFont, isDatalineUid } from '@weq/codec';
 import type { CalendarTarget as OverviewCalendarTarget } from '@weq/service/conversation-calendar';
 import {
   CalendarNavigationContext,
+  PersonCalendarNavigationContext,
   type CalendarNavigate,
   type CalendarTaskOpening,
+  type PersonCalendarOpening,
 } from '../lib/calendarNavigation';
 import {
   conversationListSearchText,
@@ -10845,8 +10847,29 @@ function MainWorkspace(): ReactElement {
   const [overviewCalendar, setOverviewCalendar] = useState<{
     query: string;
     task?: CalendarTaskOpening & { accountScope: string };
+    person?: PersonCalendarOpening & { accountScope: string };
   } | null>(null);
   const calendarTask = overviewCalendar?.task;
+  const calendarPerson =
+    overviewCalendar?.person?.accountScope === messageScope ? overviewCalendar.person : undefined;
+  const openPersonCalendar = useStableCallback((person: PersonCalendarOpening) => {
+    if (!messageScope) return;
+    setOverviewCalendar({ query: '', person: { ...person, accountScope: messageScope } });
+  });
+  const personCalendarQuery = trpc.account.calendarOverview.personTargets.useQuery(
+    {
+      ...pinSession.binding!,
+      uid: calendarPerson?.uid,
+      uin: calendarPerson?.uin,
+      allowOnlineCommon: Boolean(calendarPerson?.allowOnlineCommon),
+      knownGroupCodes: calendarPerson?.knownGroupCodes,
+    },
+    {
+      enabled: Boolean(calendarPerson && pinSession.binding),
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+    },
+  );
   const openCalendarTask = async (taskId: string) => {
     if (!pinSession.binding || !messageScope) return false;
     const task = await client.account.calendarOverview.openTask.query({
@@ -10860,13 +10883,79 @@ function MainWorkspace(): ReactElement {
   calendarOpenRef.current = overviewCalendar !== null;
   const overviewCalendarTargets = useMemo(() => {
     if (!overviewCalendar || overviewCalendar.task) return [];
+    if (calendarPerson) {
+      if (!personCalendarQuery.isSuccess) return [];
+      const known = new Map<string, ConcreteConversation>();
+      for (const row of [
+        ...conversations,
+        ...hiddenConversationsById.values(),
+        ...deletedConversationsById.values(),
+        ...Object.values(temporaryConversations).map((entry) => entry.conversation),
+      ]) {
+        if (row.type === 'direct' || row.type === 'group') known.set(row.id, row);
+      }
+      const targets: OverviewCalendarTarget[] = [];
+      const resolvedUid = personCalendarQuery.data.uid || calendarPerson.uid || '';
+      const resolvedUin = personCalendarQuery.data.uin || calendarPerson.uin || '';
+      if (resolvedUid) {
+        const direct = known.get(resolvedUid);
+        if (direct?.type === 'direct') {
+          targets.push(calendarTargetForConversation(direct));
+        } else {
+          targets.push({
+            kind: isDatalineUid(resolvedUid) ? 'dataline' : 'c2c',
+            conv: resolvedUid,
+            name: calendarPerson.name || resolvedUin || resolvedUid,
+            avatar: calendarPerson.avatarUrl ?? (resolvedUin ? avatarFromUin(resolvedUin) : null),
+            ancestors: [],
+          });
+        }
+      }
+      for (const group of personCalendarQuery.data.groups) {
+        const existing = known.get(group.groupCode);
+        if (existing?.type === 'group') {
+          targets.push(calendarTargetForConversation(existing));
+        } else {
+          targets.push({
+            kind: 'group',
+            conv: group.groupCode,
+            name: group.name || groupNameByCode.get(group.groupCode) || group.groupCode,
+            avatar: avatarFromGroupCode(group.groupCode) ?? null,
+            ancestors: [],
+          });
+        }
+      }
+      return targets;
+    }
     const matches = createConversationListMatcher(overviewCalendar.query);
     const targets: OverviewCalendarTarget[] = [];
     for (const row of currentViewRows) {
       if (row.type !== 'merged' && matches(row)) targets.push(calendarTargetForConversation(row));
     }
     return targets;
-  }, [overviewCalendar, currentViewRows]);
+  }, [
+    overviewCalendar,
+    calendarPerson,
+    personCalendarQuery.isSuccess,
+    personCalendarQuery.data,
+    conversations,
+    hiddenConversationsById,
+    deletedConversationsById,
+    temporaryConversations,
+    groupNameByCode,
+    currentViewRows,
+  ]);
+  const resolvedCalendarPerson = useMemo(
+    () =>
+      calendarPerson
+        ? {
+            ...calendarPerson,
+            uid: personCalendarQuery.data?.uid || calendarPerson.uid,
+            uin: personCalendarQuery.data?.uin || calendarPerson.uin,
+          }
+        : undefined,
+    [calendarPerson, personCalendarQuery.data?.uid, personCalendarQuery.data?.uin],
+  );
   const sidebarView = shell.view === 'agentlab' ? 'messages' : shell.view;
   useLayoutEffect(() => {
     // 离开消息页后只恢复列表现场，不在列表重新挂载时重放上一次定位。
@@ -12130,6 +12219,50 @@ function MainWorkspace(): ReactElement {
         ).status !== 'available'
       )
         return;
+      if (
+        (target.kind === 'group' || target.kind === 'c2c') &&
+        !conversations.some((row) => row.id === target.conv) &&
+        !hiddenConversationsById.has(target.conv) &&
+        !deletedConversationsById.has(target.conv) &&
+        !temporaryConversations[target.conv]
+      ) {
+        const fallbackConversation: Conversation =
+          target.kind === 'group'
+            ? sharedGroupConversation({
+                code: target.conv,
+                name: target.name || target.conv,
+                avatar: target.avatar ?? avatarFromGroupCode(target.conv) ?? '',
+              })
+            : {
+                id: target.conv,
+                type: 'direct',
+                directoryKind: 'qq',
+                chatType: 'c2c',
+                otherUser: {
+                  id: target.conv,
+                  uid: target.conv,
+                  username: target.name || target.conv,
+                  displayName: target.name || target.conv,
+                  identityLabel: 'UID',
+                  identityValue: target.conv,
+                  avatarUrl: target.avatar,
+                },
+                group: null,
+                members: [],
+                updatedAt: '',
+                preference: fallbackPreference,
+                unreadCount: 0,
+                lastMessage: null,
+              };
+        setTemporaryConversations((current) =>
+          current[target.conv]
+            ? current
+            : {
+                ...current,
+                [target.conv]: { conversation: fallbackConversation, appearedAt: Date.now() },
+              },
+        );
+      }
       jumpToConvSeq(
         target.kind === 'group' ? 'group' : 'c2c',
         target.conv,
@@ -13626,22 +13759,37 @@ function MainWorkspace(): ReactElement {
               }
             />
           ) : null}
-          {overviewCalendar && (!calendarTask || calendarTask.accountScope === messageScope) ? (
+          {overviewCalendar &&
+          (!calendarTask || calendarTask.accountScope === messageScope) &&
+          (!overviewCalendar.person || overviewCalendar.person.accountScope === messageScope) ? (
             <ConversationOverviewCalendar
-              key={calendarTask?.taskId}
+              key={
+                calendarTask?.taskId ??
+                (calendarPerson
+                  ? `person:${calendarPerson.uid ?? ''}:${calendarPerson.uin ?? ''}`
+                  : 'overview')
+              }
               task={calendarTask}
+              person={resolvedCalendarPerson}
               targets={overviewCalendarTargets}
               sourceRevision={
-                calendarTask
+                calendarTask || calendarPerson
                   ? undefined
                   : `${dbRevisionRef.current}:${calendarDataRevision}:${calendarCloneRevision(directoryPersonas.data ?? [], directoryGroups.data ?? [])}:${calendarAssistantRevision(directoryAssistant.data ?? [])}`
               }
               scope={conversationView}
-              ready={Boolean(calendarTask) || currentViewCalendarReady}
+              ready={
+                Boolean(calendarTask) ||
+                (calendarPerson ? personCalendarQuery.isSuccess : currentViewCalendarReady)
+              }
               directoryError={
-                !calendarTask && currentViewError
-                  ? `当前视图部分目录读取失败：${currentViewError}`
-                  : undefined
+                calendarTask
+                  ? undefined
+                  : calendarPerson
+                    ? personCalendarQuery.error?.message
+                    : currentViewError
+                      ? `当前视图部分目录读取失败：${currentViewError}`
+                      : undefined
               }
               binding={pinSession.binding}
               onClose={() => setOverviewCalendar(null)}
@@ -13941,442 +14089,452 @@ function MainWorkspace(): ReactElement {
     <ConversationSettingsNavigationContext.Provider value={openProfileConversationSettings}>
       <GroupResourceNavigationContext.Provider value={openGroupResourceWindow}>
         <CalendarNavigationContext.Provider value={locateCalendarMessage}>
-          <ContactWorkspaceNavigationContext.Provider
-            value={(target) =>
-              settingsNavigation.navigate(() => {
-                if (shell.view === 'messages') flushAllDirtyDrafts();
-                setMemberCard(null);
-                setPrivatePreview(null);
-                if (target.kind === 'person') {
-                  const contact = profileContacts.find(
-                    (person) =>
-                      person.id === target.contact.id ||
-                      (person.identityLabel === 'QQ' &&
-                        person.identityValue === target.contact.identityValue),
-                  );
-                  shell.openContactDetails(
-                    {
-                      ...target.contact,
-                      ...contact,
-                      profileContext: target.group
-                        ? {
-                            groupCode: target.group.code,
-                            groupName: target.group.name,
-                            member: target.contact.profileContext?.member,
-                          }
-                        : target.contact.profileContext,
-                    },
-                    target.tab,
-                  );
-                } else {
-                  setGroupWorkspaceLocation({
-                    code: target.conversation.id,
-                    section: target.section ?? 'profile',
-                    albumId: target.albumId,
-                    folderId: target.folderId,
-                    fileId: target.fileId,
-                  });
-                  const known = contactDirectoryConversations.find(
-                    (conversation) =>
-                      conversation.type === 'group' && conversation.id === target.conversation.id,
-                  );
-                  shell.openGroupDetails(known?.type === 'group' ? known : target.conversation);
-                }
-              })
-            }
-          >
-            <ProfileNavigationGuardContext.Provider value={settingsNavigation.register}>
-              <ProfileNavigationContext.Provider value={profileNavigation}>
-                <QzoneNavigationContext.Provider
-                  value={(uin, nickname) => {
-                    if (!/^[1-9]\d{4,19}$/.test(uin)) return;
-                    if (shell.view === 'messages') flushAllDirtyDrafts();
-                    setArkFeedState(null);
-                    setQzoneSpaceRequest({
-                      accountUin: user.identityValue,
-                      uin,
-                      nickname,
-                      revision: crypto.randomUUID(),
+          <PersonCalendarNavigationContext.Provider value={openPersonCalendar}>
+            <ContactWorkspaceNavigationContext.Provider
+              value={(target) =>
+                settingsNavigation.navigate(() => {
+                  if (shell.view === 'messages') flushAllDirtyDrafts();
+                  setMemberCard(null);
+                  setPrivatePreview(null);
+                  if (target.kind === 'person') {
+                    const contact = profileContacts.find(
+                      (person) =>
+                        person.id === target.contact.id ||
+                        (person.identityLabel === 'QQ' &&
+                          person.identityValue === target.contact.identityValue),
+                    );
+                    shell.openContactDetails(
+                      {
+                        ...target.contact,
+                        ...contact,
+                        profileContext: target.group
+                          ? {
+                              groupCode: target.group.code,
+                              groupName: target.group.name,
+                              member: target.contact.profileContext?.member,
+                            }
+                          : target.contact.profileContext,
+                      },
+                      target.tab,
+                    );
+                  } else {
+                    setGroupWorkspaceLocation({
+                      code: target.conversation.id,
+                      section: target.section ?? 'profile',
+                      albumId: target.albumId,
+                      folderId: target.folderId,
+                      fileId: target.fileId,
                     });
-                    shell.switchView('qzone', 'open');
-                  }}
-                >
-                  <QzoneProfileContext.Provider
-                    value={(uin, nickname, anchor) => {
-                      const contact = buddyContacts.find((person) => person.identityValue === uin);
-                      const profile = [...profileByUid.values()].find(
-                        (person) => person.uin === uin,
-                      );
-                      const conversation = [
-                        ...conversations,
-                        ...hiddenConversationsById.values(),
-                        ...deletedConversationsById.values(),
-                      ].find(
-                        (conv) => conv.type === 'direct' && conv.otherUser.identityValue === uin,
-                      );
-                      const peer = conversation?.type === 'direct' ? conversation.otherUser : null;
-                      setMemberCard({
-                        member: contact ??
-                          peer ?? {
-                            id: profile?.uid || '',
-                            identityLabel: 'QQ',
-                            identityValue: uin,
-                            username: profile?.uid || uin,
-                            displayName: profile?.nick || nickname || uin,
-                            avatarUrl: senderAvatarSrc(uin) || null,
-                          },
-                        anchor,
-                        fromSpace: true,
+                    const known = contactDirectoryConversations.find(
+                      (conversation) =>
+                        conversation.type === 'group' && conversation.id === target.conversation.id,
+                    );
+                    shell.openGroupDetails(known?.type === 'group' ? known : target.conversation);
+                  }
+                })
+              }
+            >
+              <ProfileNavigationGuardContext.Provider value={settingsNavigation.register}>
+                <ProfileNavigationContext.Provider value={profileNavigation}>
+                  <QzoneNavigationContext.Provider
+                    value={(uin, nickname) => {
+                      if (!/^[1-9]\d{4,19}$/.test(uin)) return;
+                      if (shell.view === 'messages') flushAllDirtyDrafts();
+                      setArkFeedState(null);
+                      setQzoneSpaceRequest({
+                        accountUin: user.identityValue,
+                        uin,
+                        nickname,
+                        revision: crypto.randomUUID(),
                       });
+                      shell.switchView('qzone', 'open');
                     }}
                   >
-                    <ChatNavigationContext.Provider value={navigateProfileChat}>
-                      <QzoneCardNavigationContext.Provider
-                        value={(target) => {
-                          flushAllDirtyDrafts();
-                          setArkFeedState(null);
-                          setQzoneSpaceRequest({
-                            accountUin: user.identityValue,
-                            uin: target.uin,
-                            nickname:
-                              target.uin === user.identityValue
-                                ? user.displayName
-                                : buddyContacts.find(
-                                    (person) => person.identityValue === target.uin,
-                                  )?.displayName,
-                            target,
-                            revision: crypto.randomUUID(),
-                          });
-                          shell.switchView('qzone', 'open');
-                        }}
-                      >
-                        <ConversationDirectoryContext.Provider
-                          value={useEventContextValue<
-                            NonNullable<React.ContextType<typeof ConversationDirectoryContext>>
-                          >({
-                            real: conversations,
-                            profileConversationExists: (person) => {
-                              const id = person.uid || person.id;
-                              return (
-                                conversations.some(
-                                  (item) =>
-                                    item.id === id ||
-                                    (item.type === 'direct' &&
-                                      item.otherUser.identityValue === person.identityValue),
-                                ) ||
-                                hiddenConversationsById.has(id) ||
-                                deletedConversationsById.has(id) ||
-                                Boolean(temporaryConversations[id])
-                              );
+                    <QzoneProfileContext.Provider
+                      value={(uin, nickname, anchor) => {
+                        const contact = buddyContacts.find(
+                          (person) => person.identityValue === uin,
+                        );
+                        const profile = [...profileByUid.values()].find(
+                          (person) => person.uin === uin,
+                        );
+                        const conversation = [
+                          ...conversations,
+                          ...hiddenConversationsById.values(),
+                          ...deletedConversationsById.values(),
+                        ].find(
+                          (conv) => conv.type === 'direct' && conv.otherUser.identityValue === uin,
+                        );
+                        const peer =
+                          conversation?.type === 'direct' ? conversation.otherUser : null;
+                        setMemberCard({
+                          member: contact ??
+                            peer ?? {
+                              id: profile?.uid || '',
+                              identityLabel: 'QQ',
+                              identityValue: uin,
+                              username: profile?.uid || uin,
+                              displayName: profile?.nick || nickname || uin,
+                              avatarUrl: senderAvatarSrc(uin) || null,
                             },
-                            guild: guildConversationRows,
-                            view: conversationView,
-                            views: conversationViews,
-                            rows: currentViewRows,
-                            interactionBadges: visibleInteractionBadges,
-                            typingBadges: inputBadges.conversations,
-                            returnToRegular,
-                            searchReturnView,
-                            captureListPosition: captureConversationListPosition,
-                            readListQuery: readConversationListQuery,
-                            onViewChange: (view, fromAggregate) =>
-                              switchConversationView(view, fromAggregate ? 'open' : 'switch'),
-                            onReturnToRegular: () => switchConversationView('regular'),
-                            onReturnToSearchView: returnToSearchView,
-                            onAssistant: (id) => openAssistantConversation(id),
-                            aiCreateBlockedReason: aiApiBlockedReason,
-                            onCreateAssistant: () => void createAssistantConversation(),
-                            onDelete: deleteAiConversations,
-                            deleteBusy: deletingAi,
-                            onRetry: () => {
-                              for (const query of currentViewQueries) void query.refetch();
-                            },
-                            onExportBatch: exportConversationRows,
-                            preferences: currentViewPreferences,
-                            showContactUnreadCount:
-                              displaySettings.data?.showContactUnreadCount ?? false,
-                            groupAssistantIds,
-                            loadingError: currentViewError,
-                            virtual: virtualRows,
-                            locate: conversationLocate,
-                            onListInteraction: unreadConversationCycle.reset,
-                            onAnalyze: handleAnalyzeConversation,
-                            onOpenProfile: openConversationProfile,
-                            onCloseProfile: closeConversationProfile,
-                            onPreview: previewMenuConversation,
-                            onMuteGenerated: (conversation, muted) => {
-                              if (
-                                !conversation.generated ||
-                                !messageScope ||
-                                currentAccountScope() !== messageScope
-                              )
-                                return;
-                              void patchAccountRecords('notifications', {
-                                [generatedMuteKey(conversation.id)]: muted,
-                              }).catch((error) => {
-                                if (messageScopeRef.current !== messageScope) return;
-                                pushToast({
-                                  tone: 'error',
-                                  title: '免打扰保存失败',
-                                  detail: String(error),
-                                });
-                              });
-                            },
-                            onPin: (conversation, pinned) => {
-                              if (
-                                conversationView === 'groupAssistant' &&
-                                conversation.type === 'group'
-                              ) {
-                                const next = { ...groupAssistantPins, [conversation.id]: pinned };
-                                try {
-                                  saveGroupAssistantPins(user.identityValue, next);
-                                  setGroupAssistantPins(next);
-                                } catch (error) {
+                          anchor,
+                          fromSpace: true,
+                        });
+                      }}
+                    >
+                      <ChatNavigationContext.Provider value={navigateProfileChat}>
+                        <QzoneCardNavigationContext.Provider
+                          value={(target) => {
+                            flushAllDirtyDrafts();
+                            setArkFeedState(null);
+                            setQzoneSpaceRequest({
+                              accountUin: user.identityValue,
+                              uin: target.uin,
+                              nickname:
+                                target.uin === user.identityValue
+                                  ? user.displayName
+                                  : buddyContacts.find(
+                                      (person) => person.identityValue === target.uin,
+                                    )?.displayName,
+                              target,
+                              revision: crypto.randomUUID(),
+                            });
+                            shell.switchView('qzone', 'open');
+                          }}
+                        >
+                          <ConversationDirectoryContext.Provider
+                            value={useEventContextValue<
+                              NonNullable<React.ContextType<typeof ConversationDirectoryContext>>
+                            >({
+                              real: conversations,
+                              profileConversationExists: (person) => {
+                                const id = person.uid || person.id;
+                                return (
+                                  conversations.some(
+                                    (item) =>
+                                      item.id === id ||
+                                      (item.type === 'direct' &&
+                                        item.otherUser.identityValue === person.identityValue),
+                                  ) ||
+                                  hiddenConversationsById.has(id) ||
+                                  deletedConversationsById.has(id) ||
+                                  Boolean(temporaryConversations[id])
+                                );
+                              },
+                              guild: guildConversationRows,
+                              view: conversationView,
+                              views: conversationViews,
+                              rows: currentViewRows,
+                              interactionBadges: visibleInteractionBadges,
+                              typingBadges: inputBadges.conversations,
+                              returnToRegular,
+                              searchReturnView,
+                              captureListPosition: captureConversationListPosition,
+                              readListQuery: readConversationListQuery,
+                              onViewChange: (view, fromAggregate) =>
+                                switchConversationView(view, fromAggregate ? 'open' : 'switch'),
+                              onReturnToRegular: () => switchConversationView('regular'),
+                              onReturnToSearchView: returnToSearchView,
+                              onAssistant: (id) => openAssistantConversation(id),
+                              aiCreateBlockedReason: aiApiBlockedReason,
+                              onCreateAssistant: () => void createAssistantConversation(),
+                              onDelete: deleteAiConversations,
+                              deleteBusy: deletingAi,
+                              onRetry: () => {
+                                for (const query of currentViewQueries) void query.refetch();
+                              },
+                              onExportBatch: exportConversationRows,
+                              preferences: currentViewPreferences,
+                              showContactUnreadCount:
+                                displaySettings.data?.showContactUnreadCount ?? false,
+                              groupAssistantIds,
+                              loadingError: currentViewError,
+                              virtual: virtualRows,
+                              locate: conversationLocate,
+                              onListInteraction: unreadConversationCycle.reset,
+                              onAnalyze: handleAnalyzeConversation,
+                              onOpenProfile: openConversationProfile,
+                              onCloseProfile: closeConversationProfile,
+                              onPreview: previewMenuConversation,
+                              onMuteGenerated: (conversation, muted) => {
+                                if (
+                                  !conversation.generated ||
+                                  !messageScope ||
+                                  currentAccountScope() !== messageScope
+                                )
+                                  return;
+                                void patchAccountRecords('notifications', {
+                                  [generatedMuteKey(conversation.id)]: muted,
+                                }).catch((error) => {
+                                  if (messageScopeRef.current !== messageScope) return;
                                   pushToast({
                                     tone: 'error',
-                                    title: '群助手置顶保存失败',
-                                    source: conversationNotificationSource(conversation),
-                                    detail: error instanceof Error ? error.message : String(error),
+                                    title: '免打扰保存失败',
+                                    detail: String(error),
                                   });
-                                }
-                              } else
-                                updateConversationPreference(conversation.id, 'pinned', pinned);
-                            },
-                            onEditRemark: (conversation) => {
-                              const target = conversationRoamingTarget(conversation);
-                              if (target) setRemarkTarget(target);
-                            },
-                            onRenameGenerated: (conversation) => {
-                              const target = conversation.generated;
-                              if (!target || target.kind === 'assistant') return;
-                              setRenameCloneTarget({
-                                kind: target.kind,
-                                id: target.ownerId,
-                                name: conversationRowName(conversation),
-                              });
-                            },
-                            onAnalyzeMember: (conversation, member) => {
-                              setAnalysisRequest((previous) => ({
-                                target: {
-                                  kind: 'member',
-                                  groupCode: conversation.group.id,
-                                  memberUid: member.id.startsWith('u_') ? member.id : '',
-                                  memberUin: member.identityValue || undefined,
-                                },
-                                revision: (previous?.revision ?? 0) + 1,
-                              }));
-                            },
-                            onRoaming: handleRoamingTargets,
-                            onReadState: qqReadOnly
-                              ? undefined
-                              : (rows, unread) => void changeConversationReadState(rows, unread),
-                            readStateBusy,
-                            onVisibleConversations: prefetchVisibleConversations,
-                            onConversationIntent: (row) => {
-                              if (
-                                !row.generated &&
-                                (!row.directoryKind || row.directoryKind === 'qq')
-                              )
-                                prefetchIntent(row);
-                            },
-                            onCalendar: (query) => setOverviewCalendar({ query }),
-                            onVirtual: (item) => {
-                              flushAllDirtyDrafts();
-                              setMobileConversationList(false);
-                              setCloneSearchTarget(null);
-                              setVirtualOpen({
-                                kind: item.kind,
-                                id: item.ownerId,
-                                revision: Date.now(),
-                              });
-                              setSpecialChat(null);
-                              setArkFeedState(null);
-                              shell.switchView('agentlab', 'detail');
-                            },
-                            onCreate: handleCreateClone,
-                            onCreateGroup: handleCreateCloneGroup,
-                          })}
-                        >
-                          <FriendDirectoryControls>
-                            <ContactDirectoryContext.Provider value={contactDirectoryValue}>
-                              <WorkspacePages
-                                suspended={shell.profileReturnPending}
-                                navigationKey={`${shell.view}:${shell.activeConversationId ?? ''}:${shell.selectedContactId ?? ''}:${shell.selectedGroupConversationId ?? ''}:${surfaceNavigation}`}
-                                onNavigate={() => {
-                                  setSettingsOpen(false);
-                                  setConvSettings(null);
-                                  setRemarkTarget(null);
-                                  setRenameCloneTarget(null);
-                                }}
-                              >
-                                <RendererRecoveryNotice
-                                  ready={
-                                    Boolean(messageScope) &&
-                                    !loadingInitialMessages &&
-                                    (!shell.activeConversationId ||
-                                      (Boolean(selectedConversation) &&
-                                        (loaded.length > 0 || windowVerifiedAtRef.current > 0)))
+                                });
+                              },
+                              onPin: (conversation, pinned) => {
+                                if (
+                                  conversationView === 'groupAssistant' &&
+                                  conversation.type === 'group'
+                                ) {
+                                  const next = { ...groupAssistantPins, [conversation.id]: pinned };
+                                  try {
+                                    saveGroupAssistantPins(user.identityValue, next);
+                                    setGroupAssistantPins(next);
+                                  } catch (error) {
+                                    pushToast({
+                                      tone: 'error',
+                                      title: '群助手置顶保存失败',
+                                      source: conversationNotificationSource(conversation),
+                                      detail:
+                                        error instanceof Error ? error.message : String(error),
+                                    });
                                   }
-                                />
-                                <GroupAlbumCardNavigationProvider binding={pinSession.binding}>
-                                  <RelationshipDirectoryContext.Provider
-                                    value={relationshipDirectory}
-                                  >
-                                    <GroupMessagePreviewContext.Provider
-                                      value={useEventContextValue<
-                                        NonNullable<
-                                          React.ContextType<typeof GroupMessagePreviewContext>
-                                        >
-                                      >({
-                                        open: (conversation) =>
-                                          void previewConversation(conversation, 'group-profile'),
-                                        close: () => {
-                                          previewRequest.current++;
-                                          setPrivatePreview(null);
-                                        },
-                                        conversationId:
-                                          privatePreview?.source === 'group-profile'
-                                            ? privatePreview.conversation.id
-                                            : null,
-                                        content:
-                                          privatePreview?.source === 'group-profile'
-                                            ? conversationPreviewContent
-                                            : null,
-                                      })}
+                                } else
+                                  updateConversationPreference(conversation.id, 'pinned', pinned);
+                              },
+                              onEditRemark: (conversation) => {
+                                const target = conversationRoamingTarget(conversation);
+                                if (target) setRemarkTarget(target);
+                              },
+                              onRenameGenerated: (conversation) => {
+                                const target = conversation.generated;
+                                if (!target || target.kind === 'assistant') return;
+                                setRenameCloneTarget({
+                                  kind: target.kind,
+                                  id: target.ownerId,
+                                  name: conversationRowName(conversation),
+                                });
+                              },
+                              onAnalyzeMember: (conversation, member) => {
+                                setAnalysisRequest((previous) => ({
+                                  target: {
+                                    kind: 'member',
+                                    groupCode: conversation.group.id,
+                                    memberUid: member.id.startsWith('u_') ? member.id : '',
+                                    memberUin: member.identityValue || undefined,
+                                  },
+                                  revision: (previous?.revision ?? 0) + 1,
+                                }));
+                              },
+                              onRoaming: handleRoamingTargets,
+                              onReadState: qqReadOnly
+                                ? undefined
+                                : (rows, unread) => void changeConversationReadState(rows, unread),
+                              readStateBusy,
+                              onVisibleConversations: prefetchVisibleConversations,
+                              onConversationIntent: (row) => {
+                                if (
+                                  !row.generated &&
+                                  (!row.directoryKind || row.directoryKind === 'qq')
+                                )
+                                  prefetchIntent(row);
+                              },
+                              onCalendar: (query) => setOverviewCalendar({ query }),
+                              onVirtual: (item) => {
+                                flushAllDirtyDrafts();
+                                setMobileConversationList(false);
+                                setCloneSearchTarget(null);
+                                setVirtualOpen({
+                                  kind: item.kind,
+                                  id: item.ownerId,
+                                  revision: Date.now(),
+                                });
+                                setSpecialChat(null);
+                                setArkFeedState(null);
+                                shell.switchView('agentlab', 'detail');
+                              },
+                              onCreate: handleCreateClone,
+                              onCreateGroup: handleCreateCloneGroup,
+                            })}
+                          >
+                            <FriendDirectoryControls>
+                              <ContactDirectoryContext.Provider value={contactDirectoryValue}>
+                                <WorkspacePages
+                                  suspended={shell.profileReturnPending}
+                                  navigationKey={`${shell.view}:${shell.activeConversationId ?? ''}:${shell.selectedContactId ?? ''}:${shell.selectedGroupConversationId ?? ''}:${surfaceNavigation}`}
+                                  onNavigate={() => {
+                                    setSettingsOpen(false);
+                                    setConvSettings(null);
+                                    setRemarkTarget(null);
+                                    setRenameCloneTarget(null);
+                                  }}
+                                >
+                                  <RendererRecoveryNotice
+                                    ready={
+                                      Boolean(messageScope) &&
+                                      !loadingInitialMessages &&
+                                      (!shell.activeConversationId ||
+                                        (Boolean(selectedConversation) &&
+                                          (loaded.length > 0 || windowVerifiedAtRef.current > 0)))
+                                    }
+                                  />
+                                  <GroupAlbumCardNavigationProvider binding={pinSession.binding}>
+                                    <RelationshipDirectoryContext.Provider
+                                      value={relationshipDirectory}
                                     >
-                                      <GroupSpeechPreviewContext.Provider
+                                      <GroupMessagePreviewContext.Provider
                                         value={useEventContextValue<
                                           NonNullable<
-                                            React.ContextType<typeof GroupSpeechPreviewContext>
+                                            React.ContextType<typeof GroupMessagePreviewContext>
                                           >
                                         >({
-                                          open: (person, source, anchor) => {
-                                            const group = person.profileContext;
-                                            if (!group) return;
-                                            const known = conversations.find(
-                                              (item) =>
-                                                item.type === 'group' &&
-                                                item.id === group.groupCode,
-                                            );
-                                            const conversation =
-                                              known?.type === 'group'
-                                                ? known
-                                                : sharedGroupConversation({
-                                                    code: group.groupCode,
-                                                    name: group.groupName || group.groupCode,
-                                                    avatar:
-                                                      avatarFromGroupCode(group.groupCode) ?? '',
-                                                  });
-                                            void previewConversation(
-                                              {
-                                                ...conversation,
-                                                members: [
-                                                  ...conversation.members.filter(
-                                                    (member) => member.id !== person.id,
-                                                  ),
-                                                  {
-                                                    ...person,
-                                                    nick: person.nick ?? undefined,
-                                                    remark: person.remark ?? undefined,
-                                                    role: group.member?.role ?? 'member',
-                                                    joinedAt: group.member?.joinedAt ?? '',
-                                                    card: group.member?.card,
-                                                  },
-                                                ],
-                                              },
-                                              source === 'contact' ? 'contact' : 'speech',
-                                              person.uid || person.id,
-                                              anchor,
-                                            );
+                                          open: (conversation) =>
+                                            void previewConversation(conversation, 'group-profile'),
+                                          close: () => {
+                                            previewRequest.current++;
+                                            setPrivatePreview(null);
                                           },
-                                          close: (anchor) => {
-                                            if (
-                                              !anchor ||
-                                              anchoredPreviewTrigger.current === anchor
-                                            )
-                                              closePrivatePreview();
-                                          },
-                                          anchored: privatePreview?.anchor
-                                            ? {
-                                                anchor: privatePreview.anchor,
-                                                content: conversationPreviewContent,
-                                              }
-                                            : undefined,
+                                          conversationId:
+                                            privatePreview?.source === 'group-profile'
+                                              ? privatePreview.conversation.id
+                                              : null,
+                                          content:
+                                            privatePreview?.source === 'group-profile'
+                                              ? conversationPreviewContent
+                                              : null,
                                         })}
                                       >
-                                        <VoiceWorkspace
-                                          key={messageScope || user.identityValue}
-                                          onReturn={returnToRecording}
-                                          obscured={
-                                            settingsOpen || Boolean(maintenanceTool) || dressUpOpen
-                                          }
-                                        >
-                                          <MailCardNavigationContext.Provider value={openMailCard}>
-                                            <QzoneShareForwardContext.Provider
-                                              value={qzoneShareForward}
+                                        <GroupSpeechPreviewContext.Provider
+                                          value={useEventContextValue<
+                                            NonNullable<
+                                              React.ContextType<typeof GroupSpeechPreviewContext>
                                             >
-                                              {chatContent}
-                                            </QzoneShareForwardContext.Provider>
-                                          </MailCardNavigationContext.Provider>
-                                        </VoiceWorkspace>
-                                      </GroupSpeechPreviewContext.Provider>
-                                    </GroupMessagePreviewContext.Provider>
-                                  </RelationshipDirectoryContext.Provider>
-                                </GroupAlbumCardNavigationProvider>
-                              </WorkspacePages>
-                            </ContactDirectoryContext.Provider>
-                          </FriendDirectoryControls>
-                        </ConversationDirectoryContext.Provider>
-                      </QzoneCardNavigationContext.Provider>
-                      <ForwardWindowHost
-                        key={messageScope}
-                        viewer={user}
-                        actions={{
-                          binding: pinSession.binding,
-                          sendAvailable,
-                          forward: openSequentialForward,
-                          merge: handleSnapshotMerge,
-                          addMaterial: handleAddToComposition,
-                        }}
-                      />
-                    </ChatNavigationContext.Provider>
-                  </QzoneProfileContext.Provider>
-                </QzoneNavigationContext.Provider>
-                {/* 通话窗口盖在最上层：它是一次性的模态浮层，与主界面的浮层栈无关。 */}
-                {groupCallDraft && groupCallDraft.accountUin === openedUin ? (
-                  <GroupCallInvite
-                    groupId={groupCallDraft.groupId}
-                    selfUin={user.identityValue}
-                    title={groupCallDraft.media === 'video' ? '发起群视频' : '发起群语音'}
-                    submitLabel="呼叫"
-                    onClose={() => setGroupCallDraft(null)}
-                    onSubmit={async (uids) => {
-                      const { accountUin, groupId, groupName, media } = groupCallDraft;
-                      const call = await client.groupCall.start.mutate({
-                        expectedAccountUin: accountUin,
-                        groupId,
-                        uids,
-                        media,
-                      });
-                      if (useViewState.getState().openedUin !== accountUin) return;
-                      setActiveGroupCall({ ...call, groupId, groupName });
-                      setGroupCallDraft(null);
-                    }}
-                  />
-                ) : null}
-                {activeGroupCall ? (
-                  <GroupCallWindow
-                    key={activeGroupCall.id}
-                    {...activeGroupCall}
-                    onClose={() => setActiveGroupCall(null)}
-                  />
-                ) : null}
-                {activeCall ? (
-                  <CallWindow initial={activeCall} onClose={() => setActiveCall(null)} />
-                ) : null}
-              </ProfileNavigationContext.Provider>
-            </ProfileNavigationGuardContext.Provider>
-          </ContactWorkspaceNavigationContext.Provider>
+                                          >({
+                                            open: (person, source, anchor) => {
+                                              const group = person.profileContext;
+                                              if (!group) return;
+                                              const known = conversations.find(
+                                                (item) =>
+                                                  item.type === 'group' &&
+                                                  item.id === group.groupCode,
+                                              );
+                                              const conversation =
+                                                known?.type === 'group'
+                                                  ? known
+                                                  : sharedGroupConversation({
+                                                      code: group.groupCode,
+                                                      name: group.groupName || group.groupCode,
+                                                      avatar:
+                                                        avatarFromGroupCode(group.groupCode) ?? '',
+                                                    });
+                                              void previewConversation(
+                                                {
+                                                  ...conversation,
+                                                  members: [
+                                                    ...conversation.members.filter(
+                                                      (member) => member.id !== person.id,
+                                                    ),
+                                                    {
+                                                      ...person,
+                                                      nick: person.nick ?? undefined,
+                                                      remark: person.remark ?? undefined,
+                                                      role: group.member?.role ?? 'member',
+                                                      joinedAt: group.member?.joinedAt ?? '',
+                                                      card: group.member?.card,
+                                                    },
+                                                  ],
+                                                },
+                                                source === 'contact' ? 'contact' : 'speech',
+                                                person.uid || person.id,
+                                                anchor,
+                                              );
+                                            },
+                                            close: (anchor) => {
+                                              if (
+                                                !anchor ||
+                                                anchoredPreviewTrigger.current === anchor
+                                              )
+                                                closePrivatePreview();
+                                            },
+                                            anchored: privatePreview?.anchor
+                                              ? {
+                                                  anchor: privatePreview.anchor,
+                                                  content: conversationPreviewContent,
+                                                }
+                                              : undefined,
+                                          })}
+                                        >
+                                          <VoiceWorkspace
+                                            key={messageScope || user.identityValue}
+                                            onReturn={returnToRecording}
+                                            obscured={
+                                              settingsOpen ||
+                                              Boolean(maintenanceTool) ||
+                                              dressUpOpen
+                                            }
+                                          >
+                                            <MailCardNavigationContext.Provider
+                                              value={openMailCard}
+                                            >
+                                              <QzoneShareForwardContext.Provider
+                                                value={qzoneShareForward}
+                                              >
+                                                {chatContent}
+                                              </QzoneShareForwardContext.Provider>
+                                            </MailCardNavigationContext.Provider>
+                                          </VoiceWorkspace>
+                                        </GroupSpeechPreviewContext.Provider>
+                                      </GroupMessagePreviewContext.Provider>
+                                    </RelationshipDirectoryContext.Provider>
+                                  </GroupAlbumCardNavigationProvider>
+                                </WorkspacePages>
+                              </ContactDirectoryContext.Provider>
+                            </FriendDirectoryControls>
+                          </ConversationDirectoryContext.Provider>
+                        </QzoneCardNavigationContext.Provider>
+                        <ForwardWindowHost
+                          key={messageScope}
+                          viewer={user}
+                          actions={{
+                            binding: pinSession.binding,
+                            sendAvailable,
+                            forward: openSequentialForward,
+                            merge: handleSnapshotMerge,
+                            addMaterial: handleAddToComposition,
+                          }}
+                        />
+                      </ChatNavigationContext.Provider>
+                    </QzoneProfileContext.Provider>
+                  </QzoneNavigationContext.Provider>
+                  {/* 通话窗口盖在最上层：它是一次性的模态浮层，与主界面的浮层栈无关。 */}
+                  {groupCallDraft && groupCallDraft.accountUin === openedUin ? (
+                    <GroupCallInvite
+                      groupId={groupCallDraft.groupId}
+                      selfUin={user.identityValue}
+                      title={groupCallDraft.media === 'video' ? '发起群视频' : '发起群语音'}
+                      submitLabel="呼叫"
+                      onClose={() => setGroupCallDraft(null)}
+                      onSubmit={async (uids) => {
+                        const { accountUin, groupId, groupName, media } = groupCallDraft;
+                        const call = await client.groupCall.start.mutate({
+                          expectedAccountUin: accountUin,
+                          groupId,
+                          uids,
+                          media,
+                        });
+                        if (useViewState.getState().openedUin !== accountUin) return;
+                        setActiveGroupCall({ ...call, groupId, groupName });
+                        setGroupCallDraft(null);
+                      }}
+                    />
+                  ) : null}
+                  {activeGroupCall ? (
+                    <GroupCallWindow
+                      key={activeGroupCall.id}
+                      {...activeGroupCall}
+                      onClose={() => setActiveGroupCall(null)}
+                    />
+                  ) : null}
+                  {activeCall ? (
+                    <CallWindow initial={activeCall} onClose={() => setActiveCall(null)} />
+                  ) : null}
+                </ProfileNavigationContext.Provider>
+              </ProfileNavigationGuardContext.Provider>
+            </ContactWorkspaceNavigationContext.Provider>
+          </PersonCalendarNavigationContext.Provider>
         </CalendarNavigationContext.Provider>
       </GroupResourceNavigationContext.Provider>
     </ConversationSettingsNavigationContext.Provider>,

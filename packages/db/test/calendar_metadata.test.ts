@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CalendarMetadataDb, QqDb, type CalendarCursor } from '@weq/db';
+import { CalendarMetadataDb, GroupMemberDb, QqDb, type CalendarCursor } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 const roots: string[] = [];
@@ -106,4 +106,54 @@ it.each([true, false])('扫描数量来自实际读取行，不为进度增加 C
   const page = await reader.page(100, 102, undefined, 2);
   expect(page.scanned).toBe(2);
   expect(spy.mock.calls.some(([, sql]) => sql.includes('COUNT(*)'))).toBe(false);
+});
+
+it('群聊按发送者过滤时同时匹配 UID 与 UIN 并跨批推进游标，私聊不受发送者过滤限制', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-calendar-sender-'));
+  roots.push(root);
+  const path = join(root, 'msg.db');
+  const sql = fixtureDb(path);
+  sql.exec(`CREATE TABLE group_msg_table("40001" INTEGER PRIMARY KEY,"40003" INTEGER,"40050" INTEGER,"40027" INTEGER,"40040" INTEGER,"40020" TEXT,"40033" INTEGER);
+    CREATE INDEX g_time ON group_msg_table("40050","40040");
+    INSERT INTO group_msg_table VALUES
+      (1,1,100,10,0,'u_other',20001),
+      (2,2,100,10,0,'u_target',10002),
+      (3,3,101,10,0,'',10002),
+      (4,4,101,10,0,'10',0);
+    CREATE TABLE c2c_msg_table("40001" INTEGER PRIMARY KEY,"40003" INTEGER,"40050" INTEGER,"40021" TEXT,"40040" INTEGER,"40020" TEXT,"40033" INTEGER);
+    CREATE INDEX c_time ON c2c_msg_table("40050","40040");
+    INSERT INTO c2c_msg_table VALUES(10,1,100,'u_target',1,'u_self',10001),(11,2,101,'u_target',0,'u_target',10002);`);
+  const nt = createSqliteStub();
+  const qq = new QqDb(nt, { dbPath: path });
+  const groupReader = new CalendarMetadataDb(qq, 'group_msg_table');
+  const c2cReader = new CalendarMetadataDb(qq, 'c2c_msg_table');
+  const sender = { uid: 'u_target', uin: '10002' };
+  expect(await groupReader.count(['10'], 100, 102, [], sender)).toBe(2);
+  expect(await groupReader.count(['10'], 100, 102, ['3'], sender)).toBe(1);
+  const page = await groupReader.page(100, 102, undefined, 1, false, undefined, sender);
+  expect(page.items.map((item) => item.id)).toEqual(['2', '3']);
+  expect(page.done).toBe(true);
+  expect(await c2cReader.count(['u_target'], 100, 102, [], sender)).toBe(2);
+  const c2cPage = await c2cReader.page(100, 102, undefined, 10, false, undefined, sender);
+  expect(c2cPage.items.map((item) => item.id)).toEqual(['10', '11']);
+});
+
+it('listUserGroupCodes 支持含已退群与按 UID/UIN 发现全部群号', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-calendar-member-groups-'));
+  roots.push(root);
+  const path = join(root, 'group.db');
+  const sql = fixtureDb(path);
+  sql.exec(`CREATE TABLE group_member3("60001" INTEGER,"1000" TEXT,"1002" INTEGER,"64016" INTEGER);
+    INSERT INTO group_member3 VALUES
+      (101,'u_target',10002,0),
+      (102,'u_target',0,1),
+      (103,'',10002,1),
+      (104,'u_other',20003,0);`);
+  const db = new GroupMemberDb(createSqliteStub(), { dbPath: path });
+  expect((await db.listUserGroupCodes('u_target', '10002', true)).sort()).toEqual([
+    '101',
+    '102',
+    '103',
+  ]);
+  expect((await db.listUserGroupCodes('u_target', '10002', false)).sort()).toEqual(['101']);
 });
