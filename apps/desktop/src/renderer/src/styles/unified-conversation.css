@@ -307,7 +307,8 @@ html[data-theme='dark'] .weq-effort-slider {
 .composer-tools .weq-assistant-generation-tools .weq-effort-slider input[type='range']:disabled {
   cursor: not-allowed;
 }
-.composer-tools
+:root[data-weq-input-modality='keyboard']
+  .composer-tools
   .weq-assistant-generation-tools
   .weq-effort-slider
   input[type='range']:focus-visible {

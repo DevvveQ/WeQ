@@ -14,6 +14,7 @@ const SUB_ICONS: Record<number, string> = {
   1030: 'weather_3x.png',
   2003: 'chuqulang2.png',
   2015: 'gototravel.png',
+  2017: 'dailywalk.png',
   2014: 'tkong.png',
   1051: 'relationship_3x.png',
   1071: 'jinli@2x.png',
