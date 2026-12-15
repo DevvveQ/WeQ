@@ -19,10 +19,60 @@ const fixture = vi.hoisted(() => ({
     uidMap: {
       uidByUin: vi.fn<(uin: bigint) => string | undefined>(() => undefined),
       uinByUid: vi.fn<(uid: string) => bigint | undefined>(() => undefined),
+      sortNoByUid: vi.fn<(uid: string) => bigint | undefined>(() => undefined),
+    },
+    groupMsgs: {
+      listBySeqsInPartition: vi.fn(
+        async () =>
+          [] as Array<{
+            msgId: bigint;
+            msgSeq: bigint;
+            sendTime: bigint;
+            msgRandom: bigint;
+            senderUid: string;
+          }>,
+      ),
+    },
+    c2cMsgs: {
+      listBySeqsInPartition: vi.fn(
+        async () =>
+          [] as Array<{
+            msgId: bigint;
+            msgSeq: bigint;
+            sendTime: bigint;
+            msgRandom: bigint;
+            senderUid: string;
+          }>,
+      ),
+    },
+    datalineMsgs: {
+      listBySeqsInPartition: vi.fn(
+        async () =>
+          [] as Array<{
+            msgId: bigint;
+            msgSeq: bigint;
+            sendTime: bigint;
+            msgRandom: bigint;
+            senderUid: string;
+          }>,
+      ),
     },
   },
   root: undefined as string | undefined,
   read: vi.fn(),
+  browseDay: vi.fn(),
+  hasCalendarCache: vi.fn(() => false),
+  calendarConversations: vi.fn(async () => [] as string[]),
+  calendarPage: vi.fn(async () => [] as Array<Record<string, unknown>>),
+  listOfficialDay: vi.fn(async () => ({ items: [], hasMore: false, nextCursor: null })),
+  listGuildDay: vi.fn(async () => ({ items: [], hasMore: false, nextCursor: null })),
+  listPersonaSessions: vi.fn(() => [] as Array<{ id: string }>),
+  getPersonaConversation: vi.fn(
+    () => [] as Array<{ id: string; role: 'user' | 'assistant'; text: string; ts: number }>,
+  ),
+  getPersonaSessionConversation: vi.fn(
+    () => [] as Array<{ id: string; role: 'user' | 'assistant'; text: string; ts: number }>,
+  ),
   listUserGroupCodes: vi.fn(async () => [] as string[]),
   listAllGroups: vi.fn(
     async () => [] as Array<{ groupCode: bigint; groupName: string; remark: string }>,
@@ -38,13 +88,31 @@ vi.mock('../src/main/context/app_context', () => ({
     account: fixture.session,
     services: {
       accountConfig: { getRecord: () => ({ configId: 'live' }) },
-      msgs: { getHiddenDeletedMsgIds: () => [] },
+      msgs: {
+        getHiddenDeletedMsgIds: () => [],
+        getDeletedMsgIds: () => [],
+        browseDay: fixture.browseDay,
+      },
+      officialAccount: { listDayMessages: fixture.listOfficialDay },
+      serviceAccount: { listDayMessages: fixture.listOfficialDay },
+      guildDirect: { listDayMessages: fixture.listGuildDay },
+      agentLab: {
+        listPersonaSessions: fixture.listPersonaSessions,
+        getConversation: fixture.getPersonaConversation,
+        getPersonaSessionConversation: fixture.getPersonaSessionConversation,
+        listGroupSessions: () => [],
+        getGroupMessages: () => [],
+        getGroupSessionConversation: () => [],
+      },
       groupInfo: {
         listUserGroupCodes: fixture.listUserGroupCodes,
         listAllGroups: fixture.listAllGroups,
       },
       gapHistory: {
         calendarSenderGroups: fixture.calendarSenderGroups,
+        hasCalendarCache: fixture.hasCalendarCache,
+        calendarConversations: fixture.calendarConversations,
+        calendarPage: fixture.calendarPage,
       },
       accountWrite: {
         commonRelationships: fixture.commonRelationships,
@@ -65,9 +133,26 @@ beforeEach(() => {
     uidMap: {
       uidByUin: vi.fn(() => undefined),
       uinByUid: vi.fn(() => undefined),
+      sortNoByUid: vi.fn(() => undefined),
     },
   };
+  fixture.session.groupMsgs.listBySeqsInPartition.mockReset().mockResolvedValue([]);
+  fixture.session.c2cMsgs.listBySeqsInPartition.mockReset().mockResolvedValue([]);
+  fixture.session.datalineMsgs.listBySeqsInPartition.mockReset().mockResolvedValue([]);
   fixture.read.mockReset();
+  fixture.browseDay.mockReset().mockResolvedValue({ items: [], cursor: null, hasMore: false });
+  fixture.hasCalendarCache.mockReset().mockReturnValue(false);
+  fixture.calendarConversations.mockReset().mockResolvedValue([]);
+  fixture.calendarPage.mockReset().mockResolvedValue([]);
+  fixture.listOfficialDay
+    .mockReset()
+    .mockResolvedValue({ items: [], hasMore: false, nextCursor: null });
+  fixture.listGuildDay
+    .mockReset()
+    .mockResolvedValue({ items: [], hasMore: false, nextCursor: null });
+  fixture.listPersonaSessions.mockReset().mockReturnValue([]);
+  fixture.getPersonaConversation.mockReset().mockReturnValue([]);
+  fixture.getPersonaSessionConversation.mockReset().mockReturnValue([]);
   fixture.listUserGroupCodes.mockReset().mockResolvedValue([]);
   fixture.listAllGroups.mockReset().mockResolvedValue([]);
   fixture.calendarSenderGroups.mockReset().mockResolvedValue([]);
@@ -402,4 +487,133 @@ it('personTargets 合并本地成员、漫游缓存与在线共同群，且带 s
     senderFilter: { uid: 'u_peer', uin: '10002' },
   });
   expect((await caller.poll({ ...binding, id: filtered.id, day: date })).rows).toEqual([]);
+});
+
+it('dayPreview 支持群聊本地与漫游缓存从当日最晚向上分页归并，并过滤发言人与多会话克隆记录', async () => {
+  const day = '2026-10-08';
+  const start = Math.floor(Date.parse(`${day}T00:00:00+08:00`) / 1000);
+  const groupTarget = {
+    kind: 'group' as const,
+    conv: '42',
+    name: '共同群',
+    avatar: null,
+    ancestors: [],
+  };
+  const makeLocalGroup = (id: bigint, seq: bigint, sendTime: bigint) => ({
+    message: {
+      msgId: id,
+      msgSeq: seq,
+      msgRandom: 0n,
+      groupCode: 42n,
+      senderUid: 'u_peer',
+      senderUin: 10002n,
+      sendTime,
+      sendType: 0n,
+      msgType: 2n,
+      subType: 0n,
+      elements: [{ type: 'text', data: { textContent: `local-${seq}` } }],
+    },
+    rowId: String(id),
+    time: Number(sendTime),
+  });
+  fixture.hasCalendarCache.mockReturnValue(true);
+  fixture.calendarConversations.mockResolvedValue(['42']);
+  fixture.calendarPage.mockResolvedValue([
+    {
+      msgId: '900',
+      msgSeq: '2',
+      msgRandom: '11',
+      senderUid: 'u_peer',
+      senderUin: '10002',
+      sendTime: String(start + 120),
+      elements: [{ type: 'text', data: { textContent: 'roaming-2' } }],
+    },
+    {
+      msgId: '901',
+      msgSeq: '3',
+      msgRandom: '12',
+      senderUid: 'u_other',
+      senderUin: '99999',
+      sendTime: String(start + 150),
+      elements: [{ type: 'text', data: { textContent: 'other-sender' } }],
+    },
+  ]);
+  fixture.browseDay
+    .mockResolvedValueOnce({
+      // browseDay 按新到旧返回：seq 4 在前，seq 1 在后
+      items: [
+        makeLocalGroup(200n, 4n, BigInt(start + 180)),
+        makeLocalGroup(100n, 1n, BigInt(start + 60)),
+      ],
+      cursor: { time: start + 60, rowId: '100' },
+      hasMore: false,
+    })
+    .mockResolvedValueOnce({
+      items: [makeLocalGroup(100n, 1n, BigInt(start + 60))],
+      cursor: { time: start + 60, rowId: '100' },
+      hasMore: false,
+    });
+
+  const caller = conversationCalendarRouter.createCaller({});
+  const first = await caller.dayPreview({
+    ...binding,
+    target: groupTarget,
+    day,
+    senderFilter: { uid: 'u_peer', uin: '10002' },
+    limit: 2,
+  });
+  expect(first.mode).toBe('qq');
+  if (first.mode === 'qq') {
+    // 第一页取当日最晚 2 条（seq 4 与 roaming seq 2），并按旧到新返回用于底部展示
+    expect(first.items.map((item) => item.msgSeq)).toEqual(['2', '4']);
+    expect(first.hasMore).toBe(true);
+    expect(first.nextCursor).toEqual({
+      local: { time: start + 180, rowId: '200' },
+      roamingOffset: 1,
+    });
+  }
+  const second = await caller.dayPreview({
+    ...binding,
+    target: groupTarget,
+    day,
+    senderFilter: { uid: 'u_peer', uin: '10002' },
+    cursor: first.nextCursor ?? undefined,
+    limit: 2,
+  });
+  expect(second.mode).toBe('qq');
+  if (second.mode === 'qq') {
+    expect(second.items.map((item) => item.msgSeq)).toEqual(['1']);
+    expect(second.hasMore).toBe(false);
+  }
+
+  fixture.listPersonaSessions.mockReturnValue([{ id: 's1' }]);
+  fixture.getPersonaConversation.mockReturnValue([
+    { id: 'draft-1', role: 'user', text: '草稿消息', ts: (start + 300) * 1000 },
+    { id: 'draft-hidden', role: 'assistant', text: '已隐藏', ts: (start + 310) * 1000 },
+  ]);
+  fixture.getPersonaSessionConversation.mockReturnValue([
+    { id: 's1-1', role: 'assistant', text: '会话消息', ts: (start + 100) * 1000 },
+    { id: 'next-day', role: 'user', text: '次日消息', ts: (start + 90_000) * 1000 },
+  ]);
+  const personaPage = await caller.dayPreview({
+    ...binding,
+    target: {
+      kind: 'persona',
+      conv: 'p1',
+      name: '克隆体',
+      avatar: null,
+      ancestors: [],
+      hiddenIds: { draft: ['draft-hidden'] },
+    },
+    day,
+    limit: 10,
+  });
+  expect(personaPage.mode).toBe('persona');
+  if (personaPage.mode === 'persona') {
+    expect(personaPage.items.map((item) => [item.id, item.sessionId])).toEqual([
+      ['s1-1', 's1'],
+      ['draft-1', null],
+    ]);
+    expect(personaPage.hasMore).toBe(false);
+  }
 });

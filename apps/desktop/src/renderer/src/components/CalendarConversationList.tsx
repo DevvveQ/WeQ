@@ -20,6 +20,7 @@ export const CalendarConversationList = memo(function CalendarConversationList({
   busy,
   showEmpty,
   targets,
+  activeKey,
   onLocate,
   onLoadMore,
 }: {
@@ -29,6 +30,7 @@ export const CalendarConversationList = memo(function CalendarConversationList({
   busy: boolean;
   showEmpty: boolean;
   targets: Map<string, CalendarTarget>;
+  activeKey?: string;
   onLocate: (target: CalendarTarget, anchor: CalendarAnchor) => void;
   onLoadMore: () => void;
 }) {
@@ -58,14 +60,17 @@ export const CalendarConversationList = memo(function CalendarConversationList({
       <div style={{ height: list.getTotalSize(), position: 'relative' }}>
         {list.getVirtualItems().map((item) => {
           const stored = rows[item.index]!;
-          const target = targets.get(calendarTargetKey(stored.target)) ?? stored.target;
+          const targetKey = calendarTargetKey(stored.target);
+          const target = targets.get(targetKey) ?? stored.target;
+          const active = activeKey === targetKey;
           const lastTime = stored.lastTime ?? stored.anchor.time;
           const timeMs = lastTime * 1000;
           return (
             <button
               key={item.key}
               type="button"
-              className="weq-overview-calendar-row"
+              className={`weq-overview-calendar-row${active ? ' is-active' : ''}`}
+              aria-current={active ? 'true' : undefined}
               style={{ position: 'absolute', top: 0, transform: `translateY(${item.start}px)` }}
               disabled={busy}
               onClick={() => onLocate(target, stored.anchor)}

@@ -10,7 +10,11 @@ import { classifyChatType } from '@weq/codec';
 import { feedConversationPreview } from './ark_feed';
 import { toRenderElements } from './msg_view';
 import { resolveC2cPartition } from './c2c_partition';
-import { readonlyConversationPage, type ReadonlyPageRequest } from './readonly_conversation';
+import {
+  readonlyConversationDayPage,
+  readonlyConversationPage,
+  type ReadonlyPageRequest,
+} from './readonly_conversation';
 import { messageReadPosition, messageReadCursor } from '../common/client_preferences';
 
 export interface OfficialAccountSummary {
@@ -79,6 +83,20 @@ export class OfficialAccountService {
 
   listMessages(peerUid: string, request: ReadonlyPageRequest) {
     return readonlyConversationPage(this.session, { kind: 'official', peerUid }, request);
+  }
+  listDayMessages(
+    peerUid: string,
+    range: { start: number; end: number },
+    cursor?: { time: number; rowId: string },
+    limit = 50,
+  ) {
+    return readonlyConversationDayPage(
+      this.session,
+      { kind: 'official', peerUid },
+      range,
+      cursor,
+      limit,
+    );
   }
   async countUnread(peerUid: string, readSeq: string) {
     return this.session.c2cMsgs.countIncomingAfter(

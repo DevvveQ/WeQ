@@ -436,6 +436,7 @@ import {
   GroupProfileDialog,
   GroupTodos,
 } from '../components/lazyMainPanels';
+import type { CalendarPreviewContext } from '../components/CalendarDayPreview.shared';
 import { GroupAlbumCardNavigationProvider } from '../components/GroupAlbumCardNavigation';
 import type { GroupBulletinWire } from '../components/GroupAnnouncementsDialog';
 import {
@@ -12287,6 +12288,68 @@ function MainWorkspace(): ReactElement {
       shell.selectGroup(id);
     }),
   );
+  const calendarPreviewActions = useStableCallback((conversation: Conversation) => {
+    const target = convFetchKey(conversation);
+    return {
+      conversation,
+      sendBlockedReason: sendAvailable && !qqReadOnly ? undefined : 'QQ 在线能力暂不可用',
+      quote:
+        !qqReadOnly && ordinaryQqConversation(conversation) && !isDatalineUid(target.conv)
+          ? (message: Message) => {
+              if (
+                !conversations.some((item) => item.id === conversation.id) &&
+                !hiddenConversationsById.has(conversation.id) &&
+                !deletedConversationsById.has(conversation.id)
+              )
+                setTemporaryConversations((current) => ({
+                  ...current,
+                  [conversation.id]: { conversation, appearedAt: Date.now() },
+                }));
+              setOverviewCalendar(null);
+              jumpToConvSeq(
+                target.kind,
+                target.conv,
+                message.msgSeq,
+                true,
+                undefined,
+                message.msgId || message.id,
+              );
+              setSearchQuote({ scope: messageScope, message });
+            }
+          : undefined,
+      forward: (messages: Message[]) => void openSequentialForward(messages, conversation),
+      merge: (messages: Message[]) => handleMergeForward(messages, conversation),
+      addMaterial: pinSession.binding
+        ? (messages: Message[]) => handleAddToComposition(messages, conversation)
+        : undefined,
+    };
+  });
+  const calendarPreviewContext = useMemo<CalendarPreviewContext>(
+    () => ({
+      user,
+      renderers: messageRenderers,
+      conversations,
+      virtual: virtualRows,
+      profileByUid,
+      botUids,
+      resolveProfiles,
+      groupMembers: memberMapForGroup,
+      resolveGroupMembers: resolveRecordsMembers,
+      actionsFor: calendarPreviewActions,
+    }),
+    [
+      user,
+      messageRenderers,
+      conversations,
+      virtualRows,
+      profileByUid,
+      botUids,
+      resolveProfiles,
+      memberMapForGroup,
+      resolveRecordsMembers,
+      calendarPreviewActions,
+    ],
+  );
   const canLocateUnreadInView = conversationView === 'regular' || conversationView === 'all';
   const reselectMessages = useStableCallback(() =>
     settingsNavigation.navigate(() => {
@@ -13792,6 +13855,7 @@ function MainWorkspace(): ReactElement {
                       : undefined
               }
               binding={pinSession.binding}
+              preview={calendarPreviewContext}
               onClose={() => setOverviewCalendar(null)}
               onLocate={locateCalendarMessage}
             />

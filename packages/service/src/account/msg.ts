@@ -18,9 +18,16 @@ import type { ForwardCacheKind } from '@weq/db';
 import { withMessageRegex } from './regex_search';
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
-import { decodeBody, measureMessageWork, recordMessagePartition, recordMessageWork } from '@weq/db';
+import {
+  decodeBody,
+  measureMessageWork,
+  normalizeCalendarSender,
+  recordMessagePartition,
+  recordMessageWork,
+} from '@weq/db';
 import type {
   C2cMsg,
+  CalendarSenderFilter,
   GroupMsg,
   BrowseCursor,
   HistoryCursor,
@@ -541,6 +548,85 @@ export class MsgService {
       cursor: hasMore ? next : null,
       scannedTime,
       scanned,
+      hasMore,
+    };
+  }
+
+  /** 按单日发送时间窗倒序分页读取本地消息（新到旧），供会话日历底部预览与漫游缓存归并。 */
+  async browseDay(
+    kind: 'group' | 'c2c',
+    conv: string,
+    range: { start: number; end: number },
+    options: { sender?: CalendarSenderFilter; cursor?: BrowseCursor; limit?: number } = {},
+  ): Promise<{
+    items: Array<{ message: RenderGroupMsg | RenderC2cMsg; rowId: string; time: number }>;
+    cursor: BrowseCursor | null;
+    hasMore: boolean;
+  }> {
+    const limit = Math.max(1, Math.min(200, options.limit ?? 50));
+    const normalized = kind === 'group' ? normalizeCalendarSender(options.sender) : undefined;
+    const filter = {
+      start: range.start,
+      end: range.end,
+      ...(normalized
+        ? {
+            ...(normalized.uid ? { sender: normalized.uid } : {}),
+            ...(normalized.uin ? { senderUin: normalized.uin } : {}),
+          }
+        : {}),
+    };
+    const hidden = new Set(this.getHiddenDeletedMsgIds(kind, conv));
+    const collected: Array<{ raw: GroupMsg | C2cMsg; rowId: string; time: number }> = [];
+    let next = options.cursor;
+    let exhausted = false;
+    let scanned = 0;
+    while (collected.length <= limit && scanned < 5000) {
+      const batchSize = Math.min(200, 5000 - scanned);
+      const page =
+        kind === 'group'
+          ? await this.session.groupMsgs.browseRows(conv, filter, next, batchSize, 'older')
+          : await this.c2cDbFor(conv).browseRows(
+              this.c2cPartition(conv),
+              filter,
+              next,
+              batchSize,
+              'older',
+            );
+      if (!page.length) {
+        exhausted = true;
+        break;
+      }
+      for (const row of page) {
+        scanned++;
+        const time = Number(row.time);
+        next = { time, rowId: row.rowId };
+        const raw = row.decode();
+        if (hidden.has(String(raw.msgId))) continue;
+        collected.push({ raw, rowId: row.rowId, time });
+        if (collected.length > limit) break;
+      }
+      if (page.length < batchSize && collected.length <= limit) {
+        exhausted = true;
+        break;
+      }
+    }
+    const hasMore = collected.length > limit || !exhausted;
+    const slice = collected.slice(0, limit);
+    const rawList = slice.map((entry) => entry.raw);
+    if (rawList.length) await this.enrichReplyMedia(rawList, kind);
+    const recalls = rawList.length ? await this.recallMapFor(kind, conv, rawList) : undefined;
+    const items = slice.map(({ raw, rowId, time }) => ({
+      message:
+        kind === 'group'
+          ? this.renderGroupWithState(raw as GroupMsg, recalls)
+          : this.renderC2cWithState(raw as C2cMsg, recalls),
+      rowId,
+      time,
+    }));
+    const last = items.at(-1);
+    return {
+      items,
+      cursor: hasMore ? (last ? { time: last.time, rowId: last.rowId } : (next ?? null)) : null,
       hasMore,
     };
   }

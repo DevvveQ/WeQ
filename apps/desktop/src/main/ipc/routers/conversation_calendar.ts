@@ -11,6 +11,7 @@ import { CalendarCheckpointStore } from '@weq/service/conversation-calendar-stor
 import type { AccountSession } from '@weq/account';
 import {
   type CalendarMetadataDb,
+  matchesCalendarSender,
   normalizeCalendarSender,
   type CalendarSenderFilter,
   withDatabasePriority,
@@ -35,9 +36,20 @@ import {
 import { onAccountClosing } from '../../context/account_runtime';
 import { procedure, router } from '../trpc';
 import { exportAccountBindingInput } from './export_save';
-import { c2cMsgToWire, groupMsgToWire, type ChatMsgWire } from '../serde';
+import {
+  c2cMsgToWire,
+  groupMsgToWire,
+  guildDirectMsgToWire,
+  type ChatMsgWire,
+  type GuildDirectMsgWire,
+} from '../serde';
+import { withMessageBubbles } from '../message_bubbles';
 import { roamingMsgToWire } from '../roaming_message_wire';
-import { timelineRowKey } from '@weq/service/roaming-timeline';
+import {
+  mergeRoamingTimeline,
+  timelineRowKey,
+  type TimelineRow,
+} from '@weq/service/roaming-timeline';
 import { backgroundTasks } from '../../background_tasks';
 import type { BackgroundTask, BackgroundTaskScope } from '../../../shared/background_task';
 
@@ -667,6 +679,160 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
 }
 
 const calendarTaskInput = exportAccountBindingInput.extend({ taskId: z.string().uuid() });
+const dayPreviewCursorInput = z.object({
+  local: z.object({ time: z.number().int(), rowId: z.string().regex(/^-?\d+$/) }).optional(),
+  localDone: z.boolean().optional(),
+  roamingOffset: z.number().int().nonnegative().optional(),
+  guild: z
+    .object({
+      time: z.string().regex(/^-?\d+$/),
+      id: z.string().regex(/^-?\d+$/),
+    })
+    .optional(),
+  offset: z.number().int().nonnegative().optional(),
+});
+type DayPreviewCursor = z.infer<typeof dayPreviewCursorInput>;
+
+function wireLocalCursor(cursor: { time: number | bigint; rowId: string | bigint }) {
+  return { time: Number(cursor.time), rowId: String(cursor.rowId) };
+}
+
+function beijingDayBounds(day: string): { start: number; end: number; exclusiveEnd: number } {
+  const start = Math.floor(Date.parse(`${day}T00:00:00+08:00`) / 1000);
+  return { start, end: start + 86399, exclusiveEnd: start + 86400 };
+}
+
+function compareDayPreviewOrder(
+  a: { sendTime: string; msgSeq: string; msgId: string },
+  b: { sendTime: string; msgSeq: string; msgId: string },
+): number {
+  const timeDiff = Number(a.sendTime) - Number(b.sendTime);
+  if (timeDiff !== 0) return timeDiff;
+  const seqA = /^\d+$/.test(a.msgSeq) ? BigInt(a.msgSeq) : 0n;
+  const seqB = /^\d+$/.test(b.msgSeq) ? BigInt(b.msgSeq) : 0n;
+  if (seqA !== seqB) return seqA < seqB ? -1 : 1;
+  return a.msgId.localeCompare(b.msgId);
+}
+
+async function readDayRoamingOnly(
+  session: AccountSession,
+  services: AccountServices,
+  target: CalendarTarget,
+  range: { start: number; exclusiveEnd: number },
+  groupSender: CalendarSenderFilter | undefined,
+  hiddenSet: ReadonlySet<string>,
+): Promise<ChatMsgWire[]> {
+  if (
+    (target.kind !== 'c2c' && target.kind !== 'group' && target.kind !== 'dataline') ||
+    !services.gapHistory.hasCalendarCache?.()
+  )
+    return [];
+  const chatKind = target.kind === 'group' ? 'group' : 'c2c';
+  const cachedConvs = await services.gapHistory
+    .calendarConversations(chatKind, [target.conv])
+    .catch(() => [] as string[]);
+  if (!cachedConvs.includes(target.conv)) return [];
+  const matched: Awaited<ReturnType<AccountServices['gapHistory']['calendarPage']>> = [];
+  let cursor: { msgSeq: number; sendTime: number; msgId: string } | undefined;
+  let filterDates = true;
+  let scanned = 0;
+  while (scanned < 5000) {
+    const page = await services.gapHistory
+      .calendarPage(
+        chatKind,
+        target.conv,
+        256,
+        cursor,
+        filterDates ? { start: range.start, end: range.exclusiveEnd } : undefined,
+      )
+      .catch((error: unknown) => {
+        if (!filterDates || !String(error).includes('database_query_execution_timeout'))
+          throw error;
+        filterDates = false;
+        return services.gapHistory.calendarPage(chatKind, target.conv, 256, cursor);
+      });
+    if (!page.length) break;
+    scanned += page.length;
+    for (const row of page) {
+      const time = Number(row.sendTime);
+      if (time < range.start || time >= range.exclusiveEnd) continue;
+      if (hiddenSet.has(row.msgId) || hiddenSet.has(timelineRowKey({ ...row, source: 'roaming' })))
+        continue;
+      if (
+        groupSender &&
+        !matchesCalendarSender(row.senderUid ?? '', row.senderUin ?? '', groupSender)
+      )
+        continue;
+      matched.push(row);
+    }
+    const last = page.at(-1);
+    if (page.length < 256 || !last) break;
+    cursor = {
+      msgSeq: Number(last.msgSeq),
+      sendTime: Number(last.sendTime),
+      msgId: last.msgId,
+    };
+  }
+  if (!matched.length) return [];
+  const seqs = [
+    ...new Set(
+      matched
+        .map((row) => (/^[1-9]\d*$/.test(row.msgSeq) ? BigInt(row.msgSeq) : 0n))
+        .filter((seq) => seq > 0n),
+    ),
+  ];
+  const localRows: Array<{
+    msgId: string;
+    msgSeq: string;
+    sendTime: string;
+    msgRandom?: string;
+    senderUid?: string;
+  }> = [];
+  if (seqs.length) {
+    const sortNo = target.kind === 'c2c' ? session.uidMap.sortNoByUid(target.conv) : undefined;
+    const c2cPart = sortNo !== undefined ? { sortNo } : { uid: target.conv };
+    for (let index = 0; index < seqs.length; index += 256) {
+      const chunk = seqs.slice(index, index + 256);
+      const found =
+        chatKind === 'group'
+          ? await session.groupMsgs.listBySeqsInPartition(target.conv, chunk)
+          : await (target.kind === 'dataline'
+              ? session.datalineMsgs
+              : session.c2cMsgs
+            ).listBySeqsInPartition(c2cPart, chunk);
+      for (const row of found) {
+        localRows.push({
+          msgId: String(row.msgId),
+          msgSeq: String(row.msgSeq),
+          sendTime: String(row.sendTime),
+          msgRandom: String(row.msgRandom ?? ''),
+          senderUid: row.senderUid,
+        });
+      }
+    }
+  }
+  const identity = (row: { msgSeq: string; msgRandom?: string; senderUid?: string }) =>
+    row.msgRandom && row.msgRandom !== '0' && row.senderUid
+      ? `${row.msgSeq}:${row.msgRandom}:${row.senderUid}`
+      : '';
+  const localIds = new Set(localRows.map((row) => row.msgId));
+  const localIdentities = new Set(localRows.map(identity).filter(Boolean));
+  const merged = mergeRoamingTimeline<TimelineRow & { senderUin?: string }>(
+    chatKind,
+    localRows,
+    matched.map((row) => ({ ...row, source: 'roaming' as const })),
+    { allowZeroSeq: target.kind === 'dataline' },
+  ).filter(
+    (row) =>
+      row.source === 'roaming' && !localIds.has(row.msgId) && !localIdentities.has(identity(row)),
+  );
+  const byKey = new Map(matched.map((row) => [timelineRowKey({ ...row, source: 'roaming' }), row]));
+  return merged
+    .map((row) => byKey.get(timelineRowKey(row)))
+    .filter((row): row is (typeof matched)[number] => Boolean(row))
+    .map(roamingMsgToWire)
+    .sort((a, b) => compareDayPreviewOrder(b, a));
+}
 
 export const conversationCalendarRouter = router({
   start: procedure
@@ -997,5 +1163,244 @@ export const conversationCalendarRouter = router({
       }
       current(input);
       return { target, anchor, record };
+    }),
+  dayPreview: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        target: targetInput,
+        day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        senderFilter: senderFilterInput.optional(),
+        cursor: dayPreviewCursorInput.optional(),
+        limit: z.number().int().min(1).max(200).default(50),
+      }),
+    )
+    .query(async ({ input }) => {
+      const { session, services } = current(input);
+      const { target, day, cursor, limit } = input;
+      const bounds = beijingDayBounds(day);
+      const startMs = bounds.start * 1000;
+      const endMs = bounds.exclusiveEnd * 1000;
+
+      if (target.kind === 'assistant') {
+        const offset = cursor?.offset ?? 0;
+        const rows = (services.assistant?.getConversation(target.conv) ?? [])
+          .filter((row) => row.status !== 'running' && row.ts >= startMs && row.ts < endMs)
+          .sort((a, b) => b.ts - a.ts || (b.id ?? '').localeCompare(a.id ?? ''));
+        const descItems = rows.slice(offset, offset + limit);
+        const nextOffset = offset + descItems.length;
+        const hasMore = nextOffset < rows.length;
+        return {
+          mode: 'assistant' as const,
+          items: descItems.reverse(),
+          hasMore,
+          nextCursor: hasMore ? ({ offset: nextOffset } satisfies DayPreviewCursor) : null,
+        };
+      }
+
+      if (target.kind === 'persona') {
+        const offset = cursor?.offset ?? 0;
+        const sessionIds: Array<string | null> = [
+          null,
+          ...services.agentLab.listPersonaSessions(target.conv).map((item) => item.id),
+        ];
+        const rows = sessionIds
+          .flatMap((sessionId) => {
+            const hidden = new Set(target.hiddenIds?.[sessionId ?? 'draft']);
+            const list =
+              sessionId === null
+                ? services.agentLab.getConversation(target.conv)
+                : services.agentLab.getPersonaSessionConversation(target.conv, sessionId);
+            return list
+              .filter(
+                (row) => (!row.id || !hidden.has(row.id)) && row.ts >= startMs && row.ts < endMs,
+              )
+              .map((row) => ({ ...row, sessionId }));
+          })
+          .sort((a, b) => b.ts - a.ts || (b.id ?? '').localeCompare(a.id ?? ''));
+        const descItems = rows.slice(offset, offset + limit);
+        const nextOffset = offset + descItems.length;
+        const hasMore = nextOffset < rows.length;
+        return {
+          mode: 'persona' as const,
+          items: descItems.reverse(),
+          hasMore,
+          nextCursor: hasMore ? ({ offset: nextOffset } satisfies DayPreviewCursor) : null,
+        };
+      }
+
+      if (target.kind === 'cloneGroup') {
+        const offset = cursor?.offset ?? 0;
+        const sessionIds: Array<string | null> = [
+          null,
+          ...services.agentLab.listGroupSessions(target.conv).map((item) => item.id),
+        ];
+        const rows = sessionIds
+          .flatMap((sessionId) => {
+            const hidden = new Set(target.hiddenIds?.[sessionId ?? 'draft']);
+            const list =
+              sessionId === null
+                ? services.agentLab.getGroupMessages(target.conv)
+                : services.agentLab.getGroupSessionConversation(target.conv, sessionId);
+            return list
+              .filter(
+                (row) => (!row.id || !hidden.has(row.id)) && row.ts >= startMs && row.ts < endMs,
+              )
+              .map((row) => ({ ...row, sessionId }));
+          })
+          .sort((a, b) => b.ts - a.ts || (b.id ?? '').localeCompare(a.id ?? ''));
+        const descItems = rows.slice(offset, offset + limit);
+        const nextOffset = offset + descItems.length;
+        const hasMore = nextOffset < rows.length;
+        return {
+          mode: 'cloneGroup' as const,
+          items: descItems.reverse(),
+          hasMore,
+          nextCursor: hasMore ? ({ offset: nextOffset } satisfies DayPreviewCursor) : null,
+        };
+      }
+
+      if (target.kind === 'official' || target.kind === 'service') {
+        const page =
+          target.kind === 'official'
+            ? await services.officialAccount.listDayMessages(
+                target.conv,
+                { start: bounds.start, end: bounds.end },
+                cursor?.local,
+                limit,
+              )
+            : await services.serviceAccount.listDayMessages(
+                target.conv,
+                { start: bounds.start, end: bounds.end },
+                cursor?.local,
+                limit,
+              );
+        current(input);
+        return {
+          mode: 'readonly' as const,
+          items: withMessageBubbles<ChatMsgWire | GuildDirectMsgWire>(
+            page.items.map(c2cMsgToWire),
+            services.dressInstall,
+          ),
+          hasMore: page.hasMore,
+          nextCursor:
+            page.hasMore && page.nextCursor
+              ? ({ local: wireLocalCursor(page.nextCursor) } satisfies DayPreviewCursor)
+              : null,
+        };
+      }
+
+      if (target.kind === 'guild') {
+        const page = await services.guildDirect.listDayMessages(
+          target.conv,
+          { start: bounds.start, end: bounds.end },
+          cursor?.guild,
+          limit,
+        );
+        current(input);
+        return {
+          mode: 'readonly' as const,
+          items: withMessageBubbles<ChatMsgWire | GuildDirectMsgWire>(
+            page.items.map(guildDirectMsgToWire),
+            services.dressInstall,
+          ),
+          hasMore: page.hasMore,
+          nextCursor:
+            page.hasMore && page.nextCursor
+              ? ({ guild: page.nextCursor } satisfies DayPreviewCursor)
+              : null,
+        };
+      }
+
+      const chatKind = target.kind === 'group' ? 'group' : 'c2c';
+      const groupSender =
+        target.kind === 'group' ? normalizeCalendarSender(input.senderFilter) : undefined;
+      const hiddenIds = services.msgs.getHiddenDeletedMsgIds(chatKind, target.conv);
+      const deletedIds = services.msgs.getDeletedMsgIds(chatKind, target.conv);
+      const hiddenSet = new Set(hiddenIds);
+      const [localPage, roamingOnly] = await Promise.all([
+        cursor?.localDone
+          ? Promise.resolve({ items: [], cursor: null, hasMore: false })
+          : services.msgs.browseDay(
+              chatKind,
+              target.conv,
+              { start: bounds.start, end: bounds.end },
+              { sender: groupSender, cursor: cursor?.local, limit },
+            ),
+        readDayRoamingOnly(session, services, target, bounds, groupSender, hiddenSet),
+      ]);
+      current(input);
+
+      const localWire = localPage.items.map((entry) => ({
+        wire:
+          chatKind === 'group'
+            ? groupMsgToWire(entry.message as Parameters<typeof groupMsgToWire>[0])
+            : c2cMsgToWire(entry.message as Parameters<typeof c2cMsgToWire>[0]),
+        rowId: entry.rowId,
+        time: entry.time,
+      }));
+
+      if (!roamingOnly.length) {
+        return {
+          mode: 'qq' as const,
+          items: withMessageBubbles(
+            localWire.map((entry) => entry.wire).reverse(),
+            services.dressInstall,
+          ),
+          deletedIds,
+          hiddenIds,
+          hasMore: localPage.hasMore,
+          nextCursor:
+            localPage.hasMore && localPage.cursor
+              ? ({ local: wireLocalCursor(localPage.cursor) } satisfies DayPreviewCursor)
+              : null,
+        };
+      }
+
+      const roamingOffset = cursor?.roamingOffset ?? 0;
+      const roamingSlice = roamingOnly.slice(roamingOffset, roamingOffset + limit);
+      const mergedDesc: ChatMsgWire[] = [];
+      let localIndex = 0;
+      let roamingIndex = 0;
+      while (
+        mergedDesc.length < limit &&
+        (localIndex < localWire.length || roamingIndex < roamingSlice.length)
+      ) {
+        const localItem = localWire[localIndex];
+        const roamingItem = roamingSlice[roamingIndex];
+        if (
+          !roamingItem ||
+          (localItem && compareDayPreviewOrder(localItem.wire, roamingItem) >= 0)
+        ) {
+          mergedDesc.push(localItem!.wire);
+          localIndex++;
+        } else {
+          mergedDesc.push(roamingItem);
+          roamingIndex++;
+        }
+      }
+      const nextLocalDone =
+        Boolean(cursor?.localDone) || (!localPage.hasMore && localIndex === localWire.length);
+      const nextLocalCursor =
+        localIndex > 0
+          ? { time: localWire[localIndex - 1]!.time, rowId: localWire[localIndex - 1]!.rowId }
+          : localPage.items.length === 0 && localPage.cursor
+            ? wireLocalCursor(localPage.cursor)
+            : cursor?.local;
+      const nextRoamingOffset = roamingOffset + roamingIndex;
+      const hasMore = !nextLocalDone || nextRoamingOffset < roamingOnly.length;
+      return {
+        mode: 'qq' as const,
+        items: withMessageBubbles(mergedDesc.reverse(), services.dressInstall),
+        deletedIds,
+        hiddenIds,
+        hasMore,
+        nextCursor: hasMore
+          ? ({
+              ...(nextLocalCursor ? { local: nextLocalCursor } : {}),
+              ...(nextLocalDone ? { localDone: true } : {}),
+              roamingOffset: nextRoamingOffset,
+            } satisfies DayPreviewCursor)
+          : null,
+      };
     }),
 });

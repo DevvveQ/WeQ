@@ -1,5 +1,5 @@
 import type { AccountSession } from '@weq/account';
-import type { C2cMsg } from '@weq/db';
+import type { BrowseCursor, C2cMsg } from '@weq/db';
 import { resolveC2cPartition } from './c2c_partition';
 import { toRenderElements } from './msg_view';
 
@@ -14,6 +14,73 @@ export interface ReadonlyPageRequest {
   anchorId?: string;
   limit?: number;
   direction?: 'older' | 'newer';
+}
+
+function hasVisibleArkPrompt(message: C2cMsg): boolean {
+  const ark = message.elements.find((element) => element.kind === 'ark');
+  if (ark?.kind !== 'ark') return false;
+  try {
+    const prompt = JSON.parse(ark.arkData).prompt;
+    return typeof prompt === 'string' && prompt.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** 按时间窗倒序分页读取公众号/服务号当天可见卡片记录，返回旧到新顺序供日历底部预览。 */
+export async function readonlyConversationDayPage(
+  session: AccountSession,
+  target: { kind: 'official'; peerUid: string } | { kind: 'service'; appId: string },
+  range: { start: number; end: number },
+  cursor?: BrowseCursor,
+  limit = 50,
+) {
+  const database = target.kind === 'service' ? session.serviceAssistantMsgs : session.c2cMsgs;
+  const partition =
+    target.kind === 'service'
+      ? { appId: BigInt(target.appId) }
+      : await resolveC2cPartition(session.uidMap, target.peerUid);
+  const clamped = Math.max(1, Math.min(200, limit));
+  const collected: Array<{ message: C2cMsg; cursor: BrowseCursor }> = [];
+  let next = cursor;
+  let exhausted = false;
+  let scanned = 0;
+  while (collected.length <= clamped && scanned < 5000) {
+    const batchSize = Math.min(200, 5000 - scanned);
+    const rows = await database.browseRows(
+      partition,
+      { start: range.start, end: range.end },
+      next,
+      batchSize,
+      'older',
+    );
+    if (!rows.length) {
+      exhausted = true;
+      break;
+    }
+    for (const row of rows) {
+      scanned++;
+      next = { time: Number(row.time), rowId: row.rowId };
+      const message = row.decode();
+      if (!hasVisibleArkPrompt(message)) continue;
+      collected.push({ message, cursor: next });
+      if (collected.length > clamped) break;
+    }
+    if (rows.length < batchSize && collected.length <= clamped) {
+      exhausted = true;
+      break;
+    }
+  }
+  const hasMore = collected.length > clamped || !exhausted;
+  const descPage = collected.slice(0, clamped);
+  const nextCursor = hasMore ? (descPage.at(-1)?.cursor ?? next ?? null) : null;
+  return {
+    items: descPage
+      .reverse()
+      .map(({ message }) => ({ ...message, elements: toRenderElements(message.elements) })),
+    hasMore,
+    nextCursor,
+  };
 }
 
 /** 使用数据库的三字段游标；序号为零或重号的记录也参与分页。 */

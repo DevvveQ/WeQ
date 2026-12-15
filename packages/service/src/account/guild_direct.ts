@@ -327,6 +327,34 @@ export class GuildDirectService {
     return { ...result, items: result.items.map(renderGuildDirectMsg) };
   }
 
+  async listDayMessages(
+    nodeId: string,
+    range: { start: number; end: number },
+    cursor?: { time: string; id: string },
+    limit = 50,
+  ): Promise<{
+    items: RenderGuildDirectMsg[];
+    hasMore: boolean;
+    nextCursor: { time: string; id: string } | null;
+  }> {
+    const clamped = Math.max(1, Math.min(200, limit));
+    const rows = await this.session.guildDirectMsgs.listByTimeRange(
+      BigInt(nodeId),
+      range,
+      cursor ? { time: BigInt(cursor.time), id: BigInt(cursor.id) } : undefined,
+      clamped + 1,
+    );
+    const hasMore = rows.length > clamped;
+    const descPage = rows.slice(0, clamped).map(renderGuildDirectMsg);
+    const oldest = descPage.at(-1);
+    return {
+      items: descPage.reverse(),
+      hasMore,
+      nextCursor:
+        hasMore && oldest ? { time: String(oldest.sendTime), id: String(oldest.msgId) } : null,
+    };
+  }
+
   /** The page just older than `beforeSeq` (exclusive), newest-first. */
   async getBefore(nodeId: string, beforeSeq: bigint, limit = 50): Promise<RenderGuildDirectMsg[]> {
     const msgs = await this.session.guildDirectMsgs.listBefore(BigInt(nodeId), beforeSeq, limit);

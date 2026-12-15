@@ -25,6 +25,8 @@ import { MessageCalendar } from './MessageCalendar';
 import { CalendarStatistics } from './CalendarStatistics';
 import { calendarReadLabel } from './CalendarStatistics.shared';
 import { CalendarStatisticsProgress } from './CalendarStatisticsProgress';
+import { CalendarDayPreview } from './CalendarDayPreview';
+import type { CalendarPreviewContext } from './CalendarDayPreview.shared';
 import { SegmentedControl } from './SegmentedControl';
 import { useTabActive } from './RetainedTabs.shared';
 import '../styles/conversation-overview-calendar.css';
@@ -63,6 +65,7 @@ export function ConversationOverviewCalendar({
   directoryError,
   sourceRevision,
   binding: providedBinding,
+  preview,
   onClose,
   onLocate,
 }: {
@@ -74,6 +77,7 @@ export function ConversationOverviewCalendar({
   directoryError?: string;
   sourceRevision?: string;
   binding: QQWriteBinding | null;
+  preview?: CalendarPreviewContext;
   onClose: () => void;
   onLocate: (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => void;
 }) {
@@ -82,6 +86,10 @@ export function ConversationOverviewCalendar({
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [groupMode, setGroupMode] = useState<GroupScopeFilter>('sender');
   const [rowLimit, setRowLimit] = useState(50);
+  const [previewSelection, setPreviewSelection] = useState<{
+    target: CalendarTarget;
+    anchor: CalendarAnchor;
+  } | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -101,6 +109,7 @@ export function ConversationOverviewCalendar({
   const live = useRef(true);
   const backgroundIds = useRef(new Set<string>());
   const sentRefreshRevision = useRef(0);
+  const previewScrollMemory = useRef(new Map<string, { scrollTop: number; atBottom: boolean }>());
   const canFilterKinds =
     !task &&
     (Boolean(person) ||
@@ -147,6 +156,10 @@ export function ConversationOverviewCalendar({
         : null,
     [expectedAccountUin, expectedAccountConfigId],
   );
+  useEffect(() => {
+    setPreviewSelection(null);
+    previewScrollMemory.current.clear();
+  }, [binding]);
   const selected = useMemo(
     () => task?.targets ?? filterCalendarTargets(targets, 'all', ''),
     [task, targets],
@@ -378,6 +391,7 @@ export function ConversationOverviewCalendar({
     (value: string) => {
       if (value === day) return;
       setAutoRefreshPending(false);
+      setPreviewSelection(null);
       setSnapshot((current) =>
         current ? { ...current, rows: [], totalRows: 0, complete: false } : current,
       );
@@ -387,6 +401,7 @@ export function ConversationOverviewCalendar({
     [day],
   );
   const changeMonth = useCallback((value: string) => {
+    setPreviewSelection(null);
     setSnapshot(undefined);
     setMonth(value);
     setDay(`${value}-01`);
@@ -395,6 +410,7 @@ export function ConversationOverviewCalendar({
   function changeKindFilter(value: KindFilter) {
     if (value === kindFilter) return;
     latestKinds.current = calendarKinds[value];
+    setPreviewSelection(null);
     setKindFilter(value);
     setSnapshot(undefined);
     setRowLimit(50);
@@ -454,12 +470,58 @@ export function ConversationOverviewCalendar({
       if (live.current) setBusy(false);
     }
   }
+  const selectConversation = useCallback(
+    (target: CalendarTarget, anchor: CalendarAnchor) => {
+      if (preview && binding) {
+        setError('');
+        setPreviewSelection({ target, anchor });
+        return;
+      }
+      void locate(target, anchor);
+    },
+    [preview, binding, locate],
+  );
+  const locateFromPreview = useCallback(
+    (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => {
+      onLocate(selectedByKey.get(calendarTargetKey(target)) ?? target, anchor, record);
+      onClose();
+    },
+    [onLocate, onClose, selectedByKey],
+  );
+  const activePreviewKey = previewSelection
+    ? calendarTargetKey(previewSelection.target)
+    : undefined;
+  const activePreviewTarget = previewSelection
+    ? (selectedByKey.get(activePreviewKey!) ?? previewSelection.target)
+    : undefined;
+  const activePreviewMemoryKey =
+    activePreviewTarget && activePreviewKey
+      ? `${day}:${activePreviewKey}:${activePreviewTarget.kind === 'group' ? senderKey : ''}`
+      : undefined;
+  const savedPreviewScroll = activePreviewMemoryKey
+    ? previewScrollMemory.current.get(activePreviewMemoryKey)
+    : undefined;
+  const rememberPreviewScroll = useCallback(
+    (position: { scrollTop: number; atBottom: boolean }) => {
+      if (!activePreviewMemoryKey) return;
+      previewScrollMemory.current.set(activePreviewMemoryKey, position);
+    },
+    [activePreviewMemoryKey],
+  );
+  const activePreviewAnchor = useMemo(() => {
+    if (!previewSelection || !activePreviewKey) return undefined;
+    const matched = snapshot?.rows.find(
+      (row) => calendarTargetKey(row.target) === activePreviewKey,
+    );
+    return matched?.anchor ?? previewSelection.anchor;
+  }, [previewSelection, activePreviewKey, snapshot?.rows]);
+  const previewOpen = Boolean(activePreviewTarget && preview && binding);
   const dayError = day > today ? '未来日期不统计' : !ready ? '正在读取会话目录…' : directoryError;
   return (
     <Modal
       onClose={onClose}
-      width={820}
-      className="weq-overview-calendar-modal"
+      width={previewOpen ? 'min(1180px, calc(100vw - 32px))' : 820}
+      className={`weq-overview-calendar-modal${previewOpen ? ' is-preview-open' : ''}`}
       labelledBy="conversation-overview-calendar-title"
     >
       <div className="weq-overview-calendar" data-conversation-view={scope}>
@@ -491,7 +553,7 @@ export function ConversationOverviewCalendar({
             <X size={16} />
           </button>
         </header>
-        <div className="weq-overview-calendar-body">
+        <div className={`weq-overview-calendar-body${previewOpen ? ' is-preview-open' : ''}`}>
           <div className="weq-overview-calendar-left">
             <MessageCalendar
               maxDay={today}
@@ -531,7 +593,8 @@ export function ConversationOverviewCalendar({
             busy={busy}
             error={dayError}
             targets={selectedByKey}
-            onLocate={locate}
+            activeKey={previewOpen ? activePreviewKey : undefined}
+            onLocate={selectConversation}
             onLoadMore={loadMore}
           >
             {canFilterKinds && person ? (
@@ -561,6 +624,24 @@ export function ConversationOverviewCalendar({
               />
             ) : null}
           </CalendarStatistics>
+          {previewOpen && activePreviewTarget && activePreviewAnchor && preview && binding ? (
+            <CalendarDayPreview
+              key={activePreviewMemoryKey}
+              target={activePreviewTarget}
+              day={day}
+              senderFilter={senderFilter}
+              binding={binding}
+              context={preview}
+              locating={busy || !id}
+              initialScrollTop={
+                savedPreviewScroll?.atBottom === false ? savedPreviewScroll.scrollTop : undefined
+              }
+              onScrollPositionChange={rememberPreviewScroll}
+              onClose={() => setPreviewSelection(null)}
+              onJumpToConversation={() => void locate(activePreviewTarget, activePreviewAnchor)}
+              onLocateMessage={locateFromPreview}
+            />
+          ) : null}
         </div>
         <div className="weq-overview-calendar-errors">
           {[
