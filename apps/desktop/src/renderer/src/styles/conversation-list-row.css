@@ -42,6 +42,20 @@ html[data-theme]:where(:not([data-component-style='yunli']))
   border-radius: inherit;
   pointer-events: none;
 }
+/* 跳转定位高亮复用当前样式的留边与圆角，与常规高亮区域完全重合。 */
+html[data-theme]:where(:not([data-component-style='yunli'])) .conversation-row.pinned:not(
+    .is-multiselected
+  )
+  > .weq-conversation-locate-highlight {
+  inset: 2px;
+  border-radius: inherit;
+}
+html[data-theme][data-component-style='qqnt']
+  .conversation-row:not(.pinned, .is-multiselected)
+  > .weq-conversation-locate-highlight {
+  inset: 2px;
+  border-radius: calc(var(--weq-row-radius, 8px) - 2px);
+}
 html[data-theme][data-component-style='qqnt']
   .conversation-row.pinned:not(.is-multiselected)::before {
   /* QQ NT 的内阴影原本用画布色模拟留边。 */
@@ -103,23 +117,51 @@ html[data-theme][data-component-style='yunli'] .conversation-row.pin-end::after 
 }
 html[data-theme][data-component-style='yunli']
   .weq-conversation-window
-  .conversation-row:not(.is-multiselected)::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
+  .conversation-row:not(.is-multiselected)::before,
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row:not(.is-multiselected)
+  > .weq-conversation-locate-highlight {
   inset: 2px var(--weq-row-inset);
   border-radius: inherit;
 }
 html[data-theme][data-component-style='yunli']
   .weq-conversation-window
-  .conversation-row.pin-start:not(.is-multiselected)::before {
+  .conversation-row:not(.is-multiselected)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row.pin-start:not(.is-multiselected)::before,
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row.pin-start:not(.is-multiselected)
+  > .weq-conversation-locate-highlight {
   top: 4px;
 }
 html[data-theme][data-component-style='yunli']
   .weq-conversation-window
-  .conversation-row.pin-end:not(.is-multiselected)::before {
+  .conversation-row.pin-end:not(.is-multiselected)::before,
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-window
+  .conversation-row.pin-end:not(.is-multiselected)
+  > .weq-conversation-locate-highlight {
   bottom: 4px;
+}
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-directory
+  .weq-conversation-window
+  .conversation-row.is-context-target:not(.is-multiselected) {
+  outline: none;
+}
+html[data-theme][data-component-style='yunli']
+  .weq-conversation-directory
+  .weq-conversation-window
+  .conversation-row.is-context-target:not(.is-multiselected)::before {
+  box-shadow: inset 0 0 0 1px var(--weq-accent-effective);
 }
 html[data-theme][data-component-style='yunli'] .contact-row.active:not(.is-multiselected),
 html[data-theme][data-component-style='yunli']

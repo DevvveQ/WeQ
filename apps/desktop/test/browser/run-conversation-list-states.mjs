@@ -25,6 +25,11 @@ const sample = (row) =>
             ? inset
             : group;
 
+    const styleName = document.documentElement.dataset.componentStyle;
+    const contextRing =
+      styleName === 'yunli'
+        ? css.outlineStyle === 'none' && inset.boxShadow !== 'none'
+        : css.outlineStyle === 'solid';
     const rect = node.getBoundingClientRect();
     return {
       groupTop: group.borderTopLeftRadius,
@@ -38,11 +43,65 @@ const sample = (row) =>
       shadow: fill.boxShadow,
       clip: css.backgroundClip,
       outline: css.outlineStyle,
+      contextRing,
       pinColor: node.querySelector('.row-pinned')
         ? getComputedStyle(node.querySelector('.row-pinned')).color
         : null,
     };
   });
+const checkLocateGeometry = async (row, label) => {
+  const result = await row.evaluate((node) => {
+    const styleName = document.documentElement.dataset.componentStyle;
+    const pinned = node.classList.contains('pinned');
+    const pinStart = node.classList.contains('pin-start');
+    const pinEnd = node.classList.contains('pin-end');
+    const highlight = node.querySelector('.weq-conversation-locate-highlight');
+    if (!highlight) return { missing: true };
+    const rowRect = node.getBoundingClientRect();
+    const hlRect = highlight.getBoundingClientRect();
+    const hlCss = getComputedStyle(highlight);
+    const rowCss = getComputedStyle(node);
+    const beforeCss = getComputedStyle(node, '::before');
+    let expected;
+    if (styleName === 'yunli') {
+      expected = {
+        left: 9,
+        right: 9,
+        top: pinStart ? 4 : 2,
+        bottom: pinEnd ? 4 : 2,
+        radius: beforeCss.borderRadius,
+      };
+    } else if (styleName === 'qqnt') {
+      expected = {
+        left: 2,
+        right: 2,
+        top: 2,
+        bottom: 2,
+        radius: pinned
+          ? beforeCss.borderRadius
+          : `${Math.max(0, parseFloat(rowCss.borderRadius) - 2)}px`,
+      };
+    } else {
+      expected = {
+        left: pinned ? 2 : 0,
+        right: pinned ? 2 : 0,
+        top: pinned ? 2 : 0,
+        bottom: pinned ? 2 : 0,
+        radius: pinned ? beforeCss.borderRadius : rowCss.borderRadius,
+      };
+    }
+    const actual = {
+      left: Math.round(hlRect.left - rowRect.left),
+      right: Math.round(rowRect.right - hlRect.right),
+      top: Math.round(hlRect.top - rowRect.top),
+      bottom: Math.round(rowRect.bottom - hlRect.bottom),
+      radius: hlCss.borderRadius,
+    };
+    return { missing: false, expected, actual };
+  });
+  assert.equal(result.missing, false, `${label}: 缺少定位高亮层`);
+  assert.deepEqual(result.actual, result.expected, `${label}: 定位高亮与常规高亮区域不重合`);
+};
 const checkMultiSelection = async (pinned, normal) => {
   for (const row of [pinned, normal])
     await row.evaluate((node) => node.classList.add('is-multiselected'));
@@ -192,7 +251,7 @@ try {
             await page.screenshot({ path: resolve(output, `${width}-${theme}-hover.png`) });
           await inactive.click({ button: 'right' });
           const target = await sample(inactive);
-          assert.equal(target.outline, 'solid', '右键菜单应标出目标行');
+          assert.equal(target.contextRing, true, `${key}: 右键菜单应标出目标行且与行区域重合`);
           await page.keyboard.press('Escape');
           assert.equal(
             await inactive.evaluate((node) => node.classList.contains('is-context-target')),
@@ -200,8 +259,22 @@ try {
             '关闭菜单后清除目标标记',
           );
           await active.click({ button: 'right' });
-          assert.equal((await sample(active)).outline, target.outline);
+          assert.equal((await sample(active)).contextRing, true);
           await page.keyboard.press('Escape');
+          let locateRev = 1;
+          for (const [id, row] of [
+            ['10001', active],
+            ['10003', pinned],
+            ['10002', inactive],
+          ]) {
+            await page.evaluate(({ id, rev }) => window.conversationStatesQa.setLocate(id, rev), {
+              id,
+              rev: locateRev++,
+            });
+            await row.locator('.weq-conversation-locate-highlight').waitFor();
+            await checkLocateGeometry(row, `${width}/${key}/${id}`);
+          }
+          await page.evaluate(() => window.conversationStatesQa.setLocate(null));
           await page.evaluate(() => window.conversationStatesQa.setAssistant(true));
           const assistant = page.locator(
             '.weq-conversation-directory [data-conversation-id="10002"]',
@@ -216,11 +289,7 @@ try {
           );
           await assistant.click({ button: 'right' });
           await page.getByRole('menu').waitFor();
-          assert.equal(
-            (await sample(assistant)).outline,
-            target.outline,
-            '群助手应使用同一右键目标标记',
-          );
+          assert.equal((await sample(assistant)).contextRing, true, '群助手应使用同一右键目标标记');
           const copy = page.getByRole('menuitem', { name: '复制群号', exact: true });
           await copy.click();
           assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '10002');

@@ -49,7 +49,23 @@ html[data-theme='dark'] .weq-settings-body [data-search-highlight='true'] {
   :is(.weq-set-card, .weq-settings-appearance-card)[data-search-highlight='true']::before {
   --weq-search-highlight-tint: var(--weq-search-highlight-card-tint, 8%);
   inset: 4px;
-  border-radius: 6px;
+  border-radius: max(0px, calc(var(--weq-radius-card, 8px) - 4px));
+}
+
+html:is([data-component-style='classic'], [data-component-style='retro'])
+  .weq-settings-body
+  :is(.weq-set-card, .weq-settings-appearance-card)[data-search-highlight='true']::before {
+  border-radius: 0;
+}
+
+.weq-settings-body
+  :is(
+    .weq-set-server-item,
+    .weq-agentlab-provider-item,
+    .weq-set-btn
+  )[data-search-highlight='true']::before {
+  inset: 0;
+  border-radius: inherit;
 }
 
 .weq-settings-body tr[data-search-highlight='true'] > :is(th, td):first-child::before {
