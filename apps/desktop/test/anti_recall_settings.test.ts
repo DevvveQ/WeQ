@@ -1,5 +1,6 @@
 import { act, createElement as h, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Storage } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AntiRecallDialog } from '../src/renderer/src/components/AntiRecallDialog';
 import { normalizeNotificationEvents } from '@weq/service/notification-settings';
@@ -140,6 +141,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
 beforeEach(() => {
   useViewState.setState({ openedUin: 'synthetic' });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
   fixture.saves.mockReset();
   fixture.recordsError = false;
   fixture.staticPc = false;
