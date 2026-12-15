@@ -180,8 +180,21 @@ export function ContactIdentity({
   const showCategory = full || settings?.visible.category !== false;
   const showAccountIdentity =
     !person.clone && (full || settings?.visible.accountIdentity !== false);
+  const remarkGroupCode =
+    person.profileContext?.groupCode ||
+    (typeof person.remarkGroupId === 'string' ? person.remarkGroupId : undefined);
+  const remarkGroupId =
+    remarkGroupCode &&
+    /^[1-9]\d*$/.test(remarkGroupCode) &&
+    Number.isSafeInteger(Number(remarkGroupCode))
+      ? Number(remarkGroupCode)
+      : undefined;
   const editableRemark =
-    relationship === 'friend' && !person.clone && /^u_/.test(person.uid || person.id);
+    relationship !== 'self' &&
+    !person.clone &&
+    person.kind !== 'bot' &&
+    /^u_/.test(person.uid || person.id) &&
+    (relationship === 'friend' || Boolean(remarkGroupId) || Boolean(remark));
   const showStatus = !person.clone && settings?.visible.status !== false;
   const onlineStatus = person.onlineStatus?.trim();
   const customStatus = person.customStatus?.trim();
@@ -197,6 +210,7 @@ export function ContactIdentity({
             field="friendRemark"
             target={person.uid || person.id}
             nameTarget={person.identityValue}
+            groupId={relationship === 'friend' ? undefined : remarkGroupId}
             initial={remark || ''}
             valueClassName="weq-profile-identity-remark"
           />

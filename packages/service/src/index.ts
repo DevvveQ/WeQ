@@ -1068,7 +1068,11 @@ export type {
   SendShareCardParams,
 } from './account/lbs_share';
 export { AccountWriteService } from './account/account_write';
-export type { AccountWriteIdentity, AccountWriteOutcome } from './account/account_write';
+export type {
+  AccountWriteIdentity,
+  AccountWriteOutcome,
+  RemarkWriteContext,
+} from './account/account_write';
 export type {
   RecallMessageParams,
   SetMemberCardServiceParams,

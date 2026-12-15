@@ -4959,14 +4959,20 @@ export const accountRouter = router({
         (await services.accountWrite.exactProfile(input.kind, input.target)).name;
       const local =
         input.kind === 'user' ? await services.profile.getProfileByUin(BigInt(input.target)) : null;
+      const selfUid = services.accountWrite.selfIdentity().uid;
+      const readRemark =
+        local?.uid && local.uid !== selfUid
+          ? local.isFriend
+            ? async () => (await services.accountWrite.getFriendRemark(local.uid)).remark
+            : !local.isBot &&
+                (Boolean(local.remark) ||
+                  (await services.accountWrite.resolveRemarkGroupId(local.uid)) !== null)
+              ? async () =>
+                  (await services.accountWrite.getFriendRemark(local.uid, { force: false })).remark
+              : undefined
+          : undefined;
       const names = local
-        ? await cardDisplayNames(
-            local,
-            readNick,
-            local.isFriend
-              ? async () => (await services.accountWrite.getFriendRemark(local.uid)).remark
-              : undefined,
-          )
+        ? await cardDisplayNames(local, readNick, readRemark)
         : { nick: await readNick() };
       if (
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
@@ -5028,7 +5034,15 @@ export const accountRouter = router({
       const { services, check } = groupAlbumReadScope(input);
       const profile = await services.profile.getProfile(input.uid);
       check();
-      return profile ? userProfileToWire(profile) : null;
+      if (!profile) return null;
+      const wire = userProfileToWire(profile);
+      const selfUid = services.accountWrite.selfIdentity().uid;
+      if (profile.isFriend || profile.isBot || !profile.uid || profile.uid === selfUid) return wire;
+      const remarkGroupId = await services.accountWrite
+        .resolveRemarkGroupId(profile.uid)
+        .catch(() => null);
+      check();
+      return remarkGroupId !== null ? { ...wire, remarkGroupId: String(remarkGroupId) } : wire;
     }),
 
   /**
@@ -5061,7 +5075,15 @@ export const accountRouter = router({
       const { services, check } = groupAlbumReadScope(input);
       const profile = await services.profile.getProfileByUin(BigInt(input.uin));
       check();
-      return profile ? userProfileToWire(profile) : null;
+      if (!profile) return null;
+      const wire = userProfileToWire(profile);
+      const selfUid = services.accountWrite.selfIdentity().uid;
+      if (profile.isFriend || profile.isBot || !profile.uid || profile.uid === selfUid) return wire;
+      const remarkGroupId = await services.accountWrite
+        .resolveRemarkGroupId(profile.uid)
+        .catch(() => null);
+      check();
+      return remarkGroupId !== null ? { ...wire, remarkGroupId: String(remarkGroupId) } : wire;
     }),
 
   /** Batch-resolve nicknames by uid → { uid: nick } (cached profiles only). */

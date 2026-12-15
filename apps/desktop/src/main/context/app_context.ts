@@ -18,7 +18,45 @@
  * `requireBootstrap()` / `requireGlobalConfig()` guards) is enough.
  */
 
+import { isGroupTempChatType } from '@weq/codec';
 import { archiveScheduledExportBatch } from '../task_archive';
+
+async function resolveNonFriendRemarkGroupId(
+  session: {
+    selfUid: string;
+    recentContacts: {
+      getByTargetUids: (
+        uids: string[],
+      ) => Promise<Array<{ chatType: string | number; tempSourceGroupCode: bigint }>>;
+    };
+  },
+  groupInfo: {
+    listUserGroupCodes: (
+      uid?: string,
+      uin?: string,
+      includeHistorical?: boolean,
+    ) => Promise<string[]>;
+    listGroupDirectory: () => Promise<Array<{ groupCode: string }>>;
+  },
+  uid: string,
+): Promise<number | null> {
+  if (!uid || uid === session.selfUid) return null;
+  const recent = await session.recentContacts.getByTargetUids([uid]);
+  const tempGroup = recent.find(
+    (item) => isGroupTempChatType(item.chatType) && item.tempSourceGroupCode > 0n,
+  )?.tempSourceGroupCode;
+  if (tempGroup && tempGroup > 0n && tempGroup <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    return Number(tempGroup);
+  }
+  const peerGroups = await groupInfo.listUserGroupCodes(uid, undefined, false);
+  if (peerGroups.length === 0) return null;
+  const directory = await groupInfo.listGroupDirectory();
+  const currentGroups = new Set(directory.map((item) => item.groupCode));
+  const shared = peerGroups.find((code) => currentGroups.has(code));
+  if (!shared || !/^[1-9]\d*$/.test(shared)) return null;
+  const numeric = Number(shared);
+  return Number.isSafeInteger(numeric) ? numeric : null;
+}
 import { resolveChildWorkerPath } from '../worker_path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AccountQqSync } from '../qq_sync/account';
@@ -3118,6 +3156,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             selfUid: session.selfUid,
             getBuddy: (uid) => session.buddies.getBuddy(uid),
             listCategories: () => session.categories.listCategories(),
+            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
               const client = await resolveSsoClientSnapshot(
                 platform.native.ntHelper,
@@ -4157,6 +4196,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             selfUid: session.selfUid,
             getBuddy: (uid) => session.buddies.getBuddy(uid),
             listCategories: () => session.categories.listCategories(),
+            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
               const client = await resolveSsoClientSnapshot(
                 platform.native.ntHelper,

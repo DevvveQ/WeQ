@@ -63,6 +63,7 @@ function fixture() {
     accountWrite: {
       friendRemark: vi.fn(accepted),
       getFriendRemark: vi.fn(async (uid: string) => ({ uid, remark: '' })),
+      resolveRemarkGroupId: vi.fn(async (_uid: string, hint?: number) => hint ?? null),
       groupRemark: vi.fn(accepted),
       pin: vi.fn(accepted),
       friendDisturb: vi.fn(accepted),
@@ -634,5 +635,29 @@ describe('QQ 写 IPC 边界', () => {
     const edit = { ...input, target: { ...input.target, includeNamePermission: true } };
     await expect(f.caller.peerState(edit)).rejects.toThrow('QQ 运行时已切换');
     await expect(f.caller.peerState(edit)).resolves.toMatchObject({ memberCanRename: true });
+  });
+
+  it('同群非好友 peerState 返回可编辑状态，friendRemark 透传 groupId', async () => {
+    const f = fixture();
+    vi.mocked(f.services.profile.getBuddy).mockResolvedValueOnce(null);
+    vi.mocked(f.services.accountWrite.resolveRemarkGroupId).mockResolvedValueOnce(667788);
+    const state = await f.caller.peerState({
+      ...binding,
+      target: { kind: 'c2c', uid: 'u_peer', groupId: 667788 },
+    });
+    expect(state).toMatchObject({
+      friend: false,
+      canEditRemark: true,
+      remarkGroupId: 667788,
+    });
+    await f.caller.friendRemark({
+      ...binding,
+      uid: 'u_peer',
+      remark: '同群备注',
+      groupId: 667788,
+    });
+    expect(f.services.accountWrite.friendRemark).toHaveBeenCalledWith('u_peer', '同群备注', {
+      groupId: 667788,
+    });
   });
 });
