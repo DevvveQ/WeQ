@@ -43,6 +43,7 @@ const clientValues = {
   showTypingBadge: [false, true],
   groupConsecutiveMessages: [false, true],
   showEmptyMessages: [false, true],
+  animateInlineFaces: [true, false],
   showUnreadDivider: [false, true],
   mergeChatJumpButtons: [true, false],
   firstUnreadJumpMode: ['keep', 'keep'],

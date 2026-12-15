@@ -96,6 +96,11 @@ export function MessageDisplayOptions() {
       >
         {renderGroup(groups[0])}
         <Row
+          settingId="animate-inline-faces"
+          desc="在聊天消息中播放系统小表情的动画。关闭后优先显示静态图。"
+          control={<SharedDisplayToggle name="animateInlineFaces" label="播放小表情动画" />}
+        />
+        <Row
           settingId="group-consecutive-messages"
           desc="同一人的连续发言只在组首显示头像和发送者信息。"
           control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}

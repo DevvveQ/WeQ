@@ -27,6 +27,7 @@ import type { UrlVerifyInfo } from '@weq/service';
 import type { MessageFontSizeEffect } from '@weq/codec';
 import { isChatVideoAttachment } from '@weq/service/message-filter';
 import { FaceEmoji } from './FaceEmoji';
+import { usePreferenceValue } from '../lib/clientPreferences';
 import { QqImage, QqVideo, QqFile, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
 import {
   MediaItemKeyContext,
@@ -224,9 +225,11 @@ function FaceNode({
   maxWidth?: number;
   isSender?: boolean;
 }) {
+  const animateInlineFaces = usePreferenceValue('animateInlineFaces');
   return (
     <FaceEmoji
       element={faceProps(data)}
+      animateInline={animateInlineFaces}
       size={size}
       maxWidth={maxWidth}
       animated={animated}

@@ -5,7 +5,7 @@
  *     logged-in account's QQ NT emoji dir (`<id>/apng/<id>.png`,
  *     `<id>/lottie/<id>.json`) via `weq-asset://emoji/...` — see
  *     src/main/resource_protocol.ts.
- *   - Inline faces (small, `animated` unset) show the static APNG.
+ *   - 行内小表情默认优先使用 PNG，聊天消息可通过 animateInline 选择 APNG。
  *   - Big faces (`animated`) prefer the looping Lottie at `<id>/lottie/<id>.json`
  *     when present, falling back to the static APNG when the dir has none.
  *   - Any face carrying a non-empty, non-zero `innerId` (the per-faceId index
@@ -72,6 +72,7 @@ export type FaceEmojiProps = {
    * dir has one, falling back to the static APNG. Inline faces leave this unset.
    */
   animated?: boolean;
+  animateInline?: boolean;
   className?: string;
   fallbackText?: string;
   /** Whether the message sender is the current user (for mirroring poke faces). */
@@ -89,6 +90,7 @@ export function FaceEmoji({
   size,
   maxWidth,
   animated,
+  animateInline = false,
   className,
   fallbackText,
   isSender = true,
@@ -214,7 +216,8 @@ export function FaceEmoji({
 
   return (
     <FaceImage
-      src={staticSrc}
+      src={animateInline ? apngSrc : staticSrc}
+      fallbackSrc={animateInline ? staticSrc : undefined}
       label={label}
       style={boxStyle}
       className={className}
@@ -412,23 +415,27 @@ function removeSurpriseBackdrop(
 
 function FaceImage({
   src,
+  fallbackSrc,
   label,
   style,
   className,
   fallbackText,
 }: {
   src: string;
+  fallbackSrc?: string;
   label: string;
   style?: { width: string; height: string };
   className?: string;
   fallbackText?: string;
 }) {
   const [brokenSrc, setBrokenSrc] = useState<string>();
+  const [brokenFallback, setBrokenFallback] = useState<string>();
+  const imageSrc = brokenSrc === src ? fallbackSrc : src;
 
   // 图片加载失败 = 这个 faceId 超出了我们预设的所有表情范围（本地没有对应资源）。
   // 不回退成文字 `[表情xxx]`（丑且不像表情），而是回退到一个纯线条的默认笑脸，
   // 一眼能看出是「未知表情」的兜底占位。
-  if (brokenSrc === src) {
+  if (!imageSrc || brokenFallback === imageSrc) {
     if (fallbackText !== undefined) return <span>{fallbackText}</span>;
     const glyphSize = style?.width ?? '1.25em';
     return (
@@ -448,12 +455,12 @@ function FaceImage({
     <img
       className={cn('face-emoji', className)}
       style={style}
-      src={src}
+      src={imageSrc}
       alt=""
       aria-label={label}
       title={label}
       draggable={false}
-      onError={() => setBrokenSrc(src)}
+      onError={() => (imageSrc === src ? setBrokenSrc(src) : setBrokenFallback(imageSrc))}
     />
   );
 }
