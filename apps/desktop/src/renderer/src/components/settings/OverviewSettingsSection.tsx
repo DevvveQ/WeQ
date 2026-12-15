@@ -26,6 +26,7 @@ import { SettingsNavigateContext } from './controls.shared';
 import { SettingsResetContext } from './resetContext';
 import { SETTINGS_PRESETS, type SettingsPresetId } from '../../../../shared/settings_presets';
 import { SettingsPageIcon } from './pageIcons';
+import { SETTINGS_PRESET_ICONS } from './presetIcons';
 import { preloadSettingsPage } from './lazyPages';
 import { SETTINGS_PAGE_LABELS, type SettingsPageId } from './navigation';
 import {
@@ -97,6 +98,7 @@ function SettingsPresetCard({ active }: { active: boolean }) {
         {presets.map((id) => {
           const { label, description } = SETTINGS_PRESETS[id];
           const selected = id === match.data;
+          const PresetIcon = SETTINGS_PRESET_ICONS[id];
           return (
             <button
               key={id}
@@ -109,7 +111,10 @@ function SettingsPresetCard({ active }: { active: boolean }) {
               }}
             >
               <span className="weq-overview-preset-name">
-                <span>{label}</span>
+                <span className="weq-overview-preset-title">
+                  <PresetIcon size={15} strokeWidth={1.8} aria-hidden />
+                  <span>{label}</span>
+                </span>
                 {selected ? (
                   <span className="weq-overview-preset-check" aria-hidden>
                     <Check size={12} strokeWidth={2.6} />

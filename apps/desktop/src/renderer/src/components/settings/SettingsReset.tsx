@@ -2,7 +2,7 @@ import { AnimatedDetails } from '../AnimatedDetails';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TRPCClientError } from '@trpc/client';
 import { SETTINGS_FIELDS } from '@weq/service/settings-catalog';
-import { RotateCcw } from 'lucide-react';
+import { ArrowRight, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { Modal } from '../Dialog';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { RecallResetChoice } from './RecallResetChoice';
@@ -25,7 +25,9 @@ import {
   type ResetSave,
   type SettingsConfirmationTarget,
 } from './resetContext';
-import { SETTINGS_PAGE_LABELS, settingsSectionFor } from './navigation';
+import { SETTINGS_PAGE_LABELS, settingsSectionFor, type SettingsPageId } from './navigation';
+import { SettingsPageIcon } from './pageIcons';
+import { SETTINGS_PRESET_ICONS } from './presetIcons';
 import '../../styles/settings-reset.css';
 import { acceptPreferences, settlePreferenceWrites } from '../../lib/clientPreferences';
 import {
@@ -38,6 +40,35 @@ import { useRemoteClient } from '../../lib/remoteClient';
 
 const differs = (item: SettingsResetItem) =>
   JSON.stringify(item.current) !== JSON.stringify(item.defaultValue);
+const resetCardPages = new Map<string, SettingsPageId>(
+  SETTINGS_RESET_CARDS.map(([page, card]) => [card, page]),
+);
+interface ResetItemGroup {
+  key: string;
+  page?: SettingsPageId;
+  label: string;
+  items: SettingsResetItem[];
+}
+function groupResetItems(items: SettingsResetItem[]): ResetItemGroup[] {
+  const groups = new Map<string, ResetItemGroup>();
+  for (const item of items) {
+    const card = item.id.split(':')[0] ?? '';
+    const page = resetCardPages.get(card);
+    const key = page ?? card;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        page,
+        label: page ? SETTINGS_PAGE_LABELS[page] : '其他设置',
+        items: [],
+      };
+      groups.set(key, group);
+    }
+    group.items.push(item);
+  }
+  return [...groups.values()];
+}
 type Preview = Awaited<ReturnType<typeof client.settingsReset.preview.query>>;
 
 async function readPreview(target: SettingsConfirmationTarget): Promise<Preview> {
@@ -305,6 +336,52 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
     : resetTarget
       ? SETTINGS_PAGE_LABELS[settingsSectionFor(resetTarget.page)]
       : '本页';
+  const PresetIcon =
+    target && 'preset' in target ? SETTINGS_PRESET_ICONS[target.preset] : undefined;
+  const presetGroups =
+    preset && dialog ? groupResetItems(dialog.items.filter((item) => !item.directory)) : null;
+  const renderResetItem = (item: SettingsResetItem) => {
+    const lines = describeSettingsReset(item, preset ? '应用后' : undefined);
+    const beforeAfter =
+      lines.length === 2 &&
+      lines[0]!.label === '当前' &&
+      lines[1]!.label === (preset ? '应用后' : '恢复后');
+    return (
+      <div key={item.id} className="weq-settings-reset-item">
+        <strong>
+          {item.label}
+          {item.scope !== '全局' && <small>{settingsResetScopeLabel(item.scope)}</small>}
+        </strong>
+        {beforeAfter ? (
+          <div className="weq-settings-reset-diff">
+            <span className="weq-settings-reset-diff-part">
+              <span className="weq-settings-reset-diff-label">{lines[0]!.label}</span>
+              <span className="weq-settings-reset-diff-value">{lines[0]!.text}</span>
+            </span>
+            <ArrowRight
+              size={12}
+              strokeWidth={2}
+              className="weq-settings-reset-diff-arrow"
+              aria-hidden
+            />
+            <span className="weq-settings-reset-diff-part">
+              <span className="weq-settings-reset-diff-label">{lines[1]!.label}</span>
+              <span className="weq-settings-reset-diff-value">{lines[1]!.text}</span>
+            </span>
+          </div>
+        ) : (
+          <dl className="weq-settings-reset-preview">
+            {lines.map((line) => (
+              <div key={line.label}>
+                <dt>{line.label}</dt>
+                <dd>{line.text}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+    );
+  };
   return (
     <SettingsResetContext.Provider
       value={{
@@ -325,9 +402,36 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
         >
           <div className="weq-dialog">
             <div className="weq-dialog-head">
-              <h3 id="weq-settings-reset-title" className="weq-dialog-title">
-                {preset ? `应用「${preset.label}」设置预设？` : `恢复${label}默认设置？`}
-              </h3>
+              <span className="weq-dialog-icon" aria-hidden>
+                {PresetIcon ? (
+                  <PresetIcon size={20} strokeWidth={1.85} aria-hidden />
+                ) : (
+                  <RotateCcw size={18} strokeWidth={1.85} aria-hidden />
+                )}
+              </span>
+              <div className="weq-settings-reset-heading">
+                <h3 id="weq-settings-reset-title" className="weq-dialog-title">
+                  {preset ? `应用「${preset.label}」设置预设？` : `恢复${label}默认设置？`}
+                </h3>
+                {preset ? (
+                  <p className="weq-settings-reset-desc">
+                    {preset.description}
+                    {changed.length ? ` · 将更改 ${changed.length} 项` : ''}
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="weq-dialog-x"
+                aria-label="关闭"
+                title="关闭"
+                disabled={busy}
+                onClick={() => {
+                  if (!busy) setDialog(null);
+                }}
+              >
+                <X size={16} aria-hidden />
+              </button>
             </div>
             <div className="weq-dialog-body">
               {busy ? (
@@ -336,27 +440,33 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
                 </p>
               ) : null}
               {notice ? <p role="status">{notice}</p> : null}
-              <div className="weq-settings-reset-items">
-                {dialog.items
-                  .filter((item) => !item.directory)
-                  .map((item) => (
-                    <div key={item.id} className="weq-settings-reset-item">
-                      <strong>
-                        {item.label}
-                        {item.scope !== '全局' && (
-                          <small>{settingsResetScopeLabel(item.scope)}</small>
-                        )}
-                      </strong>
-                      <dl className="weq-settings-reset-preview">
-                        {describeSettingsReset(item, preset ? '应用后' : undefined).map((line) => (
-                          <div key={line.label}>
-                            <dt>{line.label}</dt>
-                            <dd>{line.text}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </div>
-                  ))}
+              <div
+                className={`weq-settings-reset-items${presetGroups ? ' weq-settings-reset-items-grouped' : ''}`}
+              >
+                {presetGroups
+                  ? presetGroups.map((group) => (
+                      <section key={group.key} className="weq-settings-reset-group">
+                        <div className="weq-settings-reset-group-head">
+                          <span className="weq-settings-reset-group-icon" aria-hidden>
+                            {group.page ? (
+                              <SettingsPageIcon page={group.page} />
+                            ) : (
+                              <SlidersHorizontal size={15} aria-hidden />
+                            )}
+                          </span>
+                          <span className="weq-settings-reset-group-title">{group.label}</span>
+                          <span className="weq-settings-reset-group-count">
+                            {group.items.length}
+                          </span>
+                        </div>
+                        <div className="weq-settings-reset-group-body">
+                          {group.items.map((item) => renderResetItem(item))}
+                        </div>
+                      </section>
+                    ))
+                  : dialog.items
+                      .filter((item) => !item.directory)
+                      .map((item) => renderResetItem(item))}
                 {dialog.items
                   .filter((item) => item.directory && differs(item))
                   .map((item) => (
