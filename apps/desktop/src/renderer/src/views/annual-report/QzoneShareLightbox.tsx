@@ -63,7 +63,7 @@ export function QzoneShareLightbox({
   const pushToast = useToast((s) => s.push);
   const layer = useOverlayLayer(true);
   const surface = useRef<HTMLDivElement>(null);
-  useSurfaceEscape(surface, onClose, true, true);
+  useSurfaceEscape(surface, onClose, true, true, 100, undefined, true);
   useSurfaceEscapeDismissal(surface, onClose, true);
   const selfFace = useSelfFace();
   const { overlayHostRef } = useReportView();

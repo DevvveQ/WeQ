@@ -108,7 +108,7 @@ export function MediaPreviewShell({
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
   }, [active, root, onWheelAt]);
-  useSurfaceEscape(root, onEscape, active, true);
+  useSurfaceEscape(root, onEscape, active, true, 100, undefined, true);
   useLayoutEffect(() => {
     if (!active) return;
     for (const snapshot of ownerDocument.querySelectorAll(

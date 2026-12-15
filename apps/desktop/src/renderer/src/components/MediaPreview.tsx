@@ -203,7 +203,7 @@ export function MediaPreview(options: MediaPreviewOptions) {
         onClose={close}
         title={item.title || options.label || (item.kind === 'image' ? '图片预览' : '视频预览')}
         label={options.label}
-        count={`${currentIndex + 1} / ${items.length}${older || newer ? ' · 已加载，可继续浏览' : ''}${item.isLivePhoto ? ' · 实况' : ''}`}
+        count={`${currentIndex + 1} / ${items.length}${item.isLivePhoto ? ' · 实况' : ''}`}
         onMove={multi ? (direction) => void move(direction) : undefined}
         canOlder={!pending && (currentIndex > 0 || (!options.prefetchAdjacent && older))}
         canNewer={

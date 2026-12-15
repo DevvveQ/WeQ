@@ -28,7 +28,7 @@ export function initialPreviewWindowHeader(session?: PreviewSession): PreviewWin
   const item = session.items[safeIndex];
   if (!item) return { title: session.label ?? '媒体预览' };
   const title = item.title || session.label || (item.kind === 'image' ? '图片预览' : '视频预览');
-  const count = `${safeIndex + 1} / ${session.items.length}${session.hasOlder || session.hasNewer ? ' · 已加载，可继续浏览' : ''}${item.isLivePhoto ? ' · 实况' : ''}`;
+  const count = `${safeIndex + 1} / ${session.items.length}${item.isLivePhoto ? ' · 实况' : ''}`;
   return { title, count };
 }
 

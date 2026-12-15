@@ -9,6 +9,7 @@ import {
   TOOL_WINDOW_DISPOSE,
   type ToolWindowCloseRequest,
 } from '../../../shared/tool_window_close';
+import { getInputModality, installInputModality, setInputModality } from '../lib/inputModality';
 import { useStableCallback } from './useStableCallback';
 
 export function prefersInlineToolWindow() {
@@ -29,6 +30,7 @@ export type ToolWindowName =
 
 export function focusToolPopup(name: ToolWindowName, popup: Window | null): void {
   if (!popup || popup.closed) return;
+  if (typeof document !== 'undefined') setInputModality(getInputModality(document), popup.document);
   const ipc = !IS_WEB && window.electron?.ipcRenderer;
   if (ipc) ipc.send('tool-window:focus', name);
   else popup.focus();
@@ -44,6 +46,11 @@ export function openToolPopup(name: ToolWindowName, width: number, height: numbe
     '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>',
   );
   popup.document.close();
+  if (typeof document !== 'undefined') {
+    const theme = document.documentElement.getAttribute('data-theme');
+    if (theme !== null) popup.document.documentElement.setAttribute('data-theme', theme);
+    setInputModality(getInputModality(document), popup.document);
+  }
   return popup;
 }
 
@@ -117,6 +124,8 @@ export function mirrorCompositionStyles(
       if (value === null) target.documentElement.removeAttribute(name);
       else target.documentElement.setAttribute(name, value);
     }
+    if (!target.documentElement.hasAttribute('data-weq-input-modality'))
+      setInputModality(getInputModality(source), target);
     target.body.classList.add('weq-tool-window', bodyClass);
   };
   sync();
@@ -213,9 +222,10 @@ export function useToolWindow({
       });
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!popup) return;
     const unmirror = mirrorCompositionStyles(document, popup.document, title, bodyClass);
+    const uninstallModality = installInputModality(popup.document, getInputModality(document));
     const events = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'] as const;
     const activity = () => window.dispatchEvent(new Event(USER_ACTIVITY_EVENT));
     for (const event of events) popup.addEventListener(event, activity);
@@ -227,6 +237,7 @@ export function useToolWindow({
     }, 400);
     return () => {
       unmirror();
+      uninstallModality();
       for (const event of events) popup.removeEventListener(event, activity);
       window.clearInterval(timer);
     };

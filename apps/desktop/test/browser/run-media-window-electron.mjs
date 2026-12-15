@@ -109,6 +109,46 @@ try {
     };
   });
   assert.deepEqual(focused, { title: '合成图片 · 1 / 1', contentFocused: true });
+  const initialFocus = await child.evaluate(() => {
+    const active = document.activeElement;
+    const shell = document.querySelector('[data-weq-media-preview]');
+    return {
+      modality: document.documentElement.getAttribute('data-weq-input-modality'),
+      focusedShell: active === shell,
+      activeTag: active?.tagName ?? null,
+      outlineStyle: active ? getComputedStyle(active).outlineStyle : null,
+      visibleFocusButtons: [...document.querySelectorAll('button')].filter(
+        (item) => item.matches(':focus-visible') || getComputedStyle(item).outlineStyle !== 'none',
+      ).length,
+    };
+  });
+  assert.deepEqual(initialFocus, {
+    modality: 'pointer',
+    focusedShell: true,
+    activeTag: 'DIV',
+    outlineStyle: 'none',
+    visibleFocusButtons: 0,
+  });
+  await child.keyboard.press('Tab');
+  const keyboardFocus = await child.evaluate(() => {
+    const active = document.activeElement;
+    return {
+      modality: document.documentElement.getAttribute('data-weq-input-modality'),
+      activeTag: active?.tagName ?? null,
+      outlineStyle: active ? getComputedStyle(active).outlineStyle : null,
+    };
+  });
+  assert.equal(keyboardFocus.modality, 'keyboard');
+  assert.equal(keyboardFocus.activeTag, 'BUTTON');
+  assert.notEqual(keyboardFocus.outlineStyle, 'none');
+  await child.locator('.weq-preview-footer').click({ position: { x: 10, y: 10 } });
+  const pointerAgain = await child.evaluate(() => ({
+    modality: document.documentElement.getAttribute('data-weq-input-modality'),
+    visibleFocusButtons: [...document.querySelectorAll('button')].filter(
+      (item) => item.matches(':focus-visible') && getComputedStyle(item).outlineStyle !== 'none',
+    ).length,
+  }));
+  assert.deepEqual(pointerAgain, { modality: 'pointer', visibleFocusButtons: 0 });
   await child.evaluate(() => {
     document.documentElement.toggleAttribute('data-custom-window-controls', true);
   });

@@ -16183,6 +16183,7 @@ html.weq-theme-ripple::view-transition-new(root) {
   border-radius: 18px;
   background: var(--weq-bg-surface);
   box-shadow: 0 28px 70px -30px rgba(7, 12, 24, 0.55);
+  outline: none;
 }
 
 .weq-redbag-detail-close {
