@@ -188,6 +188,7 @@ export const SCOPED_NOTIFICATION_EVENTS = [
   'replyMe',
   'redPacket',
   'keyword',
+  'recall',
   'poke',
   'inputStatus',
 ] as const;
@@ -277,10 +278,32 @@ export function notificationOverrideKey(event: ScopedNotificationEvent, conversa
   return `${notificationOverridePrefix(event)}${conversationKey}`;
 }
 
+export function resolveRecallNotificationScope(
+  records: Readonly<Record<string, unknown>> | undefined,
+  legacyNotifyTargets?: readonly string[],
+): NotificationScope {
+  if (records?.recall != null) return normalizeNotificationScope(records.recall);
+  if (legacyNotifyTargets?.length)
+    return normalizeNotificationScope({ mode: 'selected', targets: legacyNotifyTargets });
+  return normalizeNotificationScope(undefined);
+}
+
+export function hasRecallNotificationCandidates(
+  records: Readonly<Record<string, unknown>> | undefined,
+  legacyNotifyTargets?: readonly string[],
+): boolean {
+  const scope = resolveRecallNotificationScope(records, legacyNotifyTargets);
+  if (scope.mode !== 'selected' || scope.targets.length > 0) return true;
+  if (!records) return false;
+  const prefix = notificationOverridePrefix('recall');
+  return Object.entries(records).some(([key, value]) => key.startsWith(prefix) && value === true);
+}
+
 export function isNotificationOverrideKey(key: string): boolean {
-  const match = /^override:([^:]+):(c2c|group):.+$/.exec(key);
+  const match = /^override:([^:]+):(c2c|group|dataline):.+$/.exec(key);
   const event = SCOPED_NOTIFICATION_EVENTS.find((candidate) => candidate === match?.[1]);
   if (!event) return false;
+  if (match?.[2] === 'dataline') return event === 'recall';
   if (match?.[2] === 'group') return !C2C_ONLY_NOTIFICATION_EVENTS.has(event);
   return !GROUP_ONLY_NOTIFICATION_EVENTS.has(event);
 }

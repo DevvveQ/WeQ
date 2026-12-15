@@ -127,14 +127,6 @@ export function ConversationSettingsDialog({
 
   const setScope = trpc.account.antiRecall.setScope.useMutation();
   const setTargets = trpc.account.antiRecall.setTargets.useMutation();
-  const setConversationNotify = trpc.account.antiRecall.setConversationNotify.useMutation({
-    onSuccess: async () => {
-      await Promise.all([
-        utils.account.antiRecall.getStatus.invalidate(),
-        utils.settings.antiRecall.getStatus.invalidate(),
-      ]);
-    },
-  });
   const busy = setScope.isLoading || setTargets.isLoading;
 
   // 意图感知：全局状态（同 key 共享缓存）+ 单会话覆盖写。
@@ -156,7 +148,6 @@ export function ConversationSettingsDialog({
   const targets = useMemo(() => status.data?.targets ?? [], [status.data?.targets]);
   const protectedHere =
     enabled && (allProtected || targets.some((t) => t.id === conv && t.kind === kind));
-  const notifyHere = status.data?.notifyTargets.includes(`${kind}:${conv}`) ?? false;
 
   const groupKeywords = kind === 'group';
   const displayKey = kind === 'dataline' ? undefined : conversationDisplayKey(kind, conv);
@@ -205,14 +196,6 @@ export function ConversationSettingsDialog({
     ]
       .filter(Boolean)
       .join('；');
-  }
-
-  async function onToggleRecallNotify(next: boolean): Promise<void> {
-    try {
-      await setConversationNotify.mutateAsync({ ...source.current, kind, id: conv, enabled: next });
-    } catch (e) {
-      if (mounted.current) showError('保存本会话撤回提醒失败', errMsg(e));
-    }
   }
 
   async function onToggleProtect(next: boolean): Promise<void> {
@@ -307,10 +290,9 @@ export function ConversationSettingsDialog({
           notificationState={notificationState}
           onClose={onClose}
           recall={{
-            checked: notifyHere,
             protectedHere: enabled && protectedHere,
-            disabled: setConversationNotify.isLoading || !status.data || Boolean(status.error),
-            onChange: onToggleRecallNotify,
+            legacyNotifyTargets: status.data?.notifyTargets,
+            loading: !status.data && !status.error,
           }}
         />
       ) : section === 'dress' && kind !== 'dataline' ? (

@@ -38,18 +38,50 @@ html .weq-toast-host {
   padding-bottom: 0;
 }
 
+html .weq-toast-host.is-bottom-to-top {
+  top: auto;
+  bottom: env(safe-area-inset-bottom, 0px);
+  max-height: calc(
+    100dvh -
+    52px -
+    env(safe-area-inset-top, 0px) -
+    env(safe-area-inset-bottom, 0px)
+  );
+  padding: 24px 24px 16px;
+}
+
+html .weq-toast-host.is-bottom-to-top .weq-toast-stack {
+  flex-direction: column-reverse;
+}
+
+html .weq-toast-host.is-bottom-to-top .weq-toast-slot {
+  padding-top: 12px;
+  padding-bottom: 0;
+  transition:
+    grid-template-rows var(--weq-motion-enter) cubic-bezier(0.25, 0.7, 0.25, 1),
+    padding-top var(--weq-motion-enter) cubic-bezier(0.25, 0.7, 0.25, 1);
+}
+
+html .weq-toast-host.is-bottom-to-top .weq-toast-slot.is-leaving {
+  transition-delay: var(--weq-motion-toast);
+  padding-top: 0;
+}
+
 /* 账号选择页右上角还有一排账号管理按钮。 */
-body:has(.weq-account-section-tools:not([hidden], [hidden] *)) .weq-toast-host:not(.is-web) {
+body:has(.weq-account-section-tools:not([hidden], [hidden] *))
+.weq-toast-host:not(.is-web, .is-bottom-to-top) {
   top: 72px;
   max-height: calc(100dvh - 80px);
 }
 
 /* 独立图片预览窗顶栏高度 56px，横幅从关闭按钮下方展开，不挡住关闭操作。 */
-body.weq-image-preview-window .weq-toast-host {
+body.weq-image-preview-window .weq-toast-host:not(.is-bottom-to-top) {
   top: calc(56px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
   max-height: calc(100dvh - 64px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
 }
-html[data-custom-window-controls] body.weq-image-preview-window .weq-toast-host {
+html[data-custom-window-controls]
+  body.weq-image-preview-window
+  .weq-toast-host:not(.is-bottom-to-top) {
   top: calc(88px + var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
   max-height: calc(100dvh - 96px - var(--weq-window-safe-top, env(safe-area-inset-top, 0px)));
 }
@@ -112,5 +144,8 @@ body:has(.weq-export-tool.is-export:not([hidden], [hidden] *), .weq-exp-modal-sc
       env(safe-area-inset-bottom, 0px) -
       env(safe-area-inset-top, 0px)
     );
+  }
+  html .weq-toast-host.is-web.is-bottom-to-top {
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
   }
 }

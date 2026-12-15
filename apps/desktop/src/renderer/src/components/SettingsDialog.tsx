@@ -334,20 +334,7 @@ export function SettingsPageContent({
                     </SettingsScopeContext.Provider>
                   </>
                 ) : activePage === 'global' ? (
-                  <GlobalSettingsSection
-                    notificationTarget={linkedTarget ?? searchTarget}
-                    recallNotifications={
-                      <AntiRecallDialog
-                        embedded
-                        section="notifications"
-                        onClose={() => {}}
-                        onOpenRecalls={onOpenRecalls}
-                        isCurrentSource={isCurrentSource}
-                        notificationConversation={searchTarget?.conversation}
-                        notificationRevision={searchTarget?.revision}
-                      />
-                    }
-                  />
+                  <GlobalSettingsSection notificationTarget={linkedTarget ?? searchTarget} />
                 ) : (
                   SETTINGS_PAGE_RENDERERS[activePage](
                     onOpenMaintenance,

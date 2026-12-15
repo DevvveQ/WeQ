@@ -272,7 +272,18 @@ it('在私聊会话设置中开启当时称呼，并写入该会话的共享设�
   expect(toggle.getAttribute('aria-checked')).toBe('true');
 });
 
-it('全局不通知时仍可在当前会话开关提醒，并刷新两个设置入口', async () => {
+it('全局不通知时仍可在当前会话开关提醒，兼容旧撤回名单并写入统一单会话覆盖', async () => {
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  const overrideKey = notificationOverrideKey('recall', 'dataline:123');
+  bindAccountState(binding);
+  acceptAccountState({ revision: 1, values: {}, records: {} }, binding);
+  accountPatch.mockImplementation(async ({ values }: { values: Record<string, unknown> }) => ({
+    revision: 2,
+    values: {},
+    records: {
+      notifications: values[overrideKey] === null ? {} : { [overrideKey]: values[overrideKey] },
+    },
+  }));
   const policy = normalizeNotificationEvents(undefined);
   policy.recall = { banner: false, system: false };
   useNotificationPolicy.getState().setEvents(policy);
@@ -302,18 +313,21 @@ it('全局不通知时仍可在当前会话开关提醒，并刷新两个设置�
   expect(toggle.getAttribute('aria-checked')).toBe('false');
   expect(toggle.disabled).toBe(false);
   await act(async () => toggle.click());
-  expect(anti.writeNotify).toHaveBeenLastCalledWith({ kind: 'dataline', id: '123', enabled: true });
-  anti.data.notifyTargets = ['c2c:123', 'dataline:123'];
-  render();
+  expect(accountPatch).toHaveBeenLastCalledWith({
+    ...binding,
+    namespace: 'notifications',
+    seed: false,
+    values: { [overrideKey]: true },
+  });
   expect(toggle.getAttribute('aria-checked')).toBe('true');
   await act(async () => toggle.click());
-  expect(anti.writeNotify).toHaveBeenLastCalledWith({
-    kind: 'dataline',
-    id: '123',
-    enabled: false,
+  expect(accountPatch).toHaveBeenLastCalledWith({
+    ...binding,
+    namespace: 'notifications',
+    seed: false,
+    values: { [overrideKey]: null },
   });
-  expect(anti.invalidateAccount).toHaveBeenCalledTimes(2);
-  expect(anti.invalidateSettings).toHaveBeenCalledTimes(2);
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
   expect(onClose).not.toHaveBeenCalled();
 });
 

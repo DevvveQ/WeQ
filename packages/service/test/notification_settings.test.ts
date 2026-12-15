@@ -8,6 +8,9 @@ import {
   normalizeNotificationScope,
   notificationOverrideKey,
   conversationNotificationIncluded,
+  resolveRecallNotificationScope,
+  hasRecallNotificationCandidates,
+  isNotificationOverrideKey,
 } from '../src/common/notification_settings';
 import { configFixture } from './support/user_config';
 import { ClientStateStore } from '../src/bootstrap/client_state';
@@ -251,4 +254,33 @@ it('仅定制一个事件不固化其他事件，随后迁入的旧提醒值仍�
   f.service.patchSharedPreference('antiRecall', { notifyEnabled: true });
   expect(f.open().getSettings().notificationEvents.recall.system).toBe(true);
   expect(f.open().getSettings().notificationEvents.mail).toEqual({ banner: true, system: true });
+});
+it('撤回提醒接入通用范围模型，兼容旧 notifyTargets 回退并支持数据线单会话覆盖', () => {
+  expect(resolveRecallNotificationScope(undefined, undefined)).toEqual({
+    mode: 'all',
+    targets: [],
+  });
+  expect(resolveRecallNotificationScope({}, ['group:20001', 'dataline:123'])).toEqual({
+    mode: 'selected',
+    targets: ['group:20001', 'dataline:123'],
+  });
+  expect(
+    resolveRecallNotificationScope({ recall: { mode: 'nonMuted', targets: [] } }, ['group:20001']),
+  ).toEqual({
+    mode: 'nonMuted',
+    targets: [],
+  });
+  expect(hasRecallNotificationCandidates({ recall: { mode: 'selected', targets: [] } })).toBe(
+    false,
+  );
+  expect(
+    hasRecallNotificationCandidates({
+      recall: { mode: 'selected', targets: [] },
+      [notificationOverrideKey('recall', 'dataline:123')]: true,
+    }),
+  ).toBe(true);
+  expect(isNotificationOverrideKey(notificationOverrideKey('recall', 'dataline:123'))).toBe(true);
+  expect(isNotificationOverrideKey(notificationOverrideKey('mentionMe', 'dataline:123'))).toBe(
+    false,
+  );
 });

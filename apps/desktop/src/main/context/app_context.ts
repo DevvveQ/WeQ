@@ -53,7 +53,9 @@ import {
   groupKeywordContent,
   groupKeywordNotificationIncluded,
   recallContent,
+  recallNotificationIncluded,
 } from '../notification_content';
+import { hasRecallNotificationCandidates } from '@weq/service/notification-settings';
 import { clientStateStore } from '../client_state_store';
 import { initBackupContext, resetBackupContextForRecovery } from './backup_context';
 import { isStartupSafeMode } from '../startup_recovery';
@@ -465,6 +467,26 @@ function webNotice(session: AccountSession, notice: WebNoticePayload): void {
 function recallNotificationsEnabled(config: UserConfigService): boolean {
   const { banner, system } = config.getSetting('notificationEvents').recall;
   return banner || system;
+}
+function recallNotificationRecords(configId: string): Readonly<Record<string, unknown>> {
+  const platform = getAppContext().platform;
+  if (!platform) return {};
+  return clientStateStore(platform.appDataRoot(), configId).snapshot().records.notifications ?? {};
+}
+function shouldNotifyRecall(
+  session: AccountSession,
+  configId: string,
+  event: RecallNotifyEvent,
+  legacyNotifyTargets: readonly string[],
+): Promise<boolean> {
+  const { account, services } = getAppContext();
+  if (account !== session || !services) return Promise.resolve(false);
+  return recallNotificationIncluded(
+    services,
+    event,
+    recallNotificationRecords(configId),
+    legacyNotifyTargets,
+  );
 }
 function observeInteractionRecall(session: AccountSession, event: RecallNotifyEvent): void {
   const ctx = getAppContext();
@@ -2273,6 +2295,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           onRecall: (event) => notifyRecall(session, event),
           onObservedRecall: (event) => observeInteractionRecall(session, event),
           notificationsEnabled: () => recallNotificationsEnabled(userConfig),
+          hasNotificationTargets: (config) =>
+            hasRecallNotificationCandidates(
+              recallNotificationRecords(exportConfigId),
+              config.notifyTargets,
+            ),
+          shouldNotify: (event, config) =>
+            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
           preferences: sharedPreferencePersistence(
             userConfig,
             'antiRecall',
@@ -3533,6 +3562,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           onRecall: (event) => notifyRecall(session, event),
           onObservedRecall: (event) => observeInteractionRecall(session, event),
           notificationsEnabled: () => recallNotificationsEnabled(userConfig),
+          hasNotificationTargets: (config) =>
+            hasRecallNotificationCandidates(
+              recallNotificationRecords(exportConfigId),
+              config.notifyTargets,
+            ),
+          shouldNotify: (event, config) =>
+            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
           preferences: sharedPreferencePersistence(
             userConfig,
             'antiRecall',

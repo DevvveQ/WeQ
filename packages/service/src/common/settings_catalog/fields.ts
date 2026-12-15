@@ -139,6 +139,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['privacy-mode', 'privacyMode', 'privacy-mode', '隐私模式'],
     ['privacy-mode', 'capturePrivacy', 'privacy-menu-capture', '截图临时隐私模式'],
     ['web-notifications', 'webNotifications', 'web-notifications', '网页通知'],
+    ['toast', 'toastDirection', 'toast-direction', '横幅排列方向'],
     [
       'chat-image-preview',
       'autoDownloadPreviewOriginal',
@@ -452,11 +453,13 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
     field(
       'notification-scopes',
       event,
-      event === 'poke'
-        ? 'poke-notifications'
-        : event === 'inputStatus'
-          ? 'input-status-notifications'
-          : `notification-${event}`,
+      event === 'recall'
+        ? 'recall-notifications'
+        : event === 'poke'
+          ? 'poke-notifications'
+          : event === 'inputStatus'
+            ? 'input-status-notifications'
+            : `notification-${event}`,
       `${NOTIFICATION_LABELS[event]}提醒会话`,
       'runtime',
       {

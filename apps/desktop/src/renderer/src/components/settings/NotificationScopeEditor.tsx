@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Save, SlidersHorizontal } from 'lucide-react';
-import { classifyChatType } from '@weq/codec';
+import { classifyChatType, datalineName } from '@weq/codec';
 import {
   C2C_ONLY_NOTIFICATION_EVENTS,
   GROUP_ONLY_NOTIFICATION_EVENTS,
   normalizeNotificationScope,
   NOTIFICATION_LABELS,
   NOTIFICATION_SCOPE_OPTIONS,
+  resolveRecallNotificationScope,
   type NotificationScopeMode,
   type ScopedNotificationEvent,
 } from '@weq/service/notification-settings';
+import { deviceAvatarDataUri, isDataline } from '../../lib/deviceAvatar';
 import { trpc } from '../../trpc/client';
 import {
   accountBinding,
@@ -36,6 +38,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
   const [selected, setSelected] = useState(new Set<string>());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [edited, setEdited] = useState(false);
   const source = useRef(accountBinding());
   const active = useTabActive();
   const locked = useAppLock((state) => state.locked);
@@ -43,7 +46,21 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
   useEffect(() => {
     if (!active || locked || sourceKey !== JSON.stringify(source.current)) setOpen(false);
   }, [active, locked, sourceKey]);
-  const saved = normalizeNotificationScope(sharedAccountRecords('notifications')[event]);
+  const notificationRecords = sharedAccountRecords('notifications');
+  const legacyRecallQuery = trpc.settings.antiRecall.getStatus.useQuery(undefined, {
+    enabled:
+      event === 'recall' &&
+      open &&
+      notificationRecords.recall == null &&
+      hasAccount &&
+      active &&
+      !locked,
+    refetchOnWindowFocus: false,
+  });
+  const saved =
+    event === 'recall'
+      ? resolveRecallNotificationScope(notificationRecords, legacyRecallQuery.data?.notifyTargets)
+      : normalizeNotificationScope(notificationRecords[event]);
   const groupOnly = GROUP_ONLY_NOTIFICATION_EVENTS.has(event);
   const c2cOnly = C2C_ONLY_NOTIFICATION_EVENTS.has(event);
   const scopeOptions = c2cOnly
@@ -55,7 +72,15 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
     ? saved.targets.filter((target) => target.startsWith('group:'))
     : c2cOnly
       ? saved.targets.filter((target) => target.startsWith('c2c:'))
-      : saved.targets;
+      : event === 'recall'
+        ? saved.targets
+        : saved.targets.filter((target) => !target.startsWith('dataline:'));
+  const savedTargetsKey = JSON.stringify([...savedTargets].sort());
+  useEffect(() => {
+    if (!open || edited) return;
+    setMode(savedMode);
+    setSelected(new Set(JSON.parse(savedTargetsKey) as string[]));
+  }, [open, edited, savedMode, savedTargetsKey]);
   const query = trpc.account.listConversations.useQuery(undefined, {
     enabled: open && hasAccount && active && !locked,
     refetchOnWindowFocus: false,
@@ -66,6 +91,23 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
         const type = classifyChatType(row.chatType);
         if (groupOnly && type !== 'group') return [];
         if (c2cOnly && type !== 'direct') return [];
+        if (type === 'dataline') {
+          if (event !== 'recall') return [];
+          const dataline = isDataline(row.chatType);
+          return [
+            {
+              id: `dataline:${row.targetUid}`,
+              name:
+                row.targetDisplayName ||
+                (dataline ? datalineName(row.targetUid) : null) ||
+                row.targetUid,
+              kind: 'c2c' as const,
+              uin: row.targetUin,
+              avatarUrl: deviceAvatarDataUri(row.targetUid),
+              meta: '数据线',
+            },
+          ];
+        }
         if (type !== 'group' && type !== 'direct') return [];
         const kind = type === 'group' ? ('group' as const) : ('c2c' as const);
         return [
@@ -78,7 +120,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
           },
         ];
       }),
-    [c2cOnly, groupOnly, query.data],
+    [c2cOnly, event, groupOnly, query.data],
   );
   return (
     <>
@@ -92,6 +134,7 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
           source.current = accountBinding();
           setMode(savedMode);
           setSelected(new Set(savedTargets));
+          setEdited(false);
           setError('');
           setOpen(true);
         }}
@@ -148,7 +191,10 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
                     label="默认提醒范围"
                     value={mode}
                     options={scopeOptions}
-                    onChange={setMode}
+                    onChange={(next) => {
+                      setEdited(true);
+                      setMode(next);
+                    }}
                   />
                   {error && <p role="alert">{error}</p>}
                   {mode === 'selected' && (
@@ -156,7 +202,10 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
                       items={items}
                       loading={query.isLoading}
                       selected={selected}
-                      onChange={setSelected}
+                      onChange={(next) => {
+                        setEdited(true);
+                        setSelected(next);
+                      }}
                       emptyText="暂无适用会话"
                     />
                   )}

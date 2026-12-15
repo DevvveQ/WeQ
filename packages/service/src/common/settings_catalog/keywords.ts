@@ -11,6 +11,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   'toast-success': ['通知时间'],
   'toast-failure': ['通知时间'],
   'toast-message': ['通知时间', '重要消息横幅', '消息横幅常驻'],
+  'toast-direction': ['横幅方向', '通知位置', '堆叠顺序', '从上到下', '从下到上', '右下角'],
   'typing-status': ['正在输入', '打字状态'],
   'startup-enabled': ['自启动'],
   'startup-show-window': ['启动显示窗口', '隐藏启动'],

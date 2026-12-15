@@ -12,6 +12,7 @@ import {
 } from '../account/search_policy';
 import { isDirectoryPreference } from './contact_directory_preferences';
 import { dataSaverBehaviorDefaults } from './data_saver';
+import { DEFAULT_TOAST_DIRECTION, isToastDirection, type ToastDirection } from './toast_settings';
 import type { SettingsChange } from './settings_changes';
 export {
   accountOrderDefaults,
@@ -46,6 +47,7 @@ export const preferenceDefaults = {
   capturePrivacy: false,
   webNotifications: false,
   messageNotifications: false,
+  toastDirection: DEFAULT_TOAST_DIRECTION as ToastDirection,
   applicationBadge: true,
   showMessageUnreadBadge: true,
   showContactNavigationBadge: true,
@@ -215,6 +217,7 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'componentStyle')
       valid = ['qqnt', 'yunli', 'classic', 'minimal', 'retro'].includes(String(entry));
     else if (key === 'density') valid = entry === 'comfortable' || entry === 'compact';
+    else if (key === 'toastDirection') valid = isToastDirection(entry);
     else if (key === 'mailListWidth')
       valid = typeof entry === 'number' && Number.isFinite(entry) && entry >= 280 && entry <= 560;
     else if (key === 'missingMessageContextCount')

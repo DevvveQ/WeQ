@@ -51,13 +51,7 @@ function NotificationEventRows({
   );
 }
 
-export function NotificationEventSettings({
-  recallScope,
-  target,
-}: {
-  recallScope?: ReactNode;
-  target?: SettingsSearchTarget | null;
-}) {
+export function NotificationEventSettings({ target }: { target?: SettingsSearchTarget | null }) {
   const table = useRef<HTMLTableElement>(null);
   useLayoutEffect(() => {
     const node = table.current;
@@ -214,8 +208,6 @@ export function NotificationEventSettings({
                               {NOTIFICATION_LABELS[event]}
                               {isScopedNotificationEvent(event) ? (
                                 <NotificationScopeEditor event={event} />
-                              ) : event === 'recall' ? (
-                                recallScope
                               ) : null}
                             </span>
                           </div>

@@ -12,6 +12,7 @@ import { version } from '../../../../package.json';
 import { IS_WEB } from '../lib/target.shared';
 import { notificationInlineText, privateToastCopy } from '../../../shared/notification_copy';
 import { useAppLock } from '../state/lock';
+import { normalizeToastDirection } from '@weq/service/toast-settings';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
 import { useToastLayer } from '../lib/overlayStack';
 import '../styles/toast-action.css';
@@ -427,6 +428,10 @@ export function ToastHost({
   const layer = useToastLayer();
   const locked = useAppLock((s) => s.locked);
   const privacy = useClientPreferences(() => preferenceValue('privacyMode') === true);
+  const direction = useClientPreferences(() =>
+    normalizeToastDirection(preferenceValue('toastDirection')),
+  );
+  const bottomToTop = direction === 'bottom-to-top';
   const host = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -444,22 +449,23 @@ export function ToastHost({
       lastScrollTop.current = 0;
       return;
     }
-    // 列表高度变化时，已经在末尾的视口继续跟随最新横幅。
+    // 列表高度变化时，已经在最新端的视口继续跟随最新横幅。
     const scrollToLatest = () => {
       if (!follow.current) return;
-      scroll.scrollTop = scroll.scrollHeight;
+      scroll.scrollTop = bottomToTop ? 0 : scroll.scrollHeight;
       lastScrollTop.current = scroll.scrollTop;
     };
     scrollToLatest();
     const resize = new ResizeObserver(scrollToLatest);
     resize.observe(content);
     return () => resize.disconnect();
-  }, [hasToasts]);
+  }, [hasToasts, bottomToTop]);
   if (!hasToasts) return null;
   const content = (
     <div
       ref={host}
-      className={`weq-toast-host${IS_WEB ? ' is-web' : ''}`}
+      data-toast-direction={direction}
+      className={`weq-toast-host${IS_WEB ? ' is-web' : ''}${bottomToTop ? ' is-bottom-to-top' : ''}`}
       style={{ zIndex: layer }}
       aria-live="polite"
       onScrollCapture={(event) => {
@@ -471,7 +477,9 @@ export function ToastHost({
         // 程序跟随产生的 scroll 事件可能晚于下一帧尺寸变化。
         if (element.scrollTop === lastScrollTop.current) return;
         lastScrollTop.current = element.scrollTop;
-        follow.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 8;
+        follow.current = bottomToTop
+          ? element.scrollTop <= 8
+          : element.scrollHeight - element.scrollTop - element.clientHeight <= 8;
       }}
     >
       <div className="weq-toast-stack" ref={stack}>

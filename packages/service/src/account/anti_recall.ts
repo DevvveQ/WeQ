@@ -128,6 +128,10 @@ export interface AntiRecallOptions {
   onArchiveChanged?: (message: GapFetchedMessage) => void;
   preferences?: PreferencePersistence<AntiRecallConfig>;
   notificationsEnabled?: () => boolean;
+  /** 可选自定义撤回通知范围判断；省略时回退至旧 `config.notifyTargets` 白名单。 */
+  shouldNotify?: (event: RecallNotifyEvent, config: AntiRecallConfig) => boolean | Promise<boolean>;
+  /** 可选判断当前是否存在可能触发撤回通知的目标；省略时检查 `config.notifyTargets.length > 0`。 */
+  hasNotificationTargets?: (config: AntiRecallConfig) => boolean;
   onObservedRecall?: (event: RecallNotifyEvent) => void;
   /**
    * Raised for every newly-recorded recall in a conversation whose notification
@@ -324,11 +328,24 @@ export class AntiRecallService {
     if (this.deliveredRecalls.size > 10000)
       this.deliveredRecalls.delete(this.deliveredRecalls.values().next().value!);
     this.opts.onObservedRecall?.(event);
-    if (
-      this.config.notifyTargets.includes(notifyKey(event.kind, event.conv)) &&
-      this.notificationsEnabled(this.config)
-    )
+    if (!this.notificationsEnabled(this.config)) return;
+    const matched = this.opts.shouldNotify
+      ? this.opts.shouldNotify(event, this.config)
+      : this.config.notifyTargets.includes(notifyKey(event.kind, event.conv));
+    if (matched instanceof Promise) {
+      void matched
+        .then((ok) => {
+          if (ok) this.opts.onRecall?.(event);
+        })
+        .catch((error: unknown) => {
+          logger.debug('anti-recall notify filter failed', {
+            event: 'anti-recall-notify-filter-failed',
+            ...logErrorContext(error),
+          });
+        });
+    } else if (matched) {
       this.opts.onRecall?.(event);
+    }
   }
 
   /** Current config + live trigger state + whether QQ is running. */
@@ -900,8 +917,10 @@ export class AntiRecallService {
   private async drainRecalls(reads: AbortController): Promise<void> {
     if (!this.monitorCurrent(reads)) return;
     const config = this.config;
-    if (!config.enabled && (!config.notifyTargets.length || !this.notificationsEnabled(config)))
-      return;
+    const hasTargets = this.opts.hasNotificationTargets
+      ? this.opts.hasNotificationTargets(config)
+      : config.notifyTargets.length > 0;
+    if (!config.enabled && (!hasTargets || !this.notificationsEnabled(config))) return;
     if (this.recallBaseline) await this.recallBaseline;
     if (!this.monitorCurrent(reads)) return;
     // 只读包装复用账号连接；close 会关闭同库其他读者的 native 缓存。

@@ -9,6 +9,7 @@ import {
   notificationOverrideKey,
   notificationScopeIncludes,
   notificationScopeUsesConversationState,
+  resolveRecallNotificationScope,
   SCOPED_NOTIFICATION_EVENTS,
   type NotificationEvent,
   type ScopedNotificationEvent,
@@ -46,10 +47,9 @@ export function ConversationNotificationSettings({
   notificationState?: { muted: boolean; groupAssistant: boolean };
   onClose: () => void;
   recall: {
-    checked: boolean;
     protectedHere: boolean;
-    disabled: boolean;
-    onChange: (next: boolean) => Promise<void>;
+    legacyNotifyTargets?: readonly string[];
+    loading?: boolean;
   };
 }) {
   const binding = accountBinding();
@@ -61,13 +61,18 @@ export function ConversationNotificationSettings({
   const [saving, setSaving] = useState<Partial<Record<ScopedNotificationEvent, boolean>>>({});
   const [error, setError] = useState('');
   const key = `${kind}:${conv}`;
-  const scopedEvents = kind === 'group' ? groupEvents : kind === 'c2c' ? privateEvents : [];
+  const scopedEvents: readonly ScopedNotificationEvent[] =
+    kind === 'group' ? groupEvents : kind === 'c2c' ? privateEvents : ['recall'];
   const rows = scopedEvents.map((event) => ({
     event,
-    scope: normalizeNotificationScope(records[event]),
+    scope:
+      event === 'recall'
+        ? resolveRecallNotificationScope(records, recall.legacyNotifyTargets)
+        : normalizeNotificationScope(records[event]),
     override: conversationNotificationOverride(records, event, key),
   }));
   const needPeerState =
+    kind !== 'dataline' &&
     !notificationState &&
     ready &&
     rows.some(({ scope }) => notificationScopeUsesConversationState(scope));
@@ -128,24 +133,35 @@ export function ConversationNotificationSettings({
           <Row label={NOTIFICATION_LABELS[ordinary]} desc={method(ordinary)} control={null} />
         )}
         {rows.map(({ event, scope, override }) => {
+          const waitingRecallLegacy =
+            event === 'recall' && records.recall == null && recall.loading === true;
           const defaultIncluded =
-            state || !notificationScopeUsesConversationState(scope)
+            !waitingRecallLegacy &&
+            (kind === 'dataline' || state || !notificationScopeUsesConversationState(scope))
               ? notificationScopeIncludes(scope, {
                   key,
                   muted: false,
                   groupAssistant: false,
-                  ...state,
+                  ...(kind === 'dataline' ? {} : state),
                 })
               : undefined;
           const checked = ready ? (override ?? defaultIncluded) : undefined;
+          const desc =
+            event === 'recall' && checked && !recall.protectedHere
+              ? `${method('recall')}；本会话未开启防撤回`
+              : method(event);
           return (
             <Row
               key={event}
               label={NOTIFICATION_LABELS[event]}
-              desc={method(event)}
+              desc={desc}
               control={
                 <Toggle
-                  label={`本会话${NOTIFICATION_LABELS[event]}提醒`}
+                  label={
+                    event === 'recall'
+                      ? '本会话撤回提醒'
+                      : `本会话${NOTIFICATION_LABELS[event]}提醒`
+                  }
                   checked={checked ?? false}
                   indeterminate={checked === undefined}
                   disabled={checked === undefined || saving[event]}
@@ -155,22 +171,6 @@ export function ConversationNotificationSettings({
             />
           );
         })}
-        <Row
-          label={NOTIFICATION_LABELS.recall}
-          desc={
-            recall.checked && !recall.protectedHere
-              ? `${method('recall')}；本会话未开启防撤回`
-              : method('recall')
-          }
-          control={
-            <Toggle
-              label="本会话撤回提醒"
-              checked={recall.checked}
-              disabled={recall.disabled}
-              onChange={(next) => void recall.onChange(next)}
-            />
-          }
-        />
         {needPeerState && peer.error && (
           <QueryError
             message={peer.error.message}

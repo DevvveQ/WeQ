@@ -404,6 +404,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['toast-success', 'global', '成功通知停留时长'],
       ['toast-failure', 'global', '失败通知停留时长'],
       ['toast-message', 'global', '消息通知停留时长'],
+      ['toast-direction', 'global', '横幅排列方向'],
       ['startup-show-window', 'startup', '自启时显示窗口'],
       ['call-mode', 'call-recording', '录音来源'],
       ['call-system-audio', 'call-recording', '同时录电脑声音'],
