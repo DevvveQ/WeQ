@@ -5035,9 +5035,13 @@ function MainWorkspace(): ReactElement {
         const current = () => peerUpdateSource.current === source;
         if (!current()) return;
         if (target.kind === 'profile') {
-          await refreshProfileCache([target.uid], current, (uids) =>
-            client.account.qqWrite.profileDetails.query({ ...binding, uids }),
-          );
+          await refreshProfileCache([target.uid], current, async (uids) => {
+            const rows = await client.account.qqWrite.profileDetails.query({ ...binding, uids });
+            if (target.confirmedRemark === undefined) return rows;
+            return rows.map((row) =>
+              row.uid === target.uid ? { ...row, remark: target.confirmedRemark } : row,
+            );
+          });
           return;
         }
         const key = `${source}:${target.groupCode}:${target.uid}`;
