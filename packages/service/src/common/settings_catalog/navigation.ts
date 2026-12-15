@@ -279,7 +279,16 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },
   ...NOTIFICATION_EVENTS.filter(
-    (event) => !['directMessage', 'mail', 'recall', 'runtime', 'databaseDamage'].includes(event),
+    (event) =>
+      ![
+        'directMessage',
+        'mail',
+        'recall',
+        'poke',
+        'inputStatus',
+        'runtime',
+        'databaseDamage',
+      ].includes(event),
   ).map(
     (event): ItemRedirect => ({
       id: `notification-${event}`,

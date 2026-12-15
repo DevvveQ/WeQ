@@ -452,7 +452,11 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
     field(
       'notification-scopes',
       event,
-      `notification-${event}`,
+      event === 'poke'
+        ? 'poke-notifications'
+        : event === 'inputStatus'
+          ? 'input-status-notifications'
+          : `notification-${event}`,
       `${NOTIFICATION_LABELS[event]}提醒会话`,
       'runtime',
       {

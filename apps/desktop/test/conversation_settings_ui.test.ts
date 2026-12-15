@@ -68,6 +68,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       settings: { antiRecall: { getStatus: { invalidate: anti.invalidateSettings } } },
       account: {
         intentSense: { getStatus: { setData: vi.fn() } },
+        inputStatus: { settings: { setData: vi.fn() } },
         antiRecall: {
           getTriggerNotice: { invalidate: vi.fn() },
           getStatus: {
@@ -81,6 +82,12 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     }),
     account: {
       qqWrite: { peerState: { useQuery: () => ({}) } },
+      inputStatus: {
+        settings: {
+          useQuery: () => ({ data: { record: false }, isError: false, refetch: vi.fn() }),
+        },
+        set: { useMutation: () => ({ isLoading: false, mutate: vi.fn() }) },
+      },
       antiRecall: {
         getStatus: { useQuery: () => ({ data: anti.data, refetch: anti.refetch }) },
         setScope: { useMutation: () => ({ mutateAsync: anti.write }) },
