@@ -38,11 +38,13 @@ function discard(entry: Entry) {
 export function createChatImageCache(initialMiB = DEFAULT_CHAT_IMAGE_CACHE_MIB) {
   const entries = new Map<string, Entry>();
   const visible = new Map<string, number>();
-  const listeners = new Set<() => void>();
+  const listeners = new Map<string, Set<() => void>>();
+  const budgetListeners = new Set<() => void>();
   let limit = normalizeChatImageCacheMiB(initialMiB) * 1024 * 1024;
   let bytes = 0;
-  const notify = () => {
-    for (const listener of listeners) listener();
+  const notify = (key: string) => {
+    const subscribers = listeners.get(key);
+    if (subscribers) for (const listener of subscribers) listener();
   };
   const touch = (key: string) => {
     const entry = entries.get(key);
@@ -51,21 +53,36 @@ export function createChatImageCache(initialMiB = DEFAULT_CHAT_IMAGE_CACHE_MIB) 
     entries.set(key, entry);
   };
   const trim = () => {
+    if (bytes <= limit && entries.size <= MAX_RETAINED_IMAGES) return;
     for (const [key, entry] of entries) {
       if (bytes <= limit && entries.size <= MAX_RETAINED_IMAGES) break;
       if (limit > 0 && visible.has(key)) continue;
       entries.delete(key);
       discard(entry);
       bytes -= entry.bytes;
+      notify(key);
     }
   };
   return {
-    subscribe(listener: () => void) {
-      listeners.add(listener);
+    subscribe(key: string, listener: () => void) {
+      let subscribers = listeners.get(key);
+      if (!subscribers) {
+        subscribers = new Set();
+        listeners.set(key, subscribers);
+      }
+      subscribers.add(listener);
       return () => {
-        listeners.delete(listener);
+        subscribers.delete(listener);
+        if (!subscribers.size) listeners.delete(key);
       };
     },
+    subscribeBudget(listener: () => void) {
+      budgetListeners.add(listener);
+      return () => {
+        budgetListeners.delete(listener);
+      };
+    },
+    getBudget: () => limit,
     has(key: string) {
       return entries.has(key);
     },
@@ -82,8 +99,7 @@ export function createChatImageCache(initialMiB = DEFAULT_CHAT_IMAGE_CACHE_MIB) 
         const count = (visible.get(key) ?? 1) - 1;
         if (count) visible.set(key, count);
         else visible.delete(key);
-        trim();
-        notify();
+        if (!count) trim();
       };
     },
     remember(key: string, image: Preview, direct?: ChatImageUrl) {
@@ -113,18 +129,21 @@ export function createChatImageCache(initialMiB = DEFAULT_CHAT_IMAGE_CACHE_MIB) 
       entries.set(key, { image: retained, bytes: size, asset, release });
       bytes += size;
       trim();
-      notify();
+      if (entries.has(key)) notify(key);
     },
     setBudgetMiB(value: number) {
-      limit = normalizeChatImageCacheMiB(value) * 1024 * 1024;
+      const next = normalizeChatImageCacheMiB(value) * 1024 * 1024;
+      if (limit === next) return;
+      limit = next;
       trim();
-      notify();
+      for (const listener of budgetListeners) listener();
     },
     clear() {
+      const keys = [...entries.keys()];
       for (const entry of entries.values()) discard(entry);
       entries.clear();
       bytes = 0;
-      notify();
+      for (const key of keys) notify(key);
     },
     stats() {
       return { images: entries.size, bytes, limit };

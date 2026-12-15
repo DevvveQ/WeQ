@@ -511,6 +511,7 @@ export function contactToConversation(
     kind: previewElementKind(c.preview),
     body: preview,
     previewNodes: nodes.length ? nodes : null,
+    previewDeferred: c.previewDeferred,
     createdAt: updatedAt,
   };
 

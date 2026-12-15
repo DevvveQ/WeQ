@@ -231,6 +231,8 @@ type ConversationBase = {
      * `body` 是同一份内容的纯文本，搜索 / @我 检测仍走它。
      */
     previewNodes?: PreviewNode[] | null;
+    /** 桌面端深页只取目录，靠近视口时再补全摘要。 */
+    previewDeferred?: true;
     createdAt: string | undefined;
   } | null;
 };

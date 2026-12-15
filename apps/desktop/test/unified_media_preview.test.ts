@@ -7,13 +7,18 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MediaPreview, type PreviewMedia } from '../src/renderer/src/components/MediaPreview';
 import { mergePreviewMedia } from '../src/renderer/src/components/MediaPreview.shared';
 import { ChatMediaGallery } from '../src/renderer/src/components/ChatMediaGallery';
-import { galleryMedia } from '../src/renderer/src/components/ChatMediaGallery.shared';
+import {
+  galleryMedia,
+  useChatMediaItems,
+  useChatMediaOpen,
+} from '../src/renderer/src/components/ChatMediaGallery.shared';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
 import { MarketFaceLightbox } from '../src/renderer/src/components/MarketFaceLightbox';
 import { openMarketFaceLightbox } from '../src/renderer/src/state/marketFaceLightbox';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import {
   openMediaPreview,
+  closeMediaPreview,
   usePreviews,
 } from '../src/renderer/src/components/mediaPreviewStore.shared';
 import { QqMarketFace } from '../src/renderer/src/components/QqMedia';
@@ -668,6 +673,52 @@ it('聊天元素按消息与元素位置标识，不混入闪照、表情和嵌�
     ]).map((item) => item.key),
   ).toEqual(['roaming:native:10:1:0', 'roaming:native:11:1:0']);
 });
+it('聊天预览按需生成，打开后跟随消息更新，关闭后停止计算；网格可直接取用', () => {
+  const picture = (msgId: string) => ({
+    msgId,
+    sendTime: 1,
+    elements: [{ type: 'pic', data: { fileToken: msgId, fileName: 'image.png' } }],
+  });
+  const first = vi.fn(() => [picture('1')]);
+  const updated = vi.fn(() => [picture('1'), picture('2')]);
+  const latest = vi.fn(() => [picture('3')]);
+  function Trigger() {
+    const open = useChatMediaOpen();
+    return h('button', { onClick: () => open?.('1:0', document) });
+  }
+  function Grid() {
+    return h(
+      'div',
+      null,
+      useChatMediaItems()
+        .map((item) => item.key)
+        .join(','),
+    );
+  }
+  const render = (messages: typeof first, grid = false) =>
+    act(() => root.render(h(ChatMediaGallery, { messages }, grid ? h(Grid) : h(Trigger))));
+  render(first);
+  expect(first).not.toHaveBeenCalled();
+  act(() => host.querySelector('button')!.click());
+  expect(first).toHaveBeenCalledOnce();
+  render(updated);
+  expect(updated).toHaveBeenCalledOnce();
+  expect(
+    usePreviews
+      .getState()
+      .sessions.get(document)
+      ?.items.map((item) => item.key),
+  ).toEqual(['1:0', '2:0']);
+  render(updated, true);
+  expect(host.textContent).toBe('1:0,2:0');
+  expect(updated).toHaveBeenCalledOnce();
+  act(() => closeMediaPreview(document));
+  render(latest);
+  expect(latest).not.toHaveBeenCalled();
+  render(latest, true);
+  expect(host.textContent).toBe('3:0');
+});
+
 it('MOV 附件沿用行内视频和同一组预览，保存仍使用原始聊天文件', async () => {
   const mov = { type: 'file', data: { fileToken: 'movie', fileName: 'clip.MOV' } };
   const pic = { type: 'pic', data: { fileToken: 'picture', fileName: 'same.png' } };

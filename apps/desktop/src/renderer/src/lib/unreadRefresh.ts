@@ -71,13 +71,15 @@ export function createUnreadTargetRefresh<T extends { chatType: number; uid: str
   let running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const queued = new Map<string, { target: T; failures: number; at: number }>();
+  // 预读只保留最近的一个窗口，不挤占实时变更的队列和失败重试。
+  const prefetch = new Map<string, T>();
   const inFlight = new Set<string>();
   const completedAt = new Map<string, number>();
   const key = (target: T) => `${target.chatType}:${target.uid}`;
   const arm = () => {
-    if (disposed || running || !queued.size) return;
+    if (disposed || running || (!queued.size && !prefetch.size)) return;
     if (timer !== undefined) clearTimeout(timer);
-    const due = Math.min(...[...queued.values()].map((entry) => entry.at));
+    const due = prefetch.size ? 0 : Math.min(...[...queued.values()].map((entry) => entry.at));
     timer = setTimeout(
       () => {
         timer = undefined;
@@ -91,6 +93,12 @@ export function createUnreadTargetRefresh<T extends { chatType: number; uid: str
     const batch = [...queued.values()]
       .filter((entry) => entry.at <= Date.now())
       .slice(0, batchSize);
+    const required = batch.length;
+    for (const [id, target] of prefetch) {
+      if (batch.length >= batchSize) break;
+      prefetch.delete(id);
+      if (!queued.has(id)) batch.push({ target, failures: 0, at: 0 });
+    }
     if (!batch.length) {
       arm();
       return;
@@ -111,7 +119,7 @@ export function createUnreadTargetRefresh<T extends { chatType: number; uid: str
       running = false;
       inFlight.clear();
       if (!disposed) {
-        for (const entry of batch) {
+        for (const [index, entry] of batch.entries()) {
           const id = key(entry.target);
           if (!failed.has(id)) {
             if (minimumIntervalMs > 0) {
@@ -123,6 +131,7 @@ export function createUnreadTargetRefresh<T extends { chatType: number; uid: str
             }
             continue;
           }
+          if (index >= required) continue;
           const failures = Math.min(6, entry.failures + 1);
           queued.set(key(entry.target), {
             target: queued.get(key(entry.target))?.target ?? entry.target,
@@ -135,6 +144,16 @@ export function createUnreadTargetRefresh<T extends { chatType: number; uid: str
     }
   }
   return {
+    prefetch(targets: T[]) {
+      if (disposed) return;
+      prefetch.clear();
+      for (const target of targets) {
+        if (prefetch.size >= batchSize) break;
+        const id = key(target);
+        if (!queued.has(id) && !inFlight.has(id)) prefetch.set(id, target);
+      }
+      arm();
+    },
     request(targets: T[], repeatInFlight = true) {
       if (disposed) return;
       for (const target of targets) {
@@ -165,6 +184,7 @@ export function createUnreadTargetRefresh<T extends { chatType: number; uid: str
       disposed = true;
       if (timer !== undefined) clearTimeout(timer);
       queued.clear();
+      prefetch.clear();
       completedAt.clear();
     },
   };

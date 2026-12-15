@@ -79,9 +79,18 @@ export class ConversationWindowCache<T> {
     );
   }
   put(key: string, value: ConversationWindow<T>, anchorIndex?: number): void {
-    const speculative = value.prefetched === true && (this.entries.get(key)?.speculative ?? true);
-    this.remove(key);
+    const previous = this.entries.get(key);
+    const speculative = value.prefetched === true && (previous?.speculative ?? true);
     if (value.readingPosition) this.setPosition(key, value.readingPosition);
+    // 直接切回未变的窗口时只更新阅读位置和版本，沿用已核算的体积或在途任务。
+    if (previous && previous.value.rows === value.rows) {
+      previous.value = value;
+      previous.speculative = speculative;
+      this.entries.delete(key);
+      this.entries.set(key, previous);
+      return;
+    }
+    this.remove(key);
     // 长窗口只留下阅读锚点附近的一页上下文，避免切换时序列化整段历史。
     const start = Math.max(
       0,

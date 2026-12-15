@@ -9,6 +9,7 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -41,6 +42,7 @@ import { MessageImageContext } from '../lib/messageImageContext';
 import { isRemoteClient } from '../lib/remoteClient';
 
 const noSubscription = () => () => {};
+const noBudget = () => 0;
 
 export function ShimmerImage({
   className,
@@ -93,23 +95,25 @@ export function ShimmerImage({
       : src;
   const cache = useContext(ChatImageCacheContext);
   const cacheKey = JSON.stringify([src, rest.srcSet]);
-  const retained = useSyncExternalStore(
-    suspendOffscreen && cache ? cache.subscribe : noSubscription,
-    () => suspendOffscreen && Boolean(cache?.has(cacheKey)),
+  const imageCache = suspendOffscreen ? cache : null;
+  const subscribeImage = useCallback(
+    (listener: () => void) => imageCache?.subscribe(cacheKey, listener) ?? noSubscription(),
+    [imageCache, cacheKey],
   );
+  const retainedSource = useSyncExternalStore(subscribeImage, () => imageCache?.source(cacheKey));
   const budget = useSyncExternalStore(
-    suspendOffscreen && cache ? cache.subscribe : noSubscription,
-    () => cache?.stats().limit ?? 0,
+    imageCache?.subscribeBudget ?? noSubscription,
+    imageCache?.getBudget ?? noBudget,
   );
   const readLocal = limited && Boolean(remoteLocal);
   const observeLoading = (mediaLoading || readLocal) && rest.loading === 'lazy';
   const active = messageImage || (tabActive && ((!suspendOffscreen && !observeLoading) || visible));
-  const enabled = !suspendOffscreen || active || retained;
+  const enabled = !suspendOffscreen || active || retainedSource !== undefined;
   const directUrl = limited ? null : remoteImageSrc;
   const proxyUrl = abortableThumbnail && !rest.srcSet ? transportSrc : undefined;
   const managed = Boolean(directUrl || proxyUrl || readLocal);
   const requestKey = JSON.stringify([cacheKey, directUrl, proxyUrl, readLocal]);
-  const cachedSource = managed && retained ? cache?.source(cacheKey) : undefined;
+  const cachedSource = managed ? retainedSource : undefined;
   const [fetched, setFetched] = useState<{
     key: string;
     blob: Blob | null;

@@ -161,8 +161,12 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll('[data-images] .qq-media-missing').length === 3,
   );
-  if ((await page.locator('[data-images]').innerText()) !== '')
-    throw new Error('Missing images exposed placeholder text');
+  // 加载失败时保留明确的重试入口，不能露出浏览器的破图或 alt 文字。
+  const missing = page.locator('[data-images] .qq-media-missing');
+  assert.equal(await missing.locator('svg').count(), 3);
+  assert.equal(await page.locator('[data-images] img').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /重试/ }).count(), 3);
+  for (const hint of await missing.allInnerTexts()) assert.match(hint, /重试/);
   if (output) await page.screenshot({ path: resolve(output, 'missing.png') });
   if (errors.length) throw new Error(errors.join('; '));
   console.log(

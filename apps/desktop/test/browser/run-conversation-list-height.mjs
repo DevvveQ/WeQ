@@ -85,7 +85,39 @@ try {
         assert.ok(Math.abs(check.bottomGap) <= 1, JSON.stringify(results.at(-1)));
         assert.ok(check.outerOverflow <= 1, JSON.stringify(results.at(-1)));
         assert.ok(check.sidebarHeight > height - 200, JSON.stringify(results.at(-1)));
-        assert.ok(check.rows < 40, '列表必须保持虚拟滚动');
+        // 主列表预留三屏，选择器的固定 40 行限制不适用于高窗口。
+        const rowsPerScreen = Math.ceil(check.listHeight / check.rowHeight);
+        const rowBudget = rowsPerScreen + 3 * Math.max(8, rowsPerScreen);
+        assert.ok(check.rows <= rowBudget, JSON.stringify({ check, rowBudget }));
+        const rapid = await page.locator('[data-weq-windowed-list]').evaluate(async (list) => {
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          const samples = [];
+          for (const screen of [1, 3, 5, 7, 6, 4, 2, 0, 8, 1, 0]) {
+            list.scrollTop = list.clientHeight * screen;
+            await frame();
+            const rect = list.getBoundingClientRect();
+            const rows = [...list.querySelectorAll('.conversation-row')];
+            const visible = rows.filter((row) => {
+              const box = row.getBoundingClientRect();
+              return box.bottom > rect.top && box.top < rect.bottom;
+            });
+            samples.push({
+              rows: rows.length,
+              covered:
+                visible.length > 0 &&
+                visible[0].getBoundingClientRect().top <= rect.top + 1 &&
+                visible.at(-1).getBoundingClientRect().bottom >= rect.bottom - 1,
+              previews: visible.every((row) =>
+                row.querySelector('.row-message-preview')?.textContent.includes('会话预览'),
+              ),
+            });
+          }
+          return samples;
+        });
+        assert.ok(
+          rapid.every((sample) => sample.covered && sample.previews && sample.rows <= rowBudget),
+          JSON.stringify(rapid),
+        );
         await page.locator('[data-weq-windowed-list]').evaluate((list) => {
           list.scrollTop = list.scrollHeight;
         });
@@ -147,7 +179,7 @@ try {
           ),
           JSON.stringify(overscroll),
         );
-        assert.ok(overscroll.samples.every((sample) => sample.rows < 40));
+        assert.ok(overscroll.samples.every((sample) => sample.rows <= rowBudget));
         const bounds = await page.locator('[data-weq-windowed-list]').boundingBox();
         await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
         for (let pull = 0; pull < 4; pull++) await page.mouse.wheel(0, -200);

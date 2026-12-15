@@ -900,6 +900,7 @@ export function ConversationList({
         <WindowedList
           bufferScreens={1}
           items={filtered.rows}
+          onBufferedItems={active && showPreview ? directory?.onPreviewWindow : undefined}
           onVisibleItems={reportVisibleConversations ? onVisibleRows : undefined}
           onInitialVisibleItems={
             active && avatarScope && listHeight > 0 && listSize && isRemoteClient()

@@ -23,7 +23,8 @@ export type GalleryOpen = (
   clicked?: Partial<PreviewMedia>,
 ) => boolean;
 export const GalleryContext = createContext<GalleryOpen | null>(null);
-export const GalleryItemsContext = createContext<readonly PreviewMedia[]>([]);
+const emptyItems: readonly PreviewMedia[] = [];
+export const GalleryItemsContext = createContext<() => readonly PreviewMedia[]>(() => emptyItems);
 export const MediaItemKeyContext = createContext('');
 export const MediaItemIndexContext = createContext(0);
 export const MediaMessageKeyContext = createContext('');
@@ -33,7 +34,7 @@ export function useChatMediaOpen() {
 }
 
 export function useChatMediaItems() {
-  return useContext(GalleryItemsContext);
+  return useContext(GalleryItemsContext)();
 }
 
 export function chatImageLocalPath(data: Record<string, unknown>) {
