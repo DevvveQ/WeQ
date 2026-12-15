@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Storage } from 'happy-dom';
 import { DEFAULT_APP_SETTINGS } from '@weq/service';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SettingsDialog, type SectionId } from '../src/renderer/src/components/SettingsDialog';
+import { preloadAllSettingsPages } from '../src/renderer/src/components/settings/lazyPages';
 import { HelpSection } from '../src/renderer/src/components/settings/HelpSection';
 import type { SettingsSearchTarget } from '../src/renderer/src/components/settings/searchTarget';
 import { useUpdateStore } from '../src/renderer/src/state/update';
@@ -78,6 +79,10 @@ vi.mock('../src/renderer/src/components/settings/FaqPanel', () => ({
 vi.mock('../src/renderer/src/components/settings/BugReportPanel', () => ({
   BugReportPanel: () => '合成反馈表单',
 }));
+
+beforeAll(async () => {
+  await preloadAllSettingsPages();
+}, 60_000);
 
 afterEach(() => {
   conditional.settings = undefined;

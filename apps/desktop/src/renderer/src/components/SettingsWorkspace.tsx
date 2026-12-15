@@ -45,6 +45,7 @@ import {
   type SettingsPageId,
 } from './settings/navigation';
 import { SettingsPageIcon } from './settings/pageIcons';
+import { preloadSettingsPage } from './settings/lazyPages';
 import type { SettingsSearchTarget } from './settings/searchTarget';
 import '../styles/settings-responsive.css';
 import '../styles/settings-navigation.css';
@@ -414,6 +415,8 @@ function SettingsContent({
                             type="button"
                             className={`weq-settings-nav-item${page === activePage ? ' is-active' : ''}`}
                             aria-current={page === activePage ? 'page' : undefined}
+                            onPointerEnter={() => void preloadSettingsPage(page)}
+                            onFocus={() => void preloadSettingsPage(page)}
                             onClick={() => switchSection(page, true, true)}
                           >
                             <span className="weq-settings-nav-icon" aria-hidden="true">

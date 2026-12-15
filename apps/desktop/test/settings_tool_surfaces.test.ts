@@ -1,8 +1,9 @@
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SettingsDialog, type SectionId } from '../src/renderer/src/components/SettingsDialog';
+import { preloadAllSettingsPages } from '../src/renderer/src/components/settings/lazyPages';
 import { useSettingsMaintenance } from '../src/renderer/src/hooks/useSettingsMaintenance';
 import { useAppLock } from '../src/renderer/src/state/lock';
 import { useCaptureWindow } from '../src/renderer/src/state/captureWindow';
@@ -56,6 +57,10 @@ vi.mock('../src/renderer/src/views/cache/CacheView', () => ({
 vi.mock('../src/renderer/src/components/settings/LogViewerPanel', () => ({
   LogViewerPanel: () => h('div', { 'data-log-viewer': true }, '合成日志'),
 }));
+
+beforeAll(async () => {
+  await preloadAllSettingsPages();
+}, 60_000);
 
 afterEach(() => {
   useCaptureWindow.getState().dismiss();

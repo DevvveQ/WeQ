@@ -2,8 +2,9 @@ import { act, createElement as h, useEffect, useId } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Storage } from 'happy-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SettingsDialog, type SectionId } from '../src/renderer/src/components/SettingsDialog';
+import { preloadAllSettingsPages } from '../src/renderer/src/components/settings/lazyPages';
 import { SETTINGS_GROUPS } from '../src/renderer/src/components/settings/navigation';
 import { useTabActive } from '../src/renderer/src/components/RetainedTabs.shared';
 import { useAppLock } from '../src/renderer/src/state/lock';
@@ -108,6 +109,10 @@ vi.mock('../src/renderer/src/trpc/client', () => {
     });
   return { trpc: proxy(), client: proxy() };
 });
+
+beforeAll(async () => {
+  await preloadAllSettingsPages();
+}, 60_000);
 
 afterEach(() => {
   useAppLock.setState({ locked: false });

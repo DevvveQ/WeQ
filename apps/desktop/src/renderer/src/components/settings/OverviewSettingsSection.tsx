@@ -1,4 +1,12 @@
-import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { formatDate, formatRelativeTime } from '@weq/time';
 import {
   QQ_CAPABILITY_MODES,
@@ -18,8 +26,10 @@ import { SettingsNavigateContext } from './controls.shared';
 import { SettingsResetContext } from './resetContext';
 import { SETTINGS_PRESETS, type SettingsPresetId } from '../../../../shared/settings_presets';
 import { SettingsPageIcon } from './pageIcons';
+import { preloadSettingsPage } from './lazyPages';
 import { SETTINGS_PAGE_LABELS, type SettingsPageId } from './navigation';
 import {
+  antiRecallRuntimeState,
   antiRecallStateLabels,
   antiRecallRestartLabel,
 } from '../../../../shared/anti_recall_status';
@@ -29,6 +39,8 @@ type Bootstrap = inferRouterOutputs<AppRouter>['bootstrap'];
 type Status = Bootstrap['getOverviewStatus'];
 type Runtime = Bootstrap['getOverviewStatistics']['runtime'];
 type Tone = 'attention' | 'error';
+type CardState = 'active' | 'idle';
+type DotsKind = 'step' | 'toggle';
 type StatusDot = { label: string; filled: boolean };
 type CardStatus = {
   page: SettingsPageId;
@@ -36,19 +48,28 @@ type CardStatus = {
   value: string | ReactElement;
   detail?: string | ReactElement;
   dots?: StatusDot[];
+  dotsKind?: DotsKind;
   dotsLabel?: string;
+  state?: CardState;
   tone?: Tone;
   target?: SettingsPageId;
   settingId?: string;
 };
 
 const number = new Intl.NumberFormat('zh-CN');
-const refreshing = {
-  refetchInterval: 10000,
+const statusPolling = {
+  staleTime: 5_000,
+  refetchInterval: 30_000,
   refetchIntervalInBackground: false,
-  refetchOnMount: 'always' as const,
-  refetchOnWindowFocus: 'always' as const,
-};
+  refetchOnWindowFocus: true,
+} as const;
+const statsPolling = {
+  staleTime: 30_000,
+  refetchInterval: 60_000,
+  refetchIntervalInBackground: false,
+  refetchOnWindowFocus: true,
+} as const;
+const MESSAGE_INVALIDATE_DEBOUNCE_MS = 400;
 const recallLabels = {
   off: '已关闭',
   weq: '仅在 WeQ 中保留',
@@ -61,7 +82,8 @@ function SettingsPresetCard({ active }: { active: boolean }) {
   const confirmation = useContext(SettingsResetContext);
   const match = trpc.settingsReset.presetMatch.useQuery(undefined, {
     enabled: active,
-    refetchOnMount: 'always',
+    staleTime: 10_000,
+    refetchOnWindowFocus: false,
   });
   return (
     <section
@@ -87,8 +109,12 @@ function SettingsPresetCard({ active }: { active: boolean }) {
               }}
             >
               <span className="weq-overview-preset-name">
-                {label}
-                {selected ? <Check size={15} aria-hidden /> : null}
+                <span>{label}</span>
+                {selected ? (
+                  <span className="weq-overview-preset-check" aria-hidden>
+                    <Check size={12} strokeWidth={2.6} />
+                  </span>
+                ) : null}
               </span>
               <span className="weq-overview-detail">{description}</span>
             </button>
@@ -107,42 +133,74 @@ function SettingsPresetCard({ active }: { active: boolean }) {
   );
 }
 
-function duration(total: number) {
+function durationParts(total: number) {
   const days = Math.floor(total / 86400);
   const time = [Math.floor(total / 3600) % 24, Math.floor(total / 60) % 60, total % 60]
     .map((part) => String(part).padStart(2, '0'))
     .join(':');
-  return days ? `${days} 天 ${time}` : time;
+  return { days, time };
 }
 
 function Metric({
   icon,
   label,
   value,
+  unit,
   detail,
+  deltaLabel,
+  delta,
+  deltaPositive,
+  live,
   description,
   onClick,
+  onPreload,
 }: {
   icon: ReactNode;
   label: string;
-  value: string;
-  detail: string;
+  value: string | ReactElement;
+  unit?: string;
+  detail?: string;
+  deltaLabel?: string;
+  delta?: string;
+  deltaPositive?: boolean;
+  live?: boolean;
   description?: string;
   onClick?: () => void;
+  onPreload?: () => void;
 }) {
   const contents = (
     <>
       <span className="weq-overview-label">
-        {icon}
-        {label}
-        {onClick ? <ChevronRight className="weq-overview-chevron" size={16} aria-hidden /> : null}
+        <span className="weq-overview-metric-icon" aria-hidden>
+          {icon}
+        </span>
+        <span className="weq-overview-label-text">{label}</span>
+        {live ? <span className="weq-overview-live-dot" aria-hidden /> : null}
+        {onClick ? <ChevronRight className="weq-overview-chevron" size={15} aria-hidden /> : null}
       </span>
       <strong className="weq-overview-metric-value">
-        <NumericText>{value}</NumericText>
+        <span className="weq-overview-metric-number">
+          {typeof value === 'string' ? <NumericText>{value}</NumericText> : value}
+        </span>
+        {unit ? (
+          <>
+            {' '}
+            <span className="weq-overview-metric-unit">{unit}</span>
+          </>
+        ) : null}
       </strong>
-      <span className="weq-overview-detail">
-        <NumericText>{detail}</NumericText>
-      </span>
+      {delta ? (
+        <span className="weq-overview-detail weq-overview-delta">
+          <span className="weq-overview-delta-label">{deltaLabel}</span>{' '}
+          <span className="weq-overview-delta-value" data-positive={deltaPositive || undefined}>
+            <NumericText>{delta}</NumericText>
+          </span>
+        </span>
+      ) : (
+        <span className="weq-overview-detail">
+          <NumericText>{detail}</NumericText>
+        </span>
+      )}
     </>
   );
   return onClick ? (
@@ -150,6 +208,8 @@ function Metric({
       className="weq-overview-tile weq-overview-metric"
       type="button"
       title={description}
+      onPointerEnter={onPreload}
+      onFocus={onPreload}
       onClick={onClick}
     >
       {contents}
@@ -172,11 +232,23 @@ function RuntimeMetric({ runtime, sampledAt }: { runtime?: Runtime; sampledAt: n
     return () => window.clearInterval(timer);
   }, [runtime?.counting, sampledAt]);
   const seconds = runtime?.counting && elapsed.sampledAt === sampledAt ? elapsed.seconds : 0;
+  const parts = runtime ? durationParts(runtime.totalSeconds + seconds) : null;
+  const value = !parts ? (
+    '—'
+  ) : parts.days ? (
+    <>
+      <NumericText>{String(parts.days)}</NumericText>{' '}
+      <span className="weq-overview-metric-unit">天</span> <NumericText>{parts.time}</NumericText>
+    </>
+  ) : (
+    parts.time
+  );
   return (
     <Metric
-      icon={<Clock3 size={16} aria-hidden />}
+      icon={<Clock3 size={15} aria-hidden />}
       label="累计运行"
-      value={runtime ? duration(runtime.totalSeconds + seconds) : '—'}
+      live={runtime?.counting}
+      value={value}
       detail={runtime?.startedAt ? `自 ${formatDate(runtime.startedAt)} 开始统计` : '本机 WeQ'}
     />
   );
@@ -204,10 +276,12 @@ function cardStatuses(
     label: '反馈',
     value: hasFeedbackDraft ? '继续编辑草稿' : '提交问题或建议',
     detail: '可附运行环境与日志',
+    state: hasFeedbackDraft ? 'active' : undefined,
   };
   const cards = [capability, recall, ai, remote, mcp, oneBot, packs, version, feedback];
   if (mode) {
     capability.value = QQ_CAPABILITY_MODE_LABELS[mode];
+    capability.dotsKind = 'step';
     capability.dots = QQ_CAPABILITY_MODES.map((option) => ({
       label: QQ_CAPABILITY_MODE_LABELS[option],
       filled: mode === option,
@@ -216,9 +290,13 @@ function cardStatuses(
     if (current?.mode !== mode) {
       capability.detail = '正在确认模式是否生效…';
       capability.tone = 'attention';
-    } else if (current.source === 'none') capability.detail = '尚未打开 QQ 账号';
-    else if (current.source === 'static') capability.detail = '当前数据源为离线快照';
-    else if (current.pending) {
+    } else if (current.source === 'none') {
+      capability.detail = '尚未打开 QQ 账号';
+      capability.state = 'idle';
+    } else if (current.source === 'static') {
+      capability.detail = '当前数据源为离线快照';
+      capability.state = 'idle';
+    } else if (current.pending) {
       capability.detail = {
         login: '等待登录 QQ',
         credentials: '需要配置登录凭据',
@@ -226,14 +304,21 @@ function cardStatuses(
         proxy: '等待 QQ 连接代理',
       }[current.pending];
       capability.tone = 'attention';
-    } else if (mode === 'complete' && current.proxyConnected) capability.detail = 'QQ 代理已连接';
-    else if (current.onlineReady) capability.detail = '在线能力就绪';
-    else capability.detail = mode === 'read-only' ? '浏览、搜索与导出' : '读取本机 QQ 的更新';
+    } else if (mode === 'complete' && current.proxyConnected) {
+      capability.detail = 'QQ 代理已连接';
+      capability.state = 'active';
+    } else if (current.onlineReady) {
+      capability.detail = '在线能力就绪';
+      capability.state = 'active';
+    } else {
+      capability.detail = mode === 'read-only' ? '浏览、搜索与导出' : '读取本机 QQ 的更新';
+    }
   }
   if (!data) return cards;
 
   const protection = data.antiRecall;
   recall.value = recallLabels[protection.method];
+  recall.dotsKind = 'step';
   recall.dots = Object.entries(recallLabels).map(([method, label]) => ({
     label,
     filled: method === protection.method,
@@ -252,6 +337,8 @@ function cardStatuses(
   ]
     .filter(Boolean)
     .join(' · ');
+  if (protection.method === 'off') recall.state = 'idle';
+  else if (protection.state === 'installed' || protection.state === 'weq') recall.state = 'active';
   if (protection.state === 'error') recall.tone = 'error';
   else if (
     protection.restartSuggested ||
@@ -262,6 +349,7 @@ function cardStatuses(
   )
     recall.tone = 'attention';
 
+  ai.dotsKind = 'toggle';
   ai.dots = [
     { label: '推荐回复', filled: data.ai.enabled.replySuggestions },
     { label: '意图感知', filled: data.ai.enabled.intentSense },
@@ -270,6 +358,7 @@ function cardStatuses(
   const enabled = ai.dots.filter((dot) => dot.filled).map((dot) => dot.label);
   ai.value = `已开启 ${enabled.length} / ${ai.dots.length} 项`;
   ai.detail = enabled.join('、') || ai.dots.map((dot) => dot.label).join('、');
+  ai.state = enabled.length > 0 ? 'active' : 'idle';
   if (data.ai.missing) {
     ai.target = data.ai.missing;
     ai.settingId = data.ai.missingSettingId ?? undefined;
@@ -290,6 +379,8 @@ function cardStatuses(
     starting: '正在启动',
     error: '连接失败',
   }[phone.state];
+  if (phone.state === 'ready' && phone.pairedCount > 0) remote.state = 'active';
+  else if (phone.state === 'off' || phone.state === 'unavailable') remote.state = 'idle';
   if (phone.pendingCount) {
     remote.detail = `${phone.pendingCount} 台设备待确认`;
     remote.tone = 'attention';
@@ -303,6 +394,8 @@ function cardStatuses(
     error: '未能启动',
     unavailable: '当前宿主不可用',
   }[data.mcp.state];
+  if (data.mcp.state === 'listening') mcp.state = 'active';
+  else if (data.mcp.state === 'off' || data.mcp.state === 'unavailable') mcp.state = 'idle';
   if (data.mcp.state === 'listening' && data.mcp.port) mcp.detail = `端口 ${data.mcp.port}`;
   if (data.mcp.state === 'error') mcp.tone = 'error';
 
@@ -315,6 +408,8 @@ function cardStatuses(
     stopped: '未运行',
     error: '服务未就绪',
   }[bot.state];
+  if (bot.state === 'ready') oneBot.state = 'active';
+  else if (bot.state === 'unconfigured' || bot.state === 'stopped') oneBot.state = 'idle';
   if (bot.failedCount) {
     oneBot.detail = `${bot.failedCount} 个端点连接异常`;
     oneBot.tone = 'attention';
@@ -325,12 +420,14 @@ function cardStatuses(
   packs.value = '状态暂不可用';
   if (enhancement.known) {
     packs.value = `已安装 ${enhancement.installedCount} / ${enhancement.packs.length} 个`;
+    packs.dotsKind = 'toggle';
     packs.dots = enhancement.packs.map(({ name, installed }) => ({
       label: name,
       filled: installed,
     }));
     const installed = packs.dots.filter((dot) => dot.filled).map((dot) => dot.label);
     if (installed.length) packs.dotsLabel = `已安装 ${installed.join('、')}`;
+    packs.state = enhancement.installedCount > 0 ? 'active' : 'idle';
   }
   if (enhancement.activeCount) packs.detail = `${enhancement.activeCount} 个正在处理`;
   else if (enhancement.pausedCount) packs.detail = `${enhancement.pausedCount} 个等待继续`;
@@ -343,6 +440,7 @@ function cardStatuses(
       <span className="weq-number weq-number-inherit">v{app.version.replace(/^v/, '')}</span>
     );
   }
+  if (app.state === 'uptodate') version.state = 'active';
   const update = {
     unchecked: '',
     unavailable: '',
@@ -376,34 +474,89 @@ export function OverviewSettingsSection({
   const active = useTabActive();
   const navigate = useContext(SettingsNavigateContext);
   const utils = trpc.useUtils();
-  const options = { ...refreshing, enabled: active };
-  const statistics = trpc.bootstrap.getOverviewStatistics.useQuery(undefined, options);
-  const usage = trpc.bootstrap.getApiUsageSummary.useQuery(undefined, options);
-  const status = trpc.bootstrap.getOverviewStatus.useQuery(undefined, options);
-  trpc.settings.antiRecall.getStatus.useQuery(undefined, {
+  const statistics = trpc.bootstrap.getOverviewStatistics.useQuery(undefined, {
+    ...statsPolling,
     enabled: active,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-    onSuccess: () => void utils.bootstrap.getOverviewStatus.invalidate(),
   });
+  const usage = trpc.bootstrap.getApiUsageSummary.useQuery(undefined, {
+    ...statsPolling,
+    enabled: active,
+  });
+  const status = trpc.bootstrap.getOverviewStatus.useQuery(undefined, {
+    ...statusPolling,
+    enabled: active,
+  });
+  // `getOverviewStatus` 仅读取防撤回快速快照；这里异步核对实际数据库触发器并局部合入，
+  // 避免二次全量重跑 `getOverviewStatus` 的所有子服务探活。
+  const antiRecall = trpc.settings.antiRecall.getStatus.useQuery(undefined, {
+    enabled: active,
+    staleTime: 10_000,
+    refetchOnWindowFocus: false,
+  });
+  // 复用 App 顶层已预热的 `bootstrap.getSettings` 缓存，不强制重拉整份设置。
   const capability = trpc.bootstrap.getSettings.useQuery(undefined, {
     enabled: active,
-    refetchOnMount: 'always',
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
     select: (settings) => settings.qqCapabilityMode,
   });
+  const statsInvalidateTimer = useRef<number | null>(null);
+  useEffect(() => {
+    if (!active && statsInvalidateTimer.current !== null) {
+      window.clearTimeout(statsInvalidateTimer.current);
+      statsInvalidateTimer.current = null;
+    }
+    return () => {
+      if (statsInvalidateTimer.current !== null) {
+        window.clearTimeout(statsInvalidateTimer.current);
+        statsInvalidateTimer.current = null;
+      }
+    };
+  }, [active]);
   trpc.bootstrap.onOverviewMessagesChanged.useSubscription(undefined, {
     enabled: active,
-    onData: async () => {
-      await utils.bootstrap.getOverviewStatistics.cancel();
-      await utils.bootstrap.getOverviewStatistics.invalidate();
+    onData: () => {
+      if (statsInvalidateTimer.current !== null) return;
+      statsInvalidateTimer.current = window.setTimeout(() => {
+        statsInvalidateTimer.current = null;
+        void utils.bootstrap.getOverviewStatistics.invalidate();
+      }, MESSAGE_INVALIDATE_DEBOUNCE_MS);
     },
   });
+  const effectiveStatus = useMemo<Status | undefined>(() => {
+    if (!status.data || !antiRecall.data) return status.data;
+    const current = status.data.antiRecall;
+    const actual = antiRecall.data;
+    const nextState =
+      current.state === 'account-required'
+        ? actual.enabled
+          ? 'account-required'
+          : 'off'
+        : current.state === 'static'
+          ? 'static'
+          : antiRecallRuntimeState(actual);
+    return {
+      ...status.data,
+      antiRecall: {
+        method: actual.enabled ? (actual.method ?? 'database') : ('off' as const),
+        scope: actual.enabled ? actual.mode : ('off' as const),
+        selectedCount: actual.targets.length,
+        state: nextState,
+        residual: actual.databaseRules?.state === 'residual',
+        restartSuggested: actual.restartSuggested === true,
+      },
+    };
+  }, [status.data, antiRecall.data]);
   const messages = statistics.data?.messages;
   const api = usage.data;
-  const mode = capability.data ?? status.data?.capability.mode;
+  const mode = capability.data ?? effectiveStatus?.capability.mode;
   const standalone = clientSurface() === 'standalone-web';
-  const cards = cardStatuses(status.data, mode, hasFeedbackDraft).filter(
-    ({ page }) => !standalone || page !== 'remote',
+  const cards = useMemo(
+    () =>
+      cardStatuses(effectiveStatus, mode, hasFeedbackDraft).filter(
+        ({ page }) => !standalone || page !== 'remote',
+      ),
+    [effectiveStatus, mode, hasFeedbackDraft, standalone],
   );
   const failed = [statistics, usage, status].filter((query) => query.isError);
   const messagesUnavailable = statistics.data ? '打开 QQ 数据源后查看' : '当前 QQ 数据源';
@@ -429,12 +582,14 @@ export function OverviewSettingsSection({
       >
         <RuntimeMetric runtime={statistics.data?.runtime} sampledAt={statistics.dataUpdatedAt} />
         <Metric
-          icon={<ArrowDownLeft size={16} aria-hidden />}
+          icon={<ArrowDownLeft size={15} aria-hidden />}
           label="接收消息"
-          value={messages ? `${number.format(messages.received)} 条` : '—'}
-          detail={
-            messages ? `近 24 小时 +${number.format(messages.received24h)}` : messagesUnavailable
-          }
+          value={messages ? number.format(messages.received) : '—'}
+          unit={messages ? '条' : undefined}
+          deltaLabel={messages ? '近 24 小时' : undefined}
+          delta={messages ? `+${number.format(messages.received24h)}` : undefined}
+          deltaPositive={Boolean(messages && messages.received24h > 0)}
+          detail={messages ? undefined : messagesUnavailable}
           description={
             [
               messageStart,
@@ -447,10 +602,14 @@ export function OverviewSettingsSection({
           }
         />
         <Metric
-          icon={<ArrowUpRight size={16} aria-hidden />}
+          icon={<ArrowUpRight size={15} aria-hidden />}
           label="发送消息"
-          value={messages ? `${number.format(messages.sent)} 条` : '—'}
-          detail={messages ? `近 24 小时 +${number.format(messages.sent24h)}` : messagesUnavailable}
+          value={messages ? number.format(messages.sent) : '—'}
+          unit={messages ? '条' : undefined}
+          deltaLabel={messages ? '近 24 小时' : undefined}
+          delta={messages ? `+${number.format(messages.sent24h)}` : undefined}
+          deltaPositive={Boolean(messages && messages.sent24h > 0)}
+          detail={messages ? undefined : messagesUnavailable}
           description={messageStart}
         />
         <Metric
@@ -461,15 +620,32 @@ export function OverviewSettingsSection({
               ? '—'
               : api.totalCalls > 0 && api.totalCalls === api.unknownCalls
                 ? '用量未知'
-                : `${number.format(api.totalTokens)} token`
+                : number.format(api.totalTokens)
           }
+          unit={
+            api && !(api.totalCalls > 0 && api.totalCalls === api.unknownCalls)
+              ? 'token'
+              : undefined
+          }
+          deltaLabel={
+            api && !(api.recentCalls > 0 && api.recentCalls === api.recentUnknownCalls)
+              ? '近 24 小时'
+              : undefined
+          }
+          delta={
+            api && !(api.recentCalls > 0 && api.recentCalls === api.recentUnknownCalls)
+              ? `+${number.format(api.recentTokens)} token`
+              : undefined
+          }
+          deltaPositive={Boolean(api && api.recentTokens > 0)}
           detail={
             !api
               ? '应用全局'
               : api.recentCalls > 0 && api.recentCalls === api.recentUnknownCalls
                 ? '近 24 小时用量未知'
-                : `近 24 小时 +${number.format(api.recentTokens)} token`
+                : undefined
           }
+          onPreload={navigate ? () => void preloadSettingsPage('model-usage') : undefined}
           onClick={
             navigate
               ? () => navigate('model-usage', undefined, { apiUsagePeriod: '24h' })
@@ -479,48 +655,66 @@ export function OverviewSettingsSection({
       </section>
       <SettingsPresetCard active={active} />
       <section className="weq-overview-cards" aria-label="功能状态">
-        {cards.map(({ page, label, value, detail, dots, dotsLabel, tone, target, settingId }) => (
-          <button
-            key={page}
-            className="weq-overview-tile weq-overview-card"
-            type="button"
-            onClick={() => navigate?.(target ?? page, settingId)}
-            disabled={!navigate}
-            data-tone={tone}
-          >
-            <span className="weq-overview-label">
-              <span className="weq-overview-icon">
-                <SettingsPageIcon page={page} />
+        {cards.map(
+          ({
+            page,
+            label,
+            value,
+            detail,
+            dots,
+            dotsKind,
+            dotsLabel,
+            state,
+            tone,
+            target,
+            settingId,
+          }) => (
+            <button
+              key={page}
+              className="weq-overview-tile weq-overview-card"
+              type="button"
+              onPointerEnter={navigate ? () => void preloadSettingsPage(target ?? page) : undefined}
+              onFocus={navigate ? () => void preloadSettingsPage(target ?? page) : undefined}
+              onClick={() => navigate?.(target ?? page, settingId)}
+              disabled={!navigate}
+              data-state={state}
+              data-tone={tone}
+            >
+              <span className="weq-overview-label">
+                <span className="weq-overview-icon">
+                  <SettingsPageIcon page={page} />
+                </span>
+                <span className="weq-overview-label-text">{label}</span>
+                <ChevronRight className="weq-overview-chevron" size={15} aria-hidden />
               </span>
-              {label}
-              <ChevronRight className="weq-overview-chevron" size={16} aria-hidden />
-            </span>
-            <span className="weq-overview-card-content">
-              <span className="weq-overview-card-summary">
-                <strong className="weq-overview-card-value">
-                  {typeof value === 'string' ? <NumericText>{value}</NumericText> : value}
-                </strong>
-                {dots?.length ? (
-                  <span
-                    className="weq-overview-dots"
-                    role={dotsLabel ? 'img' : undefined}
-                    aria-label={dotsLabel}
-                    aria-hidden={dotsLabel ? undefined : true}
-                  >
-                    {dots.map(({ label, filled }) => (
-                      <span key={label} title={label} data-filled={filled || undefined} />
-                    ))}
+              <span className="weq-overview-card-content">
+                <span className="weq-overview-card-summary">
+                  <strong className="weq-overview-card-value">
+                    {typeof value === 'string' ? <NumericText>{value}</NumericText> : value}
+                  </strong>
+                  {dots?.length ? (
+                    <span
+                      className="weq-overview-dots"
+                      data-kind={dotsKind}
+                      role={dotsLabel ? 'img' : undefined}
+                      aria-label={dotsLabel}
+                      aria-hidden={dotsLabel ? undefined : true}
+                    >
+                      {dots.map(({ label, filled }) => (
+                        <span key={label} title={label} data-filled={filled || undefined} />
+                      ))}
+                    </span>
+                  ) : null}
+                </span>
+                {detail ? (
+                  <span className="weq-overview-detail">
+                    {typeof detail === 'string' ? <NumericText>{detail}</NumericText> : detail}
                   </span>
                 ) : null}
               </span>
-              {detail ? (
-                <span className="weq-overview-detail">
-                  {typeof detail === 'string' ? <NumericText>{detail}</NumericText> : detail}
-                </span>
-              ) : null}
-            </span>
-          </button>
-        ))}
+            </button>
+          ),
+        )}
       </section>
     </div>
   );

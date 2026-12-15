@@ -1,7 +1,8 @@
 import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { preloadAllSettingsPages } from '../src/renderer/src/components/settings/lazyPages';
 import {
   DataMaintenanceSection,
   type MaintenanceTool,
@@ -17,6 +18,10 @@ import { useDatabaseBrowserWindow } from '../src/renderer/src/state/databaseBrow
 import { SettingsDialog } from '../src/renderer/src/components/SettingsDialog';
 import type { ToolPresentation } from '../src/renderer/src/components/ToolSurface';
 import { useViewState } from '../src/renderer/src/state/view';
+
+beforeAll(async () => {
+  await preloadAllSettingsPages();
+}, 60_000);
 
 const state = vi.hoisted(() => ({
   account: { static: false, uin: '10001', configId: 'synthetic' } as

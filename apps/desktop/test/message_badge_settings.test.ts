@@ -1,8 +1,9 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Storage } from 'happy-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { SettingsDialog } from '../src/renderer/src/components/SettingsDialog';
+import { preloadAllSettingsPages } from '../src/renderer/src/components/settings/lazyPages';
 import { normalizeNotificationEvents } from '@weq/service/notification-settings';
 import {
   acceptPreferences,
@@ -75,6 +76,10 @@ vi.mock('../src/renderer/src/trpc/client', () => {
   return { trpc: proxy(), client: proxy() };
 });
 vi.mock('../src/renderer/src/components/settings/HelpSection', () => ({ HelpSection: () => null }));
+beforeAll(async () => {
+  await preloadAllSettingsPages();
+}, 60_000);
+
 beforeEach(async () => {
   vi.clearAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
