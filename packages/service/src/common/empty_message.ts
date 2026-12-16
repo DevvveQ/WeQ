@@ -4,7 +4,12 @@
  * 仅在消息 `elements` 为空（或群聊观察表空槽）时调用，不影响正常有正文消息的热路径。
  */
 
-export type EmptyMessageKind = 'placeholder' | 'recalled' | 'deleted' | 'unsupported';
+export type EmptyMessageKind =
+  | 'placeholder'
+  | 'syncPlaceholder'
+  | 'recalled'
+  | 'deleted'
+  | 'unsupported';
 
 interface RawField {
   tag: number;
@@ -104,10 +109,12 @@ export function isDeletedGroupObservationRaw(raw: Uint8Array): boolean {
   return Buffer.from(body.bytes).includes(DELETED_SLOT_BYTES);
 }
 
-/** 区分本地库 `elements` 为空的消息行：`40011=1, 40012∈{0,1}` 为系统/事件占位空壳，其余为暂未解析。 */
+/** 区分本地库 `elements` 为空的消息行：`total_seq` 同步空壳归为 `syncPlaceholder`，其余 `40011=1, 40012∈{0,1}` 为 `placeholder`。 */
 export function classifyLocalEmptyMessage(
   msgType?: bigint,
   subType?: bigint,
-): 'placeholder' | 'unsupported' {
+  syncPlaceholder?: boolean,
+): 'placeholder' | 'syncPlaceholder' | 'unsupported' {
+  if (syncPlaceholder) return 'syncPlaceholder';
   return msgType === 1n && (subType === 0n || subType === 1n) ? 'placeholder' : 'unsupported';
 }

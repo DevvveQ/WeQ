@@ -116,6 +116,8 @@ interface ReplyBearer {
 export interface MessagePageOptions {
   deferReplyMedia?: boolean;
   skipUnindexed?: boolean;
+  /** 包含群聊 `total_seq` 同步水位占位空壳（仅「显示无正文消息」开启时需要）。 */
+  includeSyncPlaceholders?: boolean;
 }
 
 /**
@@ -607,10 +609,12 @@ export class MsgService {
         const key = `${kind}:${conv}:${row.rowId}`;
         const indexed = keyword ? this.recordSearchIndex.get(key, row.body) : undefined;
         if (keyword && indexed !== undefined && !indexed.includes(keyword)) continue;
+        const raw = row.decode();
+        if (kind === 'group' && (raw as GroupMsg).syncPlaceholder) continue;
         const rendered =
           kind === 'group'
-            ? this.renderGroupWithState(row.decode() as GroupMsg, recalls)
-            : this.renderC2cWithState(row.decode() as C2cMsg, recalls);
+            ? this.renderGroupWithState(raw as GroupMsg, recalls)
+            : this.renderC2cWithState(raw as C2cMsg, recalls);
         if (!matches(rendered)) continue;
         if (keyword && indexed === undefined) {
           const text = messageSearchText(rendered.elements);
@@ -684,6 +688,7 @@ export class MsgService {
         const time = Number(row.time);
         next = { time, rowId: row.rowId };
         const raw = row.decode();
+        if (kind === 'group' && (raw as GroupMsg).syncPlaceholder) continue;
         if (hidden.has(String(raw.msgId))) continue;
         collected.push({ raw, rowId: row.rowId, time });
         if (collected.length > limit) break;
@@ -850,9 +855,16 @@ export class MsgService {
     msgId: bigint;
     msgType?: bigint;
     subType?: bigint;
+    elements?: readonly unknown[];
+    syncPlaceholder?: boolean;
   }): DeletedKind | undefined {
     if (m.msgType !== DELETED_MSG_TYPE || m.subType !== DELETED_SUB_TYPE) return undefined;
-    return this.deleted?.get(m.msgId.toString()) ? 'weq' : 'qq';
+    if (this.deleted?.get(m.msgId.toString())) return 'weq';
+    // 群聊 total_seq 同步占位同样落成 (40011=1, 40012=1)，但无任何正文；不应误判为 QQ 删除/撤回。
+    if (m.syncPlaceholder || (m.elements !== undefined && m.elements.length === 0)) {
+      return undefined;
+    }
+    return 'qq';
   }
 
   /**
@@ -1644,6 +1656,7 @@ export class MsgService {
       max: bigint;
       descending: boolean;
       limit: number;
+      includeSyncPlaceholders?: boolean;
     },
   ): Promise<(RenderC2cMsg | RenderGroupMsg)[]> {
     const rows =
@@ -1663,10 +1676,16 @@ export class MsgService {
     conv: string,
     limit: number,
     before?: HistoryCursor,
+    includeSyncPlaceholders = false,
   ): Promise<(RenderC2cMsg | RenderGroupMsg)[]> {
     const rows =
       kind === 'group'
-        ? await this.session.groupMsgs.listNewestHistory(conv, limit, before)
+        ? await this.session.groupMsgs.listNewestHistory(
+            conv,
+            limit,
+            before,
+            includeSyncPlaceholders,
+          )
         : await this.c2cDbFor(conv).listNewestHistory(
             await this.c2cPagePartition(conv),
             limit,
@@ -1924,7 +1943,11 @@ export class MsgService {
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
     return measureMessageWork(this.session.msgDbPath, 'messagePage', async () => {
-      const msgs = await this.session.groupMsgs.listLatest(targetGroupCode, limit);
+      const msgs = await this.session.groupMsgs.listLatest(
+        targetGroupCode,
+        limit,
+        options.includeSyncPlaceholders === true,
+      );
       if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
       const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
       return msgs.map((m) => this.renderGroupWithState(m, recallMap));
@@ -1938,7 +1961,12 @@ export class MsgService {
     limit = 50,
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
-    const msgs = await this.session.groupMsgs.listBefore(targetGroupCode, beforeSeq, limit);
+    const msgs = await this.session.groupMsgs.listBefore(
+      targetGroupCode,
+      beforeSeq,
+      limit,
+      options.includeSyncPlaceholders === true,
+    );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
     return msgs.map((m) => this.renderGroupWithState(m, recallMap));
@@ -1951,7 +1979,12 @@ export class MsgService {
     limit = 50,
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
-    const msgs = await this.session.groupMsgs.listAfter(targetGroupCode, afterSeq, limit);
+    const msgs = await this.session.groupMsgs.listAfter(
+      targetGroupCode,
+      afterSeq,
+      limit,
+      options.includeSyncPlaceholders === true,
+    );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
     return msgs.map((m) => this.renderGroupWithState(m, recallMap));
@@ -1964,7 +1997,12 @@ export class MsgService {
     limit = 500,
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
-    const msgs = await this.session.groupMsgs.listFrom(targetGroupCode, sinceSeq, limit);
+    const msgs = await this.session.groupMsgs.listFrom(
+      targetGroupCode,
+      sinceSeq,
+      limit,
+      options.includeSyncPlaceholders === true,
+    );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
     return msgs.map((m) => this.renderGroupWithState(m, recallMap));

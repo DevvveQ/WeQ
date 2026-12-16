@@ -8,12 +8,14 @@ export async function listDeletedRefs(
   partition: { clause: string; value: SqlValue },
   limit: number,
   before?: { time: number; id?: string },
+  extraWhere?: string,
 ) {
   const time = 'COALESCE("40050", 0)';
   const id = 'CAST("40001" AS TEXT)';
   const rows = await db.query(
     `SELECT ${id}, ${time} FROM ${table}
      WHERE ${partition.clause} AND "40011" = 1 AND "40012" = 1
+     ${extraWhere ? `AND (${extraWhere})` : ''}
      ${before ? (before.id === undefined ? `AND ${time} < ?` : `AND (${time}, ${id}) < (?, ?)`) : ''}
      ORDER BY ${time} DESC, ${id} DESC LIMIT ?`,
     [

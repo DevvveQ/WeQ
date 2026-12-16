@@ -6,6 +6,7 @@ import { SELF_LABEL, isSelfIdentity, selfIdentityValues } from '../lib/selfIdent
 
 export const EMPTY_MESSAGE_LABELS: Record<EmptyMessageKind, string> = {
   placeholder: '无正文占位',
+  syncPlaceholder: '同步水位占位',
   recalled: '已撤回消息（无正文）',
   deleted: '已删除消息',
   unsupported: '暂未解析的消息',
@@ -49,7 +50,7 @@ export function resolveEmptyMessageSender(
   user?: User,
   fallbackNames?: ReadonlyMap<string, string> | null,
 ): EmptyMessageSender | null {
-  if (emptyKind === 'deleted' || !message) return null;
+  if (emptyKind === 'deleted' || emptyKind === 'syncPlaceholder' || !message) return null;
 
   const groupCode =
     conversation?.type === 'group'

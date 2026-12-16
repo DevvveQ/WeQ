@@ -15,11 +15,13 @@ export async function newestHistoryPage(
   partition: { clause: string; value: SqlValue },
   limit: number,
   before?: HistoryCursor,
+  extraWhere?: string,
 ): Promise<SqlRow[]> {
   const rows: SqlRow[] = [];
+  const filter = extraWhere ? `AND (${extraWhere})` : '';
   const read = (scope: string, seq: string, cursor?: HistoryCursor) =>
     db.query(
-      `SELECT ${columns} FROM ${table} WHERE ${partition.clause} AND (${scope})
+      `SELECT ${columns} FROM ${table} WHERE ${partition.clause} AND (${scope}) ${filter}
        ${cursor ? `AND (${seq},COALESCE("40050",0),"40001") < (?,?,?)` : ''}
        ORDER BY ${seq} DESC, COALESCE("40050",0) DESC, "40001" DESC LIMIT ?`,
       [

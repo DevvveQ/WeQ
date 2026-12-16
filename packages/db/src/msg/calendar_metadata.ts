@@ -1,5 +1,10 @@
 import type { SqlRow, SqlValue } from '@weq/native';
 import type { QqDb } from '../qq_db';
+import {
+  hasGroupSyncPlaceholderColumns,
+  NOT_GROUP_SYNC_PLACEHOLDER_SQL,
+  VALID_GROUP_PARTITION_SQL,
+} from './group';
 import { decodeBody } from './util';
 
 export type CalendarTable =
@@ -126,6 +131,14 @@ export class CalendarMetadataDb {
     return { sql, params };
   }
 
+  private async groupExtraWhere(): Promise<string> {
+    if (this.table !== 'group_msg_table') return '';
+    const hasSync = await hasGroupSyncPlaceholderColumns(this.qq);
+    return hasSync
+      ? `${VALID_GROUP_PARTITION_SQL} AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}`
+      : VALID_GROUP_PARTITION_SQL;
+  }
+
   async count(
     convs: string[],
     start: number,
@@ -137,8 +150,9 @@ export class CalendarMetadataDb {
     const scoped = convs.length === 1 && (await this.conversationTimeIndex());
     if (!scoped && !(await this.timeIndex())) return null;
     const filter = this.filter(convs, start, end, hidden, scoped, sender);
+    const extra = await this.groupExtraWhere();
     const rows = await this.qq.query(
-      `SELECT COUNT(*) FROM ${this.table} WHERE ${filter.sql}`,
+      `SELECT COUNT(*) FROM ${this.table} WHERE ${filter.sql}${extra ? ` AND ${extra}` : ''}`,
       filter.params,
     );
     return Number(rows[0]?.[0] ?? 0);
@@ -198,10 +212,12 @@ export class CalendarMetadataDb {
       where = 'rowid>?';
       params.push(BigInt(cursor.id));
     }
+    const extra = await this.groupExtraWhere();
+    const combinedWhere = where && extra ? `${where} AND ${extra}` : where || extra;
     const order = indexed ? '"40050","40040",rowid' : 'rowid';
     const senderOffset = ark ? 6 : 5;
     const rows = await this.qq.query(
-      `SELECT rowid,"40003","40050","${columns[this.table]}",${indexed ? '"40040"' : 'NULL'}${ark ? ',"40800"' : ''}${hasSender ? ',"40020","40033"' : ''} FROM ${this.table}${where ? ` WHERE ${where}` : ''} ORDER BY ${order} LIMIT ?`,
+      `SELECT rowid,"40003","40050","${columns[this.table]}",${indexed ? '"40040"' : 'NULL'}${ark ? ',"40800"' : ''}${hasSender ? ',"40020","40033"' : ''} FROM ${this.table}${combinedWhere ? ` WHERE ${combinedWhere}` : ''} ORDER BY ${order} LIMIT ?`,
       [...params, BigInt(batchLimit)],
     );
     const last = rows.at(-1);

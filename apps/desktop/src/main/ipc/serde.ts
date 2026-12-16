@@ -472,7 +472,7 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     sendTime: m.sendTime.toString(),
     elements: sanitize(m.elements),
     ...(m.elements.length === 0 && !m.deletedKind && !m.recall
-      ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType) }
+      ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType, m.syncPlaceholder) }
       : {}),
     setEmojiList: m.setEmojiList,
     deletedKind: m.deletedKind,
