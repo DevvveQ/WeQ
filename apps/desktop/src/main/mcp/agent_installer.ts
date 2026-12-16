@@ -39,7 +39,12 @@ interface TomlServersSpec {
   kind: 'toml';
 }
 
-type ServersSpec = JsonServersSpec | TomlServersSpec;
+/** DeepSeek Harness's home-level cordis.patch.yml: a YAML loader patch list. */
+interface DshPatchSpec {
+  kind: 'dsh-patch';
+}
+
+type ServersSpec = JsonServersSpec | TomlServersSpec | DshPatchSpec;
 
 interface AgentTargetDef {
   /** Stable key, used by the UI for multi-select. */
@@ -126,8 +131,12 @@ const jsonServers = (key: string, kind: JsonServersSpec['kind'] = 'json'): JsonS
 });
 
 const tomlServers = (): ServersSpec => ({ kind: 'toml' });
+const dshPatches = (): ServersSpec => ({ kind: 'dsh-patch' });
 
 const topMcpServers = (): ServersSpec => jsonServers('mcpServers');
+
+/** DeepSeek Harness reads its profile/home patch layers from `$DSH_HOME`. */
+const dshHome = (): string => process.env.DSH_HOME ?? homePath('.dsh');
 
 /** Global (user-level) targets. */
 function globalTargetDefs(): AgentTargetDef[] {
@@ -167,6 +176,7 @@ function globalTargetDefs(): AgentTargetDef[] {
     def('claude-code', 'Claude Code', homePath('.claude.json'), topMcpServers()),
     def('lm-studio', 'LM Studio', homePath('.lmstudio', 'mcp.json'), topMcpServers()),
     def('codex', 'Codex', homePath('.codex', 'config.toml'), tomlServers()),
+    def('dsh', 'DeepSeek Harness', path.join(dshHome(), 'cordis.patch.yml'), dshPatches()),
     def('kimi-code', 'Kimi Code', homePath('.kimi-code', 'mcp.json'), topMcpServers()),
     def('gemini-cli', 'Gemini CLI', homePath('.gemini', 'settings.json'), topMcpServers()),
     def('qwen-coder', 'Qwen Coder', homePath('.qwen', 'settings.json'), topMcpServers()),
@@ -467,6 +477,106 @@ function writeTomlServer(
   return existing ? 'updated' : 'installed';
 }
 
+const DSH_WEQ_ENTRY_ID = 'mcp-weq';
+const DSH_WEQ_ID_LINE = /^\s*(?:-\s+)?id:\s*['"]?mcp-weq['"]?\s*(?:#.*)?$/;
+
+function yamlSingleQuoted(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function dshEndpoint(url: string): string {
+  const base = url.replace(/\/+$/, '');
+  return /\/mcp(?:\/compact)?$/.test(base) ? base : `${base}/mcp`;
+}
+
+/**
+ * DeepSeek Harness's `cordis.patch.yml` is a YAML list of loader patches. A
+ * separate top-level `insert` block is the least invasive way to add our
+ * mcp-client row without rewriting the user's `!!js` expressions or comments.
+ */
+function dshPatchBlock({ url, token }: McpAgentInstallOptions): string {
+  return [
+    '- insert:',
+    `    - id: ${DSH_WEQ_ENTRY_ID}`,
+    "      name: '@deepseek-ai/dsh-mcp-client'",
+    '      config:',
+    `        serverName: ${MCP_SERVER_NAME}`,
+    '        transport: streamable-http',
+    `        url: ${yamlSingleQuoted(dshEndpoint(url))}`,
+    '        headers:',
+    `          Authorization: ${yamlSingleQuoted(`Bearer ${token}`)}`,
+    '',
+  ].join('\n');
+}
+
+function dshTopLevelRanges(lines: string[]): Array<{ start: number; end: number }> {
+  const starts: number[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^-(?:\s|$)/.test(lines[i]!)) starts.push(i);
+  }
+  return starts.map((start, i) => ({ start, end: starts[i + 1] ?? lines.length }));
+}
+
+function dshWeqRanges(lines: string[]): Array<{ start: number; end: number }> {
+  return dshTopLevelRanges(lines).filter((range) =>
+    lines.slice(range.start, range.end).some((line) => DSH_WEQ_ID_LINE.test(line)),
+  );
+}
+
+function dshTargetState(
+  configPath: string,
+  current?: McpAgentInstallOptions,
+): { installed: boolean; upToDate: boolean } {
+  const lines = fs.readFileSync(configPath, 'utf8').split('\n');
+  const ranges = dshWeqRanges(lines);
+  if (ranges.length === 0) return { installed: false, upToDate: false };
+  if (!current) return { installed: true, upToDate: true };
+  const only = ranges.length === 1 ? ranges[0]! : undefined;
+  return {
+    installed: true,
+    upToDate:
+      only !== undefined &&
+      lines.slice(only.start, only.end).join('\n').trim() === dshPatchBlock(current).trim(),
+  };
+}
+
+function writeDshServer(
+  configPath: string,
+  options: McpAgentInstallOptions,
+): 'up-to-date' | 'installed' | 'updated' {
+  const raw = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+  const block = dshPatchBlock(options);
+  if (!raw.trim() || raw.trim() === '[]') {
+    atomicWriteFile(configPath, block);
+    return 'installed';
+  }
+
+  const lines = raw.split('\n');
+  const ranges = dshWeqRanges(lines);
+  if (ranges.length === 0) {
+    const body = raw.endsWith('\n') ? raw : `${raw}\n`;
+    atomicWriteFile(configPath, `${body}\n${block}`);
+    return 'installed';
+  }
+  if (dshTargetState(configPath, options).upToDate) return 'up-to-date';
+
+  for (const range of ranges) {
+    const otherIds = lines
+      .slice(range.start, range.end)
+      .filter((line) => /^\s*(?:-\s+)?id:\s*/.test(line) && !DSH_WEQ_ID_LINE.test(line));
+    if (otherIds.length)
+      throw new Error('DeepSeek Harness 的 weq MCP 条目与其他条目共用一个 insert 块，请手动更新');
+  }
+  const drop = new Set<number>();
+  for (const range of ranges) for (let i = range.start; i < range.end; i += 1) drop.add(i);
+  const kept = lines
+    .filter((_, index) => !drop.has(index))
+    .join('\n')
+    .trimEnd();
+  atomicWriteFile(configPath, kept ? `${kept}\n\n${block}` : block);
+  return 'updated';
+}
+
 function atomicWriteFile(configPath: string, data: string): void {
   const configDir = path.dirname(configPath);
   fs.mkdirSync(configDir, { recursive: true });
@@ -497,7 +607,7 @@ function writeJsonServer(
   options: McpAgentInstallOptions,
 ): 'up-to-date' | 'installed' | 'updated' {
   const spec = def.spec;
-  if (spec.kind === 'toml') throw new Error('Expected a JSON server map');
+  if (spec.kind !== 'json' && spec.kind !== 'jsonc') throw new Error('Expected a JSON server map');
 
   const raw = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
   const config = parseJsonConfig(raw, spec.kind);
@@ -579,6 +689,10 @@ export function listMcpAgentTargets(current?: McpAgentInstallOptions): McpAgentT
               authorization: `Bearer ${current.token}`,
             });
         }
+      } else if (def.spec.kind === 'dsh-patch') {
+        const state = dshTargetState(def.configPath, current);
+        base.installed = state.installed;
+        base.upToDate = state.upToDate;
       } else {
         const config = parseJsonConfig(fs.readFileSync(def.configPath, 'utf8'), def.spec.kind);
         const view = config[def.spec.serversKey];
@@ -625,7 +739,9 @@ export function installMcpAgents(
       const status =
         def.spec.kind === 'toml'
           ? writeTomlServer(def.configPath, options)
-          : writeJsonServer(def.configPath, def, options);
+          : def.spec.kind === 'dsh-patch'
+            ? writeDshServer(def.configPath, options)
+            : writeJsonServer(def.configPath, def, options);
       result.status = status;
       result.message = statusMessage(def, status);
     } catch (error) {

@@ -1022,3 +1022,56 @@ it('多账号令牌在仅有一个已打开窗口时自动选中该账号，静�
     worker.close();
   }
 });
+
+it('MCP 401 区分缺少/格式错误的 Authorization 与未知令牌，并带机器可读原因', async () => {
+  const worker = await fixture();
+  const token = 'c'.repeat(64);
+  const gateway = new DesktopMcpGateway(worker.routes, (id) =>
+    id === mcpCredentialId(token) ? ['101'] : undefined,
+  );
+  await gateway.configure({ port: 0, token });
+  const url = `http://127.0.0.1:${gateway.boundPort}/mcp`;
+  const body = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'auth-fixture', version: '1' },
+    },
+  });
+  const post = (authorization?: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        ...(authorization === undefined ? {} : { Authorization: authorization }),
+      },
+      body,
+    });
+  try {
+    for (const [authorization, reason, text] of [
+      [undefined, 'auth_header_missing', 'Authorization'],
+      ['', 'auth_header_missing', 'Authorization'],
+      ['Bearer short', 'auth_header_invalid', 'Bearer <MCP 令牌>'],
+      ['not-bearer', 'auth_header_invalid', 'Bearer <MCP 令牌>'],
+      [`Bearer ${'d'.repeat(64)}`, 'token_unknown', '令牌'],
+    ] as const) {
+      const response = await post(authorization);
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toBe('Bearer');
+      const error = (await response.json()).error as {
+        message: string;
+        data?: { reason?: string };
+      };
+      expect(error.data?.reason).toBe(reason);
+      expect(error.message).toContain(text);
+    }
+    expect((await post(`Bearer ${token}`)).status).toBe(200);
+  } finally {
+    await gateway.stop();
+    worker.close();
+  }
+});

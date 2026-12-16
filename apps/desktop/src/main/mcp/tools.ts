@@ -232,6 +232,28 @@ async function withMail<T>(run: (mail: AccountServices['mail']) => Promise<T>): 
   return result;
 }
 
+function mailBodyGuidance(
+  detail: ReturnType<typeof mailDetailForTool>,
+  id: string,
+  allowMarkRead: boolean,
+) {
+  if (detail.bodyAvailable) return detail;
+  if (detail.thread) {
+    return {
+      ...detail,
+      bodyUnavailableReason: 'thread' as const,
+      hint: '会话邮件没有单一正文。请从 thread 的子邮件 id 中选一封，再调用 get_mail_message。',
+    };
+  }
+  if (allowMarkRead) return detail;
+  return {
+    ...detail,
+    bodyUnavailableReason: 'unreadPreview' as const,
+    hint: '未读邮件默认只做只读预览。需要完整正文或正文内链接时，重新调用 get_mail_message 并传 allowMarkRead:true（QQ 邮箱服务端可能将该邮件标为已读）。',
+    nextAction: { tool: 'get_mail_message', arguments: { id, allowMarkRead: true } },
+  };
+}
+
 function accountReadScope(online = false) {
   const account = services();
   const configId = account.accountConfig.getRecord()?.configId;
@@ -1206,7 +1228,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_mail_message',
     description:
-      '读取 QQ 邮件详情。默认 allowMarkRead=false 仅做只读简要预览并保留未读状态；若返回 bodyAvailable=false 且需要完整正文或正文内链接，可显式传 allowMarkRead=true 走完整正文接口（QQ 邮箱服务端可能将该邮件标为已读）。会话邮件返回子邮件列表。提供正文时，可选提取指定主机的 HTTPS 链接。',
+      '读取 QQ 邮件详情。邮件已读时直接返回完整正文。未读邮件默认只做只读预览并保留未读状态，返回 bodyAvailable=false、bodyUnavailableReason 和下一步提示；需要完整正文或正文内链接时，显式传 allowMarkRead=true 走完整正文接口（QQ 邮箱服务端可能将该邮件标为已读）。会话邮件返回子邮件列表，请按 thread 中的子邮件 id 逐封读取。提供正文时，可选提取指定主机的 HTTPS 链接。',
     input: z.object({
       id: z.string().min(1).max(2048).describe('list_mail_messages 返回的邮件 ID'),
       linkHosts: z
@@ -1222,7 +1244,9 @@ export const AI_TOOLS: AiTool[] = [
       allowMarkRead: z
         .boolean()
         .default(false)
-        .describe('是否允许调用完整正文接口（可能将未读邮件标为已读）；默认 false 仅做只读预览'),
+        .describe(
+          '是否允许调用完整正文接口（可能将未读邮件标为已读）；已读邮件会自动取正文，默认 false 时未读邮件只做只读预览',
+        ),
       maxChars: z
         .number()
         .int()
@@ -1238,13 +1262,22 @@ export const AI_TOOLS: AiTool[] = [
         const signal = toolExecutionOptions().signal;
         if (allowMarkRead) {
           const detail = await mail.read(id, signal, true);
-          return mailDetailForTool(
-            { ...detail, bodyAvailable: !detail.thread },
-            linkHosts,
-            maxChars,
+          return mailBodyGuidance(
+            mailDetailForTool({ ...detail, bodyAvailable: !detail.thread }, linkHosts, maxChars),
+            id,
+            true,
           );
         }
-        return mailDetailForTool(await mail.preview(id, signal), linkHosts, maxChars);
+        const preview = await mail.preview(id, signal);
+        if (!preview.bodyAvailable && !preview.thread && preview.unread === false) {
+          const detail = await mail.read(id, signal, false);
+          return mailBodyGuidance(
+            mailDetailForTool({ ...detail, bodyAvailable: !detail.thread }, linkHosts, maxChars),
+            id,
+            false,
+          );
+        }
+        return mailBodyGuidance(mailDetailForTool(preview, linkHosts, maxChars), id, false);
       }),
   }),
   tool({
