@@ -145,8 +145,8 @@ export interface AntiRecallOptions {
 
 const DEFAULT_CONFIG: AntiRecallConfig = {
   enabled: false,
-  recallTip: false,
-  exemptSelfRecall: false,
+  recallTip: true,
+  exemptSelfRecall: true,
   mode: 'all',
   method: 'database',
   targets: [],
@@ -227,8 +227,12 @@ export class AntiRecallService {
       normalize: (raw) => {
         const parsed = (raw ?? {}) as Partial<AntiRecallConfig>;
         return {
-          recallTip: parsed.recallTip === true,
-          exemptSelfRecall: parsed.exemptSelfRecall === true,
+          recallTip:
+            typeof parsed.recallTip === 'boolean' ? parsed.recallTip : DEFAULT_CONFIG.recallTip,
+          exemptSelfRecall:
+            typeof parsed.exemptSelfRecall === 'boolean'
+              ? parsed.exemptSelfRecall
+              : DEFAULT_CONFIG.exemptSelfRecall,
           enabled: parsed.enabled === true,
           mode:
             parsed.mode === 'selected' || parsed.mode === 'all' ? parsed.mode : DEFAULT_CONFIG.mode,

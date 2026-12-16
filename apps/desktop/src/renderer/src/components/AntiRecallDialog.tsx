@@ -491,7 +491,7 @@ export function AntiRecallDialog({
           control={
             <Toggle
               label="拦截后显示灰条"
-              checked={status.data?.recallTip ?? false}
+              checked={status.data?.recallTip ?? true}
               disabled={
                 busy ||
                 locked ||
@@ -513,7 +513,7 @@ export function AntiRecallDialog({
           control={
             <Toggle
               label="不拦截自己撤回的消息"
-              checked={status.data?.exemptSelfRecall ?? false}
+              checked={status.data?.exemptSelfRecall ?? true}
               disabled={
                 busy ||
                 locked ||

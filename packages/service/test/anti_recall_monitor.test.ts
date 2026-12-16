@@ -49,6 +49,7 @@ function fixture(
   withArchive = false,
   enabled = true,
   withPreferences = false,
+  configPatch: Record<string, unknown> = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'weq-recall-monitor-'));
   roots.push(root);
@@ -65,6 +66,7 @@ function fixture(
       targets: [],
       notifyEnabled: !notificationsEnabled,
       notifyTargets: notificationsEnabled ? [] : ['group:123456'],
+      ...configPatch,
     }),
   );
   const nt = createSqliteStub();
@@ -119,6 +121,25 @@ afterEach(() => {
   closeAllFixtureDbs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   state.tasks.length = 0;
+});
+
+it('缺少灰条与本人自撤开关的配置默认开启，明确保存的关闭保持不变', () => {
+  expect(fixture().service.statusSnapshot()).toMatchObject({
+    recallTip: true,
+    exemptSelfRecall: true,
+  });
+  expect(fixture(undefined, false, true, true).service.statusSnapshot()).toMatchObject({
+    recallTip: true,
+    exemptSelfRecall: true,
+  });
+  const explicitOff = fixture(undefined, false, true, true, {
+    recallTip: false,
+    exemptSelfRecall: false,
+  });
+  expect(explicitOff.service.statusSnapshot()).toMatchObject({
+    recallTip: false,
+    exemptSelfRecall: false,
+  });
 });
 
 it('连续落库只触发一次补查，停止监听会取消冷却期内的补查', async () => {
@@ -502,11 +523,11 @@ it('切换会重写触发器的选项时，应用期间不闪现设置不一致�
       await release.promise;
       return original.apply(this, args);
     });
-  const pending = service.applyTriggers('install', service.statusSnapshot().triggerRevision, true);
+  const pending = service.applyTriggers('install', service.statusSnapshot().triggerRevision, false);
   await entered.promise;
   expect(service.statusSnapshot()).toMatchObject({
     applying: true,
-    recallTip: true,
+    recallTip: false,
     databaseRules: { state: 'mismatch' },
     triggerNotice: null,
   });
@@ -515,7 +536,7 @@ it('切换会重写触发器的选项时，应用期间不闪现设置不一致�
   await pending;
   expect(service.statusSnapshot()).toMatchObject({
     applying: false,
-    recallTip: true,
+    recallTip: false,
     databaseRules: { state: 'installed' },
     triggerNotice: null,
   });

@@ -52,8 +52,9 @@ export async function sharedAntiRecallStatus(refreshDatabase = true): Promise<An
   return {
     settingsRevision: config.sharedPreferenceRevision(),
     enabled: value.enabled ?? false,
-    recallTip: value.recallTip ?? false,
-    exemptSelfRecall: value.exemptSelfRecall ?? false,
+    recallTip: value.recallTip ?? DEFAULT_ANTI_RECALL_CONFIG.recallTip ?? false,
+    exemptSelfRecall:
+      value.exemptSelfRecall ?? DEFAULT_ANTI_RECALL_CONFIG.exemptSelfRecall ?? false,
     mode: value.mode ?? DEFAULT_ANTI_RECALL_CONFIG.mode,
     method: value.method ?? 'database',
     notifyEnabled: banner || system,
