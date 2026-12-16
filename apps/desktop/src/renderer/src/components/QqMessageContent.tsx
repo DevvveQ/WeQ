@@ -1,4 +1,4 @@
-import { ProfileChatShortcutContext } from '../lib/chatNavigation';
+import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../lib/chatNavigation';
 import { activateProfile } from '../lib/profileClick';
 /**
  * Renders a QQ message's elements as React nodes, upgrading `face` elements to
@@ -430,6 +430,7 @@ function MentionNode({
   fontSizing?: MessageFontSizing;
 }) {
   const open = useContext(ProfileNavigationContext);
+  const openAvatarMenu = useContext(ChatAvatarMenuContext);
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const conv = useContext(ConvContext);
   const kind = useContext(ForwardKindContext);
@@ -478,6 +479,9 @@ function MentionNode({
       tabIndex={clickable ? 0 : undefined}
       aria-label={clickable ? `查看 ${user?.displayName} 的名片` : undefined}
       onClick={clickable ? openProfile : undefined}
+      onContextMenu={
+        clickable && openAvatarMenu && user ? (event) => openAvatarMenu(event, user) : undefined
+      }
       onKeyDown={
         clickable
           ? (event) => {

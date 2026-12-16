@@ -18,11 +18,12 @@
  * （CSP 放行），从不走网络。
  */
 
-import { useEffect, useState, type ReactElement } from 'react';
+import { useContext, useEffect, useState, type ReactElement } from 'react';
 import { redbagSkinUrl, resourceUrl } from '../lib/resourceUrl';
 import { QqAvatar } from './QqAvatar';
 import { client } from '../trpc/client';
 import { openRedBagDetail } from './RedBagDetailDialog.shared';
+import { ChatAvatarMenuContext } from '../lib/chatNavigation';
 import { useAppDialog } from '../lib/dialogUtils';
 
 // ---- helpers -------------------------------------------------------------
@@ -108,6 +109,7 @@ export function QqWallet({
   const isDesignated = (fine === 8 || uin != null) && uin != null;
   const nick = useNickByUin(isDesignated ? uin : null);
   const dialog = useAppDialog();
+  const avatarMenuContext = useContext(ChatAvatarMenuContext);
 
   // 自定义皮肤是从 moggy CDN 现取的：skinId 有值但图挂掉（404 / 下架）时回退默认封面,
   // 别让卡片裂成一张破图。换 skinId 时重新给自定义封面一次机会。hook 必须在转账
@@ -190,6 +192,7 @@ export function QqWallet({
         kind: kind ?? 'c2c',
         conv,
         ...(skinIdStr ? { skinId: Number(skinIdStr) } : {}),
+        ...(avatarMenuContext ? { avatarMenuContext } : {}),
       });
     })();
   };

@@ -598,7 +598,9 @@ import {
   GroupMessagePreviewContext,
   GroupSpeechPreviewContext,
   GroupHistoryNavigationContext,
+  ChatAvatarMenuHostContext,
   ProfileChatShortcutContext,
+  type ChatAvatarMenuOpen,
   type ProfileChatTarget,
   type ProfileShortcutTarget,
 } from '../lib/chatNavigation';
@@ -853,6 +855,11 @@ type DirectoryUnread = {
 const EMPTY_DIRECTORY_UNREAD: DirectoryUnread = { counts: {}, groupNotifyLevels: new Map() };
 
 function MainWorkspace(): ReactElement {
+  const chatAvatarMenuHost = useRef<ChatAvatarMenuOpen | null>(null);
+  const openChatAvatarMenuFromHost = useCallback<ChatAvatarMenuOpen>(
+    (event, sender, anchor) => chatAvatarMenuHost.current?.(event, sender, anchor),
+    [],
+  );
   const transferActivity = useTransferActivity();
   const firstPageStreamReady = useWebConnection((state) => state.status === 'connected');
   const [startup] = useState(() => {
@@ -13557,6 +13564,7 @@ function MainWorkspace(): ReactElement {
               anchor={groupSignDialog.anchor}
               groupCode={groupSignDialog.groupCode}
               groupName={groupSignDialog.groupName}
+              avatarMenuContext={openChatAvatarMenuFromHost}
               onClose={() => setGroupSidebarPopover(null)}
             />
           ) : null}
@@ -13565,6 +13573,7 @@ function MainWorkspace(): ReactElement {
               presentation="popover"
               anchor={announcementsDialog.anchor}
               groupCode={announcementsDialog.groupCode}
+              avatarMenuContext={announcementsInCurrentGroup ? openChatAvatarMenuFromHost : null}
               groupName={announcementsDialog.groupName}
               initialNoticeId={announcementsDialog.noticeId}
               currentAnnouncement={
@@ -14754,18 +14763,22 @@ function MainWorkspace(): ReactElement {
     [messageScope, selectedUid, openedUin, configId, isGroup],
   );
   return (
-    <ProfileChatShortcutContext.Provider value={profileChatShortcut}>
-      <GrayTipNamesContext.Provider value={previewDisplayNames}>
-        <FileTransferTipScopeContext.Provider value={fileTransferTipScope}>
-          <GroupHistoryNavigationContext.Provider value={openGroupHistoryMessage}>
-            <GroupNoticeCardNavigationContext.Provider
-              value={messagesTabActive && selectedUid && messageScope ? openGroupNoticeCard : null}
-            >
-              {workspace}
-            </GroupNoticeCardNavigationContext.Provider>
-          </GroupHistoryNavigationContext.Provider>
-        </FileTransferTipScopeContext.Provider>
-      </GrayTipNamesContext.Provider>
-    </ProfileChatShortcutContext.Provider>
+    <ChatAvatarMenuHostContext.Provider value={chatAvatarMenuHost}>
+      <ProfileChatShortcutContext.Provider value={profileChatShortcut}>
+        <GrayTipNamesContext.Provider value={previewDisplayNames}>
+          <FileTransferTipScopeContext.Provider value={fileTransferTipScope}>
+            <GroupHistoryNavigationContext.Provider value={openGroupHistoryMessage}>
+              <GroupNoticeCardNavigationContext.Provider
+                value={
+                  messagesTabActive && selectedUid && messageScope ? openGroupNoticeCard : null
+                }
+              >
+                {workspace}
+              </GroupNoticeCardNavigationContext.Provider>
+            </GroupHistoryNavigationContext.Provider>
+          </FileTransferTipScopeContext.Provider>
+        </GrayTipNamesContext.Provider>
+      </ProfileChatShortcutContext.Provider>
+    </ChatAvatarMenuHostContext.Provider>
   );
 }

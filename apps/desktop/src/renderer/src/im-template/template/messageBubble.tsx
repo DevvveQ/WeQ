@@ -1,4 +1,4 @@
-import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
@@ -605,6 +605,7 @@ function MessageBubbleBody({
   }
 
   const chatShortcut = useContext(ProfileChatShortcutContext);
+  const openAvatarMenu = useContext(ChatAvatarMenuContext);
   function handleAvatarClick(event: ReactMouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const anchor =
@@ -700,6 +701,7 @@ function MessageBubbleBody({
               event.stopPropagation();
               handleAvatarClick(event);
             }}
+            onContextMenu={openAvatarMenu ? (event) => openAvatarMenu(event, sender) : undefined}
           >
             <span data-privacy-sensitive>{senderName}</span>
           </button>

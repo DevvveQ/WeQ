@@ -76,7 +76,12 @@ export function ReactionLikersPanel({
   const panelRef = useRef<HTMLDivElement | null>(null);
   useSurfaceRemovalFade(panelRef);
   const layer = useOverlayLayer(true);
-  useSurfaceOutside(panelRef, onClose, true, { anchor: anchorElement });
+  useSurfaceOutside(panelRef, onClose, true, {
+    anchor: anchorElement,
+    // 从名单头像打开的菜单叠在面板之上；菜单里的指针按下不能作用于本面板。
+    ignorePress: (_event, target) =>
+      target instanceof Element && Boolean(target.closest('.avatar-context-menu')),
+  });
   useSurfaceEscape(panelRef, onClose, true, false);
   const selfProfile = trpc.account.getSelfProfile.useQuery();
   const selfUin = selfProfile.data?.uin ? String(selfProfile.data.uin) : '';
@@ -224,6 +229,7 @@ export function ReactionLikersPanel({
                 >
                   <ProfileAvatar
                     className="weq-identity-link reaction-likers-identity"
+                    contextMenuAnchor={anchorElement ?? undefined}
                     target={{
                       identity: user.uid || user.uin,
                       uin: user.uin,

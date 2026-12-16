@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from 'react';
+import { createContext, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { User, GroupConversation } from '../im-template/template/types';
 import type { ProfilePerson } from '../hooks/useContactCard';
 import type { ProfileShortcut } from './profileClick';
@@ -38,3 +38,15 @@ export const GroupHistoryNavigationContext = createContext<
   | ((group: { code: string; name: string }, anchor: { msgId: string; msgSeq: string }) => void)
   | null
 >(null);
+
+/** 主聊天内个人入口共用的头像右键菜单打开器；不提供时入口保持原有右键行为。 */
+export type ChatAvatarMenuOpen = (
+  event: ReactMouseEvent<Element>,
+  user: User,
+  anchor?: HTMLElement | null,
+) => void;
+export const ChatAvatarMenuContext = createContext<ChatAvatarMenuOpen | null>(null);
+
+/** 主聊天向外登记当前可用的菜单打开器；只给同一会话的浮层使用。 */
+export type ChatAvatarMenuHost = { current: ChatAvatarMenuOpen | null };
+export const ChatAvatarMenuHostContext = createContext<ChatAvatarMenuHost | null>(null);

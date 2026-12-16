@@ -303,6 +303,32 @@ it.each(['group', 'c2c'] as const)(
   },
 );
 
+it('红包详情里的头像右键复用打开时传入的聊天头像菜单打开器', async () => {
+  const avatarMenu = vi.fn();
+  await fixture(h(RedBagDetailHost));
+  await act(async () =>
+    openRedBagDetail({
+      msgId: 'synthetic-menu',
+      kind: 'group',
+      conv: group.code,
+      avatarMenuContext: avatarMenu,
+    }),
+  );
+  const avatars = buttons(document.querySelector('.weq-redbag-detail')!);
+  const event = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 40,
+    clientY: 60,
+  });
+  act(() => avatars[0]!.dispatchEvent(event));
+  expect(avatarMenu).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ identityValue: '10002', displayName: '合成发送者' }),
+    undefined,
+  );
+});
+
 it('红包领取结果的发送者头像也能查看', async () => {
   rpc.detail.mockResolvedValue({ ...detail, selfClaim: null });
   const f = await fixture(h(RedBagDetailHost));

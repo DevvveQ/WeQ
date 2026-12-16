@@ -55,7 +55,11 @@ import { MessageHistoryClosingContext } from '../../components/MessageHistorySur
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
-import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import {
+  ChatAvatarMenuContext,
+  ChatAvatarMenuHostContext,
+  ProfileChatShortcutContext,
+} from '../../lib/chatNavigation';
 import { sendTargetOf } from '../../lib/conversationIdentity';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
@@ -1559,6 +1563,7 @@ function ChatPaneContent({
             setCloneMemberProfile({ member, anchor })
       : onOpenGroupMember;
   const profileShortcut = useContext(ProfileChatShortcutContext);
+  const avatarMenuHost = useContext(ChatAvatarMenuHostContext);
   const canPokeAvatar =
     sendAvailable &&
     !restrictedSource &&
@@ -2109,6 +2114,13 @@ function ChatPaneContent({
   const rowReaction = useStableCallback(changeMessageReaction);
   const rowAvatar = useStableCallback(effectiveOpenGroupMember);
   const rowAvatarMenu = useStableCallback(openAvatarMenu);
+  useLayoutEffect(() => {
+    if (!avatarMenuHost) return;
+    avatarMenuHost.current = selectionMode ? null : rowAvatarMenu;
+    return () => {
+      if (avatarMenuHost.current === rowAvatarMenu) avatarMenuHost.current = null;
+    };
+  }, [avatarMenuHost, rowAvatarMenu, selectionMode]);
   const actionScope = useMemo(
     () => ({}),
     [conversation?.id, user.id, tabActive, recallBinding?.expectedAccountConfigId],
@@ -3411,15 +3423,32 @@ function ChatPaneContent({
     });
   }
 
-  function openAvatarMenu(event: ReactMouseEvent, sender: User) {
+  function openAvatarMenu(
+    event: ReactMouseEvent,
+    sender: User,
+    anchorOverride?: HTMLElement | null,
+  ) {
     event.preventDefault();
     event.stopPropagation();
     setContextMenu(null);
     window.getSelection()?.removeAllRanges();
-    const target = event.currentTarget;
+    // 入口可能只解得出一半身份（例如动态卡片的发布者只有 QQ 号）。优先用当前会话里
+    // 同一身份的完整成员记录，菜单才能复用关系的角色／权限判断。
+    const senderIdentities = new Set(selfIdentityValues(sender));
+    const currentConversation =
+      conversation?.type === 'group'
+        ? conversation.members
+        : conversation?.type === 'direct'
+          ? [conversation.otherUser]
+          : [];
+    const currentMember = currentConversation.find((person) =>
+      selfIdentityValues(person).some((identity) => senderIdentities.has(identity)),
+    );
+    const menuSender = currentMember ?? sender;
+    const target = anchorOverride ?? event.currentTarget;
     const HTMLElementType = target.ownerDocument.defaultView?.HTMLElement;
     setAvatarMenu({
-      sender,
+      sender: menuSender,
       x: Math.min(event.clientX, window.innerWidth - 140),
       y: Math.min(event.clientY, window.innerHeight - 72),
       anchor: HTMLElementType && target instanceof HTMLElementType ? target : null,
@@ -6825,6 +6854,11 @@ function ChatPaneContent({
                     }
                   });
                 }}
+                onContextMenu={
+                  conversation.type === 'direct' && !selectionMode
+                    ? (event) => rowAvatarMenu(event, conversation.otherUser)
+                    : undefined
+                }
               >
                 {conversation.type === 'group' ? (
                   <>
@@ -9032,7 +9066,9 @@ function ChatPaneContent({
       )}
       messages={mediaGalleryMessages}
     >
-      <ReplyJumpContext.Provider value={jumpToSeq}>{pane}</ReplyJumpContext.Provider>
+      <ChatAvatarMenuContext.Provider value={selectionMode ? null : rowAvatarMenu}>
+        <ReplyJumpContext.Provider value={jumpToSeq}>{pane}</ReplyJumpContext.Provider>
+      </ChatAvatarMenuContext.Provider>
     </ChatMediaGallery>
   );
   return (
