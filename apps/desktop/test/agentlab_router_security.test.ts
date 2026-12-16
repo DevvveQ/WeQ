@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { EventEmitter } from 'node:events';
 import { DEFAULT_APP_SETTINGS } from '@weq/service';
-import type { AgentLabProviderConfig } from '@weq/agentlab';
+import type { AgentLabModelConfig, AgentLabProviderConfig } from '@weq/agentlab';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { accountRouter } from '../src/main/ipc/routers/account';
 import { aiApiStatus } from '../src/main/ipc/routers/ai_api_status';
@@ -189,13 +189,19 @@ it('任一 AI 功能开启且没有聊天 API 时提示，本地无密钥的聊�
     baseUrl: 'http://localhost:1234',
     apiKey: '',
     vendor: 'openai-compatible',
-    models: [{ id: 'embedding', capabilities: ['embedding'] }],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const embeddingModel: AgentLabModelConfig = {
+    id: 'embedding',
+    providerId: provider.id,
+    capabilities: ['embedding'],
     createdAt: 1,
     updatedAt: 1,
   };
   const settings = {
     ...DEFAULT_APP_SETTINGS,
-    agentLab: { ...DEFAULT_APP_SETTINGS.agentLab, providers: [provider] },
+    agentLab: { ...DEFAULT_APP_SETTINGS.agentLab, providers: [provider], models: [embeddingModel] },
   };
   expect(aiApiStatus(settings)).toMatchObject({
     pending: false,
@@ -205,6 +211,12 @@ it('任一 AI 功能开启且没有聊天 API 时提示，本地无密钥的聊�
     settings.sharedPreferences = { intent: { featureSettingsVersion: 2, [feature]: true } };
     expect(aiApiStatus(settings).pending).toBe(true);
   }
-  provider.models.push({ id: 'chat', capabilities: ['chat'] });
+  settings.agentLab.models.push({
+    id: 'chat',
+    providerId: provider.id,
+    capabilities: ['chat'],
+    createdAt: 1,
+    updatedAt: 1,
+  });
   expect(aiApiStatus(settings)).toEqual({ blockedReason: null, pending: false });
 });
