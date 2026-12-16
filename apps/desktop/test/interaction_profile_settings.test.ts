@@ -38,8 +38,11 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getAgentLabDefaultModel: { useQuery: () => ({ data: { ref: null, available: false } }) },
       downloadLocalModel: { useMutation: () => ({ isLoading: false }) },
       listAgentLabProviders: {
+        useQuery: () => ({ data: [{ id: 'synthetic', name: '合成服务' }] }),
+      },
+      listAgentLabModels: {
         useQuery: () => ({
-          data: [{ id: 'synthetic', name: '合成服务', models: [{ id: 'profile-model' }] }],
+          data: [{ providerId: 'synthetic', id: 'profile-model', capabilities: ['chat'] }],
         }),
       },
       getLocalEngine: {

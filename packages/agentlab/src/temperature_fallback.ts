@@ -137,7 +137,10 @@ export function isUnsupportedTemperature(raw: unknown, status: number): boolean 
   ].some((pattern) => pattern.test(message));
 }
 
-/** 仅接受明确的 reasoning_effort 参数不兼容，不把鉴权、限流或其它错误当作回退依据。 */
+/** 内置思考参数格式对应的请求字段名。 */
+const THINKING_PARAMETER_NAMES = ['reasoning_effort', 'enable_thinking', 'thinking'] as const;
+
+/** 仅接受明确的思考参数不兼容（reasoning_effort / enable_thinking / thinking），不把鉴权、限流或其它错误当作回退依据。 */
 export function isUnsupportedReasoningEffort(raw: unknown, status: number): boolean {
   if (status !== 200 && status !== 400 && status !== 422) return false;
   const root = object(raw);
@@ -150,28 +153,30 @@ export function isUnsupportedReasoningEffort(raw: unknown, status: number): bool
     directCode !== 'unsupported_value'
   )
     return false;
+  const matchesName = (value: unknown): boolean =>
+    typeof value === 'string' &&
+    (THINKING_PARAMETER_NAMES as readonly string[]).includes(value.split('.')[0]!);
   if (root && Array.isArray(root.detail)) {
     return root.detail.some((item: unknown) => {
       const detail = object(item);
       return (
         detail &&
         Array.isArray(detail.loc) &&
-        ((detail.loc.length === 1 && detail.loc[0] === 'reasoning_effort') ||
-          (detail.loc.length === 2 &&
-            detail.loc[0] === 'body' &&
-            detail.loc[1] === 'reasoning_effort')) &&
+        (matchesName(detail.loc[0]) ||
+          (detail.loc.length === 2 && detail.loc[0] === 'body' && matchesName(detail.loc[1]))) &&
         (detail.type === 'extra_forbidden' || detail.type === 'value_error.extra')
       );
     });
   }
   const error = object(root?.error) ?? root;
   const param = error?.param ?? error?.parameter;
-  if (param != null && param !== 'reasoning_effort') return false;
+  if (param != null && !matchesName(param) && param !== 'reasoning' && param !== 'thinking.type')
+    return false;
   const code = typeof error?.code === 'string' ? error.code.toLowerCase() : '';
   const type = typeof error?.type === 'string' ? error.type.toLowerCase() : '';
   if (/(?:auth|permission|api_key|quota|rate_limit|invalid_type)/.test(`${code} ${type}`))
     return false;
-  if (param === 'reasoning_effort' && PARAMETER_CODES.has(code)) return true;
+  if (typeof param === 'string' && matchesName(param) && PARAMETER_CODES.has(code)) return true;
   const message =
     typeof raw === 'string'
       ? raw
@@ -182,15 +187,33 @@ export function isUnsupportedReasoningEffort(raw: unknown, status: number): bool
           : typeof root?.detail === 'string'
             ? root.detail
             : '';
-  return [
-    /\bunsupported\s+(?:parameter|argument|field|option)\s*:?\s*["'`]?reasoning_effort\b/i,
-    /\b(?:unknown|unrecognized|unexpected)\s+(?:request\s+)?(?:parameter|argument|field|option|name|keyword(?:\s+argument)?)(?:\s+supplied)?\s*:?\s*["'`]?reasoning_effort\b/i,
-    /\breasoning_effort["'`]?\s*(?:parameter\s*)?(?:is\s+)?(?:not\s+(?:supported|allowed|permitted)|unsupported)\b/i,
-    /\b(?:does\s+not|doesn't|cannot)\s+(?:support|accept)\s+(?:the\s+)?(?:parameter\s+)?["'`]?reasoning_effort\b/i,
-    /\breasoning_effort\b.{0,120}\b(?:does\s+not\s+support|not\s+supported|unsupported|invalid)\b/i,
-    /(?:不支持|不接受)\s*[「“"'`]?reasoning_effort\b/i,
-    /\breasoning_effort[」”"'`]?\s*(?:参数)?\s*(?:不支持|不允许|不接受)/i,
-  ].some((pattern) => pattern.test(message));
+  return THINKING_PARAMETER_NAMES.some((name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return [
+      new RegExp(
+        `\\bunsupported\\s+(?:parameter|argument|field|option)\\s*:?\\s*["'\`]?${escaped}\\b`,
+        'i',
+      ),
+      new RegExp(
+        `\\b(?:unknown|unrecognized|unexpected)\\s+(?:request\\s+)?(?:parameter|argument|field|option|name|keyword(?:\\s+argument)?)(?:\\s+supplied)?\\s*:?\\s*["'\`]?${escaped}\\b`,
+        'i',
+      ),
+      new RegExp(
+        `\\b${escaped}["'\`]?\\s*(?:parameter\\s*)?(?:is\\s+)?(?:not\\s+(?:supported|allowed|permitted)|unsupported)\\b`,
+        'i',
+      ),
+      new RegExp(
+        `\\b(?:does\\s+not|doesn't|cannot)\\s+(?:support|accept)\\s+(?:the\\s+)?(?:parameter\\s+)?["'\`]?${escaped}\\b`,
+        'i',
+      ),
+      new RegExp(
+        `\\b${escaped}\\b.{0,120}\\b(?:does\\s+not\\s+support|not\\s+supported|unsupported|invalid)\\b`,
+        'i',
+      ),
+      new RegExp(`(?:不支持|不接受)\\s*[「“"'\`]?${escaped}\\b`, 'i'),
+      new RegExp(`\\b${escaped}[」”"'\`]?\\s*(?:参数)?\\s*(?:不支持|不允许|不接受)`, 'i'),
+    ].some((pattern) => pattern.test(message));
+  });
 }
 
 /** 仅接受明确的 response_format / json_schema / structured_outputs 参数不兼容，不误判鉴权或限流错误。 */

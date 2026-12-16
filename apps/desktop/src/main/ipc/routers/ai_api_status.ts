@@ -1,16 +1,26 @@
-import { validateProviderConfig, type AgentLabProviderConfig } from '@weq/agentlab';
+import {
+  validateProviderConfig,
+  type AgentLabModelConfig,
+  type AgentLabProviderConfig,
+} from '@weq/agentlab';
 import type { AppSettings } from '@weq/service';
 import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
 import { requireBootstrap } from '../../context/app_context';
 
-const missingChatApi = '尚未配置 API，请在「设置 → AI → API 配置」添加聊天模型';
+const missingChatApi = '尚未配置 API，请在「设置 → AI → API 模型」添加聊天模型';
 
-function chatApiBlockedReason(providers: AgentLabProviderConfig[]): string | null {
+function chatApiBlockedReason(
+  providers: AgentLabProviderConfig[],
+  models: AgentLabModelConfig[],
+): string | null {
   const configured = providers.some((provider) => {
     try {
       validateProviderConfig(provider);
-      return provider.models.some(
-        (model) => model.id.trim() && model.capabilities?.includes('chat') !== false,
+      return models.some(
+        (model) =>
+          model.providerId === provider.id &&
+          model.id.trim() &&
+          model.capabilities?.includes('chat') !== false,
       );
     } catch {
       return false;
@@ -20,7 +30,7 @@ function chatApiBlockedReason(providers: AgentLabProviderConfig[]): string | nul
 }
 
 export function aiApiStatus(settings: AppSettings) {
-  const blockedReason = chatApiBlockedReason(settings.agentLab.providers);
+  const blockedReason = chatApiBlockedReason(settings.agentLab.providers, settings.agentLab.models);
   if (!blockedReason) return { blockedReason, pending: false };
   const { enabled, suggestionsEnabled, profileEnabled } = normalizeSharedIntentPreferences(
     settings.sharedPreferences.intent,
@@ -32,8 +42,7 @@ export function aiApiStatus(settings: AppSettings) {
 }
 
 export function requireChatApi(): void {
-  const reason = chatApiBlockedReason(
-    requireBootstrap().userConfig.getSetting('agentLab').providers,
-  );
+  const agentLab = requireBootstrap().userConfig.getSetting('agentLab');
+  const reason = chatApiBlockedReason(agentLab.providers, agentLab.models);
   if (reason) throw new Error(reason);
 }

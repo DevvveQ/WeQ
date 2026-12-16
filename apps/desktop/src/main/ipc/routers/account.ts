@@ -2255,17 +2255,10 @@ export const accountRouter = router({
         const p = cfg.getProvider(id);
         if (!p) throw new Error(`缺少 LLM provider 配置：${id}（请先在设置里配置该厂商）`);
         const modelProperties = [...modelIds].flatMap((model) => {
-          const { requestProperties, reasoningEfforts } = resolveProviderEndpoint(
-            p,
-            {
-              providerId: id,
-              model,
-            },
-            tokenDefaults,
-          );
-          return requestProperties || reasoningEfforts
-            ? [{ id: model, requestProperties, reasoningEfforts }]
-            : [];
+          const config = cfg.getModel(id, model);
+          if (!config) return [];
+          const { requestProperties, thinking } = resolveProviderEndpoint(p, config, tokenDefaults);
+          return requestProperties || thinking ? [{ id: model, requestProperties, thinking }] : [];
         });
         llmProviders.push({
           id: p.id,

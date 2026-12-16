@@ -77,6 +77,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     }),
     bootstrap: {
       listAgentLabProviders: { useQuery: () => ({ data: [] }) },
+      listAgentLabModels: { useQuery: () => ({ data: [] }) },
       getAgentLabDefaultModel: { useQuery: () => ({ data: { ref: null, available: false } }) },
       getSettings: { useQuery: () => ({ data: { aiImages: {} } }) },
       setAiImagePreference: {

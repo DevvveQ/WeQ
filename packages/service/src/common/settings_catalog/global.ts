@@ -185,9 +185,11 @@ export function globalSettingsDefaults(
       else retain([key]);
     retain(['externalRkey']);
     const providers = groups.has('api') ? undefined : result.agentLab?.providers;
+    const models = groups.has('api') ? undefined : result.agentLab?.models;
     result.agentLab = {
       ...structuredClone(defaults.agentLab),
       ...(providers ? { providers } : {}),
+      ...(models ? { models } : {}),
     };
   }
   return result;

@@ -762,15 +762,47 @@ function modelCapabilities(value: unknown, path: string): void {
     fail(path);
 }
 
+function validateModelThinking(value: unknown, path: string): void {
+  const thinking = fields(value, path, ['mode', 'levels']);
+  if (
+    typeof thinking.mode !== 'string' ||
+    !['thinking_type', 'enable_thinking', 'reasoning_effort_nested', 'reasoning_effort'].includes(
+      thinking.mode,
+    )
+  )
+    fail(`${path}.mode`);
+  if (
+    !Array.isArray(thinking.levels) ||
+    thinking.levels.length === 0 ||
+    thinking.levels.length > 32
+  )
+    fail(`${path}.levels`);
+  for (const item of thinking.levels) {
+    string(item, `${path}.levels`, true);
+    if (item.length > 64) fail(`${path}.levels`);
+  }
+}
+
 function validateProviderModel(model: Record<string, unknown>, path: string): void {
   fields(
     model,
     path,
     ['id', 'capabilities'],
-    ['label', 'reasoningEfforts', 'metadata', 'overrides'],
+    [
+      'providerId',
+      'label',
+      'thinking',
+      'reasoningEfforts',
+      'metadata',
+      'overrides',
+      'createdAt',
+      'updatedAt',
+    ],
   );
   strings(model, path, [], ['label']);
   modelCapabilities(model.capabilities, `${path}.capabilities`);
+  if (model.thinking !== undefined) validateModelThinking(model.thinking, `${path}.thinking`);
+  // 兼容旧备份里的 reasoningEfforts
   if (model.reasoningEfforts !== undefined) {
     if (!Array.isArray(model.reasoningEfforts) || model.reasoningEfforts.length > 32)
       fail(`${path}.reasoningEfforts`);
@@ -899,6 +931,7 @@ export function validateWeqApiSettings(
       'api.agentLab',
       ['providers'],
       [
+        'models',
         'defaultModel',
         'defaultVisionModel',
         'defaultVisionReasoningEffort',
@@ -939,14 +972,28 @@ export function validateWeqApiSettings(
       fields(
         row,
         path,
-        ['id', 'name', 'vendor', 'baseUrl', 'apiKey', 'models', 'createdAt', 'updatedAt'],
-        ['timeoutMs'],
+        ['id', 'name', 'vendor', 'baseUrl', 'apiKey', 'createdAt', 'updatedAt'],
+        ['timeoutMs', 'models'],
       );
       strings(row, path, ['name', 'vendor', 'baseUrl', 'apiKey']);
       providerTimes(row, path);
       if (row.timeoutMs !== undefined) number(row.timeoutMs, `${path}.timeoutMs`, 1, 2_147_483_647);
-      list(row.models, `${path}.models`, validateProviderModel);
+      // 兼容旧版备份中内嵌在 provider 里的 models。
+      if (row.models !== undefined) list(row.models, `${path}.models`, validateProviderModel);
     });
+    if (agent.models !== undefined) {
+      list(agent.models, 'api.agentLab.models', (row, path) => {
+        fields(
+          row,
+          path,
+          ['id', 'providerId', 'capabilities', 'createdAt', 'updatedAt'],
+          ['label', 'thinking', 'reasoningEfforts', 'metadata', 'overrides'],
+        );
+        strings(row, path, ['providerId']);
+        providerTimes(row, path);
+        validateProviderModel(row, path);
+      });
+    }
   }
   if (api.ttsProviders !== undefined)
     list(api.ttsProviders, 'api.ttsProviders', (row, path) => {

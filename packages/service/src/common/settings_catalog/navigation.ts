@@ -28,7 +28,8 @@ export const SETTINGS_PAGE_LABELS = {
   'call-recording': '通话与录音',
   qzone: 'QQ 空间',
   mail: 'QQ 邮箱',
-  agentlab: 'API 配置',
+  'api-providers': 'API 供应商',
+  'api-models': 'API 模型',
   'model-usage': 'API 用量',
   'intent-sense': '意图感知',
   'interaction-profile': '互动画像',
@@ -63,6 +64,7 @@ export const SETTINGS_PAGE_LABELS = {
 export type SettingsPageId = keyof typeof SETTINGS_PAGE_LABELS;
 export type SectionId =
   | SettingsPageId
+  | 'agentlab'
   | 'notification-badges'
   | 'qq-proxy'
   | 'qq-status-reminders'
@@ -138,7 +140,8 @@ export const SETTINGS_GROUPS: Array<{
     id: 'ai',
     label: 'AI',
     sections: [
-      'agentlab',
+      'api-providers',
+      'api-models',
       'model-usage',
       'reply-suggestions',
       'intent-sense',
@@ -638,39 +641,51 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   {
     id: 'llm-providers',
-    section: 'agentlab',
+    section: 'api-providers',
     label: '已保存的服务商',
-    aliases: ['已保存的 provider'],
-    from: ['agentlab'],
+    aliases: ['已保存的 provider', 'API 供应商'],
+    from: ['api-providers', 'agentlab'],
   },
-  { id: 'llm-default-model', section: 'agentlab', label: '默认聊天模型', from: ['agentlab'] },
+  {
+    id: 'llm-models',
+    section: 'api-models',
+    label: '模型',
+    aliases: ['已保存的模型', 'API 模型'],
+    from: ['api-models', 'agentlab'],
+  },
+  {
+    id: 'llm-default-model',
+    section: 'api-models',
+    label: '默认聊天模型',
+    from: ['api-models', 'agentlab'],
+  },
   {
     id: 'llm-default-context-window',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认上下文窗口',
     aliases: ['上下文预算', '上下文长度'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'llm-default-max-output',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认最大输出',
     aliases: ['输出上限', '最大输出 Token'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'llm-default-vision-model',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认视觉模型',
     aliases: ['图片分析模型'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'llm-default-embedding-model',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认向量模型',
     aliases: ['嵌入模型', 'Embedding 模型'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'ai-images-intent',
@@ -713,7 +728,12 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '签名器（wrapper.node）',
     from: ['credentials', 'diagnostics'],
   },
-  { id: 'tts-providers', section: 'agentlab', label: 'TTS 语音合成', from: ['agentlab', 'tts'] },
+  {
+    id: 'tts-providers',
+    section: 'api-providers',
+    label: 'TTS 语音合成',
+    from: ['api-providers', 'agentlab', 'tts'],
+  },
   {
     id: 'home-settings',
     section: 'home',
@@ -1508,7 +1528,8 @@ const SECTION_REDIRECTS: Partial<
   'intent-models': { section: 'enhancement-packs', settingId: 'enhancement-intent' },
   voice: { section: 'recognition' },
   ocr: { section: 'recognition' },
-  tts: { section: 'agentlab', settingId: 'tts-providers' },
+  tts: { section: 'api-providers', settingId: 'tts-providers' },
+  agentlab: { section: 'api-models' },
   help: { section: 'faq' },
   updates: { section: 'version' },
   daemon: { section: 'version', settingId: 'builtin-components' },

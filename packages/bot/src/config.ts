@@ -7,6 +7,7 @@
 import type {
   AgentLabModelSelection,
   AgentLabEndpoint,
+  AgentLabThinkingConfig,
   EndpointResolver,
   ModelRequestProperties,
   TtsProviderConfig,
@@ -39,7 +40,7 @@ export interface BotLlmProvider {
   modelProperties?: Array<{
     id: string;
     requestProperties?: ModelRequestProperties;
-    reasoningEfforts?: string[];
+    thinking?: AgentLabThinkingConfig;
   }>;
 }
 
@@ -133,7 +134,7 @@ export function buildEndpointResolver(providers: BotLlmProvider[]): EndpointReso
       modelIdentity: modelEndpointIdentity(ref, p.baseUrl),
       timeoutMs: p.timeoutMs,
       requestProperties: properties?.requestProperties,
-      reasoningEfforts: properties?.reasoningEfforts,
+      ...(properties?.thinking ? { thinking: properties.thinking } : {}),
     };
   };
 }

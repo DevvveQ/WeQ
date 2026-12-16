@@ -28,7 +28,7 @@ export function CloneGenerationPanel({
     <ConversationModelSettings
       feature="cloneChat"
       model={model}
-      effort={generation.reasoningEffort ?? 'off'}
+      effort={generation.reasoningEffort ?? ''}
       onModelChange={setModel}
       onEffortChange={(reasoningEffort) => change({ reasoningEffort })}
     >

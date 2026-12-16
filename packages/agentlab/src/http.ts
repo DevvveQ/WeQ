@@ -17,6 +17,7 @@ import { scoreReplyWillingness } from './willing';
 import { selectStickerByEmotion, pickRandomSticker, usableStickers } from './sticker';
 import { tokenizeText } from './segment';
 import { parseApiUsage, requestApiJson } from './api_usage';
+import { applyThinkingParameters, resolveThinkingLevel } from './thinking';
 
 // 标记（全局，用于从文本里剥离）：[[发表情:…]] / 内部 [[sticker:md5]] / 内部 [[voice:id]]。
 const EMOTION_MARKER_G = /\[\[发表情[:：].+?\]\]/g;
@@ -795,14 +796,16 @@ export async function runPersonaChat(
       : [{ type: 'text', text: `${runtimePrefix}\n\n【本轮发言】` }, ...input];
   messages.push({ role: 'user', content: wrapCurrentUser(req.inputContent ?? req.input) });
 
-  const effort = generation.reasoningEffort;
+  const effort = resolveThinkingLevel(chat.thinking, generation.reasoningEffort);
+  const thinkingFields: Record<string, unknown> = {};
+  if (effort) applyThinkingParameters(thinkingFields, chat.thinking, effort);
   const request = () =>
     postJson<{
       choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
       usage?: OpenAiUsage;
     }>({ ...chat, timeoutMs: chat.timeoutMs ?? 120_000 }, '/chat/completions', {
       model: chat.model,
-      ...(effort && chat.reasoningEfforts?.includes(effort) ? { reasoning_effort: effort } : {}),
+      ...thinkingFields,
       messages,
     });
   let data: Awaited<ReturnType<typeof request>>;

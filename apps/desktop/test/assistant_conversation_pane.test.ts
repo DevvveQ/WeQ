@@ -27,7 +27,10 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
-    bootstrap: { listAgentLabProviders: { useQuery: () => ({ data: [] }) } },
+    bootstrap: {
+      listAgentLabProviders: { useQuery: () => ({ data: [] }) },
+      listAgentLabModels: { useQuery: () => ({ data: [] }) },
+    },
     account: {
       listAssistantSessions: {
         useQuery: () => ({

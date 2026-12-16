@@ -1,5 +1,5 @@
 import { FormSelect } from '../FormSelect';
-import { reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
+import { effortOptionLabel, reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
 import type { AgentLabModelSelection } from '@weq/agentlab/model-selection';
 import { isDefaultModelSelection, modelSelectionKey } from '@weq/agentlab/model-selection';
 import { trpc } from '../../trpc/client';
@@ -36,7 +36,7 @@ export function ApiModelRow({
   );
 }
 
-/** 复用模型元数据里的思考强度档位，支持按需提供「最低（自动）」与「跟随模型」。 */
+/** 展示模型真实支持的思考档位；无档位时禁用选择。 */
 export function ApiReasoningEffortRow({
   settingId,
   indent,
@@ -45,7 +45,6 @@ export function ApiReasoningEffortRow({
   model,
   capability = 'chat',
   effort,
-  allowLowest = false,
   disabled = false,
   onChange,
 }: {
@@ -56,12 +55,11 @@ export function ApiReasoningEffortRow({
   model: AgentLabModelSelection | null;
   capability?: 'chat' | 'vision';
   effort: string;
-  allowLowest?: boolean;
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   const active = useTabActive();
-  const providers = trpc.bootstrap.listAgentLabProviders.useQuery(undefined, {
+  const models = trpc.bootstrap.listAgentLabModels.useQuery(undefined, {
     enabled: active,
     refetchOnWindowFocus: false,
   });
@@ -69,45 +67,38 @@ export function ApiReasoningEffortRow({
   const ref = !model || isDefaultModelSelection(model) ? defaultModel.data?.ref : model;
   const selectedModel =
     ref &&
-    providers.data
-      ?.find((provider) => provider.id === ref.providerId)
-      ?.models.find(
-        (item) => item.id === ref.model && item.capabilities?.includes(capability) !== false,
-      );
-  const declared = selectedModel?.reasoningEfforts;
+    models.data?.find(
+      (item) =>
+        item.providerId === ref.providerId &&
+        item.id === ref.model &&
+        item.capabilities?.includes(capability) !== false,
+    );
   const options = reasoningEffortOptions(selectedModel);
-  const baseEfforts = allowLowest ? ['lowest', 'off'] : ['off'];
-  const efforts = [...new Set([...baseEfforts, ...options])];
-  const value = effort || (allowLowest ? 'lowest' : 'off');
-  const storedEffort = !efforts.includes(value);
-  const usesStoredEffort = Boolean(selectedModel && declared === undefined);
+  const storedEffort = Boolean(effort) && !options.includes(effort);
+  const value = options.length ? (options.includes(effort) ? effort : options[0]!) : '';
 
   return (
     <Row
       settingId={settingId}
       indent={indent}
       label={label}
-      desc={
-        selectedModel && !options.length && !(storedEffort && usesStoredEffort)
-          ? '此模型未配置可选档位。'
-          : undefined
-      }
+      desc={selectedModel && !options.length ? '此模型未配置思考档位。' : undefined}
       control={
         <FormSelect
           className="weq-set-input"
           aria-label={ariaLabel ?? label}
           value={value}
-          disabled={disabled || providers.isLoading || (efforts.length === 1 && !storedEffort)}
+          disabled={disabled || models.isLoading || options.length === 0}
           onChange={(event) => onChange(event.target.value)}
         >
-          {efforts.map((item) => (
+          {options.map((item) => (
             <option value={item} key={item}>
-              {item === 'lowest' ? '最低（自动）' : item === 'off' ? '跟随模型' : item}
+              {effortOptionLabel(item)}
             </option>
           ))}
           {storedEffort ? (
-            <option value={value} disabled>
-              {value}（{usesStoredEffort || !selectedModel ? '已保存' : '当前不适用'}）
+            <option value={effort} disabled>
+              {effortOptionLabel(effort)}（当前不适用）
             </option>
           ) : null}
         </FormSelect>
@@ -142,12 +133,22 @@ export function ApiModelSelect({
     enabled: active,
     refetchOnWindowFocus: false,
   });
+  const models = trpc.bootstrap.listAgentLabModels.useQuery(undefined, {
+    enabled: active,
+    refetchOnWindowFocus: false,
+  });
   const defaultModel = useDefaultApiModel(capability, allowDefault);
   const defaultModelLabel = DEFAULT_API_MODEL_LABELS[capability];
+  const modelsByProvider = new Map<string, NonNullable<typeof models.data>>();
+  for (const model of models.data ?? []) {
+    if (!model.capabilities?.includes(capability)) continue;
+    const existing = modelsByProvider.get(model.providerId);
+    modelsByProvider.set(model.providerId, existing ? [...existing, model] : [model]);
+  }
   const groups = (providers.data ?? [])
     .map((provider) => ({
       ...provider,
-      models: provider.models.filter((model) => model.capabilities?.includes(capability) !== false),
+      models: modelsByProvider.get(provider.id) ?? [],
     }))
     .filter((provider) => provider.models.length > 0);
   const key = modelSelectionKey;

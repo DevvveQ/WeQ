@@ -855,7 +855,7 @@ describe('分级恢复默认', () => {
     state.settings.agentLab.defaultEmbeddingModel = { providerId: 'p', model: 'embedding' };
     state.settings.agentLab.defaultContextWindowTokens = 240_000;
     state.settings.agentLab.defaultMaxOutputTokens = null;
-    const preview = await caller().preview({ page: 'agentlab', card: 'api-default' });
+    const preview = await caller().preview({ page: 'api-models', card: 'api-default' });
     expect(preview.items.map((item) => item.label)).toEqual([
       '默认聊天模型',
       '默认视觉模型',
@@ -863,7 +863,7 @@ describe('分级恢复默认', () => {
       '默认上下文窗口',
       '默认最大输出',
     ]);
-    await caller().restore({ page: 'agentlab', card: 'api-default', source: null });
+    await caller().restore({ page: 'api-models', card: 'api-default', source: null });
     expect(state.calls).toEqual([
       ['setAgentLabDefaultModel', { ref: null }],
       ['setDefaultVisionModel', { ref: null }],

@@ -10,8 +10,11 @@ const cases = [
   ['components/UdpCapturePanel.tsx', '没有可导出的数据报'],
   ['components/settings/McpServerSection.tsx', '没有可安装的客户端'],
   ['components/settings/GlobalSettingsSection.tsx', '已安排清除剩余项目'],
-  ['components/settings/AgentLabSection.tsx', '请先填写 Base URL。'],
-  ['components/settings/AgentLabSection.tsx', '请先填写模型 ID，并选择至少一种能力。'],
+  ['components/settings/ApiProvidersSection.tsx', '请先填写 Base URL。'],
+  [
+    'components/settings/ApiProvidersSection.tsx',
+    '请先在「API 模型」页为该服务商添加模型，再测试连通性。',
+  ],
   ['components/settings/VoiceTranscribeSection.tsx', '请先填写服务地址（Base URL）。'],
   ['components/settings/SsePushSection.tsx', '请先填写推送地址。'],
   ['components/settings/ExternalRkeySection.tsx', '请先填写服务器地址与 access_token。'],

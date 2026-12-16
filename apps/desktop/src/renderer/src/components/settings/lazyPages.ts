@@ -65,8 +65,11 @@ const accountBasics = createLazySection(() =>
 const longTermAuthorization = createLazySection(() =>
   import('./LongTermAuthorizationSection').then((m) => m.LongTermAuthorizationSection),
 );
-const agentLab = createLazySection(() =>
-  import('./AgentLabSection').then((m) => m.AgentLabSection),
+const apiProviders = createLazySection(() =>
+  import('./ApiProvidersSection').then((m) => m.ApiProvidersSection),
+);
+const apiModels = createLazySection(() =>
+  import('./ApiModelsSection').then((m) => m.ApiModelsSection),
 );
 const ttsProviders = createLazySection(() =>
   import('./VoiceTranscribeSection').then((m) => m.TtsProvidersCard),
@@ -158,7 +161,8 @@ export const LazyMailSettingsSection = mailSettings.Component;
 export const LazyPrivacySection = privacySection.Component;
 export const LazyAccountBasicsSection = accountBasics.Component;
 export const LazyLongTermAuthorizationSection = longTermAuthorization.Component;
-export const LazyAgentLabSection = agentLab.Component;
+export const LazyApiProvidersSection = apiProviders.Component;
+export const LazyApiModelsSection = apiModels.Component;
 export const LazyTtsProvidersCard = ttsProviders.Component;
 export const LazyIntentSenseSection = intentSense.Component;
 export const LazyInteractionProfileSection = interactionProfile.Component;
@@ -204,7 +208,8 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   'reply-suggestions': [replySuggestions.preload],
   'intent-sense': [intentSense.preload],
   'interaction-profile': [interactionProfile.preload],
-  agentlab: [agentLab.preload, ttsProviders.preload],
+  'api-providers': [apiProviders.preload, ttsProviders.preload],
+  'api-models': [apiModels.preload],
   'model-usage': [usagePanel.preload],
   account: [accountBasics.preload],
   'long-term-authorization': [longTermAuthorization.preload],

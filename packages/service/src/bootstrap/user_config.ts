@@ -58,8 +58,17 @@ import {
 } from '../common/update_settings';
 import { DEFAULT_SERVICE_PORTS } from '../common/service_ports';
 import { DEFAULT_CONTACT_CARD, normalizeContactCard } from '../common/contact_card';
-import type { AgentLabModelRef, AgentLabProviderConfig, TtsProviderConfig } from '@weq/agentlab';
-import { normalizeImagePreferences, type AiImagePreferences } from '@weq/agentlab';
+import type {
+  AgentLabModelConfig,
+  AgentLabModelRef,
+  AgentLabProviderConfig,
+  TtsProviderConfig,
+} from '@weq/agentlab';
+import {
+  migrateLegacyAgentLab,
+  normalizeImagePreferences,
+  type AiImagePreferences,
+} from '@weq/agentlab';
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -245,24 +254,24 @@ function normalizeEnhancementUpdates(value?: DeepPartial<AppSettings['enhancemen
   };
 }
 
-function isAgentLabProviderConfig(value: unknown): value is AgentLabProviderConfig {
-  if (!value || typeof value !== 'object') return false;
-  const item = value as Partial<AgentLabProviderConfig>;
-  return (
-    typeof item.id === 'string' &&
-    typeof item.name === 'string' &&
-    typeof item.vendor === 'string' &&
-    typeof item.baseUrl === 'string' &&
-    typeof item.apiKey === 'string' &&
-    Array.isArray(item.models) &&
-    typeof item.createdAt === 'number' &&
-    typeof item.updatedAt === 'number'
-  );
+/** 把 agentLab 配置归一化为拆分后的 providers + models（兼容旧版内嵌 models）。 */
+function normalizeAgentLabSettings(raw: { providers?: unknown; models?: unknown } | undefined): {
+  providers: AgentLabProviderConfig[];
+  models: AgentLabModelConfig[];
+} {
+  return migrateLegacyAgentLab({
+    providers: raw?.providers,
+    models: raw?.models,
+  });
 }
 
-function normalizeAgentLabProviders(value: unknown): AgentLabProviderConfig[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter(isAgentLabProviderConfig);
+/** 只读取 agentLab 片段（用于迁移判断），不触碰完整 settings 结构。 */
+function rawAgentLabSettings(raw: unknown): { providers?: unknown; models?: unknown } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const agentLab = (raw as { agentLab?: unknown }).agentLab;
+  return agentLab && typeof agentLab === 'object'
+    ? (agentLab as { providers?: unknown; models?: unknown })
+    : undefined;
 }
 
 function normalizeAgentLabDefaultModel(value: unknown): AgentLabModelRef | null {
@@ -878,6 +887,7 @@ export interface WeqAssistantConfig {
 
 export interface AgentLabSettings {
   providers: AgentLabProviderConfig[];
+  models: AgentLabModelConfig[];
   defaultModel: AgentLabModelRef | null;
   defaultVisionModel: AgentLabModelRef | null;
   defaultVisionReasoningEffort: string;
@@ -1445,6 +1455,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   weqAssistant: { enabled: false, port: DEFAULT_SERVICE_PORTS['weq-assistant'] },
   agentLab: {
     providers: [],
+    models: [],
     defaultModel: null,
     defaultVisionModel: null,
     defaultVisionReasoningEffort: 'off',
@@ -2301,6 +2312,27 @@ export class UserConfigService {
     const cached = this.settingsCache;
     if (cached && cached.source === s) return cached.value;
     const d = DEFAULT_APP_SETTINGS;
+    // 旧版 agentLab 把模型内嵌在 provider 里，读取到即迁移为独立 models 并写回。
+    const legacyAgentLab = rawAgentLabSettings(s);
+    if (
+      legacyAgentLab &&
+      Array.isArray(legacyAgentLab.providers) &&
+      legacyAgentLab.providers.some(
+        (provider) =>
+          provider &&
+          typeof provider === 'object' &&
+          Array.isArray((provider as { models?: unknown }).models),
+      )
+    ) {
+      const migrated = normalizeAgentLabSettings(legacyAgentLab);
+      const nextAgentLab = {
+        ...(legacyAgentLab as Record<string, unknown>),
+        providers: migrated.providers,
+        models: migrated.models,
+      };
+      this.write({ settings: { ...(s ?? {}), agentLab: nextAgentLab } as UserConfig['settings'] });
+      return this.settingsSnapshot();
+    }
     const resources = localModelResources(s);
     // 只补资源引用，不重写原始 provider / 密钥和未知旧字段；不搬动任何模型文件。
     if (s && !s.modelResources) {
@@ -2500,7 +2532,13 @@ export class UserConfigService {
         port: s?.weqAssistant?.port ?? d.weqAssistant.port,
       },
       agentLab: {
-        providers: normalizeAgentLabProviders(s?.agentLab?.providers) ?? d.agentLab.providers,
+        ...(() => {
+          const normalized = normalizeAgentLabSettings(s?.agentLab);
+          return {
+            providers: normalized.providers,
+            models: normalized.models,
+          };
+        })(),
         defaultModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultModel),
         defaultVisionModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultVisionModel),
         defaultVisionReasoningEffort: normalizeReasoningEffortValue(
@@ -2797,10 +2835,19 @@ export class UserConfigService {
         port: patch.weqAssistant?.port ?? current.weqAssistant.port,
       },
       agentLab: {
-        providers:
-          patch.agentLab?.providers !== undefined
-            ? normalizeAgentLabProviders(patch.agentLab.providers)
-            : current.agentLab.providers,
+        ...(() => {
+          const normalized = normalizeAgentLabSettings({
+            providers:
+              patch.agentLab?.providers !== undefined
+                ? patch.agentLab.providers
+                : current.agentLab.providers,
+            models:
+              patch.agentLab?.models !== undefined
+                ? patch.agentLab.models
+                : current.agentLab.models,
+          });
+          return { providers: normalized.providers, models: normalized.models };
+        })(),
         defaultModel:
           patch.agentLab?.defaultModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultModel)

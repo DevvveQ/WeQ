@@ -3729,7 +3729,7 @@ describe('IntentSenseService', () => {
         baseUrl: 'http://api',
         apiKey: 'k',
         model: ref.model,
-        reasoningEfforts: ['low', 'medium', 'high'],
+        thinking: { mode: 'reasoning_effort' as const, levels: ['low', 'medium', 'high'] },
       }),
     });
     await svc.setConfig({
@@ -3948,7 +3948,7 @@ describe('IntentSenseService', () => {
         baseUrl: 'http://api',
         apiKey: 'k',
         model: ref.model,
-        reasoningEfforts: ['minimal', 'low', 'high'],
+        thinking: { mode: 'reasoning_effort' as const, levels: ['minimal', 'low', 'high'] },
       }),
     });
     expect(svc.getStatus().analysisReasoningEffort).toBe('lowest');

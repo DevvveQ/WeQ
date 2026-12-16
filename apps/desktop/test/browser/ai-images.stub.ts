@@ -44,7 +44,14 @@ const data: Record<string, unknown> = {
       id: 'fixture',
       name: '合成服务商',
       baseUrl: 'https://fixture.invalid',
-      models: [{ id: 'visual-fixture', capabilities: ['chat', 'vision'] }],
+    },
+  ],
+  listAgentLabModels: [
+    {
+      id: 'visual-fixture',
+      providerId: 'fixture',
+      capabilities: ['chat', 'vision'],
+      thinking: { mode: 'reasoning_effort', levels: ['low', 'high'] },
     },
   ],
   getAssistantConfig: {

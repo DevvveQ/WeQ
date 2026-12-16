@@ -269,7 +269,7 @@ function processor(): AiImageProcessor {
           : [
               ref,
               provider?.baseUrl,
-              provider?.models.find((model) => model.id === ref?.model),
+              ref && boot.agentLabConfig.getModel(ref.providerId, ref.model),
               settings.agentLab.defaultVisionReasoningEffort,
               createHash('sha256')
                 .update(provider?.apiKey ?? '')

@@ -297,7 +297,10 @@ it('会话模型和思考强度随记录持久化，继承与不指定分别生�
     baseUrl: 'https://fixture.invalid',
     apiKey: 'fixture',
     model: 'model' in selection ? selection.model : 'fallback',
-    reasoningEfforts: 'model' in selection && selection.model === 'alternate' ? ['low'] : ['high'],
+    thinking: {
+      mode: 'reasoning_effort',
+      levels: 'model' in selection && selection.model === 'alternate' ? ['low'] : ['high'],
+    },
   }));
   const override = f.service.createSession({
     model: { providerId: 'fixture', model: 'alternate' },

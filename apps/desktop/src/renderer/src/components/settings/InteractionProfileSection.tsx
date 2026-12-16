@@ -106,7 +106,7 @@ export function InteractionProfileSection() {
                 indent
                 ariaLabel="互动画像思考强度"
                 model={status.data.profileProviderRef}
-                effort={status.data.profileReasoningEffort ?? 'off'}
+                effort={status.data.profileReasoningEffort ?? ''}
                 disabled={disabled}
                 onChange={(profileReasoningEffort) => void patch({ profileReasoningEffort })}
               />

@@ -1,15 +1,19 @@
 import {
   AGENTLAB_PROVIDER_CATALOG,
   fetchProviderModels,
+  normalizeModelConfig,
   normalizeProviderConfig,
   resolveEndpoint,
   testChatEndpoint,
   detectModelCapabilities,
   detectModelReasoning,
+  probeThinkingFormat,
+  validateModelConfig,
   validateProviderConfig,
   isDefaultModelSelection,
   modelEndpointIdentity,
   type AgentLabEndpoint,
+  type AgentLabModelConfig,
   type AgentLabModelRef,
   type AgentLabModelSelection,
   type AgentLabModels,
@@ -51,6 +55,19 @@ export class AgentLabConfigService {
 
   getProvider(providerId: string): AgentLabProviderConfig | null {
     return this.listProviders().find((item) => item.id === providerId) ?? null;
+  }
+
+  /** 独立保存的模型配置；可按供应商过滤。 */
+  listModels(providerId?: string): AgentLabModelConfig[] {
+    const models = this.userConfig.getSettings().agentLab.models;
+    return providerId ? models.filter((item) => item.providerId === providerId) : models;
+  }
+
+  getModel(providerId: string, modelId: string): AgentLabModelConfig | null {
+    return (
+      this.listModels().find((item) => item.providerId === providerId && item.id === modelId) ??
+      null
+    );
   }
 
   getDefaultModel(capability: AgentLabModelCapability = 'chat'): AgentLabModelRef | null {
@@ -133,12 +150,22 @@ export class AgentLabConfigService {
     if (!ref) throw new Error(`未设置${label}`);
     const provider = this.getProvider(ref.providerId);
     if (!provider) throw new Error(`${label}的服务商不可用：${ref.providerId}`);
-    const model = provider.models.find(
-      (item) => item.id === ref.model && item.capabilities?.includes(capability) !== false,
-    );
+    const model = this.findProviderModel(provider.id, ref.model, capability);
     if (!model) throw new Error(`${label}不存在或不支持对应能力：${ref.model}`);
     validateProviderConfig(provider);
     return this.resolveEndpoint(ref, capability);
+  }
+
+  /** 在独立模型集合里按供应商查找模型，可选校验能力。 */
+  private findProviderModel(
+    providerId: string,
+    modelId: string,
+    capability?: AgentLabModelCapability,
+  ): AgentLabModelConfig | null {
+    const model = this.getModel(providerId, modelId);
+    if (!model) return null;
+    if (capability && model.capabilities?.includes(capability) === false) return null;
+    return model;
   }
 
   /** 按 id 取 TTS provider 配置（供导出 bot 打包语音配置）。 */
@@ -183,7 +210,7 @@ export class AgentLabConfigService {
     const provider = this.getProvider(ref.providerId);
     if (!provider) throw new Error(`找不到 AgentLab provider: ${ref.providerId}`);
     if (!ref.model?.trim()) throw new Error('未选择模型');
-    const model = provider.models.find((item) => item.id === ref.model);
+    const model = this.getModel(ref.providerId, ref.model);
     if (!model) throw new Error(`已保存的模型不再可用：${ref.model}`);
     if (model.capabilities?.includes(capability) === false)
       throw new Error(
@@ -192,7 +219,7 @@ export class AgentLabConfigService {
     return {
       ...resolveEndpoint(
         provider,
-        ref,
+        model,
         capability === 'embedding' ? undefined : this.getModelTokenDefaults(),
       ),
       providerId: provider.id,
@@ -286,8 +313,13 @@ export class AgentLabConfigService {
       timeoutMs: 30_000,
     };
     const capabilities = await detectModelCapabilities(endpoint, input.capabilities);
-    const reasoning = input.reasoning ? await detectModelReasoning(endpoint) : undefined;
-    return { capabilities, reasoning };
+    let reasoning: Awaited<ReturnType<typeof detectModelReasoning>> | undefined;
+    let thinkingProbe: Awaited<ReturnType<typeof probeThinkingFormat>> | undefined;
+    if (input.reasoning) {
+      reasoning = await detectModelReasoning(endpoint);
+      if (!reasoning.thinking) thinkingProbe = await probeThinkingFormat(endpoint);
+    }
+    return { capabilities, reasoning, thinkingProbe };
   }
 
   saveProvider(
@@ -313,11 +345,64 @@ export class AgentLabConfigService {
     return next;
   }
 
+  /** 删除供应商时级联删除其模型，并清理指向这些模型的默认引用。 */
   deleteProvider(providerId: string): boolean {
     const current = this.listProviders();
     const next = current.filter((item) => item.id !== providerId);
     if (next.length === current.length) return false;
-    this.userConfig.setSettings({ agentLab: { providers: next } });
+    const models = this.listModels().filter((item) => item.providerId !== providerId);
+    const settings = this.userConfig.getSettings().agentLab;
+    const patch: Partial<typeof settings> = { providers: next, models };
+    for (const field of Object.values(DEFAULT_MODEL_FIELDS)) {
+      const ref = settings[field];
+      if (ref?.providerId === providerId) patch[field] = null;
+    }
+    this.userConfig.setSettings({ agentLab: patch });
+    return true;
+  }
+
+  saveModel(
+    input: Omit<AgentLabModelConfig, 'createdAt' | 'updatedAt'> &
+      Partial<Pick<AgentLabModelConfig, 'createdAt' | 'updatedAt'>>,
+  ): AgentLabModelConfig {
+    if (!this.getProvider(input.providerId.trim()))
+      throw new Error('模型引用的供应商不存在，请先配置供应商');
+    const current = this.listModels();
+    const prev = current.find(
+      (item) => item.providerId === input.providerId.trim() && item.id === input.id.trim(),
+    );
+    const next = normalizeModelConfig({
+      ...input,
+      createdAt: prev?.createdAt ?? input.createdAt,
+    });
+    validateModelConfig(next);
+    this.userConfig.setSettings({
+      agentLab: {
+        models: [
+          ...current.filter(
+            (item) => !(item.providerId === next.providerId && item.id === next.id),
+          ),
+          next,
+        ].sort((a, b) => b.updatedAt - a.updatedAt),
+      },
+    });
+    return next;
+  }
+
+  deleteModel(ref: AgentLabModelRef): boolean {
+    const current = this.listModels();
+    const next = current.filter(
+      (item) => !(item.providerId === ref.providerId && item.id === ref.model),
+    );
+    if (next.length === current.length) return false;
+    const settings = this.userConfig.getSettings().agentLab;
+    const patch: Partial<typeof settings> = { models: next };
+    for (const field of Object.values(DEFAULT_MODEL_FIELDS)) {
+      const currentRef = settings[field];
+      if (currentRef?.providerId === ref.providerId && currentRef.model === ref.model)
+        patch[field] = null;
+    }
+    this.userConfig.setSettings({ agentLab: patch });
     return true;
   }
 }

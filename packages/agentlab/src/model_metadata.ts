@@ -342,7 +342,6 @@ export function modelFromMetadata(
   if (typeof id !== 'string' || !id.trim()) return null;
   const label = raw.display_name ?? raw.name;
   const metadata = parseModelMetadata(raw, source);
-  const reasoningEfforts = modelReasoningEfforts(metadata);
   return {
     id: id.trim(),
     label: typeof label === 'string' && label !== id ? label : undefined,
@@ -350,7 +349,6 @@ export function modelFromMetadata(
       Object.keys(metadata.capabilities) as Array<keyof typeof metadata.capabilities>
     ).filter((key) => metadata.capabilities[key] === 'supported'),
     metadata,
-    ...(reasoningEfforts === undefined ? {} : { reasoningEfforts }),
   };
 }
 

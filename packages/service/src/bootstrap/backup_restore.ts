@@ -5,7 +5,7 @@ import {
   qqCapabilityAllowsOnline,
 } from '../common/qq_capability_mode';
 import { createHash, randomUUID } from 'node:crypto';
-import { isDefaultModelSelection } from '@weq/agentlab';
+import { isDefaultModelSelection, migrateLegacyAgentLab } from '@weq/agentlab';
 import {
   existsSync,
   lstatSync,
@@ -966,13 +966,25 @@ function configPlan(
           return [[key, incoming]];
         }),
       );
+      // 备份里可能是旧版内嵌 models 的 providers，先迁移成拆分后的 providers + models。
+      const migrated = migrateLegacyAgentLab({
+        providers: value.agentLab.providers,
+        models: value.agentLab.models,
+      });
       settings.agentLab = {
         providers: mergeRows(
           previous.providers,
-          value.agentLab.providers,
+          migrated.providers,
           choice.conflict,
           skipped,
           'api:llm',
+        ),
+        models: mergeRows(
+          Array.isArray(previous.models) ? previous.models : [],
+          migrated.models,
+          choice.conflict,
+          skipped,
+          'api:llm-model',
         ),
         ...(defaultModel !== undefined ? { defaultModel } : {}),
         ...(defaultVisionModel !== undefined ? { defaultVisionModel } : {}),
@@ -1540,34 +1552,38 @@ function prepare(
     const settings = record(existingConfig?.settings) ? existingConfig.settings : {};
     const agent = record(settings.agentLab) ? settings.agentLab : {};
     const voice = record(settings.voiceTranscribe) ? settings.voiceTranscribe : {};
-    const providers = Array.isArray(agent.providers) ? agent.providers.filter(record) : [];
+    const migratedAgent = migrateLegacyAgentLab({
+      providers: agent.providers,
+      models: agent.models,
+    });
+    const providers = migratedAgent.providers.filter(record);
+    const models = migratedAgent.models.filter(record);
     const providerIds = new Set(providers.map((provider) => provider.id));
     const ttsIds = new Set(
       Array.isArray(voice.ttsProviders)
         ? voice.ttsProviders.filter(record).map((provider) => provider.id)
         : [],
     );
-    const missingModel = (selection: unknown, capability = 'chat') => {
+    const missingModel = (
+      selection: unknown,
+      capability: 'chat' | 'embedding' | 'vision' = 'chat',
+    ) => {
       const inherited = isDefaultModelSelection(selection);
       const ref = inherited ? agent.defaultModel : selection;
       if (
         !record(ref) ||
+        typeof ref.providerId !== 'string' ||
         !providerIds.has(ref.providerId) ||
         typeof ref.model !== 'string' ||
         !ref.model.trim()
       )
         return true;
-      if (!inherited) return false;
-      const provider = providers.find((provider) => provider.id === ref.providerId);
-      return (
-        !Array.isArray(provider?.models) ||
-        !provider.models.some(
-          (model) =>
-            record(model) &&
-            model.id === ref.model &&
-            (!Array.isArray(model.capabilities) ||
-              (model.capabilities.includes('chat') && model.capabilities.includes(capability))),
-        )
+      return !models.some(
+        (model) =>
+          model.providerId === ref.providerId &&
+          model.id === ref.model &&
+          (!Array.isArray(model.capabilities) ||
+            (model.capabilities.includes('chat') && model.capabilities.includes(capability))),
       );
     };
     if (bundle.files.some((file) => file.path === 'settings/app.json')) {

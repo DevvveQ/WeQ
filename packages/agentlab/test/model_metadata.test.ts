@@ -64,7 +64,6 @@ it('Floway 按实际元数据读取能力、原始顺序和默认值，保存不
     id: floway.id,
     label: floway.display_name,
     capabilities: ['chat', 'vision'],
-    reasoningEfforts: ['low', 'high', 'max'],
     metadata: {
       reasoning: {
         mandatory: true,
@@ -80,9 +79,8 @@ it('Floway 按实际元数据读取能力、原始顺序和默认值，保存不
       vendor: 'custom',
       baseUrl: 'https://fixture.invalid/v1',
       apiKey: 'fixture',
-      models: [model!],
-    }).models[0]!.metadata,
-  ).toEqual(model!.metadata);
+    }).id,
+  ).toBe('p');
 });
 
 it('基础目录不再按名称猜测；缺失、null 与 false 各自保留', () => {
@@ -188,7 +186,7 @@ it.each([
   const [model] = parseModelList([raw]);
   expect(model!.metadata!.reasoning.controls[0]!.kind).toBe('effort');
   expect(model!.metadata!.raw).toEqual(raw);
-  expect(model!.reasoningEfforts).not.toEqual(['low', 'medium', 'high']);
+  expect(model).not.toHaveProperty('reasoningEfforts');
 });
 
 it('Ollama 布尔开关不字符串化，预算与自适应不是命名档位', () => {
@@ -200,7 +198,6 @@ it('Ollama 布尔开关不字符串化，预算与自适应不是命名档位', 
       chat: { reasoning: { budget_tokens: { min: 128, max: 4096 }, adaptive: true } },
     },
   ]);
-  expect(model!.reasoningEfforts).toEqual([]);
   expect(model!.metadata!.reasoning.controls).toEqual([
     { kind: 'toggle', source: 'thinking.values', values: [false, true], default: true },
     { kind: 'budget', source: 'chat.reasoning.budget_tokens', min: 128, max: 4096 },
@@ -228,7 +225,6 @@ it('LM Studio 使用 key、原生 off/on 及默认值；OpenRouter null 不当�
       reasoning: { controls: [{ kind: 'toggle', values: ['off', 'on'], default: 'on' }] },
     },
   });
-  expect(models[0]!.reasoningEfforts).toEqual([]);
   expect(models[1]!.metadata!.reasoning.controls[0]!.values).toBeNull();
 });
 
@@ -245,7 +241,6 @@ it('原生命名档位保留在元数据，不因同名就当作兼容 API effor
     values: ['low', 'high'],
     default: 'high',
   });
-  expect(model!.reasoningEfforts).toEqual([]);
 });
 
 it('分页只访问配置端点，保留别名与元数据', async () => {

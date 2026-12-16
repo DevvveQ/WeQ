@@ -5,9 +5,9 @@ const data: Record<string, unknown> = {
       id: 'synthetic',
       name: '合成服务',
       baseUrl: 'https://synthetic.invalid',
-      models: [{ id: 'chat', capabilities: ['chat'] }],
     },
   ],
+  listAgentLabModels: [{ id: 'chat', providerId: 'synthetic', capabilities: ['chat'] }],
   getAgentLabDefaultModel: {
     ref: { providerId: 'synthetic', model: 'chat' },
     available: true,

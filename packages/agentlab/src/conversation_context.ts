@@ -118,7 +118,7 @@ export class ConversationContextCompactor {
       endpoint.requestProperties?.maxOutputTokens ?? DEFAULT_MODEL_MAX_OUTPUT_TOKENS;
     const reasoningEnabled =
       Boolean(endpoint.reasoningEffort && endpoint.reasoningEffort !== 'off') ||
-      (endpoint.reasoningEfforts?.length ?? 0) > 0;
+      Boolean(endpoint.thinking?.levels.some((level) => level !== 'off'));
     const maxOutput = reasoningEnabled
       ? Math.max(
           summaryTokens,

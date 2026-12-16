@@ -398,6 +398,7 @@ export class WeqBackupService {
     return {
       hasApi:
         api.agentLab.providers.length > 0 ||
+        (Array.isArray(api.agentLab.models) && api.agentLab.models.length > 0) ||
         api.agentLab.defaultModel !== null ||
         api.agentLab.defaultVisionModel !== null ||
         api.agentLab.defaultEmbeddingModel !== null ||

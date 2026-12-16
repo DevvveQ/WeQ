@@ -84,8 +84,21 @@ export interface ModelBudgets {
   hydration: ModelHydrationBudgets;
 }
 
+/** 思考参数格式（与 MaiBot 四种模式一致）。 */
+export type AgentLabThinkingMode =
+  | 'thinking_type'
+  | 'enable_thinking'
+  | 'reasoning_effort_nested'
+  | 'reasoning_effort';
+
+/** 结构化的模型思考配置：mode 决定请求字段写法，levels 从低到高。 */
+export interface AgentLabThinkingConfig {
+  mode: AgentLabThinkingMode;
+  /** `off` 表示支持关闭，`on` 表示纯开关型开启；其余为命名档位。 */
+  levels: string[];
+}
+
 export interface AgentLabProviderModel {
-  reasoningEfforts?: string[];
   metadata?: ModelMetadata;
   overrides?: {
     capabilities?: AgentLabModelCapability[];
@@ -100,6 +113,14 @@ export interface AgentLabProviderModel {
   capabilities: AgentLabModelCapability[];
 }
 
+/** 独立保存的模型配置，通过 providerId 引用供应商。 */
+export interface AgentLabModelConfig extends AgentLabProviderModel {
+  providerId: string;
+  thinking?: AgentLabThinkingConfig;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AgentLabProviderConfig {
   id: string;
   /** 用户可改的显示名 */
@@ -110,7 +131,6 @@ export interface AgentLabProviderConfig {
   apiKey: string;
   /** 模型请求总期限（毫秒）；缺省使用各功能的默认时限。 */
   timeoutMs?: number;
-  models: AgentLabProviderModel[];
   createdAt: number;
   updatedAt: number;
 }
@@ -181,9 +201,9 @@ export interface AgentLabModelOutput {
 }
 
 export interface AgentLabEndpoint {
-  /** 期望传递的思考强度（'off' 或缺省不传；'lowest' 自动选模型支持的最低档）。 */
+  /** 期望传递的思考强度（'off' 关闭/不传；'lowest' 选模型支持的首个非 off 档位）。 */
   reasoningEffort?: string;
-  reasoningEfforts?: string[];
+  thinking?: AgentLabThinkingConfig;
   requestProperties?: ModelRequestProperties;
   baseUrl: string;
   apiKey: string;

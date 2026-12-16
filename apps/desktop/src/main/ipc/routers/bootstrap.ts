@@ -2897,56 +2897,6 @@ export const bootstrapRouter = router({
         baseUrl: z.string().min(1),
         apiKey: z.string(),
         timeoutMs: z.number().int().min(1).max(2_147_483_647).nullish(),
-        models: z
-          .array(
-            z.object({
-              id: z.string().min(1),
-              label: z.string().optional(),
-              capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])),
-              reasoningEfforts: z.array(z.string().min(1).max(64)).max(32).optional(),
-              overrides: z
-                .object({
-                  capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])).optional(),
-                  reasoning: z.boolean().optional(),
-                  request: modelRequestPropertiesSchema.optional(),
-                })
-                .optional(),
-              metadata: z
-                .object({
-                  capabilities: z.object({
-                    chat: z.enum(['supported', 'unsupported', 'unknown']),
-                    embedding: z.enum(['supported', 'unsupported', 'unknown']),
-                    vision: z.enum(['supported', 'unsupported', 'unknown']),
-                  }),
-                  reasoning: z.object({
-                    supported: z.boolean().optional(),
-                    mandatory: z.boolean().optional(),
-                    controls: z.array(
-                      z.object({
-                        kind: z.enum(['effort', 'toggle', 'budget', 'adaptive']),
-                        source: z.string(),
-                        values: z
-                          .array(z.union([z.string(), z.number(), z.boolean()]))
-                          .nullable()
-                          .optional(),
-                        default: z
-                          .union([z.string(), z.number(), z.boolean()])
-                          .nullable()
-                          .optional(),
-                        min: z.number().optional(),
-                        max: z.number().optional(),
-                      }),
-                    ),
-                  }),
-                  raw: z.record(z.unknown()),
-                  source: z.string(),
-                  fetchedAt: z.number(),
-                  error: z.string().optional(),
-                })
-                .optional(),
-            }),
-          )
-          .default([]),
       }),
     )
     .mutation(({ input }) => {
@@ -2958,6 +2908,80 @@ export const bootstrapRouter = router({
     .mutation(({ input }) => {
       return requireBootstrap().agentLabConfig.deleteProvider(input.id);
     }),
+
+  listAgentLabModels: procedure
+    .input(z.object({ providerId: z.string().min(1).optional() }).optional())
+    .query(({ input }) => {
+      return requireBootstrap().agentLabConfig.listModels(input?.providerId);
+    }),
+
+  saveAgentLabModel: procedure
+    .input(
+      z.object({
+        providerId: z.string().min(1),
+        id: z.string().min(1),
+        label: z.string().optional(),
+        capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])),
+        thinking: z
+          .object({
+            mode: z.enum([
+              'thinking_type',
+              'enable_thinking',
+              'reasoning_effort_nested',
+              'reasoning_effort',
+            ]),
+            levels: z.array(z.string().min(1).max(64)).min(1).max(32),
+          })
+          .optional(),
+        overrides: z
+          .object({
+            capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])).optional(),
+            reasoning: z.boolean().optional(),
+            request: modelRequestPropertiesSchema.optional(),
+          })
+          .optional(),
+        metadata: z
+          .object({
+            capabilities: z.object({
+              chat: z.enum(['supported', 'unsupported', 'unknown']),
+              embedding: z.enum(['supported', 'unsupported', 'unknown']),
+              vision: z.enum(['supported', 'unsupported', 'unknown']),
+            }),
+            reasoning: z.object({
+              supported: z.boolean().optional(),
+              mandatory: z.boolean().optional(),
+              controls: z.array(
+                z.object({
+                  kind: z.enum(['effort', 'toggle', 'budget', 'adaptive']),
+                  source: z.string(),
+                  values: z
+                    .array(z.union([z.string(), z.number(), z.boolean()]))
+                    .nullable()
+                    .optional(),
+                  default: z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
+                  min: z.number().optional(),
+                  max: z.number().optional(),
+                }),
+              ),
+            }),
+            raw: z.record(z.unknown()),
+            source: z.string(),
+            fetchedAt: z.number(),
+            error: z.string().optional(),
+          })
+          .optional(),
+      }),
+    )
+    .mutation(({ input }) => requireBootstrap().agentLabConfig.saveModel(input)),
+
+  deleteAgentLabModel: procedure
+    .input(
+      z.object({
+        providerId: z.string().min(1),
+        model: z.string().min(1),
+      }),
+    )
+    .mutation(({ input }) => requireBootstrap().agentLabConfig.deleteModel(input)),
 
   /** 「测试连通性」：使用表单当前的服务地址、认证、模型和用途。 */
   testAgentLabProvider: procedure

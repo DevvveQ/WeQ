@@ -1,6 +1,11 @@
-const DEFAULT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+import { thinkingLevelLabel } from '@weq/agentlab/thinking';
 
-/** 仅供界面选择。空数组表示模型明确没有兼容档位，缺少声明时才提供通用选项。 */
-export function reasoningEffortOptions(model?: { reasoningEfforts?: string[] } | null) {
-  return model ? (model.reasoningEfforts ?? DEFAULT_EFFORTS) : [];
+/** 模型真实支持的思考档位（来自模型配置的 thinking.levels）；无配置返回空数组。 */
+export function reasoningEffortOptions(model?: { thinking?: { levels?: string[] } } | null) {
+  return model?.thinking?.levels ?? [];
+}
+
+/** 档位显示文案：off → 关闭，on → 开启，其余原样。 */
+export function effortOptionLabel(level: string) {
+  return thinkingLevelLabel(level);
 }

@@ -412,12 +412,22 @@ it('默认引用的恢复预览使用实际默认配置，失效能力会警告�
     vendor: 'custom',
     baseUrl: 'https://synthetic.invalid',
     apiKey: 'synthetic',
-    models: [{ id: 'chat', capabilities: ['chat' as const] }],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const chatModel = {
+    providerId: provider.id,
+    id: 'chat',
+    capabilities: ['chat' as const],
     createdAt: 1,
     updatedAt: 1,
   };
   f.config.setSettings({
-    agentLab: { providers: [provider], defaultModel: { providerId: provider.id, model: 'chat' } },
+    agentLab: {
+      providers: [provider],
+      models: [chatModel],
+      defaultModel: { providerId: provider.id, model: 'chat' },
+    },
   });
   f.config.migrateSharedAccountPreferences(f.source);
   const snapshot = f.service.snapshot(
@@ -432,7 +442,8 @@ it('默认引用的恢复预览使用实际默认配置，失效能力会警告�
   ).not.toContain('意图／画像／推荐回复');
   f.config.setSettings({
     agentLab: {
-      providers: [{ ...provider, models: [{ id: 'chat', capabilities: ['embedding'] }] }],
+      providers: [provider],
+      models: [{ ...chatModel, capabilities: ['embedding' as const] }],
     },
   });
   expect(

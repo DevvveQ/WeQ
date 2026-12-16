@@ -161,8 +161,15 @@ beforeEach(() => {
     'bootstrap.getLocalEngine': { available: true, models: [] },
     'bootstrap.localModelResources': { selected: { intent: 'auto' } },
     'bootstrap.getAgentLabDefaultModel': { ref: null, available: false },
-    'bootstrap.listAgentLabProviders': [
-      { id: 'synthetic', name: '合成服务', models: [{ id: 'model', label: '合成模型' }] },
+    'bootstrap.listAgentLabProviders': [{ id: 'synthetic', name: '合成服务' }],
+    'bootstrap.listAgentLabModels': [
+      {
+        id: 'model',
+        providerId: 'synthetic',
+        label: '合成模型',
+        capabilities: ['chat'],
+        thinking: { mode: 'reasoning_effort', levels: ['low', 'high'] },
+      },
     ],
   };
   state.save.mockReset().mockImplementation(async (patch) => ({

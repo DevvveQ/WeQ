@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentLabUsage } from '@weq/agentlab';
+import type { AgentLabModelConfig, AgentLabUsage } from '@weq/agentlab';
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -27,16 +27,36 @@ function fixture() {
     reload: () => new AgentLabConfigService(new UserConfigService(platform)),
   };
 }
+type ProviderSpec = {
+  id: string;
+  name: string;
+  vendor: string;
+  baseUrl: string;
+  apiKey: string;
+  timeoutMs?: number | null;
+};
+type ModelSpec = Omit<AgentLabModelConfig, 'providerId' | 'createdAt' | 'updatedAt'> & {
+  capabilities: AgentLabModelConfig['capabilities'];
+};
+
+/** 分别保存服务商连接与模型配置，返回拆分后的 provider + models。 */
+function save(service: AgentLabConfigService, provider: ProviderSpec, models: ModelSpec[] = []) {
+  service.saveProvider(provider);
+  for (const model of models) service.saveModel({ ...model, providerId: provider.id });
+}
 describe('多 provider 持久化与调用隔离', () => {
   it('API 缺省值独立补充未声明字段，不覆盖模型值，清空输出只移除该兜底', () => {
     const f = fixture();
-    f.service.saveProvider({
-      id: 'p',
-      name: '合成',
-      vendor: 'openai-compatible',
-      baseUrl: 'https://synthetic.invalid',
-      apiKey: '',
-      models: [
+    save(
+      f.service,
+      {
+        id: 'p',
+        name: '合成',
+        vendor: 'openai-compatible',
+        baseUrl: 'https://synthetic.invalid',
+        apiKey: '',
+      },
+      [
         { id: 'missing', capabilities: ['chat'] },
         {
           id: 'known-window',
@@ -49,7 +69,7 @@ describe('多 provider 持久化与调用隔离', () => {
           overrides: { request: { maxOutputTokens: 64_000 } },
         },
       ],
-    });
+    );
     const props = (model: string) =>
       f.reload().resolveEndpoint({ providerId: 'p', model }).requestProperties;
     expect(props('missing')).toEqual({
@@ -93,28 +113,28 @@ describe('多 provider 持久化与调用隔离', () => {
       `${input.baseUrl}/models`,
       expect.objectContaining({ method: 'GET' }),
     );
-    f.service.saveProvider({
-      ...input,
-      id: 'p',
-      name: 'p',
-      models: models.map((model) => ({
+    save(
+      f.service,
+      { ...input, id: 'p', name: 'p' },
+      models.map((model) => ({
         ...model,
-        reasoningEfforts: ['manual'],
+        thinking: { mode: 'reasoning_effort', levels: ['manual'] },
         overrides: { reasoning: true, request: { contextWindowTokens: 8192 } },
       })),
-    });
-    const saved = f.reload().getProvider('p')!.models[0]!;
+    );
+    const saved = f.reload().getModel('p', 'alias')!;
     expect(saved).toMatchObject({
-      reasoningEfforts: ['manual'],
+      thinking: { mode: 'reasoning_effort', levels: ['manual'] },
       overrides: { reasoning: true },
       metadata: {
         raw,
         reasoning: { controls: [{ default: 'custom', values: ['low', 'custom'] }] },
       },
     });
-    expect(
-      f.reload().resolveEndpoint({ providerId: 'p', model: 'alias' }).reasoningEfforts,
-    ).toEqual(['manual']);
+    expect(f.reload().resolveEndpoint({ providerId: 'p', model: 'alias' }).thinking).toEqual({
+      mode: 'reasoning_effort',
+      levels: ['manual'],
+    });
     expect(
       f.reload().resolveEndpoint({ providerId: 'p', model: 'alias' }).requestProperties,
     ).toEqual({
@@ -131,8 +151,8 @@ describe('多 provider 持久化与调用隔离', () => {
       vendor: 'ollama',
       baseUrl: 'http://127.0.0.1:11434/v1',
       apiKey: '',
-      models: [{ id: 'test', capabilities: ['chat'] as Array<'chat'> }],
     };
+    save(f.service, spec, [{ id: 'test', capabilities: ['chat'] }]);
     f.service.saveProvider({ ...spec, timeoutMs: 42_000 });
     expect(f.service.saveProvider(spec).timeoutMs).toBe(42_000);
     f.service.saveProvider({ ...spec, timeoutMs: null });
@@ -166,7 +186,11 @@ describe('多 provider 持久化与调用隔离', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
       capabilities: [],
-      reasoning: { status: 'supported', reasoning: { controls: [{ values: ['low', 'custom'] }] } },
+      reasoning: {
+        status: 'supported',
+        reasoning: { controls: [{ values: ['low', 'custom'] }] },
+        thinking: { mode: 'reasoning_effort', levels: ['low', 'custom'] },
+      },
     });
     expect(f.service.listProviders()).toEqual([]);
   });
@@ -226,8 +250,8 @@ describe('多 provider 持久化与调用隔离', () => {
       vendor: 'custom',
       baseUrl: 'https://synthetic.invalid',
       apiKey: 'synthetic',
-      models: [{ id: 'model', capabilities: ['chat' as const] }],
     };
+    save(f.service, provider, [{ id: 'model', capabilities: ['chat'] }]);
     f.service.saveProvider({ ...provider, timeoutMs: 600_000 });
     const ref = { providerId: 'slow', model: 'model' };
     expect(f.reload().resolveEndpoint(ref).timeoutMs).toBe(600_000);
@@ -240,18 +264,21 @@ describe('多 provider 持久化与调用隔离', () => {
   });
   it('聊天、视觉、向量默认独立解析，纯向量模型无需聊天能力且跨重启保留', () => {
     const f = fixture();
-    f.service.saveProvider({
-      id: 'separate',
-      name: '合成服务',
-      vendor: 'custom',
-      baseUrl: 'https://synthetic.invalid/v1',
-      apiKey: 'synthetic',
-      models: [
+    save(
+      f.service,
+      {
+        id: 'separate',
+        name: '合成服务',
+        vendor: 'custom',
+        baseUrl: 'https://synthetic.invalid/v1',
+        apiKey: 'synthetic',
+      },
+      [
         { id: 'chat', capabilities: ['chat'] },
         { id: 'vision', capabilities: ['vision'] },
         { id: 'embedding', capabilities: ['embedding'] },
       ],
-    });
+    );
     const chat = { providerId: 'separate', model: 'chat' };
     const vision = { providerId: 'separate', model: 'vision' };
     const embedding = { providerId: 'separate', model: 'embedding' };
@@ -278,12 +305,9 @@ describe('多 provider 持久化与调用隔离', () => {
     expect(f.reload().resolveEndpoint({ useDefault: true }, 'embedding').model).toBe('embedding');
     expect(() => f.service.setDefaultEmbeddingModel(chat)).toThrow('向量');
     expect(f.reload().getDefaultEmbeddingModelStatus().ref).toEqual(embedding);
-    f.service.saveProvider({
-      ...f.service.getProvider('separate')!,
-      models: [{ id: 'chat', capabilities: ['chat'] }],
-    });
+    f.service.deleteModel(embedding);
     expect(f.reload().getDefaultEmbeddingModelStatus()).toMatchObject({
-      ref: embedding,
+      ref: null,
       available: false,
     });
     expect(f.service.setDefaultEmbeddingModel(null)).toEqual({
@@ -297,17 +321,20 @@ describe('多 provider 持久化与调用隔离', () => {
 
   it('显式默认按调用时的全局选择解析，旧显式模型不跟随修改', () => {
     const f = fixture();
-    f.service.saveProvider({
-      id: 'synthetic',
-      name: '合成服务',
-      vendor: 'custom',
-      baseUrl: 'https://synthetic.invalid/v1',
-      apiKey: 'synthetic-key',
-      models: [
+    save(
+      f.service,
+      {
+        id: 'synthetic',
+        name: '合成服务',
+        vendor: 'custom',
+        baseUrl: 'https://synthetic.invalid/v1',
+        apiKey: 'synthetic-key',
+      },
+      [
         { id: 'first', capabilities: ['chat', 'vision', 'embedding'] },
         { id: 'second', capabilities: ['chat'] },
       ],
-    });
+    );
     const first = { providerId: 'synthetic', model: 'first' };
     f.service.setDefaultModel(first);
     f.service.setDefaultVisionModel(first);
@@ -343,9 +370,8 @@ describe('多 provider 持久化与调用隔离', () => {
       vendor: 'custom',
       baseUrl: 'https://synthetic.invalid/v1',
       apiKey: 'synthetic-key',
-      models: [{ id: 'chat-model', capabilities: ['chat' as const] }],
     };
-    f.service.saveProvider(provider);
+    save(f.service, provider, [{ id: 'chat-model', capabilities: ['chat'] }]);
     expect(f.service.getDefaultModelStatus().ref).toBeNull();
     const ref = { providerId: provider.id, model: 'chat-model' };
     expect(f.service.setDefaultModel(ref)).toEqual({ ref, available: true, error: null });
@@ -374,12 +400,11 @@ describe('多 provider 持久化与调用隔离', () => {
       vendor: 'custom',
       baseUrl: 'https://synthetic.invalid/v1',
       apiKey: 'synthetic-key',
-      models: [
-        { id: 'chat', capabilities: ['chat' as const] },
-        { id: 'embedding', capabilities: ['embedding' as const] },
-      ],
     };
-    f.service.saveProvider(provider);
+    save(f.service, provider, [
+      { id: 'chat', capabilities: ['chat'] },
+      { id: 'embedding', capabilities: ['embedding'] },
+    ]);
     for (const ref of [
       { providerId: 'missing', model: 'chat' },
       { providerId: 'synthetic', model: 'missing' },
@@ -390,33 +415,42 @@ describe('多 provider 持久化与调用隔离', () => {
     }
     const ref = { providerId: 'synthetic', model: 'chat' };
     f.service.setDefaultModel(ref);
-    f.service.saveProvider({ ...provider, models: [provider.models[1]!] });
-    expect(f.reload().getDefaultModelStatus()).toMatchObject({ ref, available: false });
-    expect(() => f.reload().resolveDefaultEndpoint()).toThrow('模型');
+    f.service.deleteModel(ref);
+    expect(f.reload().getDefaultModelStatus()).toMatchObject({ ref: null, available: false });
+    expect(f.reload().getDefaultModelStatus().ref).toBeNull();
+    f.service.saveModel({ providerId: 'synthetic', id: 'chat', capabilities: ['chat'] });
+    f.service.setDefaultModel(ref);
     f.service.deleteProvider(provider.id);
-    expect(f.reload().getDefaultModelStatus()).toMatchObject({ ref, available: false });
-    expect(() => f.reload().resolveDefaultEndpoint()).toThrow('服务商');
+    expect(f.reload().getDefaultModelStatus()).toMatchObject({ ref: null, available: false });
+    expect(f.reload().getProvider(provider.id)).toBeNull();
+    expect(f.reload().getModel('synthetic', 'chat')).toBeNull();
+    expect(f.reload().getModel('synthetic', 'embedding')).toBeNull();
     expect(f.service.setDefaultModel(null).ref).toBeNull();
   });
   it('同名、同厂商、同模型的不同端点和密钥重启后仍按 providerId 分别解析', () => {
     const f = fixture();
-    const base = {
-      name: 'Synthetic Provider',
-      vendor: 'openai-compatible',
-      models: [{ id: 'shared-model', capabilities: ['chat' as const] }],
-    };
-    f.service.saveProvider({
-      ...base,
-      id: 'legacy-provider',
-      baseUrl: 'https://one.example.invalid/v1',
-      apiKey: 'synthetic-first',
-    });
-    f.service.saveProvider({
-      ...base,
-      id: 'new-provider',
-      baseUrl: 'https://two.example.invalid/v1',
-      apiKey: 'synthetic-second',
-    });
+    const base = { name: 'Synthetic Provider', vendor: 'openai-compatible' };
+    const model = { id: 'shared-model', capabilities: ['chat' as const] };
+    save(
+      f.service,
+      {
+        ...base,
+        id: 'legacy-provider',
+        baseUrl: 'https://one.example.invalid/v1',
+        apiKey: 'synthetic-first',
+      },
+      [model],
+    );
+    save(
+      f.service,
+      {
+        ...base,
+        id: 'new-provider',
+        baseUrl: 'https://two.example.invalid/v1',
+        apiKey: 'synthetic-second',
+      },
+      [model],
+    );
     const reopened = f.reload();
     expect(reopened.listProviders()).toHaveLength(2);
     expect(
@@ -447,6 +481,8 @@ describe('多 provider 持久化与调用隔离', () => {
     expect(edited.deleteProvider('new-provider')).toBe(true);
     expect(f.reload().getProvider('legacy-provider')?.name).toBe('改名仍保留引用');
     expect(f.reload().getProvider('new-provider')).toBeNull();
+    expect(f.reload().getModel('new-provider', 'shared-model')).toBeNull();
+    expect(f.reload().getModel('legacy-provider', 'shared-model')).not.toBeNull();
   });
 
   it('同地址不同密钥及语音提供方都可并存，不把模型列表补回或并入其他配置', () => {
@@ -455,15 +491,13 @@ describe('多 provider 持久化与调用隔离', () => {
       name: '同地址',
       vendor: 'openai-compatible',
       baseUrl: 'https://one.example.invalid/v1',
-      models: [{ id: 'model-a', capabilities: ['chat' as const] }],
     };
-    f.service.saveProvider({ ...base, id: 'a', apiKey: 'synthetic-a' });
-    f.service.saveProvider({
-      ...base,
-      id: 'b',
-      apiKey: 'synthetic-b',
-      models: [{ id: 'model-b', capabilities: ['embedding'] }],
-    });
+    save(f.service, { ...base, id: 'a', apiKey: 'synthetic-a' }, [
+      { id: 'model-a', capabilities: ['chat'] },
+    ]);
+    save(f.service, { ...base, id: 'b', apiKey: 'synthetic-b' }, [
+      { id: 'model-b', capabilities: ['embedding'] },
+    ]);
     f.config.setSettings({
       voiceTranscribe: {
         ttsProviders: ['voice-a', 'voice-b'].map((id) => ({
@@ -478,9 +512,60 @@ describe('多 provider 持久化与调用隔离', () => {
       },
     });
     const reopened = f.reload();
-    expect(reopened.getProvider('a')?.models.map((model) => model.id)).toEqual(['model-a']);
-    expect(reopened.getProvider('b')?.models.map((model) => model.id)).toEqual(['model-b']);
+    expect(reopened.listModels('a').map((model) => model.id)).toEqual(['model-a']);
+    expect(reopened.listModels('b').map((model) => model.id)).toEqual(['model-b']);
     expect(reopened.getTtsProvider('voice-a')?.apiKey).toBe('synthetic-voice-a');
     expect(reopened.getTtsProvider('voice-b')?.apiKey).toBe('synthetic-voice-b');
+  });
+  it('旧版 provider 内嵌模型在读取时迁移为独立 models，迁移幂等且引用保留', () => {
+    const f = fixture();
+    f.config.write({
+      settings: {
+        agentLab: {
+          providers: [
+            {
+              id: 'legacy',
+              name: '旧版',
+              vendor: 'openai-compatible',
+              baseUrl: 'https://legacy.invalid/v1',
+              apiKey: 'k',
+              models: [
+                {
+                  id: 'm',
+                  capabilities: ['chat'],
+                  reasoningEfforts: ['low', 'high'],
+                },
+              ],
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+          defaultModel: { providerId: 'legacy', model: 'm' },
+          defaultVisionModel: null,
+          defaultEmbeddingModel: null,
+          defaultVisionReasoningEffort: 'off',
+          defaultContextWindowTokens: 128_000,
+          defaultMaxOutputTokens: 32_000,
+        } as never,
+      },
+    });
+    const service = f.reload();
+    expect(service.listProviders()[0]).not.toHaveProperty('models');
+    expect(service.listModels()).toEqual([
+      expect.objectContaining({
+        providerId: 'legacy',
+        id: 'm',
+        capabilities: ['chat'],
+        thinking: { mode: 'reasoning_effort', levels: ['low', 'high'] },
+      }),
+    ]);
+    expect(service.getDefaultModel()).toEqual({ providerId: 'legacy', model: 'm' });
+    // 再次读取不会重复生成模型
+    const again = f.reload();
+    expect(again.listModels()).toHaveLength(1);
+    expect(again.resolveEndpoint({ providerId: 'legacy', model: 'm' }).thinking).toEqual({
+      mode: 'reasoning_effort',
+      levels: ['low', 'high'],
+    });
   });
 });
