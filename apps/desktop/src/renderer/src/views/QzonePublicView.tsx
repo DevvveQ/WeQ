@@ -765,11 +765,7 @@ const PublicFeedCard = memo(function PublicFeedCard({
           }
         >
           <p className="weq-qzn-status">
-            {view.likeCount === 0
-              ? '还没有人点赞'
-              : view.likeCount === null
-                ? '暂无法查看点赞名单'
-                : `共 ${view.likeCount} 人点赞，暂无法查看名单`}
+            {view.likeCount === 0 ? '还没有人点赞' : '暂无法查看点赞名单'}
           </p>
         </QzoneLikesPopover>
         <button

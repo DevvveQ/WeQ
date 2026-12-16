@@ -213,8 +213,6 @@ export function RedPacketPanel({
   const coverText = passwordOn ? password : wishing;
   const coverPlaceholder = passwordOn ? '输入口令' : '恭喜发财';
   const coverSrc = resourceUrl('img', passwordOn ? 'password_bag.png' : 'normal_bag.png');
-  // 封面 / 预览上展示的始终是**合计**（等额私聊时合计就等于输入金额）。
-  const previewAmount = totalAmount;
 
   // 切换类型时封面上的字会换成另一个字段（祝福语 ↔ 口令），不经过 onChange，
   // 所以补一个跟着字走的 effect；输入时 onChange 里那次重算负责**立刻**反馈。
@@ -429,19 +427,6 @@ export function RedPacketPanel({
                 if (event.key === 'Enter') event.preventDefault();
               }}
             />
-          </div>
-          <div className={cn('redpacket-preview-meta')}>
-            <span className={cn('redpacket-preview-amount')}>
-              ¥
-              <span className="weq-number weq-number-inherit">
-                {formatFen(previewAmount > 0 ? previewAmount : 0)}
-              </span>
-            </span>
-            {group ? (
-              <span className={cn('redpacket-preview-count')}>
-                <span className="weq-number weq-number-inherit">{totalNum}</span> 个
-              </span>
-            ) : null}
           </div>
           <p className={cn('redpacket-cover-hint')}>
             {passwordOn ? '口令就写在封面这行字里' : '封面上的字可以直接点着改'}

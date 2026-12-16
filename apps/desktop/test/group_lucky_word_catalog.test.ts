@@ -1,14 +1,42 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { GroupLuckyWordDialog } from '../src/renderer/src/components/GroupLuckyWordDialog';
 
+const state = vi.hoisted(() => {
+  const toast = { push: vi.fn() };
+  const utils = {
+    account: { qqActions: { luckyWordList: { invalidate: vi.fn() } } },
+  };
+  return {
+    binding: null as { expectedAccountUin: string; expectedAccountConfigId: string } | null,
+    available: true,
+    toast,
+    utils,
+    list: vi.fn(),
+    setting: vi.fn(),
+  };
+});
 vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
-  useQQWriteSession: () => ({ binding: null }),
+  useQQWriteSession: () => ({
+    binding: state.binding,
+    available: state.available,
+    availabilityPending: false,
+  }),
 }));
-vi.mock('../src/renderer/src/trpc/client', () => ({ trpc: { useUtils: () => ({}) } }));
-vi.mock('../src/renderer/src/components/Toast.shared', () => ({ useToastApi: () => ({}) }));
+vi.mock('../src/renderer/src/trpc/client', () => ({
+  client: {
+    account: {
+      qqActions: {
+        luckyWordList: { query: state.list },
+        luckyWordSetting: { mutate: state.setting },
+      },
+    },
+  },
+  trpc: { useUtils: () => state.utils },
+}));
+vi.mock('../src/renderer/src/components/Toast.shared', () => ({ useToastApi: () => state.toast }));
 vi.mock('../src/renderer/src/components/ProfileDetailSurface', () => ({
   ProfileDetailSurface: ({ children }: { children: ReactNode }) => children,
 }));
@@ -16,6 +44,12 @@ vi.mock('../src/renderer/src/lib/resourceUrl', () => ({
   resourceUrl: (url: string) => url,
   dressUrl: (url: string) => url,
 }));
+
+beforeEach(() => {
+  state.binding = null;
+  state.available = true;
+  vi.clearAllMocks();
+});
 
 it('离线浏览本地目录，按主段切换预览并在换词时重置进度', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -52,6 +86,69 @@ it('离线浏览本地目录，按主段切换预览并在换词时重置进度'
     expect(preview()).toContain('/item/1/pic-8.png');
   } finally {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('首次读取失败只显示面板错误，已有快照的后台刷新失败才提示 Toast', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  state.binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  state.list.mockRejectedValueOnce(new Error('合成首次读取失败'));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const flush = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  try {
+    await act(async () => {
+      root.render(
+        createElement(GroupLuckyWordDialog, {
+          groupCode: '12345',
+          groupName: '测试群',
+          onClose: vi.fn(),
+        }),
+      );
+    });
+    await flush();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('合成首次读取失败');
+    expect(state.toast.push).not.toHaveBeenCalled();
+
+    state.list.mockResolvedValueOnce({
+      equipped: null,
+      words: [],
+      nextPos: 0,
+      closed: true,
+      memberPrivilege: 0,
+    });
+    const retry = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === '重试',
+    );
+    expect(retry).toBeDefined();
+    await act(async () => retry!.click());
+    await flush();
+    expect(host.textContent).toContain('这个群还没有启用群幸运词');
+
+    state.setting.mockResolvedValueOnce(undefined);
+    state.list.mockRejectedValueOnce(new Error('合成后台刷新失败'));
+    const enable = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === '启用群幸运词',
+    );
+    expect(enable).toBeDefined();
+    await act(async () => enable!.click());
+    await flush();
+    expect(state.toast.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: 'error',
+        title: '读取群幸运词失败',
+        summary: '合成后台刷新失败',
+      }),
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

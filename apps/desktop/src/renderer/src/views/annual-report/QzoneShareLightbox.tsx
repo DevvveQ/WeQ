@@ -241,12 +241,7 @@ export function QzoneShareLightbox({
                     className={`weq-qzshare-grid-cell${slide ? ' is-filled' : ''}`}
                     title={slide ? `第 ${slot + 1} 张：${slide.page.title}` : '空位'}
                   >
-                    {slide ? (
-                      <>
-                        <b className="weq-qzshare-grid-num">{slot + 1}</b>
-                        <span className="weq-qzshare-grid-title">{slide.page.title}</span>
-                      </>
-                    ) : null}
+                    {slide ? <b className="weq-qzshare-grid-num">{slot + 1}</b> : null}
                   </span>
                 );
               })}

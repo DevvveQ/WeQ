@@ -780,11 +780,7 @@ export function GroupInfoPanel({
           groupName={conversation.generated ? undefined : conversation.group.name}
         />
         {searching && rows.length > 0 && memberSearch?.hasMore ? (
-          <div className={cn('group-info-member-hint')}>
-            已显示 <span className="weq-number weq-number-inherit">{rows.length}</span> /{' '}
-            <span className="weq-number weq-number-inherit">{memberSearch?.total ?? 0}</span>{' '}
-            位匹配成员，继续滚动加载更多
-          </div>
+          <div className={cn('group-info-member-hint')}>继续滚动加载更多</div>
         ) : null}
         {activeError ? (
           <div className={cn('group-info-member-error')}>

@@ -234,14 +234,54 @@ it('群收款名单按成员 UID 打开并保留来源群', async () => {
       groupCode: group.code,
     }),
   );
+  expect(f.host.querySelector('.weq-group-receipt-title')?.textContent).toBe('群收款');
+  expect(f.host.querySelector('.weq-group-receipt-footer')).toBeNull();
   await act(async () => f.host.querySelector<HTMLElement>('.weq-group-receipt-card')!.click());
   capture(document.querySelector('.weq-group-receipt-dialog')!, 'receipt');
+  const dialog = document.querySelector('.weq-group-receipt-dialog')!;
+  expect(dialog.querySelector('.weq-group-receipt-dialog-tag')?.textContent).toBe('群收款');
+  expect(dialog.querySelector('.weq-group-receipt-dialog-title')).toBeNull();
   const person = buttons(document.querySelector('.weq-group-receipt-dialog')!)[0]!;
   expect(person.textContent).toContain(member.name);
   expect(person.querySelector('.weq-group-receipt-item-amount')).toBeNull();
   click(person);
   expectTarget(f.open, member.uin, group);
   expect(f.open.mock.calls[0]![0].id).toBe(member.uid);
+});
+
+it('群收款有独立标题时弹窗展示标题，页脚仅在副标题与标题不同时展示', async () => {
+  const f = await fixture(
+    h(QqGroupReceipt, {
+      detail: {
+        openPrompt: '合成收款',
+        subTitle: '合成说明',
+        receiptList: { payers: [{ uin: member.uin }] },
+      },
+      groupCode: group.code,
+    }),
+  );
+  expect(f.host.querySelector('.weq-group-receipt-title')?.textContent).toBe('合成收款');
+  expect(f.host.querySelector('.weq-group-receipt-footer')?.textContent).toBe('合成说明');
+  await act(async () => f.host.querySelector<HTMLElement>('.weq-group-receipt-card')!.click());
+  expect(
+    document.querySelector('.weq-group-receipt-dialog .weq-group-receipt-dialog-title')
+      ?.textContent,
+  ).toBe('合成收款');
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('.weq-group-receipt-dialog-close')!.click();
+  });
+
+  const same = await fixture(
+    h(QqGroupReceipt, {
+      detail: {
+        openPrompt: '合成收款',
+        subTitle: '合成收款',
+        receiptList: { payers: [{ uin: member.uin }] },
+      },
+      groupCode: group.code,
+    }),
+  );
+  expect(same.host.querySelector('.weq-group-receipt-footer')).toBeNull();
 });
 
 it.each(['group', 'c2c'] as const)(

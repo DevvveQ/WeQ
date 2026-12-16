@@ -101,7 +101,7 @@ export function GroupMemberRenameDialog({
           <input
             className="group-member-input"
             value={value}
-            placeholder="输入新的群昵称（留空 = 清除）"
+            placeholder="输入新的群昵称"
             autoFocus
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {

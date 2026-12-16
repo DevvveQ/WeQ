@@ -109,6 +109,16 @@ it('只读且没有数据时不显示入口，已知零人可聚焦或点击查�
   await act(async () => button.click());
   expect(document.querySelector('[aria-label="推的人"]')?.textContent).toContain('还没有人推过');
 });
+it('预览人数与总数相等时只显示一次人数', async () => {
+  const full: QzoneUpvotePreview = { count: 2, upvoted: false, users: value.users };
+  const view = mount(h(QzoneUpvoteAction, { value: full }));
+  await view.render();
+  const button = view.host.querySelector<HTMLButtonElement>('[aria-label="推"]')!;
+  await act(async () => button.focus());
+  const panel = document.querySelector<HTMLElement>('[aria-label="推的人"]')!;
+  expect(panel.textContent).toContain('2 人推过');
+  expect(panel.textContent).not.toContain('已显示 2 人');
+});
 it('普通说说仅可见时读取，刷新重取，原位重试保留已有计数', async () => {
   const input = {
     selfUin: '10001',

@@ -1040,18 +1040,20 @@ function NodeEditor({
         embedded && 'weq-mf-inline-editor-embedded',
       )}
     >
-      <div className="weq-mf-inline-head">
-        <CompositionButton
-          type="button"
-          className="weq-mf-sender-chip"
-          onClick={onPickSender}
-          title="修改发送人"
-        >
-          <QqAvatar uin={sender.uin} size={26} />
-          <span>{sender.name || sender.uin || '未命名'}</span>
-        </CompositionButton>
-        <span className="weq-mf-inline-hint">逐段拼内容；Ctrl/⌘ + 回车保存</span>
-      </div>
+      {embedded ? null : (
+        <div className="weq-mf-inline-head">
+          <CompositionButton
+            type="button"
+            className="weq-mf-sender-chip"
+            onClick={onPickSender}
+            title="修改发送人"
+          >
+            <QqAvatar uin={sender.uin} size={26} />
+            <span>{sender.name || sender.uin || '未命名'}</span>
+          </CompositionButton>
+          <span className="weq-mf-inline-hint">逐段拼内容；Ctrl/⌘ + 回车保存</span>
+        </div>
+      )}
 
       <MessageSegmentsEditor
         segs={segs}

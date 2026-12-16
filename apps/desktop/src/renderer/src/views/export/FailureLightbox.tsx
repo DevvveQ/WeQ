@@ -81,7 +81,7 @@ export function FailureLightbox({
               className={`weq-exp-fail-chip${filter === 'all' ? ' is-active' : ''}`}
               onClick={() => setFilter('all')}
             >
-              全部 {<span className="weq-number weq-number-inherit">{failures.length}</span>}
+              全部
             </button>
             {stages.map((s) => (
               <button

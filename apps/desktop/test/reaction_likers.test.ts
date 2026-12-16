@@ -70,7 +70,8 @@ function fixture() {
     act(() => root.unmount());
     host.remove();
   });
-  return { panel: document.querySelector<HTMLElement>('.reaction-likers')!, open, close };
+  const panels = document.querySelectorAll<HTMLElement>('.reaction-likers');
+  return { panel: panels[panels.length - 1]!, open, close };
 }
 
 describe('贴表情名单', () => {
@@ -149,5 +150,19 @@ describe('贴表情名单', () => {
         .dispatchEvent(new Event('scroll', { bubbles: true })),
     );
     expect(rpc.next).toHaveBeenCalledOnce();
+  });
+
+  it('非分页态不在底部重复人数，分页态保留滚动提示', () => {
+    const { panel } = fixture();
+    expect(panel.querySelector('.reaction-likers-foot')).toBeNull();
+    expect(panel.textContent).not.toContain('共 1 人');
+
+    rpc.query.mockReturnValue({
+      data: { pages: [{ items: [person] }] },
+      hasNextPage: true,
+      fetchNextPage: rpc.next,
+    });
+    const { panel: paged } = fixture();
+    expect(paged.querySelector('.reaction-likers-foot')?.textContent).toBe('滚动查看更多');
   });
 });

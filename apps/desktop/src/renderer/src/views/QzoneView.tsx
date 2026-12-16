@@ -3127,6 +3127,8 @@ function Interaction({
             )
           ) : likes.reportedTotal !== null && likes.likes.length > likes.reportedTotal ? (
             <NumericText>{`已读取 ${likes.likes.length} 人，点赞数为 ${likes.reportedTotal}，数据暂不一致`}</NumericText>
+          ) : likes.reportedTotal !== null && likes.likes.length === likes.reportedTotal ? (
+            <NumericText>{`${likes.reportedTotal} 人赞过`}</NumericText>
           ) : (
             <NumericText>{`已显示 ${likes.likes.length} 人${likes.reportedTotal === null ? '' : `，共 ${likes.reportedTotal} 人`}`}</NumericText>
           )}

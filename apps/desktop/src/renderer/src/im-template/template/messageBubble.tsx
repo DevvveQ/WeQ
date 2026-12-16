@@ -848,7 +848,7 @@ function MessageBubbleBody({
             <span>精华</span>
           </span>
         ) : null}
-        {recallText && !hideRecallTag ? (
+        {recallText && !hideRecallTag && !(isDeleted && !hideDeletedBadge) ? (
           <StatusTag
             {...statusProps}
             className={cn('weq-message-followup weq-msg-recall-tag', reeditClass)}

@@ -116,22 +116,9 @@
   grid-column: 2;
   grid-row: 2;
 }
-.ba-hero:has(> .weq-identity-link),
-.ga-ov-hero:has(> .weq-identity-link) {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
-  gap: 3px 14px;
-}
 :is(.ba-hero, .ga-ov-hero) > .weq-identity-link {
-  grid-column: 1 / -1;
-  gap: 14px;
-}
-:is(.ba-hero, .ga-ov-hero) > .weq-identity-link strong {
-  font-size: 17px;
-  color: var(--weq-fg-primary);
-}
-:is(.ba-hero-info, .ga-ov-hero-info) {
-  grid-column: 2;
+  flex: 0 0 auto;
+  gap: 0;
 }
 .group-bulletin-layout:has(> .group-bulletin-author) {
   display: grid;

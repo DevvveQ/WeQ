@@ -263,9 +263,7 @@ export function ReactionLikersPanel({
             })}
             {query.isFetchingNextPage ? <SkeletonRows rows={2} /> : null}
           </div>
-          <div className={cn('reaction-likers-foot')}>
-            {hasMore ? '滚动查看更多' : <NumericText>{`共 ${users.length} 人`}</NumericText>}
-          </div>
+          {hasMore ? <div className={cn('reaction-likers-foot')}>滚动查看更多</div> : null}
         </>
       )}
     </div>,

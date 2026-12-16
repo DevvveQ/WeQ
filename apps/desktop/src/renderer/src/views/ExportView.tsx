@@ -3071,10 +3071,7 @@ function CategoryChips({
             className={`weq-exp-chip${allActive ? ' is-on' : ''}`}
             onClick={() => onChange(new Set())}
           >
-            全部好友{' '}
-            <b>
-              <span className="weq-number weq-number-inherit">{total}</span>
-            </b>
+            全部好友
           </button>
           {items.map((c) => (
             <button
@@ -3222,10 +3219,7 @@ function CollectionScope({
               className={`weq-exp-chip${allActive ? ' is-on' : ''}`}
               onClick={() => onChange(new Set())}
             >
-              全部收藏{' '}
-              <b>
-                <span className="weq-number weq-number-inherit">{total}</span>
-              </b>
+              全部收藏
             </button>
             {kinds.map((k) => (
               <button

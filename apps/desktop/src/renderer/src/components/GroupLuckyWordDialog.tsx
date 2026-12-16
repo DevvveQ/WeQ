@@ -74,6 +74,8 @@ export function GroupLuckyWordDialog({
 
   const [tab, setTab] = useState<Tab>('group');
   const [snapshot, setSnapshot] = useState<GroupSnapshot | null>(null);
+  const snapshotRef = useRef<GroupSnapshot | null>(null);
+  snapshotRef.current = snapshot;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedWordId, setSelectedWordId] = useState<string | null>(
@@ -140,7 +142,9 @@ export function GroupLuckyWordDialog({
       if (bindingKeyRef.current !== bindingKey || sequence !== requestSeq.current) return;
       const message = errorText(cause);
       setError(message);
-      toast.push({ tone: 'error', title: '读取群幸运词失败', summary: message });
+      if (snapshotRef.current) {
+        toast.push({ tone: 'error', title: '读取群幸运词失败', summary: message });
+      }
     } finally {
       if (bindingKeyRef.current === bindingKey && sequence === requestSeq.current)
         setLoading(false);

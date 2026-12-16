@@ -193,7 +193,9 @@ export function MemberAnalyticsDialog({
             seed={member.uid}
             avatarUrl={resolveAvatar({ uin: member.uin, profileAvatarUrl: member.avatarUrl })}
           />
-          <strong>{member.name}</strong>
+          <span className="sr-only" data-privacy-sensitive>
+            {member.name}
+          </span>
         </ProfileAvatar>
         <div className="ba-hero-info">
           <span>
