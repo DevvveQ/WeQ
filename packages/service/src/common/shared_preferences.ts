@@ -24,7 +24,10 @@ export interface SharedPreferenceGroups {
   client: PreferencePatch;
   intent: Partial<Omit<IntentSenseConfig, 'conversationOverrides'>>;
   antiRecall: Partial<
-    Pick<AntiRecallConfig, 'enabled' | 'method' | 'mode' | 'recallTip' | 'notifyEnabled'>
+    Pick<
+      AntiRecallConfig,
+      'enabled' | 'method' | 'mode' | 'recallTip' | 'exemptSelfRecall' | 'notifyEnabled'
+    >
   >;
   assistant: AssistantConfig;
   dress: Partial<DressConfig>;

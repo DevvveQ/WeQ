@@ -61,6 +61,8 @@ export interface AntiRecallConfig {
   mode: 'selected' | 'all';
   /** 拦截后在本机 QQ 补插提示。 */
   recallTip?: boolean;
+  /** 本人撤回自己的消息时不拦截：QQ 保留官方「重新编辑」，WeQ 用撤回日志的原稿继续显示原文。 */
+  exemptSelfRecall?: boolean;
   /** Conversations the user chose to protect (used when `mode === 'selected'`). */
   targets: AntiRecallTarget[];
   /** 旧版通知总开关；宿主接入统一渠道后由当前渠道决定。 */
@@ -144,6 +146,7 @@ export interface AntiRecallOptions {
 const DEFAULT_CONFIG: AntiRecallConfig = {
   enabled: false,
   recallTip: false,
+  exemptSelfRecall: false,
   mode: 'all',
   method: 'database',
   targets: [],
@@ -225,6 +228,7 @@ export class AntiRecallService {
         const parsed = (raw ?? {}) as Partial<AntiRecallConfig>;
         return {
           recallTip: parsed.recallTip === true,
+          exemptSelfRecall: parsed.exemptSelfRecall === true,
           enabled: parsed.enabled === true,
           mode:
             parsed.mode === 'selected' || parsed.mode === 'all' ? parsed.mode : DEFAULT_CONFIG.mode,
@@ -423,13 +427,28 @@ export class AntiRecallService {
     kind: 'c2c' | 'group',
     conv: string,
     msgIds?: readonly bigint[],
-  ): Promise<Map<string, { revokeUid: string; senderUid: string; recallTs: number }>> {
+  ): Promise<
+    Map<string, { revokeUid: string; senderUid: string; recallTs: number; origBody?: Uint8Array }>
+  > {
     // 页面读取复用账号的同库连接；不在每页结束时关闭整个 native 连接缓存。
     const db = this.openDb();
-    const rows = await db.listRecalls(kind === 'c2c' ? ['c2c', 'dataline'] : kind, conv, msgIds);
-    const map = new Map<string, { revokeUid: string; senderUid: string; recallTs: number }>();
+    const rows = await db.listRecalls(
+      kind === 'c2c' ? ['c2c', 'dataline'] : kind,
+      conv,
+      msgIds,
+      true,
+    );
+    const map = new Map<
+      string,
+      { revokeUid: string; senderUid: string; recallTs: number; origBody?: Uint8Array }
+    >();
     for (const r of rows) {
-      map.set(r.msgid, { revokeUid: r.revokeUid, senderUid: r.senderUid, recallTs: r.recallTs });
+      map.set(r.msgid, {
+        revokeUid: r.revokeUid,
+        senderUid: r.senderUid,
+        recallTs: r.recallTs,
+        ...(r.origBody ? { origBody: r.origBody } : {}),
+      });
     }
     return map;
   }
@@ -694,6 +713,10 @@ export class AntiRecallService {
     return this.config.recallTip ? (this.session.selfUid ?? '') : undefined;
   }
 
+  private exemptSelfUid() {
+    return this.config.exemptSelfRecall && this.session.selfUid ? this.session.selfUid : undefined;
+  }
+
   private desiredTriggers() {
     const config = this.config;
     const enabled = config.enabled && (config.method ?? 'database') === 'database';
@@ -706,7 +729,13 @@ export class AntiRecallService {
     if (this.ruleSnapshot?.installed === installed && this.ruleSnapshot.config === this.config)
       return this.ruleSnapshot.rules;
     const { targets, all } = this.desiredTriggers();
-    const rules = compareAntiRecallRules(installed, targets, all, this.tipSelfUid());
+    const rules = compareAntiRecallRules(
+      installed,
+      targets,
+      all,
+      this.tipSelfUid(),
+      this.exemptSelfUid(),
+    );
     this.ruleSnapshot = { installed, config: this.config, rules };
     return rules;
   }
@@ -782,6 +811,7 @@ export class AntiRecallService {
     action: AntiRecallTriggerAction,
     expectedRevision = this.triggerRevision,
     recallTip?: boolean,
+    exemptSelfRecall?: boolean,
   ): Promise<AntiRecallStatus> {
     if (this.opts.readOnly) throw new Error('离线快照不能修改防撤回触发器。');
     if (this.applying) throw new Error('正在修改防撤回触发器。');
@@ -794,8 +824,12 @@ export class AntiRecallService {
     const signal = this.lifetimeAbort.signal;
     signal.throwIfAborted();
     assertDatabaseWritable(this.session.msgDbPath);
-    if (recallTip !== undefined && action === 'install')
-      this.saveProtection({ ...this.config, recallTip });
+    if (action === 'install' && (recallTip !== undefined || exemptSelfRecall !== undefined))
+      this.saveProtection({
+        ...this.config,
+        ...(recallTip !== undefined ? { recallTip } : {}),
+        ...(exemptSelfRecall !== undefined ? { exemptSelfRecall } : {}),
+      });
     this.applying = true;
     this.error = '';
     this.triggerWrite = withDatabasePriority(
@@ -816,6 +850,7 @@ export class AntiRecallService {
               },
               undefined,
               this.tipSelfUid(),
+              this.exemptSelfUid(),
             );
             this.installed = result.installed;
             if (result.changed && qqPid !== null && this.qqPid() === qqPid)

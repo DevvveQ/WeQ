@@ -345,6 +345,42 @@ describe('页内防撤回摘要与按需工具', () => {
       f.dispose();
     }
   });
+  it('数据库模式下可关闭本人自撤的拦截，切换时立即重写触发器', async () => {
+    fixture.status = {
+      ...fixture.status,
+      method: 'database',
+      triggerRevision: 7,
+      exemptSelfRecall: false,
+    };
+    const f = mount();
+    try {
+      const toggle = f.host.querySelector<HTMLButtonElement>(
+        '[aria-label="不拦截自己撤回的消息"]',
+      )!;
+      expect(toggle).not.toBeNull();
+      expect(f.host.textContent).toContain('仅影响你本人撤回自己发出的消息');
+      fixture.saves.mockResolvedValueOnce({ ...fixture.status, exemptSelfRecall: true });
+      await act(async () => toggle.click());
+      expect(fixture.saves).toHaveBeenCalledWith('applyTriggers', {
+        action: 'install',
+        exemptSelfRecall: true,
+        expectedRevision: 7,
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: 'live',
+      });
+    } finally {
+      f.dispose();
+    }
+  });
+  it('非数据库模式不显示「不拦截自己撤回的消息」', () => {
+    fixture.status = { ...fixture.status, method: 'weq' };
+    const f = mount();
+    try {
+      expect(f.host.querySelector('[aria-label="不拦截自己撤回的消息"]')).toBeNull();
+    } finally {
+      f.dispose();
+    }
+  });
   it('目录和详情在同一模态切换，返回保留目录，Escape 关闭后归还焦点与设置草稿', () => {
     const f = mount();
     try {

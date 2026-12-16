@@ -53,6 +53,7 @@ export async function sharedAntiRecallStatus(refreshDatabase = true): Promise<An
     settingsRevision: config.sharedPreferenceRevision(),
     enabled: value.enabled ?? false,
     recallTip: value.recallTip ?? false,
+    exemptSelfRecall: value.exemptSelfRecall ?? false,
     mode: value.mode ?? DEFAULT_ANTI_RECALL_CONFIG.mode,
     method: value.method ?? 'database',
     notifyEnabled: banner || system,
@@ -177,6 +178,7 @@ export const antiRecallRouter = router({
     .input(
       z.object({
         recallTip: z.boolean().optional(),
+        exemptSelfRecall: z.boolean().optional(),
         action: z.enum(['install', 'remove']),
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1),
@@ -190,6 +192,7 @@ export const antiRecallRouter = router({
         input.action,
         input.expectedRevision,
         input.recallTip,
+        input.exemptSelfRecall,
       );
     }),
 

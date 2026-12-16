@@ -55,7 +55,7 @@ function fixture(
   const path = join(root, 'msg.db');
   fixtureDb(path).exec(`CREATE TABLE weq_recall_log (
     msgid INTEGER PRIMARY KEY, conv TEXT, table_kind TEXT, sender_uid TEXT, revoke_uid TEXT,
-    orig_seq INTEGER, recall_ts INTEGER);`);
+    orig_seq INTEGER, recall_ts INTEGER, orig_body BLOB);`);
   const config = join(root, 'config.json');
   writeFileSync(
     config,
@@ -177,7 +177,7 @@ it('统一渠道开启但名单为空不通知；选择后以渠道为准而非�
   f.service.startMonitor();
   await turn();
   const insert = fixtureDb(f.path).prepare(
-    "INSERT INTO weq_recall_log VALUES (?, '123456', 'group', 'u_sender', 'u_revoker', ?, 1)",
+    "INSERT INTO weq_recall_log VALUES (?, '123456', 'group', 'u_sender', 'u_revoker', ?, 1, NULL)",
   );
   expect((await f.service.getStatus()).notifyEnabled).toBe(true);
   insert.run(1, 1);
@@ -213,16 +213,16 @@ it('撤回监听交付晚到的小 ID 和同秒插入的记录，历史及重复
   const f = fixture();
   const old = 9007199254740993n;
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (${old},'123456','group','u_sender','u_revoker',1,1)`);
+    (${old},'123456','group','u_sender','u_revoker',1,1,NULL)`);
   f.service.startMonitor();
   await turn();
   await poll();
   expect(f.notify).not.toHaveBeenCalled();
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (${old - 1n},'123456','group','u_sender','u_revoker',2,2)`);
+    (${old - 1n},'123456','group','u_sender','u_revoker',2,2,NULL)`);
   await poll();
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (${old - 2n},'123456','group','u_sender','u_revoker',3,2)`);
+    (${old - 2n},'123456','group','u_sender','u_revoker',3,2,NULL)`);
   await poll();
   await poll();
   expect(f.notify.mock.calls.map(([event]) => event.msgId)).toEqual([
@@ -359,10 +359,10 @@ it('监听未启动时更新配置不额外读取通知基线，启动后才建�
 it('撤回状态、列表和目录只借用账号连接，仍保留数据线合并与空会话过滤', async () => {
   const f = fixture();
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (1,'u_peer','c2c','u_sender','u_revoker',1,10),
-    (2,'u_peer','dataline','u_sender','u_revoker',2,20),
-    (3,'123456','group','u_sender','u_revoker',3,30),
-    (4,'','group','u_sender','u_revoker',4,40)`);
+    (1,'u_peer','c2c','u_sender','u_revoker',1,10,NULL),
+    (2,'u_peer','dataline','u_sender','u_revoker',2,20,NULL),
+    (3,'123456','group','u_sender','u_revoker',3,30,NULL),
+    (4,'','group','u_sender','u_revoker',4,40,NULL)`);
   expect((await f.service.getStatus()).installed).toEqual([]);
   expect((await f.service.listRecalls('c2c', 'u_peer')).map((row) => row.msgid)).toEqual([
     '2',

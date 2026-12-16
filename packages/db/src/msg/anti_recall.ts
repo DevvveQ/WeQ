@@ -115,10 +115,10 @@ export interface AntiRecallRuleStatus {
  * (below) records every recall it intercepts; {@link AntiRecallDb.listRecalls}
  * reads them so the UI can flag "this message was recalled — by whom".
  *
- * The original message itself is NOT here — the trigger cancels QQ's recall in
- * place, so the real row survives untouched in the message table and renders
- * normally. `origBody` (the pre-recall body blob) is kept in the log purely as a
- * lossless backstop and is intentionally not surfaced here.
+ * The original message itself is NOT here — for other people's recalls the
+ * trigger cancels QQ's recall in place, so the real row survives untouched.
+ * After an exempted self-recall QQ rewrites that row normally; WeQ then uses
+ * the pre-recall `origBody` kept in this log to keep rendering the original.
  */
 export interface RecallLogRow {
   /** Recalled message's 40001 (msgId), as a decimal string. */
@@ -139,6 +139,8 @@ export interface RecallLogRow {
   origSeq: string;
   /** When the recall was intercepted (unix seconds). */
   recallTs: number;
+  /** Pre-recall 40800 blob; only read by callers that explicitly opt in. */
+  origBody?: Uint8Array;
 }
 
 export interface RecallCursor {
@@ -234,7 +236,7 @@ export function expectedAntiRecallTriggers(
 }
 
 /** Map one positional `weq_recall_log` row to a {@link RecallLogRow}. */
-function mapRecallRow(r: unknown[]): RecallLogRow {
+function mapRecallRow(r: unknown[], includeOriginalBody = false): RecallLogRow {
   return {
     msgid: String(r[0]),
     conv: String(r[1]),
@@ -243,6 +245,7 @@ function mapRecallRow(r: unknown[]): RecallLogRow {
     revokeUid: String(r[4] ?? ''),
     origSeq: String(r[5] ?? ''),
     recallTs: Number(r[6] ?? 0),
+    ...(includeOriginalBody && r[7] instanceof Uint8Array ? { origBody: r[7] } : {}),
   };
 }
 
@@ -385,6 +388,7 @@ function createTriggerSql(
   spec: TableSpec,
   ids: readonly string[] | null,
   tipSelfUid?: string,
+  exemptSelfUid?: string,
 ): string | null {
   let filterClause = '';
   if (ids !== null) {
@@ -395,6 +399,15 @@ function createTriggerSql(
     if (inList === '') return null;
     filterClause = `\n  AND OLD."${spec.filterCol}" IN (${inList})`;
   }
+  const selfExemptCondition = exemptSelfUid
+    ? `OLD."40020" = ${sqlStr(exemptSelfUid)} AND ${REVOKE_UID_EXPR} = ${sqlStr(exemptSelfUid)}`
+    : undefined;
+  // 撤回者 UID 可能晚一拍才写进 40800。中间态还不能放行，但也不能先补「已拦截」
+  // 灰条——最终若确认是本人自撤，这条会和 QQ 原生的撤回灰条重复。
+  const tipExcludedCondition = exemptSelfUid
+    ? `OLD."40020" = ${sqlStr(exemptSelfUid)}
+       AND (${REVOKE_UID_EXPR} = '' OR ${REVOKE_UID_EXPR} = ${sqlStr(exemptSelfUid)})`
+    : undefined;
 
   // 关闭时保留旧 SQL 的历史注释，避免逐字比较让已有规则误报不匹配。
   return `CREATE TRIGGER ${spec.trigger}
@@ -417,7 +430,7 @@ BEGIN
     WHERE ${REVOKE_UID_EXPR} <> '' OR ${firstElemIsRecallTip()}
     ON CONFLICT(msgid) DO UPDATE SET revoke_uid = excluded.revoke_uid
     WHERE coalesce(${RECALL_LOG_TABLE}.revoke_uid, '') = '' AND excluded.revoke_uid <> '';
-${tipSelfUid !== undefined ? recallTipSql(spec, tipSelfUid) : ''}  -- ② 取消这次撤回的 UPDATE，原消息原地保留。
+${tipSelfUid !== undefined ? recallTipSql(spec, tipSelfUid, tipExcludedCondition) : ''}  -- ② 取消这次撤回的 UPDATE，原消息原地保留。
 ${
   tipSelfUid === undefined
     ? `  --    ⚠️ 灰条补插绝不能在这里做「INSERT 同表」——已验证：QQ 单事务多击 UPDATE 下，
@@ -425,7 +438,14 @@ ${
   --    所以补插灰条改由 WeQ JS 轮询 weq_recall_log 后用 appendClonedRow 完成（方案 C）。
 `
     : ''
-}  SELECT RAISE(IGNORE);
+}${
+  selfExemptCondition !== undefined
+    ? `  -- 本人撤回自己的消息：照常记录原稿后放行 QQ 的 UPDATE，让官方「重新编辑」能读到它自己
+  -- 写下的撤回灰条与原稿（47710）。只能匹配「消息作者与撤回者都等于本机账号」，
+  -- 不能只用 sender = revoker（那也会放行对方撤回自己的消息）。
+  SELECT CASE WHEN NOT (${selfExemptCondition}) THEN RAISE(IGNORE) END;`
+    : '  SELECT RAISE(IGNORE);'
+}
 END`;
 }
 
@@ -450,7 +470,7 @@ function recallTipBody(actor: '你' | '对方') {
 }
 
 // 管理员可以撤回他人消息，优先按撤回者选择文案，缺失时才用原作者。
-function recallTipSql(spec: TableSpec, selfUid: string) {
+function recallTipSql(spec: TableSpec, selfUid: string, tipExcludedCondition?: string) {
   return `  INSERT INTO ${spec.table}
     ([40001],[40002],[40003],[40005],[40006],[40008],[40009],[40010],
      [40011],[40012],[40013],[40020],[40026],[40021],[40027],[40040],[40041],
@@ -461,7 +481,9 @@ function recallTipSql(spec: TableSpec, selfUid: string) {
            CASE WHEN coalesce(nullif(revoke_uid,''), OLD.[40020]) = nullif(${sqlStr(selfUid)},'')
                 THEN ${recallTipBody('你')} ELSE ${recallTipBody('对方')} END
     FROM ${RECALL_LOG_TABLE}
-    WHERE msgid = OLD.[40001] AND OLD.[40001] < 9223372036854775807
+    WHERE msgid = OLD.[40001] AND OLD.[40001] < 9223372036854775807${
+      tipExcludedCondition ? `\n    AND NOT (${tipExcludedCondition})` : ''
+    }
     ON CONFLICT DO NOTHING;
 `;
 }
@@ -470,6 +492,7 @@ function plannedTriggers(
   targets: readonly AntiRecallTarget[],
   allConversations: boolean,
   tipSelfUid?: string,
+  exemptSelfUid?: string,
 ) {
   return TABLE_SPECS.map((spec) => {
     const ids = allConversations
@@ -479,7 +502,7 @@ function plannedTriggers(
           .map((target) => target.id);
     return {
       spec,
-      sql: createTriggerSql(spec, ids, tipSelfUid),
+      sql: createTriggerSql(spec, ids, tipSelfUid, exemptSelfUid),
       invalidScope: ids?.some((id) => sqlLiteral(id, spec.filterNumeric) === null) ?? false,
     };
   });
@@ -498,12 +521,14 @@ export function compareAntiRecallRules(
   targets: readonly AntiRecallTarget[],
   allConversations: boolean,
   tipSelfUid?: string,
+  exemptSelfUid?: string,
 ): AntiRecallRuleStatus {
   const byKind: AntiRecallRuleStatus['byKind'] = { c2c: 'none', group: 'none', dataline: 'none' };
   for (const { spec, sql, invalidScope } of plannedTriggers(
     targets,
     allConversations,
     tipSelfUid,
+    exemptSelfUid,
   )) {
     const actual = installedTrigger(installed, spec);
     if (invalidScope) byKind[spec.kind] = 'mismatch';
@@ -570,11 +595,13 @@ export class AntiRecallDb {
     kind: AntiRecallKind | readonly AntiRecallKind[],
     conv: string,
     msgIds?: readonly bigint[],
+    includeOriginalBody = false,
   ): Promise<RecallLogRow[]> {
     const kinds = [...new Set(typeof kind === 'string' ? [kind] : kind)];
     if (!kinds.length || msgIds?.length === 0) return [];
     if (!(await this.recallLogExists())) return [];
     const kindClause = `table_kind IN (${kinds.map(() => '?').join(',')})`;
+    const originalBodyColumn = includeOriginalBody ? ', orig_body' : '';
 
     if (msgIds) {
       const ids = [...new Set(msgIds)];
@@ -582,24 +609,24 @@ export class AntiRecallDb {
       for (let offset = 0; offset < ids.length; offset += 256) {
         const batch = ids.slice(offset, offset + 256);
         const rows = await this.qq.query(
-          `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts
+          `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts${originalBodyColumn}
            FROM ${RECALL_LOG_TABLE} WHERE ${kindClause} AND conv = ?
            AND msgid IN (${batch.map(() => '?').join(',')}) ORDER BY recall_ts DESC`,
           [...kinds, conv, ...batch],
         );
-        result.push(...rows.map(mapRecallRow));
+        result.push(...rows.map((row) => mapRecallRow(row, includeOriginalBody)));
       }
       return result.sort((a, b) => b.recallTs - a.recallTs);
     }
 
     const rows = await this.qq.query(
-      `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts
+      `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts${originalBodyColumn}
         FROM ${RECALL_LOG_TABLE}
         WHERE ${kindClause} AND conv = ?
         ORDER BY recall_ts DESC`,
       [...kinds, conv],
     );
-    return rows.map(mapRecallRow);
+    return rows.map((row) => mapRecallRow(row, includeOriginalBody));
   }
 
   /** 先读取可定位的撤回元数据，正文只在选中当前页后读取。 */
@@ -710,7 +737,7 @@ export class AntiRecallDb {
         LIMIT ?`,
       msgId === undefined ? [recallTs, BigInt(limit)] : [recallTs, msgId, BigInt(limit)],
     );
-    return rows.map(mapRecallRow);
+    return rows.map((row) => mapRecallRow(row));
   }
 
   /**
@@ -732,8 +759,9 @@ export class AntiRecallDb {
     beforeChange?: () => void,
     verifyInstalled?: (installed: readonly AntiRecallInstalledTrigger[]) => void,
     tipSelfUid?: string,
+    exemptSelfUid?: string,
   ): Promise<{ changed: boolean; installed: AntiRecallInstalledTrigger[] }> {
-    const planned = plannedTriggers(targets, allConversations, tipSelfUid);
+    const planned = plannedTriggers(targets, allConversations, tipSelfUid, exemptSelfUid);
     const installed = await this.status();
     verifyInstalled?.(installed);
     if (planned.some(({ sql }) => sql !== null)) await this.ensureRecallLogSchema();

@@ -164,7 +164,10 @@ export interface RecallInfo {
 }
 
 /** Conversation-level `msgId → recall log entry` map (see AntiRecallService.getRecallMap). */
-type RecallMap = Map<string, { revokeUid: string; senderUid: string; recallTs: number }>;
+type RecallMap = Map<
+  string,
+  { revokeUid: string; senderUid: string; recallTs: number; origBody?: Uint8Array }
+>;
 
 export interface RenderC2cMsg extends Omit<C2cMsg, 'elements'> {
   forwardSource?: import('./export/types').ExportedMessage['forwardSource'];
@@ -409,6 +412,14 @@ export class MsgService {
       }
       return message;
     };
+    const recalls =
+      kind === 'group' || kind === 'c2c'
+        ? await this.recallMapFor(
+            kind,
+            conversation,
+            ids.flatMap((id) => (/^\d+$/.test(id) ? [{ msgId: BigInt(id) }] : [])),
+          )
+        : undefined;
     if (kind === 'group')
       return (await this.session.groupMsgs.exportSourceRows(conversation, ids, full)).map(
         (source) => {
@@ -416,7 +427,7 @@ export class MsgService {
           return {
             ...source,
             quoteCacheOffsets: details.offsets,
-            message: metadataFor(this.renderGroupWithState(source.message), details),
+            message: metadataFor(this.renderGroupWithState(source.message, recalls), details),
           };
         },
       );
@@ -426,7 +437,7 @@ export class MsgService {
       return {
         ...source,
         quoteCacheOffsets: details.offsets,
-        message: metadataFor(this.renderC2cWithState(source.message), details),
+        message: metadataFor(this.renderC2cWithState(source.message, recalls), details),
       };
     });
   }
@@ -912,19 +923,31 @@ export class MsgService {
 
   /** {@link renderC2c} plus the computed deleted/recall state. */
   private renderC2cWithState(m: C2cMsg, recallMap?: RecallMap): RenderC2cMsg {
+    const rendered = renderC2c(m);
+    const recall = this.classifyRecall(m, recallMap);
+    const retained = recall
+      ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
+      : undefined;
     return {
-      ...renderC2c(m),
+      ...rendered,
+      ...(retained ? { elements: retained } : {}),
       deletedKind: this.classifyDeleted(m),
-      recall: this.classifyRecall(m, recallMap),
+      recall,
     };
   }
 
   /** {@link renderGroup} plus the computed deleted/recall state. */
   private renderGroupWithState(m: GroupMsg, recallMap?: RecallMap): RenderGroupMsg {
+    const rendered = renderGroup(m);
+    const recall = this.classifyRecall(m, recallMap);
+    const retained = recall
+      ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
+      : undefined;
     return {
-      ...renderGroup(m),
+      ...rendered,
+      ...(retained ? { elements: retained } : {}),
       deletedKind: this.classifyDeleted(m),
-      recall: this.classifyRecall(m, recallMap),
+      recall,
     };
   }
 
@@ -1642,7 +1665,8 @@ export class MsgService {
       afterRowId,
       limit,
     );
-    return msgs.map((m) => ({ ...renderC2c(m), rowId: m.rowId }));
+    const recallMap = await this.recallMapFor('c2c', targetUid, msgs);
+    return msgs.map((m) => ({ ...this.renderC2cWithState(m, recallMap), rowId: m.rowId }));
   }
 
   // ---- group ---------------------------------------------------------------
@@ -2023,7 +2047,8 @@ export class MsgService {
       afterRowId,
       limit,
     );
-    return msgs.map((m) => ({ ...renderGroup(m), rowId: m.rowId }));
+    const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
+    return msgs.map((m) => ({ ...this.renderGroupWithState(m, recallMap), rowId: m.rowId }));
   }
 
   /**
@@ -2113,12 +2138,13 @@ export class MsgService {
     afterRowId: bigint,
     opts: SalvageStreamOptions,
   ): AsyncGenerator<Array<RenderGroupMsg & { rowId: bigint }>> {
+    const recallMap = await this.recallMapFor('group', targetGroupCode);
     for await (const batch of this.session.groupMsgs.streamSalvageSeqlessAfterRowId(
       targetGroupCode,
       afterRowId,
       this.withRecordedSkips(targetGroupCode, 'group', opts),
     )) {
-      yield batch.map((m) => ({ ...renderGroup(m), rowId: m.rowId }));
+      yield batch.map((m) => ({ ...this.renderGroupWithState(m, recallMap), rowId: m.rowId }));
     }
   }
 
@@ -2145,12 +2171,13 @@ export class MsgService {
     afterRowId: bigint,
     opts: SalvageStreamOptions,
   ): AsyncGenerator<Array<RenderC2cMsg & { rowId: bigint }>> {
+    const recallMap = await this.recallMapFor('c2c', targetUid);
     for await (const batch of this.c2cDbFor(targetUid).streamSalvageSeqlessAfterRowId(
       this.c2cPartition(targetUid),
       afterRowId,
       this.withRecordedSkips(targetUid, 'c2c', opts),
     )) {
-      yield batch.map((m) => ({ ...renderC2c(m), rowId: m.rowId }));
+      yield batch.map((m) => ({ ...this.renderC2cWithState(m, recallMap), rowId: m.rowId }));
     }
   }
 
@@ -2356,6 +2383,30 @@ function renderC2c(m: C2cMsg): RenderC2cMsg {
 
 function renderGroup(m: GroupMsg): RenderGroupMsg {
   return { ...m, elements: toRenderElements(m.elements) };
+}
+
+/**
+ * 本人撤回自己消息且被放行时，QQ 会把行改写成撤回灰条；WeQ 仍用触发器留下的
+ * 撤回前原稿显示原消息。优先使用 weq_recall_log.orig_body（完整原文），拿不到时
+ * 退到 QQ 灰条自带的 47710 recallElements 原稿副本。
+ */
+function retainedRecallElements(
+  elements: RenderElement[],
+  origBody?: Uint8Array,
+): RenderElement[] | undefined {
+  const tip = elements.find((element) => element.type === 'grayTipRevoke');
+  if (!tip) return undefined;
+  if (origBody) {
+    const decoded = decodeBody(origBody);
+    if (decoded.length) return toRenderElements(decoded);
+  }
+  const raw = (tip.data as { recallElements?: unknown[] } | undefined)?.recallElements;
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  try {
+    return toRenderElements(raw.map((wire) => decodeElement(wire as never)));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Raw wire element: an object bearing a numeric `elementType`. */

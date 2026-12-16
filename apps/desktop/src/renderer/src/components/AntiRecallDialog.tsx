@@ -349,23 +349,27 @@ export function AntiRecallDialog({
     }
   }
 
-  async function onApplyTriggers(recallTip?: boolean): Promise<void> {
+  async function onApplyTriggers(overrides?: {
+    recallTip?: boolean;
+    exemptSelfRecall?: boolean;
+  }): Promise<void> {
     const current = mutationGuard();
     const { uin, configId } = config.data ?? {};
     const expectedRevision = status.data?.triggerRevision;
+    const hasOverrides = overrides !== undefined && Object.keys(overrides).length > 0;
     if (
       !current() ||
-      (!triggerNotice && recallTip === undefined) ||
+      (!triggerNotice && !hasOverrides) ||
       !uin ||
       !configId ||
       expectedRevision === undefined
     )
       return;
-    const action = recallTip === undefined ? triggerNotice!.action : 'install';
+    const action = hasOverrides ? 'install' : triggerNotice!.action;
     try {
       const result = await applyTriggers.mutateAsync({
         action,
-        recallTip,
+        ...(overrides ?? {}),
         expectedRevision,
         expectedAccountUin: uin,
         expectedAccountConfigId: configId,
@@ -497,7 +501,29 @@ export function AntiRecallDialog({
                 !status.data ||
                 (mode === 'selected' && !status.data.targets.length)
               }
-              onChange={(checked) => void onApplyTriggers(checked)}
+              onChange={(checked) => void onApplyTriggers({ recallTip: checked })}
+            />
+          }
+        />
+      )}
+      {method === 'database' && (
+        <Row
+          label="不拦截自己撤回的消息"
+          desc="QQ 中显示为已撤回，可重新编辑；WeQ 仍保留原文。仅影响你本人撤回自己发出的消息。"
+          control={
+            <Toggle
+              label="不拦截自己撤回的消息"
+              checked={status.data?.exemptSelfRecall ?? false}
+              disabled={
+                busy ||
+                locked ||
+                !active ||
+                !hasAccount ||
+                isStaticPcOnly ||
+                !status.data ||
+                (mode === 'selected' && !status.data.targets.length)
+              }
+              onChange={(checked) => void onApplyTriggers({ exemptSelfRecall: checked })}
             />
           }
         />
