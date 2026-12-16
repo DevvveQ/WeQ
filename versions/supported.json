@@ -3,16 +3,16 @@
     "linux-arm64": [
       {
         "version": "3.2.36",
-        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_arm64_01.deb",
-        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_arm64_01.deb",
+        "verifiedAt": "2026-12-16T23:00:40.354Z",
         "sign": {
           "ok": true,
-          "signCoreRva": 72031072,
-          "vmRva": 72884220,
+          "signCoreRva": 72152256,
+          "vmRva": 73005404,
           "vmKind": "linux-vm-entry",
           "pathUsed": "vm",
           "signLength": 48,
-          "sampleSign": "3D335F515FAD8EAEE7F2B59D465C780AD8673C7A42789E5E969A478A42447A5622BF24D287673D2262498AFB5069D7B9"
+          "sampleSign": "8FAE10F212B70DE14FA5DABE00F517FA83C84C3946534B7A50ECD16494E51479447D2DFAC71AD64FCE2DA2D38CF6F120"
         }
       },
       {
@@ -32,16 +32,16 @@
     "linux-x64": [
       {
         "version": "3.2.36",
-        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/94678ac2/QQ_3.2.36_261202_amd64_01.deb",
-        "verifiedAt": "2026-12-03T19:55:52.346Z",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb",
+        "verifiedAt": "2026-12-16T23:00:40.354Z",
         "sign": {
           "ok": true,
-          "signCoreRva": 110251468,
-          "vmRva": 116587997,
+          "signCoreRva": 110428140,
+          "vmRva": 116764669,
           "vmKind": "linux-vm-entry",
           "pathUsed": "vm",
           "signLength": 48,
-          "sampleSign": "ECA05455D4DF20A23FAAAA2AF0F6B1350A14757691B38624C90D175686930F9F463A4A5ABA5A86A90A1A440B41113B73"
+          "sampleSign": "F7AE2B56FF88D10C01B71CD4814A8CADF3080378CB9E77C132B132CC35C9251B37330421B9826A1EF1458D1B5FF805BB"
         }
       },
       {
@@ -59,6 +59,20 @@
       }
     ],
     "macos-arm64": [
+      {
+        "version": "7.0.6",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/0c113845/QQ_7.0.6_261216_01.dmg",
+        "verifiedAt": "2026-12-16T23:00:40.354Z",
+        "sign": {
+          "ok": true,
+          "signCoreRva": 45903120,
+          "vmRva": 46230504,
+          "vmKind": "macos-vm-dispatcher",
+          "pathUsed": "vm",
+          "signLength": 28,
+          "sampleSign": "8451618AAA9F8155BC8231DD843E22DBEFAB3F74C15C01E33311ED71"
+        }
+      },
       {
         "version": "7.0.5",
         "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
@@ -88,6 +102,20 @@
       }
     ],
     "macos-x64": [
+      {
+        "version": "7.0.6",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/0c113845/QQ_7.0.6_261216_01.dmg",
+        "verifiedAt": "2026-12-16T23:00:40.354Z",
+        "sign": {
+          "ok": true,
+          "signCoreRva": 51322631,
+          "vmRva": 51628985,
+          "vmKind": "macos-vm-dispatcher",
+          "pathUsed": "vm",
+          "signLength": 28,
+          "sampleSign": "0419D8AB3B22967F8949219B04D18B611121902F8E8449253C671078"
+        }
+      },
       {
         "version": "7.0.5",
         "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/618e80d9/QQ_7.0.5_261202_01.dmg",
@@ -119,16 +147,16 @@
     "windows-x64": [
       {
         "version": "9.9.38",
-        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/35c0ae46/QQ_9.9.38_261207_x64_01.exe",
-        "verifiedAt": "2026-12-14T01:12:05.995Z",
+        "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/4bf75e37/QQ_9.9.38_261216_x64_01.exe",
+        "verifiedAt": "2026-12-16T23:00:40.354Z",
         "sign": {
           "ok": true,
-          "signCoreRva": 12912304,
-          "vmRva": 50051714,
+          "signCoreRva": 12932048,
+          "vmRva": 50136754,
           "vmKind": "windows-vm-dispatcher",
           "pathUsed": "vm",
           "signLength": 28,
-          "sampleSign": "60F9EC80C9DE32694D1984B260798D2185507597D48FA23C9878A101"
+          "sampleSign": "36897393BA33F0BB06AC24CD361BB2CB33D0FE7B43814E32441CFB3D"
         }
       },
       {
@@ -146,36 +174,5 @@
       }
     ]
   },
-  "pending": [
-    {
-      "platform": "windows-x64",
-      "version": "9.9.38",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/4bf75e37/QQ_9.9.38_261216_x64_01.exe",
-      "discoveredAt": "2026-12-16T22:49:11Z"
-    },
-    {
-      "platform": "linux-x64",
-      "version": "3.2.36",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb",
-      "discoveredAt": "2026-12-16T22:49:11Z"
-    },
-    {
-      "platform": "linux-arm64",
-      "version": "3.2.36",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_arm64_01.deb",
-      "discoveredAt": "2026-12-16T22:49:11Z"
-    },
-    {
-      "platform": "macos-x64",
-      "version": "7.0.6",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/0c113845/QQ_7.0.6_261216_01.dmg",
-      "discoveredAt": "2026-12-16T22:49:11Z"
-    },
-    {
-      "platform": "macos-arm64",
-      "version": "7.0.6",
-      "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/0c113845/QQ_7.0.6_261216_01.dmg",
-      "discoveredAt": "2026-12-16T22:49:11Z"
-    }
-  ]
+  "pending": []
 }
