@@ -128,6 +128,12 @@ import { InputStatusHistory } from '../components/InputStatus';
 import { RegexResults } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
+import type { ReactionEventWire } from '../../../shared/reaction_events';
+import {
+  combineReactionEvents,
+  mergeReactionEventsIntoTimeline,
+  reactionTimeWindow,
+} from './workspace/reactionEvents';
 import {
   useGroupNoticeInbox,
   useOnlineNoticeInbox,
@@ -5153,6 +5159,17 @@ function MainWorkspace(): ReactElement {
       : undefined,
   );
   const showEmptyMessages = usePreferenceValue('showEmptyMessages');
+  const showReactionEvents = usePreferenceValue('showReactionEvents');
+  const [liveReactionEvents, setLiveReactionEvents] = useState<ReactionEventWire[]>([]);
+  useEffect(() => {
+    setLiveReactionEvents([]);
+  }, [messageScope, selectedUid]);
+  const prevShowEmptyMessagesRef = useRef(showEmptyMessages);
+  useEffect(() => {
+    if (prevShowEmptyMessagesRef.current === showEmptyMessages) return;
+    prevShowEmptyMessagesRef.current = showEmptyMessages;
+    if (isGroup && selectedUid) void refreshWindow();
+  }, [showEmptyMessages, isGroup, selectedUid, refreshWindow]);
   const withRecordedSenderName = useRecordedSenderNameProjection(
     showHistoricalNames &&
       messagesTabActive &&
@@ -5651,6 +5668,79 @@ function MainWorkspace(): ReactElement {
     hasOlder,
     anchoredToLatest,
   );
+  const reactionRange = useMemo(
+    () =>
+      showReactionEvents !== 'off' && isGroup
+        ? reactionTimeWindow(displayWires, anchoredToLatest)
+        : null,
+    [showReactionEvents, isGroup, displayWires, anchoredToLatest],
+  );
+  const reactionEventsQuery = trpc.account.reactionEvents.listInRange.useQuery(
+    {
+      expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: pinSession.binding?.expectedAccountConfigId ?? '',
+      groupCode: selectedUid,
+      minTime: reactionRange?.minTime ?? 0,
+      maxTime: reactionRange?.maxTime ?? 0,
+      onlySelf: showReactionEvents === 'self',
+    },
+    {
+      enabled: Boolean(
+        showReactionEvents !== 'off' &&
+          isGroup &&
+          selectedUid &&
+          pinSession.binding &&
+          reactionRange,
+      ),
+      staleTime: 10_000,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const visibleReactionEvents = useMemo(
+    () =>
+      combineReactionEvents(
+        reactionEventsQuery.data,
+        liveReactionEvents,
+        selectedUid,
+        showReactionEvents,
+        reactionRange,
+        anchoredToLatest,
+      ),
+    [
+      reactionEventsQuery.data,
+      liveReactionEvents,
+      selectedUid,
+      showReactionEvents,
+      reactionRange,
+      anchoredToLatest,
+    ],
+  );
+  useEffect(() => {
+    if (!selectedUid || !isGroup || !visibleReactionEvents.length) return;
+    const groupCode = selectedUid;
+    const uids = visibleReactionEvents.flatMap((event) =>
+      [event.operatorUid, event.targetSenderUid].filter(Boolean),
+    );
+    const uins = visibleReactionEvents.flatMap((event) =>
+      event.targetSenderUid || !event.targetSenderUin ? [] : [event.targetSenderUin],
+    );
+    if (!uids.length && !uins.length) return;
+    resolveMembers(
+      groupCode,
+      [...uids, ...uins],
+      selectedMemberIdentities,
+      () => selectionRef.current?.id === groupCode,
+    );
+    if (uids.length) resolveProfiles(uids);
+  }, [
+    visibleReactionEvents,
+    selectedUid,
+    isGroup,
+    selectedMemberIdentities,
+    resolveMembers,
+    resolveProfiles,
+    selectionRef,
+  ]);
   const templateMessages = useMemo(() => {
     if (!selectedConversation) return [];
     const mappingStarted = performance.now();
@@ -5789,11 +5879,17 @@ function MainWorkspace(): ReactElement {
         .filter(isPending)
         .map((item) => optimisticMessageToTemplate(item, selectedConversation, optimisticSender)),
     ]);
+    const withReactions = mergeReactionEventsIntoTimeline(
+      mapped,
+      visibleReactionEvents,
+      selectedConversation.id,
+    );
     recordMessagePhase('mapping', performance.now() - mappingStarted);
-    return mapped;
+    return withReactions;
   }, [
     showHistoricalNames,
     showEmptyMessages,
+    visibleReactionEvents,
     messageScope,
     displayWires,
     selectedConversation,
@@ -10534,7 +10630,7 @@ function MainWorkspace(): ReactElement {
     () => countMessageBadgeUnread(conversationViews, conversationPrefs, unreadMarkers.aggregates),
     [conversationViews, conversationPrefs, unreadMarkers.aggregates],
   );
-  const notifyInput = useMessageNotifications({
+  const { notifyInput, notifyReaction } = useMessageNotifications({
     selfUin: user.identityValue,
     selfUid: user.uid,
     conversations,
@@ -10591,12 +10687,20 @@ function MainWorkspace(): ReactElement {
     next.delete(viewedConversationKey);
     return next;
   }, [showInteractionBadge, viewedConversationKey, interactionBadges.badgeConversations]);
+  const handleLiveReaction = useStableCallback((event: ReactionEventWire) => {
+    notifyReaction(event);
+    if (event.groupCode !== selectedUid || !isGroup) return;
+    setLiveReactionEvents((previous) =>
+      previous.some((item) => item.id === event.id) ? previous : [...previous, event].slice(-256),
+    );
+  });
   const qqPeerTyping = useQqLiveBusiness(
     pinSession.binding,
     selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
     user?.uid ?? '',
     notifyInput,
     inputBadges.record,
+    handleLiveReaction,
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')

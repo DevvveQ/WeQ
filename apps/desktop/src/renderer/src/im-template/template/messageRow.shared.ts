@@ -31,6 +31,7 @@ export const GRAY_TIP_KINDS: string[] = [
   'grayTipXml',
   'grayTipFileRecv',
   'grayTipTempSession',
+  'reactionEvent',
   'qqDynamic',
 ];
 

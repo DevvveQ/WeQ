@@ -12,7 +12,7 @@ export const NOTIFICATION_GROUPS = [
   {
     id: 'activity',
     label: '其他通知',
-    events: ['recall', 'poke', 'inputStatus', 'contact', 'mail'],
+    events: ['recall', 'poke', 'reaction', 'inputStatus', 'contact', 'mail'],
   },
   {
     id: 'app',
@@ -76,6 +76,7 @@ export const NOTIFICATION_LABELS: Record<NotificationEvent, string> = {
   keyword: '群关键词',
   recall: '撤回提醒',
   poke: '戳一戳',
+  reaction: '表情回应',
   inputStatus: '输入状态通知',
   contact: '联系人与群通知',
   mail: '新邮件',
@@ -105,6 +106,7 @@ const BANNER_DISABLED_DEFAULTS = new Set<NotificationEvent>([
   'keyword',
   'recall',
   'poke',
+  'reaction',
   'inputStatus',
   'contact',
   'mail',
@@ -120,6 +122,7 @@ const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'keyword',
   'recall',
   'poke',
+  'reaction',
   'contact',
   'mail',
   'taskFailure',
@@ -190,6 +193,7 @@ export const SCOPED_NOTIFICATION_EVENTS = [
   'keyword',
   'recall',
   'poke',
+  'reaction',
   'inputStatus',
 ] as const;
 export type ScopedNotificationEvent = (typeof SCOPED_NOTIFICATION_EVENTS)[number];
@@ -197,6 +201,7 @@ export const GROUP_ONLY_NOTIFICATION_EVENTS: ReadonlySet<ScopedNotificationEvent
   'mentionAll',
   'replyMe',
   'keyword',
+  'reaction',
 ]);
 export const C2C_ONLY_NOTIFICATION_EVENTS: ReadonlySet<ScopedNotificationEvent> = new Set([
   'inputStatus',

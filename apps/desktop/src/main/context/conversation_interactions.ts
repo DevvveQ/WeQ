@@ -58,7 +58,7 @@ interface InteractionState {
 type BadgeCandidate = ConversationInteraction &
   (
     | { action: 'recall'; seq: string }
-    | { action: 'poke' | 'seqless'; sentAt: number; attachedSeq?: string; seen?: true }
+    | { action: 'poke' | 'seqless' | 'reaction'; sentAt: number; attachedSeq?: string; seen?: true }
   );
 
 function validEvent(event: ConversationInteraction): boolean {
@@ -129,7 +129,9 @@ export class ConversationInteractionBadges {
                     validEvent(event) &&
                     (event.action === 'recall'
                       ? typeof event.seq === 'string' && /^[1-9]\d{0,19}$/.test(event.seq)
-                      : (event.action === 'poke' || event.action === 'seqless') &&
+                      : (event.action === 'poke' ||
+                          event.action === 'seqless' ||
+                          event.action === 'reaction') &&
                         Number.isSafeInteger(event.sentAt) &&
                         (event.attachedSeq === undefined ||
                           /^[1-9]\d{0,19}$/.test(event.attachedSeq))),
@@ -156,10 +158,19 @@ export class ConversationInteractionBadges {
   }
 
   get badgeEvents(): ConversationInteraction[] {
-    return this.store.data.candidates.flatMap(({ kind, conv, msgId, action, storedWithoutSeq }) => {
-      const event = { kind, conv, msgId, action, storedWithoutSeq };
-      return this.eligible.has(conversationInteractionId(event)) ? [event] : [];
-    });
+    return this.store.data.candidates.flatMap(
+      ({ kind, conv, msgId, action, storedWithoutSeq, targetSeq }) => {
+        const event: ConversationInteraction = {
+          kind,
+          conv,
+          msgId,
+          action,
+          ...(storedWithoutSeq ? { storedWithoutSeq } : {}),
+          ...(targetSeq ? { targetSeq } : {}),
+        };
+        return this.eligible.has(conversationInteractionId(event)) ? [event] : [];
+      },
+    );
   }
 
   unsequencedIds(kind: Kind, conv: string): bigint[] {
@@ -462,6 +473,51 @@ export class ConversationInteractionBadges {
     if (retained.length !== state.candidates.length)
       this.store.replace({ ...state, candidates: retained });
     if (changed) this.publish();
+  }
+
+  /** 完整模式实时收到他人回应自己发出的群消息时，登记互动红点候选。 */
+  observeReaction(input: {
+    groupCode: string;
+    id: number;
+    eventTime: number;
+    targetSeq: number;
+    operatorUid: string;
+    targetIsSelf: boolean;
+    added: boolean;
+  }): void {
+    if (
+      this.reads.signal.aborted ||
+      !this.enabled() ||
+      !input.added ||
+      !input.targetIsSelf ||
+      !input.operatorUid ||
+      this.self.has(input.operatorUid) ||
+      !Number.isSafeInteger(input.id) ||
+      input.id <= 0 ||
+      !Number.isSafeInteger(input.eventTime) ||
+      input.eventTime <= 0
+    ) {
+      return;
+    }
+    const event: ConversationInteraction = {
+      kind: 'group',
+      conv: input.groupCode,
+      msgId: String(input.id),
+      action: 'reaction',
+      ...(Number.isSafeInteger(input.targetSeq) && input.targetSeq > 0
+        ? { targetSeq: String(input.targetSeq) }
+        : {}),
+    };
+    if (!validEvent(event)) return;
+    const id = conversationInteractionId(event);
+    const state = this.store.data;
+    if (state.candidates.some((candidate) => conversationInteractionId(candidate) === id)) return;
+    this.store.replace({
+      ...state,
+      candidates: [...state.candidates, { ...event, action: 'reaction', sentAt: input.eventTime }],
+    });
+    if (this.watching) void this.project(this.generation).catch(() => this.requestScan());
+    else this.requestScan();
   }
 
   observeRecall(

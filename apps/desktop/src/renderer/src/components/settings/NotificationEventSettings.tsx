@@ -204,7 +204,14 @@ export function NotificationEventSettings({ target }: { target?: SettingsSearchT
                       <th scope="row">
                         <div className="weq-disclosure-panel">
                           <div>
-                            <span className="weq-notification-event-label">
+                            <span
+                              className="weq-notification-event-label"
+                              title={
+                                event === 'reaction'
+                                  ? '仅完整模式在线期间实时触发，离线不补弹'
+                                  : undefined
+                              }
+                            >
                               {NOTIFICATION_LABELS[event]}
                               {isScopedNotificationEvent(event) ? (
                                 <NotificationScopeEditor event={event} />

@@ -435,7 +435,17 @@ it('表情与撤回推送提供定位，不把包内计数当作完整数据库�
     account,
     now,
   );
-  expect(event.updates.reactions).toEqual([{ groupCode: '70001', sequence: 100 }]);
+  expect(event.updates.reactions).toEqual([
+    {
+      groupCode: '70001',
+      sequence: 100,
+      code: '76',
+      count: 1,
+      operatorUid: 'u_peer',
+      added: true,
+      time: Math.floor(now / 1000),
+    },
+  ]);
   expect(event.updates.recalled).toBe(true);
   expect(event.updates.interactions).toEqual([{ kind: 'c2c', conv: 'u_peer' }]);
 });

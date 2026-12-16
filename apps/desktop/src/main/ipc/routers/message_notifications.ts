@@ -21,6 +21,7 @@ import {
   PRIVATE_INPUT_STATUS_NOTICE,
   PRIVATE_MESSAGE_NOTICE,
   PRIVATE_POKE_NOTICE,
+  PRIVATE_REACTION_NOTICE,
 } from '../../../shared/notification_copy';
 
 const binding = z.object({
@@ -80,6 +81,9 @@ export function createMessageNotificationsRouter(
                 (!value.reasons || value.reasons.every((reason) => reason === 'inputStatus'))
               );
             }
+            if (value.reasons?.includes('reaction')) {
+              return value.kind === 'group' && /^[1-9]\d*$/.test(value.seq);
+            }
             if (value.reasons?.includes('poke')) {
               return !value.seq || value.seq === '0' || /^[1-9]\d*$/.test(value.seq);
             }
@@ -104,6 +108,7 @@ export function createMessageNotificationsRouter(
             (event) =>
               events[event].system &&
               (event !== 'replyMe' || input.kind === 'group') &&
+              (event !== 'reaction' || input.kind === 'group') &&
               (event !== 'inputStatus' || input.kind === 'c2c'),
           )
         )
@@ -116,7 +121,10 @@ export function createMessageNotificationsRouter(
         ]);
         if (shown.has(key)) return true;
         const claimGroupSeq =
-          input.kind === 'group' && !reasons.includes('poke') && /^[1-9]\d*$/.test(input.seq);
+          input.kind === 'group' &&
+          !reasons.includes('poke') &&
+          !reasons.includes('reaction') &&
+          /^[1-9]\d*$/.test(input.seq);
         if (
           claimGroupSeq &&
           !claimMessageSystemNotification(
@@ -130,11 +138,14 @@ export function createMessageNotificationsRouter(
         const hide = input.private || values.privacyMode === true;
         const isInputStatus = Boolean(input.inputStatus || reasons.includes('inputStatus'));
         const isPoke = reasons.includes('poke');
+        const isReaction = reasons.includes('reaction');
         const privateNotice = isInputStatus
           ? PRIVATE_INPUT_STATUS_NOTICE
-          : isPoke
-            ? PRIVATE_POKE_NOTICE
-            : PRIVATE_MESSAGE_NOTICE;
+          : isReaction
+            ? PRIVATE_REACTION_NOTICE
+            : isPoke
+              ? PRIVATE_POKE_NOTICE
+              : PRIVATE_MESSAGE_NOTICE;
         const notice: WebNotice = {
           uin: input.expectedAccountUin,
           configId: input.expectedAccountConfigId,
@@ -164,7 +175,7 @@ export function createMessageNotificationsRouter(
                 expectedAccountUin: input.expectedAccountUin,
                 expectedAccountConfigId: input.expectedAccountConfigId,
               },
-              ...(!isInputStatus && !isPoke && readSeq
+              ...(!isInputStatus && !isPoke && !isReaction && readSeq
                 ? {
                     messageReadTarget: {
                       chatType: input.kind === 'group' ? (2 as const) : (1 as const),

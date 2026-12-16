@@ -147,9 +147,10 @@ const conversations = [
   { id: 'peer', type: 'direct', otherUser: { displayName: '测试联系人' } },
   { id: '10003', type: 'group', group: { name: '测试群' } },
 ] as unknown as Options['conversations'];
-let notifyInput: ReturnType<typeof useMessageNotifications>;
+let notifyInput: ReturnType<typeof useMessageNotifications>['notifyInput'];
+let notifyReaction: ReturnType<typeof useMessageNotifications>['notifyReaction'];
 function Probe(props: Partial<Options>) {
-  notifyInput = useMessageNotifications({
+  const handlers = useMessageNotifications({
     selfUin: '10001',
     selfUid: 'self',
     conversations,
@@ -157,6 +158,8 @@ function Probe(props: Partial<Options>) {
     badgeCount: 7,
     ...props,
   });
+  notifyInput = handlers.notifyInput;
+  notifyReaction = handlers.notifyReaction;
   return null;
 }
 it.each([false, true])(
@@ -1168,6 +1171,99 @@ it('群提醒词优先级不清楚时不抢发普通通知', async () => {
       ),
     );
     expect(f.notify).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('表情回应仅在他人贴表情回应本人消息时触发统一横幅与系统通知，并携带目标 seq', async () => {
+  useNotificationPolicy.getState().setEvents({
+    ...normalizeNotificationEvents(undefined),
+    reaction: { banner: true, system: true },
+  });
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Probe, {
+          resolveGroupSenderName: () => '群友甲',
+        }),
+      ),
+    );
+    // 取消回应 / 回应他人消息 / 本人操作均不触发
+    await act(async () => {
+      notifyReaction({
+        id: 1,
+        groupCode: '10003',
+        targetSeq: 88,
+        emojiCode: '128077',
+        operatorUid: 'u_peer',
+        added: false,
+        eventTime: 1700000100,
+        targetSenderUid: 'self',
+        targetSenderUin: '10001',
+        targetIsSelf: true,
+      });
+      notifyReaction({
+        id: 2,
+        groupCode: '10003',
+        targetSeq: 89,
+        emojiCode: '128077',
+        operatorUid: 'u_peer',
+        added: true,
+        eventTime: 1700000101,
+        targetSenderUid: 'u_other',
+        targetSenderUin: '20002',
+        targetIsSelf: false,
+      });
+      notifyReaction({
+        id: 3,
+        groupCode: '10003',
+        targetSeq: 90,
+        emojiCode: '128077',
+        operatorUid: 'self',
+        added: true,
+        eventTime: 1700000102,
+        targetSenderUid: 'self',
+        targetSenderUin: '10001',
+        targetIsSelf: true,
+      });
+    });
+    expect(useToast.getState().toasts).toHaveLength(0);
+    expect(f.notify).not.toHaveBeenCalled();
+
+    await act(async () => {
+      notifyReaction({
+        id: 4,
+        groupCode: '10003',
+        targetSeq: 91,
+        emojiCode: '128077',
+        operatorUid: 'u_peer',
+        added: true,
+        eventTime: 1700000103,
+        targetSenderUid: 'self',
+        targetSenderUin: '10001',
+        targetIsSelf: true,
+      });
+      await Promise.resolve();
+    });
+    expect(useToast.getState().toasts).toEqual([
+      expect.objectContaining({
+        event: 'reaction',
+        title: '测试群',
+        summary: '群友甲 用 👍 回应了你的消息',
+      }),
+    ]);
+    expect(f.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'group',
+        conv: '10003',
+        seq: '91',
+        reasons: ['reaction'],
+        title: '测试群',
+        body: '群友甲 用 👍 回应了你的消息',
+      }),
+    );
   } finally {
     await act(async () => root.unmount());
   }

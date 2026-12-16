@@ -13,7 +13,20 @@ export type QqLiveBusinessEvent =
       recorded?: boolean;
     }
   | { kind: 'group-mute'; groupCode: string; uid: string; duration: number; at: number }
-  | { kind: 'group-essence'; groupCode: string; sequence: string; active: boolean; at: number };
+  | { kind: 'group-essence'; groupCode: string; sequence: string; active: boolean; at: number }
+  | {
+      kind: 'group-reaction';
+      id: number;
+      groupCode: string;
+      targetSeq: number;
+      emojiCode: string;
+      operatorUid: string;
+      added: boolean;
+      eventTime: number;
+      targetSenderUid: string;
+      targetSenderUin: string;
+      targetIsSelf: boolean;
+    };
 
 export type QqLiveBusinessBatch = { events: QqLiveBusinessEvent[] } | { disconnected: true };
 

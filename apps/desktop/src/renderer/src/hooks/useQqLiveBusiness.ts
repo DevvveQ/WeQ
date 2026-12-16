@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { client, trpc } from '../trpc/client';
 import { essenceSource, useQQEssence } from '../state/qqEssence';
 import { useStableCallback } from './useStableCallback';
+import type { ReactionEventWire } from '../../../shared/reaction_events';
 import type { QQWriteBinding } from './useQQWriteSession';
 
 export function useQqLiveBusiness(
@@ -11,6 +12,7 @@ export function useQqLiveBusiness(
   selfUid: string,
   notifyInput: (uid: string, expiresAt: number) => void,
   recordInput?: (uid: string, expiresAt: number, recorded: boolean) => void,
+  onReactionEvent?: (event: ReactionEventWire) => void,
 ) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
@@ -23,6 +25,7 @@ export function useQqLiveBusiness(
   const currentUser = useStableCallback(() => selfUid);
   const onInput = useStableCallback(notifyInput);
   const onRecord = useStableCallback(recordInput);
+  const onReaction = useStableCallback(onReactionEvent);
   const queryUtils = useStableCallback(() => utils);
 
   useEffect(() => {
@@ -169,6 +172,11 @@ export function useQqLiveBusiness(
               });
               break;
             }
+            case 'group-reaction': {
+              const { kind: _kind, ...record } = event;
+              onReaction?.(record);
+              break;
+            }
           }
         }
       },
@@ -180,7 +188,18 @@ export function useQqLiveBusiness(
       clearTyping();
       sub.unsubscribe();
     };
-  }, [uin, configId, source, queryClient, queryUtils, activePeer, currentUser, onInput, onRecord]);
+  }, [
+    uin,
+    configId,
+    source,
+    queryClient,
+    queryUtils,
+    activePeer,
+    currentUser,
+    onInput,
+    onRecord,
+    onReaction,
+  ]);
 
   useEffect(() => {
     if (!typingRef.current || typingRef.current.uid === peer) return;

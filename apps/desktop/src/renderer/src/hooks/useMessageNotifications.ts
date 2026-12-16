@@ -28,11 +28,15 @@ import {
   conversationInteractionId,
   interactionBannerPrefix,
 } from '../../../shared/conversation_interaction';
+import { bundledSystemFaceText } from '@weq/service/system-face-text';
+import { resolveUnicodeFaceGlyph } from '../components/unicodeFaceMap';
+import type { ReactionEventWire } from '../../../shared/reaction_events';
 import {
   inputNotificationKey,
   PRIVATE_INPUT_STATUS_NOTICE,
   PRIVATE_MESSAGE_NOTICE,
   PRIVATE_POKE_NOTICE,
+  PRIVATE_REACTION_NOTICE,
 } from '../../../shared/notification_copy';
 import { WEB_NOTICE_OPEN, browserNoticeChannel } from '../lib/browserNotifications';
 import {
@@ -51,6 +55,18 @@ import { useToast } from '../components/Toast.shared';
 import { useWebNotices } from '../state/webNotices';
 
 type IncomingMessage = NewMessagesWire['messages'][number];
+
+function formatReactionEmojiText(emojiCode: string): string {
+  const faceId = Number(emojiCode);
+  if (Number.isInteger(faceId)) {
+    const emojiType = emojiCode.length > 3 ? 2 : 1;
+    const unicode = resolveUnicodeFaceGlyph(faceId, emojiType);
+    if (unicode) return unicode;
+    const text = bundledSystemFaceText(faceId);
+    if (text) return `[${text}]`;
+  }
+  return '[表情]';
+}
 
 function currentNoticeEvents() {
   const state = useNotificationPolicy.getState();
@@ -93,6 +109,7 @@ export function useMessageNotifications(options: {
       'replyMe',
       'redPacket',
       'poke',
+      'reaction',
     ] as const
   ).some((event) => notificationEvents[event].banner || notificationEvents[event].system);
   const privacy = privacyPreference || locked;
@@ -613,7 +630,7 @@ export function useMessageNotifications(options: {
     };
   }, [scopeKey]);
 
-  return (uid: string, expiresAt: number) => {
+  const notifyInput = (uid: string, expiresAt: number) => {
     const scope = accountBinding();
     if (!scope || JSON.stringify(scope) !== scopeKey) return;
     const stableKey = inputNotificationKey(scope.expectedAccountConfigId, uid);
@@ -701,4 +718,113 @@ export function useMessageNotifications(options: {
       })
       .catch((error: unknown) => console.warn('[message-notifications] 输入状态通知未提交', error));
   };
+
+  const notifyReaction = (event: ReactionEventWire) => {
+    if (!event.added || !event.targetIsSelf) return;
+    if (event.operatorUid && event.operatorUid === latest.current.selfUid) return;
+    const scope = accountBinding();
+    if (!scope || JSON.stringify(scope) !== scopeKey) return;
+    const reading =
+      document.visibilityState === 'visible' &&
+      document.hasFocus() &&
+      latest.current.foregroundConversation === event.groupCode;
+    if (reading) return;
+    const activeEvents = currentNoticeEvents().reaction;
+    if (!activeEvents.banner && !activeEvents.system) return;
+    if (!isAccountStateReady()) return;
+    const group = policyRef.current.get(`group:${event.groupCode}`);
+    const groupPolicy = group ?? {
+      key: `group:${event.groupCode}`,
+      muted: Boolean(latest.current.preferences[event.groupCode]?.muted),
+      groupAssistant: Boolean(latest.current.groupAssistantIds?.has(event.groupCode)),
+    };
+    const scopes = sharedAccountRecords('notifications');
+    if (!conversationNotificationIncluded(scopes, 'reaction', groupPolicy)) return;
+    const hidden = latest.current.privacy;
+    const emojiText = formatReactionEmojiText(event.emojiCode);
+    const groupName = group?.name.trim() || `群 ${event.groupCode}`;
+    const resolveActor = async (): Promise<string> => {
+      if (hidden || !event.operatorUid) return '';
+      const resolver = latest.current.resolveGroupSenderName;
+      if (!resolver) return '';
+      try {
+        return (
+          await resolver({
+            kind: 'group',
+            msgId: `reaction:${event.id}`,
+            msgSeq: String(event.targetSeq),
+            msgRandom: '0',
+            conv: event.groupCode,
+            senderUid: event.operatorUid,
+            senderUin: '0',
+            sendTime: String(event.eventTime),
+            elements: [],
+          })
+        ).trim();
+      } catch {
+        return '';
+      }
+    };
+    void resolveActor().then((actorName) => {
+      if (JSON.stringify(accountBinding()) !== scopeKey) return;
+      const title = hidden ? PRIVATE_REACTION_NOTICE.title : groupName;
+      const body = hidden
+        ? PRIVATE_REACTION_NOTICE.body
+        : `${actorName || '有人'} 用 ${emojiText} 回应了你的消息`;
+      const identity = `reaction:${event.id}`;
+      const target = {
+        kind: 'group' as const,
+        conv: event.groupCode,
+        seq: String(event.targetSeq),
+      };
+      const notice: WebNotice = {
+        uin: scope.expectedAccountUin,
+        configId: scope.expectedAccountConfigId,
+        kind: 'message',
+        title,
+        body,
+        noticeIdentity: identity,
+        target,
+      };
+      const dismissKey = `reaction:${scope.expectedAccountConfigId}:${event.id}`;
+      if (activeEvents.banner) {
+        useToast.getState().push({
+          event: 'reaction',
+          key: dismissKey,
+          title,
+          summary: body,
+          action: {
+            label: '查看消息',
+            icon: 'conversation',
+            run: () => window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: notice })),
+          },
+        });
+      }
+      if (!activeEvents.system) return;
+      if (IS_WEB) {
+        channel.current?.show(notice, {
+          key: dismissKey,
+          containsPrivateContent: !hidden,
+        });
+        return;
+      }
+      markNotificationSystemActive(dismissKey);
+      void client.account.messageNotifications.notify
+        .mutate({
+          ...scope,
+          ...target,
+          reasons: ['reaction'],
+          messageId: identity,
+          dismissKey,
+          title,
+          body,
+          private: hidden,
+        })
+        .catch((error: unknown) =>
+          console.warn('[message-notifications] 表情回应通知未提交', error),
+        );
+    });
+  };
+
+  return { notifyInput, notifyReaction };
 }

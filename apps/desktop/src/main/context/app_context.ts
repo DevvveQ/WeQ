@@ -321,6 +321,8 @@ import { mountGroupInfoWatch } from '../group_info_watch';
 import { mountContactNoticeWatch } from '../contact_notice_watch';
 import { CONTACT_NOTICE_LIMIT } from '../../shared/contact_notices';
 import { InputStatusStore } from '../input_status';
+import { ReactionEventStore } from '../reaction_events';
+import type { LiveReactionUpdate } from '../qq_sync/live_messages';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
 
@@ -526,6 +528,77 @@ function shouldNotifyRecall(
     legacyNotifyTargets,
   );
 }
+const reactionTargetSenderCache = new Map<
+  string,
+  { senderUid: string; senderUin: string; isSelf: boolean }
+>();
+
+async function recordLiveReaction(
+  session: AccountSession,
+  services: AccountServices | null | undefined,
+  reaction: LiveReactionUpdate,
+): Promise<void> {
+  if (!services || !reaction.code) return;
+  const selfUid = session.selfUid ?? '';
+  const selfUin = String(session.context.uin ?? '');
+  const cacheKey = `${session.context.uin}:${reaction.groupCode}:${reaction.sequence}`;
+  let target = reactionTargetSenderCache.get(cacheKey);
+  if (!target) {
+    try {
+      const rows = await session.groupMsgs.listBySeqsInPartition(reaction.groupCode, [
+        BigInt(reaction.sequence),
+      ]);
+      const msg = rows.find((row) => !row.syncPlaceholder && row.elements.length > 0) ?? rows[0];
+      if (msg) {
+        const senderUid = msg.senderUid || '';
+        const senderUin = msg.senderUin > 0n ? msg.senderUin.toString() : '';
+        const isSelf = Boolean(
+          (selfUid && senderUid === selfUid) || (selfUin && senderUin === selfUin),
+        );
+        target = { senderUid, senderUin, isSelf };
+        reactionTargetSenderCache.set(cacheKey, target);
+        if (reactionTargetSenderCache.size > 512) {
+          const oldest = reactionTargetSenderCache.keys().next().value;
+          if (oldest !== undefined) reactionTargetSenderCache.delete(oldest);
+        }
+      }
+    } catch {
+      // 目标消息暂未落库或读取失败时，仍保留事件本身，不丢弃贴表情记录。
+    }
+  }
+  if (getAppContext().account !== session || getAppContext().services !== services) return;
+  let recorded: ReturnType<ReactionEventStore['record']> = null;
+  try {
+    recorded = services.reactionEvents.record({
+      groupCode: reaction.groupCode,
+      targetSeq: reaction.sequence,
+      emojiCode: reaction.code,
+      operatorUid: reaction.operatorUid,
+      added: reaction.added,
+      eventTime: reaction.time,
+      targetSenderUid: target?.senderUid ?? '',
+      targetSenderUin: target?.senderUin ?? '',
+      targetIsSelf: target?.isSelf ?? false,
+    });
+  } catch (error) {
+    console.warn('[reaction-events] 无法写入表情回应记录', error);
+    return;
+  }
+  if (!recorded) return;
+  services.interactionBadges.observeReaction({
+    groupCode: recorded.groupCode,
+    id: recorded.id,
+    eventTime: recorded.eventTime,
+    targetSeq: recorded.targetSeq,
+    operatorUid: recorded.operatorUid,
+    targetIsSelf: recorded.targetIsSelf,
+    added: recorded.added,
+  });
+  dbEventBus.emit('qq-live-business', session, {
+    events: [{ kind: 'group-reaction', ...recorded }],
+  } satisfies QqLiveBusinessBatch);
+}
+
 function observeInteractionRecall(session: AccountSession, event: RecallNotifyEvent): void {
   const ctx = getAppContext();
   if (ctx.account === session)
@@ -1434,6 +1507,7 @@ export interface AccountServices {
   qqClientSync?: AccountQqSync;
   proxyReactions?: GroupReactionWatch;
   inputStatus: InputStatusStore;
+  reactionEvents: ReactionEventStore;
   interactionBadges: ConversationInteractionBadges;
   accountConfig: AccountConfigService;
   /** Manifest-first, compile-time annual report page service. */
@@ -2111,6 +2185,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.sentVoiceTranscripts?.dispose();
       await this.services?.antiRecall.dispose();
       this.services?.inputStatus.dispose();
+      this.services?.reactionEvents.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -2525,8 +2600,11 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             );
           }
           this.services?.interactionBadges.observeProxyConversations(interactions);
-          for (const { groupCode, sequence } of reactions)
-            proxyReactions.observe(groupCode, sequence);
+          for (const reaction of reactions) {
+            proxyReactions.observe(reaction.groupCode, reaction.sequence);
+            if (!reaction.code) continue;
+            void recordLiveReaction(session, this.services, reaction);
+          }
           const at = Date.now();
           for (const { groupCode, directory } of groups)
             dbEventBus.emit('group-info-changed', { at, groupCode, directory });
@@ -2610,6 +2688,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         roamingBackfill,
         inputStatus: new InputStatusStore(
           join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'input-status.sqlite'),
+        ),
+        reactionEvents: new ReactionEventStore(
+          join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'reaction-events.sqlite',
+          ),
         ),
         interactionBadges: new ConversationInteractionBadges(
           session,
@@ -3431,6 +3518,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.sentVoiceTranscripts?.dispose();
       await this.services?.antiRecall.dispose();
       this.services?.inputStatus.dispose();
+      this.services?.reactionEvents.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -3721,6 +3809,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         roamingBackfill,
         inputStatus: new InputStatusStore(
           join(platform.appDataRoot(), 'config', 'accounts', exportConfigId, 'input-status.sqlite'),
+        ),
+        reactionEvents: new ReactionEventStore(
+          join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'reaction-events.sqlite',
+          ),
         ),
         interactionBadges: new ConversationInteractionBadges(
           session,
@@ -4414,6 +4511,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       cancelAnnualReportWarmup();
       unmountDbWatch();
       this.services?.inputStatus.dispose();
+      this.services?.reactionEvents.dispose();
       this.services?.interactionBadges.dispose();
       state.ssePush?.stop();
       state.ssePush = null;

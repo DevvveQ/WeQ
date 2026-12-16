@@ -20,6 +20,7 @@ import { GrayTipFileRecvMessage } from '../../components/GrayTipFileRecvMessage'
 import { GrayTipTempSessionMessage } from '../../components/GrayTipTempSessionMessage';
 import { GroupCallEndedMessage } from '../../components/GroupCallEndedMessage';
 import { EmptyMessageTip } from '../../components/EmptyMessageTip';
+import { ReactionEventTip, type ReactionEventTipData } from '../../components/ReactionEventTip';
 import type { EmptyMessageKind } from '@weq/service';
 import { QqDynamic } from '../../components/QqDynamic';
 import { qqDynamicElementProps } from '../../components/QqDynamic.shared';
@@ -102,6 +103,15 @@ export function GrayTipLine({
       return (
         <EmptyMessageTip
           emptyKind={(gt.el.data?.emptyKind as EmptyMessageKind | undefined) ?? 'unsupported'}
+          message={message}
+          conversation={conversation}
+          user={user}
+        />
+      );
+    case 'reactionEvent':
+      return (
+        <ReactionEventTip
+          data={gt.el.data as unknown as ReactionEventTipData}
           message={message}
           conversation={conversation}
           user={user}

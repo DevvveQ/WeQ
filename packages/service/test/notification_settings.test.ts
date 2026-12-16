@@ -19,7 +19,7 @@ import { migrateSharedPreferences } from '../src/bootstrap/shared_preferences_mi
 
 it('普通消息、重点消息和其他通知默认仅系统通知，红包和输入状态默认关闭', () => {
   expect(NOTIFICATION_GROUPS).toHaveLength(4);
-  expect(NOTIFICATION_EVENTS).toHaveLength(26);
+  expect(NOTIFICATION_EVENTS).toHaveLength(27);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
   const values = normalizeNotificationEvents(undefined);
   expect(values.redPacket).toEqual({ banner: false, system: false });

@@ -827,6 +827,14 @@ async function withRoamingHistory(
   }
 }
 
+function includeSyncPlaceholdersEnabled(): boolean {
+  try {
+    return requireBootstrap().userConfig.getSharedPreference('client').showEmptyMessages === true;
+  } catch {
+    return false;
+  }
+}
+
 async function fetchLatest(
   kind: ChatKind,
   conv: string,
@@ -835,10 +843,14 @@ async function fetchLatest(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
-      ? msgs.getGroupLatest(conv, limit, options).then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cLatest(conv, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      ? msgs.getGroupLatest(conv, limit, pageOptions).then((rows) => rows.map(groupMsgToWire))
+      : msgs.getC2cLatest(conv, limit, pageOptions).then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(
     services,
     kind,
@@ -858,12 +870,18 @@ async function fetchBefore(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
       ? msgs
-          .getGroupBefore(conv, beforeSeq, limit, options)
+          .getGroupBefore(conv, beforeSeq, limit, pageOptions)
           .then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cBefore(conv, beforeSeq, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      : msgs
+          .getC2cBefore(conv, beforeSeq, limit, pageOptions)
+          .then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(services, kind, conv, rows, limit, 1n, beforeSeq - 1n);
 }
 
@@ -876,10 +894,16 @@ async function fetchAfter(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
-      ? msgs.getGroupAfter(conv, afterSeq, limit, options).then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cAfter(conv, afterSeq, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      ? msgs
+          .getGroupAfter(conv, afterSeq, limit, pageOptions)
+          .then((rows) => rows.map(groupMsgToWire))
+      : msgs.getC2cAfter(conv, afterSeq, limit, pageOptions).then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(services, kind, conv, rows, limit, afterSeq + 1n, 0xffffffffn, false);
 }
 
@@ -892,10 +916,16 @@ async function fetchFrom(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
-      ? msgs.getGroupFrom(conv, sinceSeq, limit, options).then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cFrom(conv, sinceSeq, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      ? msgs
+          .getGroupFrom(conv, sinceSeq, limit, pageOptions)
+          .then((rows) => rows.map(groupMsgToWire))
+      : msgs.getC2cFrom(conv, sinceSeq, limit, pageOptions).then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(services, kind, conv, rows, limit, sinceSeq);
 }
 
@@ -1478,6 +1508,31 @@ export const accountRouter = router({
         inputNotificationKey(input.expectedAccountConfigId, input.uid),
       );
     }),
+  }),
+  reactionEvents: router({
+    listInRange: procedure
+      .input(
+        exportAccountBindingInput.required().extend({
+          groupCode: z.string().min(1),
+          minTime: z.number().int().nonnegative(),
+          maxTime: z.number().int().nonnegative(),
+          onlySelf: z.boolean().default(false),
+          limit: z.number().int().positive().max(2000).default(500),
+        }),
+      )
+      .query(({ input }) => {
+        const services = requireExpectedAccount(
+          input.expectedAccountUin,
+          input.expectedAccountConfigId,
+        );
+        return services.reactionEvents.listInRange(
+          input.groupCode,
+          input.minTime,
+          input.maxTime,
+          input.onlySelf,
+          input.limit,
+        );
+      }),
   }),
   outgoing: outgoingRouter,
   transfers: transferProgressRouter,
@@ -4338,6 +4393,7 @@ export const accountRouter = router({
                     .getGroupLatest(input.conv, input.limit, {
                       deferReplyMedia: true,
                       skipUnindexed: input.prefetch,
+                      includeSyncPlaceholders: includeSyncPlaceholdersEnabled(),
                     })
                     .then((rows) => rows.map(groupMsgToWire))
                 : services.msgs
@@ -6771,7 +6827,8 @@ export const accountRouter = router({
     )
     .query(async ({ input }) => {
       requireQqOnlineForAlbum();
-      const page = await requireServices().interaction.getMessageReactionUsers({
+      const services = requireServices();
+      const page = await services.interaction.getMessageReactionUsers({
         groupId: input.groupId,
         sequence: input.sequence,
         emojiId: input.emojiId,
@@ -6779,8 +6836,16 @@ export const accountRouter = router({
         count: input.count,
         ...(input.cursor ? { cookie: input.cursor } : {}),
       });
+      const times = services.reactionEvents.latestAddedTimes(
+        String(input.groupId),
+        input.sequence,
+        input.emojiId,
+      );
       return {
-        items: page.users,
+        items: page.users.map((user) => ({
+          ...user,
+          reactedAt: user.uid ? times.get(user.uid) : undefined,
+        })),
         nextCursor: page.isLast || !page.cookie ? null : page.cookie,
       };
     }),
