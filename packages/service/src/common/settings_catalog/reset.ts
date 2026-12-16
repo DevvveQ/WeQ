@@ -37,7 +37,7 @@ export const SETTINGS_RESET_CARDS = [
   ['chat-interaction', 'message-send-font', '消息字体'],
   ['chat-interaction', 'quote-replies', '引用回复'],
   ['chat-interaction', 'emoji-shortcuts', '表情输入'],
-  ['chat-interaction', 'typing', '隐藏正在输入状态'],
+  ['chat-interaction', 'typing', '发送正在输入状态'],
   ['anti-recall', 'recall-scope', '防撤回'],
   ['call-recording', 'call-content', '录制内容'],
   ['call-recording', 'call-directory', '保存位置'],

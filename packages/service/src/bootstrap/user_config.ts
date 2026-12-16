@@ -167,10 +167,10 @@ export interface AutoEnterTarget {
   dataDir?: string;
 }
 
-/** 隐藏「正在输入」状态的范围。默认展示；按会话勾选时只隐藏 `hidden` 里的会话。 */
+/** 发送「正在输入」状态的范围。默认不发送；按会话勾选时只发送给 `allowed` 里的会话。 */
 export type TypingStatusMode = 'off' | 'selected' | 'all';
 
-/** 一条「隐藏正在输入状态」的会话条目（跨账号 / 数据源分别记录）。 */
+/** 一条「发送正在输入状态」的会话条目（跨账号 / 数据源分别记录）。 */
 export interface TypingStatusConversation {
   accountUin: string;
   accountConfigId: string;
@@ -180,17 +180,17 @@ export interface TypingStatusConversation {
 
 export interface TypingStatusSettings {
   mode: TypingStatusMode;
-  hidden: TypingStatusConversation[];
+  allowed: TypingStatusConversation[];
 }
 
 function normalizeTypingMode(value: unknown): TypingStatusMode | null {
   return value === 'off' || value === 'selected' || value === 'all' ? value : null;
 }
 
-function normalizeTypingHidden(value: unknown): TypingStatusConversation[] {
+function normalizeTypingAllowed(value: unknown): TypingStatusConversation[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
-  const hidden: TypingStatusConversation[] = [];
+  const allowed: TypingStatusConversation[] = [];
   for (const item of value) {
     if (!isRecord(item)) continue;
     const { accountUin, accountConfigId, uid, name } = item;
@@ -207,19 +207,23 @@ function normalizeTypingHidden(value: unknown): TypingStatusConversation[] {
     const key = `${accountUin}\u0000${accountConfigId}\u0000${uid}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    hidden.push({ accountUin, accountConfigId, uid, name });
+    allowed.push({ accountUin, accountConfigId, uid, name });
   }
-  return hidden;
+  return allowed;
 }
 
 function normalizeTypingStatus(value: unknown): TypingStatusSettings {
   const settings = isRecord(value) ? value : {};
-  const mode = normalizeTypingMode(settings.mode);
-  // 旧版是「默认不发送 + 按会话特例开启」的相反语义，迁移时统一回落到新的默认
-  // 「不隐藏」（向对方展示输入状态），旧的 enabled 特例不再有意义。
+  // 上两版存的是「隐藏范围」（hidden / enabled 特例），与现在的「发送范围」相反，
+  // 不能直接套用；没有新 allowed 名单的旧配置统一回落到默认「不发送」。
+  const legacy =
+    Object.hasOwn(settings, 'hidden') ||
+    Object.hasOwn(settings, 'defaultEnabled') ||
+    Object.hasOwn(settings, 'overrides');
+  if (legacy && !Array.isArray(settings.allowed)) return { mode: 'off', allowed: [] };
   return {
-    mode: mode ?? 'off',
-    hidden: normalizeTypingHidden(settings.hidden),
+    mode: normalizeTypingMode(settings.mode) ?? 'off',
+    allowed: normalizeTypingAllowed(settings.allowed),
   };
 }
 
@@ -1088,7 +1092,7 @@ export interface AppSettings {
   preferRemoteCdn: boolean;
   /** 聊天首页展示与一言屏蔽词，全局偏好。 */
   home: HomeSettings;
-  /** 私聊输入状态广播：默认展示，可整体或按会话隐藏「正在输入」。 */
+  /** 私聊输入状态广播：默认不发送，可整体或按会话发送「正在输入」。 */
   typingStatus: TypingStatusSettings;
   /** 旧版合并开关，仅用于兼容旧配置和客户端。 */
   showMsgDecoration: boolean;
@@ -1459,7 +1463,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   preferCdn: false,
   preferRemoteCdn: true,
   home: DEFAULT_HOME_SETTINGS,
-  typingStatus: { mode: 'off', hidden: [] },
+  typingStatus: { mode: 'off', allowed: [] },
   showMsgDecoration: true,
   showMessageBubble: true,
   showMessageFont: preferenceDefaults.showMessageFont,
@@ -2867,31 +2871,33 @@ export class UserConfigService {
     return next;
   }
 
-  /** 修改「隐藏正在输入状态」的启用范围。 */
+  /** 修改「发送正在输入状态」的启用范围。 */
   setTypingStatusMode(mode: TypingStatusMode): TypingStatusSettings {
     const current = this.getSettings().typingStatus;
     return this.setSettings({ typingStatus: { ...current, mode } }).typingStatus;
   }
 
-  /** 整体替换「隐藏正在输入状态」的会话清单。 */
-  setTypingStatusHidden(hidden: TypingStatusConversation[]): TypingStatusSettings {
+  /** 整体替换「发送正在输入状态」的会话清单。 */
+  setTypingStatusAllowed(allowed: TypingStatusConversation[]): TypingStatusSettings {
     const current = this.getSettings().typingStatus;
-    return this.setSettings({ typingStatus: { ...current, hidden } }).typingStatus;
+    return this.setSettings({ typingStatus: { ...current, allowed } }).typingStatus;
   }
 
-  setTypingStatusHiddenForAccount(
+  setTypingStatusAllowedForAccount(
     accountUin: string,
     accountConfigId: string,
-    hidden: TypingStatusConversation[],
+    allowed: TypingStatusConversation[],
   ): TypingStatusSettings {
     if (
-      hidden.some((row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId)
+      allowed.some(
+        (row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId,
+      )
     )
       throw new Error('会话选择与目标账号不一致');
-    const others = this.getSettings().typingStatus.hidden.filter(
+    const others = this.getSettings().typingStatus.allowed.filter(
       (row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId,
     );
-    return this.setTypingStatusHidden([...others, ...hidden]);
+    return this.setTypingStatusAllowed([...others, ...allowed]);
   }
 
   setAutoOcrReceivedTargetsForAccount(

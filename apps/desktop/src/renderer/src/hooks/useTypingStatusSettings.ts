@@ -19,10 +19,10 @@ export function useTypingStatusSettings() {
     refetchOnMount: 'always',
   });
   const modes = trpc.bootstrap.setTypingStatusMode.useMutation();
-  const hidden = trpc.bootstrap.setTypingStatusHidden.useMutation();
+  const allowed = trpc.bootstrap.setTypingStatusAllowed.useMutation();
   const utils = trpc.useUtils();
   const saving = useRef(false);
-  const busy = modes.isLoading || hidden.isLoading;
+  const busy = modes.isLoading || allowed.isLoading;
   async function save(action: () => Promise<TypingStatusSettings>) {
     if (saving.current) return;
     saving.current = true;
@@ -55,9 +55,9 @@ export function useTypingStatusSettings() {
     busy,
     disabled: !query.data || query.isError || busy,
     setMode: (mode: TypingStatusMode) => save(() => modes.mutateAsync({ mode })),
-    setHidden: (
-      hiddenList: TypingStatusConversation[],
+    setAllowed: (
+      allowedList: TypingStatusConversation[],
       binding?: { expectedAccountUin: string; expectedAccountConfigId: string },
-    ) => save(() => hidden.mutateAsync({ hidden: hiddenList, ...binding })),
+    ) => save(() => allowed.mutateAsync({ allowed: allowedList, ...binding })),
   };
 }

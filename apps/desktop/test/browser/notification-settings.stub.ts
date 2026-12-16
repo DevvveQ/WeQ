@@ -21,7 +21,7 @@ const settings = {
   showContactUnreadCount: true,
   restrictedModeBannerEnabled: false,
   toastDurations: { successSeconds: 3, failureSeconds: -1 },
-  typingStatus: { scope: 'off', hidden: [] },
+  typingStatus: { mode: 'off', allowed: [] },
 };
 const mail = { showUnread: false, notifications: true, pollIntervalMinutes: 1 };
 const recall = {

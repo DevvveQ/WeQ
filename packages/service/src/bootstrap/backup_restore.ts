@@ -1477,7 +1477,7 @@ function prepare(
     const previous = config ?? currentConfig;
     const settings = record(previous.settings) ? previous.settings : {};
     const typing = record(settings.typingStatus) ? settings.typingStatus : {};
-    const hidden = Array.isArray(typing.hidden) ? typing.hidden : [];
+    const allowed = Array.isArray(typing.allowed) ? typing.allowed : [];
     config = {
       ...previous,
       settingsRevision: Math.max(Date.now(), Number(currentConfig.settingsRevision ?? 0) + 1),
@@ -1485,8 +1485,8 @@ function prepare(
         ...settings,
         typingStatus: {
           ...typing,
-          hidden: [
-            ...hidden.filter(
+          allowed: [
+            ...allowed.filter(
               (item) => !record(item) || !typingByScope.has(String(item.accountConfigId)),
             ),
             ...[...typingByScope.values()].flat(),

@@ -81,12 +81,11 @@ export function MessageTodoAction({
 }
 
 /**
- * 按设置里的「隐藏正在输入的状态」，在私聊输入框有输入时广播输入状态，
+ * 按设置里的「发送正在输入状态」，在私聊输入框有输入时广播输入状态，
  * 最多每十秒一次；不猜测未核实的“停止输入”枚举。
  *
- * 默认向对方展示输入状态（设置里的模式为 off）；只有命中「按会话勾选」或
- * 「永久全选」时才不再广播。这里不渲染任何开关按钮 —— 私聊输入框右上角
- * 不再有输入状态开关。
+ * 默认不发送（设置里的模式为 off）；只有「按会话勾选」命中或「永久全选」时
+ * 才广播。这里不渲染任何开关按钮 —— 私聊输入框右上角不再有输入状态开关。
  */
 export function TypingStatus({
   uid,
@@ -100,9 +99,9 @@ export function TypingStatus({
   const accountUin = session.binding?.expectedAccountUin;
   const accountConfigId = session.binding?.expectedAccountConfigId;
   const settings = preferences.query.data;
-  const hiddenHere =
+  const allowedHere =
     settings?.mode === 'selected' &&
-    settings.hidden.some(
+    settings.allowed.some(
       (item) =>
         item.accountUin === accountUin &&
         item.accountConfigId === accountConfigId &&
@@ -112,7 +111,7 @@ export function TypingStatus({
     !preferences.query.isError &&
     !preferences.disabled &&
     !!settings &&
-    !(settings.mode === 'all' || hiddenHere);
+    (settings.mode === 'all' || allowedHere);
   const latest = useRef(session);
   latest.current = session;
   const identity = `${accountUin}:${accountConfigId}:${uid}`;

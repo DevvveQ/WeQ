@@ -455,22 +455,25 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
       typingStatus,
       'settings.typingStatus',
       [],
-      ['mode', 'hidden', 'defaultEnabled', 'overrides'],
+      ['mode', 'allowed', 'hidden', 'defaultEnabled', 'overrides'],
     );
     if (Object.hasOwn(typing, 'mode') && !['off', 'selected', 'all'].includes(String(typing.mode)))
       fail('settings.typingStatus.mode');
-    if (Object.hasOwn(typing, 'hidden')) {
-      const path = 'settings.typingStatus.hidden';
-      if (!Array.isArray(typing.hidden)) fail(path);
-      for (const [index, item] of typing.hidden.entries()) {
+    const conversations = (path: string, value: unknown) => {
+      if (!Array.isArray(value)) fail(path);
+      for (const [index, item] of value.entries()) {
         const where = `${path}[${index}]`;
         const row = fields(item, where, ['accountUin', 'accountConfigId', 'uid', 'name']);
         for (const key of ['accountUin', 'accountConfigId', 'uid'])
           string(row[key], `${where}.${key}`, true);
         string(row.name, `${where}.name`);
       }
-    }
-    // 旧备份的相反语义字段仍可读入，恢复时按新语义归一化。
+    };
+    if (Object.hasOwn(typing, 'allowed'))
+      conversations('settings.typingStatus.allowed', typing.allowed);
+    // 旧备份的「隐藏范围」与更早的特例结构仍可读入，恢复时按新语义回落为默认不发送。
+    if (Object.hasOwn(typing, 'hidden'))
+      conversations('settings.typingStatus.hidden', typing.hidden);
     if (Object.hasOwn(typing, 'defaultEnabled') && typeof typing.defaultEnabled !== 'boolean')
       fail('settings.typingStatus.defaultEnabled');
     if (Object.hasOwn(typing, 'overrides')) {

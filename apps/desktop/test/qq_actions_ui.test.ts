@@ -196,11 +196,11 @@ vi.mock('../src/renderer/src/trpc/client', () => {
             }),
           }),
         },
-        setTypingStatusHidden: {
+        setTypingStatusAllowed: {
           useMutation: () => ({
-            mutateAsync: async ({ hidden }: { hidden: TypingStatusSettings['hidden'] }) => {
+            mutateAsync: async ({ allowed }: { allowed: TypingStatusSettings['allowed'] }) => {
               if (state.data.typingSaveError) throw new Error('合成保存失败');
-              return { ...(state.data.typingStatus as TypingStatusSettings), hidden };
+              return { ...(state.data.typingStatus as TypingStatusSettings), allowed };
             },
           }),
         },
@@ -348,7 +348,7 @@ beforeEach(() => {
   state.refreshPeerStats.mockClear();
   state.lookupNotice.mockReset();
   state.data = {
-    typingStatus: { mode: 'off', hidden: [] },
+    typingStatus: { mode: 'off', allowed: [] },
     groupPermissions: { canManage: true, role: 'admin', selfUin: '10001' },
     albumPermissions: {
       create: true,
@@ -907,7 +907,7 @@ describe('QQ 主动操作的实际界面', () => {
       }),
     );
   });
-  it('输入状态默认展示：输入框不再有开关按钮，有输入时自动广播', async () => {
+  it('输入状态默认不发送：输入框不再有开关按钮，输入时不广播', async () => {
     const editor = createRef<HTMLDivElement>();
     const f = fixture(() =>
       h(
@@ -920,14 +920,11 @@ describe('QQ 主动操作的实际界面', () => {
     expect(f.host.querySelector('.weq-qq-typing-toggle')).toBeNull();
     expect(f.host.textContent).not.toContain('发送正在输入状态');
     await act(async () => editor.current!.dispatchEvent(new Event('input', { bubbles: true })));
-    expect(state.mutate).toHaveBeenCalledWith(
-      'inputStatus',
-      expect.objectContaining({ uid: 'u_friend', eventType: 1 }),
-    );
+    expect(state.mutate).not.toHaveBeenCalled();
   });
-  it('永久隐藏时不再广播输入状态，也不渲染开关按钮', async () => {
+  it('永久全选时广播输入状态，也不渲染开关按钮', async () => {
     const editor = createRef<HTMLDivElement>();
-    state.data.typingStatus = { mode: 'all', hidden: [] };
+    state.data.typingStatus = { mode: 'all', allowed: [] };
     const f = fixture(() =>
       h(
         'div',
@@ -938,7 +935,10 @@ describe('QQ 主动操作的实际界面', () => {
     );
     expect(f.host.querySelector('button')).toBeNull();
     await act(async () => editor.current!.dispatchEvent(new Event('input', { bubbles: true })));
-    expect(state.mutate).not.toHaveBeenCalled();
+    expect(state.mutate).toHaveBeenCalledWith(
+      'inputStatus',
+      expect.objectContaining({ uid: 'u_friend', eventType: 1 }),
+    );
   });
   const file = {
     fileId: 'file-a',

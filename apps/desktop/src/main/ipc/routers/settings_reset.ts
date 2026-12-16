@@ -548,14 +548,14 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
       }
     }
     if (record) {
-      const selectedHidden = current.typingStatus.hidden.filter(
+      const selectedAllowed = current.typingStatus.allowed.filter(
         (item) => item.accountUin === record.uin && item.accountConfigId === record.configId,
       );
-      bind('typing:selection', selectedHidden, [], () =>
-        b.setTypingStatusHidden({
-          hidden: config
+      bind('typing:selection', selectedAllowed, [], () =>
+        b.setTypingStatusAllowed({
+          allowed: config
             .getSettings()
-            .typingStatus.hidden.filter(
+            .typingStatus.allowed.filter(
               (item) => item.accountUin !== record.uin || item.accountConfigId !== record.configId,
             ),
         }),

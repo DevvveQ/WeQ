@@ -1011,7 +1011,7 @@ export const bootstrapRouter = router({
             oneBotByUin: {},
             typingStatus: {
               ...settings.typingStatus,
-              hidden: settings.typingStatus.hidden.filter(
+              allowed: settings.typingStatus.allowed.filter(
                 (record) => record.accountConfigId === ctx.services?.accountConfig.getConfigId(),
               ),
             },
@@ -1562,21 +1562,21 @@ export const bootstrapRouter = router({
     const configId = getAppContext().services?.accountConfig.getConfigId();
     return {
       ...settings,
-      hidden: settings.hidden.filter((record) => record.accountConfigId === configId),
+      allowed: settings.allowed.filter((record) => record.accountConfigId === configId),
     };
   }),
 
-  /** 隐藏正在输入状态的启用范围：off=默认展示 / selected=按会话 / all=全部隐藏。 */
+  /** 发送正在输入状态的启用范围：off=默认不发送 / selected=按会话 / all=全部发送。 */
   setTypingStatusMode: procedure
     .input(z.object({ mode: z.enum(['off', 'selected', 'all']) }))
     .mutation(({ input }) => requireBootstrap().userConfig.setTypingStatusMode(input.mode)),
 
-  /** 整体替换「隐藏正在输入状态的会话」清单。 */
-  setTypingStatusHidden: procedure
+  /** 整体替换「发送正在输入状态的会话」清单。 */
+  setTypingStatusAllowed: procedure
     .input(
       z.object({
         ...optionalAccountBinding,
-        hidden: z.array(
+        allowed: z.array(
           z.object({
             accountUin: z.string().min(1),
             accountConfigId: z.string().min(1),
@@ -1594,20 +1594,20 @@ export const bootstrapRouter = router({
         if (!account || !services) throw new Error('账号已关闭。');
         const configId = services.accountConfig.getConfigId();
         const uin = String(account.context.uin);
-        const result = owner.setTypingStatusHiddenForAccount(uin, configId, input.hidden);
+        const result = owner.setTypingStatusAllowedForAccount(uin, configId, input.allowed);
         return {
           ...result,
-          hidden: result.hidden.filter((record) => record.accountConfigId === configId),
+          allowed: result.allowed.filter((record) => record.accountConfigId === configId),
         };
       }
       if (input.expectedAccountConfigId) {
-        return owner.setTypingStatusHiddenForAccount(
+        return owner.setTypingStatusAllowedForAccount(
           input.expectedAccountUin!,
           input.expectedAccountConfigId,
-          input.hidden,
+          input.allowed,
         );
       }
-      return owner.setTypingStatusHidden(input.hidden);
+      return owner.setTypingStatusAllowed(input.allowed);
     }),
 
   previewLogRetention: procedure

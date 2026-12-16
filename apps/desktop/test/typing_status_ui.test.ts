@@ -11,7 +11,7 @@ const session = vi.hoisted(() => ({
   result: null,
   run: vi.fn(),
   send: vi.fn(),
-  preferences: { mode: 'off', hidden: [] } as TypingStatusSettings,
+  preferences: { mode: 'off', allowed: [] } as TypingStatusSettings,
   error: false,
   listeners: new Set<() => void>(),
 }));
@@ -37,7 +37,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         }),
       },
       setTypingStatusMode: { useMutation: () => ({ isLoading: false }) },
-      setTypingStatusHidden: { useMutation: () => ({ isLoading: false }) },
+      setTypingStatusAllowed: { useMutation: () => ({ isLoading: false }) },
     },
     useUtils: () => ({
       bootstrap: {
@@ -61,17 +61,18 @@ afterEach(() => {
   session.error = false;
   session.run.mockReset();
   session.send.mockReset();
-  session.preferences = { mode: 'off', hidden: [] };
+  session.preferences = { mode: 'off', allowed: [] };
   session.listeners.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe('私聊正在输入状态广播', () => {
-  it('默认展示：输入框不再有开关按钮，仍有输入时按十秒节流广播', async () => {
+  it('开启全部后：输入框不再有开关按钮，仍有输入时按十秒节流广播', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(100_000);
+    session.preferences = { mode: 'all', allowed: [] };
     session.run.mockImplementation(
       async (task: (binding: typeof session.binding) => Promise<unknown>) => task(session.binding),
     );
@@ -122,7 +123,7 @@ describe('私聊正在输入状态广播', () => {
     }
   });
 
-  it('永久全选时全部不广播，关闭范围恢复广播', async () => {
+  it('默认关闭不广播，切到永久全选后开始广播', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -134,11 +135,10 @@ describe('私聊正在输入状态广播', () => {
         async (task: (binding: typeof session.binding) => Promise<unknown>) =>
           task(session.binding),
       );
-      session.preferences = { mode: 'all', hidden: [] };
       await act(async () => root.render(createElement(TypingStatus, { uid: 'u_one', editors })));
       await input();
       expect(session.send).not.toHaveBeenCalled();
-      session.preferences = { mode: 'off', hidden: [] };
+      session.preferences = { mode: 'all', allowed: [] };
       await act(async () => root.render(createElement(TypingStatus, { uid: 'u_one', editors })));
       await input();
       expect(session.send).toHaveBeenCalledTimes(1);
@@ -148,7 +148,7 @@ describe('私聊正在输入状态广播', () => {
     }
   });
 
-  it('按会话勾选只隐藏命中的会话，且按账号与数据源隔离', async () => {
+  it('按会话勾选只发送命中的会话，且按账号与数据源隔离', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -162,26 +162,34 @@ describe('私聊正在输入状态广播', () => {
       );
       session.preferences = {
         mode: 'selected',
-        hidden: [
+        allowed: [
           {
             accountUin: '10000',
             accountConfigId: 'test',
-            uid: 'u_hidden',
-            name: '被隐藏的会话',
+            uid: 'u_allowed',
+            name: '已开启发送的会话',
           },
         ],
       };
-      await act(async () => root.render(createElement(TypingStatus, { uid: 'u_hidden', editors })));
-      await input();
-      expect(session.send).not.toHaveBeenCalled();
       await act(async () =>
-        root.render(createElement(TypingStatus, { uid: 'u_visible', editors })),
+        root.render(createElement(TypingStatus, { uid: 'u_allowed', editors })),
       );
       await input();
       expect(session.send).toHaveBeenCalledTimes(1);
-      // 另一数据源的同名 uid 不受这条隐藏记录影响。
+      await act(async () => root.render(createElement(TypingStatus, { uid: 'u_other', editors })));
+      await input();
+      expect(session.send).toHaveBeenCalledTimes(1);
+      // 另一数据源的同名 uid 不在允许名单内。
       session.binding = { ...session.binding, expectedAccountConfigId: 'other-source' };
-      await act(async () => root.render(createElement(TypingStatus, { uid: 'u_hidden', editors })));
+      await act(async () =>
+        root.render(createElement(TypingStatus, { uid: 'u_allowed', editors })),
+      );
+      await input();
+      expect(session.send).toHaveBeenCalledTimes(1);
+      session.binding = { ...session.binding, expectedAccountConfigId: 'test' };
+      await act(async () =>
+        root.render(createElement(TypingStatus, { uid: 'u_allowed', editors })),
+      );
       await input();
       expect(session.send).toHaveBeenCalledTimes(2);
     } finally {
@@ -201,6 +209,7 @@ describe('私聊正在输入状态广播', () => {
         async (task: (binding: typeof session.binding) => Promise<unknown>) =>
           task(session.binding),
       );
+      session.preferences = { mode: 'all', allowed: [] };
       session.error = true;
       await act(async () => root.render(createElement(TypingStatus, { uid: 'u_one', editors })));
       await act(async () => editors[0]!.current!.dispatchEvent(new Event('input')));

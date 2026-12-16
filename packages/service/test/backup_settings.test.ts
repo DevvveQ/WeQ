@@ -164,7 +164,7 @@ it('允许部分设置恢复，并校验嵌套类型与现有分页规则', () =
   }
 });
 
-it('输入状态支持新旧两种结构：范围 + 隐藏清单，以及旧版特例备份', () => {
+it('输入状态支持新发送名单与旧版隐藏清单、特例备份', () => {
   const override = {
     accountUin: '10001',
     accountConfigId: '10001_synthetic',
@@ -183,14 +183,19 @@ it('输入状态支持新旧两种结构：范围 + 隐藏清单，以及旧版�
     { defaultEnabled: true },
     { overrides: [] },
     { defaultEnabled: true, overrides: [override, { ...override, uid: 'u_other', enabled: true }] },
+    { mode: 'off', allowed: [] },
+    { mode: 'selected', allowed: [conversation] },
+    { mode: 'all' },
     { mode: 'off', hidden: [] },
     { mode: 'selected', hidden: [conversation] },
-    { mode: 'all' },
   ]) {
     expect(() => validateWeqAppSettings({ typingStatus })).not.toThrow();
   }
   for (const typingStatus of [
     { mode: 'nonsense' },
+    { allowed: [{}] },
+    { allowed: [{ ...conversation, uid: '' }] },
+    { allowed: [{ ...conversation, name: null }] },
     { hidden: [{}] },
     { hidden: [{ ...conversation, uid: '' }] },
     { hidden: [{ ...conversation, name: null }] },

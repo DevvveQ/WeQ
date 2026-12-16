@@ -364,8 +364,8 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('app-lock', 'enabled', 'app-lock', '启用应用锁', 'runtime'),
   field('app-lock', 'method', 'unlock-method', '解锁方式', 'runtime'),
   field('message-content', 'autoTranscribe', 'auto-transcribe-voice', '语音自动转文字', 'runtime'),
-  field('typing', 'mode', 'typing-status', '隐藏正在输入状态', 'runtime'),
-  field('typing', 'selection', 'typing-status', '隐藏正在输入状态的会话选择', 'runtime', {
+  field('typing', 'mode', 'typing-status', '发送正在输入状态', 'runtime'),
+  field('typing', 'selection', 'typing-status', '发送正在输入状态的会话选择', 'runtime', {
     scope: '当前账号',
   }),
   field('call-content', 'mode', 'call-mode', '录制内容', 'runtime'),

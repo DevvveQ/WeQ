@@ -228,7 +228,7 @@ export class WeqBackupService {
       if (preferences) {
         const typing = this.config
           .getSettings()
-          .typingStatus.hidden.filter((item) => item.accountConfigId === id);
+          .typingStatus.allowed.filter((item) => item.accountConfigId === id);
         add(`accounts/${id}.json`, { ...entry, typing });
       } else if (Object.hasOwn(entry, 'dbKey')) add(`accounts/${id}.json`, entry);
       const selected = snapshotWeqAccountPreferences(
