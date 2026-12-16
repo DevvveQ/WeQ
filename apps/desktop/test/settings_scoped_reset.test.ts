@@ -278,7 +278,7 @@ describe('设置预设', () => {
 
   it('应用指定字段，忽略档位、资源、通知的其他通道和名片顺序', async () => {
     const api = rawCaller();
-    expect(await api.presetMatch()).toBe('friendly');
+    expect(await api.presetMatch()).toBeNull();
     const order = [...config.getSetting('contactCard').order].reverse();
     const source = config.setSettings({
       qqCapabilityMode: 'complete',
@@ -287,7 +287,7 @@ describe('设置预设', () => {
       notificationEvents: { specialCare: { system: false }, directMessage: { banner: true } },
       sharedPreferences: { client: { density: 'compact' }, intent: { suggestionCount: 5 } },
     });
-    expect(await api.presetMatch()).toBe('friendly');
+    expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
     expect(items).toHaveLength(84);
     expect(items).toContainEqual(
@@ -354,6 +354,7 @@ describe('设置预设', () => {
     expect(await api.presetMatch()).toBe('friendly');
     expect(config.getSettings().contactCard.visible.sports).toBe(false);
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
+      showReactionEvents: 'self',
       stickerClickModeWide: 'insert',
       stickerClickModeNarrow: 'send',
     });
@@ -375,6 +376,7 @@ describe('设置预设', () => {
     expect(await api.presetMatch()).toBeNull();
     expect(config.getSetting('startupPage')).toBe('messages');
     expect((await api.previewPreset('friendly')).items.map((item) => item.id)).toEqual([
+      'message-content:showReactionEvents',
       'unread-jumps:firstUnreadJumpMode',
     ]);
     const updated = await api.previewPreset('geek');
