@@ -363,6 +363,9 @@ export class AntiRecallService {
     } catch (error) {
       if (!this.installed) throw error;
     }
+    // 应用期间配置已经先保存、触发器尚未全部写完，不能把这一瞬时的
+    // 新配置与旧触发器比较结果当成需要用户处理的提醒。
+    if (this.applying) return null;
     return antiRecallTriggerNotice(this.triggerRules());
   }
 
@@ -853,7 +856,7 @@ export class AntiRecallService {
       installed: this.installed?.map(({ name, table }) => ({ name, table })) ?? [],
       offlineSnapshot: this.opts.readOnly,
       databaseRules,
-      triggerNotice: antiRecallTriggerNotice(databaseRules),
+      triggerNotice: this.applying ? null : antiRecallTriggerNotice(databaseRules),
       triggerRevision: this.triggerRevision,
       databaseReadOnly: qqDatabaseReadOnly(),
       proxyConnected: this.proxyConnected,

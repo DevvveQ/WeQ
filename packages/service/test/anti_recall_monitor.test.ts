@@ -480,6 +480,48 @@ it('QQ 运行时确实改动触发器才提示重启，QQ 换进程后自然消�
   });
 });
 
+it('切换会重写触发器的选项时，应用期间不闪现设置不一致提醒', async () => {
+  const { service, path } = fixture();
+  fixtureDb(path).exec(`CREATE TABLE group_msg_table (id INTEGER);
+    CREATE TABLE c2c_msg_table (id INTEGER);
+    CREATE TABLE dataline_msg_table (id INTEGER);`);
+  await service.applyTriggers('install');
+  expect(service.statusSnapshot()).toMatchObject({
+    applying: false,
+    triggerNotice: null,
+    databaseRules: { state: 'installed' },
+  });
+
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const original = AntiRecallDb.prototype.reconcile;
+  const reconcile = vi
+    .spyOn(AntiRecallDb.prototype, 'reconcile')
+    .mockImplementation(async function (this: AntiRecallDb, ...args) {
+      entered.resolve(undefined);
+      await release.promise;
+      return original.apply(this, args);
+    });
+  const pending = service.applyTriggers('install', service.statusSnapshot().triggerRevision, true);
+  await entered.promise;
+  expect(service.statusSnapshot()).toMatchObject({
+    applying: true,
+    recallTip: true,
+    databaseRules: { state: 'mismatch' },
+    triggerNotice: null,
+  });
+  expect(await service.getTriggerNotice()).toBeNull();
+  release.resolve(undefined);
+  await pending;
+  expect(service.statusSnapshot()).toMatchObject({
+    applying: false,
+    recallTip: true,
+    databaseRules: { state: 'installed' },
+    triggerNotice: null,
+  });
+  reconcile.mockRestore();
+});
+
 it('恢复设置的移除确认绑定到原触发器，账号关闭后也只移除已确认的规则', async () => {
   const { service, nt, path } = fixture(undefined, false, false);
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
