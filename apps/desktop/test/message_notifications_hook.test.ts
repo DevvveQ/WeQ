@@ -19,7 +19,16 @@ const f = vi.hoisted(() => ({
   locked: false,
   scopes: {} as Partial<Record<ScopedNotificationEvent, NotificationScope>>,
   receive: undefined as undefined | ((batch: NewMessagesWire) => void),
-  notify: vi.fn(async (_input: { conv: string; reasons: string[] }) => true),
+  dismissSystem: undefined as undefined | ((notice: { key: string }) => void),
+  notify: vi.fn(
+    async (_input: {
+      conv: string;
+      reasons: string[];
+      title?: string;
+      body?: string;
+      dismissKey?: string;
+    }) => true,
+  ),
   browserNotify: vi.fn(() => true),
   dismissBrowserByKey: vi.fn(() => 0),
   dismissReadBrowser: vi.fn(() => 0),
@@ -92,6 +101,12 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         dismissRead: { mutate: async () => 0 },
         consume: { mutate: async () => null },
         onClick: { subscribe: () => ({ unsubscribe() {} }) },
+        onDismissed: {
+          subscribe: (_: unknown, callbacks: { onData(notice: { key: string }): void }) => {
+            f.dismissSystem = callbacks.onData;
+            return { unsubscribe() {} };
+          },
+        },
       },
       inputStatus: {
         suppress: { mutate: f.suppressInput },
@@ -115,6 +130,7 @@ afterEach(() => {
   f.locked = false;
   f.scopes = {};
   f.receive = undefined;
+  f.dismissSystem = undefined;
   f.notify.mockClear();
   f.browserNotify.mockClear();
   f.dismissBrowserByKey.mockClear();
@@ -358,7 +374,7 @@ const batch = (id = '1', patch = {}) =>
       },
     ],
   }) as unknown as NewMessagesWire;
-it.each([false, true])('合并群通知的预览与点击目标来自同一条消息（Web=%s）', async (web) => {
+it.each([false, true])('会话摘要的预览和点击目标取最高优先级的代表消息（Web=%s）', async (web) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   f.web = web;
   setMessageNotifications(true);
@@ -382,7 +398,7 @@ it.each([false, true])('合并群通知的预览与点击目标来自同一条�
       f.receive?.({ ...first, messages: [...last.messages, ...first.messages] }),
     );
     expect(resolveGroupSenderName).toHaveBeenCalledOnce();
-    expect(resolveGroupSenderName).toHaveBeenCalledWith(first.messages[0]);
+    expect(resolveGroupSenderName).toHaveBeenCalledWith(last.messages[0]);
     const expectedMeta = expect.objectContaining({
       containsPrivateContent: true,
       messageReadTarget: { chatType: 2, uid: '10003', seq: '21' },
@@ -390,21 +406,20 @@ it.each([false, true])('合并群通知的预览与点击目标来自同一条�
     if (web) {
       expect(f.browserNotify).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: '测试群 · 2 条新消息',
-          body: '本地群名片：第一条正文',
-          target: { seq: '20', msgId: '20', kind: 'group', conv: '10003' },
+          title: '测试群 · 共 2 条新消息',
+          body: '本地群名片：最后一条正文',
+          target: { seq: '21', msgId: '21', kind: 'group', conv: '10003' },
         }),
         expectedMeta,
       );
     } else {
       expect(f.notify).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          title: '测试群 · 2 条新消息',
-          body: '本地群名片：第一条正文',
-          seq: '20',
+          title: '测试群 · 共 2 条新消息',
+          body: '本地群名片：最后一条正文',
+          seq: '21',
           readSeq: '21',
-          anchorId: '20',
-          messageId: '20',
+          anchorId: '21',
         }),
       );
     }
@@ -471,7 +486,7 @@ it('空壳和纯灰条不产生普通消息通知', async () => {
   }
 });
 
-it('乱序批次与缺失序号不改变第一条可定位消息的目标', async () => {
+it('乱序批次与缺失序号按最大序号定位，不纳入无效序号', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   setMessageNotifications(true);
   const root = createRoot(document.createElement('div'));
@@ -486,7 +501,9 @@ it('乱序批次与缺失序号不改变第一条可定位消息的目标', asyn
         messages: [...invalid.messages, ...latest.messages, ...first.messages],
       }),
     );
-    expect(f.notify).toHaveBeenLastCalledWith(expect.objectContaining({ conv: 'peer', seq: '50' }));
+    expect(f.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ conv: 'peer', seq: '51', readSeq: '51' }),
+    );
   } finally {
     await act(async () => root.unmount());
   }
@@ -526,7 +543,7 @@ it('合并横幅只在同账号、同数据源和同会话确认最后一条已�
   }
 });
 
-it('群回复横幅不等待同批普通消息，逐条确认须覆盖横幅内全部回复', async () => {
+it('群友回复查看后只扣掉回复，普通消息仍保留到本轮全部读完', async () => {
   act(() =>
     useNotificationPolicy.getState().setEvents({
       ...useNotificationPolicy.getState().events,
@@ -553,22 +570,25 @@ it('群回复横幅不等待同批普通消息，逐条确认须覆盖横幅内�
     );
     const banner = useToast.getState().toasts.at(-1)!;
     expect(banner.event).toBe('replyMe');
+    expect(banner.title).toBe('回复你 · 测试群 · 共 3 条新消息');
     const row = { chatType: 2, uid: group.conv, readSeq: '159', viewedReplySeqs: ['162'] };
     store.dismissReadMessages(binding, [row]);
     store.dismissReadMessages({ ...binding, expectedAccountConfigId: 'backup' }, [
       { ...row, viewedReplySeqs: ['160', '162'] },
     ]);
     expect(useToast.getState().leaving).toEqual([]);
-    store.dismissReadMessages(binding, [{ ...row, readSeq: '160' }]);
-    expect(useToast.getState().leaving).toEqual([banner.id]);
+    store.dismissReadMessages(binding, [{ ...row, viewedReplySeqs: ['160', '162'] }]);
+    await act(async () => undefined);
+    // 回复都已查看，但只剩普通消息时横幅继续保留，并降回普通提醒的标题。
+    expect(useToast.getState().leaving).toEqual([]);
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({
+      id: banner.id,
+      event: 'groupMessage',
+      title: '测试群',
+    });
 
-    const next = reply('164');
-    await act(async () =>
-      f.receive?.({ ...next, messages: [...next.messages, ...batch('165', group).messages] }),
-    );
-    const nextBanner = useToast.getState().toasts.at(-1)!;
-    store.dismissReadMessages(binding, [{ ...row, readSeq: '164', viewedReplySeqs: undefined }]);
-    expect(useToast.getState().leaving).toContain(nextBanner.id);
+    store.dismissReadMessages(binding, [{ chatType: 2, uid: group.conv, readSeq: '163' }]);
+    expect(useToast.getState().leaving).toEqual([banner.id]);
   } finally {
     await act(async () => root.unmount());
   }
@@ -616,19 +636,19 @@ it('后来的普通消息不覆盖另一渠道的 @你预览和位置', async ()
         conv: '10003',
         seq: '61',
         anchorId: '61',
-        title: '@你 · 测试群',
-        body: '10002：请确认报名',
+        title: '@你 · 测试群 · 共 3 条新消息',
+        body: '10002：请确认报名\n最新：10002：消息正文',
       }),
     );
     expect(useToast.getState().toasts.at(-1)).toMatchObject({
-      title: '测试群 · 3 条新消息',
+      title: '测试群 · 共 3 条新消息',
       summary: '10002：消息正文',
     });
     act(() => useToast.getState().toasts.at(-1)!.action!.run());
     expect(opened).toHaveBeenCalledWith(
       expect.objectContaining({
         detail: expect.objectContaining({
-          target: { kind: 'group', conv: '10003', seq: '60', msgId: '60' },
+          target: { kind: 'group', conv: '10003', seq: '62', msgId: '62' },
         }),
       }),
     );
@@ -825,14 +845,14 @@ it('私聊引用和 QQ 回复标记都只走普通私聊通知', async () => {
       f.receive?.(batch('90', { elements: [{ type: 'reply', data: { origSenderUid: 'self' } }] }));
       f.receive?.(batch('91'));
     });
-    expect(f.notify.mock.calls.map(([input]) => input.reasons)).toEqual([
-      ['directMessage'],
-      ['directMessage'],
-    ]);
-    expect(useToast.getState().toasts.map(({ event }) => event)).toEqual([
-      'directMessage',
-      'directMessage',
-    ]);
+    expect(f.notify.mock.calls.length).toBeGreaterThan(0);
+    expect(f.notify.mock.calls.every(([input]) => input.reasons.join() === 'directMessage')).toBe(
+      true,
+    );
+    expect(useToast.getState().toasts.map(({ event }) => event)).toEqual(['directMessage']);
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({
+      title: '测试联系人 · 共 2 条新消息',
+    });
   } finally {
     await act(async () => root.unmount());
   }
@@ -1061,7 +1081,11 @@ it.each([false, true])('普通代理提醒可先发，入库补齐时仍只通�
       );
     } else {
       expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({ seq: '42', messageId: identity, anchorId: identity }),
+        expect.objectContaining({
+          seq: '42',
+          anchorId: identity,
+          dismissKey: '["message-digest","system","fixture","c2c","peer"]',
+        }),
       );
     }
     await act(async () =>
@@ -1267,6 +1291,126 @@ it('表情回应仅在他人贴表情回应本人消息时触发统一横幅与�
         title: '表情回应 · 测试群',
         body: '群友甲 用 👍 回应了你的消息',
       }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('同会话跨批次累计：单条原样、多条共 N 条，已读只扣减并在归零后收起', async () => {
+  act(() =>
+    useNotificationPolicy.getState().setEvents({
+      ...useNotificationPolicy.getState().events,
+      directMessage: { banner: true, system: true },
+    }),
+  );
+  const root = createRoot(document.createElement('div'));
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => f.receive?.(batch('100')));
+    expect(f.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
+    );
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({
+      title: '测试联系人',
+      summary: '消息正文',
+    });
+    const toastId = useToast.getState().toasts.at(-1)!.id;
+
+    await act(async () =>
+      f.receive?.(batch('101', { elements: [{ type: 'text', data: { textContent: '第二条' } }] })),
+    );
+    expect(f.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: '测试联系人 · 共 2 条新消息', body: '第二条' }),
+    );
+    expect(useToast.getState().toasts).toHaveLength(1);
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({
+      id: toastId,
+      title: '测试联系人 · 共 2 条新消息',
+      summary: '第二条',
+      messageReadTarget: expect.objectContaining({ seq: '101' }),
+    });
+    const callsAfterTwo = f.notify.mock.calls.length;
+    await act(async () => f.receive?.(batch('101')));
+    expect(f.notify.mock.calls.length).toBe(callsAfterTwo);
+
+    useToast
+      .getState()
+      .dismissReadMessages(binding, [{ chatType: 1, uid: 'peer', readSeq: '100' }]);
+    await act(async () => undefined);
+    expect(useToast.getState().leaving).toEqual([]);
+    expect(f.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: '测试联系人', body: '第二条', readSeq: '101' }),
+    );
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({
+      id: toastId,
+      title: '测试联系人',
+      summary: '第二条',
+    });
+
+    useToast
+      .getState()
+      .dismissReadMessages(binding, [{ chatType: 1, uid: 'peer', readSeq: '101' }]);
+    expect(useToast.getState().leaving).toContain(toastId);
+    await act(async () => undefined);
+
+    await act(async () => f.receive?.(batch('102')));
+    expect(f.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
+    );
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({ title: '测试联系人' });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('手动关闭应用内横幅只结束横幅这一轮，下一条消息从单条重新开始', async () => {
+  act(() =>
+    useNotificationPolicy.getState().setEvents({
+      ...useNotificationPolicy.getState().events,
+      directMessage: { banner: true, system: false },
+    }),
+  );
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => f.receive?.(batch('200')));
+    await act(async () => f.receive?.(batch('201')));
+    const toast = useToast.getState().toasts.at(-1)!;
+    expect(toast.title).toBe('测试联系人 · 共 2 条新消息');
+    act(() => {
+      useToast.getState().dismiss(toast.id, 'manual');
+      useToast.getState().remove(toast.id);
+    });
+    await act(async () => f.receive?.(batch('202')));
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({ title: '测试联系人' });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('系统通知被手动关闭后结束本轮摘要，下一条消息重新从单条开始', async () => {
+  act(() =>
+    useNotificationPolicy.getState().setEvents({
+      ...useNotificationPolicy.getState().events,
+      directMessage: { banner: false, system: true },
+    }),
+  );
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => f.receive?.(batch('300')));
+    await act(async () => f.receive?.(batch('301')));
+    expect(f.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: '测试联系人 · 共 2 条新消息' }),
+    );
+    const dismissKey = f.notify.mock.calls.at(-1)![0].dismissKey;
+    expect(dismissKey).toBeTruthy();
+    act(() => f.dismissSystem?.({ key: dismissKey! }));
+    await act(async () => f.receive?.(batch('302')));
+    expect(f.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: '测试联系人', body: '消息正文' }),
     );
   } finally {
     await act(async () => root.unmount());

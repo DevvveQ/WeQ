@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { WebNotice } from './web/notices';
 export const messageNoticeClicks = new EventEmitter();
+export const messageNoticeDismissals = new EventEmitter();
 const pending = new Map<string, WebNotice>();
 const key = (uin: string, configId: string) => JSON.stringify([uin, configId]);
 export function pushMessageNoticeClick(notice: WebNotice) {

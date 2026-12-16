@@ -3,9 +3,15 @@ import { groupKeywordNotificationIncluded } from '../src/main/notification_conte
 import {
   incomingImportantEvents,
   incomingNoticeEligible,
+  incomingMessageDigestCopy,
   incomingMessageCopy,
   applicationBadgeBitmap,
 } from '../src/shared/message_notifications';
+import {
+  mergeMessageDigest,
+  pickMessageDigest,
+  trimMessageDigestForRead,
+} from '../src/shared/message_notification_digest';
 import { RedbagType } from '@weq/codec';
 import { preferenceDefaults, validatePreferencePatch } from '@weq/service/client-preferences';
 import { NEW_CONV_FRESH_SEC } from '@weq/service/live-message';
@@ -149,5 +155,71 @@ describe('普通消息通知与应用角标', () => {
     expect(applicationBadgeBitmap(1, red, white)).not.toEqual(
       applicationBadgeBitmap(2, red, white),
     );
+  });
+  it('单条会话摘要沿用原样，多条才追加共 N 条并保留最高优先级代表与最新一条', () => {
+    const base = {
+      name: '摄影群',
+      sender: '林林',
+      elements: [{ type: 'text', data: { textContent: '第一条' } }],
+      event: 'groupMessage' as const,
+      count: 1,
+    };
+    expect(incomingMessageDigestCopy(base)).toEqual(incomingMessageCopy(base));
+    expect(incomingMessageDigestCopy({ ...base, count: 2 })).toMatchObject({
+      title: '摄影群 · 共 2 条新消息',
+      body: '林林：第一条',
+    });
+    expect(
+      incomingMessageDigestCopy({
+        ...base,
+        count: 3,
+        event: 'mentionMe',
+        elements: [{ type: 'text', data: { textContent: '请确认报名' } }],
+        latest: {
+          sender: '周周',
+          elements: [{ type: 'text', data: { textContent: '收到' } }],
+          event: 'groupMessage',
+        },
+      }),
+    ).toMatchObject({
+      title: '@你 · 摄影群 · 共 3 条新消息',
+      body: '林林：请确认报名\n最新：周周：收到',
+    });
+  });
+  it('摘要按序号合并去重，按最高优先级取代表消息，并随已读只扣掉已读部分', () => {
+    const entry = (
+      identity: string,
+      seq: string,
+      reasons: ('groupMessage' | 'mentionMe' | 'replyMe')[],
+    ) => ({
+      identity,
+      seq,
+      reasons,
+    });
+    const merged = mergeMessageDigest(
+      [entry('b', '20', ['groupMessage'])],
+      [
+        entry('a', '10', ['groupMessage']),
+        entry('c', '30', ['groupMessage', 'mentionMe']),
+        entry('b', '20', ['groupMessage']),
+      ],
+    );
+    expect(merged.map((item) => item.seq)).toEqual(['10', '20', '30']);
+    expect(pickMessageDigest(merged)).toMatchObject({ topEvent: 'mentionMe', count: 3 });
+    expect(pickMessageDigest(merged)?.topEntry.identity).toBe('c');
+    const latestOrdinary = mergeMessageDigest(merged, [entry('d', '40', ['groupMessage'])]);
+    expect(pickMessageDigest(latestOrdinary)).toMatchObject({ topEvent: 'mentionMe', count: 4 });
+    expect(pickMessageDigest(latestOrdinary)?.topEntry.identity).toBe('c');
+    expect(pickMessageDigest(latestOrdinary)?.latestEntry.identity).toBe('d');
+    expect(trimMessageDigestForRead(merged, { readSeq: '20' }).map((item) => item.seq)).toEqual([
+      '30',
+    ]);
+    expect(
+      trimMessageDigestForRead(
+        [entry('r1', '50', ['replyMe']), entry('m', '51', ['groupMessage'])],
+        { readSeq: '49', viewedReplySeqs: ['50'] },
+      ).map((item) => item.identity),
+    ).toEqual(['m']);
+    expect(trimMessageDigestForRead(merged, { readError: true, readSeq: '99' })).toHaveLength(3);
   });
 });

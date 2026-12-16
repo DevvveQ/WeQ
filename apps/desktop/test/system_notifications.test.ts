@@ -6,6 +6,7 @@ import {
   type ActiveNotificationHandle,
   type NotificationFactory,
 } from '../src/main/system_notifications';
+import { messageNoticeDismissals } from '../src/main/message_notice_bus';
 
 class FakeNotification implements ActiveNotificationHandle {
   closed = false;
@@ -170,5 +171,38 @@ describe('SystemNotificationCenter', () => {
     expect(created).toHaveLength(21);
     expect(created[0]!.closed).toBe(true);
     expect(created.filter((item) => !item.closed)).toHaveLength(20);
+  });
+});
+
+describe('会话摘要的系统通知身份与手动关闭', () => {
+  it('带 key 的通知使用稳定短 id，只有用户关闭才结束摘要', () => {
+    const { center, created } = createHarness();
+    const dismissed = vi.fn();
+    messageNoticeDismissals.on('dismissed', dismissed);
+    try {
+      const meta = {
+        key: 'digest:cfg-a:group:70001',
+        account: accountA,
+        containsPrivateContent: true,
+      };
+      center.show({ title: '测试群 · 共 2 条新消息', body: '正文' }, vi.fn(), meta);
+      expect(created[0]!.options.id).toMatch(/^weq-[0-9a-f]{40}$/);
+      expect(created[0]!.options.id?.length).toBeLessThanOrEqual(64);
+      for (const listener of created[0]!.listeners.get('close') ?? [])
+        listener({ reason: 'timedOut' });
+      expect(dismissed).not.toHaveBeenCalled();
+
+      center.show({ title: '测试群 · 共 2 条新消息', body: '正文' }, vi.fn(), meta);
+      expect(created[1]!.options.id).toBe(created[0]!.options.id);
+      for (const listener of created[1]!.listeners.get('close') ?? [])
+        listener({ reason: 'userCanceled' });
+      expect(dismissed).toHaveBeenCalledWith({ key: meta.key, account: accountA });
+
+      center.show({ title: '测试群 · 共 2 条新消息', body: '正文' }, vi.fn(), meta);
+      center.dismissByKey(meta.key);
+      expect(dismissed).toHaveBeenCalledTimes(1);
+    } finally {
+      messageNoticeDismissals.off('dismissed', dismissed);
+    }
   });
 });
