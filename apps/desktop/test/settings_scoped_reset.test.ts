@@ -289,7 +289,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBe('friendly');
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(82);
+    expect(items).toHaveLength(84);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -326,6 +326,7 @@ describe('设置预设', () => {
       directMessage: { banner: true },
       redPacket: { banner: true, system: true },
       poke: { banner: true, system: true },
+      reaction: { banner: true, system: true },
       inputStatus: { banner: true, system: true },
     });
     expect(result.sharedPreferences.client).toMatchObject({
@@ -355,6 +356,10 @@ describe('设置预设', () => {
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
       stickerClickModeWide: 'insert',
       stickerClickModeNarrow: 'send',
+    });
+    expect(config.getSettings().notificationEvents).toMatchObject({
+      poke: { banner: false, system: false },
+      reaction: { banner: false, system: false },
     });
   });
 

@@ -103,6 +103,8 @@ it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊�
     body: '测试联系人戳了戳你',
     private: false,
   };
+  expect(await api.notify(pokeNotice)).toBe(false);
+  f.policy.poke.system = true;
   expect(await api.notify(pokeNotice)).toBe(true);
   expect(f.notify).toHaveBeenCalledTimes(2);
   expect(f.notify.mock.calls[1]?.[0].body).toBe(pokeNotice.body);

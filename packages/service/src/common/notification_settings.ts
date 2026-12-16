@@ -121,8 +121,6 @@ const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'replyMe',
   'keyword',
   'recall',
-  'poke',
-  'reaction',
   'contact',
   'mail',
   'taskFailure',

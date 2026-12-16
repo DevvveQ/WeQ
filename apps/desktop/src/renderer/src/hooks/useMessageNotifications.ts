@@ -33,6 +33,7 @@ import { resolveUnicodeFaceGlyph } from '../components/unicodeFaceMap';
 import type { ReactionEventWire } from '../../../shared/reaction_events';
 import {
   inputNotificationKey,
+  notificationInlineText,
   PRIVATE_INPUT_STATUS_NOTICE,
   PRIVATE_MESSAGE_NOTICE,
   PRIVATE_POKE_NOTICE,
@@ -740,11 +741,11 @@ export function useMessageNotifications(options: {
     };
     const scopes = sharedAccountRecords('notifications');
     if (!conversationNotificationIncluded(scopes, 'reaction', groupPolicy)) return;
-    const hidden = latest.current.privacy;
+    const currentGeneration = generation.current;
     const emojiText = formatReactionEmojiText(event.emojiCode);
-    const groupName = group?.name.trim() || `群 ${event.groupCode}`;
+    const groupName = notificationInlineText(group?.name.trim() || `群聊 ${event.groupCode}`, 28);
     const resolveActor = async (): Promise<string> => {
-      if (hidden || !event.operatorUid) return '';
+      if (latest.current.privacy || !event.operatorUid) return '';
       const resolver = latest.current.resolveGroupSenderName;
       if (!resolver) return '';
       try {
@@ -766,11 +767,23 @@ export function useMessageNotifications(options: {
       }
     };
     void resolveActor().then((actorName) => {
-      if (JSON.stringify(accountBinding()) !== scopeKey) return;
-      const title = hidden ? PRIVATE_REACTION_NOTICE.title : groupName;
-      const body = hidden
-        ? PRIVATE_REACTION_NOTICE.body
-        : `${actorName || '有人'} 用 ${emojiText} 回应了你的消息`;
+      if (
+        generation.current !== currentGeneration ||
+        JSON.stringify(accountBinding()) !== scopeKey ||
+        !latest.current.enabled ||
+        (document.visibilityState === 'visible' &&
+          document.hasFocus() &&
+          latest.current.foregroundConversation === event.groupCode)
+      )
+        return;
+      const latestEvents = currentNoticeEvents().reaction;
+      if (!latestEvents.banner && !latestEvents.system) return;
+      const hidden = latest.current.privacy;
+      const actor = notificationInlineText(actorName || '群成员', 24);
+      const rawBody = `${actor} 用 ${emojiText} 回应了你的消息`;
+      const title = hidden ? PRIVATE_REACTION_NOTICE.title : `表情回应 · ${groupName}`;
+      const body = hidden ? PRIVATE_REACTION_NOTICE.body : notificationInlineText(rawBody, 200);
+      const detail = hidden ? undefined : rawBody.slice(0, 2048);
       const identity = `reaction:${event.id}`;
       const target = {
         kind: 'group' as const,
@@ -786,21 +799,29 @@ export function useMessageNotifications(options: {
         noticeIdentity: identity,
         target,
       };
-      const dismissKey = `reaction:${scope.expectedAccountConfigId}:${event.id}`;
-      if (activeEvents.banner) {
+      const dismissKey =
+        interactionBannerPrefix(scope.expectedAccountUin, scope.expectedAccountConfigId) +
+        conversationInteractionId({
+          kind: 'group',
+          conv: event.groupCode,
+          msgId: String(event.id),
+          action: 'reaction',
+        });
+      if (latestEvents.banner) {
         useToast.getState().push({
           event: 'reaction',
           key: dismissKey,
           title,
           summary: body,
+          detail,
           action: {
-            label: '查看消息',
+            label: '定位消息',
             icon: 'conversation',
             run: () => window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: notice })),
           },
         });
       }
-      if (!activeEvents.system) return;
+      if (!latestEvents.system) return;
       if (IS_WEB) {
         channel.current?.show(notice, {
           key: dismissKey,

@@ -205,7 +205,10 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
 
   const notifications: NotificationEventOverrides = {};
   for (const event of notificationEvents) {
-    for (const channel of event === 'redPacket' || event === 'inputStatus'
+    for (const channel of event === 'redPacket' ||
+    event === 'poke' ||
+    event === 'reaction' ||
+    event === 'inputStatus'
       ? (['banner', 'system'] as const)
       : (['banner'] as const)) {
       const label = `${NOTIFICATION_LABELS[event]} · ${channel === 'banner' ? '应用内横幅' : '系统通知'}`;

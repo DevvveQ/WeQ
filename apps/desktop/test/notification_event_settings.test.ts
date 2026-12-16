@@ -166,7 +166,9 @@ it('定位输入状态通知与戳一戳，统一支持双渠道与范围选择'
     enabled: true,
   });
   expect(button(host, '戳一戳：应用内横幅通知').getAttribute('aria-checked')).toBe('false');
-  expect(button(host, '戳一戳：系统通知').getAttribute('aria-checked')).toBe('true');
+  expect(button(host, '戳一戳：系统通知').getAttribute('aria-checked')).toBe('false');
+  expect(button(host, '表情回应：应用内横幅通知').getAttribute('aria-checked')).toBe('false');
+  expect(button(host, '表情回应：系统通知').getAttribute('aria-checked')).toBe('false');
 });
 it('数据库异常旧深链展开应用与任务，默认仅横幅开启，两个渠道独立保存', async () => {
   const host = mount('damage-reminder');

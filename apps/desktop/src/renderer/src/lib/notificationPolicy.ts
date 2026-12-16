@@ -38,6 +38,7 @@ const PRIVATE_CONTENT_EVENTS = new Set<NotificationEvent>([
   'keyword',
   'recall',
   'poke',
+  'reaction',
   'inputStatus',
   'contact',
 ]);

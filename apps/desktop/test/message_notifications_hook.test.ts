@@ -1250,8 +1250,11 @@ it('表情回应仅在他人贴表情回应本人消息时触发统一横幅与�
     expect(useToast.getState().toasts).toEqual([
       expect.objectContaining({
         event: 'reaction',
-        title: '测试群',
+        key: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
+        title: '表情回应 · 测试群',
         summary: '群友甲 用 👍 回应了你的消息',
+        detail: '群友甲 用 👍 回应了你的消息',
+        action: expect.objectContaining({ label: '定位消息' }),
       }),
     ]);
     expect(f.notify).toHaveBeenCalledWith(
@@ -1260,7 +1263,8 @@ it('表情回应仅在他人贴表情回应本人消息时触发统一横幅与�
         conv: '10003',
         seq: '91',
         reasons: ['reaction'],
-        title: '测试群',
+        dismissKey: '["interaction","10001","fixture"]:["group","10003","4","reaction"]',
+        title: '表情回应 · 测试群',
         body: '群友甲 用 👍 回应了你的消息',
       }),
     );

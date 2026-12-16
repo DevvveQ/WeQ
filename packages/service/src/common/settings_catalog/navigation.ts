@@ -361,7 +361,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     id: 'conversation-interaction-badge',
     section: 'chat-messages',
     label: '会话互动红点',
-    aliases: ['戳一戳红点', '撤回红点'],
+    aliases: ['戳一戳红点', '撤回红点', '表情回应红点'],
     from: ['global', 'message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
   },
   {

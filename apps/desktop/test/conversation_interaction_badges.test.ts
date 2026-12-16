@@ -129,10 +129,12 @@ it('按真实水位和消息身份确认互动，后续有序号的消息释放�
     badges.observeRecall({ ...notice, msgId: '10', origSeq: '100' }, true);
     badges.requestScan();
     const newPoke = { kind: 'c2c', conv: 'u_peer', msgId: '21', action: 'poke' } as const;
+    const otherPoke = { kind: 'c2c', conv: 'u_peer', msgId: '29', action: 'poke' } as const;
     const recall = { ...newPoke, msgId: '30', action: 'recall' } as const;
     await vi.waitFor(() => {
       expect(badges.badgeEvents.map((event) => event.msgId).sort()).toEqual([
         '21',
+        '29',
         '30',
         '31',
         '32',
@@ -145,7 +147,11 @@ it('按真实水位和消息身份确认互动，后续有序号的消息释放�
     expect(badges.badgeEvents).toContainEqual(recall);
     expect(changed.mock.calls.at(-1)?.[0]).not.toContainEqual({ ...recall, bannerPending: true });
 
-    badges.acknowledge([conversationInteractionId(newPoke), conversationInteractionId(recall)]);
+    badges.acknowledge([
+      conversationInteractionId(newPoke),
+      conversationInteractionId(otherPoke),
+      conversationInteractionId(recall),
+    ]);
     expect(badges.badgeEvents.map((event) => event.msgId).sort()).toEqual(['31', '32']);
     expect(badges.seenIds).toContain(conversationInteractionId(recall));
     expect(readFileSync(statePath, 'utf8')).toContain('"msgId":"21"');
@@ -401,6 +407,53 @@ it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo �
       expect(badges.badgeEvents).toEqual([
         { kind: 'c2c', conv: 'u_peer', msgId: '7002', action: 'poke', storedWithoutSeq: undefined },
       ]),
+    );
+    // 表情回应互动红点仅排除本人发起与取消回应，不过滤目标消息是否为自己所发
+    sql.prepare(`INSERT INTO recent_contact_v3_table VALUES ('10002',2,10002,50,?)`).run(now - 10);
+    sql
+      .prepare('INSERT INTO group_msg_table VALUES (?,?,?,?,?,?,?,?)')
+      .run(8001, 10002, 50, now - 10, 2, 1, new Uint8Array(), 'u_third');
+    sql
+      .prepare(`REPLACE INTO msg_unread_info_table VALUES ('2_10002', ?)`)
+      .run(unreadCodec.encode({ info: { msgSeq: 50 } }));
+    badges.observeReaction({
+      groupCode: '10002',
+      id: 901,
+      eventTime: now,
+      targetSeq: 50,
+      operatorUid: 'u_peer',
+      targetIsSelf: false,
+      added: true,
+    });
+    badges.observeReaction({
+      groupCode: '10002',
+      id: 902,
+      eventTime: now,
+      targetSeq: 51,
+      operatorUid: 'u_self',
+      targetIsSelf: false,
+      added: true,
+    });
+    badges.observeReaction({
+      groupCode: '10002',
+      id: 903,
+      eventTime: now,
+      targetSeq: 52,
+      operatorUid: 'u_peer',
+      targetIsSelf: true,
+      added: false,
+    });
+    await vi.waitFor(() =>
+      expect(badges.badgeEvents).toContainEqual({
+        kind: 'group',
+        conv: '10002',
+        msgId: '901',
+        action: 'reaction',
+        targetSeq: '50',
+      }),
+    );
+    expect(badges.badgeEvents.some((event) => event.msgId === '902' || event.msgId === '903')).toBe(
+      false,
     );
   } finally {
     badges.dispose();

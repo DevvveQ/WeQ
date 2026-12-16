@@ -43,7 +43,7 @@ export function incomingConversationInteraction(
           : undefined;
     if (detail !== POKE_DETAILED_ID) continue;
     const [actor, target] = parsePokeDirection(element);
-    if (actor && target && !self.has(actor) && self.has(target)) return 'poke';
+    if (actor && target && !self.has(actor)) return 'poke';
   }
 }
 
@@ -489,7 +489,6 @@ export class ConversationInteractionBadges {
       this.reads.signal.aborted ||
       !this.enabled() ||
       !input.added ||
-      !input.targetIsSelf ||
       !input.operatorUid ||
       this.self.has(input.operatorUid) ||
       !Number.isSafeInteger(input.id) ||
