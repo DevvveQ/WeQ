@@ -24,7 +24,8 @@ import { procedure } from '../trpc';
 
 type PresetValues<T> = { [K in keyof T]?: readonly [T[K], T[K]] };
 
-// 预设仅覆盖这里列出的设置。两列分别记录「亲切」和「极客」，独立于将来的首次运行默认值。
+// 预设只覆盖两套预设取值不同的设置项；两列分别记录「亲切」和「极客」，独立于将来的首次运行默认值。
+// 两边取值相同的项属于普通设置：修改它们不影响预设匹配，应用预设时也不改写它们。
 const appValues = {
   startupPage: ['messages', 'home'],
   showContactUnreadCount: [false, true],
@@ -48,14 +49,10 @@ const clientValues = {
   animateInlineFaces: [true, false],
   showUnreadDivider: [false, true],
   mergeChatJumpButtons: [true, false],
-  firstUnreadJumpMode: ['keep', 'keep'],
-  importantJumpMode: ['keep', 'keep'],
-  combinedChatJumpMode: ['entry', 'entry'],
   readingPositionJumpMode: ['off', 'keep'],
   keepConversationPositionOnHover: [false, true],
   closeConversationOutsideView: [true, false],
   autoFetchMissingMessages: [false, true],
-  autoFetchMissingContext: [false, false],
   autoMentionOnQuote: [true, false],
   slashEmojiAutoReplace: [true, false],
   stickerClickModeWide: ['insert', 'smart'],
@@ -64,7 +61,6 @@ const clientValues = {
 const intentValues = {
   enabled: [false, true],
   analysisMode: ['auto', 'manual'],
-  analyzeAfterSelf: [true, true],
   profileEnabled: [false, true],
   profileMode: ['auto', 'manual'],
   suggestionsEnabled: [false, true],
@@ -192,7 +188,10 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   const notifications: NotificationEventOverrides = {};
   for (const event of PRESET_NOTIFICATION_EVENTS) {
     for (const channel of ['banner', 'system'] as const) {
-      const target = geek ? true : DEFAULT_NOTIFICATION_EVENTS[event][channel];
+      const targets = [DEFAULT_NOTIFICATION_EVENTS[event][channel], true] as const;
+      // 两边同为开启的渠道是共同项，不属于预设。
+      if (targets[0] === targets[1]) continue;
+      const target = targets[column];
       const label = `${NOTIFICATION_LABELS[event]} · ${channel === 'banner' ? '应用内横幅' : '系统通知'}`;
       if (
         change(

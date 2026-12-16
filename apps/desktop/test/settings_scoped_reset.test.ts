@@ -293,7 +293,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(87);
+    expect(items).toHaveLength(86);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -328,7 +328,7 @@ describe('设置预设', () => {
     expect(result.notificationEvents).toMatchObject({
       directMessage: { banner: true, system: true },
       groupMessage: { banner: true, system: true },
-      specialCare: { banner: true, system: true },
+      specialCare: { banner: true, system: false },
       redPacket: { banner: true, system: true },
       recall: { banner: true, system: true },
       poke: { banner: true, system: true },
@@ -368,7 +368,7 @@ describe('设置预设', () => {
     expect(config.getSettings().notificationEvents).toMatchObject({
       directMessage: { banner: false, system: true },
       groupMessage: { banner: false, system: true },
-      specialCare: { banner: false, system: true },
+      specialCare: { banner: false, system: false },
       redPacket: { banner: false, system: false },
       recall: { banner: false, system: false },
       poke: { banner: false, system: false },
@@ -378,26 +378,51 @@ describe('设置预设', () => {
     });
   });
 
-  it('纳入条件隐藏的设置，其他窗口改动后重新确认并保留无关修改', async () => {
+  it('共同项不参与预设匹配和应用，其他窗口改动后仍保留无关修改', async () => {
     const api = rawCaller();
+    expect(await api.presetMatch()).toBe('friendly');
+
+    // 共同项改成非默认值：仍是亲切，应用亲切也没有待改项。
+    otherWindow.patchSharedPreference('client', {
+      firstUnreadJumpMode: 'off',
+      autoFetchMissingContext: true,
+      preference: 'dark',
+    });
+    config.reload();
+    expect(await api.presetMatch()).toBe('friendly');
+    expect((await api.previewPreset('friendly')).items).toEqual([]);
+
+    // 预览后其他窗口又改共同项，不应让 geek 的确认失效；应用也不改写共同项。
     const preview = await api.previewPreset('geek');
-    otherWindow.patchSharedPreference('client', { firstUnreadJumpMode: 'off', preference: 'dark' });
+    otherWindow.patchSharedPreference('client', { importantJumpMode: 'off' });
+    await api.applyPreset({ preset: 'geek', revision: preview.revision });
+    expect(await api.presetMatch()).toBe('geek');
+    expect(config.getSharedPreference('client')).toMatchObject({
+      firstUnreadJumpMode: 'off',
+      importantJumpMode: 'off',
+      autoFetchMissingContext: true,
+      preference: 'dark',
+    });
+
+    // 两套预设取值不同的项仍参与匹配：改动后选中态消失，旧预览需重新确认。
+    otherWindow.patchSharedPreference('client', { componentStyle: 'qqnt' });
+    config.reload();
+    expect(await api.presetMatch()).toBeNull();
     await expect(
       api.applyPreset({ preset: 'geek', revision: preview.revision }),
-    ).rejects.toMatchObject({
-      code: 'CONFLICT',
-    });
-    expect(await api.presetMatch()).toBeNull();
-    expect(config.getSetting('startupPage')).toBe('messages');
-    expect((await api.previewPreset('friendly')).items.map((item) => item.id)).toEqual([
-      'unread-jumps:firstUnreadJumpMode',
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect((await api.previewPreset('geek')).items.map((item) => item.id)).toEqual([
+      'theme-components:style',
     ]);
+
     const updated = await api.previewPreset('geek');
     otherWindow.patchSharedPreference('client', { privacyMode: true });
     await api.applyPreset({ preset: 'geek', revision: updated.revision });
     expect(await api.presetMatch()).toBe('geek');
     expect(config.getSharedPreference('client')).toMatchObject({
-      firstUnreadJumpMode: 'keep',
+      firstUnreadJumpMode: 'off',
+      importantJumpMode: 'off',
+      autoFetchMissingContext: true,
       preference: 'dark',
       privacyMode: true,
     });
