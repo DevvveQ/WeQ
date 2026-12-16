@@ -50,6 +50,7 @@ export function incomingConversationInteraction(
 interface InteractionState {
   // 撤回横幅独立于原消息的已读水位。
   pending: ConversationInteraction[];
+  // 已确认查看的互动标识，供 renderer 收起对应的应用内横幅与系统通知。
   seen: string[];
   seenRecalls: string[];
   candidates: BadgeCandidate[];
@@ -436,6 +437,8 @@ export class ConversationInteractionBadges {
     const checked = new Set(candidates.map(conversationInteractionId));
     const state = this.store.data;
     const eligible = new Set<string>();
+    // 水位淘汰的戳一戳、表情回应也要发出已确认标识，让对应通知同步收起。
+    const dismissed: string[] = [];
     const retained = state.candidates.filter((event) => {
       const id = conversationInteractionId(event);
       const floor = watermarks.get(convKey(event.kind, event.conv));
@@ -455,11 +458,20 @@ export class ConversationInteractionBadges {
             attached !== undefined && latest.seq !== attached
               ? latest.seq > attached
               : after(latest, event);
-          if (followed) return false;
+          if (followed) {
+            dismissed.push(id);
+            return false;
+          }
         }
-        if (attached !== undefined && attached < floor) return false;
+        if (attached !== undefined && attached < floor) {
+          dismissed.push(id);
+          return false;
+        }
         if (attached === undefined || attached === floor) {
-          if (anchor?.read && !after(event, anchor.read)) return false;
+          if (anchor?.read && !after(event, anchor.read)) {
+            dismissed.push(id);
+            return false;
+          }
           if (floor > 0n && !anchor?.read) return true;
         }
         if (event.seen) return true;
@@ -470,9 +482,13 @@ export class ConversationInteractionBadges {
     const changed =
       eligible.size !== this.eligible.size || [...eligible].some((id) => !this.eligible.has(id));
     this.eligible = eligible;
-    if (retained.length !== state.candidates.length)
-      this.store.replace({ ...state, candidates: retained });
-    if (changed) this.publish();
+    if (retained.length !== state.candidates.length || dismissed.length)
+      this.store.replace({
+        ...state,
+        seen: [...new Set([...state.seen, ...dismissed])].slice(-2048),
+        candidates: retained,
+      });
+    if (changed || dismissed.length) this.publish();
   }
 
   /** 完整模式实时收到他人回应自己发出的群消息时，登记互动红点候选。 */
@@ -571,14 +587,14 @@ export class ConversationInteractionBadges {
     const state = this.store.data;
     const { pending, seen, seenRecalls, candidates } = state;
     const read = new Set(ids);
-    const recalls = new Set<string>();
+    const acknowledged = new Set<string>();
     const next = pending.filter((event) => !read.has(conversationInteractionId(event)));
     for (const event of pending) {
       const id = conversationInteractionId(event);
-      if (read.has(id)) recalls.add(id);
+      if (read.has(id)) acknowledged.add(id);
     }
     let changed = next.length !== pending.length;
-    const confirmedRecalls = new Set(recalls);
+    const confirmedRecalls = new Set(acknowledged);
     const remaining = bannerOnly
       ? candidates
       : candidates.flatMap((event): BadgeCandidate[] => {
@@ -586,15 +602,15 @@ export class ConversationInteractionBadges {
           if (!read.has(id) || (event.action !== 'recall' && event.seen)) return [event];
           changed = true;
           this.eligible.delete(id);
+          acknowledged.add(id);
           if (event.action !== 'recall') return [{ ...event, seen: true }];
-          recalls.add(id);
           confirmedRecalls.add(id);
           return [];
         });
     if (!changed) return;
     this.store.replace({
       pending: next,
-      seen: [...new Set([...seen, ...recalls])].slice(-2048),
+      seen: [...new Set([...seen, ...acknowledged])].slice(-2048),
       seenRecalls: bannerOnly
         ? seenRecalls
         : [...new Set([...seenRecalls, ...confirmedRecalls])].slice(-2048),
