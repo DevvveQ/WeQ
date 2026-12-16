@@ -5,7 +5,10 @@ import {
   candidateDates,
   dateKey,
   extractWordsFromZip,
+  fetchZip,
+  formatNetworkError,
   parseWordsJson,
+  probeLatestZip,
   serializeWords,
   wordsZipUrl,
 } from './refresh-meme-words.mjs';
@@ -141,4 +144,83 @@ test('从 zip 取出 words.json，忽略 __MACOSX 与目录层级', () => {
 test('zip 里没有 words.json 时抛错', () => {
   const zip = makeZip([{ name: 'readme.txt', data: Buffer.from('x'), method: 0 }]);
   assert.throws(() => extractWordsFromZip(zip), /没有 words\.json/);
+});
+
+test('fetchZip 在网络超时后重试并切 IPv4 成功，且不对 404 重试', async () => {
+  const seenFamilies = [];
+  let calls = 0;
+  const res = await fetchZip(wordsZipUrl('20261216'), {
+    maxAttempts: 3,
+    retryDelaysMs: [0, 0],
+    wait: async () => {},
+    requestOnce: async (_url, { family }) => {
+      calls += 1;
+      seenFamilies.push(family);
+      if (calls === 1) {
+        const err = new Error('request timeout after 30000ms');
+        err.code = 'ETIMEDOUT';
+        throw err;
+      }
+      return { status: 200, buffer: Buffer.from('ok'), lastModified: null, contentLength: 2 };
+    },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(seenFamilies, [undefined, 4]);
+
+  let notFoundCalls = 0;
+  const nf = await fetchZip(wordsZipUrl('20261215'), {
+    maxAttempts: 3,
+    retryDelaysMs: [0, 0],
+    wait: async () => {},
+    requestOnce: async () => {
+      notFoundCalls += 1;
+      return { status: 404 };
+    },
+  });
+  assert.equal(nf.status, 404);
+  assert.equal(notFoundCalls, 1);
+});
+
+test('fetchZip 耗尽重试后返回结构化网络错误而不抛异常', async () => {
+  const res = await fetchZip(wordsZipUrl('20261216'), {
+    maxAttempts: 2,
+    retryDelaysMs: [0],
+    wait: async () => {},
+    requestOnce: async () => {
+      const cause = new Error('connect ETIMEDOUT 175.43.203.118:443');
+      cause.code = 'ETIMEDOUT';
+      const err = new Error('fetch failed', { cause });
+      throw err;
+    },
+  });
+  assert.equal(res.status, 0);
+  assert.equal(res.networkError, true);
+  assert.match(res.error, /ETIMEDOUT/);
+  assert.match(formatNetworkError(new Error('plain')), /plain/);
+});
+
+test('probeLatestZip 连续网络失败时提前短路并标记 allNetworkFailed', async () => {
+  const visited = [];
+  const probe = await probeLatestZip(
+    ['20261216', '20261215', '20261214', '20261213'],
+    async (_url, date) => {
+      visited.push(date);
+      return { status: 0, error: 'ETIMEDOUT', networkError: true };
+    },
+  );
+  assert.deepEqual(visited, ['20261216', '20261215']);
+  assert.equal(probe.hit, null);
+  assert.equal(probe.shortCircuited, true);
+  assert.equal(probe.allNetworkFailed, true);
+});
+
+test('probeLatestZip 遇过 404 后不会误判为全链路不可达', async () => {
+  const probe = await probeLatestZip(['20261216', '20261215', '20261214'], async (_url, date) => {
+    if (date === '20261216') return { status: 0, error: 'ECONNRESET', networkError: true };
+    return { status: 404 };
+  });
+  assert.equal(probe.hit, null);
+  assert.equal(probe.shortCircuited, false);
+  assert.equal(probe.allNetworkFailed, false);
+  assert.deepEqual(probe.notFound, ['20261215', '20261214']);
 });
