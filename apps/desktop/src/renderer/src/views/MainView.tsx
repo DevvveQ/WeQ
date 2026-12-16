@@ -5884,6 +5884,14 @@ function MainWorkspace(): ReactElement {
       mapped,
       visibleReactionEvents,
       selectedConversation.id,
+      (operatorUid) => {
+        const identities: string[] = [];
+        const member = memberMap.get(operatorUid);
+        if (member?.identityValue) identities.push(member.identityValue);
+        const profileUin = profileByUid.get(operatorUid)?.uin;
+        if (profileUin) identities.push(profileUin);
+        return identities;
+      },
     );
     recordMessagePhase('mapping', performance.now() - mappingStarted);
     return withReactions;

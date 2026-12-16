@@ -164,6 +164,127 @@ describe('ReactionEventStore 与时间线归并', () => {
     expect(merged.map((m) => m.id)).toEqual(['m1', 'reaction-event:1', 'm2', 'reaction-event:2']);
   });
 
+  it('存在 QQ 原生 grayTipXml 表情回应灰条时按 1 对 1 去重，不误消取消回应或其他操作人', () => {
+    const nativeSelfTip: Message = {
+      id: 'native-1',
+      msgId: '9001',
+      conversationId: '70001',
+      senderId: 'system',
+      body: '',
+      createdAt: new Date(1700000201 * 1000).toISOString(),
+      qqElements: [
+        {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip align="center"><qq uin="10002" col="3" nm="群友乙"/><nor txt="回应了你的"/><url jp="" msgseq="74512" col="3" txt="消息:"/><face type="1" id="297"/></gtip>',
+          },
+        },
+      ],
+    };
+    const nativeUidTip: Message = {
+      id: 'native-2',
+      msgId: '9002',
+      conversationId: '70001',
+      senderId: 'system',
+      body: '',
+      createdAt: new Date(1700000205 * 1000).toISOString(),
+      qqElements: [
+        {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip align="center"><qq uin="u_charlie" col="3" nm="群友丙"/><nor txt="回应了你的"/><url jp="" msgseq="74512" col="3" txt="消息:"/><face type="1" id="297"/></gtip>',
+          },
+        },
+      ],
+    };
+
+    const resolveIds = (uid: string) => (uid === 'u_bob' ? ['10002'] : []);
+    const allCovered = mergeReactionEventsIntoTimeline(
+      [nativeSelfTip, nativeUidTip],
+      [
+        {
+          id: 11,
+          groupCode: '70001',
+          targetSeq: 74512,
+          emojiCode: '297',
+          operatorUid: 'u_bob',
+          added: true,
+          eventTime: 1700000200,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+        {
+          id: 12,
+          groupCode: '70001',
+          targetSeq: 74512,
+          emojiCode: '297',
+          operatorUid: 'u_charlie',
+          added: true,
+          eventTime: 1700000205,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+      ],
+      '70001',
+      resolveIds,
+    );
+    // 全部被原生灰条覆盖时保持原数组引用，不出现成对重复灰条
+    expect(allCovered.map((m) => m.id)).toEqual(['native-1', 'native-2']);
+
+    // 另一操作人（u_dave）同期对同消息贴同表情 + 取消回应，均不得被已有原生灰条误消
+    const partial = mergeReactionEventsIntoTimeline(
+      [nativeUidTip],
+      [
+        {
+          id: 12,
+          groupCode: '70001',
+          targetSeq: 74512,
+          emojiCode: '297',
+          operatorUid: 'u_charlie',
+          added: true,
+          eventTime: 1700000205,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+        {
+          id: 13,
+          groupCode: '70001',
+          targetSeq: 74512,
+          emojiCode: '297',
+          operatorUid: 'u_dave',
+          added: true,
+          eventTime: 1700000206,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+        {
+          id: 14,
+          groupCode: '70001',
+          targetSeq: 74512,
+          emojiCode: '297',
+          operatorUid: 'u_charlie',
+          added: false,
+          eventTime: 1700000208,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+      ],
+      '70001',
+    );
+    expect(partial.map((m) => m.id)).toEqual([
+      'native-2',
+      'reaction-event:13',
+      'reaction-event:14',
+    ]);
+  });
+
   it('消息详情正确识别群同步水位占位标记及 40002 纳秒事件时间', () => {
     const record = {
       table: 'group_msg_table',
