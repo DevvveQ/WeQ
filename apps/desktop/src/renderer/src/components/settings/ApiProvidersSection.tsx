@@ -81,8 +81,8 @@ export function ApiProvidersSection(): ReactElement {
   const [selectedId, setSelectedId] = useState('');
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<ProviderForm>(emptyForm);
-  const formRef = useRef(form);
-  formRef.current = form;
+  const providerModels = (models.data ?? []).filter((m) => m.providerId === form.id);
+  const model = providerModels.find((m) => m.capabilities.includes('chat')) ?? providerModels[0];
   const testKey = connectionTestKey('llm', form.id);
   const testing = useConnectionTestTasks((state) => state.running.has(testKey));
   const guard = useDraftClose(
@@ -230,17 +230,7 @@ export function ApiProvidersSection(): ReactElement {
       });
       return;
     }
-    const providerModels = (models.data ?? []).filter((m) => m.providerId === form.id);
-    const model = providerModels.find((m) => m.capabilities.includes('chat')) ?? providerModels[0];
-    if (!model) {
-      notificationToast.push({
-        tone: 'warning',
-        title: '无法测试',
-        detail: '请先在「API 模型」页为该服务商添加模型，再测试连通性。',
-        durationKind: 'success',
-      });
-      return;
-    }
+    if (!model || models.error) return;
     const capability = model.capabilities.includes('chat') ? undefined : model.capabilities[0];
     const label = `${form.name.trim() || 'API'} · ${form.id.slice(-8)} · ${model.id}`;
     void runConnectionTest(testKey, label, async () => {
@@ -455,9 +445,28 @@ export function ApiProvidersSection(): ReactElement {
                   />
                 }
               />
+              {models.error ? (
+                <QueryError
+                  message={`模型读取失败：${models.error.message}`}
+                  retryLabel="重新读取模型"
+                  retrying={models.isFetching}
+                  onRetry={() => void models.refetch()}
+                />
+              ) : model ? (
+                <>
+                  <div className="weq-set-row-desc">测试模型：{model.id}</div>
+                  <ConnectionTestStatus testKey={testKey} />
+                </>
+              ) : (
+                <div className="weq-set-row-desc" role="status">
+                  {models.isLoading
+                    ? '正在读取模型…'
+                    : selectedId
+                      ? '请先在「API 模型」页为此服务商添加模型，再测试连通性。'
+                      : '保存服务商后，在「API 模型」页添加模型即可测试连通性。'}
+                </div>
+              )}
             </fieldset>
-
-            <ConnectionTestStatus testKey={testKey} />
             <div className="weq-provider-modal-actions">
               <button
                 type="submit"
@@ -471,21 +480,23 @@ export function ApiProvidersSection(): ReactElement {
                 type="button"
                 className="weq-set-btn weq-set-btn-soft"
                 onClick={() => void onTest()}
-                disabled={testing}
+                disabled={testing || !model || Boolean(models.error)}
               >
                 {testing ? <Loader2 size={14} className="weq-spin" /> : <FlaskConical size={14} />}
-                测试连通性
+                {testing ? '测试中…' : '测试连通性'}
               </button>
-              <button
-                data-danger="outline"
-                type="button"
-                className="weq-set-btn weq-set-btn-soft"
-                onClick={() => void onDelete()}
-                disabled={!selectedId || deleteProvider.isLoading}
-              >
-                <Trash2 size={14} />
-                删除
-              </button>
+              {selectedId ? (
+                <button
+                  data-danger="outline"
+                  type="button"
+                  className="weq-set-btn weq-set-btn-soft"
+                  onClick={() => void onDelete()}
+                  disabled={deleteProvider.isLoading}
+                >
+                  <Trash2 size={14} />
+                  删除
+                </button>
+              ) : null}
             </div>
           </form>
         </Modal>

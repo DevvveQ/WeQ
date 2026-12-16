@@ -349,6 +349,25 @@ function mount(page: Page = 'providers') {
   return { host, render, button, set, close };
 }
 describe('API 供应商与模型分页', () => {
+  it('没有模型时提示添加模型并阻止测试', () => {
+    state.models = [];
+    const f = mount('providers');
+    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
+    expect(f.button('测试连通性').disabled).toBe(true);
+    expect(f.host.textContent).toContain('请先在「API 模型」页为此服务商添加模型');
+  });
+
+  it('测试失败后显示实际测试模型和错误原因', async () => {
+    state.testLlm.mockResolvedValueOnce({ ok: false, error: '模型请求超时' });
+    const f = mount('providers');
+    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
+    await act(async () => f.button('测试连通性').click());
+    expect(f.host.textContent).toContain('测试模型：shared-model');
+    expect(f.host.querySelector('.weq-provider-modal-body [role="alert"]')?.textContent).toContain(
+      '模型请求超时',
+    );
+  });
+
   it('供应商页只编辑连接配置，不再内嵌模型表单', async () => {
     const f = mount('providers');
     expect(f.host.textContent).toContain('API 供应商');
@@ -602,16 +621,21 @@ describe('API 供应商与模型分页', () => {
   });
 
   it('拉取可用模型跳过已存在模型并保存新勾选项', async () => {
-    state.models = [];
     state.fetchModels.mockResolvedValue(
-      parseModelList([{ id: 'new-a', kind: 'chat' }, { id: 'new-b' }]),
+      parseModelList([{ id: 'shared-model' }, { id: 'new-a', kind: 'chat' }, { id: 'new-b' }]),
     );
     const f = mount('models');
-    act(() => f.button('新建模型').click());
-    await act(async () => f.button('拉取可用模型').click());
+    act(() => f.button('导入模型').click());
+    await act(async () => f.button('获取模型列表').click());
+    expect(f.button('导入选中 (0)').disabled).toBe(true);
+    act(() => f.button('全选').click());
     await act(async () => f.button('导入选中 (2)').click());
     expect(state.saveModel).toHaveBeenCalledTimes(2);
-    expect(state.models.map((model) => model.id).sort()).toEqual(['new-a', 'new-b']);
+    expect(state.models.map((model) => model.id).sort()).toEqual([
+      'new-a',
+      'new-b',
+      'shared-model',
+    ]);
   });
 
   it('模型选择读取失败保留已保存引用，不误标不可用，并可重试', () => {

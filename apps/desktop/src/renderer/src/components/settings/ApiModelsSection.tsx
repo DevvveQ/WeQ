@@ -374,6 +374,13 @@ export function ApiModelsSection(): ReactElement {
   const formRef = useRef(form);
   formRef.current = form;
   const [probing, setProbing] = useState(false);
+  const [importProvider, setImportProvider] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  function selectImportProvider(id: string | null): void {
+    setImportProvider(id);
+    setFetchedModels(null);
+    setCheckedModelIds([]);
+  }
   const [fetching, setFetching] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<AgentLabModelConfig[] | null>(null);
   const [checkedModelIds, setCheckedModelIds] = useState<string[]>([]);
@@ -570,9 +577,9 @@ export function ApiModelsSection(): ReactElement {
 
   /** 按选中服务商拉取 /models，列出可导入模型（跳过已存在）。 */
   async function onFetchModels(): Promise<void> {
-    const provider = providerById.get(formRef.current.providerId);
+    const provider = providerById.get(importProvider ?? '');
     if (!provider) {
-      dialog.error('无法拉取', '请先选择服务商。');
+      dialog.error('无法获取模型列表', '请先选择服务商。');
       return;
     }
     setFetching(true);
@@ -586,19 +593,22 @@ export function ApiModelsSection(): ReactElement {
         (models.data ?? []).filter((m) => m.providerId === provider.id).map((m) => m.id),
       );
       const now = Date.now();
-      const candidates: AgentLabModelConfig[] = list.map((m) => ({
-        ...m,
-        providerId: provider.id,
-        createdAt: now,
-        updatedAt: now,
-      }));
-      setFetchedModels(candidates);
-      setCheckedModelIds(candidates.filter((m) => !existing.has(m.id)).map((m) => m.id));
-      if (!candidates.length) dialog.error('没有拉取到模型', '接口可达，但返回的模型列表为空。');
+      const candidates: AgentLabModelConfig[] = list
+        .filter((m) => !existing.has(m.id))
+        .map((m) => ({
+          ...m,
+          providerId: provider.id,
+          createdAt: now,
+          updatedAt: now,
+        }));
+      setFetchedModels(list.length ? candidates : null);
+      setCheckedModelIds([]);
+      if (!list.length)
+        dialog.error('模型列表为空', '服务商没有返回模型，可通过「新建模型」手动填写模型 ID。');
     } catch (error) {
       setFetchedModels(null);
       setCheckedModelIds([]);
-      dialog.error('拉取模型列表失败', error instanceof Error ? error.message : String(error));
+      dialog.error('获取模型列表失败', error instanceof Error ? error.message : String(error));
     } finally {
       setFetching(false);
     }
@@ -606,8 +616,8 @@ export function ApiModelsSection(): ReactElement {
 
   /** 把勾选的模型保存到当前服务商；已存在的跳过。 */
   async function importFetchedModels(): Promise<void> {
-    if (!fetchedModels) return;
-    const providerId = formRef.current.providerId;
+    if (!fetchedModels || !importProvider || importing) return;
+    const providerId = importProvider;
     const existing = new Set(
       (models.data ?? []).filter((m) => m.providerId === providerId).map((m) => m.id),
     );
@@ -619,6 +629,7 @@ export function ApiModelsSection(): ReactElement {
       setCheckedModelIds([]);
       return;
     }
+    setImporting(true);
     try {
       for (const item of selected) {
         const derived = deriveThinkingFromMetadata(item.metadata);
@@ -631,15 +642,18 @@ export function ApiModelsSection(): ReactElement {
           thinking: derived ? thinkingForMode(item.metadata, derived.mode) : undefined,
         });
       }
-      setFetchedModels(null);
-      setCheckedModelIds([]);
+      selectImportProvider(null);
       await utils.bootstrap.listAgentLabModels.invalidate();
       await utils.bootstrap.getAgentLabDefaultModel.invalidate();
       await utils.bootstrap.getDefaultVisionModel.invalidate();
       await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
       dialog.success('已导入', `已添加 ${selected.length} 个模型`);
     } catch (error) {
+      await utils.bootstrap.listAgentLabModels.invalidate();
+      selectImportProvider(providerId);
       dialog.error('导入模型失败', error instanceof Error ? error.message : String(error));
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -674,16 +688,27 @@ export function ApiModelsSection(): ReactElement {
         settingId="llm-models"
         icon={<Layers size={15} strokeWidth={1.8} />}
         action={
-          <button
-            type="button"
-            className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
-            onClick={openCreate}
-            disabled={!providers.data?.length}
-            title={providers.data?.length ? undefined : '请先在「API 供应商」页添加服务商'}
-          >
-            <Plus size={12} />
-            新建模型
-          </button>
+          <>
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+              disabled={!defaultProviderId || !models.data || Boolean(models.error)}
+              onClick={() => selectImportProvider(defaultProviderId)}
+            >
+              <DownloadCloud size={12} />
+              导入模型
+            </button>
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+              onClick={openCreate}
+              disabled={!providers.data?.length}
+              title={providers.data?.length ? undefined : '请先在「API 供应商」页添加服务商'}
+            >
+              <Plus size={12} />
+              新建模型
+            </button>
+          </>
         }
       >
         {providers.error || models.error ? (
@@ -707,7 +732,7 @@ export function ApiModelsSection(): ReactElement {
           </p>
         ) : grouped.length === 0 ? (
           <div className="weq-set-row-desc" style={{ padding: '4px 2px' }}>
-            还没有模型，点右上角「新建模型」添加。
+            可从服务商导入模型，或点「新建模型」手动填写模型 ID。
           </div>
         ) : (
           grouped.map(({ provider, items }) => (
@@ -735,6 +760,134 @@ export function ApiModelsSection(): ReactElement {
         )}
       </Card>
 
+      {importProvider !== null ? (
+        <Modal
+          presentation="panel"
+          onClose={() => {
+            if (!fetching && !importing) selectImportProvider(null);
+          }}
+          width={620}
+          className="weq-provider-window"
+        >
+          <div className="weq-provider-modal">
+            <header className="weq-provider-modal-head">
+              <span className="weq-provider-modal-icon">
+                <DownloadCloud size={16} />
+              </span>
+              <strong>从服务商导入模型</strong>
+              <button
+                type="button"
+                aria-label="关闭"
+                className="weq-set-iconbtn weq-provider-modal-close"
+                disabled={fetching || importing}
+                onClick={() => selectImportProvider(null)}
+              >
+                <X size={16} />
+              </button>
+            </header>
+            <fieldset
+              className="weq-provider-modal-body weq-provider-fields"
+              disabled={fetching || importing}
+            >
+              <Row
+                label="服务商"
+                desc="获取模型列表后，勾选要添加的模型。"
+                control={
+                  <FormSelect
+                    className="weq-set-input"
+                    aria-label="导入来源"
+                    value={importProvider}
+                    disabled={fetching || importing}
+                    onChange={(event) => selectImportProvider(event.target.value)}
+                  >
+                    {(providers.data ?? []).map((provider) => (
+                      <option key={provider.id} value={provider.id}>
+                        {providerLabels.get(provider.id)}
+                      </option>
+                    ))}
+                  </FormSelect>
+                }
+              />
+              {fetchedModels?.length === 0 ? (
+                <div role="status" className="weq-set-row-desc">
+                  该服务商返回的模型均已添加。
+                </div>
+              ) : null}
+              {fetchedModels?.length ? (
+                <div className="weq-provider-fetched">
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                      fontSize: 12,
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>可导入 {fetchedModels.length} 个模型</span>
+                    <button
+                      type="button"
+                      className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
+                      onClick={() =>
+                        setCheckedModelIds(
+                          checkedModelIds.length === fetchedModels.length
+                            ? []
+                            : fetchedModels.map((m) => m.id),
+                        )
+                      }
+                    >
+                      {checkedModelIds.length === fetchedModels.length ? (
+                        <Square size={12} aria-hidden="true" />
+                      ) : (
+                        <CheckCheck size={12} aria-hidden="true" />
+                      )}
+                      {checkedModelIds.length === fetchedModels.length ? '全不选' : '全选'}
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                      maxHeight: 180,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    <CheckPillGroup
+                      options={fetchedModels.map((model) => ({ value: model.id, label: model.id }))}
+                      selected={checkedModelIds}
+                      onChange={setCheckedModelIds}
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </fieldset>
+            <div className="weq-provider-modal-actions">
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-soft"
+                disabled={fetching || importing}
+                onClick={() => void onFetchModels()}
+              >
+                {fetching ? (
+                  <Loader2 size={14} className="weq-spin" />
+                ) : (
+                  <DownloadCloud size={14} />
+                )}
+                {fetching ? '正在获取…' : fetchedModels ? '刷新列表' : '获取模型列表'}
+              </button>
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-primary"
+                disabled={fetching || importing || !checkedModelIds.length}
+                onClick={() => void importFetchedModels()}
+              >
+                {importing ? '正在导入…' : `导入选中 (${checkedModelIds.length})`}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
       {open ? (
         <Modal
           presentation="panel"
@@ -839,19 +992,6 @@ export function ApiModelsSection(): ReactElement {
                         {label}
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
-                      onClick={() => void onFetchModels()}
-                      disabled={fetching || !form.providerId}
-                    >
-                      {fetching ? (
-                        <Loader2 size={12} className="weq-spin" />
-                      ) : (
-                        <DownloadCloud size={12} />
-                      )}
-                      拉取可用模型
-                    </button>
                   </div>
                 }
               />
@@ -885,74 +1025,6 @@ export function ApiModelsSection(): ReactElement {
               >
                 <ModelRequestFields model={form} update={update} />
               </AnimatedDisclosure>
-
-              {fetchedModels ? (
-                <div className="weq-provider-fetched">
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      flexWrap: 'wrap',
-                      fontSize: 12,
-                    }}
-                  >
-                    <span style={{ fontWeight: 600 }}>拉取到 {fetchedModels.length} 个模型</span>
-                    <button
-                      type="button"
-                      className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
-                      onClick={() =>
-                        setCheckedModelIds(
-                          checkedModelIds.length === fetchedModels.length
-                            ? []
-                            : fetchedModels.map((m) => m.id),
-                        )
-                      }
-                    >
-                      {checkedModelIds.length === fetchedModels.length ? (
-                        <Square size={12} aria-hidden="true" />
-                      ) : (
-                        <CheckCheck size={12} aria-hidden="true" />
-                      )}
-                      {checkedModelIds.length === fetchedModels.length ? '全不选' : '全选'}
-                    </button>
-                    <button
-                      type="button"
-                      className="weq-set-btn weq-set-btn-sm"
-                      onClick={() => void importFetchedModels()}
-                      disabled={checkedModelIds.length === 0}
-                    >
-                      <Plus size={12} /> 导入选中 ({checkedModelIds.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="weq-set-btn weq-set-btn-soft weq-set-btn-sm"
-                      onClick={() => {
-                        setFetchedModels(null);
-                        setCheckedModelIds([]);
-                      }}
-                      aria-label="关闭模型拉取结果"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: 6,
-                      maxHeight: 180,
-                      overflowY: 'auto',
-                    }}
-                  >
-                    <CheckPillGroup
-                      options={fetchedModels.map((model) => ({ value: model.id, label: model.id }))}
-                      selected={checkedModelIds}
-                      onChange={setCheckedModelIds}
-                    />
-                  </div>
-                </div>
-              ) : null}
             </fieldset>
 
             <div className="weq-provider-modal-actions">
