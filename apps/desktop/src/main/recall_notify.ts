@@ -23,10 +23,8 @@ import { getLogger, logErrorContext, type RecallNotifyEvent } from '@weq/service
 import { getAppContext, type AccountServices } from './context/app_context';
 import { pushConversationJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
-import {
-  isNotificationPrivacyHidden,
-  isViewingConversationInFocusedMainWindow,
-} from './notification_state';
+import { isNotificationPrivacyHidden } from './notification_state';
+import { isViewingConversationInFocusedMainWindow } from './notification_window_state';
 import { PRIVATE_RECALL_NOTICE } from '../shared/notification_copy';
 import {
   conversationInteractionId,

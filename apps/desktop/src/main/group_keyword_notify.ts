@@ -20,10 +20,8 @@ import { getAppContext, type AccountServices } from './context/app_context';
 import { claimMessageSystemNotification } from './message_notification_dedupe';
 import { pushGroupKeywordJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
-import {
-  isNotificationPrivacyHidden,
-  isViewingConversationInFocusedMainWindow,
-} from './notification_state';
+import { isNotificationPrivacyHidden } from './notification_state';
+import { isViewingConversationInFocusedMainWindow } from './notification_window_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
 import {
   conversationNotificationIcon,

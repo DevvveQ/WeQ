@@ -2,7 +2,7 @@ import { currentAccountRuntime } from './context/account_runtime';
 import type { MailNotice } from '@weq/service/mail';
 import { getAppContext } from './context/app_context';
 import { getMainWindow } from './main_window';
-import { isViewingMailInFocusedMainWindow } from './notification_state';
+import { isViewingMailInFocusedMainWindow } from './notification_window_state';
 import { MAIL_NOTICE, mailNotificationKey } from '../shared/notification_copy';
 import { systemNotifications } from './system_notifications';
 
