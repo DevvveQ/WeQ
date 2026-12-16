@@ -17,18 +17,20 @@ import { ClientStateStore } from '../src/bootstrap/client_state';
 import { join } from 'node:path';
 import { migrateSharedPreferences } from '../src/bootstrap/shared_preferences_migration';
 
-it('普通消息、重点消息和其他通知默认仅系统通知，红包、戳一戳、表情回应和输入状态默认关闭', () => {
-  expect(NOTIFICATION_GROUPS).toHaveLength(4);
+it('默认对齐 QQ 亲切预设：普通/重点消息（除红包）与联系人、邮件仅系统通知，撤回/戳一戳/表情回应/输入状态默认双关，应用高危项双开', () => {
+  expect(NOTIFICATION_GROUPS).toHaveLength(5);
   expect(NOTIFICATION_EVENTS).toHaveLength(27);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
   const values = normalizeNotificationEvents(undefined);
   expect(values.redPacket).toEqual({ banner: false, system: false });
+  expect(values.recall).toEqual({ banner: false, system: false });
   expect(values.poke).toEqual({ banner: false, system: false });
   expect(values.reaction).toEqual({ banner: false, system: false });
   expect(values.inputStatus).toEqual({ banner: false, system: false });
   for (const event of NOTIFICATION_GROUPS.slice(0, 3).flatMap(({ events }) => [...events])) {
     if (
       event !== 'redPacket' &&
+      event !== 'recall' &&
       event !== 'poke' &&
       event !== 'reaction' &&
       event !== 'inputStatus'
@@ -38,11 +40,14 @@ it('普通消息、重点消息和其他通知默认仅系统通知，红包、�
   expect(values.progress).toEqual({ banner: true, system: false });
   expect(values.taskComplete).toEqual({ banner: true, system: false });
   expect(values.taskFailure).toEqual({ banner: true, system: true });
-  expect(NOTIFICATION_GROUPS.find((group) => group.id === 'app')?.events).toContain(
+  expect(NOTIFICATION_GROUPS.find((group) => group.id === 'appStatus')?.events).toContain(
     'databaseDamage',
   );
-  expect(values.databaseDamage).toEqual({ banner: true, system: false });
-  expect(values.officialAnnouncement).toEqual({ banner: true, system: false });
+  expect(values.databaseDamage).toEqual({ banner: true, system: true });
+  expect(values.officialAnnouncement).toEqual({ banner: true, system: true });
+  expect(values.connection).toEqual({ banner: true, system: true });
+  expect(values.request).toEqual({ banner: true, system: true });
+  expect(values.update).toEqual({ banner: true, system: false });
 });
 it('数据库异常提醒继承旧关闭选择，新双渠道设置优先且保存重开保持独立', () => {
   expect(
@@ -57,7 +62,7 @@ it('数据库异常提醒继承旧关闭选择，新双渠道设置优先且保�
   const f = configFixture();
   expect(f.open().getSettings().notificationEvents.databaseDamage).toEqual({
     banner: true,
-    system: false,
+    system: true,
   });
   f.service.setSettings({ suppressDbDamageReminder: true });
   expect(f.open().getSettings().notificationEvents.databaseDamage).toEqual({
@@ -252,7 +257,7 @@ it('首次打开全新账号不把旧版缺省关闭误迁成新事件表的显�
   const values = f.service.getSettings().notificationEvents;
   expect(values.groupMessage).toEqual({ banner: false, system: true });
   expect(values.mail).toEqual({ banner: false, system: true });
-  expect(values.recall).toEqual({ banner: false, system: true });
+  expect(values.recall).toEqual({ banner: false, system: false });
 });
 it('仅定制一个事件不固化其他事件，随后迁入的旧提醒值仍能补全', () => {
   const f = configFixture();
@@ -262,17 +267,17 @@ it('仅定制一个事件不固化其他事件，随后迁入的旧提醒值仍�
   expect(f.open().getSettings().notificationEvents.recall.system).toBe(true);
   expect(f.open().getSettings().notificationEvents.mail).toEqual({ banner: true, system: true });
 });
-it('撤回提醒接入通用范围模型，默认范围为空并兼容旧 notifyTargets 与数据线覆盖', () => {
+it('撤回提醒接入通用范围模型，默认全部适用会话并兼容旧 notifyTargets 与数据线覆盖，@自己仅群聊', () => {
   expect(resolveRecallNotificationScope(undefined, undefined)).toEqual({
-    mode: 'selected',
+    mode: 'all',
     targets: [],
   });
   expect(resolveRecallNotificationScope({}, [])).toEqual({
-    mode: 'selected',
+    mode: 'all',
     targets: [],
   });
-  expect(hasRecallNotificationCandidates(undefined, undefined)).toBe(false);
-  expect(hasRecallNotificationCandidates({}, [])).toBe(false);
+  expect(hasRecallNotificationCandidates(undefined, undefined)).toBe(true);
+  expect(hasRecallNotificationCandidates({}, [])).toBe(true);
   expect(resolveRecallNotificationScope({}, ['group:20001', 'dataline:123'])).toEqual({
     mode: 'selected',
     targets: ['group:20001', 'dataline:123'],
@@ -296,4 +301,8 @@ it('撤回提醒接入通用范围模型，默认范围为空并兼容旧 notify
   expect(isNotificationOverrideKey(notificationOverrideKey('mentionMe', 'dataline:123'))).toBe(
     false,
   );
+  expect(isNotificationOverrideKey(notificationOverrideKey('mentionMe', 'c2c:u_friend'))).toBe(
+    false,
+  );
+  expect(isNotificationOverrideKey(notificationOverrideKey('mentionMe', 'group:20001'))).toBe(true);
 });

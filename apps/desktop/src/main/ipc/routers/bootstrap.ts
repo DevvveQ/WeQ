@@ -37,6 +37,11 @@ import {
   notificationClickEvents,
   pushNotificationClick,
 } from '../../notification_click_bus';
+import {
+  isNotificationPrivacyHidden,
+  setNotificationAppLocked,
+  setNotificationForeground,
+} from '../../notification_state';
 import { autoOcrController } from '../../ocr/auto_ocr';
 import { reconcileLocalModelResources } from '../../context/local_model_resources';
 import { z } from 'zod/v3';
@@ -1349,11 +1354,12 @@ export const bootstrapRouter = router({
       restrictedModeBannerEnabled: next.runtime.banner,
       suppressDbDamageReminder: false,
     });
-    config.patchSharedPreference('mail', { mailNotifications: true });
+    const mailEnabled = next.mail.banner || next.mail.system;
+    config.patchSharedPreference('mail', { mailNotifications: mailEnabled });
     const notifyEnabled = next.recall.banner || next.recall.system;
     config.patchSharedPreference('antiRecall', { notifyEnabled });
     const services = getAppContext().services;
-    void services?.mail.setNotifications(true).catch(() => {});
+    void services?.mail.setNotifications(mailEnabled).catch(() => {});
     services?.antiRecall.setNotify({ enabled: notifyEnabled });
     return next;
   }),
@@ -1403,16 +1409,17 @@ export const bootstrapRouter = router({
         return false;
       const key = input.dedupeKey && `${input.event}:${input.dedupeKey}`;
       if (key && configuredNotificationKeys.has(key)) return false;
+      const hidden = isNotificationPrivacyHidden();
       const shown =
         getHost().showMessageNotification?.(
-          { title: input.title, body: input.body },
+          hidden ? { title: 'WeQ', body: '有新的通知' } : { title: input.title, body: input.body },
           () => {
             if (input.clickId) pushNotificationClick(input.clickId);
           },
           undefined,
           {
             key: input.dismissKey ?? key,
-            containsPrivateContent: input.containsPrivateContent ?? false,
+            containsPrivateContent: hidden ? false : (input.containsPrivateContent ?? false),
           },
         ) ?? false;
       if (shown && key) {
@@ -1421,6 +1428,24 @@ export const bootstrapRouter = router({
           configuredNotificationKeys.delete(configuredNotificationKeys.values().next().value!);
       }
       return shown;
+    }),
+
+  setAppLocked: procedure.input(z.object({ locked: z.boolean() })).mutation(({ input }) => {
+    setNotificationAppLocked(input.locked);
+    if (input.locked) getHost().dismissPrivateSystemNotifications?.();
+    return true;
+  }),
+
+  setNotificationForeground: procedure
+    .input(
+      z.object({
+        view: z.string().max(64),
+        conversationKey: z.string().max(160).nullable(),
+      }),
+    )
+    .mutation(({ input }) => {
+      setNotificationForeground(input);
+      return true;
     }),
 
   dismissConfiguredNotification: procedure

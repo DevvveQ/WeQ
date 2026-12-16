@@ -70,12 +70,46 @@
 .weq-notification-event-rows:not([data-closing]) .weq-notification-event > :is(th, td) {
   box-shadow: inset 0 -1px var(--weq-border-subtle);
 }
+.weq-notification-event-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 20px;
+}
 .weq-notification-event-label {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.weq-notification-event-hint {
+  color: var(--weq-fg-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.weq-notification-scope-chip {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding-left: 20px;
-  overflow-wrap: anywhere;
+  padding: 2px 7px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.weq-notification-scope-chip:hover:not(:disabled) {
+  color: var(--weq-fg-primary);
+  border-color: var(--weq-border-strong, var(--weq-border-subtle));
+  background: var(--weq-bg-hover, transparent);
+}
+.weq-notification-scope-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .weq-notification-event .weq-set-iconbtn {
   flex: 0 0 28px;
@@ -96,7 +130,7 @@
   .weq-notification-table col:not(:first-child) {
     width: 24%;
   }
-  .weq-notification-event-label {
+  .weq-notification-event-meta {
     padding-left: 8px;
   }
 }

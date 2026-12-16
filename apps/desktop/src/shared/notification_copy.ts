@@ -24,7 +24,7 @@ export function mailNotificationKey(uin: string, configId: string, id: string): 
 
 const chatNotices = new Set<NotificationEvent>(
   NOTIFICATION_GROUPS.flatMap(({ id, events }) =>
-    id === 'app' || id === 'activity' ? [] : [...events],
+    id === 'ordinary' || id === 'important' ? [...events] : [],
   ),
 );
 

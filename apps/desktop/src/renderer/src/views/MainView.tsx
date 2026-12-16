@@ -509,6 +509,7 @@ import { useSearchReturn } from '../hooks/useSearchReturn';
 import type { AnalysisReportRequest, AnalysisToolRequest } from './analysis/model';
 import { restoredAnalysisRequest } from './analysis/model';
 import { useMessageNotifications } from '../hooks/useMessageNotifications';
+import { setNotificationForegroundState } from '../lib/notificationPolicy';
 import type { RoamingTarget } from '@weq/service';
 import {
   conversationAnalysisTarget,
@@ -10679,6 +10680,20 @@ function MainWorkspace(): ReactElement {
     selectedConversation.type !== 'merged'
       ? `${selectedConversation.type === 'group' ? 'group' : 'c2c'}:${selectedConversation.id}`
       : '';
+  const notificationForegroundView = !settingsOpen && !dressUpOpen ? shell.view : '';
+  const notificationForegroundConversation =
+    messagesTabActive &&
+    !settingsOpen &&
+    !dressUpOpen &&
+    !(mobileLayout && mobileConversationList) &&
+    selectedConversation &&
+    selectedConversation.type !== 'merged'
+      ? `${selectedConversation.type === 'group' ? 'group' : 'c2c'}:${selectedConversation.id}`
+      : null;
+  useEffect(() => {
+    setNotificationForegroundState(notificationForegroundView, notificationForegroundConversation);
+  }, [notificationForegroundView, notificationForegroundConversation]);
+  useEffect(() => () => setNotificationForegroundState('', null), []);
   const visibleInteractionBadges = useMemo(() => {
     if (!showInteractionBadge) return undefined;
     if (!viewedConversationKey || !interactionBadges.badgeConversations.has(viewedConversationKey))

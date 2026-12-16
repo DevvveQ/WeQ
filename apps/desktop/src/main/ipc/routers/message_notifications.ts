@@ -16,6 +16,7 @@ import {
 } from '@weq/service/notification-settings';
 import { requireBootstrap } from '../../context/app_context';
 import { claimMessageSystemNotification } from '../../message_notification_dedupe';
+import { isNotificationPrivacyHidden } from '../../notification_state';
 import {
   inputNotificationKey,
   PRIVATE_INPUT_STATUS_NOTICE,
@@ -135,7 +136,7 @@ export function createMessageNotificationsRouter(
           )
         )
           return true;
-        const hide = input.private || values.privacyMode === true;
+        const hide = input.private || isNotificationPrivacyHidden();
         const isInputStatus = Boolean(input.inputStatus || reasons.includes('inputStatus'));
         const isPoke = reasons.includes('poke');
         const isReaction = reasons.includes('reaction');

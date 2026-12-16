@@ -1371,8 +1371,10 @@ async function startDesktop(): Promise<void> {
       version: app.getVersion(),
       fetcher: electronAnnouncementFetch,
       releaseConnections: closeAnnouncementConnections,
-      bannerEnabled: () =>
-        userConfig?.getSettings().notificationEvents.officialAnnouncement.banner ?? true,
+      bannerEnabled: () => {
+        const notice = userConfig?.getSettings().notificationEvents.officialAnnouncement;
+        return notice ? notice.banner || notice.system : true;
+      },
     }),
   );
   installUpdateActions({

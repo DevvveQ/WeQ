@@ -10,8 +10,9 @@ import {
 } from '@weq/service/client-preferences';
 import { CONTACT_CARD_FIELDS, CONTACT_GROUP_FIELDS } from '@weq/service/contact-card';
 import {
+  DEFAULT_NOTIFICATION_EVENTS,
   NOTIFICATION_LABELS,
-  type NotificationEvent,
+  PRESET_NOTIFICATION_EVENTS,
   type NotificationEventOverrides,
 } from '@weq/service/notification-settings';
 import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
@@ -102,21 +103,6 @@ const contactFields = [
   'muteUntil',
   'senderNameHistory',
 ] as const satisfies readonly (keyof AppSettings['contactCard']['visible'])[];
-const notificationEvents = [
-  'assistantReply',
-  'specialCare',
-  'mentionMe',
-  'mentionAll',
-  'replyMe',
-  'keyword',
-  'redPacket',
-  'recall',
-  'poke',
-  'reaction',
-  'inputStatus',
-  'contact',
-  'mail',
-] as const satisfies readonly NotificationEvent[];
 const contactLabels = new Map(
   [...CONTACT_CARD_FIELDS, ...CONTACT_GROUP_FIELDS].map(([key, label]) => [key, label]),
 );
@@ -204,23 +190,19 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   if (Object.keys(visible).length) patch.contactCard = { visible };
 
   const notifications: NotificationEventOverrides = {};
-  for (const event of notificationEvents) {
-    for (const channel of event === 'redPacket' ||
-    event === 'poke' ||
-    event === 'reaction' ||
-    event === 'inputStatus'
-      ? (['banner', 'system'] as const)
-      : (['banner'] as const)) {
+  for (const event of PRESET_NOTIFICATION_EVENTS) {
+    for (const channel of ['banner', 'system'] as const) {
+      const target = geek ? true : DEFAULT_NOTIFICATION_EVENTS[event][channel];
       const label = `${NOTIFICATION_LABELS[event]} · ${channel === 'banner' ? '应用内横幅' : '系统通知'}`;
       if (
         change(
           `notification-events:${event}:${channel}`,
           label,
           current.notificationEvents[event][channel],
-          geek,
+          target,
         )
       )
-        notifications[event] = { ...notifications[event], [channel]: geek };
+        notifications[event] = { ...notifications[event], [channel]: target };
     }
   }
   if (Object.keys(notifications).length) patch.notificationEvents = notifications;

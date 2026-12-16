@@ -111,6 +111,7 @@ export function useMessageNotifications(options: {
       'redPacket',
       'poke',
       'reaction',
+      'inputStatus',
     ] as const
   ).some((event) => notificationEvents[event].banner || notificationEvents[event].system);
   const privacy = privacyPreference || locked;

@@ -8,6 +8,7 @@ import { browserNoticeChannel } from '../lib/browserNotifications';
 import {
   claimMessageBanner,
   dismissMailNotificationSystem,
+  isViewingNotificationTarget,
   notificationEnabled,
 } from '../lib/notificationPolicy';
 import { useToast } from './Toast.shared';
@@ -50,6 +51,16 @@ export function WebNotifications() {
           }
           const event = notice.kind;
           if (event === 'message') return;
+          if (
+            event === 'mail'
+              ? isViewingNotificationTarget('mail')
+              : notice.target &&
+                isViewingNotificationTarget(
+                  'messages',
+                  `${notice.target.kind}:${notice.target.conv}`,
+                )
+          )
+            return;
           const hide = useAppLock.getState().locked || preferenceValue('privacyMode');
           const { banner, ...baseNotice } = notice;
           const systemCopy =

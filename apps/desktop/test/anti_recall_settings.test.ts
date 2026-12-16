@@ -405,33 +405,33 @@ describe('页内防撤回摘要与按需工具', () => {
       f.dispose();
     }
   });
-  it('防撤回未配置提醒范围时默认为空，点击选择提醒会话接入统一范围设置', async () => {
+  it('防撤回未配置提醒范围时默认全部适用会话，点击选择提醒会话接入统一范围设置', async () => {
     fixture.status = { ...fixture.status, notifyTargets: [] };
     const f = mount();
     try {
-      expect(f.host.textContent).toContain('未选择会话时不会发送撤回提醒。');
+      expect(f.host.textContent).toContain('当前提醒范围为「全部适用会话」。');
       click('选择提醒会话');
       const modal = document.querySelector('.weq-tool-modal')!;
       expect(modal).not.toBeNull();
       expect(f.close).not.toHaveBeenCalled();
-      const selectedMode = [...modal.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
-        (button) => button.textContent === '指定会话',
-      )!;
-      expect(selectedMode.getAttribute('aria-checked')).toBe('true');
-      expect(modal.querySelector('.weq-exp-row')?.getAttribute('aria-pressed')).toBe('false');
       const allMode = [...modal.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
         (button) => button.textContent === '全部适用会话',
       )!;
-      act(() => allMode.click());
+      expect(allMode.getAttribute('aria-checked')).toBe('true');
+      const selectedMode = [...modal.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (button) => button.textContent === '指定会话',
+      )!;
+      act(() => selectedMode.click());
+      expect(modal.querySelector('.weq-exp-row')?.getAttribute('aria-pressed')).toBe('false');
       await act(async () => click('保存选择'));
       expect(fixture.saves).toHaveBeenCalledWith('accountPatch', {
         expectedAccountUin: 'synthetic',
         expectedAccountConfigId: 'live',
         namespace: 'notifications',
         seed: false,
-        values: { recall: { mode: 'all', targets: [] } },
+        values: { recall: { mode: 'selected', targets: [] } },
       });
-      expect(f.host.textContent).toContain('当前提醒范围为「全部适用会话」。');
+      expect(f.host.textContent).toContain('未选择会话时不会发送撤回提醒。');
       expect(fixture.status.notifyEnabled).toBe(true);
     } finally {
       f.dispose();

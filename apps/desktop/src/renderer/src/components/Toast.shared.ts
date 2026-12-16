@@ -176,7 +176,9 @@ function toastTtl(
 }
 
 const messageEvents = new Set<NotificationEvent>(
-  NOTIFICATION_GROUPS.filter(({ id }) => id !== 'app').flatMap(({ events }) => [...events]),
+  NOTIFICATION_GROUPS.filter(
+    ({ id }) => id === 'ordinary' || id === 'important' || id === 'activity',
+  ).flatMap(({ events }) => [...events]),
 );
 
 function defaultDurationKind(

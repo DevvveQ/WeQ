@@ -1051,7 +1051,7 @@ describe('设置归位后的实际页面', () => {
           .querySelector('[data-setting-id="damage-reminder"]')
           ?.getAttribute('data-search-highlight'),
       ).toBe('true');
-      expect(f.body().textContent).toContain('应用与任务');
+      expect(f.body().textContent).toContain('应用与状态');
       expect(f.body().textContent).not.toContain('其他提醒');
       expect(
         f.body().querySelector('[aria-label="数据库异常提醒：应用内横幅通知"]'),

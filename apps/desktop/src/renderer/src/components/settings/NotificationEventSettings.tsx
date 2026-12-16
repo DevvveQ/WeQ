@@ -24,6 +24,28 @@ import { TabActivity } from '../RetainedTabs';
 import '../../styles/notification-event-settings.css';
 import { NOTIFICATION_SETTING_IDS } from './NotificationEventSettings.shared';
 
+function eventHint(event: NotificationEvent): string | undefined {
+  switch (event) {
+    case 'redPacket':
+      return '可突破免打扰；关闭后非免打扰会话仍随普通消息提醒';
+    case 'recall':
+      return '需在对应会话开启防撤回';
+    case 'keyword':
+      return '需先在群设置中配置群提醒词';
+    case 'reaction':
+    case 'inputStatus':
+      return '仅完整模式在线期间实时触发';
+    case 'connection':
+      return '仅 Web 与手机端生效';
+    case 'request':
+      return '仅电脑端生效';
+    case 'update':
+      return IS_WEB ? '软件更新仅电脑端生效，增强包更新两端均生效' : undefined;
+    default:
+      return undefined;
+  }
+}
+
 function NotificationEventRows({
   expanded,
   skipEntrance,
@@ -204,19 +226,19 @@ export function NotificationEventSettings({ target }: { target?: SettingsSearchT
                       <th scope="row">
                         <div className="weq-disclosure-panel">
                           <div>
-                            <span
-                              className="weq-notification-event-label"
-                              title={
-                                event === 'reaction'
-                                  ? '仅完整模式在线期间实时触发，离线不补弹'
-                                  : undefined
-                              }
-                            >
-                              {NOTIFICATION_LABELS[event]}
-                              {isScopedNotificationEvent(event) ? (
-                                <NotificationScopeEditor event={event} />
+                            <div className="weq-notification-event-meta">
+                              <span className="weq-notification-event-label">
+                                {NOTIFICATION_LABELS[event]}
+                                {isScopedNotificationEvent(event) ? (
+                                  <NotificationScopeEditor event={event} />
+                                ) : null}
+                              </span>
+                              {eventHint(event) ? (
+                                <span className="weq-notification-event-hint">
+                                  {eventHint(event)}
+                                </span>
                               ) : null}
-                            </span>
+                            </div>
                           </div>
                         </div>
                       </th>
@@ -244,6 +266,7 @@ export function NotificationEventSettings({ target }: { target?: SettingsSearchT
           </Fragment>
         ))}
       </table>
+      <p className="weq-set-note">渠道开关全局共享，提醒会话按当前账号分别保存。</p>
       {query.error && (
         <QueryError
           message={query.error.message}

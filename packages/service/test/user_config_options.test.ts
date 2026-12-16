@@ -214,11 +214,11 @@ describe('通知偏好', () => {
   }
 
   describe('通知停留时长配置', () => {
-    it('旧配置默认成功三秒、失败不自动关闭', () => {
+    it('旧配置默认成功三秒、失败不自动关闭、消息六秒自动关闭', () => {
       expect(DEFAULT_TOAST_DURATIONS).toEqual({
         successSeconds: 3,
         failureSeconds: -1,
-        messageSeconds: -1,
+        messageSeconds: 6,
       });
       expect(fixture().service.getSettings().toastDurations).toEqual(DEFAULT_TOAST_DURATIONS);
     });

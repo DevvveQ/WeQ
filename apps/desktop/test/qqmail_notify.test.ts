@@ -35,6 +35,7 @@ vi.mock('../src/main/main_window', () => ({
   }),
 }));
 import { handleMailNotification } from '../src/main/mail_notify';
+import { setNotificationForeground } from '../src/main/notification_state';
 const notice = {
   id: 'fixture-id',
   subject: 'private-fixture-subject',
@@ -48,6 +49,7 @@ beforeEach(() => {
   mocks.click = null;
   mocks.show.mockReset();
   mocks.focus.mockReset();
+  setNotificationForeground({ view: '', conversationKey: null });
   mail = { status: () => ({ notifications: true }), events: { emit: vi.fn() } };
   mocks.context = { services: { mail }, account: { context: { uin: '12345678' } } };
 });
@@ -63,10 +65,15 @@ describe('邮箱系统通知', () => {
     expect(mocks.focus).toHaveBeenCalledOnce();
     expect(mail.events.emit).toHaveBeenCalledWith('change', { type: 'open', notice });
   });
-  it('前台不重复弹系统通知，切号或重开后旧通知不可导航', () => {
+  it('仅在聚焦查看邮箱页时不重复弹系统通知，看聊天时照常提醒，切号或重开后旧通知不可导航', () => {
     mocks.focused = true;
+    setNotificationForeground({ view: 'mail', conversationKey: null });
     handleMailNotification('12345678', notice);
     expect(mocks.show).not.toHaveBeenCalled();
+    setNotificationForeground({ view: 'messages', conversationKey: 'c2c:u_1' });
+    handleMailNotification('12345678', notice);
+    expect(mocks.show).toHaveBeenCalledTimes(1);
+    mocks.show.mockClear();
     mocks.focused = false;
     handleMailNotification('12345678', notice);
     mocks.context.services = { mail: { ...mail } };

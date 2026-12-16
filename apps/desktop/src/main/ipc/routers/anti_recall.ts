@@ -143,8 +143,14 @@ export const antiRecallSettingsProcedures = {
       if (input.targets) assertAccountBinding(input);
       if (input.enabled !== undefined) {
         const owner = requireBootstrap().userConfig;
+        const currentRecall = owner.getSettings().notificationEvents.recall;
+        const nextRecall = input.enabled
+          ? currentRecall.banner || currentRecall.system
+            ? currentRecall
+            : { system: true }
+          : { banner: false, system: false };
         const policy = owner.setSettings({
-          notificationEvents: { recall: { system: input.enabled } },
+          notificationEvents: { recall: nextRecall },
         }).notificationEvents.recall;
         input.enabled = policy.banner || policy.system;
       }

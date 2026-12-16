@@ -342,12 +342,16 @@ describe('宿主官方公告', () => {
   });
 });
 
-it('公告横幅可单独关闭，并不占用系统通知的事件组开关', () => {
+it('重要官方公告同时支持横幅与系统通知，两个渠道可独立开关并参与事件组汇总', () => {
   const values = normalizeNotificationEvents({
     officialAnnouncement: { banner: false, system: true },
   });
-  expect(values.officialAnnouncement).toEqual({ banner: false, system: false });
+  expect(values.officialAnnouncement).toEqual({ banner: false, system: true });
   expect(notificationGroupState(['officialAnnouncement', 'taskFailure'], 'system', values)).toEqual(
     { checked: true, mixed: false },
+  );
+  values.officialAnnouncement.system = false;
+  expect(notificationGroupState(['officialAnnouncement', 'taskFailure'], 'system', values)).toEqual(
+    { checked: false, mixed: true },
   );
 });

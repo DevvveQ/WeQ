@@ -276,7 +276,7 @@ describe('设置预设', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('应用指定字段，忽略档位、资源、通知的其他通道和名片顺序', async () => {
+  it('应用指定字段，忽略档位、资源、应用级通知和名片顺序', async () => {
     const api = rawCaller();
     expect(await api.presetMatch()).toBeNull();
     const order = [...config.getSetting('contactCard').order].reverse();
@@ -284,12 +284,16 @@ describe('设置预设', () => {
       qqCapabilityMode: 'complete',
       contactCard: { visible: { signature: false }, order },
       modelResources: { ocr: 'ppocr-v5-mobile' },
-      notificationEvents: { specialCare: { system: false }, directMessage: { banner: true } },
+      notificationEvents: {
+        specialCare: { system: false },
+        directMessage: { banner: true },
+        update: { system: true },
+      },
       sharedPreferences: { client: { density: 'compact' }, intent: { suggestionCount: 5 } },
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(84);
+    expect(items).toHaveLength(87);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -322,12 +326,15 @@ describe('设置预设', () => {
     expect(result.contactCard.order).toEqual(source.contactCard.order);
     expect(result.modelResources).toEqual(source.modelResources);
     expect(result.notificationEvents).toMatchObject({
-      specialCare: { banner: true, system: false },
-      directMessage: { banner: true },
+      directMessage: { banner: true, system: true },
+      groupMessage: { banner: true, system: true },
+      specialCare: { banner: true, system: true },
       redPacket: { banner: true, system: true },
+      recall: { banner: true, system: true },
       poke: { banner: true, system: true },
       reaction: { banner: true, system: true },
       inputStatus: { banner: true, system: true },
+      update: { banner: true, system: true },
     });
     expect(result.sharedPreferences.client).toMatchObject({
       density: 'compact',
@@ -359,8 +366,15 @@ describe('设置预设', () => {
       stickerClickModeNarrow: 'send',
     });
     expect(config.getSettings().notificationEvents).toMatchObject({
+      directMessage: { banner: false, system: true },
+      groupMessage: { banner: false, system: true },
+      specialCare: { banner: false, system: true },
+      redPacket: { banner: false, system: false },
+      recall: { banner: false, system: false },
       poke: { banner: false, system: false },
       reaction: { banner: false, system: false },
+      inputStatus: { banner: false, system: false },
+      update: { banner: true, system: true },
     });
   });
 
@@ -615,7 +629,7 @@ describe('分级恢复默认', () => {
     expect(preview.items).toContainEqual(
       expect.objectContaining({
         id: 'notification-scopes:recall',
-        defaultValue: { mode: 'selected', count: 0, overrides: 0 },
+        defaultValue: { mode: 'all', count: 0, overrides: 0 },
       }),
     );
     await caller().restore({ ...input, source: preview.source });

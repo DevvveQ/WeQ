@@ -23,7 +23,10 @@ import { getLogger, logErrorContext, type RecallNotifyEvent } from '@weq/service
 import { getAppContext, type AccountServices } from './context/app_context';
 import { pushConversationJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
-import { globalClientState } from './ipc/routers/client_state';
+import {
+  isNotificationPrivacyHidden,
+  isViewingConversationInFocusedMainWindow,
+} from './notification_state';
 import { PRIVATE_RECALL_NOTICE } from '../shared/notification_copy';
 import {
   conversationInteractionId,
@@ -60,6 +63,7 @@ async function handle(
     getAppContext().bootstrap?.userConfig.getSettings().notificationEvents?.recall.system === false
   )
     return;
+  if (isViewingConversationInFocusedMainWindow(event.kind, event.conv)) return;
   if (!systemNotifications.isSupported()) return;
   const ctx = getAppContext();
   const services = ctx.services;
@@ -77,7 +81,7 @@ async function handle(
         })
       : undefined;
 
-  const isPrivate = () => globalClientState().snapshot().values.privacyMode === true;
+  const isPrivate = () => isNotificationPrivacyHidden();
   const pending = systemNotifications.reserve({
     key: recallKey,
     account:
