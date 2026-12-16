@@ -16,7 +16,6 @@ import {
 } from '../../lib/connectionTestTask';
 import { useToastApi } from '../Toast.shared';
 import { ConnectionTestStatus } from './ConnectionTestStatus';
-import { AutoSave } from './AutoSave';
 import '../../styles/search-scope.css';
 import '../../styles/provider-settings.css';
 
@@ -495,5 +494,4 @@ export function ApiProvidersSection(): ReactElement {
   );
 }
 
-export { AutoSave, emptyForm };
 export type { ProviderForm };

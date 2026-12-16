@@ -26,12 +26,14 @@ import {
   THINKING_OFF,
   THINKING_ON,
   thinkingLevelLabel,
-  type AgentLabModelCapability,
-  type AgentLabModelConfig,
-  type AgentLabThinkingConfig,
-  type AgentLabThinkingMode,
-  type ModelMetadata,
-  type ModelRequestProperties,
+} from '@weq/agentlab/thinking';
+import type {
+  AgentLabModelCapability,
+  AgentLabModelConfig,
+  AgentLabThinkingConfig,
+  AgentLabThinkingMode,
+  ModelMetadata,
+  ModelRequestProperties,
 } from '@weq/agentlab';
 import { trpc, client } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
