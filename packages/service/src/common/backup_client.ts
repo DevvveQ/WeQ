@@ -99,7 +99,7 @@ export function validateWeqClientSettings(value: unknown): asserts value is Reco
       fail(key);
     if (
       key === 'weq.theme-component-style' &&
-      !['qqnt', 'classic', 'minimal', 'retro'].includes(entry)
+      !['qqnt', 'yunli', 'classic', 'minimal', 'retro'].includes(entry)
     )
       fail(key);
     if (key === 'weq.theme-density' && !['comfortable', 'compact'].includes(entry)) fail(key);

@@ -3220,4 +3220,94 @@ describe('私聊引用 pbReserve 与 clientSequence 水位', () => {
     expect(first.clientSequence).toBe(500_000_001);
     expect(second.clientSequence).toBe(500_000_002);
   });
+
+  it('群聊 @ 缺省 textContent 时自动按群名片/昵称/资料库补全，并互补 atTargetUin 与 atTargetUid', async () => {
+    const nt = fakeNative();
+    const base = fakeSession({
+      uidOf: { '10001': 'u_me', '20002': 'u_card', '30003': 'u_nick' },
+      uinOf: { u_me: 10001n, u_card: 20002n, u_nick: 30003n, u_profile: 40004n },
+    });
+    const session = {
+      ...base,
+      groupMembers: {
+        getMembersByUids: async (_groupCode: bigint, uids: string[]) =>
+          [
+            { uid: 'u_card', uin: 20002n, card: '孤火花名片', nick: '孤火花昵称' },
+            { uid: 'u_nick', uin: 30003n, card: '', nick: '纯昵称成员' },
+          ].filter((m) => uids.includes(m.uid)),
+        getMembersByUins: async (_groupCode: bigint, uins: bigint[]) =>
+          [
+            { uid: 'u_card', uin: 20002n, card: '孤火花名片', nick: '孤火花昵称' },
+            { uid: 'u_only_member', uin: 50005n, card: '仅成员表', nick: '旧昵称' },
+          ].filter((m) => uins.includes(m.uin)),
+      },
+      profileInfo: {
+        nicksByUids: async (uids: string[]) =>
+          uids.includes('u_profile') ? { u_profile: '资料库昵称' } : {},
+        nicksByUins: async () => ({}),
+      },
+    } as unknown as AccountSession;
+
+    const svc = new MessageSendService(nt as never, session, () => 1234);
+    const outcome = await svc.sendElements({
+      peerType: 'group',
+      targetId: '975790306',
+      elements: [
+        { kind: 'at', atTargetUin: 20002 },
+        { kind: 'at', atTargetUid: 'u_nick' },
+        { kind: 'at', atTargetUid: 'u_profile' },
+        { kind: 'at', atTargetUin: 50005, textContent: '@自定义称呼 ' },
+        { kind: 'at', all: true },
+        { kind: 'text', textContent: '测试' },
+      ],
+    });
+
+    expect(outcome.ok).toBe(true);
+    const req = decode(SEND_MESSAGE_REQUEST, nt.calls[0]!.body) as {
+      messageBody?: {
+        richText?: { elems?: Array<{ text?: { str?: string; pbReserve?: Uint8Array } }> };
+      };
+    };
+    const atReserveSchema = message([
+      { name: 'subType', tag: 3, type: 'uint32' },
+      { name: 'fromUin', tag: 4, type: 'uint32' },
+      { name: 'atTargetUid', tag: 9, type: 'string' },
+    ]);
+    const texts = (req.messageBody?.richText?.elems ?? [])
+      .map((e) => e.text)
+      .filter((t): t is { str?: string; pbReserve?: Uint8Array } => Boolean(t));
+
+    expect(texts.map((t) => t.str)).toEqual([
+      '@孤火花名片 ',
+      '@纯昵称成员 ',
+      '@资料库昵称 ',
+      '@自定义称呼 ',
+      '@全体成员 ',
+      '测试',
+    ]);
+    expect(decode(atReserveSchema, texts[0]!.pbReserve!)).toEqual({
+      subType: 2,
+      fromUin: 20002,
+      atTargetUid: 'u_card',
+    });
+    expect(decode(atReserveSchema, texts[1]!.pbReserve!)).toEqual({
+      subType: 2,
+      fromUin: 30003,
+      atTargetUid: 'u_nick',
+    });
+    expect(decode(atReserveSchema, texts[2]!.pbReserve!)).toEqual({
+      subType: 2,
+      fromUin: 40004,
+      atTargetUid: 'u_profile',
+    });
+    expect(decode(atReserveSchema, texts[3]!.pbReserve!)).toEqual({
+      subType: 2,
+      fromUin: 50005,
+      atTargetUid: 'u_only_member',
+    });
+    expect(decode(atReserveSchema, texts[4]!.pbReserve!)).toEqual({
+      subType: 1,
+      atTargetUid: 'all',
+    });
+  });
 });

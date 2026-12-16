@@ -28,6 +28,7 @@ export { rankHitsByRelevance, sortHitsNewestFirst } from './fts_content_search';
 export type {
   FtsContentSearchBudget,
   FtsContentSearchResult,
+  ReadRegexRowsOptions,
   SearchFtsOptions,
   SearchFtsSort,
 } from './fts_content_search';
@@ -38,6 +39,7 @@ export type { MsgSearchIndexOptions, MsgSearchIndexPage } from './search_index';
 export { SourceMsgSearchDb } from './source_search';
 export type {
   SourceSearchOptions,
+  SourceSearchPartition,
   SourceSearchTarget,
   SourceSearchQuery,
   SourceSearchTable,

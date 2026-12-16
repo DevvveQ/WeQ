@@ -3,16 +3,22 @@ vi.mock('../src/renderer/src/hooks/useDevelopmentDressTools', () => ({
   useDevelopmentDressTools: () => true,
 }));
 import { createRoot, type Root } from 'react-dom/client';
+import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MediaPreview, type PreviewMedia } from '../src/renderer/src/components/MediaPreview';
 import { mergePreviewMedia } from '../src/renderer/src/components/MediaPreview.shared';
 import { ChatMediaGallery } from '../src/renderer/src/components/ChatMediaGallery';
-import { galleryMedia } from '../src/renderer/src/components/ChatMediaGallery.shared';
+import {
+  galleryMedia,
+  useChatMediaItems,
+  useChatMediaOpen,
+} from '../src/renderer/src/components/ChatMediaGallery.shared';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
 import { MarketFaceLightbox } from '../src/renderer/src/components/MarketFaceLightbox';
 import { openMarketFaceLightbox } from '../src/renderer/src/state/marketFaceLightbox';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import {
+  closeMediaPreview,
   openMediaPreview,
   usePreviews,
 } from '../src/renderer/src/components/mediaPreviewStore.shared';
@@ -668,6 +674,52 @@ it('聊天元素按消息与元素位置标识，不混入闪照、表情和嵌�
     ]).map((item) => item.key),
   ).toEqual(['roaming:native:10:1:0', 'roaming:native:11:1:0']);
 });
+it('聊天预览按需生成，打开后跟随消息更新，关闭后停止计算；网格可直接取用', () => {
+  const picture = (msgId: string) => ({
+    msgId,
+    sendTime: 1,
+    elements: [{ type: 'pic', data: { fileToken: msgId, fileName: 'image.png' } }],
+  });
+  const first = vi.fn(() => [picture('1')]);
+  const updated = vi.fn(() => [picture('1'), picture('2')]);
+  const latest = vi.fn(() => [picture('3')]);
+  function Trigger() {
+    const open = useChatMediaOpen();
+    return h('button', { onClick: () => open?.('1:0', document) });
+  }
+  function Grid() {
+    return h(
+      'div',
+      null,
+      useChatMediaItems()
+        .map((item) => item.key)
+        .join(','),
+    );
+  }
+  const render = (messages: typeof first, grid = false) =>
+    act(() => root.render(h(ChatMediaGallery, { messages }, grid ? h(Grid) : h(Trigger))));
+  render(first);
+  expect(first).not.toHaveBeenCalled();
+  act(() => host.querySelector('button')!.click());
+  expect(first).toHaveBeenCalledOnce();
+  render(updated);
+  expect(updated).toHaveBeenCalledOnce();
+  expect(
+    usePreviews
+      .getState()
+      .sessions.get(document)
+      ?.items.map((item) => item.key),
+  ).toEqual(['1:0', '2:0']);
+  render(updated, true);
+  expect(host.textContent).toBe('1:0,2:0');
+  expect(updated).toHaveBeenCalledOnce();
+  act(() => closeMediaPreview(document));
+  render(latest);
+  expect(latest).not.toHaveBeenCalled();
+  render(latest, true);
+  expect(host.textContent).toBe('3:0');
+});
+
 it('MOV 附件沿用行内视频和同一组预览，保存仍使用原始聊天文件', async () => {
   const mov = { type: 'file', data: { fileToken: 'movie', fileName: 'clip.MOV' } };
   const pic = { type: 'pic', data: { fileToken: 'picture', fileName: 'same.png' } };
@@ -844,7 +896,7 @@ it('真实消息渲染入口接入混排、双向分页、实时追加和账号�
   )!;
   await act(async () => trigger.click());
   await idle();
-  expect(document.querySelector('.weq-preview-count')?.textContent).toContain('2 / 3');
+  expect(document.querySelector('.weq-preview-count')?.textContent).toBe('2 / 3');
   await act(async () => button('上一项媒体').click());
   expect(mocks.page.mock.calls[0]![0]).toMatchObject({
     conv: 'u_peer',
@@ -852,7 +904,7 @@ it('真实消息渲染入口接入混排、双向分页、实时追加和账号�
     anchorMsgId: '10',
     expectedAccountConfigId: 'fixture-a',
   });
-  expect(document.querySelector('.weq-preview-count')?.textContent).toContain('1 / 3');
+  expect(document.querySelector('.weq-preview-count')?.textContent).toBe('1 / 3');
   expect(button('上一项媒体').disabled).toBe(true);
   await act(async () =>
     root.render(
@@ -863,7 +915,7 @@ it('真实消息渲染入口接入混排、双向分页、实时追加和账号�
       ]),
     ),
   );
-  expect(document.querySelector('.weq-preview-count')?.textContent).toContain('2 / 5');
+  expect(document.querySelector('.weq-preview-count')?.textContent).toBe('2 / 5');
   expect(button('上一项媒体').disabled).toBe(false);
   await act(async () => button('下一项媒体').click());
   await act(async () => button('下一项媒体').click());
@@ -916,4 +968,53 @@ it('同一消息的连续图片组成网格，按原媒体位置打开并继续�
   await act(async () => button('下一项媒体').click());
   expect(document.querySelector('.weq-preview-count')?.textContent).toBe('4 / 5');
   expect(document.querySelector('.weq-unified-preview img')?.getAttribute('alt')).toBe('last.png');
+});
+
+it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步到系统标题栏，进入时聚焦容器并同步输入模态', async () => {
+  const popup = new HappyWindow();
+  vi.stubGlobal('electron', { ipcRenderer: { send: vi.fn() } });
+  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  await act(async () => root.render(h(MediaPreviewHost)));
+  await act(async () => {
+    openMediaPreview({ items, hasOlder: true, hasNewer: true });
+  });
+  try {
+    await vi.waitFor(() => {
+      expect(popup.document.querySelector('[data-weq-media-preview]')).not.toBeNull();
+    });
+    const shell = popup.document.querySelector('[data-weq-media-preview]');
+    expect(popup.document.activeElement).toBe(shell);
+    expect(popup.document.documentElement.getAttribute('data-weq-input-modality')).toBe('pointer');
+    expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
+    expect(popup.document.title).toBe('图片A · 1 / 3');
+    expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
+      '图片A',
+    );
+    expect(popup.document.querySelector('.weq-image-preview-window-count')?.textContent).toBe(
+      '1 / 3',
+    );
+
+    const next = popup.document.querySelector<HTMLButtonElement>('[aria-label="下一项媒体"]')!;
+    await act(async () => next.click());
+    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
+      '视频B',
+    );
+    expect(popup.document.querySelector('.weq-image-preview-window-count')?.textContent).toBe(
+      '2 / 3',
+    );
+
+    const style = document.createElement('style');
+    style.textContent = ':root {}';
+    document.head.append(style);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    style.remove();
+    expect(popup.document.title).toBe('视频B · 2 / 3');
+  } finally {
+    act(() => closeMediaPreview(document));
+    await Promise.resolve();
+    popup.close();
+  }
 });

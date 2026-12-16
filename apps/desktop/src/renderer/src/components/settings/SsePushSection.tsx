@@ -41,6 +41,7 @@ import { AutoSave } from './AutoSave';
 import { useDialog } from '../Dialog.shared';
 import { useToast } from '../Toast.shared';
 import { Card, QueryError, Row, SectionHeader, Toggle } from './controls';
+import '../../styles/external-rkey-servers.css';
 import '../../styles/settings-services.css';
 import {
   connectionTestKey,
@@ -204,7 +205,7 @@ export function SsePushSection(): ReactElement {
         page="sse"
         title="SSE 推送"
         badge="自动保存"
-        desc="把 QQ 新消息实时推送到你指定的地址（HTTP POST，可选 Bearer access_token）。监听实现与 tools:db-watch-listen 一致：防抖合并 + seq 跳变阈值，QQ 刚启动大量写表时只推一条 mass 事件预览最新一条。"
+        desc="通过 HTTP POST 将 QQ 新消息推送到指定地址。"
       />
 
       <Card
@@ -322,7 +323,6 @@ export function SsePushSection(): ReactElement {
                 />
                 <Row
                   label="推送地址"
-                  desc="接收端 HTTP 接口。示例接收端见仓库 scripts/sse_receive.mjs。"
                   control={
                     <input
                       className="weq-set-input weq-set-input-wide"
@@ -337,7 +337,7 @@ export function SsePushSection(): ReactElement {
                 />
                 <Row
                   label="access_token"
-                  desc="可选。接收端要求鉴权时填写，推送时以 Bearer 方式发送；留空则不发送 Authorization 头。"
+                  desc="仅在接收端要求 Bearer 验证时填写。"
                   control={
                     <div className="weq-set-keyfield weq-set-tokenfield">
                       <KeyRound
@@ -435,7 +435,7 @@ export function SsePushSection(): ReactElement {
         >
           <Row
             label="防抖毫秒"
-            desc="收到新消息后等待这段空闲时间再合并推送，QQ 连续写表时能大幅减少推送次数。"
+            desc="消息间隔小于此值时合并推送。"
             control={
               <div className="weq-set-btn-group">
                 <input
@@ -452,7 +452,7 @@ export function SsePushSection(): ReactElement {
           />
           <Row
             label="大量消息阈值"
-            desc="某个会话的 seq 一次跳变超过该值时（如 2000 → 4000，典型是 QQ 刚启动写表），合并成一条 mass 事件并预览最新一条，不再逐条推送。"
+            desc="同一会话的消息序号跳跃超过此值时，只推送一条含最新消息预览的 mass 事件。"
             control={
               <div className="weq-set-btn-group">
                 <input

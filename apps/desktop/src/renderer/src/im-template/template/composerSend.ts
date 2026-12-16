@@ -23,6 +23,7 @@
 
 import { parseMessageParts, type EmojiItem } from './emojiPacks';
 import { elementPreviewSrc, tokenToElement } from './draftElements';
+import { videoCoverBytes } from '../../lib/videoCover';
 import { MAX_BUFFERED_COMPOSER_MEDIA_BYTES } from './composerMedia';
 import { repeatNeedsStickerCatalog, repeatSendPlan } from '../../lib/messageRepeat';
 import { plainElementText } from '@weq/service/message-plain-text';
@@ -47,6 +48,7 @@ export type LocalMediaRef = {
    * **只给乐观渲染用**，发送时丢弃。真实消息同步回来后气泡改走服务端资源。
    */
   previewUrl?: string;
+  coverDataUrl?: string;
   /** 语音波形峰值（0..255），只用于乐观渲染；真实消息同步回来后用服务端那份。 */
   waveform?: number[];
 };
@@ -305,9 +307,11 @@ function mapWireElement(
             : {}),
         };
       }
+      const cover = previewOf(element, localByKey)?.coverDataUrl;
       return {
         kind: 'video',
         source,
+        ...(cover ? { thumb: videoCoverBytes(cover) } : {}),
         ...(typeof element.fileName === 'string' ? { fileName: element.fileName } : {}),
         ...(element.width !== undefined ? { width: Number(element.width) } : {}),
         ...(element.height !== undefined ? { height: Number(element.height) } : {}),
@@ -767,6 +771,7 @@ function renderElementOf(
           videoWidth: element.width,
           videoHeight: element.height,
           videoDuration: element.duration,
+          ...(local?.coverDataUrl ? { localCoverUrl: local.coverDataUrl } : {}),
           ...(local?.path ? { localPath: local.path } : {}),
           ...(local?.previewUrl ? { localPreviewUrl: local.previewUrl } : {}),
         },

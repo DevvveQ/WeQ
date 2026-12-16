@@ -12,9 +12,11 @@
 import { NumericText } from '../components/NumericText';
 import { EmptyState } from '../components/EmptyState';
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -64,6 +66,7 @@ import {
   type PublicJson,
 } from '../lib/qzonePublic';
 import { QzoneAutoPage, QzonePageButton } from './QzonePagination';
+import { QzoneVirtualRows } from './QzoneVirtualRows';
 import { LoadingStatus, QzoneMediaGrid, State } from './qzoneShared';
 import { QzonePageContext } from './qzoneShared.shared';
 import { useQzoneRefreshRequest } from './qzoneRefresh';
@@ -492,6 +495,45 @@ function QzonePublicContent({
     );
   }, []);
 
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const [hasQzoneScroll, setHasQzoneScroll] = useState(false);
+  const ready = Boolean(capabilities?.available);
+  useLayoutEffect(() => {
+    if (!ready) return;
+    setHasQzoneScroll(Boolean(timelineRef.current?.closest('.weq-qzn-scroll')));
+  }, [ready]);
+  const toggleDetail = useCallback(
+    (key: string) => setOpenDetail((current) => (current === key ? null : key)),
+    [],
+  );
+  const renderFeed = useCallback(
+    (feed: PublicFeedView) =>
+      capabilities ? (
+        <PublicFeedCard
+          key={feed.key}
+          selfUin={selfUin}
+          view={feed}
+          capabilities={capabilities}
+          identity={identity}
+          onSpace={onSpace}
+          onPatch={patchFeed}
+          onWrote={refreshIdentity}
+          expanded={openDetail === feed.key}
+          onToggle={toggleDetail}
+        />
+      ) : null,
+    [
+      selfUin,
+      capabilities,
+      identity,
+      onSpace,
+      patchFeed,
+      refreshIdentity,
+      openDetail,
+      toggleDetail,
+    ],
+  );
+
   if (capabilityError && !capabilities)
     return (
       <State
@@ -519,7 +561,7 @@ function QzonePublicContent({
     );
 
   return (
-    <div className="weq-qzn-timeline weq-qzn-public">
+    <div ref={timelineRef} className="weq-qzn-timeline weq-qzn-public">
       <div className="weq-qzn-section-title">
         <h2>空友爱看</h2>
         <button type="button" onClick={reload} disabled={loading}>
@@ -528,20 +570,19 @@ function QzonePublicContent({
         </button>
       </div>
       {!feeds ? <State loading={loading && !error} error={error} empty="" retry={reload} /> : null}
-      {feeds?.map((feed) => (
-        <PublicFeedCard
-          key={feed.key}
-          selfUin={selfUin}
-          view={feed}
-          capabilities={capabilities}
-          identity={identity}
-          onSpace={onSpace}
-          onPatch={patchFeed}
-          onWrote={refreshIdentity}
-          expanded={openDetail === feed.key}
-          onToggle={() => setOpenDetail(openDetail === feed.key ? null : feed.key)}
-        />
-      ))}
+      {feeds?.length ? (
+        hasQzoneScroll ? (
+          <QzoneVirtualRows
+            rows={feeds}
+            active={active}
+            selectionMode={false}
+            focusRequest={null}
+            renderRow={renderFeed}
+          />
+        ) : (
+          feeds.map(renderFeed)
+        )
+      ) : null}
       <div className="weq-qzn-page-sentinel">
         {feeds && error ? (
           <State loading={false} error={error} empty="" retry={retryPage} />
@@ -561,7 +602,7 @@ function QzonePublicContent({
   );
 }
 
-function PublicFeedCard({
+const PublicFeedCard = memo(function PublicFeedCard({
   selfUin,
   view,
   capabilities,
@@ -582,7 +623,7 @@ function PublicFeedCard({
   onPatch: (key: string, patch: Partial<PublicFeedView>) => void;
   onWrote: () => void;
   expanded: boolean;
-  onToggle: () => void;
+  onToggle: (key: string) => void;
   initialDetail?: PublicJson;
   focusComment?: PublicCommentFocus;
 }): ReactElement {
@@ -731,7 +772,12 @@ function PublicFeedCard({
                 : `共 ${view.likeCount} 人点赞，暂无法查看名单`}
           </p>
         </QzoneLikesPopover>
-        <button type="button" aria-expanded={expanded} aria-label="查看评论" onClick={onToggle}>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label="查看评论"
+          onClick={() => onToggle(view.key)}
+        >
           <MessageCircle size={16} />
           <span className="weq-qzn-action-label">评论</span>{' '}
           <span className="weq-number">{countText(view.commentCount)}</span>
@@ -807,7 +853,7 @@ function PublicFeedCard({
       ) : null}
     </article>
   );
-}
+});
 
 function PublicCommentIdentity({
   author,

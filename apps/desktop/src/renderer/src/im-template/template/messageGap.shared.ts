@@ -1,6 +1,29 @@
 import type { Message } from './types';
 import '../../styles/message-gap-selection.css';
 
+/** 每个消息窗口只解析一次隐藏序号；两次二分统计开区间内的空消息。 */
+export function indexEmptySequences(sequences?: ReadonlySet<string>) {
+  if (!sequences?.size) return;
+  const sorted: bigint[] = [];
+  for (const raw of sequences) {
+    const seq = toSeq(raw);
+    if (seq !== null) sorted.push(seq);
+  }
+  sorted.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const lowerBound = (target: bigint) => {
+    let low = 0,
+      high = sorted.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (sorted[middle]! < target) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  return (previous: bigint, current: bigint) =>
+    BigInt(lowerBound(current) - lowerBound(previous + 1n));
+}
+
 /**
  * How many messages are missing between `previous` and `current`, or 0 when
  * there is no hole worth reporting.
@@ -23,7 +46,7 @@ export function messageGapCount(
   previous: Message | undefined,
   current: Message,
   includeSingle = false,
-  knownEmptySeqs?: ReadonlySet<string>,
+  countEmpty?: ReturnType<typeof indexEmptySequences>,
 ): number {
   if (!previous) {
     return 0;
@@ -39,19 +62,7 @@ export function messageGapCount(
   if (missing <= 0n) {
     return 0;
   }
-  if (knownEmptySeqs && knownEmptySeqs.size > 0) {
-    let covered = 0n;
-    for (const raw of knownEmptySeqs) {
-      const seq = toSeq(raw);
-      if (seq !== null && seq > previousSeq && seq < currentSeq) {
-        covered += 1n;
-      }
-    }
-    missing -= covered;
-    if (missing <= 0n) {
-      return 0;
-    }
-  }
+  if (countEmpty) missing -= countEmpty(previousSeq, currentSeq);
   return missing > (includeSingle ? 0n : 1n) ? Number(missing) : 0;
 }
 

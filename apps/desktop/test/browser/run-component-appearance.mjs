@@ -135,7 +135,7 @@ try {
   const output = process.env.WEQ_APPEARANCE_ARTIFACTS;
   if (output) await mkdir(output, { recursive: true });
   const failures = [];
-  if (styles.map((style) => style.value).join(',') !== 'qqnt,classic,retro')
+  if (styles.map((style) => style.value).join(',') !== 'qqnt,yunli,classic,retro')
     failures.push('QQ NT 默认风格必须排在首位，后接简约、立体预设');
   const quick = process.argv.includes('--quick');
   let cases = 0;
@@ -296,7 +296,7 @@ try {
                         : 54
                       : width <= 760
                         ? 76
-                        : value === 'qqnt'
+                        : value === 'qqnt' || value === 'yunli'
                           ? 64
                           : 62),
                   previewGeometry:
@@ -335,6 +335,10 @@ try {
                       css('.weq-input').boxShadow !== 'none' &&
                       css('.weq-directory-scope-menu').borderTopWidth === '2px' &&
                       css('.conversation-row.active').backgroundColor === primary.backgroundColor),
+                  yunliContract:
+                    value !== 'yunli' ||
+                    (getComputedStyle(row, '::before').borderRadius === '11px' &&
+                      css('.weq-settings-dialog .weq-set-card').borderRadius === '13px'),
                   qqntContract:
                     value !== 'qqnt' ||
                     (primary.borderRadius === '7px' &&
@@ -355,7 +359,11 @@ try {
                   ].every((option) => {
                     const label = option.querySelector('.weq-style-option-label > span');
                     return (
-                      option.offsetTop === option.parentElement.firstElementChild.offsetTop &&
+                      option.offsetLeft + option.offsetWidth <=
+                        option.parentElement.firstElementChild.offsetLeft +
+                          option.parentElement.clientWidth +
+                          1 &&
+                      option.scrollWidth <= option.clientWidth &&
                       label.scrollWidth <= label.clientWidth
                     );
                   }),

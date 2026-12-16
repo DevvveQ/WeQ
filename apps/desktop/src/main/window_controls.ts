@@ -53,7 +53,16 @@ export function installWindowControls(
     header.setBounds({ x: 0, y: 0, width, height: HEADER_HEIGHT });
   };
   resize();
+  const focusContent = () => {
+    if (!win.isDestroyed() && win.isFocused() && !win.webContents.isDestroyed())
+      win.webContents.focus();
+  };
   win.on('resize', resize);
+  win.on('focus', focusContent);
+  win.once('show', focusContent);
+  header.webContents.on('focus', focusContent);
+  header.webContents.on('did-finish-load', focusContent);
+  focusContent();
   win.once('closed', () => {
     header.webContents.close();
   });

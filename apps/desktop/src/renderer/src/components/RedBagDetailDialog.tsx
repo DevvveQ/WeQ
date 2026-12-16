@@ -107,7 +107,7 @@ function RedBagDetailDialog({
   onClose: () => void;
 }): ReactElement {
   const surface = useRef<HTMLElement>(null);
-  useSurfaceEscape(surface, onClose, true, true);
+  useSurfaceEscape(surface, onClose, true, true, 100, undefined, true);
   const layer = useOverlayLayer(true);
   const pushToast = useToast((s) => s.push);
   const [detail, setDetail] = useState<RedBagDetailWire | null>(null);
@@ -218,6 +218,7 @@ function RedBagDetailDialog({
     >
       <section
         ref={surface}
+        tabIndex={-1}
         className={`weq-redbag-detail${sheetVisible ? ' has-sheet' : ' is-plain'}`}
         role="dialog"
         aria-modal="true"

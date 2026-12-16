@@ -18,7 +18,45 @@
  * `requireBootstrap()` / `requireGlobalConfig()` guards) is enough.
  */
 
+import { isGroupTempChatType } from '@weq/codec';
 import { archiveScheduledExportBatch } from '../task_archive';
+
+async function resolveNonFriendRemarkGroupId(
+  session: {
+    selfUid: string;
+    recentContacts: {
+      getByTargetUids: (
+        uids: string[],
+      ) => Promise<Array<{ chatType: string | number; tempSourceGroupCode: bigint }>>;
+    };
+  },
+  groupInfo: {
+    listUserGroupCodes: (
+      uid?: string,
+      uin?: string,
+      includeHistorical?: boolean,
+    ) => Promise<string[]>;
+    listGroupDirectory: () => Promise<Array<{ groupCode: string }>>;
+  },
+  uid: string,
+): Promise<number | null> {
+  if (!uid || uid === session.selfUid) return null;
+  const recent = await session.recentContacts.getByTargetUids([uid]);
+  const tempGroup = recent.find(
+    (item) => isGroupTempChatType(item.chatType) && item.tempSourceGroupCode > 0n,
+  )?.tempSourceGroupCode;
+  if (tempGroup && tempGroup > 0n && tempGroup <= BigInt(Number.MAX_SAFE_INTEGER)) {
+    return Number(tempGroup);
+  }
+  const peerGroups = await groupInfo.listUserGroupCodes(uid, undefined, false);
+  if (peerGroups.length === 0) return null;
+  const directory = await groupInfo.listGroupDirectory();
+  const currentGroups = new Set(directory.map((item) => item.groupCode));
+  const shared = peerGroups.find((code) => currentGroups.has(code));
+  if (!shared || !/^[1-9]\d*$/.test(shared)) return null;
+  const numeric = Number(shared);
+  return Number.isSafeInteger(numeric) ? numeric : null;
+}
 import { resolveChildWorkerPath } from '../worker_path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AccountQqSync } from '../qq_sync/account';
@@ -48,14 +86,17 @@ import { overviewStatistics } from '../overview_statistics';
 import { withAccountInstance } from '../account_instance_scope';
 import { ConversationInteractionBadges } from './conversation_interactions';
 import { webNotices, type WebNoticeEvent, type WebNoticePayload } from '../web/notices';
-import { MAIL_NOTICE, mailBannerCopy } from '../../shared/notification_copy';
+import { inputNotificationKey, MAIL_NOTICE, mailBannerCopy } from '../../shared/notification_copy';
 import {
   groupKeywordContent,
   groupKeywordNotificationIncluded,
   recallContent,
+  recallNotificationIncluded,
 } from '../notification_content';
+import { hasRecallNotificationCandidates } from '@weq/service/notification-settings';
 import { clientStateStore } from '../client_state_store';
 import { initBackupContext, resetBackupContextForRecovery } from './backup_context';
+import { isStartupSafeMode } from '../startup_recovery';
 import { fullModeAllowed, retireFullModeSource } from './full_mode';
 import { resolveSignerWrapper } from './signer_target';
 import { resolveBackupLocation, backupResourceRoots } from '../static_backup';
@@ -144,6 +185,7 @@ import {
   getVoiceModel,
   MsgService,
   getHost,
+  tryGetHost,
   resolveSsoClientSnapshot,
   resolveExportSaveDirectory,
   resolveGeneratedResource,
@@ -373,6 +415,7 @@ function warmupSelectedSigner(
   uin?: string,
   isCurrent: () => boolean = () => true,
 ): Promise<SignerWarmupResult | null> {
+  if (isStartupSafeMode()) return Promise.resolve(null);
   return resolveSignerWrapper(platform, uin)
     .then((wrapperPath) => {
       if (!isCurrent()) return null;
@@ -446,15 +489,42 @@ function webNotice(session: AccountSession, notice: WebNoticePayload): void {
   const ctx = getAppContext();
   const configId = ctx.services?.accountConfig.getRecord()?.configId;
   if (ctx.account !== session || !configId) return;
+  const uin = String(session.context.uin);
+  if (notice.kind === 'mail-read') {
+    tryGetHost()?.dismissMailSystemNotifications?.(
+      { expectedAccountUin: uin, expectedAccountConfigId: configId },
+      notice.mailIds,
+    );
+  }
   webNotices.emit('notice', {
     ...notice,
-    uin: String(session.context.uin),
+    uin,
     configId,
   } satisfies WebNoticeEvent);
 }
 function recallNotificationsEnabled(config: UserConfigService): boolean {
   const { banner, system } = config.getSetting('notificationEvents').recall;
   return banner || system;
+}
+function recallNotificationRecords(configId: string): Readonly<Record<string, unknown>> {
+  const platform = getAppContext().platform;
+  if (!platform) return {};
+  return clientStateStore(platform.appDataRoot(), configId).snapshot().records.notifications ?? {};
+}
+function shouldNotifyRecall(
+  session: AccountSession,
+  configId: string,
+  event: RecallNotifyEvent,
+  legacyNotifyTargets: readonly string[],
+): Promise<boolean> {
+  const { account, services } = getAppContext();
+  if (account !== session || !services) return Promise.resolve(false);
+  return recallNotificationIncluded(
+    services,
+    event,
+    recallNotificationRecords(configId),
+    legacyNotifyTargets,
+  );
 }
 function observeInteractionRecall(session: AccountSession, event: RecallNotifyEvent): void {
   const ctx = getAppContext();
@@ -758,6 +828,11 @@ function mountDbWatch(session: AccountSession): void {
       const confirmedNotices = live ? new Set<object>() : undefined;
       const c2c = new Set((change.dataline ?? []).map((message) => message.targetUid));
       for (const row of change.c2c) {
+        if (isStoredIncomingMessage(row) && row.senderUid && row.senderUid !== session.selfUid) {
+          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now);
+          if (source)
+            tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(source, row.targetUid));
+        }
         sync?.observeStoredMessage('c2c', row.targetUid, row.msgSeq, row.msgRandom, row.senderUid);
         const confirmed = live?.confirm(
           {
@@ -1792,7 +1867,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       return state.cached;
     }
   }
-  if (proxyEnabled || userConfig.getSetting('qqCapabilityMode') === 'complete') {
+  if (
+    !isStartupSafeMode() &&
+    (proxyEnabled || userConfig.getSetting('qqCapabilityMode') === 'complete')
+  ) {
     void logRequest('qq-sync', 'qqSync.startProxy', 'operation', async () => {
       try {
         if (proxyEnabled) await ensureQqSyncProxy(qqSyncRoot);
@@ -1856,8 +1934,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
 
   // macOS 启动时跳过未知目标的预热，待 QQ 在线能力确认运行中 QQ 后再加载同一份模块。
   // 否则先载安装旧版、再载热更新版，会重复注册 Objective-C 类并刷满原生警告。
-  if (platform.kind === 'darwin') primeSignerHints(platform.appDataRoot());
-  state.signerWarmup = warmupSelectedSigner(platform);
+  if (!isStartupSafeMode()) {
+    if (platform.kind === 'darwin') primeSignerHints(platform.appDataRoot());
+    state.signerWarmup = warmupSelectedSigner(platform);
+  }
 
   // Reading a running QQ's memory needs a ptrace attach: on linux AND macOS that
   // is gated (linux: yama ptrace_scope / root + CAP_SYS_PTRACE; macOS: root and
@@ -2148,10 +2228,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         if (this.account === session)
           dbEventBus.emit('group-info-changed', { at: Date.now(), groupCode: String(groupId) });
       };
-      const profile = new ProfileService(session, {
-        nt: platform.native.ntHelper,
-        resolvePid: resolveOnlinePid,
-      });
+      const profile = new ProfileService(
+        session,
+        {
+          nt: platform.native.ntHelper,
+          resolvePid: resolveOnlinePid,
+        },
+        {
+          remarkOverridesPath: join(
+            userConfig.cacheDir('remark-overrides'),
+            `${exportConfigId}.json`,
+          ),
+        },
+      );
       // 收藏服务：网络优先(微云 collector)、拿不到 p_skey 回退 collection.db。
       // 既进 services，又喂给导出管理器的收藏拉取 dep（拍平投影）。
       const collectionSvc = new CollectionService(
@@ -2253,6 +2342,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           onRecall: (event) => notifyRecall(session, event),
           onObservedRecall: (event) => observeInteractionRecall(session, event),
           notificationsEnabled: () => recallNotificationsEnabled(userConfig),
+          hasNotificationTargets: (config) =>
+            hasRecallNotificationCandidates(
+              recallNotificationRecords(exportConfigId),
+              config.notifyTargets,
+            ),
+          shouldNotify: (event, config) =>
+            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
           preferences: sharedPreferencePersistence(
             userConfig,
             'antiRecall',
@@ -2274,6 +2370,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           resolvePid: resolveOnlinePid,
         },
         userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
+        userConfig.cacheDir('sysemoji'),
       );
       const favoriteImportFiles = new FileResourceService(
         session,
@@ -2293,6 +2390,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           if (!item) return null;
           return { id: item.qSid, staticUrl: item.url ?? '', apngUrl: item.advUrl ?? '' };
         },
+        emojiService,
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库，
       // 先建好再喂给 exportManager 的 messageBackfill dep（缓存命中 / 拉取复用）。
@@ -2377,11 +2475,17 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             if (rows) rows.push(row);
             else byConversation.set(key, [row]);
           }
+          const liveMessageAt = Date.now();
           for (const rows of byConversation.values()) {
             const { kind, conv, livePeer } = rows[rows.length - 1]!;
+            const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
+            if (kind === 'c2c' && incomingRows.length) {
+              this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt);
+              tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(exportConfigId, conv));
+            }
             this.services?.unreadInfo.observeLiveUnread(
               { chatType: kind === 'group' ? 2 : 1, uid: conv },
-              rows.filter((row) => row.senderUid !== session.selfUid).map((row) => row.msgSeq),
+              incomingRows.map((row) => row.msgSeq),
             );
             dbEventBus.emit('roaming', {
               session,
@@ -2403,9 +2507,23 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             } satisfies LiveMessageNoticeBatch);
           }
         },
-        onLiveUpdates: ({ reads, groups, reactions, interactions, business }) => {
+        onLiveUpdates: ({ reads, groups, joins, reactions, interactions, business }) => {
           if (this.account !== session) return;
+          if (joins?.length) groupInfo.observeJoins(joins);
           this.services?.unreadInfo.observeProxyReads(reads);
+          if (reads.length) {
+            tryGetHost()?.dismissReadSystemNotifications?.(
+              {
+                expectedAccountUin: String(session.context.uin),
+                expectedAccountConfigId: exportConfigId,
+              },
+              reads.map(({ chatType, uid, sequence }) => ({
+                chatType,
+                uid,
+                readSeq: sequence,
+              })),
+            );
+          }
           this.services?.interactionBadges.observeProxyConversations(interactions);
           for (const { groupCode, sequence } of reactions)
             proxyReactions.observe(groupCode, sequence);
@@ -2710,6 +2828,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // Built-in system-emoji resource dir — HTML export copies the 小黄脸
             // face images used by the conversation into the bundle so they render.
             emojiDir: platform.emojiResourceDir(session.context.uin),
+            emojiCacheDir: sysEmojiDownload.root(),
             // Platform-resolved nt_data (correct per-OS; linux has no `nt_qq`
             // middle segment). Preferred over deriving it from accountDir.
             ...(platform.ntDataDir(session.context.uin)
@@ -3046,6 +3165,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             selfUid: session.selfUid,
             getBuddy: (uid) => session.buddies.getBuddy(uid),
             listCategories: () => session.categories.listCategories(),
+            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
               const client = await resolveSsoClientSnapshot(
                 platform.native.ntHelper,
@@ -3414,7 +3534,12 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       groupInfo.setOperationGuard(() => {
         if (this.account !== session) throw new Error('账号或数据源已切换，请重新操作');
       });
-      const profile = new ProfileService(session);
+      const profile = new ProfileService(session, undefined, {
+        remarkOverridesPath: join(
+          userConfig.cacheDir('remark-overrides'),
+          `${exportConfigId}.json`,
+        ),
+      });
       // 收藏服务：离线时拿不到 p_skey → 自动回退 collection.db。
       const collectionSvc = new CollectionService(
         platform.native.ntHelper,
@@ -3490,6 +3615,13 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           onRecall: (event) => notifyRecall(session, event),
           onObservedRecall: (event) => observeInteractionRecall(session, event),
           notificationsEnabled: () => recallNotificationsEnabled(userConfig),
+          hasNotificationTargets: (config) =>
+            hasRecallNotificationCandidates(
+              recallNotificationRecords(exportConfigId),
+              config.notifyTargets,
+            ),
+          shouldNotify: (event, config) =>
+            shouldNotifyRecall(session, exportConfigId, event, config.notifyTargets),
           preferences: sharedPreferencePersistence(
             userConfig,
             'antiRecall',
@@ -3506,6 +3638,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         staticPlatform,
         undefined,
         userConfig.cacheDir(join('favorite-emoji', exportConfigId)),
+        userConfig.cacheDir('sysemoji'),
       );
       const favoriteImportFiles = new FileResourceService(
         session,
@@ -3519,6 +3652,8 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         session,
         staticPlatform,
         userConfig.cacheDir('sysemoji'),
+        undefined,
+        emojiService,
       );
       // 漫游消息缓存：聊天页「缺失消息」与导出「消息补全」共用同一实例 / 同一库
       // （静态账号需要同一账号的 QQ 在线时才能拉取，与聊天页一致）。
@@ -3783,6 +3918,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             // Built-in system-emoji resource dir (may be absent for a static
             // account — HTML export then skips face images gracefully).
             emojiDir: staticPlatform.emojiResourceDir(session.context.uin),
+            emojiCacheDir: sysEmojiDownload.root(),
             decodeSilk: (silk: string, dest: string) =>
               import('../voice').then((m) => m.decodeSilkToFile(silk, dest)),
             transcribe: transcribeSilk,
@@ -4074,6 +4210,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             selfUid: session.selfUid,
             getBuddy: (uid) => session.buddies.getBuddy(uid),
             listCategories: () => session.categories.listCategories(),
+            resolveRemarkGroupId: (uid) => resolveNonFriendRemarkGroupId(session, groupInfo, uid),
             clientVersion: async () => {
               const client = await resolveSsoClientSnapshot(
                 platform.native.ntHelper,
@@ -4701,6 +4838,7 @@ export async function awaitSignerWarmup(): Promise<SignerWarmupResult | null> {
  * 命中缓存就只 dlopen + 校验，否则完整扫描并写回缓存；macOS 只选当前账号的实载模块。
  */
 export async function rescanSigner(): Promise<SignerWarmupResult | null> {
+  if (isStartupSafeMode()) throw new Error('安全模式下暂停签名器扫描，请正常重启后重试。');
   const state = runtimeState();
   const platform = requirePlatform();
   const ctx = getAppContext();

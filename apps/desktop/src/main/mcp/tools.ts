@@ -25,6 +25,7 @@ import {
   type HistoryCursor,
 } from '@weq/db';
 import { listSettings } from '@weq/service/settings-catalog';
+import { assertMessageRegexPattern } from '@weq/service/regex-search-pattern';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { dressKind } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../context/app_context';
@@ -1335,11 +1336,16 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'search_messages',
     description:
-      '在 QQ 本地消息索引中做字面关键词搜索（scope: buddy/group/all），命中附 kind、conv、msgId 可交给 get_message_details 或 get_messages(aroundMsgId) 回查。' +
+      '在 QQ 本地消息索引中做关键词或正则搜索（scope: buddy/group/all），命中附 kind、conv、msgId 可交给 get_message_details 或 get_messages(aroundMsgId) 回查。' +
+      '传 regex=true 时将 keyword 作为正则表达式（忽略大小写，自动隔离防超时）匹配正文与附件名。' +
       '支持 mineOnly（仅自己发言）、sender（指定发送者 uid/QQ号）、startDate/endDate（北京日期范围）、extraKeywords（同条消息内多词 AND）、convs（限定会话列表）与 before 游标翻页。' +
       '限定单个会话用 search_in_conversation，按人统计用 find_people_who_mentioned。',
     input: z.object({
-      keyword: z.string().min(1).describe('主搜索关键词'),
+      keyword: z.string().min(1).describe('主搜索关键词或正则表达式（当 regex=true 时）'),
+      regex: z
+        .boolean()
+        .default(false)
+        .describe('是否将 keyword 作为正则表达式匹配（忽略大小写，最多 256 字符）'),
       extraKeywords: z
         .array(z.string().min(1))
         .max(MCP_SEARCH_EXTRA_KEYWORDS_MAX)
@@ -1382,6 +1388,7 @@ export const AI_TOOLS: AiTool[] = [
     }),
     run: async ({
       keyword,
+      regex = false,
       extraKeywords,
       scope = 'all',
       convs,
@@ -1394,6 +1401,8 @@ export const AI_TOOLS: AiTool[] = [
       limit = 20,
       timeoutMs,
     }) => {
+      if (regex) assertMessageRegexPattern(keyword);
+      const effectiveSort = regex ? 'recent' : sort;
       const svc = services();
       const search = svc.msgSearch;
       const { signal: callerSignal } = toolExecutionOptions();
@@ -1484,11 +1493,15 @@ export const AI_TOOLS: AiTool[] = [
                     sortNos.length === resolvedBuddyConvs.length &&
                     sortNos.every((v): v is bigint => v !== undefined)
                   ) {
-                    const { hits: partHits, timedOut: partTimedOut } =
-                      await search.searchBuddyWithBudget(keyword, probe, budget, {
-                        bounds: { ...bounds, partitions: sortNos },
-                        sort,
-                      });
+                    const { hits: partHits, timedOut: partTimedOut } = regex
+                      ? await search.searchBuddyRegexWithBudget(keyword, probe, budget, {
+                          bounds: { ...bounds, partitions: sortNos },
+                          sort: effectiveSort,
+                        })
+                      : await search.searchBuddyWithBudget(keyword, probe, budget, {
+                          bounds: { ...bounds, partitions: sortNos },
+                          sort: effectiveSort,
+                        });
                     collected.push(...partHits);
                     if (partTimedOut) expired.push(part);
                   } else {
@@ -1497,17 +1510,27 @@ export const AI_TOOLS: AiTool[] = [
                         expired.push(part);
                         break;
                       }
-                      const { hits: convHits, timedOut: convTimedOut } =
-                        await search.searchInBuddyConversationWithBudget(
-                          uid,
-                          keyword,
-                          probe,
-                          budget,
-                          {
-                            ...(hasBounds ? { bounds } : {}),
-                            sort,
-                          },
-                        );
+                      const { hits: convHits, timedOut: convTimedOut } = regex
+                        ? await search.searchInBuddyConversationRegexWithBudget(
+                            uid,
+                            keyword,
+                            probe,
+                            budget,
+                            {
+                              ...(hasBounds ? { bounds } : {}),
+                              sort: effectiveSort,
+                            },
+                          )
+                        : await search.searchInBuddyConversationWithBudget(
+                            uid,
+                            keyword,
+                            probe,
+                            budget,
+                            {
+                              ...(hasBounds ? { bounds } : {}),
+                              sort: effectiveSort,
+                            },
+                          );
                       collected.push(...convHits);
                       if (convTimedOut) {
                         expired.push(part);
@@ -1516,15 +1539,21 @@ export const AI_TOOLS: AiTool[] = [
                     }
                   }
                 } else {
-                  const { hits: partHits, timedOut: partTimedOut } =
-                    await search.searchBuddyWithBudget(
-                      keyword,
-                      probe,
-                      budget,
-                      hasBounds || sort !== 'relevance'
-                        ? { ...(hasBounds ? { bounds } : {}), sort }
-                        : {},
-                    );
+                  const { hits: partHits, timedOut: partTimedOut } = regex
+                    ? await search.searchBuddyRegexWithBudget(
+                        keyword,
+                        probe,
+                        budget,
+                        hasBounds ? { bounds, sort: effectiveSort } : { sort: effectiveSort },
+                      )
+                    : await search.searchBuddyWithBudget(
+                        keyword,
+                        probe,
+                        budget,
+                        hasBounds || effectiveSort !== 'relevance'
+                          ? { ...(hasBounds ? { bounds } : {}), sort: effectiveSort }
+                          : {},
+                      );
                   collected.push(...partHits);
                   if (partTimedOut) expired.push(part);
                 }
@@ -1534,15 +1563,26 @@ export const AI_TOOLS: AiTool[] = [
                     ? { ...bounds, partitions: resolvedGroupConvs }
                     : bounds;
                 const useGroupBounds = hasBounds || resolvedGroupConvs.length > 0;
-                const { hits: partHits, timedOut: partTimedOut } =
-                  await search.searchGroupWithBudget(
-                    keyword,
-                    probe,
-                    budget,
-                    useGroupBounds || sort !== 'relevance'
-                      ? { ...(useGroupBounds ? { bounds: groupBounds } : {}), sort }
-                      : {},
-                  );
+                const { hits: partHits, timedOut: partTimedOut } = regex
+                  ? await search.searchGroupRegexWithBudget(
+                      keyword,
+                      probe,
+                      budget,
+                      useGroupBounds
+                        ? { bounds: groupBounds, sort: effectiveSort }
+                        : { sort: effectiveSort },
+                    )
+                  : await search.searchGroupWithBudget(
+                      keyword,
+                      probe,
+                      budget,
+                      useGroupBounds || effectiveSort !== 'relevance'
+                        ? {
+                            ...(useGroupBounds ? { bounds: groupBounds } : {}),
+                            sort: effectiveSort,
+                          }
+                        : {},
+                    );
                 collected.push(...partHits);
                 if (partTimedOut) expired.push(part);
               }
@@ -1554,7 +1594,7 @@ export const AI_TOOLS: AiTool[] = [
               throw error;
             }
           }
-          if (sort === 'recent') {
+          if (effectiveSort === 'recent') {
             collected.sort((a, b) => {
               if (a.sendTime !== b.sendTime) return a.sendTime > b.sendTime ? -1 : 1;
               return a.msgId > b.msgId ? -1 : a.msgId < b.msgId ? 1 : 0;
@@ -1573,7 +1613,7 @@ export const AI_TOOLS: AiTool[] = [
       const timedOut = timedOutScopes.length > 0;
       const hasMore = raw.length > limit;
       const hits = raw.slice(0, limit);
-      const nextBefore = sort === 'recent' && hasMore ? nextSearchCursor(hits.at(-1)) : '';
+      const nextBefore = effectiveSort === 'recent' && hasMore ? nextSearchCursor(hits.at(-1)) : '';
 
       const effectiveSelfUid = selfUid || (await currentSelfUid(svc));
       const otherUids = [
@@ -1595,11 +1635,12 @@ export const AI_TOOLS: AiTool[] = [
 
       return {
         keyword,
+        ...(regex ? { regex: true } : {}),
         ...(bounds.extraKeywords?.length ? { extraKeywords: bounds.extraKeywords } : {}),
         scope,
         ...(mineOnly ? { mineOnly: true } : {}),
         ...(bounds.senderUid && !mineOnly ? { sender: bounds.senderUid } : {}),
-        sort,
+        sort: effectiveSort,
         count: items.length,
         hasMore: hasMore || timedOut,
         ...(nextBefore ? { nextBefore } : {}),
@@ -1617,7 +1658,9 @@ export const AI_TOOLS: AiTool[] = [
             }
           : items.length === 0
             ? {
-                hint: `没搜到含「${keyword}」的消息；换更短/近义的关键词再试，或改用 get_messages 直接读会话判断。零命中不代表内容不存在。`,
+                hint: regex
+                  ? `没搜到匹配正则「${keyword}」的消息；检查表达式写法，或改用 get_messages 直接读会话判断。零命中不代表内容不存在。`
+                  : `没搜到含「${keyword}」的消息；换更短/近义的关键词再试，或改用 get_messages 直接读会话判断。零命中不代表内容不存在。`,
               }
             : hasMore
               ? {
@@ -1633,14 +1676,19 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'search_in_conversation',
     description:
-      '在指定会话的 QQ 本地消息索引里搜索关键词。' +
+      '在指定会话的 QQ 本地消息索引里搜索关键词或正则表达式。' +
       'kind: c2c=私聊（conv 传对方 uid），group=群聊（conv 传群号）。会话标识来自 find_contact / list_conversations / list_groups。' +
+      '传 regex=true 时将 keyword 作为正则表达式（忽略大小写，自动隔离防超时）匹配正文与附件名。' +
       '支持 mineOnly（仅自己发言）、sender、startDate/endDate、extraKeywords（多词 AND）及 before 游标翻页。' +
       '返回 hits：时间、发送者、文本和 msgId；可配合 get_messages(aroundMsgId) 直接读取命中前后的对话上下文。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).describe('会话类型'),
       conv: z.string().min(1).describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
-      keyword: z.string().min(1).describe('主搜索关键词'),
+      keyword: z.string().min(1).describe('主搜索关键词或正则表达式（当 regex=true 时）'),
+      regex: z
+        .boolean()
+        .default(false)
+        .describe('是否将 keyword 作为正则表达式匹配（忽略大小写，最多 256 字符）'),
       extraKeywords: z
         .array(z.string().min(1))
         .max(MCP_SEARCH_EXTRA_KEYWORDS_MAX)
@@ -1679,6 +1727,7 @@ export const AI_TOOLS: AiTool[] = [
       kind,
       conv,
       keyword,
+      regex = false,
       extraKeywords,
       mineOnly = false,
       sender,
@@ -1689,6 +1738,8 @@ export const AI_TOOLS: AiTool[] = [
       limit = 20,
       timeoutMs,
     }) => {
+      if (regex) assertMessageRegexPattern(keyword);
+      const effectiveSort = regex ? 'recent' : sort;
       const svc = services();
       const resolvedConv = await resolveConv(svc, kind, conv);
       const { signal: callerSignal } = toolExecutionOptions();
@@ -1703,7 +1754,9 @@ export const AI_TOOLS: AiTool[] = [
       });
       const probe = limit + 1;
       const searchOptions =
-        hasBounds || sort !== 'relevance' ? { ...(hasBounds ? { bounds } : {}), sort } : {};
+        hasBounds || effectiveSort !== 'relevance'
+          ? { ...(hasBounds ? { bounds } : {}), sort: effectiveSort }
+          : {};
       const outcome = await runHeavyMcpQuery(
         { timeoutMs: effectiveTimeoutMs, signal: callerSignal },
         async (ctx) => {
@@ -1711,20 +1764,36 @@ export const AI_TOOLS: AiTool[] = [
           try {
             const { hits: raw, timedOut } =
               kind === 'group'
-                ? await svc.msgSearch.searchInGroupConversationWithBudget(
-                    resolvedConv,
-                    keyword,
-                    probe,
-                    budget,
-                    searchOptions,
-                  )
-                : await svc.msgSearch.searchInBuddyConversationWithBudget(
-                    resolvedConv,
-                    keyword,
-                    probe,
-                    budget,
-                    searchOptions,
-                  );
+                ? regex
+                  ? await svc.msgSearch.searchInGroupConversationRegexWithBudget(
+                      resolvedConv,
+                      keyword,
+                      probe,
+                      budget,
+                      searchOptions,
+                    )
+                  : await svc.msgSearch.searchInGroupConversationWithBudget(
+                      resolvedConv,
+                      keyword,
+                      probe,
+                      budget,
+                      searchOptions,
+                    )
+                : regex
+                  ? await svc.msgSearch.searchInBuddyConversationRegexWithBudget(
+                      resolvedConv,
+                      keyword,
+                      probe,
+                      budget,
+                      searchOptions,
+                    )
+                  : await svc.msgSearch.searchInBuddyConversationWithBudget(
+                      resolvedConv,
+                      keyword,
+                      probe,
+                      budget,
+                      searchOptions,
+                    );
             return { raw, timedOut };
           } catch (error) {
             if (isBudgetTimeout(error, ctx.budgetSignal, callerSignal)) {
@@ -1737,7 +1806,7 @@ export const AI_TOOLS: AiTool[] = [
       const raw = outcome.raw;
       const hasMore = raw.length > limit;
       const hits = raw.slice(0, limit);
-      const nextBefore = sort === 'recent' && hasMore ? nextSearchCursor(hits.at(-1)) : '';
+      const nextBefore = effectiveSort === 'recent' && hasMore ? nextSearchCursor(hits.at(-1)) : '';
 
       const effectiveSelfUid = selfUid || (await currentSelfUid(svc));
       const otherUids = [
@@ -1758,9 +1827,10 @@ export const AI_TOOLS: AiTool[] = [
         kind,
         conv: resolvedConv,
         keyword,
+        ...(regex ? { regex: true } : {}),
         ...(bounds.extraKeywords?.length ? { extraKeywords: bounds.extraKeywords } : {}),
         ...(mineOnly ? { mineOnly: true } : {}),
-        sort,
+        sort: effectiveSort,
         count: items.length,
         hasMore: hasMore || outcome.timedOut,
         ...(nextBefore ? { nextBefore } : {}),
@@ -1778,7 +1848,9 @@ export const AI_TOOLS: AiTool[] = [
             }
           : items.length === 0
             ? {
-                hint: `该会话里没搜到含「${keyword}」的消息；换更短/近义关键词，或用 get_messages 顺读判断。零命中不代表没说过。`,
+                hint: regex
+                  ? `该会话里没搜到匹配正则「${keyword}」的消息；检查表达式写法，或用 get_messages 顺读判断。零命中不代表没说过。`
+                  : `该会话里没搜到含「${keyword}」的消息；换更短/近义关键词，或用 get_messages 顺读判断。零命中不代表没说过。`,
               }
             : hasMore
               ? {
@@ -7256,7 +7328,7 @@ export const AI_TOOLS: AiTool[] = [
       '⚠️ 真实发送，不能撤回；需要 QQ 在线。' +
       '\n【elements 写法】JSON 数组文本，每项必须有 kind：' +
       '\n  {"kind":"text","textContent":"你好"}' +
-      '\n  {"kind":"at","atTargetUin":123456} / {"kind":"at","atTargetUid":"u_xxx"} / {"kind":"at","all":true}' +
+      '\n  {"kind":"at","atTargetUin":123456,"atTargetUid":"u_xxx","textContent":"@昵称 "} / {"kind":"at","all":true}（atTargetUin 与 atTargetUid 可只填其一，textContent 可省：发送前会自动按本地群名片/昵称与 uid 目录补齐）' +
       '\n  {"kind":"face","faceId":178} 经典小黄脸；普通动态表情 {"kind":"face","faceId":324,"smallFace":true}；' +
       '超级/动态表情需目录信息 {"kind":"face","faceId":358,"superSticker":{"packId":"1","stickerId":"33"}}' +
       '\n  {"kind":"mface","marketEmoticonId":"<32位hex>","emojiPackId":123}（商城贴纸，id 从收消息的元素里拿）' +

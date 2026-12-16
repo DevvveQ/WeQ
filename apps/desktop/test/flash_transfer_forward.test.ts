@@ -90,3 +90,51 @@ describe('闪传卡片转发', () => {
     expect(() => encode(ELEM, wire!)).not.toThrow();
   });
 });
+
+it('嵌套的封面在 RichUI 缺图时使用公开缩略图，禁止从原文件字段构造图片', async () => {
+  const { flashCoverSources, parseFlashTransfer } = await import(
+    '../src/renderer/src/components/QqFlashTransfer.shared'
+  );
+  const payload = {
+    attributes: [{ attributes: [{ viewId: 'cover', src: 'https://example.org/cover.jpg' }] }],
+  };
+  const view = parseFlashTransfer(
+    `[闪传](mqqapi://markdown/node?json=${encodeURIComponent(JSON.stringify(payload))})`,
+  );
+  const info = {
+    fileSetId: 'fs',
+    url: 'https://example.org/raw',
+    thumbAlt: { urlInfo: { url: 'https://example.org/thumb.jpg' } },
+  };
+  expect(flashCoverSources(view, info)).toEqual([
+    'https://example.org/cover.jpg',
+    'https://example.org/thumb.jpg',
+  ]);
+  expect(flashCoverSources(null, info)[0]).toBe('https://example.org/thumb.jpg');
+  expect(
+    flashCoverSources(null, { ...info, thumbAlt: { urlInfo: { url: 'file:///raw.jpg' } } })[0],
+  ).toBeUndefined();
+});
+
+it('合并转发只保留闪传缩略图和公开元数据，预览与发送一致', () => {
+  const expected = {
+    fileSetId: 'fs',
+    thumbnailName: 'cover.jpg',
+    fileBytes: 728,
+    createTime: 1770000000,
+    thumbAlt: { fileId: 'public', urlInfo: { type: 1, url: 'https://example.org/cover.jpg' } },
+  };
+  const raw = {
+    ...flash.data,
+    flashTransferInfo: {
+      ...expected,
+      originalUrl: 'file:///private',
+      thumbAlt: { ...expected.thumbAlt, localPath: '/private' },
+    },
+  };
+  const segs = renderElementsToSegs([{ type: 'markdown', data: raw }]);
+  expect(segsToSendElements(segs)).toEqual([
+    { kind: 'markdown', ...flash.data, flashTransferInfo: expected },
+  ]);
+  expect(segsToRenderElements(segs)[0]?.data.flashTransferInfo).toEqual(expected);
+});

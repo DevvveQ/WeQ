@@ -11,8 +11,10 @@
  * page, `listBefore` to page up, `listFrom` to re-read the loaded window live.
  */
 import { setTimeout as delay } from 'node:timers/promises';
+import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
 import { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES, OperationError } from '@weq/service';
+import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
 import { qqActionUnavailable } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 
@@ -21,6 +23,7 @@ import { plainContentText } from '@weq/service/message-plain-text';
 import { setReactionWithRecent } from '../../recent_reactions';
 import { ChatFileForward } from '../../chat_file_forward';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
+import { flashUploadImages, saveFlashCover } from '../../flash_cover';
 import { FLASH_TRANSFER_MAX_FILES } from '../../../shared/flash_transfer';
 import { forwardCacheKindInput } from '../../../shared/forward_cache';
 import {
@@ -75,6 +78,8 @@ import { FileUploadStaging, StagedUploadUnavailable } from './album_video_stagin
 import { accountUploadPersistence, pickedBrowserFiles } from '../../browser_files';
 import { saveAnalyticsFromWeb } from '../../analytics_save';
 import { webNotices, type WebNoticeEvent } from '../../web/notices';
+import { interactionBannerPrefix } from '../../../shared/conversation_interaction';
+import { inputNotificationKey } from '../../../shared/notification_copy';
 import {
   BROWSER_FILE_CHUNK_BYTES,
   BROWSER_FILE_MAX_BYTES,
@@ -164,7 +169,7 @@ import type {
 } from '../../../shared/message_read';
 import { classifyChatType, isDatalineUid, ProtoMsg } from '@weq/codec';
 import { WalletFlag48417Wire } from '@weq/codec/proto/msg/element';
-import { buildShareLocationElements, detectThumbType, type OcrBlock } from '@weqbot/protocol';
+import { buildShareLocationElements, type OcrBlock } from '@weqbot/protocol';
 
 /** 48417 的嵌套块解码器（红包定位：orderId + packetId）。 */
 const walletFlag48417Wire = new ProtoMsg(WalletFlag48417Wire);
@@ -263,6 +268,7 @@ import {
   toObservedRenderElements,
   COMPOSE_IMAGE_EXTENSIONS,
   getHost,
+  tryGetHost,
   getVoiceModel,
   probeBotWebUi,
   prepareFavoriteEmojiElements,
@@ -323,14 +329,6 @@ import { exportArchivePolicy, flashArchivePolicy, flashResult } from '../../../s
 import { archiveViewedTask, taskArchiveStore } from '../../task_archive';
 import { exportTaskResult } from '../../../shared/export_task_result';
 import { resolveFileTransferTip } from '../file_transfer_tip';
-
-/**
- * 闪传封面图大小上限（1 MB）。
- *
- * 与前端提示一致；协议侧本身没有硬限制，但缩略图过大会把整条 fileset 的首包拖长
- * （封面是**发送前**同步上传的），所以在这里设一道闸。
- */
-const FLASH_COVER_MAX_BYTES = 1024 * 1024;
 
 function requireServices(): AccountServices {
   const ctx = getAppContext();
@@ -1474,6 +1472,12 @@ export const accountRouter = router({
     history: procedure
       .input(inputStatusPeer.extend({ cursor: z.number().int().positive().safe().optional() }))
       .query(({ input }) => inputStatusStore(input).list(input.uid, input.cursor)),
+    suppress: procedure.input(inputStatusPeer).mutation(({ input }) => {
+      inputStatusStore(input).suppress(input.uid, Date.now());
+      tryGetHost()?.dismissSystemNotification?.(
+        inputNotificationKey(input.expectedAccountConfigId, input.uid),
+      );
+    }),
   }),
   outgoing: outgoingRouter,
   transfers: transferProgressRouter,
@@ -1565,6 +1569,12 @@ export const accountRouter = router({
           input.expectedAccountConfigId,
         );
         if (!qqDatabaseReadOnly()) interactionBadges.acknowledge(input.ids, input.bannerOnly);
+        const prefix = interactionBannerPrefix(
+          input.expectedAccountUin,
+          input.expectedAccountConfigId,
+        );
+        const host = tryGetHost();
+        for (const id of input.ids) host?.dismissSystemNotification?.(prefix + id);
       }),
   }),
   noticeRead: noticeRead.router,
@@ -4074,6 +4084,71 @@ export const accountRouter = router({
       return result;
     }),
 
+  regexMessages: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        pattern: z.string().min(1).max(MESSAGE_REGEX_MAX_LENGTH),
+        kind: z.enum(['group', 'c2c']),
+        before: z
+          .string()
+          .regex(/^-?\d{1,19}$/)
+          .optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const current = () =>
+        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+      const services = current();
+      const result = await services.msgSearch.regexPage(
+        input.pattern,
+        input.kind,
+        input.before,
+        databaseRequestSignal(),
+      );
+      if (current() !== services) throw new Error('账号或数据源已切换');
+      const uniqueConvs = [...new Set(result.hits.map((h) => h.conv).filter(Boolean))];
+      const convMeta = new Map<string, { name?: string; uin?: string; avatarUrl?: string }>();
+      if (uniqueConvs.length) {
+        if (input.kind === 'c2c') {
+          const profiles = await services.profile.profilesByUids(uniqueConvs).catch(() => []);
+          for (const profile of profiles) {
+            convMeta.set(profile.uid, {
+              name: profile.remark || profile.nick || undefined,
+              uin: profile.uin ? String(profile.uin) : undefined,
+              avatarUrl: profile.avatarUrl || undefined,
+            });
+          }
+        } else {
+          await Promise.all(
+            uniqueConvs.map(async (code) => {
+              if (!/^\d+$/.test(code)) return;
+              const detail = await services.groupInfo
+                .getGroupDetail(BigInt(code))
+                .catch(() => null);
+              if (detail) {
+                convMeta.set(code, {
+                  name: detail.remark || detail.groupName || undefined,
+                });
+              }
+            }),
+          );
+        }
+      }
+      if (current() !== services) throw new Error('账号或数据源已切换');
+      return {
+        ...result,
+        hits: result.hits.map((hit) => {
+          const meta = convMeta.get(hit.conv);
+          return {
+            ...hit,
+            convName: meta?.name,
+            convUin: meta?.uin,
+            convAvatar: meta?.avatarUrl,
+          };
+        }),
+      };
+    }),
+
   browseConversation: procedure
     .input(
       convInput.merge(exportAccountBindingInput).extend({
@@ -4084,6 +4159,7 @@ export const accountRouter = router({
           senders: z.array(z.string().max(128)).optional(),
           recordType: z.enum(CONVERSATION_RECORD_TYPES).optional(),
           keyword: z.string().max(512).optional(),
+          regex: z.boolean().optional(),
           category: z.enum(MESSAGE_CATEGORIES).optional(),
         }),
         cursor: z.object({ time: z.number().int(), rowId: z.string().regex(/^-?\d+$/) }).optional(),
@@ -4109,6 +4185,7 @@ export const accountRouter = router({
         input.cursor,
         input.limit,
         input.firstPage,
+        databaseRequestSignal(),
       );
       if (
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
@@ -4923,14 +5000,20 @@ export const accountRouter = router({
         (await services.accountWrite.exactProfile(input.kind, input.target)).name;
       const local =
         input.kind === 'user' ? await services.profile.getProfileByUin(BigInt(input.target)) : null;
+      const selfUid = services.accountWrite.selfIdentity().uid;
+      const readRemark =
+        local?.uid && local.uid !== selfUid
+          ? local.isFriend
+            ? async () => (await services.accountWrite.getFriendRemark(local.uid)).remark
+            : !local.isBot &&
+                (Boolean(local.remark) ||
+                  (await services.accountWrite.resolveRemarkGroupId(local.uid)) !== null)
+              ? async () =>
+                  (await services.accountWrite.getFriendRemark(local.uid, { force: false })).remark
+              : undefined
+          : undefined;
       const names = local
-        ? await cardDisplayNames(
-            local,
-            readNick,
-            local.isFriend
-              ? async () => (await services.accountWrite.getFriendRemark(local.uid)).remark
-              : undefined,
-          )
+        ? await cardDisplayNames(local, readNick, readRemark)
         : { nick: await readNick() };
       if (
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
@@ -4940,6 +5023,25 @@ export const accountRouter = router({
         name: names?.nick ?? '',
         remark: names && 'remark' in names ? names.remark : undefined,
       };
+    }),
+
+  /** 通知中的陌生人可能只有 UID，按可见项补全头像。 */
+  getNoticeAvatar: procedure
+    .input(
+      z
+        .object({ uid: z.string().regex(/^u_[A-Za-z0-9_-]+$/) })
+        .merge(exportAccountBindingInput.required()),
+    )
+    .query(async ({ input }) => {
+      const { services, check } = groupAlbumReadScope(input);
+      const mapped = getAppContext().account?.uidMap.uinByUid(input.uid);
+      if (mapped && mapped > 0n) return { uin: String(mapped), avatarUrl: '' };
+      const access = albumAccessState(services);
+      const { uin, avatarUrl } = await services.profile.getIdentity(input.uid, {
+        online: Boolean(access.qqOnline && access.attachEnabled),
+      });
+      check();
+      return { uin, avatarUrl };
     }),
 
   /** 标签设置者只补全指定人物，不为一个来源读取整群成员。 */
@@ -4973,7 +5075,15 @@ export const accountRouter = router({
       const { services, check } = groupAlbumReadScope(input);
       const profile = await services.profile.getProfile(input.uid);
       check();
-      return profile ? userProfileToWire(profile) : null;
+      if (!profile) return null;
+      const wire = userProfileToWire(profile);
+      const selfUid = services.accountWrite.selfIdentity().uid;
+      if (profile.isFriend || profile.isBot || !profile.uid || profile.uid === selfUid) return wire;
+      const remarkGroupId = await services.accountWrite
+        .resolveRemarkGroupId(profile.uid)
+        .catch(() => null);
+      check();
+      return remarkGroupId !== null ? { ...wire, remarkGroupId: String(remarkGroupId) } : wire;
     }),
 
   /**
@@ -5006,7 +5116,15 @@ export const accountRouter = router({
       const { services, check } = groupAlbumReadScope(input);
       const profile = await services.profile.getProfileByUin(BigInt(input.uin));
       check();
-      return profile ? userProfileToWire(profile) : null;
+      if (!profile) return null;
+      const wire = userProfileToWire(profile);
+      const selfUid = services.accountWrite.selfIdentity().uid;
+      if (profile.isFriend || profile.isBot || !profile.uid || profile.uid === selfUid) return wire;
+      const remarkGroupId = await services.accountWrite
+        .resolveRemarkGroupId(profile.uid)
+        .catch(() => null);
+      check();
+      return remarkGroupId !== null ? { ...wire, remarkGroupId: String(remarkGroupId) } : wire;
     }),
 
   /** Batch-resolve nicknames by uid → { uid: nick } (cached profiles only). */
@@ -7776,16 +7894,13 @@ export const accountRouter = router({
   /**
    * 闪传（fileset）：把一组本地文件 + 可选封面发成一条闪传消息。
    *
-   * 与语音 / 文件同一条输入框入口，但走的是 fileset 管线（不是普通消息元素）：
-   * 申请 → commit/complete → **封面传完** → 0x93d7 发消息 → **立刻返回**。只有主文件
-   * 字节在后台继续传，所以这个 mutation 不会被大文件拖住；封面必须排在发消息前，
-   * 否则对端卡片只会显示默认封面（实机抓包见 FlashTransferService）。
+   * 申请文件集、登记文件清单、上传封面后，单张图片还要等待原图上传确认再发卡片。
+   * 其他文件仍在卡片发送后后台上传。具体时序见 FlashTransferService。
    * 返回 `{ filesetUuid, shareUrl }`，前端拿 uuid 做乐观条目的对账签名。
    *
-   * `coverBase64` 有两种来源：默认封面是渲染层用 canvas 拼的 **PNG**（封面图要从
-   * `resources/fileicon` 拼，合成放在渲染层——主进程没有 canvas）；用户自定义封面是
-   * **原图直通**（渲染层只校验大小与格式，不重绘不压缩），可能是 PNG 或 JPEG。
-   * 这里只做大小与落盘，格式由协议层按 magic 探测。
+   * 默认封面由渲染层生成 JPEG 缩略图。自选 PNG / JPEG 在 1 MB 内使用原图，
+   * 较大的图片在渲染层缩小后提交。
+   * 发送时将封面归一为 PNG。自动预览的单图另带一张保持比例的 JPEG。
    */
   sendFlashTransfer: outgoingProcedure
     .input(
@@ -7799,8 +7914,9 @@ export const accountRouter = router({
           .max(FLASH_TRANSFER_MAX_FILES),
         /** fileset 标题（卡片名）；缺省由服务层按文件名 / 数量拼。 */
         name: z.string().max(120).optional(),
-        /** 封面 PNG（可带 `data:image/png;base64,` 前缀），≤ 1 MB。 */
-        coverBase64: z.string().optional(),
+        /** 封面 PNG / JPEG（可带 data URL 前缀），≤ 1 MB。 */
+        coverBase64: z.string().max(1_400_000).optional(),
+        previewBase64: z.string().max(1_400_000).optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -7808,28 +7924,34 @@ export const accountRouter = router({
       const services = requireServices();
       const record = services.accountConfig.getRecord();
 
-      let coverPath: string | null = null;
-      if (input.coverBase64) {
-        const bytes = Buffer.from(input.coverBase64.replace(/^data:[^,]*,/, ''), 'base64');
-        if (bytes.byteLength === 0) throw new Error('封面图数据为空。');
-        if (bytes.byteLength > FLASH_COVER_MAX_BYTES) {
-          throw new Error(`封面图不能超过 ${FLASH_COVER_MAX_BYTES / 1024 / 1024} MB。`);
-        }
-        // 用户封面直通后可能是 PNG 也可能是 JPEG：按 magic 探测，落盘用对应扩展名
-        // （协议层的 prepareThumbnail 也只认这两种，扩展名不影响上传，但可读性好些）。
-        const type = detectThumbType(new Uint8Array(bytes));
-        if (type === null) throw new Error('封面只支持 PNG / JPEG 图片。');
-        coverPath = join(tmpdir(), `weq-flash-cover-${randomUUID()}.${type}`);
-        await writeFile(coverPath, bytes);
-      }
+      if (input.previewBase64 && input.files.length !== 1)
+        throw new Error('文件预览只适用于单张图片。');
+      const { cover: coverBytes, previewJpeg } = await flashUploadImages(input);
+      const coverPath = coverBytes ? join(tmpdir(), `weq-flash-cover-${randomUUID()}.png`) : null;
+      if (coverPath && coverBytes) await writeFile(coverPath, coverBytes, { mode: 0o600 });
 
       const uploads = services.flashTransfer.sendFlashTransfer({
-        files: input.files,
+        files: previewJpeg ? [{ ...input.files[0]!, previewJpeg }] : input.files,
         peerType: input.peerType,
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         ...(input.name?.trim() ? { name: input.name.trim() } : {}),
         ...(coverPath ? { thumbPath: coverPath } : {}),
+        beforePublish: async (filesetUuid) => {
+          // 真消息可能只回默认图。缓存本次实际上传的封面，缓存失败不阻断发送。
+          if (coverBytes && record?.configId) {
+            try {
+              await saveFlashCover(
+                requireBootstrap().userConfig.cacheDir('media'),
+                record.configId,
+                filesetUuid,
+                coverBytes,
+              );
+            } catch {
+              // 预览服务不可用时沿用服务端返回的封面。
+            }
+          }
+        },
         onUpload: (fileset, phase, received, total, shareUrl) => {
           const shortCode = shareUrl.match(/^https?:\/\/qfile\.qq\.com\/q\/([\w-]+)/i)?.[1];
           updateFlashUpload(services, fileset, phase, received, total, shortCode);
@@ -7843,14 +7965,14 @@ export const accountRouter = router({
 
       try {
         const result = await uploads;
-        // 后台上传（封面 + 主文件）还在用这个临时封面文件：等它跑完（成败都算）再删。
+        // 单图此时已上传完成，其他文件在后台上传结束后清理临时封面。
         if (coverPath) {
           const path = coverPath;
           void result.uploaded.finally(() => unlink(path).catch(() => undefined));
         }
         return { filesetUuid: result.filesetUuid, shareUrl: result.shareUrl };
       } catch (err) {
-        // 发消息就失败了：后台上传根本没启动，直接删临时封面。
+        // 登记、上传或投递失败，直接清理临时封面。
         if (coverPath) await unlink(coverPath).catch(() => undefined);
         throw err;
       }

@@ -1,3 +1,4 @@
+import { captureVideoCover } from '../../lib/videoCover';
 import { useObservedTaskResult } from '../../hooks/useObservedTaskResult';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useEffect, useRef, useState } from 'react';
@@ -56,17 +57,8 @@ async function prepareVideo(source: string, fileName: string): Promise<VideoDraf
       !video.videoHeight
     )
       throw new Error('视频时长或尺寸无法读取');
-    const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-    const width = Math.max(1, Math.round(video.videoWidth * scale)),
-      height = Math.max(1, Math.round(video.videoHeight * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('无法生成视频封面');
-    context.drawImage(video, 0, 0, width, height);
-    const coverBase64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
-    if (!coverBase64) throw new Error('视频封面生成失败');
+    const { dataUrl, width, height } = captureVideoCover(video);
+    const coverBase64 = dataUrl.split(',')[1]!;
     return {
       fileName,
       coverBase64,

@@ -55,3 +55,28 @@ it('未核实的扩展负载不套用自定义状态结构，不阻断基础和�
   expect(status).toMatchObject({ type: 10, subType: 1030 });
   expect(status?.customStatus).toBeUndefined();
 });
+
+it('纯文字状态允许省略表情字段，损坏负载不吞掉在线状态', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'weq-online-status-'));
+  const dbPath = join(dir, 'misc.db');
+  const sql = fixtureDb(dbPath);
+  sql.exec('CREATE TABLE online_status_kv_table ("48901" TEXT PRIMARY KEY, "48902" BLOB)');
+  for (const [uid, extendedPayload] of [
+    ['u_text', Uint8Array.of(18, 3, 97, 98, 99)],
+    ['u_bad', Uint8Array.of(255)],
+  ] as const) {
+    const blob = new ProtoMsg(OnlineStatusBody).encode({
+      status: { detail: { uid, type: 10, subType: 2000, extendedPayload } },
+    });
+    sql.prepare('INSERT INTO online_status_kv_table VALUES (?, ?)').run(uid, Buffer.from(blob));
+  }
+  db = new MiscDb(createSqliteStub(), { dbPath });
+  await expect(db.getUserOnlineStatus('u_text')).resolves.toMatchObject({
+    customStatus: { faceId: 0, faceType: 0, text: 'abc' },
+  });
+  await expect(db.getUserOnlineStatus('u_bad')).resolves.toMatchObject({
+    type: 10,
+    subType: 2000,
+    customStatus: undefined,
+  });
+});

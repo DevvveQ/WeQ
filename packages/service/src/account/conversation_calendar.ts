@@ -27,10 +27,17 @@ export interface CalendarAnchor {
 export interface CalendarRow {
   target: CalendarTarget;
   count: number;
+  lastTime: number;
   anchor: CalendarAnchor;
 }
 export interface CalendarBatch {
-  rows: Array<{ conv: string; time: number; anchor: CalendarAnchor; count?: number }>;
+  rows: Array<{
+    conv: string;
+    time: number;
+    lastTime?: number;
+    anchor: CalendarAnchor;
+    count?: number;
+  }>;
   cursor?: unknown;
   done: boolean;
   progress?: CalendarScanProgress;
@@ -82,6 +89,17 @@ export const CALENDAR_SOURCE_LABELS: Record<CalendarKind, string> = {
   cloneGroup: '克隆群聊',
   assistant: 'WeQ 助手会话',
 };
+export interface CalendarSenderFilter {
+  uid?: string;
+  uin?: string;
+}
+export function calendarSenderFilterKey(sender?: CalendarSenderFilter): string | undefined {
+  if (!sender) return undefined;
+  const uid = sender.uid?.trim() || '';
+  const rawUin = sender.uin?.trim() || '';
+  const uin = /^[1-9]\d{0,19}$/.test(rawUin) ? rawUin : '';
+  return uid || uin ? `${uid}:${uin}` : undefined;
+}
 export function calendarTargetKey(target: Pick<CalendarTarget, 'kind' | 'conv'>): string {
   return `${target.kind}:${target.conv}`;
 }
@@ -175,7 +193,7 @@ export interface CalendarSavedWork {
   error?: string;
   progress?: CalendarScanProgress;
   fallback: boolean;
-  rows: Array<{ key: string; count: number; anchor: CalendarAnchor }>;
+  rows: Array<{ key: string; count: number; lastTime?: number; anchor: CalendarAnchor }>;
   refresh?: CalendarSavedWork;
 }
 export interface CalendarCheckpoint {
@@ -190,6 +208,7 @@ export interface CalendarCheckpoint {
   scan?: { day: string; kind: CalendarKind };
   dayFocus?: string;
   coverage?: Array<[string, string]>;
+  senderKey?: string;
 }
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -353,7 +372,12 @@ export class ConversationCalendarJob {
       error: task.error,
       progress: task.progress,
       fallback: !task.source.count,
-      rows: [...task.rows].map(([key, row]) => ({ key, count: row.count, anchor: row.anchor })),
+      rows: [...task.rows].map(([key, row]) => ({
+        key,
+        count: row.count,
+        lastTime: row.lastTime,
+        anchor: row.anchor,
+      })),
       refresh: task.refresh ? save(task.refresh) : undefined,
     });
     return {
@@ -368,6 +392,7 @@ export class ConversationCalendarJob {
       scan: this.lastScan ? { day: this.lastScan.day, kind: this.lastScan.source.kind } : undefined,
       dayFocus: this.dayFocus,
       coverage: this.reuseCoverage ? [...this.reuseCoverage] : undefined,
+      ...(this.senderKey ? { senderKey: this.senderKey } : {}),
     };
   }
   restore(raw: unknown): boolean {
@@ -414,6 +439,8 @@ export class ConversationCalendarJob {
       (raw.day !== undefined && (typeof raw.day !== 'string' || !days.has(raw.day))) ||
       (raw.dayFocus !== undefined &&
         (typeof raw.dayFocus !== 'string' || !days.has(raw.dayFocus))) ||
+      (raw.senderKey !== undefined && typeof raw.senderKey !== 'string') ||
+      (raw.senderKey ?? undefined) !== this.senderKey ||
       !raw.pausedDays.every((day) => typeof day === 'string' && days.has(day))
     )
       return false;
@@ -476,6 +503,8 @@ export class ConversationCalendarJob {
       !record(raw) ||
       raw.schema !== 1 ||
       raw.month !== this.month ||
+      (raw.senderKey !== undefined && typeof raw.senderKey !== 'string') ||
+      (raw.senderKey ?? undefined) !== this.senderKey ||
       !Array.isArray(raw.work) ||
       raw.work.length > 31 * CALENDAR_SOURCE_ORDER.length
     )
@@ -529,6 +558,7 @@ export class ConversationCalendarJob {
         if (!Array.isArray(saved.rows) || saved.rows.length > coverage.size) continue;
         const seen = new Set<string>();
         let total = 0;
+        let missingLastTime = false;
         count = 0;
         for (const row of saved.rows) {
           if (
@@ -541,6 +571,10 @@ export class ConversationCalendarJob {
             !row.count
           )
             break;
+          if (row.count > 1 && row.lastTime === undefined) {
+            missingLastTime = true;
+            break;
+          }
           seen.add(row.key);
           total += row.count;
           if (this.targets.has(row.key)) {
@@ -548,7 +582,7 @@ export class ConversationCalendarJob {
             count += row.count;
           }
         }
-        if (seen.size !== saved.rows.length || total !== saved.count) continue;
+        if (missingLastTime || seen.size !== saved.rows.length || total !== saved.count) continue;
       }
       const loaded = this.loadWork(
         {
@@ -618,6 +652,7 @@ export class ConversationCalendarJob {
       return undefined;
     const rows = new Map<string, CalendarRow>();
     let rowCount = 0;
+    let missingLastTime = false;
     for (const row of value.rows) {
       if (
         !record(row) ||
@@ -646,9 +681,28 @@ export class ConversationCalendarJob {
           typeof anchor.sessionId !== 'string')
       )
         return undefined;
+      let lastTime: number;
+      if (row.lastTime === undefined) {
+        if (row.count > 1) {
+          missingLastTime = true;
+          lastTime = anchor.time;
+        } else {
+          lastTime = anchor.time;
+        }
+      } else {
+        if (
+          typeof row.lastTime !== 'number' ||
+          !Number.isFinite(row.lastTime) ||
+          row.lastTime < anchor.time ||
+          row.lastTime >= base.end
+        )
+          return undefined;
+        lastTime = row.lastTime;
+      }
       rows.set(row.key, {
         target,
         count: row.count,
+        lastTime,
         anchor: {
           id: anchor.id,
           seq: anchor.seq,
@@ -660,6 +714,30 @@ export class ConversationCalendarJob {
       bytes += 512 + target.name.length * 2;
     }
     if (value.detailed && (!value.counted || rowCount !== value.count)) return undefined;
+    if (missingLastTime) {
+      if (nested) return undefined;
+      return {
+        work: value.counted
+          ? {
+              ...base,
+              counted: true,
+              detailed: false,
+              readStartedAt: value.readStartedAt as number | undefined,
+              count: value.count,
+              cursor: undefined,
+              limit: CALENDAR_BATCH_SIZE,
+              failures: 0,
+              error: value.error as string | undefined,
+              rows: new Map(),
+              rowCount: 0,
+              progress: undefined,
+              refresh: undefined,
+              source: base.source,
+            }
+          : { ...base },
+        bytes: 0,
+      };
+    }
     const result: Work = {
       ...base,
       counted: value.counted,
@@ -711,6 +789,16 @@ export class ConversationCalendarJob {
   }
   get inBackground(): boolean {
     return this.background;
+  }
+  leaveBackground(): void {
+    if (!this.background) return;
+    this.background = false;
+    this.leaseUntil = Date.now() + 5000;
+    clearTimeout(this.leaseTimer);
+    if (this.running)
+      this.leaseTimer = setTimeout(() => {
+        if (this.running) this.cancel();
+      }, 5000);
   }
   resume(): void {
     if (this.running) throw new Error('旧统计读取尚未结束');
@@ -812,6 +900,7 @@ export class ConversationCalendarJob {
     private readonly reserve?: (bytes: number) => boolean,
     private readonly onProgress?: () => void,
     private readonly reuseCoverage?: ReadonlyMap<string, string>,
+    private readonly senderKey?: string,
   ) {
     this.targets = new Map(targets.map((target) => [calendarTargetKey(target), target]));
     this.bytes =
@@ -1043,9 +1132,17 @@ export class ConversationCalendarJob {
           if (!target) continue;
           const count = message.count ?? 1;
           task.rowCount += count;
+          const lastTime =
+            message.lastTime !== undefined &&
+            Number.isFinite(message.lastTime) &&
+            message.lastTime >= message.time &&
+            message.lastTime < task.end
+              ? message.lastTime
+              : message.time;
           const previous = task.rows.get(key);
           if (previous) {
             previous.count += count;
+            if (lastTime > previous.lastTime) previous.lastTime = lastTime;
             if (
               message.time < previous.anchor.time ||
               (message.time === previous.anchor.time &&
@@ -1054,7 +1151,7 @@ export class ConversationCalendarJob {
               previous.anchor = message.anchor;
           } else {
             this.bytes += 512 + target.name.length * 2;
-            task.rows.set(key, { target, count, anchor: message.anchor });
+            task.rows.set(key, { target, count, lastTime, anchor: message.anchor });
             let order = this.order.get(task.day);
             if (!order) {
               order = new Map();
@@ -1134,6 +1231,7 @@ export class ConversationCalendarJob {
       const compareName = calendarNameOrder.compare;
       rows.sort(
         (a, b) =>
+          b.lastTime - a.lastTime ||
           b.count - a.count ||
           compareName(a.target.name, b.target.name) ||
           calendarTargetKey(a.target).localeCompare(calendarTargetKey(b.target)),

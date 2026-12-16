@@ -15,11 +15,19 @@ import type { ForwardCacheKind } from '@weq/db';
  * composite index; a missing mapping falls back to an unindexed uid scan.
  */
 
+import { withMessageRegex } from './regex_search';
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
-import { decodeBody, measureMessageWork, recordMessagePartition, recordMessageWork } from '@weq/db';
+import {
+  decodeBody,
+  measureMessageWork,
+  normalizeCalendarSender,
+  recordMessagePartition,
+  recordMessageWork,
+} from '@weq/db';
 import type {
   C2cMsg,
+  CalendarSenderFilter,
   GroupMsg,
   BrowseCursor,
   HistoryCursor,
@@ -424,10 +432,152 @@ export class MsgService {
   async browse(
     kind: 'group' | 'c2c',
     conv: string,
-    filter: MessageFilter & { start?: number; end?: number },
+    filter: MessageFilter & { start?: number; end?: number; regex?: boolean },
     cursor?: { time: number; rowId: string },
     limit = 30,
     firstPage = false,
+    signal?: AbortSignal,
+  ) {
+    if (filter.regex && filter.keyword) {
+      const plain = { ...filter, keyword: undefined, regex: false };
+      const recalls = await this.recallMapFor(kind, conv);
+      const matches = compileMessageFilter(plain);
+      return withMessageRegex(
+        filter.keyword,
+        async (match) => {
+          const items: Array<RenderGroupMsg | RenderC2cMsg> = [];
+          let scanned = 0;
+          let next = cursor;
+          let hasMore = true;
+          let scannedTime: number | undefined;
+          const MAX_REGEX_SCAN = 3200;
+          while (items.length < limit && scanned < MAX_REGEX_SCAN) {
+            signal?.throwIfAborted();
+            const batchSize = Math.min(160, MAX_REGEX_SCAN - scanned);
+            const page =
+              kind === 'group'
+                ? await this.session.groupMsgs.browseRows(conv, plain, next, batchSize)
+                : await this.c2cDbFor(conv).browseRows(
+                    this.c2cPartition(conv),
+                    plain,
+                    next,
+                    batchSize,
+                  );
+            if (!page.length) {
+              hasMore = false;
+              break;
+            }
+            type Candidate = {
+              row: (typeof page)[number];
+              pos: { time: number; rowId: string };
+              scannedAt: number;
+              scannedTime: number | undefined;
+              text: string;
+              rendered?: RenderGroupMsg | RenderC2cMsg;
+            };
+            const candidates: Candidate[] = [];
+            for (const row of page) {
+              scanned++;
+              const time = Number(row.time);
+              if (time > 0) scannedTime = time;
+              next = { time, rowId: row.rowId };
+              if (!row.body) continue;
+              const key = `${kind}:${conv}:${row.rowId}`;
+              const cached = this.recordSearchIndex.get(key, row.body);
+              if (cached !== undefined) {
+                if (cached) {
+                  candidates.push({
+                    row,
+                    pos: next,
+                    scannedAt: scanned,
+                    scannedTime,
+                    text: cached,
+                  });
+                }
+                continue;
+              }
+              const rendered =
+                kind === 'group'
+                  ? this.renderGroupWithState(row.decode() as GroupMsg, recalls)
+                  : this.renderC2cWithState(row.decode() as C2cMsg, recalls);
+              if (!matches(rendered)) continue;
+              const text = messageSearchText(rendered.elements);
+              this.recordSearchIndex.set(key, row.body, text);
+              if (text) {
+                candidates.push({
+                  row,
+                  pos: next,
+                  scannedAt: scanned,
+                  scannedTime,
+                  text,
+                  rendered,
+                });
+              }
+            }
+            const hits = await match(candidates.map((c) => c.text));
+            let reachedLimit = false;
+            for (const [idx, candidate] of candidates.entries()) {
+              if (!hits[idx]) continue;
+              const rendered =
+                candidate.rendered ??
+                (kind === 'group'
+                  ? this.renderGroupWithState(candidate.row.decode() as GroupMsg, recalls)
+                  : this.renderC2cWithState(candidate.row.decode() as C2cMsg, recalls));
+              if (!candidate.rendered && !matches(rendered)) continue;
+              items.push(rendered);
+              if (items.length === limit) {
+                const moreInPage = candidate.pos.rowId !== page.at(-1)?.rowId;
+                const pageWasFull = page.length >= batchSize;
+                hasMore = moreInPage || pageWasFull;
+                next = hasMore ? candidate.pos : undefined;
+                scanned = candidate.scannedAt;
+                scannedTime = candidate.scannedTime;
+                reachedLimit = true;
+                break;
+              }
+            }
+            if (reachedLimit) break;
+            if (page.length < batchSize && next?.rowId === page.at(-1)?.rowId) {
+              hasMore = false;
+              break;
+            }
+            if (firstPage && items.length > 0) break;
+          }
+          const hydrated = await this.hydrateBrowsedItems(items);
+          return {
+            items: hydrated,
+            cursor: hasMore && next ? next : null,
+            hasMore,
+            scanned,
+            scannedTime,
+          };
+        },
+        signal,
+      );
+    }
+    return this.browsePlain(kind, conv, filter, cursor, limit, firstPage);
+  }
+
+  private async hydrateBrowsedItems(items: Array<RenderGroupMsg | RenderC2cMsg>) {
+    if (!items.length) return [];
+    const profiles = await this.session.profileInfo
+      .profilesByUids([...new Set(items.map((m) => m.senderUid))])
+      .catch(() => []);
+    const names = new Map(profiles.map((p) => [p.uid, p.remark || p.nick]));
+    return items.map((m) => ({
+      ...m,
+      senderName: names.get(m.senderUid) || String(m.senderUin),
+      content: elementsToText(m.elements),
+    }));
+  }
+
+  private async browsePlain(
+    kind: 'group' | 'c2c',
+    conv: string,
+    filter: MessageFilter & { start?: number; end?: number },
+    cursor: { time: number; rowId: string } | undefined,
+    limit: number,
+    firstPage: boolean,
   ) {
     const items: Array<RenderGroupMsg | RenderC2cMsg> = [];
     let scanned = 0;
@@ -476,19 +626,90 @@ export class MsgService {
       }
       if (firstPage && items.length) break;
     }
-    const profiles = await this.session.profileInfo
-      .profilesByUids([...new Set(items.map((m) => m.senderUid))])
-      .catch(() => []);
-    const names = new Map(profiles.map((p) => [p.uid, p.remark || p.nick]));
     return {
-      items: items.map((m) => ({
-        ...m,
-        senderName: names.get(m.senderUid) || String(m.senderUin),
-        content: elementsToText(m.elements),
-      })),
+      items: await this.hydrateBrowsedItems(items),
       cursor: hasMore ? next : null,
       scannedTime,
       scanned,
+      hasMore,
+    };
+  }
+
+  /** 按单日发送时间窗倒序分页读取本地消息（新到旧），供会话日历底部预览与漫游缓存归并。 */
+  async browseDay(
+    kind: 'group' | 'c2c',
+    conv: string,
+    range: { start: number; end: number },
+    options: { sender?: CalendarSenderFilter; cursor?: BrowseCursor; limit?: number } = {},
+  ): Promise<{
+    items: Array<{ message: RenderGroupMsg | RenderC2cMsg; rowId: string; time: number }>;
+    cursor: BrowseCursor | null;
+    hasMore: boolean;
+  }> {
+    const limit = Math.max(1, Math.min(200, options.limit ?? 50));
+    const normalized = kind === 'group' ? normalizeCalendarSender(options.sender) : undefined;
+    const filter = {
+      start: range.start,
+      end: range.end,
+      ...(normalized
+        ? {
+            ...(normalized.uid ? { sender: normalized.uid } : {}),
+            ...(normalized.uin ? { senderUin: normalized.uin } : {}),
+          }
+        : {}),
+    };
+    const hidden = new Set(this.getHiddenDeletedMsgIds(kind, conv));
+    const collected: Array<{ raw: GroupMsg | C2cMsg; rowId: string; time: number }> = [];
+    let next = options.cursor;
+    let exhausted = false;
+    let scanned = 0;
+    while (collected.length <= limit && scanned < 5000) {
+      const batchSize = Math.min(200, 5000 - scanned);
+      const page =
+        kind === 'group'
+          ? await this.session.groupMsgs.browseRows(conv, filter, next, batchSize, 'older')
+          : await this.c2cDbFor(conv).browseRows(
+              this.c2cPartition(conv),
+              filter,
+              next,
+              batchSize,
+              'older',
+            );
+      if (!page.length) {
+        exhausted = true;
+        break;
+      }
+      for (const row of page) {
+        scanned++;
+        const time = Number(row.time);
+        next = { time, rowId: row.rowId };
+        const raw = row.decode();
+        if (hidden.has(String(raw.msgId))) continue;
+        collected.push({ raw, rowId: row.rowId, time });
+        if (collected.length > limit) break;
+      }
+      if (page.length < batchSize && collected.length <= limit) {
+        exhausted = true;
+        break;
+      }
+    }
+    const hasMore = collected.length > limit || !exhausted;
+    const slice = collected.slice(0, limit);
+    const rawList = slice.map((entry) => entry.raw);
+    if (rawList.length) await this.enrichReplyMedia(rawList, kind);
+    const recalls = rawList.length ? await this.recallMapFor(kind, conv, rawList) : undefined;
+    const items = slice.map(({ raw, rowId, time }) => ({
+      message:
+        kind === 'group'
+          ? this.renderGroupWithState(raw as GroupMsg, recalls)
+          : this.renderC2cWithState(raw as C2cMsg, recalls),
+      rowId,
+      time,
+    }));
+    const last = items.at(-1);
+    return {
+      items,
+      cursor: hasMore ? (last ? { time: last.time, rowId: last.rowId } : (next ?? null)) : null,
       hasMore,
     };
   }

@@ -13,7 +13,7 @@
 .chat-pane:has(> .weq-meme-suggest):has(> .weq-int-suggest) {
   --composer-top-offset: calc(
     var(--weq-meme-suggest-bar-height) +
-    var(--weq-int-suggest-bar-height, 28px)
+    var(--weq-int-suggest-bar-height, 34px)
   );
   grid-template-rows:
     var(--chat-header-height)
@@ -36,7 +36,7 @@
 .chat-pane:has(> .weq-meme-suggest):has(> .weq-int-suggest.is-history-open) {
   --composer-top-offset: calc(
     var(--weq-meme-suggest-bar-height) +
-    var(--weq-int-suggest-bar-height, 28px)
+    var(--weq-int-suggest-bar-height, 34px)
   );
 }
 

@@ -221,6 +221,7 @@ import {
 import { collectFiles } from './composerMediaStage.shared';
 import { VoicePanel, VoiceWorkspace, type TtsSpeechResult } from './voicePanel';
 import { useVoiceMode } from './voicePanel.shared';
+import { FLASH_TRANSFER_MAX_FILES } from '../../../../shared/flash_transfer';
 import { FlashComposer, type FlashSendPayload } from './flashComposer';
 
 /**
@@ -387,7 +388,7 @@ import type { ConversationReadingPosition } from '../../lib/conversationReadingP
 import { MessageTimeDivider } from './messageTime';
 import { shouldShowMessageTime } from './messageTime.shared';
 import { MessageGapDivider, MessageLoadFailure } from './messageGap';
-import { isSeqBetween, messageGapCount } from './messageGap.shared';
+import { indexEmptySequences, isSeqBetween, messageGapCount } from './messageGap.shared';
 import { defaultConversationPreference } from './preferences';
 import { Avatar, EmptyState } from './primitives';
 import { GroupJoinEffect } from './groupJoinEffect';
@@ -1143,9 +1144,12 @@ function ChatPaneContent({
   }, []);
   // 「链接卡片」面板：填标题 / 描述 / 图标 / 跳转链接，summary 固定 [分享]。
   const [arkOpen, setArkOpen] = useState(false);
-  // 「闪传」文件框：拖文件 / 选文件夹 → 灯箱确认封面 → 走 fileset 发送。
-  // 它内联占掉输入框正文那一行（需求就是「输入框变成文件框」），所以与其余面板互斥。
-  const [flashOpen, setFlashOpen] = useState(false);
+  // 只在系统选择器确认后建立闪传草稿，取消选择不动原输入框。
+  const [flashSelection, setFlashSelection] = useState<{
+    conversationId: string;
+    files: File[];
+  } | null>(null);
+  const flashOpen = flashSelection !== null && flashSelection.conversationId === conversationId;
   // 「红包」面板：群聊三档（普通 / 拼手气 / 口令），私聊两档（普通 / 拼手气）；
   // 下单出码后由应用层弹二维码灯箱。
   const [redPacketOpen, setRedPacketOpen] = useState(false);
@@ -1161,12 +1165,6 @@ function ChatPaneContent({
   // 停上报约 60 秒后服务端自动结束 —— 没有单独的退出命令。
   const [locationShareOpen, setLocationShareOpen] = useState(false);
 
-  // 闪传文件框占着输入框正文那一行：别的面板一打开就把它收起来，避免两套东西打架。
-  useEffect(() => {
-    if (emojiOpen || fontOpen || toolsOpen || arkOpen || redPacketOpen) {
-      setFlashOpen(false);
-    }
-  }, [emojiOpen, fontOpen, toolsOpen, arkOpen, redPacketOpen]);
   // 图片内联进正文；文件和视频在托盘中排队，提交时各自交给现有发送队列。
   const [mediaAttachments, setMediaAttachments] = useState<ComposerAttachment[]>([]);
   const [preparingMedia, setPreparingMedia] = useState(false);
@@ -1664,8 +1662,8 @@ function ChatPaneContent({
   const arkButtonRef = useRef<HTMLButtonElement | null>(null);
   const redPacketPanelRef = useRef<HTMLDivElement | null>(null);
   const redPacketButtonRef = useRef<HTMLButtonElement | null>(null);
-  const flashPanelRef = useRef<HTMLDivElement | null>(null);
-  const flashButtonRef = useRef<HTMLButtonElement | null>(null);
+  const flashFilesRef = useRef<HTMLInputElement | null>(null);
+  const flashFolderRef = useRef<HTMLInputElement | null>(null);
   const locationSharePanelRef = useRef<HTMLDivElement | null>(null);
   const locationCardPanelRef = useRef<HTMLDivElement | null>(null);
   /** 桌面端与手机端共用的位置按钮，点外关闭时排除自身。 */
@@ -1692,11 +1690,14 @@ function ChatPaneContent({
     [hiddenMessageIds, hiddenDeletedKeys],
   );
   const visibleMessages = useMemo(
-    () => messages.filter((message) => !isTimelineMessageHidden(message.id)),
-    [messages, isTimelineMessageHidden],
+    () =>
+      hiddenMessageIds.size || hiddenDeletedKeys.size
+        ? messages.filter((message) => !isTimelineMessageHidden(message.id))
+        : messages,
+    [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden],
   );
   const waitingForEntry = Boolean(loading && !loadError && visibleMessages.length === 0);
-  const mediaGalleryMessages = useMemo(
+  const mediaGalleryMessages = useCallback(
     () =>
       visibleMessages.map((message) => ({
         msgId: message.msgId || message.id,
@@ -1721,6 +1722,7 @@ function ChatPaneContent({
   const timelineGaps = useMemo(() => {
     const gaps = new Map<string, SelectionGap & { id: string; autoFetch: boolean }>();
     if (restrictedSource) return gaps;
+    const countEmpty = indexEmptySequences(knownEmptySeqs);
     let predecessor: Message | undefined;
     for (const message of visibleMessages) {
       const previous = predecessor;
@@ -1733,7 +1735,7 @@ function ChatPaneContent({
         previous,
         message,
         selectionMode || deleted || autoFetchGaps,
-        knownEmptySeqs,
+        countEmpty,
       );
       // 跳转落在默认隐藏的单条缺口时，仍给这次跳转一个拉取入口。
       if (
@@ -1867,11 +1869,16 @@ function ChatPaneContent({
     [visibleMessages],
   );
   // 选中的消息（按时间线顺序）—— 合并转发 / 删除 / 复制 JSON 都用它。
+  const selectableMessages = useMemo(
+    () =>
+      restrictedSource
+        ? visibleMessages.filter((message) => !message.generatedPending)
+        : visibleMessages,
+    [restrictedSource, visibleMessages],
+  );
   const selectionFlow = useMessageSelectionFlow({
     conversation: conversation ?? null,
-    messages: restrictedSource
-      ? visibleMessages.filter((message) => !message.generatedPending)
-      : visibleMessages,
+    messages: selectableMessages,
     selection,
     onLoad: onLoadSelectionMessages,
     sequenceGaps: !restrictedSource,
@@ -2802,45 +2809,10 @@ function ChatPaneContent({
     if (!tabActive || !returnId || conversationId !== returnId) return;
     setComposerCollapsed(false);
     setMobileComposerExpanded(false);
-    setFlashOpen(false);
+    setFlashSelection(null);
     openVoiceComposer(returnId);
     setReturnId(null);
   }, [conversationId, openVoiceComposer, returnId, setReturnId, tabActive]);
-
-  // 闪传文件框：点到外面 / Esc 就收起来（与语音 / ark 面板同一套交互）。
-  // 灯箱在面板内部，所以点灯箱不会被误判成「点到外面」。
-  useLayoutEffect(() => {
-    if (!tabActive || !flashOpen) return;
-
-    function closeFlashFromOutside(event: globalThis.PointerEvent) {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (flashPanelRef.current?.contains(target) || flashButtonRef.current?.contains(target)) {
-        return;
-      }
-      // 灯箱 `createPortal` 到 document.body（见 FlashComposer 的注释）：DOM 上已经
-      // 不算面板的子孙了。不认它会点一下灯箱就把整份草稿关掉。
-      if (target instanceof Element && target.closest('.flash-lightbox') !== null) {
-        return;
-      }
-      setFlashOpen(false);
-    }
-
-    function closeFlashOnEscape(event: globalThis.KeyboardEvent) {
-      if (event.key !== 'Escape') return;
-      // 灯箱自己处理 Esc（只退回文件框）；它开着时这一层不要再抢。
-      if (document.querySelector('.flash-lightbox')) return;
-      setFlashOpen(false);
-    }
-
-    document.addEventListener('pointerdown', closeFlashFromOutside, true);
-    document.addEventListener('keydown', closeFlashOnEscape);
-    // 灯箱打开时不允许误关：合成/发送中也不关（见 FlashComposer 自己的 Esc 处理）。
-    return () => {
-      document.removeEventListener('pointerdown', closeFlashFromOutside, true);
-      document.removeEventListener('keydown', closeFlashOnEscape);
-    };
-  }, [tabActive, flashOpen]);
 
   useLayoutEffect(() => {
     if (!tabActive || !arkOpen) {
@@ -3041,7 +3013,7 @@ function ChatPaneContent({
     releaseInlineImages();
     clearMediaAttachments();
     setPendingSuperEmoji(null);
-    setFlashOpen(false);
+    setFlashSelection(null);
     // 引用也跟着会话走：换了会话就不能再引用上一条会话里的消息了。
     setPendingQuote(null);
     setComposerMenu(null);
@@ -4212,7 +4184,7 @@ function ChatPaneContent({
       setLocationCardOpen(false);
       setArkOpen(false);
       if (voiceOpen) closeVoicePanel();
-      setFlashOpen(false);
+      setFlashSelection(null);
     });
     const editor = currentComposerEditor();
     if (editor?.contentEditable !== 'true') return;
@@ -4269,17 +4241,12 @@ function ChatPaneContent({
       const key = attachment.kind === 'file' ? attachment.id : (attachment.url ?? attachment.id);
       if (out.some((local) => local.key === key || local.previewUrl === key)) continue;
       const path = window.weq?.pathForFile?.(attachment.file) ?? '';
-      // 预览地址只给乐观渲染用（发完即丢）；拿不到就退回本地路径 / 不预览。
-      const previewUrl = attachment.url ?? undefined;
-      if (path) {
-        out.push({ key, path, name: attachment.name, ...(previewUrl ? { previewUrl } : {}) });
-        continue;
-      }
       out.push({
         key,
-        file: attachment.file,
+        ...(path ? { path } : { file: attachment.file }),
         name: attachment.name,
-        ...(previewUrl ? { previewUrl } : {}),
+        ...(attachment.url ? { previewUrl: attachment.url } : {}),
+        ...(attachment.coverDataUrl ? { coverDataUrl: attachment.coverDataUrl } : {}),
       });
     }
     return out;
@@ -4545,7 +4512,7 @@ function ChatPaneContent({
    * 会抛出来，面板负责显示原因并保留已填内容。
    */
   /**
-   * 闪传文件框「确认 → 发送」：单独一条消息（顶掉挂着的引用），失败原样抛给面板。
+   * 闪传预览「发送」：单独一条消息（顶掉挂着的引用），失败原样抛给面板。
    *
    * 与 Ark 卡片一样，闪传编不成输入框的元素 token（它是 fileset，不是 richText 元素），
    * 所以走「面板 → 应用层 → IPC」这条独立通路。
@@ -5461,8 +5428,7 @@ function ChatPaneContent({
     if (!dataTransferHasFiles(event.dataTransfer)) {
       return;
     }
-    // 闪传文件框开着时拖拽归它（见 FlashComposer 里挂在 .composer 上的捕获监听）：
-    // 这里让开，否则整块输入区会亮起「松开即可添加」的纱，让人以为会铺成一张单独发的卡。
+    // 闪传预览接管追加文件，避免同时加入正常消息附件。
     if (flashOpen) {
       setDropActive(false);
       return;
@@ -6070,7 +6036,7 @@ function ChatPaneContent({
     setEmojiOpen(false);
     setToolsOpen(false);
     setArkOpen(false);
-    setFlashOpen(false);
+    setFlashSelection(null);
     setMentionMenu(null);
     setSlashMenu(null);
     if (voiceOpen) closeVoicePanel();
@@ -6084,22 +6050,20 @@ function ChatPaneContent({
     setLocationShareOpen(false);
     setEmojiOpen(false);
     setToolsOpen(false);
-    setFlashOpen(false);
+    setFlashSelection(null);
     setArkOpen((open) => !open);
   }
 
-  /**
-   * 闪传文件框：与其余面板互斥，同一时刻只开一个。
-   */
-  function openFlashPicker() {
-    setContextMenu(null);
-    setLocationMenu(null);
-    setLocationCardOpen(false);
-    setLocationShareOpen(false);
-    setEmojiOpen(false);
-    setToolsOpen(false);
-    setArkOpen(false);
-    setFlashOpen(true);
+  function handleFlashSelection(event: ReactChangeEvent<HTMLInputElement>) {
+    const files = collectFiles(event.currentTarget.files);
+    event.currentTarget.value = '';
+    if (!conversationId || !files.length || sending || currentPreference.blocked) return;
+    if (files.length > FLASH_TRANSFER_MAX_FILES) {
+      setAttachmentError(`每条闪传最多发送 ${FLASH_TRANSFER_MAX_FILES} 个文件。`);
+      return;
+    }
+    setAttachmentError(null);
+    setFlashSelection({ conversationId, files });
   }
 
   /**
@@ -6186,7 +6150,7 @@ function ChatPaneContent({
     setToolsOpen(false);
     setArkOpen(false);
     setRedPacketOpen(false);
-    setFlashOpen(false);
+    setFlashSelection(null);
     setLocationShareOpen(false);
     setLocationCardOpen(true);
   }
@@ -6204,7 +6168,7 @@ function ChatPaneContent({
     setToolsOpen(false);
     setArkOpen(false);
     setRedPacketOpen(false);
-    setFlashOpen(false);
+    setFlashSelection(null);
     setLocationCardOpen(false);
     setLocationShareOpen(true);
   }
@@ -6460,10 +6424,6 @@ function ChatPaneContent({
   const contextRecallInfo = activeContextMenu
     ? recallAvailability(activeContextMenu.message)
     : null;
-  // 闪传文件框同样是**内联**的：占掉正文编辑区那一行（小屏与「只能单独发」的卡片
-  // 占着那一行时仍是浮层，见 flash-composer.css 里那条 media query）。
-  const flashPanelActive = flashOpen && !mobileComposerExpanded;
-  const flashPanelInline = flashPanelActive && !hasSingleSend;
   const voicePanelActive =
     voiceOpen &&
     tabActive &&
@@ -6471,9 +6431,9 @@ function ChatPaneContent({
     !restrictedSource &&
     !mobileComposerExpanded &&
     !hasSingleSend &&
-    !flashPanelInline;
+    !flashOpen;
   const hasMobileSendButton =
-    !selectionMode && !voicePanelActive && !flashPanelInline && hasSendableContent;
+    !selectionMode && !voicePanelActive && !flashOpen && hasSendableContent;
   // 红包面板：群聊 / 私聊都能发，浮层形态（不占正文那一行）。
   const redPacketPanelActive = redPacketOpen && !mobileComposerExpanded;
   // 位置共享面板：私聊 / 群聊都能发起，浮层形态。
@@ -6542,8 +6502,7 @@ function ChatPaneContent({
     },
   };
   // 引用和附件至少留下同样的一行正文，替换正文的面板则有独立的最小高度。
-  const composerPanelReplacesEditor =
-    pendingSuperEmoji !== null || voicePanelActive || flashPanelInline;
+  const composerPanelReplacesEditor = pendingSuperEmoji !== null || voicePanelActive;
   const composerContentMinHeight = composerPanelReplacesEditor
     ? composerPanelHeightMin
     : composerHeightMin + (mediaAttachments.length > 0 ? 76 : hasQuote ? 38 : 0);
@@ -6570,7 +6529,7 @@ function ChatPaneContent({
   function openComposerMenu(kind: 'file', event: ReactMouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     composerActionContext.closePanels();
-    setFlashOpen(false);
+    setFlashSelection(null);
     setComposerMenu((current) =>
       current?.kind === kind ? null : { kind, x: rect.left, y: rect.top - 144 },
     );
@@ -6637,7 +6596,12 @@ function ChatPaneContent({
           disabled: hasSingleSend,
           reason: hasSingleSend ? singleSendHint : undefined,
         },
-        { label: 'QQ闪传', icon: <Zap size={16} />, action: openFlashPicker },
+        { label: 'QQ闪传', icon: <Zap size={16} />, action: () => flashFilesRef.current?.click() },
+        {
+          label: '闪传文件夹',
+          icon: <FolderOpen size={16} />,
+          action: () => flashFolderRef.current?.click(),
+        },
       ];
 
   function runComposerAction(action: ComposerButtonAction) {
@@ -7715,7 +7679,6 @@ function ChatPaneContent({
             mediaAttachments.length > 0 && 'has-media-attachments',
             hasQuote && 'has-quote',
             voicePanelActive && 'voice-open',
-            flashPanelInline && 'flash-open',
             dropActive && 'is-dropping',
             selectionMode && 'selection-mode',
           )}
@@ -8064,7 +8027,6 @@ function ChatPaneContent({
             ) : null}
             {!restrictedSource ? (
               <button
-                ref={flashButtonRef}
                 type="button"
                 className={cn(
                   'composer-tool',
@@ -8270,14 +8232,14 @@ function ChatPaneContent({
               onSynthesizeSpeech={synthesizeSpeech}
             />
           ) : null}
-          {flashPanelActive ? (
+          {flashOpen && flashSelection ? (
             <FlashComposer
               key={conversation.id}
-              panelRef={flashPanelRef}
+              initialFiles={flashSelection.files}
               canSend={!mediaSendDisabled}
               sendHint={sendTitle}
               onSend={sendFlashTransfer}
-              onClose={() => setFlashOpen(false)}
+              onClose={() => setFlashSelection(null)}
             />
           ) : null}
           {arkOpen && !mobileComposerExpanded ? (
@@ -8374,6 +8336,25 @@ function ChatPaneContent({
             multiple
             hidden
             onChange={handleMediaPickerChange}
+          />
+          <input
+            key={`flash-files-${conversation.id}`}
+            ref={flashFilesRef}
+            aria-label="选择闪传文件"
+            type="file"
+            multiple
+            hidden
+            onChange={handleFlashSelection}
+          />
+          <input
+            key={`flash-folder-${conversation.id}`}
+            ref={flashFolderRef}
+            aria-label="选择闪传文件夹"
+            type="file"
+            {...{ webkitdirectory: '' }}
+            multiple
+            hidden
+            onChange={handleFlashSelection}
           />
           <input
             ref={flashPhotoInputRef}

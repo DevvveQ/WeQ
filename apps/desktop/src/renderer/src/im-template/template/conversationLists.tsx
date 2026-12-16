@@ -52,6 +52,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  startTransition,
   useMemo,
   useRef,
   useState,
@@ -208,27 +209,16 @@ function useProgressiveRowCount(total: number): number {
 
   useEffect(() => {
     setCount(Math.min(total, INITIAL_PROGRESSIVE_ROWS));
-    if (total <= INITIAL_PROGRESSIVE_ROWS) return undefined;
-
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let next = INITIAL_PROGRESSIVE_ROWS;
-
-    const tick = (): void => {
-      if (cancelled) return;
-      next = Math.min(next + PROGRESSIVE_BATCH_ROWS, total);
-      setCount(next);
-      if (next < total) {
-        timer = window.setTimeout(tick, PROGRESSIVE_BATCH_MS);
-      }
-    };
-
-    timer = window.setTimeout(tick, PROGRESSIVE_BATCH_MS);
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
   }, [total]);
+
+  // 上一批提交后再安排下一批，主线程繁忙时避免计时器积压成一次大提交。
+  useEffect(() => {
+    if (count >= total) return;
+    const timer = window.setTimeout(() => {
+      startTransition(() => setCount(Math.min(count + PROGRESSIVE_BATCH_ROWS, total)));
+    }, PROGRESSIVE_BATCH_MS);
+    return () => window.clearTimeout(timer);
+  }, [count, total]);
 
   return count;
 }
@@ -237,15 +227,19 @@ function useProgressiveRowCount(total: number): number {
  * 通讯录展开分组可能一次挂上千行：复用 useProgressiveRowCount，首帧只挂首批，
  * 随后按小批量补齐，展开交互与行样式不变。折叠卸载后重新展开会重新渐进挂载。
  */
-function ProgressiveContactRows({
+function ProgressiveContactRows<T>({
   items,
   renderRow,
 }: {
-  items: readonly Contact[];
-  renderRow: (contact: Contact) => ReactNode;
+  items: readonly T[];
+  renderRow: (item: T) => ReactNode;
 }) {
   const visibleCount = useProgressiveRowCount(items.length);
-  return <>{items.slice(0, visibleCount).map(renderRow)}</>;
+  // 追加批次时只创建新行，目录数据或交互状态变化时由父级传入新的 renderRow。
+  const rows = useMemo<ReactNode[]>(() => [], [items, renderRow]);
+  const end = Math.min(visibleCount, items.length);
+  for (let index = rows.length; index < end; index++) rows.push(renderRow(items[index]!));
+  return <>{rows.slice(0, end)}</>;
 }
 
 /**
@@ -318,6 +312,7 @@ export function ConversationList({
   const [actionMenu, setActionMenu] = useState<{
     conversation: Conversation;
     ids: string[];
+    anchor: HTMLElement;
     x: number;
     y: number;
   } | null>(null);
@@ -466,22 +461,15 @@ export function ConversationList({
   useLayoutEffect(() => {
     previousOrder.current = order;
   }, [order]);
-  const sorted = useMemo(
-    () => ({ rows: order.rows, ids: order.rows.map((row) => row.id) }),
-    [order],
-  );
   const orderedRows = useConversationHoverOrder(
-    sorted.rows,
+    order.rows,
     keepPosition && (pointerInside || Boolean(actionMenu)),
     listKey,
   );
-  const filtered = useMemo(
-    () => ({ rows: orderedRows, ids: orderedRows.map((row) => row.id) }),
-    [orderedRows],
-  );
   useEffect(() => {
-    if (actionMenu && !sorted.ids.includes(actionMenu.conversation.id)) setActionMenu(null);
-  }, [actionMenu, sorted.ids]);
+    if (actionMenu && !order.rows.some((row) => row.id === actionMenu.conversation.id))
+      setActionMenu(null);
+  }, [actionMenu, order.rows]);
   const contextTargetIds = useMemo(
     () => new Set(actionMenu ? [actionMenu.conversation.id, ...actionMenu.ids] : []),
     [actionMenu],
@@ -492,13 +480,13 @@ export function ConversationList({
       ? actionMenu.conversation
       : null;
   const selectConversation = (id: string, event: React.MouseEvent) => {
-    if (!filtered.ids.includes(id)) return;
-    const row = filtered.rows.find((item) => item.id === id);
-    if (row?.type === 'merged') {
+    const row = orderedRows.find((item) => item.id === id);
+    if (!row) return;
+    if (row.type === 'merged') {
       setView(aggregateView(row.mergedKind), true);
       return;
     }
-    if (row?.generated?.kind === 'assistant') {
+    if (row.generated?.kind === 'assistant') {
       directory?.onAssistant?.(row.generated.sessionId);
       return;
     }
@@ -507,14 +495,14 @@ export function ConversationList({
     else onSelect(id, event);
   };
   const clickTargetProps = useConversationClickTarget({
-    rows: filtered.rows,
+    rows: orderedRows,
     enabled: !selectionMode,
     resetKey: `${view}:${keyword}`,
     onSelect: selectConversation,
   });
   const filteredIds = useMemo(
-    () => filtered.rows.filter((row) => row.type !== 'merged').map((row) => row.id),
-    [filtered.rows],
+    () => orderedRows.filter((row) => row.type !== 'merged').map((row) => row.id),
+    [orderedRows],
   );
   const rowSelectedIds = new Set(selectedIds);
   const menuIds = (conversation: Conversation) =>
@@ -594,7 +582,8 @@ export function ConversationList({
     id: string;
     revision: number | undefined;
   } | null>(null);
-  const locateAvailable = Boolean(locateId) && !keyword && filtered.ids.includes(locateId);
+  const locateAvailable =
+    Boolean(locateId) && !keyword && orderedRows.some((row) => row.id === locateId);
   useEffect(() => {
     if (!locateId || !locateAvailable) {
       setLocateHighlight(null);
@@ -892,14 +881,15 @@ export function ConversationList({
       {lookupOpen && (
         <QQExactLookup key={lookupOpen} kind={lookupOpen} onClose={() => setLookupOpen(null)} />
       )}
-      {loading && !filtered.rows.length ? <ListSkeleton rows={9} /> : null}
-      {!loading && !filtered.rows.length ? (
+      {loading && !orderedRows.length ? <ListSkeleton rows={9} /> : null}
+      {!loading && !orderedRows.length ? (
         <EmptyState title="暂无会话" body="" icon={<MessageSquare />} />
       ) : null}
       <div className="weq-conversation-viewport" ref={viewportRef} {...clickTargetProps}>
         <WindowedList
           bufferScreens={1}
-          items={filtered.rows}
+          items={orderedRows}
+          onBufferedItems={active && showPreview ? directory?.onPreviewWindow : undefined}
           onVisibleItems={reportVisibleConversations ? onVisibleRows : undefined}
           onInitialVisibleItems={
             active && avatarScope && listHeight > 0 && listSize && isRemoteClient()
@@ -918,7 +908,7 @@ export function ConversationList({
           scrollAlign={scrollToFocus ? undefined : directory?.locate?.align}
           onNearEnd={hasMore && !loadingMore ? onLoadMore : undefined}
           className="weq-conversation-window"
-          renderItem={(conversation) => {
+          renderItem={(conversation, index) => {
             const active = conversation.id === activeConversationId;
             const updatedAt = conversation.updatedAt;
             const unreadCount = conversation.unreadCount ?? 0;
@@ -990,7 +980,17 @@ export function ConversationList({
                   }.muted,
                 );
             const reminderTone = muted ? 'muted' : 'notice';
+            const typingLabel =
+              conversation.type === 'direct' && !conversation.generated
+                ? directory?.typingBadges?.get(conversation.id)
+                : undefined;
             const pinned = isPinned(conversation, preferences);
+            // 用过滤后的真实相邻项判断边界，虚拟窗口滚动时不会在截断处多出圆角。
+            const startsPinGroup =
+              pinned && (index === 0 || !isPinned(orderedRows[index - 1]!, preferences));
+            const endsPinGroup =
+              pinned &&
+              (index === orderedRows.length - 1 || !isPinned(orderedRows[index + 1]!, preferences));
             const virtualRow = directory?.virtual.find((item) => item.id === conversation.id);
             const canOpenContextMenu = conversation.type !== 'merged' || Boolean(directory?.onPin);
 
@@ -1009,6 +1009,8 @@ export function ConversationList({
                     'conversation-row',
                   ),
                   pinned && 'pinned',
+                  startsPinGroup && 'pin-start',
+                  endsPinGroup && 'pin-end',
                   locateHighlight?.id === conversation.id && 'is-locate-target',
                   selectionMode && rowSelectedIds.has(conversation.id) && 'is-multiselected',
                   contextTargetIds.has(conversation.id) && 'is-context-target',
@@ -1027,6 +1029,7 @@ export function ConversationList({
                   setActionMenu({
                     conversation,
                     ids: menuIds(conversation),
+                    anchor: event.currentTarget,
                     x: event.clientX,
                     y: event.clientY,
                   });
@@ -1040,6 +1043,7 @@ export function ConversationList({
                   setActionMenu({
                     conversation,
                     ids: menuIds(conversation),
+                    anchor: event.currentTarget,
                     x: rect.left + 20,
                     y: rect.top + 20,
                   });
@@ -1197,6 +1201,14 @@ export function ConversationList({
                         tone={reminderTone}
                         className="row-unread"
                       />
+                    ) : typingLabel ? (
+                      <ReminderDot
+                        className="row-unread"
+                        tone={reminderTone}
+                        role="img"
+                        aria-label={typingLabel}
+                        title={typingLabel}
+                      />
                     ) : conversation.type !== 'merged' &&
                       directory?.interactionBadges?.has(
                         `${conversation.type === 'group' ? 'group' : 'c2c'}:${conversation.id}`,
@@ -1239,6 +1251,7 @@ export function ConversationList({
           }
           x={actionMenu.x}
           y={actionMenu.y}
+          scrollAnchor={actionMenu.anchor}
           label={
             actionMenu.ids.length > 1
               ? `已选 ${actionMenu.ids.length} 个会话的操作`
@@ -1478,6 +1491,7 @@ export function GroupList({
   const [actionMenu, setActionMenu] = useState<{
     conversation: Conversation;
     ids: string[];
+    anchor: HTMLElement;
     x: number;
     y: number;
   } | null>(null);
@@ -1767,6 +1781,7 @@ export function GroupList({
         <ConversationActionsMenu
           x={actionMenu.x}
           y={actionMenu.y}
+          scrollAnchor={actionMenu.anchor}
           onClose={() => setActionMenu(null)}
           actions={[
             ...batch.readStateMenuActions(actionMenu.ids),
@@ -1856,7 +1871,6 @@ function GroupNotificationSection({
   const expanded =
     category.mode === 'none' || open || Boolean(directory?.query) || selection.selectionMode;
   const chatShortcut = useContext(ProfileChatShortcutContext);
-  const visibleCount = useProgressiveRowCount(expanded ? category.items.length : 0);
   if (category.items.length === 0) return null;
   return (
     <div className="contact-cat">
@@ -1873,8 +1887,10 @@ function GroupNotificationSection({
           {<span className="weq-number weq-number-inherit">{category.items.length}</span>}
         </span>
       </button>
-      {expanded
-        ? category.items.slice(0, visibleCount).map((conversation) => {
+      {expanded ? (
+        <ProgressiveContactRows
+          items={category.items}
+          renderRow={(conversation) => {
             const title = groupDirectoryTitle(
               conversation.group,
               order.preferences.sort,
@@ -1908,6 +1924,7 @@ function GroupNotificationSection({
                       selection.selectionMode && selection.selectedIds.has(conversation.id)
                         ? [...selection.selectedIds]
                         : [conversation.id],
+                    anchor: event.currentTarget,
                     x: event.clientX,
                     y: event.clientY,
                   });
@@ -1923,6 +1940,7 @@ function GroupNotificationSection({
                       selection.selectionMode && selection.selectedIds.has(conversation.id)
                         ? [...selection.selectedIds]
                         : [conversation.id],
+                    anchor: event.currentTarget,
                     x: rect.left + 20,
                     y: rect.top + 20,
                   });
@@ -1976,8 +1994,9 @@ function GroupNotificationSection({
                 ) : null}
               </button>
             );
-          })
-        : null}
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -2217,14 +2236,18 @@ const ContactListContent = memo(function ContactListContent({
   const deleteFriend = useDeleteFriend('contact-directory', { passive: true });
   const requestExport = useRequestContentExport();
   const [actionMenu, setActionMenu] = useState<{
+    anchor: HTMLElement;
     x: number;
     y: number;
     contact: Contact;
     ids: string[];
   } | null>(null);
-  const [categoryMenu, setCategoryMenu] = useState<{ x: number; y: number; id: number } | null>(
-    null,
-  );
+  const [categoryMenu, setCategoryMenu] = useState<{
+    anchor: HTMLElement;
+    x: number;
+    y: number;
+    id: number;
+  } | null>(null);
   const [dragTarget, setDragTarget] = useState<{
     id: number;
     position: 'before' | 'after' | 'inside';
@@ -2534,6 +2557,7 @@ const ContactListContent = memo(function ContactListContent({
       event.preventDefault();
       setCategoryMenu(null);
       setActionMenu({
+        anchor: event.currentTarget,
         x: event.clientX,
         y: event.clientY,
         contact,
@@ -2547,7 +2571,13 @@ const ContactListContent = memo(function ContactListContent({
       if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
-      setActionMenu({ x: rect.left, y: rect.bottom, contact, ids: [contact.id] });
+      setActionMenu({
+        anchor: event.currentTarget,
+        x: rect.left,
+        y: rect.bottom,
+        contact,
+        ids: [contact.id],
+      });
     },
   });
 
@@ -2717,7 +2747,12 @@ const ContactListContent = memo(function ContactListContent({
                   if (typeof category.id !== 'number') return;
                   event.preventDefault();
                   setActionMenu(null);
-                  setCategoryMenu({ x: event.clientX, y: event.clientY, id: category.id });
+                  setCategoryMenu({
+                    anchor: event.currentTarget,
+                    x: event.clientX,
+                    y: event.clientY,
+                    id: category.id,
+                  });
                 }}
                 onKeyDown={(event) => {
                   if (
@@ -2728,7 +2763,12 @@ const ContactListContent = memo(function ContactListContent({
                   event.preventDefault();
                   const rect = event.currentTarget.getBoundingClientRect();
                   setActionMenu(null);
-                  setCategoryMenu({ x: rect.left, y: rect.bottom, id: category.id });
+                  setCategoryMenu({
+                    anchor: event.currentTarget,
+                    x: rect.left,
+                    y: rect.bottom,
+                    id: category.id,
+                  });
                 }}
                 aria-expanded={open}
                 onClick={() =>
@@ -2824,6 +2864,7 @@ const ContactListContent = memo(function ContactListContent({
         <FriendConversationActionsMenu
           x={actionMenu.x}
           y={actionMenu.y}
+          scrollAnchor={actionMenu.anchor}
           onClose={() => setActionMenu(null)}
           label="联系人操作"
           removeFriend={
@@ -2914,6 +2955,7 @@ const ContactListContent = memo(function ContactListContent({
         <ConversationActionsMenu
           x={categoryMenu.x}
           y={categoryMenu.y}
+          scrollAnchor={categoryMenu.anchor}
           onClose={() => setCategoryMenu(null)}
           label="分组操作"
           actions={[
@@ -2955,6 +2997,7 @@ const SUB_ICONS: Record<number, string> = {
   1030: 'weather_3x.png',
   2003: 'chuqulang2.png',
   2015: 'gototravel.png',
+  2017: 'dailywalk.png',
   2014: 'tkong.png',
   1051: 'relationship_3x.png',
   1071: 'jinli@2x.png',

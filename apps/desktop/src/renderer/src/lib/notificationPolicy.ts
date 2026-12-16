@@ -5,11 +5,55 @@ import { messageNotificationDedupe } from '../../../shared/notification_dedupe';
 export const claimMessageBanner = messageNotificationDedupe();
 import { registerNotificationClick, forgetNotificationClick } from './notificationSystemClick';
 import {
+  dismissBrowserNotificationByKey,
+  dismissMailBrowserNotifications,
+  dismissPrivateBrowserNotifications,
+  dismissReadBrowserNotifications,
+} from './browserNotifications';
+import {
   normalizeNotificationEvents,
   type NotificationEvents,
   type NotificationEvent,
   type NotificationChannel,
 } from '@weq/service/notification-settings';
+import type { SystemNotificationAccount, SystemNotificationReadRow } from '@weq/service';
+
+interface WebPolicyNotification {
+  notice: Notification;
+  key?: string;
+  containsPrivateContent: boolean;
+}
+
+const webPolicyNotifications = new Set<WebPolicyNotification>();
+
+const PRIVATE_CONTENT_EVENTS = new Set<NotificationEvent>([
+  'directMessage',
+  'groupMessage',
+  'assistantReply',
+  'specialCare',
+  'mentionMe',
+  'mentionAll',
+  'replyMe',
+  'redPacket',
+  'keyword',
+  'recall',
+  'poke',
+  'inputStatus',
+  'contact',
+]);
+
+export function isPrivateContentNotificationEvent(event: NotificationEvent): boolean {
+  return PRIVATE_CONTENT_EVENTS.has(event);
+}
+
+function closeWebPolicyEntry(entry: WebPolicyNotification): void {
+  webPolicyNotifications.delete(entry);
+  try {
+    entry.notice.close();
+  } catch {
+    /* 浏览器可能已先关闭该通知 */
+  }
+}
 
 export const useNotificationPolicy = create<{
   ready: boolean;
@@ -20,28 +64,45 @@ export const useNotificationPolicy = create<{
   events: normalizeNotificationEvents(undefined),
   setEvents: (events) => set({ events, ready: true }),
 }));
+
 export function notificationEnabled(
   event: NotificationEvent,
   channel: NotificationChannel,
 ): boolean {
   return useNotificationPolicy.getState().events[event][channel];
 }
+
 export function publishNotificationSystem(
   event: NotificationEvent,
   title: string,
   body: string,
   onClick?: () => unknown,
   dedupeKey?: string,
+  options?: { dismissKey?: string; containsPrivateContent?: boolean },
 ): void {
   if (!notificationEnabled(event, 'system')) return;
-  if (preferenceValue('privacyMode')) {
+  const privacy = preferenceValue('privacyMode') === true;
+  if (privacy) {
     title = 'WeQ';
     body = '有新的通知';
   }
+  const dismissKey = options?.dismissKey;
+  if (dismissKey) markNotificationSystemActive(dismissKey);
+  const containsPrivateContent =
+    !privacy && (options?.containsPrivateContent ?? isPrivateContentNotificationEvent(event));
   void (async () => {
     if (IS_WEB) {
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-      const notice = new Notification(title, { body, tag: dedupeKey });
+      const trackKey = dismissKey ?? dedupeKey;
+      if (trackKey) {
+        for (const entry of [...webPolicyNotifications]) {
+          if (entry.key === trackKey) closeWebPolicyEntry(entry);
+        }
+      }
+      const notice = new Notification(title, { body, tag: trackKey });
+      const entry: WebPolicyNotification = { notice, key: trackKey, containsPrivateContent };
+      webPolicyNotifications.add(entry);
+      notice.onclose = () => webPolicyNotifications.delete(entry);
       if (onClick)
         notice.onclick = async () => {
           window.focus();
@@ -62,6 +123,8 @@ export function publishNotificationSystem(
           body: body.slice(0, 2048),
           clickId,
           dedupeKey,
+          dismissKey: dismissKey?.slice(0, 512),
+          containsPrivateContent,
         });
         if (!shown && clickId) forgetNotificationClick(clickId);
       } catch (error) {
@@ -70,4 +133,123 @@ export function publishNotificationSystem(
       }
     }
   })().catch((error: unknown) => console.warn('[notifications] 系统通知未提交', error));
+}
+
+const DISMISS_READ_BATCH_SIZE = 512;
+const MAX_DISMISSED_SYSTEM_KEYS = 2048;
+const MAX_READ_CACHE_ENTRIES = 8192;
+const dismissedSystemKeys = new Set<string>();
+const lastDismissedRead = new Map<string, string>();
+
+/** 标记某个带 dismissKey 的系统通知已重新发出，允许后续再次向主进程发送收起请求。 */
+export function markNotificationSystemActive(key: string | undefined): void {
+  if (key) dismissedSystemKeys.delete(key);
+}
+
+export function dismissNotificationSystem(key: string): void {
+  if (!key) return;
+  for (const entry of [...webPolicyNotifications]) {
+    if (entry.key === key) closeWebPolicyEntry(entry);
+  }
+  dismissBrowserNotificationByKey(key);
+  if (IS_WEB) return;
+  if (dismissedSystemKeys.has(key)) return;
+  dismissedSystemKeys.add(key);
+  while (dismissedSystemKeys.size > MAX_DISMISSED_SYSTEM_KEYS)
+    dismissedSystemKeys.delete(dismissedSystemKeys.values().next().value!);
+  void import('../trpc/client')
+    .then(({ client }) => client.bootstrap?.dismissConfiguredNotification?.mutate({ key }))
+    .catch(() => {
+      dismissedSystemKeys.delete(key);
+    });
+}
+
+export function dismissReadNotificationSystem(
+  binding: SystemNotificationAccount,
+  rows: readonly SystemNotificationReadRow[],
+): void {
+  if (!rows.length) return;
+  dismissReadBrowserNotifications(binding, rows);
+  if (IS_WEB) return;
+  const accountKey = `${binding.expectedAccountUin}\0${binding.expectedAccountConfigId}`;
+  const changed: Array<{
+    cacheKey: string;
+    signature: string;
+    row: {
+      chatType: number;
+      uid: string;
+      readSeq?: string;
+      readError?: boolean;
+      viewedReplySeqs?: string[];
+    };
+  }> = [];
+  for (const row of rows) {
+    const hasReadSeq = !row.readError && Boolean(row.readSeq && /^\d+$/.test(row.readSeq));
+    const viewedReplySeqs =
+      row.chatType === 2 && row.viewedReplySeqs?.length ? [...row.viewedReplySeqs] : undefined;
+    if (!hasReadSeq && !viewedReplySeqs) continue;
+    const cacheKey = `${accountKey}\0${row.chatType}:${row.uid}`;
+    const signature = `${hasReadSeq ? row.readSeq : ''}\0${viewedReplySeqs ? viewedReplySeqs.join(',') : ''}`;
+    if (lastDismissedRead.get(cacheKey) === signature) continue;
+    lastDismissedRead.set(cacheKey, signature);
+    changed.push({
+      cacheKey,
+      signature,
+      row: {
+        chatType: row.chatType,
+        uid: row.uid,
+        ...(hasReadSeq && row.readSeq ? { readSeq: row.readSeq } : {}),
+        ...(row.readError !== undefined ? { readError: row.readError } : {}),
+        ...(viewedReplySeqs ? { viewedReplySeqs } : {}),
+      },
+    });
+  }
+  while (lastDismissedRead.size > MAX_READ_CACHE_ENTRIES)
+    lastDismissedRead.delete(lastDismissedRead.keys().next().value!);
+  if (!changed.length) return;
+  void import('../trpc/client')
+    .then(async ({ client }) => {
+      const mutate = client.account?.messageNotifications?.dismissRead?.mutate;
+      if (!mutate) return;
+      for (let offset = 0; offset < changed.length; offset += DISMISS_READ_BATCH_SIZE) {
+        const batch = changed.slice(offset, offset + DISMISS_READ_BATCH_SIZE);
+        try {
+          await mutate({
+            ...binding,
+            rows: batch.map((item) => item.row),
+          });
+        } catch {
+          for (const item of batch) {
+            if (lastDismissedRead.get(item.cacheKey) === item.signature)
+              lastDismissedRead.delete(item.cacheKey);
+          }
+        }
+      }
+    })
+    .catch(() => undefined);
+}
+
+/** 仅用于单测重置模块级去重状态。 */
+export function resetNotificationSystemDismissCacheForTest(): void {
+  dismissedSystemKeys.clear();
+  lastDismissedRead.clear();
+}
+
+export function dismissMailNotificationSystem(
+  binding: SystemNotificationAccount,
+  mailIds: readonly string[],
+): void {
+  if (!mailIds.length) return;
+  dismissMailBrowserNotifications(binding, mailIds);
+}
+
+export function dismissPrivateNotificationSystem(): void {
+  for (const entry of [...webPolicyNotifications]) {
+    if (entry.containsPrivateContent) closeWebPolicyEntry(entry);
+  }
+  dismissPrivateBrowserNotifications();
+  if (IS_WEB) return;
+  void import('../trpc/client')
+    .then(({ client }) => client.bootstrap?.dismissPrivateNotifications?.mutate())
+    .catch(() => undefined);
 }

@@ -510,7 +510,8 @@ export function WorkspaceTools({
         centered={expanded}
         anchor={anchor}
         onClose={closeWorkspace}
-        width={expanded ? 1100 : 440}
+        anchorPlacement="above"
+        width={expanded ? 1100 : 366}
         className={`weq-workspace-menu${expanded ? ' is-expanded' : ' is-compact'}`}
         labelledBy={expanded ? 'weq-workspace-menu-title' : undefined}
       >

@@ -22,6 +22,7 @@ import { useTransferProgress } from '../lib/transferActivity';
 import { client } from '../trpc/client';
 import { QzoneAlbumPreviewAction } from './qzoneShared';
 import { QzonePageContext } from './qzoneShared.shared';
+import '../styles/qzone-album-dialog.css';
 
 type Video = {
   id: string;

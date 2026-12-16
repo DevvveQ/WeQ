@@ -106,6 +106,37 @@ try {
         await page.locator('.message-line').first().waitFor();
         await page.evaluate((value) => window.unifiedTheme(value), theme);
         await page.waitForTimeout(100);
+        if (kind === 'group' && width === 1440) {
+          const toggle = page.getByRole('button', { name: '收起群聊侧栏' });
+          const panel = page.locator('.chat-pane > .weq-group-sections');
+          await panel.hover();
+          await page.waitForFunction(
+            () => getComputedStyle(document.querySelector('.group-info-toggle')).opacity === '1',
+          );
+          const edge = await toggle.boundingBox();
+          const side = await panel.boundingBox();
+          if (!edge || !side || Math.abs(edge.x + edge.width - side.x) > 1)
+            throw new Error('群侧栏箭头偏离边缘');
+          if (output)
+            await page.screenshot({ path: resolve(output, 'group-open-' + theme + '.png') });
+          await toggle.click();
+          await panel.waitFor({ state: 'detached' });
+          const expand = page.getByRole('button', { name: '展开群聊侧栏' });
+          await page.mouse.move(10, 10);
+          await page.waitForFunction(() => {
+            const button = document.querySelector('.group-info-toggle');
+            return (
+              button.getBoundingClientRect().right >= innerWidth - 1 &&
+              Number(getComputedStyle(button).opacity) > 0
+            );
+          });
+          if (output)
+            await page.screenshot({ path: resolve(output, 'group-closed-' + theme + '.png') });
+          await expand.focus();
+          await page.keyboard.press('Enter');
+          await panel.waitFor({ state: 'visible' });
+          await toggle.waitFor();
+        }
         if (kind === 'assistant') {
           const tools = await page.locator('.composer-tools').evaluate((node) => {
             const rect = (selector) => node.querySelector(selector).getBoundingClientRect();

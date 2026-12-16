@@ -15,7 +15,8 @@ import { useAppLock } from '../src/renderer/src/state/lock';
 import { MAIL_NOTICE, mailBannerCopy } from '../src/shared/notification_copy';
 
 const { subscribe, browserShow } = vi.hoisted(() => ({ subscribe: vi.fn(), browserShow: vi.fn() }));
-vi.mock('../src/renderer/src/lib/browserNotifications', () => ({
+vi.mock('../src/renderer/src/lib/browserNotifications', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/renderer/src/lib/browserNotifications')>()),
   browserNoticeChannel: () => ({ show: browserShow, close() {} }),
 }));
 vi.mock('../src/renderer/src/lib/target.shared', () => ({ IS_WEB: true }));
@@ -82,7 +83,10 @@ it('邮件主题和发件人只出现在未锁定的应用内横幅，系统只�
   expect(host.querySelector('.weq-toast-title')?.textContent).toBe('项目周报');
   expect(host.querySelector('.weq-toast-summary')?.textContent).toBe('QQ 邮箱 · 来自 林林');
   expect(host.querySelector('[aria-label="展开详情"]')).toBeNull();
-  expect(browserShow).toHaveBeenLastCalledWith(expect.objectContaining(MAIL_NOTICE));
+  expect(browserShow).toHaveBeenLastCalledWith(
+    expect.objectContaining(MAIL_NOTICE),
+    expect.objectContaining({ mailId: 'public', containsPrivateContent: false }),
+  );
   expect(browserShow.mock.lastCall?.[0]).not.toHaveProperty('banner');
   act(() => {
     useAppLock.setState({ locked: true });

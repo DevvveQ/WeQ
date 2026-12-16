@@ -175,7 +175,9 @@ export function useConversationWindowSelection(
         scroll?.clientHeight && atConversationReadingEnd(scroll, anchoredToLatest);
       let position =
         scroll?.clientHeight && !atReadingEnd ? captureReadingPosition(scroll) : undefined;
-      const anchorIndex = loaded.findIndex((row) => timelineRowKey(row) === position?.anchorId);
+      const anchorId = position?.anchorId;
+      const anchorIndex =
+        anchorId === undefined ? -1 : loaded.findIndex((row) => timelineRowKey(row) === anchorId);
       if (position && anchorIndex >= 0) {
         const anchor = loaded[anchorIndex]!;
         if (
@@ -700,7 +702,8 @@ export function useConversationWindowEntry(
             }
             if (complete && next.anchored && next !== cached)
               rememberRecentMessageCache(queryCache, scope, kind, conv, rows, next.hasOlder);
-            if (!complete) localShown = true;
+            // 只有分阶段读取的本地页需要合并。旧缓存必须允许被最新页整页替换。
+            if (!complete && next !== (cached ?? restored)) localShown = true;
             loadedRevisionRef.current = revision;
             windowVerifiedAtRef.current = complete ? Date.now() : 0;
             windowRef.current = expectedWindow = {
@@ -845,6 +848,7 @@ export function useConversationWindowEntry(
             position: captureReadingPosition(scroll, { transient: true }),
           };
           setLoaded((cur) => {
+            if (cur === loaded) return [...fresh, ...cur];
             const seen = new Set(cur.map(timelineRowKey));
             const merged = fresh.filter((m) => !seen.has(timelineRowKey(m)));
             return merged.length ? [...merged, ...cur] : cur;
@@ -932,6 +936,7 @@ export function useConversationWindowEntry(
           const fresh = newer.map(toMessageWire).filter((m) => !known.has(timelineRowKey(m))); // ASC, newer
           if (fresh.length > 0) {
             setLoaded((cur) => {
+              if (cur === loaded) return [...cur, ...fresh];
               const seen = new Set(cur.map(timelineRowKey));
               const merged = fresh.filter((m) => !seen.has(timelineRowKey(m)));
               return merged.length ? [...cur, ...merged] : cur;

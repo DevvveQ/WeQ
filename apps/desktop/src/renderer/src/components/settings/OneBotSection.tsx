@@ -393,11 +393,7 @@ export function OneBotSection(): ReactElement {
 
   return (
     <div className="weq-set weq-set-onebot">
-      <SectionHeader
-        title={SETTINGS_PAGE_LABELS.onebot}
-        page="onebot"
-        desc="网络配置按账号保存，由 weqbot daemon 执行。端口被占用时直接报错、不会自动顺延 —— 客户端里写死的就是这个端口。"
-      />
+      <SectionHeader title={SETTINGS_PAGE_LABELS.onebot} page="onebot" />
 
       <Card title="状态" icon={<Power size={15} strokeWidth={1.8} />}>
         {status.error ? (
@@ -409,23 +405,18 @@ export function OneBotSection(): ReactElement {
           />
         ) : null}
         <Row
-          label="账号"
-          desc={data?.uin ? `配置属于 ${data.uin}，切换账号会换成另一份。` : '没有打开的账号。'}
+          label="配置账号"
           control={<span className="weq-number weq-number-inherit">{data?.uin ?? '—'}</span>}
         />
         <Row
           label="运行状态"
-          desc={
-            data?.daemonCheck
-              ? '配置已保存，但 daemon 没能启动，详见错误提示。'
-              : '实时监听来自 weqbot daemon；「未在监听」表示端口没起来。'
-          }
+          desc={data?.daemonCheck ? '配置已保存，服务启动失败。' : undefined}
           control={
             <span className="weq-set-row-status">
               {data?.daemonCheck
-                ? 'daemon 未就绪'
+                ? '服务未就绪'
                 : (data?.listeners.length ?? 0) > 0
-                  ? `${data?.listeners.filter((listener) => listener.state === 'listening' || listener.state === 'connected').length ?? 0} 个在网络中运行 · ${data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0} 个连接`
+                  ? `${data?.listeners.filter((listener) => listener.state === 'listening' || listener.state === 'connected').length ?? 0} 个运行中 · ${data?.listeners.reduce((sum, listener) => sum + (listener.clients ?? 0), 0) ?? 0} 个连接`
                   : data?.enabled
                     ? '尚未监听'
                     : '未配置'}
@@ -434,7 +425,7 @@ export function OneBotSection(): ReactElement {
         />
         <Row
           label="事件推送"
-          desc="QQ 在线时 WeQ 借 QQ 的会话（mode 1），这条链路只发不收：action 全部可用，但不会有消息事件。需要事件请让 QQ 离线后以 bot 方式上线（mode 2），或使用 SSE 推送。"
+          desc="QQ 在线时仅支持调用操作。接收事件请使用 SSE，或退出 QQ 后使用机器人模式。"
           control={<span>mode 1 无事件</span>}
         />
       </Card>
@@ -460,9 +451,8 @@ export function OneBotSection(): ReactElement {
               </button>
             }
           >
-            <p className="weq-onebot-network-desc">{meta.desc}</p>
             {rows.length === 0 ? (
-              <div className="weq-set-empty">还没有配置。</div>
+              <p className="weq-onebot-network-desc">{meta.desc}</p>
             ) : (
               <ul className="weq-onebot-server-grid">
                 {rows.map((entry) => {
@@ -479,7 +469,7 @@ export function OneBotSection(): ReactElement {
                       : listener?.state === 'error'
                         ? '启动失败'
                         : data?.daemonCheck
-                          ? 'daemon 未就绪'
+                          ? '服务未就绪'
                           : '未在监听';
                   return (
                     <li
@@ -753,7 +743,6 @@ export function OneBotSection(): ReactElement {
                   <div className="weq-onebot-inline-toggle">
                     <span>
                       <strong>同一端口接受 WebSocket</strong>
-                      <small>省一个端口，客户端可以走 ws:// 连进来</small>
                     </span>
                     <Toggle
                       checked={draft.enableWebSocket}
@@ -821,7 +810,6 @@ export function OneBotSection(): ReactElement {
               <div className="weq-onebot-inline-toggle">
                 <span>
                   <strong>保存后启用</strong>
-                  <small>关闭时只保存配置，不会启动这个网络</small>
                 </span>
                 <Toggle
                   checked={draft.enabled}

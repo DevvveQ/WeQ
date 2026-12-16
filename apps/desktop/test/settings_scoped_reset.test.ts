@@ -289,14 +289,25 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBe('friendly');
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(75);
+    expect(items).toHaveLength(80);
+    expect(items).toContainEqual(
+      expect.objectContaining({
+        id: 'message-content:animateInlineFaces',
+        current: true,
+        defaultValue: false,
+      }),
+    );
     expect(items.every((item) => item.current !== item.defaultValue)).toBe(true);
     expect(config.getSetting('startupPage')).toBe('messages');
     await api.applyPreset({ preset: 'geek', revision });
     expect(await api.presetMatch()).toBe('geek');
     const result = config.getSettings();
     expect(result.sharedPreferences.client).toMatchObject({
+      componentStyle: 'yunli',
+      showInteractionBadge: true,
+      showTypingBadge: true,
       showEmptyMessages: true,
+      animateInlineFaces: false,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
     });
@@ -313,6 +324,8 @@ describe('设置预设', () => {
       specialCare: { banner: true, system: false },
       directMessage: { banner: true },
       redPacket: { banner: true, system: true },
+      poke: { banner: true, system: true },
+      inputStatus: { banner: true, system: true },
     });
     expect(result.sharedPreferences.client).toMatchObject({
       density: 'compact',
@@ -322,8 +335,17 @@ describe('设置预设', () => {
       suggestionCount: 5,
       analysisMode: 'manual',
     });
-    config.patchSharedPreference('client', { accent: '#8B5CF6', componentStyle: 'minimal' });
+    config.patchSharedPreference('client', { accent: '#8B5CF6' });
     expect(await api.presetMatch()).toBe('geek');
+    config.patchSharedPreference('client', { componentStyle: 'minimal' });
+    expect(await api.presetMatch()).toBeNull();
+    expect((await api.previewPreset('geek')).items).toEqual([
+      expect.objectContaining({
+        id: 'theme-components:style',
+        current: 'classic',
+        defaultValue: 'yunli',
+      }),
+    ]);
 
     const friendly = await api.previewPreset('friendly');
     await api.applyPreset({ preset: 'friendly', revision: friendly.revision });
@@ -580,6 +602,12 @@ describe('分级恢复默认', () => {
       expect.objectContaining({
         id: 'notification-scopes:specialCare',
         defaultValue: { mode: 'all', count: 0, overrides: 0 },
+      }),
+    );
+    expect(preview.items).toContainEqual(
+      expect.objectContaining({
+        id: 'notification-scopes:recall',
+        defaultValue: { mode: 'selected', count: 0, overrides: 0 },
       }),
     );
     await caller().restore({ ...input, source: preview.source });

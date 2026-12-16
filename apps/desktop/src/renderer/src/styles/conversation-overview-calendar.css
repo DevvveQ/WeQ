@@ -125,6 +125,63 @@
   scrollbar-gutter: stable;
   overflow-anchor: none;
 }
+.weq-overview-calendar-body.is-preview-open {
+  grid-template-columns: minmax(290px, 330px) minmax(230px, 290px) minmax(360px, 1fr);
+  gap: 20px;
+}
+.weq-overview-calendar-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-left: 1px solid var(--weq-border-subtle);
+  padding-left: 16px;
+}
+.weq-overview-calendar-preview > .weq-private-preview-inline {
+  background: transparent;
+}
+.weq-overview-calendar-preview .weq-compose-head {
+  flex-wrap: wrap;
+  padding: 0 0 10px;
+  gap: 8px;
+}
+.weq-overview-calendar-preview .weq-compose-titlewrap {
+  min-width: 120px;
+}
+.weq-overview-calendar-preview .weq-deleted-scroll {
+  padding-inline: 2px;
+}
+.weq-calendar-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+.weq-calendar-preview-actions .weq-segmented {
+  padding: 2px;
+}
+.weq-calendar-preview-actions .weq-segmented > button {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.weq-calendar-preview-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.weq-calendar-preview-back {
+  display: none;
+}
+.weq-calendar-preview-close {
+  flex-shrink: 0;
+}
 .weq-overview-calendar-left {
   display: flex;
   flex-direction: column;
@@ -227,6 +284,11 @@
 .weq-overview-calendar-row:hover {
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
+.weq-overview-calendar-row.is-active {
+  background: color-mix(in srgb, var(--weq-accent-effective) 15%, transparent);
+  box-shadow: inset 3px 0 0 var(--weq-accent-effective);
+  border-radius: 6px;
+}
 .weq-overview-calendar-row > img,
 .weq-overview-calendar-avatar {
   width: 32px;
@@ -260,9 +322,13 @@
   font-size: 11px;
   color: var(--weq-fg-muted);
 }
-.weq-overview-calendar-row > span:last-child {
+.weq-overview-calendar-meta {
   min-width: 8ch;
-  max-width: 10ch;
+  max-width: 12ch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
   text-align: right;
   white-space: nowrap;
   overflow: hidden;
@@ -270,8 +336,46 @@
   font-size: 12px;
   flex-shrink: 0;
 }
+.weq-overview-calendar-time {
+  font-size: 11px;
+  color: var(--weq-fg-muted);
+  white-space: nowrap;
+  cursor: inherit;
+}
+.weq-overview-calendar-count {
+  font-size: 12px;
+  color: var(--weq-fg-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
 html[data-theme='dark'] .weq-overview-calendar-row {
   border-color: var(--weq-border-strong);
+}
+html[data-theme='dark'] .weq-overview-calendar-preview {
+  border-color: var(--weq-border-strong);
+}
+@media (max-width: 960px) {
+  .weq-modal.weq-overview-calendar-modal.is-preview-open {
+    width: min(820px, calc(100vw - 32px)) !important;
+  }
+  .weq-overview-calendar-body.is-preview-open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+  .weq-overview-calendar-body.is-preview-open > .weq-overview-calendar-conversations {
+    display: none;
+  }
+  .weq-overview-calendar-preview {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .weq-calendar-preview-back {
+    display: inline-grid;
+  }
+  .weq-calendar-preview-close {
+    display: none;
+  }
 }
 @media (max-width: 420px) {
   .weq-overview-calendar > header {
@@ -296,6 +400,17 @@ html[data-theme='dark'] .weq-overview-calendar-row {
     flex-direction: column;
     gap: 16px;
     overflow-y: auto;
+  }
+  .weq-overview-calendar-body.is-preview-open {
+    overflow: hidden;
+  }
+  .weq-overview-calendar-body.is-preview-open > .weq-overview-calendar-left,
+  .weq-overview-calendar-body.is-preview-open > .weq-overview-calendar-conversations {
+    display: none;
+  }
+  .weq-overview-calendar-body.is-preview-open > .weq-overview-calendar-preview {
+    flex: 1;
+    min-height: 0;
   }
   .weq-overview-calendar-left,
   .weq-overview-calendar-left .weq-calendar-statistics-progress,

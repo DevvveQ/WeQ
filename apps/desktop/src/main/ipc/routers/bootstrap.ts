@@ -124,6 +124,7 @@ import {
 } from '../../account_switch_bus';
 import { readNativeBuildInfo } from '@weq/native';
 import { procedure, router } from '../trpc';
+import { isStartupSafeMode } from '../../startup_recovery';
 import { fullModeAllowed } from '../../context/full_mode';
 import { backupProcedures } from './backup';
 import {
@@ -739,9 +740,13 @@ export const bootstrapRouter = router({
   /** 当前签名器状态：缓存是否命中、两条 RVA、上次确认时间。 */
   signerStatus: procedure.query(async () => {
     const platform = requirePlatform();
-    const wrapperPath = await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
+    const safeMode = isStartupSafeMode();
+    const wrapperPath = safeMode
+      ? null
+      : await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
     const warmup = await awaitSignerWarmup();
     return {
+      safeMode,
       ...describeSignerCache(platform.appDataRoot(), wrapperPath, readQqVersion(wrapperPath)),
       /** 只展示同一模块的预热结果，不混入旧账号／安装版本。 */
       warmup: warmup?.wrapperPath === wrapperPath ? warmup : null,
@@ -927,7 +932,7 @@ export const bootstrapRouter = router({
     .query(({ input }) => {
       const config = requireBootstrap().userConfig;
       if (!input?.startup) return config.getAutoEnter();
-      return getHost().startupReadOnly ? null : config.getStartupAutoEnter();
+      return getHost().startupReadOnly || isStartupSafeMode() ? null : config.getStartupAutoEnter();
     }),
 
   setAutoEnter: procedure
@@ -1389,6 +1394,8 @@ export const bootstrapRouter = router({
         body: z.string().max(2048),
         clickId: z.string().uuid().optional(),
         dedupeKey: z.string().max(512).optional(),
+        dismissKey: z.string().min(1).max(512).optional(),
+        containsPrivateContent: z.boolean().optional(),
       }),
     )
     .mutation(({ input }) => {
@@ -1397,9 +1404,17 @@ export const bootstrapRouter = router({
       const key = input.dedupeKey && `${input.event}:${input.dedupeKey}`;
       if (key && configuredNotificationKeys.has(key)) return false;
       const shown =
-        getHost().showMessageNotification?.({ title: input.title, body: input.body }, () => {
-          if (input.clickId) pushNotificationClick(input.clickId);
-        }) ?? false;
+        getHost().showMessageNotification?.(
+          { title: input.title, body: input.body },
+          () => {
+            if (input.clickId) pushNotificationClick(input.clickId);
+          },
+          undefined,
+          {
+            key: input.dismissKey ?? key,
+            containsPrivateContent: input.containsPrivateContent ?? false,
+          },
+        ) ?? false;
       if (shown && key) {
         configuredNotificationKeys.add(key);
         if (configuredNotificationKeys.size > 5000)
@@ -1407,6 +1422,14 @@ export const bootstrapRouter = router({
       }
       return shown;
     }),
+
+  dismissConfiguredNotification: procedure
+    .input(z.object({ key: z.string().min(1).max(512) }))
+    .mutation(({ input }) => getHost().dismissSystemNotification?.(input.key) ?? 0),
+
+  dismissPrivateNotifications: procedure.mutation(
+    () => getHost().dismissPrivateSystemNotifications?.() ?? 0,
+  ),
 
   consumeNotificationClick: procedure.mutation(() => consumeNotificationClick()),
   onNotificationClick: procedure.subscription(() =>
@@ -2242,9 +2265,9 @@ export const bootstrapRouter = router({
     return userConfig.getSettings().mcp;
   }),
 
-  getMcpAccountGrants: procedure.query(({ ctx }) => {
+  getMcpAccountGrants: procedure.query(async ({ ctx }) => {
     if (ctx.authorize) throw new Error('请在桌面管理 MCP 授权。');
-    return desktopServiceCommand<{
+    const access = await desktopServiceCommand<{
       accounts: { configId: string; displayName: string; uin: string; static: boolean }[];
       grants: {
         id: string;
@@ -2254,6 +2277,10 @@ export const bootstrapRouter = router({
         primary?: true;
       }[];
     }>('mcp.grants', undefined, () => ({ accounts: [], grants: [] }));
+    return {
+      ...access,
+      currentConfigId: getAppContext().services?.accountConfig.getRecord()?.configId,
+    };
   }),
 
   setMcpAccountGrant: procedure.input(mcpGrantInput).mutation(({ input, ctx }) => {
@@ -3760,7 +3787,7 @@ export const bootstrapRouter = router({
   /** 仅桌面首屏领走启动页与失败信息，重载不重设栏目、不重复弹错。 */
   desktopStartup: procedure.query(async (): Promise<StartupResult> => {
     const config = requireBootstrap().userConfig;
-    if (!getHost().startupReadOnly) {
+    if (!getHost().startupReadOnly && !isStartupSafeMode()) {
       // 正常启动已由主进程调度；文件恢复曾失败时，在恢复成功后补上未开始的任务。
       void desktopStartupAccount().start(() =>
         openStartupAccount(config, bootstrapRouter.createCaller({}), process.platform === 'darwin'),

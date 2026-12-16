@@ -10,6 +10,7 @@ import {
   type LoggerContext,
   type LogLevel,
 } from '@weq/service/console-output';
+import { guardDevelopmentPipe } from './development_stdio';
 export { terminalColor };
 
 export function developmentRecord(
@@ -213,11 +214,19 @@ export function superviseDevelopmentChild(
   return new Promise((resolve) => {
     const connect = (source: Readable | null, target: NodeJS.WriteStream, color: boolean) => {
       let draining = false;
+      let disconnected = false;
       const resume = () => {
         draining = false;
         source?.resume();
       };
+      const removeGuard = guardDevelopmentPipe(target, () => {
+        // 断开的终端不会再触发 drain，仍需持续读完子进程的管道。
+        disconnected = true;
+        target.removeListener('drain', resume);
+        if (draining) resume();
+      });
       const output = createDevelopmentOutput((line) => {
+        if (disconnected) return;
         if (!target.write(line) && !draining) {
           draining = true;
           source?.pause();
@@ -228,6 +237,7 @@ export function superviseDevelopmentChild(
       return () => {
         output.end();
         target.removeListener('drain', resume);
+        removeGuard();
       };
     };
     const endOut = connect(child.stdout, process.stdout, terminalColor('stdout'));

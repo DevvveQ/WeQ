@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { formatClock } from '@weq/time';
 import { LoadingIndicator } from './LoadingIndicator';
 import { AvatarPicture } from './AvatarPicture';
+import { TimeLabel } from './TimeLabel';
 import {
   CALENDAR_SOURCE_LABELS,
   calendarTargetKey,
@@ -18,6 +20,7 @@ export const CalendarConversationList = memo(function CalendarConversationList({
   busy,
   showEmpty,
   targets,
+  activeKey,
   onLocate,
   onLoadMore,
 }: {
@@ -27,6 +30,7 @@ export const CalendarConversationList = memo(function CalendarConversationList({
   busy: boolean;
   showEmpty: boolean;
   targets: Map<string, CalendarTarget>;
+  activeKey?: string;
   onLocate: (target: CalendarTarget, anchor: CalendarAnchor) => void;
   onLoadMore: () => void;
 }) {
@@ -56,12 +60,17 @@ export const CalendarConversationList = memo(function CalendarConversationList({
       <div style={{ height: list.getTotalSize(), position: 'relative' }}>
         {list.getVirtualItems().map((item) => {
           const stored = rows[item.index]!;
-          const target = targets.get(calendarTargetKey(stored.target)) ?? stored.target;
+          const targetKey = calendarTargetKey(stored.target);
+          const target = targets.get(targetKey) ?? stored.target;
+          const active = activeKey === targetKey;
+          const lastTime = stored.lastTime ?? stored.anchor.time;
+          const timeMs = lastTime * 1000;
           return (
             <button
               key={item.key}
               type="button"
-              className="weq-overview-calendar-row"
+              className={`weq-overview-calendar-row${active ? ' is-active' : ''}`}
+              aria-current={active ? 'true' : undefined}
               style={{ position: 'absolute', top: 0, transform: `translateY(${item.start}px)` }}
               disabled={busy}
               onClick={() => onLocate(target, stored.anchor)}
@@ -75,12 +84,17 @@ export const CalendarConversationList = memo(function CalendarConversationList({
                 <strong title={target.name}>{target.name}</strong>
                 <small>{CALENDAR_SOURCE_LABELS[target.kind]}</small>
               </span>
-              <span
-                className="weq-number weq-number-inherit"
-                title={`${stored.count.toLocaleString('zh-CN')} 条`}
-              >
-                {stored.count.toLocaleString('zh-CN')}
-                {complete ? '' : '+'}
+              <span className="weq-overview-calendar-meta">
+                <TimeLabel className="weq-overview-calendar-time" value={timeMs} tabbable={false}>
+                  {formatClock(timeMs)}
+                </TimeLabel>
+                <span
+                  className="weq-number weq-number-inherit weq-overview-calendar-count"
+                  title={`${stored.count.toLocaleString('zh-CN')} 条`}
+                >
+                  {stored.count.toLocaleString('zh-CN')}
+                  {complete ? '' : '+'} 条
+                </span>
               </span>
             </button>
           );

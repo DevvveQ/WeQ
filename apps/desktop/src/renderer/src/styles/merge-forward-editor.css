@@ -1390,6 +1390,7 @@ html[data-theme='dark'] .weq-mf-preview {
   border-radius: 16px;
   background: var(--weq-bg-surface);
   box-shadow: 0 28px 60px -24px rgb(0 0 0 / 0.5);
+  outline: none;
 }
 
 .weq-mf-dress-head {
@@ -1594,6 +1595,7 @@ html[data-theme='dark'] .weq-mf-preview {
   border-radius: 16px;
   background: var(--weq-bg-surface);
   box-shadow: 0 28px 60px -24px rgb(0 0 0 / 0.5);
+  outline: none;
 }
 
 .weq-mf-mall-search {

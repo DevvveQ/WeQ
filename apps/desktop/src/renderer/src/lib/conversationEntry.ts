@@ -65,7 +65,8 @@ export async function loadConversationEntry<T extends { msgSeq: string }>({
     if (!readFromFirstUnread) {
       // 普通模式只恢复尾部缓存，历史窗口不冒充最新页。
       if (cached?.anchored && cached.rows.length) {
-        show(cached, true);
+        // 缓存可以立即显示，但在最新页返回前仍属于同一次进入定位。
+        show(cached, true, false);
         if (validateCachedLatest) {
           const rows = await validateCachedLatest(cached);
           if (!current()) return;

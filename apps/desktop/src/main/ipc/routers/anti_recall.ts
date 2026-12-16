@@ -52,6 +52,7 @@ export async function sharedAntiRecallStatus(refreshDatabase = true): Promise<An
   return {
     settingsRevision: config.sharedPreferenceRevision(),
     enabled: value.enabled ?? false,
+    recallTip: value.recallTip ?? false,
     mode: value.mode ?? DEFAULT_ANTI_RECALL_CONFIG.mode,
     method: value.method ?? 'database',
     notifyEnabled: banner || system,
@@ -169,6 +170,7 @@ export const antiRecallRouter = router({
   applyTriggers: procedure
     .input(
       z.object({
+        recallTip: z.boolean().optional(),
         action: z.enum(['install', 'remove']),
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1),
@@ -178,7 +180,11 @@ export const antiRecallRouter = router({
     .mutation(async ({ input }) => {
       assertAccountBinding(input);
       refuseWhenStatic();
-      return requireServices().antiRecall.applyTriggers(input.action, input.expectedRevision);
+      return requireServices().antiRecall.applyTriggers(
+        input.action,
+        input.expectedRevision,
+        input.recallTip,
+      );
     }),
 
   /** 仅增删当前会话的提醒规则，不修改全局渠道或保护范围。 */

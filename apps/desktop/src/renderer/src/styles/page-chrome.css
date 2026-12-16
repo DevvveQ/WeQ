@@ -123,7 +123,7 @@ html[data-theme]
   width: 32px;
   height: 32px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   color: var(--weq-fg-secondary);
 }
@@ -181,7 +181,7 @@ html[data-theme]
   min-height: 30px;
   padding: 5px 10px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 13px;
@@ -223,7 +223,7 @@ html[data-theme]
   .weq-workspace-page
   :is(.weq-collection-search, .weq-dress-search, .weq-dress-scope) {
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: var(--weq-page-item);
   color: var(--weq-fg-secondary);
 }
@@ -242,7 +242,7 @@ html[data-theme]
 }
 html[data-theme] .weq-workspace-page :is(.weq-dress-card, .weq-set-card) {
   border-color: var(--weq-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-card, 6px);
   background: var(--weq-page-item);
   color: var(--weq-fg-primary);
   box-shadow: none;
@@ -270,7 +270,7 @@ html[data-theme] .weq-workspace-page .weq-settings-nav-title {
 }
 html[data-theme] .weq-workspace-page :is(.weq-settings-nav-item, .weq-wtools-nav-item) {
   min-height: 36px;
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   color: var(--weq-fg-secondary);
   font-size: 13px;
   /* 左侧导航的选中态和悬停底色渐变，翻页时不再硬切。 */
@@ -323,7 +323,7 @@ html[data-theme]
   .weq-workspace-page
   :is(.weq-wtools-rv-input, .weq-wtools-card, .weq-wtools-odev-fetching) {
   border-color: var(--weq-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: var(--weq-page-item);
   color: var(--weq-fg-primary);
 }
@@ -331,7 +331,7 @@ html[data-theme]
   .weq-workspace-page
   :is(.weq-wtools-rv-textarea, .weq-wtools-rv-json, .weq-wtools-odev-salt) {
   border-color: var(--weq-border-strong);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: var(--weq-page-item);
   color: var(--weq-fg-primary);
 }
@@ -353,7 +353,7 @@ html[data-theme] .weq-workspace-page :is(.weq-wtools-rv-empty, .weq-wtools-odev-
 }
 html[data-theme] .weq-workspace-page .weq-wtools-rv-seg {
   background: var(--weq-page-hover);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
 }
 html[data-theme] .weq-workspace-page .weq-wtools-rv-seg-btn.is-on {
   background: var(--weq-page-selected);
@@ -364,7 +364,7 @@ html[data-theme]
   .weq-workspace-page
   :is(.weq-wtools-rv-btn, .weq-wtools-refresh, .weq-wtools-pick) {
   border-color: var(--weq-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: var(--weq-page-item);
 }
 html[data-theme]
@@ -378,7 +378,7 @@ html[data-theme]
   :is(.weq-workspace-content, .weq-workspace-page-fallback)
   :is(.weq-qzn-tools .weq-qzn-primary, .weq-mail-primary, .weq-wtools-rv-primary) {
   border: 1px solid var(--weq-border-strong);
-  border-radius: 6px;
+  border-radius: var(--weq-radius-control, 6px);
   background: var(--weq-page-selected) !important;
   color: var(--weq-fg-primary) !important;
   box-shadow: none;

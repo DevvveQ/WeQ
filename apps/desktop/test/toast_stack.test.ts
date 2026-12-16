@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastHost } from '../src/renderer/src/components/Toast';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
+import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 
 const target = vi.hoisted(() => ({ web: false }));
 vi.mock('../src/renderer/src/lib/target', () => ({
@@ -42,6 +43,10 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);
   useToast.setState({ toasts: [], leaving: [] });
+  acceptPreferences(
+    { revision: 1, values: { toastDirection: 'top-to-bottom' }, records: {} },
+    false,
+  );
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -125,5 +130,26 @@ describe('有界通知队列的阅读位置', () => {
     expect(stack().scrollTop).toBe(400);
     expect(first.classList.contains('expanded')).toBe(true);
     expect(detail.textContent).toBe('合成详情');
+  });
+
+  it('从下到上模式切换到右下角向上堆叠，并跟随顶部最新横幅', () => {
+    act(() =>
+      acceptPreferences(
+        { revision: 2, values: { toastDirection: 'bottom-to-top' }, records: {} },
+        false,
+      ),
+    );
+    push('第一条');
+    expect(stack().getAttribute('data-toast-direction')).toBe('bottom-to-top');
+    expect(stack().classList.contains('is-bottom-to-top')).toBe(true);
+    expect(stack().scrollTop).toBe(0);
+    scroll(180);
+    contentHeight = 900;
+    push('第二条');
+    expect(stack().scrollTop).toBe(180);
+    scroll(0);
+    contentHeight = 1200;
+    push('第三条');
+    expect(stack().scrollTop).toBe(0);
   });
 });

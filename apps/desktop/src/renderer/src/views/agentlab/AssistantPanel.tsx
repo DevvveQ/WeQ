@@ -35,7 +35,7 @@ import {
 import { AssistantReplyContent, type AssistantReplyActions } from './AssistantReplyContent';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { timeDate } from '@weq/time';
-import { AssistantGenerationControls } from './AssistantGenerationControls';
+import { AssistantGenerationControls, AssistantModelChoice } from './AssistantGenerationControls';
 import { WeqAssistantSettingsSection } from './AssistantSettingsPanel';
 import {
   applyAssistantStep,
@@ -632,13 +632,13 @@ export function AssistantPanel({
             onBack={onBackToDirectory ?? onBack}
             hasExternalAttachments={parseAiImageDraft(input).images.length > 0}
             composerAttachments={attachments}
-            composerToolbar={imageButton}
-            composerParameters={
+            composerToolbar={
               <>
-                <AssistantGenerationControls {...generationControls} />
-                {updateGeneration.isLoading ? <span role="status">保存中…</span> : null}
+                {imageButton}
+                <AssistantModelChoice {...generationControls} />
               </>
             }
+            composerParameters={<AssistantGenerationControls {...generationControls} />}
             onOpenConversationSettings={(_conversation, anchor) => setSettings({ anchor })}
             settingsLabel="助手设置"
             onSearchChatRecords={() => setSearchState('open')}

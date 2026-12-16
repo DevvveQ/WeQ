@@ -144,6 +144,22 @@ const extraMocks = vi.hoisted(() => ({
     hits: [] as Array<Record<string, unknown>>,
     timedOut: false,
   })),
+  searchGroupRegexWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
+  searchBuddyRegexWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
+  searchInGroupRegexWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
+  searchInBuddyRegexWithBudget: vi.fn(async () => ({
+    hits: [] as Array<Record<string, unknown>>,
+    timedOut: false,
+  })),
   rankMyGroupsByActivity: vi.fn(async () => ({
     windowStart: null,
     windowEnd: null,
@@ -187,6 +203,10 @@ vi.mock('../src/main/context/app_context', async () => {
         searchBuddyWithBudget: extraMocks.searchBuddyWithBudget,
         searchInGroupConversationWithBudget: extraMocks.searchInGroupWithBudget,
         searchInBuddyConversationWithBudget: extraMocks.searchInBuddyWithBudget,
+        searchGroupRegexWithBudget: extraMocks.searchGroupRegexWithBudget,
+        searchBuddyRegexWithBudget: extraMocks.searchBuddyRegexWithBudget,
+        searchInGroupConversationRegexWithBudget: extraMocks.searchInGroupRegexWithBudget,
+        searchInBuddyConversationRegexWithBudget: extraMocks.searchInBuddyRegexWithBudget,
       },
       msgs: Object.assign(
         new MsgService({
@@ -1078,4 +1098,85 @@ it('覆盖 diff-review 边界：无 profile 好友兜底、资料缓存检索、
   };
   expect(timedOut7.timedOut).toBe(true);
   expect(timedOut7.range).toMatch(/^最近 7 天/);
+});
+
+it('search_messages / search_in_conversation 支持 regex 参数并拦截无效表达式', async () => {
+  const searchMessages = AI_TOOLS.find((item) => item.name === 'search_messages')!;
+  const searchInConv = AI_TOOLS.find((item) => item.name === 'search_in_conversation')!;
+
+  await expect(
+    searchMessages.run(searchMessages.input.parse({ keyword: '[', regex: true, scope: 'group' })),
+  ).rejects.toThrow('无效');
+  await expect(
+    searchInConv.run(
+      searchInConv.input.parse({ kind: 'group', conv: '938162139', keyword: '[', regex: true }),
+    ),
+  ).rejects.toThrow('无效');
+
+  extraMocks.searchGroupRegexWithBudget.mockResolvedValueOnce({
+    hits: [
+      {
+        msgId: 3001n,
+        chatType: 2,
+        targetUid: '938162139',
+        senderUid: 'u_self',
+        content: '订单 NO-9527 已发',
+        sendTime: 1796912000n,
+        fileName: '',
+        msgSeq: 30n,
+      },
+    ],
+    timedOut: false,
+  });
+  const globalRes = (await searchMessages.run(
+    searchMessages.input.parse({ keyword: 'no-\\d+', regex: true, scope: 'group' }),
+  )) as Record<string, unknown>;
+  expect(extraMocks.searchGroupRegexWithBudget).toHaveBeenCalledWith(
+    'no-\\d+',
+    21,
+    expect.any(Object),
+    expect.objectContaining({ sort: 'recent' }),
+  );
+  expect(globalRes).toMatchObject({
+    regex: true,
+    sort: 'recent',
+    count: 1,
+    hits: [{ msgId: '3001', text: '订单 NO-9527 已发' }],
+  });
+
+  extraMocks.searchInGroupRegexWithBudget.mockResolvedValueOnce({
+    hits: [
+      {
+        msgId: 3002n,
+        chatType: 2,
+        targetUid: '938162139',
+        senderUid: 'u_self',
+        content: '工单 TK-42',
+        sendTime: 1796912100n,
+        fileName: '',
+        msgSeq: 31n,
+      },
+    ],
+    timedOut: false,
+  });
+  const convRes = (await searchInConv.run(
+    searchInConv.input.parse({
+      kind: 'group',
+      conv: '938162139',
+      keyword: 'tk-\\d+',
+      regex: true,
+    }),
+  )) as Record<string, unknown>;
+  expect(extraMocks.searchInGroupRegexWithBudget).toHaveBeenCalledWith(
+    '938162139',
+    'tk-\\d+',
+    21,
+    expect.any(Object),
+    expect.objectContaining({ sort: 'recent' }),
+  );
+  expect(convRes).toMatchObject({
+    regex: true,
+    count: 1,
+    hits: [{ msgId: '3002', text: '工单 TK-42' }],
+  });
 });

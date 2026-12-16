@@ -57,7 +57,7 @@ try {
     );
     const positions = await page.evaluate(async () => {
       const existing = document.querySelector('[data-toast-key="motion-0"]');
-      const positions = [existing.getBoundingClientRect().top];
+      const positions = [{ top: existing.getBoundingClientRect().top }];
       window.toastMotion.store.getState().push({
         key: 'motion-arrival',
         title: '新通知',
@@ -66,16 +66,45 @@ try {
       const start = performance.now();
       while (performance.now() - start < 550) {
         await new Promise(requestAnimationFrame);
-        positions.push(existing.getBoundingClientRect().top);
+        const card = document.querySelector('[data-toast-key="motion-arrival"]');
+        const rect = card?.getBoundingClientRect();
+        positions.push({ top: existing.getBoundingClientRect().top, x: rect?.x, y: rect?.y });
       }
       return positions;
     });
-    const before = positions[0];
-    const after = positions.at(-1);
-    assert.ok(before - after > 20, '新横幅应在已有横幅下方占位');
-    const between = positions.filter((y) => y < before - 1 && y > after + 1);
-    if (reducedMotion === 'reduce') assert.equal(between.length, 0);
-    else assert.ok(between.length >= 3, '新横幅展开时已有横幅应连续上移');
+    const end = positions.at(-1);
+    assert.ok(
+      positions.every((p) => Math.abs(p.top - end.top) < 1),
+      '上方通知不应被新通知顶起',
+    );
+    const moving = positions.filter((p) => p.x > end.x + 1 && p.x < 390);
+    if (reducedMotion === 'reduce') assert.equal(moving.length, 0);
+    else {
+      assert.ok(moving.length >= 3 && moving[0].x > end.x + 100, '应从右侧滑入');
+      assert.ok(
+        moving.every((p) => Math.abs(p.y - end.y) < 1),
+        '滑入时保持纵坐标',
+      );
+    }
+  }
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    await page.emulateMedia({ reducedMotion });
+    const shifts = await page.evaluate(async () => {
+      const store = window.toastMotion.store;
+      const push = () =>
+        store.getState().push({ key: 'motion-0', title: '请求受阻', tone: 'error', ttl: 0 });
+      const card = document.querySelector('[data-toast-key="motion-0"]');
+      push();
+      const start = performance.now();
+      const positions = [];
+      while (performance.now() - start < 360) {
+        await new Promise(requestAnimationFrame);
+        positions.push(card.getBoundingClientRect().x);
+      }
+      return Math.max(...positions) - Math.min(...positions);
+    });
+    if (reducedMotion === 'reduce') assert.ok(shifts < 1, '减少动态效果时不弹动');
+    else assert.ok(shifts > 4 && shifts <= 11, '重复失败在原位轻弹');
   }
   await page.setViewportSize({ width: 390, height: 330 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -131,6 +160,7 @@ try {
             await page.screenshot({ path: resolve(output, `${width}-${theme}-before.png`) });
           const samples = await page.evaluate(async (scenario) => {
             const rows = [...document.querySelectorAll('.weq-toast')];
+            const target = rows[scenario === 'middle-expanded' ? 1 : 2];
             const samples = [];
             const start = performance.now();
             let revived = false;
@@ -138,6 +168,9 @@ try {
               samples.push({
                 time: performance.now() - start,
                 y: rows[0].getBoundingClientRect().top,
+                x: target.isConnected ? target.getBoundingClientRect().left : null,
+                targetY: target.getBoundingClientRect().top,
+                lastY: rows[2].getBoundingClientRect().top,
                 count: document.querySelectorAll('.weq-toast').length,
               });
             sample();
@@ -169,23 +202,28 @@ try {
             results.push({ width, theme, reducedMotion, scenario });
             continue;
           }
-          assert.ok(final - initial > 20, '移除后应释放横幅与间距的占位');
+          assert.ok(Math.abs(final - initial) < 1, '移除下方通知时顶边保持不动');
           assert.equal(samples.at(-1).count, scenario === 'concurrent' ? 1 : 2);
-          const between = samples.filter(({ y }) => y > initial + 1 && y < final - 1);
+          const between = samples.filter(
+            ({ x }) => x !== null && x > samples[0].x + 1 && x < width,
+          );
           if (reducedMotion === 'no-preference') {
-            assert.ok(between.length >= 3, `${scenario}: 上方横幅应经过多个中间位置，不能跳落`);
-            const removed = samples.findIndex(({ count }) => count < 3);
+            assert.ok(between.length >= 3, '通知应连续向右滑出');
             assert.ok(
-              Math.abs(samples[removed].y - samples[removed - 1].y) < 3,
-              `实际移除 DOM 时不应再次跳动 ${JSON.stringify({
-                scenario,
-                width,
-                theme,
-                samples: samples.slice(removed - 2, removed + 1),
-              })}`,
+              between.every((s) => Math.abs(s.targetY - samples[0].targetY) < 1),
+              '滑出时保持纵坐标',
             );
+            if (scenario === 'middle-expanded') {
+              const end = samples.at(-1).lastY;
+              assert.ok(samples[0].lastY - end > 20);
+              assert.ok(
+                samples.filter((s) => s.lastY < samples[0].lastY - 1 && s.lastY > end + 1).length >=
+                  3,
+                '滑出后再平滑收拢间距',
+              );
+            }
           } else {
-            assert.equal(between.length, 0, '减少动态效果时不播放空间移动动画');
+            assert.equal(between.length, 0, '减少动态效果时不播放滑动动画');
           }
           const box = await page.locator('.weq-toast').first().boundingBox();
           assert.ok(box.x >= 0 && box.x + box.width <= width, '横幅不得超出屏幕');

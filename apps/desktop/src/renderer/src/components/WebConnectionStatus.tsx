@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { WifiOff } from 'lucide-react';
 import { useWebConnection } from '../state/webConnection';
-import { useToastApi } from './Toast.shared';
-import { useNotificationPolicy, publishNotificationSystem } from '../lib/notificationPolicy';
+import { useToast, useToastApi } from './Toast.shared';
+import {
+  dismissNotificationSystem,
+  publishNotificationSystem,
+  useNotificationPolicy,
+} from '../lib/notificationPolicy';
 import { notificationSource } from '../lib/notificationNavigation.shared';
 import { webAvatarCache } from '../lib/webAvatarCache';
 import { isRemoteClient } from '../lib/remoteClient';
@@ -50,9 +54,9 @@ export function WebConnectionStatus() {
     return () => {
       window.removeEventListener('weq-remote-connection', changed);
       window.removeEventListener('weq-remote-shell-ready', changed);
-      notificationToast.resolve(NOTICE_KEY);
+      useToast.getState().resolve(NOTICE_KEY, { system: false });
     };
-  }, [notificationToast]);
+  }, []);
 
   useEffect(() => {
     if (!nativeState) return;
@@ -121,8 +125,21 @@ export function WebConnectionStatus() {
   }, [nativeState, status]);
 
   useEffect(() => {
-    if (visible && !nativeState && status === 'reconnecting')
-      publishNotificationSystem('connection', '与电脑的连接已中断', '正在重新连接电脑…');
+    if (visible && !nativeState && status === 'reconnecting') {
+      publishNotificationSystem(
+        'connection',
+        '与电脑的连接已中断',
+        '正在重新连接电脑…',
+        undefined,
+        undefined,
+        {
+          dismissKey: NOTICE_KEY,
+          containsPrivateContent: false,
+        },
+      );
+    } else if (!nativeState && status === 'connected') {
+      dismissNotificationSystem(NOTICE_KEY);
+    }
   }, [visible, nativeState, status]);
 
   if (!banner || !visible || status === 'connected') return null;

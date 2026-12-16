@@ -59,6 +59,8 @@ export interface AntiRecallConfig {
    * switching back to `'selected'` restores the prior selection.
    */
   mode: 'selected' | 'all';
+  /** 拦截后在本机 QQ 补插提示。 */
+  recallTip?: boolean;
   /** Conversations the user chose to protect (used when `mode === 'selected'`). */
   targets: AntiRecallTarget[];
   /** 旧版通知总开关；宿主接入统一渠道后由当前渠道决定。 */
@@ -126,6 +128,10 @@ export interface AntiRecallOptions {
   onArchiveChanged?: (message: GapFetchedMessage) => void;
   preferences?: PreferencePersistence<AntiRecallConfig>;
   notificationsEnabled?: () => boolean;
+  /** 可选自定义撤回通知范围判断；省略时回退至旧 `config.notifyTargets` 白名单。 */
+  shouldNotify?: (event: RecallNotifyEvent, config: AntiRecallConfig) => boolean | Promise<boolean>;
+  /** 可选判断当前是否存在可能触发撤回通知的目标；省略时检查 `config.notifyTargets.length > 0`。 */
+  hasNotificationTargets?: (config: AntiRecallConfig) => boolean;
   onObservedRecall?: (event: RecallNotifyEvent) => void;
   /**
    * Raised for every newly-recorded recall in a conversation whose notification
@@ -137,6 +143,7 @@ export interface AntiRecallOptions {
 
 const DEFAULT_CONFIG: AntiRecallConfig = {
   enabled: false,
+  recallTip: false,
   mode: 'all',
   method: 'database',
   targets: [],
@@ -217,6 +224,7 @@ export class AntiRecallService {
       normalize: (raw) => {
         const parsed = (raw ?? {}) as Partial<AntiRecallConfig>;
         return {
+          recallTip: parsed.recallTip === true,
           enabled: parsed.enabled === true,
           mode:
             parsed.mode === 'selected' || parsed.mode === 'all' ? parsed.mode : DEFAULT_CONFIG.mode,
@@ -320,11 +328,24 @@ export class AntiRecallService {
     if (this.deliveredRecalls.size > 10000)
       this.deliveredRecalls.delete(this.deliveredRecalls.values().next().value!);
     this.opts.onObservedRecall?.(event);
-    if (
-      this.config.notifyTargets.includes(notifyKey(event.kind, event.conv)) &&
-      this.notificationsEnabled(this.config)
-    )
+    if (!this.notificationsEnabled(this.config)) return;
+    const matched = this.opts.shouldNotify
+      ? this.opts.shouldNotify(event, this.config)
+      : this.config.notifyTargets.includes(notifyKey(event.kind, event.conv));
+    if (matched instanceof Promise) {
+      void matched
+        .then((ok) => {
+          if (ok) this.opts.onRecall?.(event);
+        })
+        .catch((error: unknown) => {
+          logger.debug('anti-recall notify filter failed', {
+            event: 'anti-recall-notify-filter-failed',
+            ...logErrorContext(error),
+          });
+        });
+    } else if (matched) {
       this.opts.onRecall?.(event);
+    }
   }
 
   /** Current config + live trigger state + whether QQ is running. */
@@ -666,6 +687,10 @@ export class AntiRecallService {
     this.monitor = null;
   }
 
+  private tipSelfUid() {
+    return this.config.recallTip ? (this.session.selfUid ?? '') : undefined;
+  }
+
   private desiredTriggers() {
     const config = this.config;
     const enabled = config.enabled && (config.method ?? 'database') === 'database';
@@ -678,7 +703,7 @@ export class AntiRecallService {
     if (this.ruleSnapshot?.installed === installed && this.ruleSnapshot.config === this.config)
       return this.ruleSnapshot.rules;
     const { targets, all } = this.desiredTriggers();
-    const rules = compareAntiRecallRules(installed, targets, all);
+    const rules = compareAntiRecallRules(installed, targets, all, this.tipSelfUid());
     this.ruleSnapshot = { installed, config: this.config, rules };
     return rules;
   }
@@ -753,6 +778,7 @@ export class AntiRecallService {
   async applyTriggers(
     action: AntiRecallTriggerAction,
     expectedRevision = this.triggerRevision,
+    recallTip?: boolean,
   ): Promise<AntiRecallStatus> {
     if (this.opts.readOnly) throw new Error('离线快照不能修改防撤回触发器。');
     if (this.applying) throw new Error('正在修改防撤回触发器。');
@@ -765,6 +791,8 @@ export class AntiRecallService {
     const signal = this.lifetimeAbort.signal;
     signal.throwIfAborted();
     assertDatabaseWritable(this.session.msgDbPath);
+    if (recallTip !== undefined && action === 'install')
+      this.saveProtection({ ...this.config, recallTip });
     this.applying = true;
     this.error = '';
     this.triggerWrite = withDatabasePriority(
@@ -777,9 +805,15 @@ export class AntiRecallService {
             signal.throwIfAborted();
             assertDatabaseWritable(this.session.msgDbPath);
             let qqPid: number | null = null;
-            const result = await db.reconcile(targets, all, () => {
-              qqPid = this.qqPid();
-            });
+            const result = await db.reconcile(
+              targets,
+              all,
+              () => {
+                qqPid = this.qqPid();
+              },
+              undefined,
+              this.tipSelfUid(),
+            );
             this.installed = result.installed;
             if (result.changed && qqPid !== null && this.qqPid() === qqPid)
               this.restartQqPid = qqPid;
@@ -883,8 +917,10 @@ export class AntiRecallService {
   private async drainRecalls(reads: AbortController): Promise<void> {
     if (!this.monitorCurrent(reads)) return;
     const config = this.config;
-    if (!config.enabled && (!config.notifyTargets.length || !this.notificationsEnabled(config)))
-      return;
+    const hasTargets = this.opts.hasNotificationTargets
+      ? this.opts.hasNotificationTargets(config)
+      : config.notifyTargets.length > 0;
+    if (!config.enabled && (!hasTargets || !this.notificationsEnabled(config))) return;
     if (this.recallBaseline) await this.recallBaseline;
     if (!this.monitorCurrent(reads)) return;
     // 只读包装复用账号连接；close 会关闭同库其他读者的 native 缓存。

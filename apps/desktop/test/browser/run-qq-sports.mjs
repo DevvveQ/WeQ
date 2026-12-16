@@ -57,7 +57,8 @@ try {
   await page.goto(
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/self-profile.html`,
   );
-  await page.getByRole('button', { name: 'QQ 运动', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'QQ 运动', exact: true }).count(), 0);
+  await page.getByTitle('查看并上报今日步数', { exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'QQ 运动', exact: true });
   await dialog.waitFor();
   const input = dialog.getByLabel('上报今日步数', { exact: true });

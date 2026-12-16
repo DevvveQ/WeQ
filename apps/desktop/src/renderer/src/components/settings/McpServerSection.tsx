@@ -205,7 +205,9 @@ export function McpServerSection(): ReactElement {
       utils.bootstrap.getOverviewStatus.invalidate(),
       !remote ? clientConfig.refetch() : undefined,
       !remote ? agentTargets.refetch() : undefined,
-      data?.sharedService && !IS_WEB ? utils.bootstrap.getMcpAccountGrants.invalidate() : undefined,
+      data?.sharedService && !remote && !IS_WEB
+        ? utils.bootstrap.getMcpAccountGrants.invalidate()
+        : undefined,
     ]);
   }
 
@@ -305,7 +307,9 @@ export function McpServerSection(): ReactElement {
         pushToast({
           tone: errors.length ? 'error' : 'success',
           title: parts.length ? `安装完成（${parts.join('，')}）` : '安装完成',
-          message: '重启 AI 客户端后即可在对话中调用 WeQ 工具。',
+          message: data?.sharedService
+            ? '请确认默认令牌已授权需要的账号，再重启 AI 客户端。'
+            : '重启 AI 客户端后即可在对话中调用 WeQ 工具。',
         });
       }
     } catch (e) {
@@ -347,7 +351,9 @@ export function McpServerSection(): ReactElement {
             remote
               ? '修改后在连接的电脑上生效。'
               : data && !token
-                ? '首次启用会自动生成默认令牌。'
+                ? data.sharedService && !IS_WEB
+                  ? '首次启用会生成默认令牌。接着选择要授权的账号，最后复制配置或安装客户端。'
+                  : '首次启用会自动生成默认令牌。'
                 : data?.sharedService
                   ? '整台电脑共用一个入口，各 MCP 会话独立选择账号。'
                   : '打开账号后开始监听。'
@@ -422,7 +428,7 @@ export function McpServerSection(): ReactElement {
         />
       </Card>
 
-      {data?.sharedService && !IS_WEB && (
+      {data?.sharedService && !remote && !IS_WEB && (
         <McpAccountAccess active={active} hasDefaultToken={Boolean(token)} />
       )}
 
@@ -688,6 +694,10 @@ function McpAccountAccess({
 }) {
   const access = trpc.bootstrap.getMcpAccountGrants.useQuery(undefined, { enabled: active });
   const accounts = access.data?.accounts;
+  const current = accounts?.find((account) => account.configId === access.data?.currentConfigId);
+  const primary = access.data?.grants.find((grant) => grant.primary);
+  const authorized =
+    primary && accounts?.filter((account) => primary.configIds.includes(account.configId));
   const acting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [label, setLabel] = useState('');
@@ -730,14 +740,19 @@ function McpAccountAccess({
     }
   }
 
+  const updating = busy || access.isFetching || Boolean(access.error);
+  const setPermission = (id: string, configId: string, permission: McpAccountPermission) =>
+    act(() => client.bootstrap.setMcpAccountGrant.mutate({ id, configId, permission }));
+
   if (!hasDefaultToken && grants.size === 0 && !access.error) return null;
 
   return (
     <div className="weq-set-mcp-access">
       <Card
+        settingId="mcp-account-access"
         title="令牌可访问的账号"
         icon={<UserRoundCheck size={15} strokeWidth={1.8} />}
-        desc="为每个令牌设置各账号的权限。「读取和操作」还允许通过 MCP 发送消息和执行 QQ 在线操作。修改后，相关客户端需重新连接。"
+        desc="为每个令牌设置各账号的权限。「读取和操作」还允许通过 MCP 发送消息和执行 QQ 在线操作。"
       >
         {access.error ? (
           <QueryError
@@ -747,6 +762,51 @@ function McpAccountAccess({
             onRetry={() => void access.refetch()}
           />
         ) : null}
+        {!access.error &&
+          hasDefaultToken &&
+          (!primary || !accounts ? (
+            access.isFetching || access.isLoading ? (
+              <p className="weq-set-note" role="status">
+                正在读取默认令牌的账号权限…
+              </p>
+            ) : (
+              <QueryError
+                message="未读取到默认令牌的授权信息。"
+                retryLabel="重新读取 MCP 授权"
+                retrying={false}
+                onRetry={() => void access.refetch()}
+              />
+            )
+          ) : authorized?.length ? (
+            <p className="weq-set-note" role="status">
+              默认令牌已授权 {authorized.length} 个账号数据源。修改权限后，请重新连接客户端。
+            </p>
+          ) : !accounts.length ? (
+            <p className="weq-set-note" role="status">
+              还没有可授权的账号。请先在 WeQ 添加账号或导入静态备份。
+            </p>
+          ) : (
+            <Row
+              label="默认令牌尚未授权任何账号"
+              desc={
+                current
+                  ? `可先允许客户端只读访问当前账号 ${current.displayName}（${current.uin}${current.static ? ' · 静态备份' : ''}）的聊天记录。也可在下方分别设置权限。`
+                  : '请在下方选择账号并设置权限。只查询聊天记录时，选择「只读」即可。'
+              }
+              control={
+                current ? (
+                  <button
+                    type="button"
+                    className="weq-set-btn weq-set-btn-sm"
+                    disabled={updating}
+                    onClick={() => void setPermission(primary.id, current.configId, 'read')}
+                  >
+                    只读授权当前账号
+                  </button>
+                ) : undefined
+              }
+            />
+          ))}
         {Array.from(grants.values(), (grant) => {
           const created = createdById.get(grant.id);
           return (
@@ -795,7 +855,7 @@ function McpAccountAccess({
                       <SegmentedControl<McpAccountPermission>
                         label={`${grant.label} · ${displayName}（${accountDesc}）权限`}
                         value={permission}
-                        disabled={busy}
+                        disabled={updating}
                         options={[
                           { value: 'none', label: '不授权' },
                           { value: 'read', label: '只读' },
@@ -803,13 +863,7 @@ function McpAccountAccess({
                         ]}
                         onChange={(nextPermission) => {
                           if (nextPermission === permission) return;
-                          void act(() =>
-                            client.bootstrap.setMcpAccountGrant.mutate({
-                              id: grant.id,
-                              configId,
-                              permission: nextPermission,
-                            }),
-                          );
+                          void setPermission(grant.id, configId, nextPermission);
                         }}
                       />
                     }

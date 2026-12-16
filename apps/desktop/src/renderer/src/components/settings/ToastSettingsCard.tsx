@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNumericSettingDraft } from './useNumericSettingDraft';
 import { Bell } from 'lucide-react';
 import { AutoSave } from './AutoSave';
@@ -6,11 +6,19 @@ import {
   DEFAULT_TOAST_DURATIONS,
   isToastDuration,
   MAX_TOAST_DURATION_SECONDS,
+  normalizeToastDirection,
   TOAST_TIMED_KINDS,
+  type ToastDirection,
   type ToastTimedKind,
 } from '@weq/service/toast-settings';
 import { trpc } from '../../trpc/client';
+import {
+  changePreference,
+  preferenceValue,
+  useClientPreferences,
+} from '../../lib/clientPreferences';
 import { useToast } from '../Toast.shared';
+import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row } from './controls';
 import { useTabActive } from '../RetainedTabs.shared';
 import '../../styles/notification-settings.css';
@@ -21,6 +29,11 @@ const durationLabels: Record<ToastTimedKind, string> = {
   message: '消息通知停留时长',
 };
 
+const DIRECTION_OPTIONS: { value: ToastDirection; label: string }[] = [
+  { value: 'top-to-bottom', label: '从上到下' },
+  { value: 'bottom-to-top', label: '从下到上' },
+];
+
 export function ToastSettingsCard() {
   const active = useTabActive();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
@@ -30,12 +43,41 @@ export function ToastSettingsCard() {
   });
   const mutation = trpc.bootstrap.setToastDuration.useMutation();
   const utils = trpc.useUtils();
+  const direction = useClientPreferences(() =>
+    normalizeToastDirection(preferenceValue('toastDirection')),
+  );
+  const [savingDirection, setSavingDirection] = useState(false);
+  const [directionError, setDirectionError] = useState('');
   const saved = settings.data?.toastDurations ?? DEFAULT_TOAST_DURATIONS;
   useEffect(() => {
     if (settings.data?.toastDurations) useToast.getState().setDurations(saved);
   }, [saved, settings.data?.toastDurations]);
   return (
-    <Card title="应用内横幅提醒" icon={<Bell size={15} />}>
+    <Card title="应用内横幅提醒" icon={<Bell size={15} />} resetId="toast">
+      <Row
+        settingId="toast-direction"
+        label="横幅排列方向"
+        desc="从上到下在右上角向下排列；从下到上在右下角向上堆叠"
+        control={
+          <SegmentedControl
+            label="横幅排列方向"
+            value={direction}
+            options={DIRECTION_OPTIONS}
+            disabled={savingDirection}
+            onChange={(next) => {
+              if (next === direction) return;
+              setSavingDirection(true);
+              setDirectionError('');
+              void changePreference('toastDirection', next)
+                .catch((reason: unknown) =>
+                  setDirectionError(reason instanceof Error ? reason.message : String(reason)),
+                )
+                .finally(() => setSavingDirection(false));
+            }}
+          />
+        }
+      />
+      {directionError && <p role="alert">{directionError}</p>}
       {TOAST_TIMED_KINDS.map((kind) => (
         <DurationRow
           key={kind}

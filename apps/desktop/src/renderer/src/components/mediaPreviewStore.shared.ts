@@ -1,8 +1,39 @@
+import { createContext } from 'react';
 import { create } from 'zustand';
+import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
 import type { MediaPreviewOptions } from './mediaPreviewTypes';
 
+export type PreviewWindowHeaderState = {
+  title: string;
+  count?: string;
+};
+
+export const MediaPreviewWindowHeaderContext = createContext<
+  ((next: PreviewWindowHeaderState) => void) | null
+>(null);
+
+export function formatPreviewWindowTitle(title: string, count?: string): string {
+  const trimmedTitle = title.trim();
+  const trimmedCount = count?.trim();
+  if (!trimmedTitle) return trimmedCount || IMAGE_PREVIEW_WINDOW.title;
+  return trimmedCount ? `${trimmedTitle} · ${trimmedCount}` : trimmedTitle;
+}
+
+export function initialPreviewWindowHeader(session?: PreviewSession): PreviewWindowHeaderState {
+  if (!session) return { title: IMAGE_PREVIEW_WINDOW.title };
+  const index = session.initialKey
+    ? session.items.findIndex((item) => item.key === session.initialKey)
+    : (session.initialIndex ?? 0);
+  const safeIndex = index >= 0 && index < session.items.length ? index : 0;
+  const item = session.items[safeIndex];
+  if (!item) return { title: session.label ?? '媒体预览' };
+  const title = item.title || session.label || (item.kind === 'image' ? '图片预览' : '视频预览');
+  const count = `${safeIndex + 1} / ${session.items.length}${item.isLivePhoto ? ' · 实况' : ''}`;
+  return { title, count };
+}
+
 type OpenMediaPreviewOptions = Omit<MediaPreviewOptions, 'onClose'> & { onClose?: () => void };
-type Session = MediaPreviewOptions & { id: number };
+export type PreviewSession = MediaPreviewOptions & { id: number; detached: boolean };
 export type PreviewComponent = typeof import('./MediaPreview').MediaPreview;
 export let loadedPreview: PreviewComponent | undefined;
 let pendingPreview: Promise<PreviewComponent> | undefined;
@@ -21,7 +52,7 @@ export function loadPreview() {
 
 const createPreviewSessions = () => ({
   sequence: 0,
-  store: create<{ sessions: Map<Document, Session> }>(() => ({ sessions: new Map() })),
+  store: create<{ sessions: Map<Document, PreviewSession> }>(() => ({ sessions: new Map() })),
 });
 
 // 等待手动重载时，新旧入口模块可能共存，必须与预览宿主共用会话状态。
@@ -60,8 +91,13 @@ export function openMediaPreview(options: OpenMediaPreviewOptions) {
   closeMediaPreview(owner);
   const id = ++previewSessions.sequence;
   const sessions = new Map(usePreviews.getState().sessions);
+  const first = options.initialKey
+    ? options.items.find((item) => item.key === options.initialKey)
+    : options.items[options.initialIndex ?? 0];
   sessions.set(owner, {
     ...options,
+    // 打开时确定窗口归属，翻页、刷新列表和切换到视频都不迁移预览。
+    detached: owner === document && first?.kind === 'image' && options.active !== false,
     items: options.items.map((item) =>
       item.saveSource !== undefined || item.load || item.originalImage
         ? item

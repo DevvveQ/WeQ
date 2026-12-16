@@ -1,5 +1,6 @@
-import { open, readFile, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { bounded } from '@weq/network';
 import { sniffImageExt } from '@weq/service';
 import { imageMetadata, imageProcessor } from './image_processor';
@@ -7,12 +8,85 @@ import { createImagePreviewer } from './image_preview';
 import { fileResponse, mimeOf } from './file_response';
 import { matchesIfNoneMatch } from './protocol_response';
 
-const preview = createImagePreviewer({ preserveAnimation: true });
-const reducedPreview = createImagePreviewer();
+const preview = createImagePreviewer({
+  preserveAnimation: true,
+  maxConcurrent: 4,
+  maxCacheEntries: 256,
+  maxCacheBytes: 32 * 1024 * 1024,
+});
+const reducedPreview = createImagePreviewer({
+  maxConcurrent: 4,
+  maxCacheEntries: 128,
+  maxCacheBytes: 16 * 1024 * 1024,
+});
 const MAX_ANIMATED_BYTES = 8 * 1024 * 1024;
 const MAX_ANIMATED_FRAME_PIXELS = 4 * 1024 * 1024;
 const MAX_FALLBACK_BYTES = 32 * 1024 * 1024;
 const MAX_FALLBACK_ANIMATED_BYTES = 8 * 1024 * 1024;
+const DISK_CACHE_MAX_ENTRIES = 2000;
+const DISK_CACHE_MAX_BYTES = 128 * 1024 * 1024;
+const DISK_CACHE_PRUNE_INTERVAL = 64;
+let diskCacheWrites = 0;
+let diskCacheSeq = 0;
+let diskCachePruning = false;
+let diskCacheDirReady: string | undefined;
+
+async function pruneDiskThumbCache(dir: string): Promise<void> {
+  if (diskCachePruning) return;
+  diskCachePruning = true;
+  try {
+    const names = await readdir(dir);
+    const files: Array<{ path: string; size: number; mtimeMs: number }> = [];
+    let totalBytes = 0;
+    for (const name of names) {
+      if (!name.endsWith('.webp')) continue;
+      const full = join(dir, name);
+      try {
+        const st = await stat(full);
+        if (!st.isFile()) continue;
+        files.push({ path: full, size: st.size, mtimeMs: st.mtimeMs });
+        totalBytes += st.size;
+      } catch {
+        // 并发删除的文件忽略。
+      }
+    }
+    if (files.length <= DISK_CACHE_MAX_ENTRIES && totalBytes <= DISK_CACHE_MAX_BYTES) return;
+    files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let count = files.length;
+    for (const file of files) {
+      if (count <= DISK_CACHE_MAX_ENTRIES && totalBytes <= DISK_CACHE_MAX_BYTES) break;
+      try {
+        await unlink(file.path);
+        count--;
+        totalBytes -= file.size;
+      } catch {
+        // 忽略并发清理冲突。
+      }
+    }
+  } catch {
+    // 清理失败不影响主流程。
+  } finally {
+    diskCachePruning = false;
+  }
+}
+
+function writeDiskThumbCache(dir: string, file: string, data: Uint8Array): void {
+  void (async () => {
+    const tmp = `${file}.${process.pid}.${++diskCacheSeq}.tmp`;
+    try {
+      if (diskCacheDirReady !== dir) {
+        await mkdir(dir, { recursive: true });
+        diskCacheDirReady = dir;
+      }
+      await writeFile(tmp, data);
+      await rename(tmp, file);
+      if (++diskCacheWrites % DISK_CACHE_PRUNE_INTERVAL === 0) void pruneDiskThumbCache(dir);
+    } catch {
+      if (diskCacheDirReady === dir) diskCacheDirReady = undefined;
+      await unlink(tmp).catch(() => {});
+    }
+  })();
+}
 // 外层跟随图片框尺寸，内层按比例容纳文案，竖图使用 cover 时也不会裁字。
 const PREVIEW_UNAVAILABLE = `<svg xmlns="http://www.w3.org/2000/svg">
   <rect width="100%" height="100%" fill="#e5e7eb"/>
@@ -67,6 +141,7 @@ export async function chatImageResponse(
   reduced = false,
   scope?: string,
   scopedUrl = false,
+  cacheDir?: string | null,
 ): Promise<Response> {
   const signal = request?.signal;
   const currentRequest = () => {
@@ -100,6 +175,35 @@ export async function chatImageResponse(
     currentRequest();
     if (etag && matchesIfNoneMatch(request?.headers.get('if-none-match') ?? null, etag))
       return new Response(null, { status: 304, headers });
+    const resolvedCacheDir = cacheDir || null;
+    const cacheFile = resolvedCacheDir
+      ? join(
+          resolvedCacheDir,
+          `${createHash('sha256')
+            .update(
+              JSON.stringify([1, path, reduced, info.ino, info.size, info.mtimeMs, info.ctimeMs]),
+            )
+            .digest('hex')
+            .slice(0, 32)}.webp`,
+        )
+      : null;
+    if (cacheFile) {
+      try {
+        const cached = await readFile(cacheFile, { signal });
+        currentRequest();
+        if (cached.byteLength > 0) {
+          return new Response(new Uint8Array(cached), {
+            headers: {
+              ...headers,
+              'Content-Type': 'image/webp',
+              'Content-Length': String(cached.byteLength),
+            },
+          });
+        }
+      } catch (cacheError) {
+        if (signal?.aborted) throw cacheError;
+      }
+    }
     const pending = (reduced ? reducedPreview : preview)(async () => {
       currentRequest();
       // 解码队列等待期间，QQ 可能用更大的原图替换同一路径。
@@ -111,13 +215,15 @@ export async function chatImageResponse(
     const output = await (signal ? bounded(pending, signal) : pending);
     currentRequest();
     // 缩略图生成期间文件可能被 QQ 替换；不能把新内容标为旧版本。
-    const current = etag ? await stat(path) : info;
+    const current = etag || cacheFile ? await stat(path) : info;
     currentRequest();
     const unchanged =
       current.ino === info.ino &&
       current.size === info.size &&
       current.mtimeMs === info.mtimeMs &&
       current.ctimeMs === info.ctimeMs;
+    if (unchanged && resolvedCacheDir && cacheFile && output.byteLength > 0)
+      writeDiskThumbCache(resolvedCacheDir, cacheFile, output);
     return new Response(new Uint8Array(output), {
       headers: {
         ...(unchanged ? headers : { 'Cache-Control': 'no-store' }),

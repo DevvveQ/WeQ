@@ -1,4 +1,5 @@
 import { FormSelect } from '../FormSelect';
+import { reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
 import type { ReactNode } from 'react';
 import type { AgentLabModelSelection } from '@weq/agentlab/model-selection';
 import { AiImagePreferenceSetting } from './AiImageSettings';
@@ -28,7 +29,8 @@ export function ConversationModelSettings({
   const { findModel } = useConversationModels();
   const selectedModel = findModel(model);
   const declared = selectedModel?.reasoningEfforts;
-  const efforts = [...new Set(['off', ...(declared ?? [])])];
+  const options = assistant ? reasoningEffortOptions(selectedModel) : (declared ?? []);
+  const efforts = [...new Set(['off', ...options])];
   const storedEffort = !efforts.includes(effort);
   const usesStoredEffort = assistant && selectedModel && declared === undefined;
   const label = assistant ? '默认思考强度' : '思考强度';

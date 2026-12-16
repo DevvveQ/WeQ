@@ -81,7 +81,8 @@ describe('操作图标的一致性', () => {
     );
     try {
       const nav = f.host.querySelector('nav[aria-label="设置页面"]')!;
-      const buttons = [...nav.querySelectorAll('button')];
+      expectIcon(nav.querySelector('button[aria-label="搜索设置"]'));
+      const buttons = [...nav.querySelectorAll('button.weq-settings-nav-item')];
       const labels = buttons.map((button) => button.textContent);
       const pages = SETTINGS_NAV_GROUPS.flatMap(({ sections }) =>
         sections.map((page) => SETTINGS_PAGE_LABELS[page]),
@@ -90,7 +91,7 @@ describe('操作图标的一致性', () => {
       expect(new Set(labels)).toEqual(new Set(pages));
       const resourceLoading = labels.indexOf(SETTINGS_PAGE_LABELS['resource-loading']);
       expect(labels[resourceLoading + 1]).toBe(SETTINGS_PAGE_LABELS['data-saver']);
-      for (const button of buttons) expectIcon(button);
+      for (const button of buttons) expectIcon(button.querySelector('.weq-set-head-icon'));
     } finally {
       f.dispose();
     }

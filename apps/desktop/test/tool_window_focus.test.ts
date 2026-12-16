@@ -110,9 +110,18 @@ function nativeWindow() {
   const win = {
     isDestroyed: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
+    isMaximized: vi.fn(() => false),
+    minimize: vi.fn(),
+    maximize: vi.fn(),
+    unmaximize: vi.fn(),
+    close: vi.fn(),
     restore: vi.fn(),
     show: vi.fn(),
     focus: vi.fn(),
+    webContents: {
+      isDestroyed: vi.fn(() => false),
+      focus: vi.fn(),
+    },
     once: vi.fn((_event: 'closed', listener: () => void) => {
       closed = listener;
     }),
@@ -129,10 +138,14 @@ it('重复打开由主进程恢复最小化原窗，显示后再聚焦，不改�
   expect(win.restore).toHaveBeenCalledOnce();
   expect(win.show).toHaveBeenCalledOnce();
   expect(win.focus).toHaveBeenCalledOnce();
+  expect(win.webContents.focus).toHaveBeenCalledOnce();
   expect(win.restore.mock.invocationCallOrder[0]).toBeLessThan(
     win.show.mock.invocationCallOrder[0]!,
   );
   expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(win.focus.mock.invocationCallOrder[0]!);
+  expect(win.focus.mock.invocationCallOrder[0]).toBeLessThan(
+    win.webContents.focus.mock.invocationCallOrder[0]!,
+  );
 });
 
 it('已显示的后台原窗仍显示并聚焦，不调用还原', () => {
@@ -178,6 +191,23 @@ it('关窗移除登记，旧窗口迟到关闭不删除替代窗口，父窗关�
   registry.register(1, 'weq-compose', first.win);
   registry.clear(1);
   expect(registry.focus(1, 'weq-compose')).toBe(false);
+});
+
+it('主进程按父窗口与工具名响应最小化、最大化切换与关闭操作', () => {
+  const registry = createToolWindowRegistry();
+  const { win } = nativeWindow();
+  registry.register(1, 'weq-image-preview', win);
+  expect(registry.control(1, 'weq-image-preview', 'minimize')).toBe(true);
+  expect(win.minimize).toHaveBeenCalledOnce();
+  expect(registry.control(1, 'weq-image-preview', 'toggle-maximize')).toBe(true);
+  expect(win.maximize).toHaveBeenCalledOnce();
+  win.isMaximized.mockReturnValue(true);
+  expect(registry.control(1, 'weq-image-preview', 'toggle-maximize')).toBe(true);
+  expect(win.unmaximize).toHaveBeenCalledOnce();
+  expect(registry.control(1, 'weq-image-preview', 'close')).toBe(true);
+  expect(win.close).toHaveBeenCalledOnce();
+  expect(registry.control(1, 'weq-image-preview', 'unknown')).toBe(false);
+  expect(registry.control(2, 'weq-image-preview', 'close')).toBe(false);
 });
 
 it.each([true, false])('复用工具窗口保留文档，原生桥接可用=%s', async (native) => {

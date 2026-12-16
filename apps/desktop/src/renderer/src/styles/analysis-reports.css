@@ -201,3 +201,14 @@ html[data-theme='dark'] .weq-analysis-reports-toolbar .weq-select-trigger {
 .weq-analysis-reports-placeholder .weq-set-btn {
   flex: none;
 }
+
+html[data-component-style='yunli'] .weq-analysis-reports-toolbar {
+  padding: 8px;
+  border: 0;
+  background: color-mix(in srgb, var(--weq-fg-primary) 3%, transparent);
+  margin: 0 12px 8px;
+  border-radius: var(--weq-radius-card);
+}
+html[data-component-style='yunli'] .weq-analysis-reports-search {
+  min-height: 36px;
+}

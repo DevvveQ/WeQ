@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -10,7 +12,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { AlertTriangle, ArrowLeft, ChevronRight, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronRight, Search, X } from 'lucide-react';
 import { z } from 'zod/v3';
 import { settingFeatureAllowed } from '../../../shared/feature_access';
 import { useMobileBack, mobileBack } from '../hooks/useMobileNavigation';
@@ -45,6 +47,7 @@ import {
   type SettingsPageId,
 } from './settings/navigation';
 import { SettingsPageIcon } from './settings/pageIcons';
+import { preloadSettingsPage } from './settings/lazyPages';
 import type { SettingsSearchTarget } from './settings/searchTarget';
 import '../styles/settings-responsive.css';
 import '../styles/settings-navigation.css';
@@ -52,6 +55,7 @@ import '../styles/mobile-web.css';
 import '../styles/app-search.css';
 
 const DEFAULT_SETTINGS_PAGE: SettingsPageId = 'overview';
+const SettingsSearchResults = lazy(() => import('./settings/SettingsSearchResults'));
 
 export type SettingsWorkspaceProps = {
   open: boolean;
@@ -171,6 +175,17 @@ function SettingsContent({
   const locked = useAppLock((state) => state.locked);
   const singleColumn = useMobileWebLayout();
   const [nav, setNav] = useState<HTMLElement | null>(null);
+  const [query, setQuery] = useState<string | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searching = query !== null;
+  const keyword = query?.trim();
+  useEffect(() => {
+    if (searching) searchInput.current?.focus();
+  }, [searching, singleColumn]);
+  useEffect(() => {
+    if (!open) setQuery(null);
+  }, [open]);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(!singleColumn || hasExplicitTarget);
   const [detailFromDirectory, setDetailFromDirectory] = useState(!hasExplicitTarget);
   const [detailReturns, setDetailReturns] = useState<
@@ -228,6 +243,7 @@ function SettingsContent({
     (section: SettingsPageId, showMobileDetail: boolean, fromDirectory: boolean) => {
       if (!settingFeatureAllowed({ section }, surface)) section = DEFAULT_SETTINGS_PAGE;
       const apply = () => {
+        setQuery(null);
         if (section === 'model-usage')
           setLinkedTarget((current) => (current?.apiUsagePeriod ? null : current));
         setActiveId(section);
@@ -330,7 +346,9 @@ function SettingsContent({
         ? '关闭设置'
         : '返回';
   const back = () => {
-    if (previousDetail) {
+    if (searching) {
+      closeSearch();
+    } else if (previousDetail) {
       requestNavigation(() => {
         setDetailReturns((current) => current.slice(0, -1));
         setActiveId(previousDetail.page);
@@ -345,7 +363,7 @@ function SettingsContent({
     else requestNavigation(onClose);
   };
   useMobileBack(
-    Boolean(nav) && open && !closing && singleColumn && mobileDetailOpen,
+    Boolean(nav) && open && !closing && singleColumn && (mobileDetailOpen || searching),
     back,
     30,
     () => nav?.parentElement ?? null,
@@ -362,11 +380,71 @@ function SettingsContent({
 
   if (!open || closing) return null;
 
+  function closeSearch() {
+    setQuery(null);
+    requestAnimationFrame(() => searchButton.current?.focus());
+  }
+  function selectResult(result: ResolvedSettingsTarget) {
+    if (!settingFeatureAllowed(result, surface)) return;
+    requestNavigation(() => {
+      setQuery(null);
+      setLinkedTarget({ ...result, revision: Date.now() });
+      setActiveId(result.section);
+      setDetailReturns([]);
+      setDetailFromDirectory(true);
+      setMobileDetailOpen(true);
+    });
+  }
+  const directoryHeader = searching ? (
+    <div className="weq-settings-search" role="search">
+      <Search size={16} aria-hidden />
+      <input
+        ref={searchInput}
+        aria-label="搜索设置"
+        placeholder="搜索设置"
+        value={query}
+        maxLength={80}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeSearch();
+          } else if (event.key === 'Enter' || event.key === 'ArrowDown') {
+            const first = nav?.querySelector<HTMLButtonElement>('.weq-settings-results button');
+            if (!first) return;
+            event.preventDefault();
+            if (event.key === 'Enter') first.click();
+            else first.focus();
+          }
+        }}
+      />
+      <button type="button" aria-label="关闭搜索" onClick={closeSearch}>
+        <X size={17} aria-hidden />
+      </button>
+    </div>
+  ) : (
+    <>
+      {singleColumn ? <strong>设置</strong> : <h2 className="weq-settings-nav-title">设置</h2>}
+      <button
+        ref={searchButton}
+        className="weq-settings-search-open"
+        type="button"
+        aria-label="搜索设置"
+        title="搜索设置"
+        onClick={() => setQuery('')}
+      >
+        <Search size={singleColumn ? 22 : 17} aria-hidden />
+      </button>
+    </>
+  );
+
   return (
     <DraftCloseContext.Provider value={guard.drafts}>
       <WorkspacePage
         title="设置"
-        onClose={requestClose}
+        onClose={searching ? closeSearch : requestClose}
         onNavigate={onClose}
         onBack={back}
         standalone
@@ -390,13 +468,22 @@ function SettingsContent({
                 <ArrowLeft size={22} />
               </button>
             )}
-            <strong>设置</strong>
+            {singleColumn && !mobileDetailOpen ? directoryHeader : <strong>设置</strong>}
           </header>
           <nav ref={setNav} className="weq-settings-nav" aria-label="设置页面">
-            <div className="weq-settings-nav-heading">
-              <h2 className="weq-settings-nav-title">设置</h2>
-            </div>
-            <div className="weq-settings-nav-groups">
+            {!singleColumn && <div className="weq-settings-nav-heading">{directoryHeader}</div>}
+            {keyword && (
+              <div className="weq-settings-nav-groups weq-settings-results" key={keyword}>
+                <Suspense fallback={<p role="status">正在搜索…</p>}>
+                  <SettingsSearchResults
+                    keyword={keyword}
+                    surface={surface}
+                    onSelect={selectResult}
+                  />
+                </Suspense>
+              </div>
+            )}
+            <div className="weq-settings-nav-groups" hidden={Boolean(keyword)}>
               {SETTINGS_NAV_GROUPS.map(({ id, label, sections }) => {
                 const pages = sections.filter((page) =>
                   settingFeatureAllowed({ section: page }, surface),
@@ -414,9 +501,14 @@ function SettingsContent({
                             type="button"
                             className={`weq-settings-nav-item${page === activePage ? ' is-active' : ''}`}
                             aria-current={page === activePage ? 'page' : undefined}
+                            onPointerEnter={() => void preloadSettingsPage(page)}
+                            onFocus={() => void preloadSettingsPage(page)}
                             onClick={() => switchSection(page, true, true)}
                           >
-                            <span className="weq-settings-nav-icon" aria-hidden="true">
+                            <span
+                              className="weq-settings-nav-icon weq-set-head-icon"
+                              aria-hidden="true"
+                            >
                               <SettingsPageIcon page={page} />
                             </span>
                             <span className="weq-settings-nav-label">

@@ -2,6 +2,7 @@ import { act, createElement as h, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RegexResults } from '../src/renderer/src/components/search/RegexResults';
 import { ChatRecordsModal } from '../src/renderer/src/components/search/ChatRecordsModal';
 import {
   cloneChatUser,
@@ -885,6 +886,95 @@ it('会话搜索的消息菜单显示原消息元数据，引用和多选转发�
       '918',
       '920',
     ]);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('会话正则保留原始空格和转义，关闭后恢复普通关键字搜索', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  vi.useFakeTimers();
+  nativeReads.mockImplementation(() => ({ items: [], cursor: null, hasMore: false }));
+  try {
+    await act(async () => root.render(nativeRecords('')));
+    const input = document.querySelector<HTMLInputElement>('[aria-label="搜索本会话"]')!;
+    const toggle = document.querySelector<HTMLButtonElement>('[aria-label="正则搜索本会话"]')!;
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => changeInput(input, ' ^单号\\d+ '));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    const last = () =>
+      nativeReads.mock.calls.filter(([path]) => path === 'account.browseConversation').at(-1)?.[1]
+        .filter;
+    expect(last()).toMatchObject({ keyword: ' ^单号\\d+ ', regex: true });
+    const countBeforeInvalid = nativeReads.mock.calls.length;
+    await act(async () => changeInput(input, '['));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(nativeReads.mock.calls.length).toBe(countBeforeInvalid);
+    expect(document.body.textContent).toContain('正则表达式无效');
+    await act(async () => changeInput(input, ' ^单号\\d+ '));
+    await act(async () => toggle.click());
+    expect(last().keyword).toBe('^单号\\d+');
+    expect(last().regex).toBeFalsy();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('全局正则拦截无效语法，两类结果独立，可续查和打开原消息', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+  const open = vi.fn();
+  const panel = (pattern: string) => h(RegexResults, { pattern, binding, open, label: (id) => id });
+  vi.useFakeTimers();
+  nativeReads.mockImplementation((path, input) => {
+    expect(path).toBe('account.regexMessages');
+    expect(input).toMatchObject(binding);
+    return {
+      hits: [
+        {
+          kind: input.kind,
+          conv: '42',
+          msgId: input.before ? '2' : '1',
+          msgSeq: '7',
+          sendTime: 100,
+          before: 'A',
+          matched: '报告',
+          after: 'B',
+        },
+      ],
+      scanned: 100,
+      cursor: input.kind === 'group' && !input.before ? '22' : null,
+    };
+  });
+  try {
+    await act(async () => root.render(panel('[')));
+    expect(box.textContent).toContain('表达式无效');
+    expect(nativeReads).not.toHaveBeenCalled();
+    await act(async () => root.render(panel('报告')));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(360);
+    });
+    expect(box.querySelectorAll('mark')).toHaveLength(2);
+    await act(async () => box.querySelector<HTMLButtonElement>('.weq-set-btn')!.click());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(nativeReads.mock.lastCall?.[1]).toMatchObject({ kind: 'group', before: '22' });
+    expect(box.querySelectorAll('mark')).toHaveLength(3);
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-search-hit-key="group2"]')!.click(),
+    );
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'group', conv: '42', msgId: '2' }),
+    );
   } finally {
     act(() => root.unmount());
   }

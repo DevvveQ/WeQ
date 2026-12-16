@@ -146,3 +146,49 @@ it('忽略其他账号或已退出的 QQ 进程返回的在线状态，本地更
   expect(await service.confirmSelfStatus({ status: 30 })).toBe(true);
   expect(sendOidbPacket).toHaveBeenCalledTimes(2);
 });
+
+it('文字缺图标时保留文字，脏占位符不显示空分隔符', async () => {
+  let text = ' \ufffc\u200b ';
+  const service = new OnlineStatusService({
+    misc: {
+      getUserOnlineStatus: async (uid) => ({
+        uid,
+        uin: '1',
+        type: 11,
+        subType: 2000,
+        statusName: '在线 - ',
+        customStatus: { faceId: 0, faceType: 0, text },
+      }),
+    },
+  });
+  expect((await service.getOnlineStatus('u_peer'))?.displayStatus).toBe('在线');
+  text = '  摸鱼🎣 ';
+  expect((await service.getOnlineStatus('u_peer'))?.displayStatus).toBe('在线 - 摸鱼🎣');
+});
+
+it('好友缺失正文时合并同一在线查询，接受省略 faceType 的回复', async () => {
+  const sendOidbPacket = vi.fn(async () =>
+    Buffer.from('0a06755f70656572100b50d00f720512036e6577', 'hex'),
+  );
+  const service = new OnlineStatusService(
+    {
+      misc: {
+        getUserOnlineStatus: async (uid) => ({
+          uid,
+          uin: '2',
+          type: 10,
+          subType: 2000,
+          statusName: '在线 -',
+        }),
+      },
+    },
+    { nt: { sendOidbPacket, sendPacket: vi.fn() }, resolvePid: () => 2 },
+    { uid: 'u_self', uin: '1', isOnline: () => true },
+  );
+  const rows = await Promise.all([
+    service.getOnlineStatus('u_peer'),
+    service.getOnlineStatus('u_peer'),
+  ]);
+  expect(sendOidbPacket).toHaveBeenCalledTimes(1);
+  for (const row of rows) expect(row?.displayStatus).toBe('在线 - new');
+});

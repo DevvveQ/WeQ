@@ -87,7 +87,7 @@ export function createImageProcessor<Request extends object = ImageRequest>(
     child.on('error', (error) => {
       if (worker !== child) return;
       if (pending.size > 0) unavailable = `图片处理进程不可用（${error.message}）`;
-      close(error);
+      close(new Error(`图片处理进程不可用（${error.message}）`));
     });
     child.on('exit', (code, signal) => {
       if (worker !== child) return;
@@ -125,11 +125,16 @@ export function createImageProcessor<Request extends object = ImageRequest>(
         );
         pending.set(id, { resolve, reject, timer });
         child.send({ ...request, id }, (error) => {
-          if (error && worker === child) close(error);
+          if (error && worker === child) {
+            close(new Error(`图片处理进程连接已断开（${error.message}）`));
+          }
         });
       } catch (error) {
-        close(error instanceof Error ? error : new Error(String(error)));
-        reject(error);
+        const failure = new Error(
+          `图片处理进程发送失败（${error instanceof Error ? error.message : String(error)}）`,
+        );
+        close(failure);
+        reject(failure);
       }
     });
   }

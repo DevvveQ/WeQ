@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, mkdir, readFile, realpath, type rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -188,18 +189,12 @@ describe('macOS 退出后原位替换', () => {
     vi.stubEnv('ELECTRON_RUN_AS_NODE', '1');
     try {
       await replaceMacApp(plan);
-      let observation: string | undefined;
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        try {
-          observation = await readFile(receipt, 'utf8');
-          break;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-      }
-      expect(observation).toBeDefined();
-      expect(JSON.parse(observation!)).toEqual({
+      // 测试子进程写完回执就退出。等实际退出，避免并发测试下启动超过一秒或读到半份文件。
+      const child = fixture.spawn.mock.results[0]?.value as ChildProcess;
+      if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+      expect(child.exitCode).toBe(0);
+      const observation = await readFile(receipt, 'utf8');
+      expect(JSON.parse(observation)).toEqual({
         file: await realpath(join(plan.target, 'Contents/MacOS/weQ')),
         nodeMode: null,
       });

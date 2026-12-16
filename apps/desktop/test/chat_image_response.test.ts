@@ -139,3 +139,54 @@ it('多帧 GIF 仍返回动画，不能被小图优化变成静态首帧', async
   expect(output).toEqual(input);
   expect((await sharp(output).metadata()).pages).toBe(2);
 });
+
+it('传入磁盘缓存目录时持久化缩略图并在二次请求直接复用', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-chat-disk-cache-'));
+  roots.push(root);
+  const path = join(root, 'photo.jpg');
+  const cacheDir = join(root, 'thumbs');
+  const input = await sharp({
+    create: { width: 1200, height: 800, channels: 3, background: '#336699' },
+  })
+    .jpeg()
+    .toBuffer();
+  await writeFile(path, input);
+
+  const first = await chatImageResponse(
+    path,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    false,
+    cacheDir,
+  );
+  expect(first.headers.get('Content-Type')).toBe('image/webp');
+  const firstBytes = Buffer.from(await first.arrayBuffer());
+
+  // 等待后台落盘完成。
+  const { readdir } = await import('node:fs/promises');
+  let cachedFiles: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    try {
+      cachedFiles = (await readdir(cacheDir)).filter((name) => name.endsWith('.webp'));
+      if (cachedFiles.length > 0) break;
+    } catch {
+      // 目录尚未创建。
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  expect(cachedFiles.length).toBe(1);
+
+  const second = await chatImageResponse(
+    path,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    false,
+    cacheDir,
+  );
+  expect(second.headers.get('Content-Type')).toBe('image/webp');
+  expect(Buffer.from(await second.arrayBuffer())).toEqual(firstBytes);
+});

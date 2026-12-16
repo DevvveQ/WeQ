@@ -28,6 +28,7 @@ export interface QQWriteServices {
     AccountServices['accountWrite'],
     | 'friendRemark'
     | 'getFriendRemark'
+    | 'resolveRemarkGroupId'
     | 'groupRemark'
     | 'pin'
     | 'friendDisturb'
@@ -58,12 +59,15 @@ export interface QQWriteServices {
   profile: Pick<
     AccountServices['profile'],
     'getProfile' | 'getBuddy' | 'getSelfProfile' | 'invalidateSelfProfile' | 'profilesByUids'
-  >;
+  > & {
+    recordConfirmedRemark?: AccountServices['profile']['recordConfirmedRemark'];
+  };
   groupInfo: Pick<
     AccountServices['groupInfo'],
     | 'getGroupDetail'
     | 'listGroupDirectory'
     | 'getMemberInfo'
+    | 'joinMethod'
     | 'getMessagePolicy'
     | 'essenceOperationPermission'
     | 'operationContext'
@@ -150,9 +154,10 @@ export function createQQWriteRouter(
     }),
     friendRemarkState: procedure.input(binding.extend({ uid })).query(async ({ input }) => {
       const services = resolve(input);
-      const result = await services.accountWrite.getFriendRemark(input.uid);
+      const result = await services.accountWrite.getFriendRemark(input.uid, { force: true });
       if (resolve(input) !== services) throw new Error('账号已切换，请重新读取备注');
       if (result.uid !== input.uid) throw new Error('返回好友与读取目标不一致');
+      await services.profile.recordConfirmedRemark?.(input.uid, result.remark ?? '');
       return { ...result, source: 'qq-server' as const };
     }),
     profileRegions: procedure.query(() => ({ regions: QQ_REGIONS, professions: QQ_PROFESSIONS })),
@@ -275,7 +280,11 @@ export function createQQWriteRouter(
       const member = await services.groupInfo.getMemberInfo(BigInt(input.groupId), input.uid);
       if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
       if (member && member.uid !== input.uid) throw new Error('返回成员与读取目标不一致');
-      return member ? groupMemberToWire(member) : null;
+      if (!member) return null;
+      if (member.groupCode !== BigInt(input.groupId)) throw new Error('返回成员与读取目标不一致');
+      const joinMethod = await services.groupInfo.joinMethod?.(member);
+      if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
+      return { ...groupMemberToWire(member), ...(joinMethod ? { joinMethod } : {}) };
     }),
     groupPolicyState: procedure.input(binding.extend({ groupId })).query(async ({ input }) => {
       const services = resolve(input);
@@ -375,7 +384,7 @@ export function createQQWriteRouter(
       .input(
         binding.extend({
           target: z.discriminatedUnion('kind', [
-            z.object({ kind: z.literal('c2c'), uid }),
+            z.object({ kind: z.literal('c2c'), uid, groupId: groupId.optional() }),
             z.object({
               kind: z.literal('group'),
               groupId,
@@ -399,6 +408,10 @@ export function createQQWriteRouter(
             : null,
           target.kind === 'group' ? services.groupInfo.listGroupDirectory() : [],
         ]);
+        const remarkGroupId =
+          target.kind === 'c2c' && !buddy && target.uid !== identity.uid
+            ? await services.accountWrite.resolveRemarkGroupId(target.uid, target.groupId)
+            : null;
         const member =
           target.kind === 'group' && identity.uid
             ? await services.groupInfo.getMemberInfo(BigInt(target.groupId), identity.uid)
@@ -423,12 +436,21 @@ export function createQQWriteRouter(
           throw new Error('返回成员与读取目标不一致');
         const entry = directory.find((item) => item.groupCode === conv);
         const notifyLevel = entry?.notifyLevel ?? rows[0]?.notifyLevel ?? null;
+        const peerUin =
+          buddy?.uin.toString() ?? (profile && profile.uin > 0n ? profile.uin.toString() : null);
+        const canEditRemark =
+          target.kind === 'c2c' &&
+          target.uid !== identity.uid &&
+          Boolean(buddy || remarkGroupId !== null || profile?.remark);
         return {
           source: 'qq-local-cache' as const,
           pinned: tops.some((item) => item.targetId === conv),
           notifyLevel,
           friend: Boolean(buddy),
           friendUin: buddy?.uin.toString() ?? null,
+          peerUin,
+          canEditRemark,
+          remarkGroupId,
           friendDisturb: buddy ? (profile?.extInfo?.friendDisturb ?? null) : null,
           categoryId: buddy?.categoryId ?? null,
           remark: profile?.remark ?? group?.remark ?? null,
@@ -441,8 +463,19 @@ export function createQQWriteRouter(
         };
       }),
     friendRemark: procedure
-      .input(binding.extend({ uid, remark }))
-      .mutation(({ input }) => resolve(input).accountWrite.friendRemark(input.uid, input.remark)),
+      .input(binding.extend({ uid, remark, groupId: groupId.optional() }))
+      .mutation(async ({ input }) => {
+        const services = resolve(input);
+        const outcome =
+          input.groupId !== undefined
+            ? await services.accountWrite.friendRemark(input.uid, input.remark, {
+                groupId: input.groupId,
+              })
+            : await services.accountWrite.friendRemark(input.uid, input.remark);
+        if (outcome.state === 'confirmed' || outcome.state === 'accepted')
+          await services.profile.recordConfirmedRemark?.(input.uid, input.remark);
+        return outcome;
+      }),
     groupRemark: procedure
       .input(binding.extend({ groupId, remark }))
       .mutation(({ input }) =>

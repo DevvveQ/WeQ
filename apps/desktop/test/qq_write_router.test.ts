@@ -63,6 +63,7 @@ function fixture() {
     accountWrite: {
       friendRemark: vi.fn(accepted),
       getFriendRemark: vi.fn(async (uid: string) => ({ uid, remark: '' })),
+      resolveRemarkGroupId: vi.fn(async (_uid: string, hint?: number) => hint ?? null),
       groupRemark: vi.fn(accepted),
       pin: vi.fn(accepted),
       friendDisturb: vi.fn(accepted),
@@ -138,6 +139,7 @@ function fixture() {
       getGroupDetail: vi.fn(async () => null),
       listGroupDirectory: vi.fn(async () => []),
       getMemberInfo: vi.fn(async () => null),
+      joinMethod: vi.fn(async () => undefined),
       getMessagePolicy: vi.fn(async (groupId: number) => ({
         groupId,
         policy: 1 as const,
@@ -415,6 +417,22 @@ describe('QQ 写 IPC 边界', () => {
     };
     await expect(f.caller.profileDetails({ ...binding, uids: [self.uid] })).rejects.toThrow('切换');
   });
+  it('成员资料携带核实的进群方式，补查期间切换账号时丢弃结果', async () => {
+    const f = fixture();
+    const request = { ...binding, groupId: 123, uid: 'u_peer' };
+    f.services.groupInfo.getMemberInfo = async () => ({ ...groupMember, joinTime: 1500 });
+    f.services.groupInfo.joinMethod = async () => 'invite' as const;
+    await expect(f.caller.memberDetails(request)).resolves.toMatchObject({
+      uid: 'u_peer',
+      groupCode: '123',
+      joinMethod: 'invite',
+    });
+    f.services.groupInfo.joinMethod = async () => {
+      f.switchAccount();
+      return 'approve' as const;
+    };
+    await expect(f.caller.memberDetails(request)).rejects.toThrow('切换');
+  });
   it('成员详情读取期间切号，不能回填到新来源', async () => {
     const f = fixture();
     await expect(
@@ -617,5 +635,45 @@ describe('QQ 写 IPC 边界', () => {
     const edit = { ...input, target: { ...input.target, includeNamePermission: true } };
     await expect(f.caller.peerState(edit)).rejects.toThrow('QQ 运行时已切换');
     await expect(f.caller.peerState(edit)).resolves.toMatchObject({ memberCanRename: true });
+  });
+
+  it('同群非好友 peerState 返回可编辑状态，friendRemark 透传 groupId', async () => {
+    const f = fixture();
+    vi.mocked(f.services.profile.getBuddy).mockResolvedValueOnce(null);
+    vi.mocked(f.services.accountWrite.resolveRemarkGroupId).mockResolvedValueOnce(667788);
+    const state = await f.caller.peerState({
+      ...binding,
+      target: { kind: 'c2c', uid: 'u_peer', groupId: 667788 },
+    });
+    expect(state).toMatchObject({
+      friend: false,
+      canEditRemark: true,
+      remarkGroupId: 667788,
+    });
+    await f.caller.friendRemark({
+      ...binding,
+      uid: 'u_peer',
+      remark: '同群备注',
+      groupId: 667788,
+    });
+    expect(f.services.accountWrite.friendRemark).toHaveBeenCalledWith('u_peer', '同群备注', {
+      groupId: 667788,
+    });
+  });
+
+  it('清空备注成功及云端读回为空时，同步记录到 profile 备注覆盖', async () => {
+    const f = fixture();
+    const recordConfirmedRemark = vi.fn(async () => undefined);
+    f.services.profile.recordConfirmedRemark = recordConfirmedRemark;
+    await f.caller.friendRemark({ ...binding, uid: 'u_peer', remark: '' });
+    expect(recordConfirmedRemark).toHaveBeenCalledWith('u_peer', '');
+
+    recordConfirmedRemark.mockClear();
+    vi.mocked(f.services.accountWrite.getFriendRemark).mockResolvedValueOnce({
+      uid: 'u_peer',
+      remark: null,
+    });
+    await f.caller.friendRemarkState({ ...binding, uid: 'u_peer' });
+    expect(recordConfirmedRemark).toHaveBeenCalledWith('u_peer', '');
   });
 });

@@ -165,6 +165,27 @@ it('普通重绘不重启首屏读取、不取消窗口，控制器缓存与预�
   expect(c.current.messagesLoading).toBe(false);
 });
 
+it('本地首批和待校准缓存均立即显示，最新页到达才结束进入定位', async () => {
+  const c = await fixture();
+  const first = f.subscriptions[0];
+  await act(async () => first.onData({ ...stage('本地页'), complete: false }));
+  expect(c.current.loaded[0]?.msgId).toBe('本地页');
+  expect(c.current.messagesLoading).toBe(true);
+  await act(async () => first.onData(stage('首屏')));
+  expect(c.current.messagesLoading).toBe(false);
+
+  await c.render({ conv: 'u_second' });
+  const key = conversationWindowKey(c.current.messageScope, 'c2c', 'u_first');
+  const cache = c.current.conversationWindows;
+  cache.put(key, { ...cache.get(key)!, dirty: true });
+  await c.render({ conv: 'u_first' });
+  expect(c.current.loaded[0]?.msgId).toBe('首屏');
+  expect(c.current.messagesLoading).toBe(true);
+  await act(async () => f.subscriptions.at(-1)!.onData(stage('最新页')));
+  expect(c.current.loaded.map((row) => row.msgId)).toEqual(['最新页']);
+  expect(c.current.messagesLoading).toBe(false);
+});
+
 it('换会话即时清掉旧正文，迟到首屏不能覆盖当前窗口', async () => {
   const c = await fixture();
   const first = f.subscriptions[0];

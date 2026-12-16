@@ -119,6 +119,73 @@ describe('主界面崩溃恢复', () => {
 afterEach(() => vi.useRealTimers());
 
 describe('有界自动恢复', () => {
+  it('开发服务断开后错误页的加载完成不算成功，自动重试一次再进入原生恢复', async () => {
+    vi.useFakeTimers();
+    const f = fixture(true);
+    f.recovery.loadFailed(-102);
+    f.recovery.loaded();
+    expect(f.recovery.needsRecovery()).toBe(true);
+    expect(f.showDialog).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(RENDERER_AUTO_RELOAD_DELAY_MS);
+    expect(f.reload).toHaveBeenCalledOnce();
+    f.recovery.loadFailed(-102);
+    f.recovery.loaded();
+    await vi.advanceTimersByTimeAsync(RENDERER_RELOAD_TIMEOUT_MS);
+    expect(f.showDialog.mock.calls).toEqual([['load']]);
+    expect(f.reload).toHaveBeenCalledOnce();
+    await f.choose(0);
+    expect(f.reload).toHaveBeenCalledTimes(2);
+    f.recovery.loaded();
+    expect(f.recovery.needsRecovery()).toBe(true);
+    expect(f.recovery.rendererReady()).toBeNull();
+    expect(f.recovery.needsRecovery()).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('初次加载拒绝与导航失败事件合并，旧请求不会覆盖已经恢复的页面', async () => {
+    const f = fixture();
+    const failure = Object.assign(new Error('private details'), { errno: -102 });
+    let reject!: (error: Error) => void;
+    f.reload.mockReturnValueOnce(
+      new Promise<void>((_, fail) => {
+        reject = fail;
+      }),
+    );
+    f.recovery.load();
+    f.recovery.loadFailed(-102);
+    f.recovery.loaded();
+    await f.choose(0);
+    f.recovery.rendererReady();
+    reject(failure);
+    await Promise.resolve();
+    expect(f.showDialog).toHaveBeenCalledOnce();
+    expect(f.recovery.needsRecovery()).toBe(false);
+    expect(f.record.mock.calls).toEqual([
+      ['load-failed', { reason: 'navigation', exitCode: -102 }],
+      ['reload'],
+    ]);
+  });
+
+  it('仅有加载拒绝时提示，主动中止、退出或窗口销毁时不打扰', async () => {
+    const f = fixture(true);
+    f.reload.mockRejectedValueOnce(Object.assign(new Error('aborted'), { code: 'ERR_ABORTED' }));
+    f.recovery.load();
+    await Promise.resolve();
+    f.recovery.loadFailed(-3);
+    expect(f.showDialog).not.toHaveBeenCalled();
+    f.reload.mockRejectedValueOnce(Object.assign(new Error('file'), { errno: -6 }));
+    f.recovery.load();
+    await Promise.resolve();
+    expect(f.showDialog).toHaveBeenCalledWith('load');
+    f.destroy();
+    await f.choose(0);
+    expect(f.reload).toHaveBeenCalledTimes(2);
+    const quitting = fixture();
+    quitting.shutdown();
+    quitting.recovery.loadFailed(-102);
+    expect(quitting.showDialog).not.toHaveBeenCalled();
+  });
+
   it('首次崩溃自动恢复，加载完成不重置冷却，连续崩溃转为手动', async () => {
     vi.useFakeTimers();
     const f = fixture(true);

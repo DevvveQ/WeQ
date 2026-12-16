@@ -153,6 +153,11 @@ const GroupMemberRow = memo(function GroupMemberRow({
           <span className="member-display-name" title={name || undefined}>
             {name}
           </span>
+          {member.kind === 'bot' ? (
+            <small className="bot-badge" aria-label="机器人" title="机器人">
+              <Bot size={12} strokeWidth={2.4} />
+            </small>
+          ) : null}
           <GroupMessageBadge
             member={{
               role: member.role,
@@ -172,11 +177,6 @@ const GroupMemberRow = memo(function GroupMemberRow({
           </span>
         ) : null}
       </span>
-      {member.kind === 'bot' ? (
-        <small className={cn('bot-badge')} aria-label="机器人" title="机器人">
-          <Bot size={12} strokeWidth={2.4} />
-        </small>
-      ) : null}
     </div>
   );
 });

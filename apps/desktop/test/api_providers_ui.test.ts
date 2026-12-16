@@ -60,6 +60,13 @@ vi.mock('../src/renderer/src/trpc/client', () => {
       baseUrl: 'https://one.example.invalid/v1',
       models: [{ id: 'shared-model', capabilities: ['chat'] }],
     },
+    {
+      vendor: 'deepseek',
+      label: 'Second',
+      baseUrl: 'https://two.example.invalid/v1',
+      models: [{ id: 'second-model', capabilities: ['chat'] }],
+    },
+    { vendor: 'openai-compatible', label: 'Custom', baseUrl: '', models: [] },
   ];
   return {
     client: {
@@ -757,6 +764,36 @@ describe('多 API provider 配置', () => {
     act(() => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     expect(state.refetch).toHaveBeenCalledOnce();
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('新建时连续切换模板会替换名称、地址和模型，自定义模板清空旧预设', () => {
+    const f = mount();
+    act(() => f.button('新建').click());
+    const select = f.host.querySelector<HTMLButtonElement>('[aria-label="API 服务商模板"]')!;
+    const switchTo = (vendor: string) => {
+      act(() => select.click());
+      act(() =>
+        document.querySelector<HTMLElement>(`[role="option"][data-value="${vendor}"]`)!.click(),
+      );
+      return {
+        name: f.host.querySelector<HTMLInputElement>('[aria-label="API 显示名称"]')!.value,
+        url: f.host.querySelector<HTMLInputElement>('[aria-label="API Base URL"]')!.value,
+        models: [...f.host.querySelectorAll<HTMLInputElement>('.weq-provider-model-id')].map(
+          (input) => input.value,
+        ),
+      };
+    };
+    expect(switchTo('deepseek')).toEqual({
+      name: 'Second',
+      url: 'https://two.example.invalid/v1',
+      models: ['second-model'],
+    });
+    expect(switchTo('openai-compatible')).toEqual({ name: 'Custom', url: '', models: [] });
+    expect(switchTo('siliconflow')).toEqual({
+      name: 'Synthetic Provider',
+      url: 'https://one.example.invalid/v1',
+      models: ['shared-model'],
+    });
   });
 
   it('模板迟到或重试成功不覆盖正在编辑的 API 草稿', () => {

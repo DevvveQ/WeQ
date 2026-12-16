@@ -33,9 +33,13 @@ export function selectUpdateRelease(data: unknown, includePrerelease: boolean, m
   return selected;
 }
 
-export async function resolveUpdateRelease(includePrerelease: boolean, manifest: string) {
+export async function resolveUpdateRelease(
+  includePrerelease: boolean,
+  manifest: string,
+  force = false,
+) {
   const feed = getReleaseFeed(REPOS.weq);
-  const index = await feed.read();
+  const index = await feed.read(force);
   const release = index && feed.latest(includePrerelease, index);
   if (release)
     return selectUpdateRelease(

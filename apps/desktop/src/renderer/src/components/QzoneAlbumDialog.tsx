@@ -5,6 +5,7 @@ import { PageScrollSnapshot } from './PageScrollSnapshot';
 import { pageValue } from '../lib/pageSnapshots';
 import { isRecentPageRead, PageDataCache } from '../lib/pageDataCache';
 import { NumericText } from './NumericText';
+import '../styles/qzone-album-dialog.css';
 /**
  * QzoneAlbumDialog — 左栏「更多功能 → 空间相册」查看器（大灯箱卡片）。
  *

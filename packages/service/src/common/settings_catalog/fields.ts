@@ -139,6 +139,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['privacy-mode', 'privacyMode', 'privacy-mode', '隐私模式'],
     ['privacy-mode', 'capturePrivacy', 'privacy-menu-capture', '截图临时隐私模式'],
     ['web-notifications', 'webNotifications', 'web-notifications', '网页通知'],
+    ['toast', 'toastDirection', 'toast-direction', '横幅排列方向'],
     [
       'chat-image-preview',
       'autoDownloadPreviewOriginal',
@@ -171,6 +172,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['quote-replies', 'swipeToQuote', 'swipe-to-quote', '左滑引用消息'],
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
     ['message-content', 'showEmptyMessages', 'show-empty-messages', '显示无正文消息'],
+    ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
     ['message-content', 'showGroupMemberName', 'group-message-name', '显示群消息发送者名称'],
     ['message-content', 'showGroupMemberLevel', 'group-message-level', '显示群成员等级'],
     ['message-content', 'showGroupMemberTitle', 'group-message-title', '显示群成员头衔与身份'],
@@ -194,6 +196,7 @@ export const CLIENT_SETTING_FIELDS = (
       'conversation-interaction-badge',
       '会话互动红点',
     ],
+    ['conversation-markers', 'showTypingBadge', 'conversation-typing-badge', '正在输入红点'],
     ...AGGREGATE_BADGE_SETTINGS.filter(([, key]) => key !== 'showGroupAssistantMessageCount').map(
       ([, key, id, label]) => ['conversation-markers', key, id, label] as const,
     ),
@@ -447,19 +450,17 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('navigation-badges', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'poll-interval', 'mail-poll-interval', '邮箱查询间隔', 'runtime'),
-  field(
-    'notification-events',
-    'inputStatusMode',
-    'input-status-notifications',
-    '输入状态通知',
-    'runtime',
-    { scope: '当前账号' },
-  ),
   ...SCOPED_NOTIFICATION_EVENTS.map((event) =>
     field(
       'notification-scopes',
       event,
-      `notification-${event}`,
+      event === 'recall'
+        ? 'recall-notifications'
+        : event === 'poke'
+          ? 'poke-notifications'
+          : event === 'inputStatus'
+            ? 'input-status-notifications'
+            : `notification-${event}`,
       `${NOTIFICATION_LABELS[event]}提醒会话`,
       'runtime',
       {

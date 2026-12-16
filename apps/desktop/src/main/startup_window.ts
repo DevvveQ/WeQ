@@ -1,3 +1,4 @@
+export const SAFE_MODE_ARG = '--safe-mode';
 export const AUTOSTART_ARG = '--weq-autostart';
 export const MANUAL_RESTART_ARG = '--weq-manual-restart';
 
@@ -26,7 +27,11 @@ export function shouldShowStartupWindow(input: {
 /** 用户主动重启不继承“系统自启”身份；自动切换窗口后端的重启则保留原参数。 */
 export function manualRestartArgs(argv: readonly string[]): string[] {
   return [
-    ...argv.slice(1).filter((arg) => arg !== AUTOSTART_ARG && arg !== MANUAL_RESTART_ARG),
+    ...argv
+      .slice(1)
+      .filter(
+        (arg) => arg !== AUTOSTART_ARG && arg !== MANUAL_RESTART_ARG && arg !== SAFE_MODE_ARG,
+      ),
     MANUAL_RESTART_ARG,
   ];
 }

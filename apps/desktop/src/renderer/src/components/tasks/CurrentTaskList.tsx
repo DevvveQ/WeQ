@@ -177,11 +177,28 @@ export function CurrentTaskList({
   const clones = useSyncExternalStore(subscribeCloneTasks, getCloneTasks);
   const roaming = trpc.account.roamingBackfill.list.useQuery(undefined, {
     enabled: active,
-    refetchInterval: active ? 1000 : false,
+    refetchInterval: active
+      ? (data) =>
+          data?.activeId ||
+          data?.scanning ||
+          data?.jobs.some((job) => job.status === 'running' || job.status === 'pausing')
+            ? 1_000
+            : 15_000
+      : false,
   });
   const flash = trpc.account.flashListDownloadTasks.useQuery(undefined, {
     enabled: active,
-    refetchInterval: active ? 2000 : false,
+    refetchInterval: active
+      ? (data) =>
+          data?.some(
+            (task) =>
+              task.status === 'pending' ||
+              task.status === 'resolving' ||
+              task.status === 'downloading',
+          )
+            ? 2_000
+            : 15_000
+      : false,
   });
   const paged = layout === 'page';
   const localSelection = useState<string | null>();

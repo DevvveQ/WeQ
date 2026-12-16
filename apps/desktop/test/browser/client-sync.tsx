@@ -15,7 +15,6 @@ import {
 import { resolveDraftSave } from '../../src/renderer/src/lib/draftPersistence';
 import { useViewState } from '../../src/renderer/src/state/view';
 import '../../src/renderer/src/styles/index.css';
-import '../../src/renderer/src/styles/client-sync.css';
 
 ensureThemeInitialized();
 usePrivacyStore.getState().hydrate();

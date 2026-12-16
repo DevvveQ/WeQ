@@ -48,7 +48,7 @@ it('显示头像与内联小表情，未知表情或图片加载失败时保留�
     expect(document.querySelector('[role="log"]')?.textContent).toContain('测试发言人');
     expect(document.querySelectorAll('input, textarea')).toHaveLength(0);
     const image = window.document.querySelector('img');
-    expect(image?.getAttribute('src')).toBe('/emoji/2/apng/2.png');
+    expect(image?.getAttribute('src')).toBe('/emoji/2/png/2.png');
     await act(async () => {
       image?.dispatchEvent(new window.Event('error'));
     });

@@ -332,3 +332,79 @@ it('定向互动读库只查目标会话，混合写入按原来的数据库规�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo 分区，不误用最近会话的 40027=1', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-interaction-uidmap-'));
+  const dbPath = join(dir, 'msg.db');
+  const statePath = join(dir, 'badges.json');
+  const sql = fixtureDb(dbPath);
+  sql.exec(`CREATE TABLE nt_uid_mapping_table("48901" INTEGER PRIMARY KEY,"48902" TEXT,"1002" INTEGER);
+    CREATE TABLE recent_contact_v3_table("40021" TEXT,"40010" INTEGER,"40027" INTEGER,"40003" INTEGER,"40050" INTEGER);
+    CREATE TABLE msg_unread_info_table("48901" TEXT PRIMARY KEY,"48902" BLOB);
+    CREATE TABLE c2c_msg_table("40001" INTEGER PRIMARY KEY,"40027" INTEGER,"40003" INTEGER,"40050" INTEGER,"40011" INTEGER,"40012" INTEGER,"40800" BLOB,"40020" TEXT);
+    CREATE INDEX c2c_seq ON c2c_msg_table("40027","40003");
+    CREATE TABLE group_msg_table AS SELECT * FROM c2c_msg_table WHERE 0;
+    CREATE INDEX group_seq ON group_msg_table("40027","40003");`);
+  const now = Math.floor(Date.now() / 1000);
+  // 模拟真实 QQ 库：recent_contact_v3_table.40027 恒为 1，而 c2c_msg_table.40027 为 nt_uid_mapping_table.48901=284。
+  sql.exec(
+    `INSERT INTO nt_uid_mapping_table VALUES (1,'u_other',10002),(284,'u_peer',3321266509);`,
+  );
+  sql.prepare(`INSERT INTO recent_contact_v3_table VALUES ('u_peer',1,1,792,?)`).run(now - 60);
+  const insert = sql.prepare('INSERT INTO c2c_msg_table VALUES (?,?,?,?,?,?,?,?)');
+  const codec = new ProtoMsg(MsgBody);
+  const pokeBody = codec.encode({
+    elements: [
+      {
+        elementType: ElementType.GRAY_TIP,
+        subType: GrayTipSubType.JSON,
+        detailedId: 1061,
+        grayTipXmlContent: '<gtip><qq uin="u_peer"/><nor txt="拍了拍"/><qq uin="u_self"/></gtip>',
+      },
+    ],
+  });
+  insert.run(7001, 284, 792, now - 60, 11, 7, new Uint8Array(), 'u_self');
+  const unreadCodec = new ProtoMsg(UnreadInfo);
+  sql
+    .prepare(`REPLACE INTO msg_unread_info_table VALUES ('1_u_peer', ?)`)
+    .run(unreadCodec.encode({ info: { msgSeq: 792 } }));
+
+  const recentContacts = new RecentContactDb(createSqliteStub(), { dbPath });
+  const unread = new UnreadInfoDb(createSqliteStub(), { dbPath });
+  const session = {
+    context: { uin: '1541519346' },
+    selfUid: 'u_self',
+    recentContacts,
+  } as AccountSession;
+  const watermarks = () => ({
+    async getUnreadInfos(targets: UnreadInfoTarget[]) {
+      return Promise.all(
+        targets.map(async ({ chatType, uid }) => {
+          const row = (await unread.getUnreadInfo(chatType, uid))!;
+          return { ...row, latestSeq: null, readSeq: row.msgSeq?.toString() };
+        }),
+      );
+    },
+    onCountsChanged: () => () => {},
+  });
+  const readWindow = vi.spyOn(recentContacts, 'recentInteractionWindow');
+  const badges = new ConversationInteractionBadges(session, statePath, () => true, watermarks);
+  const changed = vi.fn();
+  badges.subscribe(changed);
+  try {
+    await vi.waitFor(() => expect(readWindow).toHaveBeenCalledTimes(2));
+    // 基线建立后写入同序号戳一戳
+    insert.run(7002, 284, 792, now, 5, 12, pokeBody, '');
+    sql.prepare(`UPDATE recent_contact_v3_table SET "40050"=? WHERE "40021"='u_peer'`).run(now);
+    badges.requestScan();
+    await vi.waitFor(() =>
+      expect(badges.badgeEvents).toEqual([
+        { kind: 'c2c', conv: 'u_peer', msgId: '7002', action: 'poke', storedWithoutSeq: undefined },
+      ]),
+    );
+  } finally {
+    badges.dispose();
+    closeAllFixtureDbs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

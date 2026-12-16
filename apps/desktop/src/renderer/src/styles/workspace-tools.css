@@ -673,3 +673,20 @@ html[data-theme='dark'] .weq-tools-modal {
   height: calc(100dvh - 96px);
   max-height: calc(100dvh - 72px);
 }
+
+.weq-record-search-input .weq-regex-toggle,
+.weq-titlebar-search > .weq-regex-toggle {
+  border: 0;
+  cursor: pointer;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  color: var(--weq-fg-secondary);
+  background: transparent;
+}
+.weq-regex-toggle[aria-pressed='true']:is(button) {
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+}

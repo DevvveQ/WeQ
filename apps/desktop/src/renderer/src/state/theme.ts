@@ -6,12 +6,14 @@ import '../styles/component-appearance.css';
 import '../styles/qqnt-appearance.css';
 import '../styles/retro-appearance.css';
 import '../styles/form-controls.css';
+import '../styles/yunli-appearance.css';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ThemeResolved = 'light' | 'dark';
 export type ThemeBackground = 'plain' | 'paper' | 'grid' | 'dots' | 'wash' | 'telegram';
 export const componentStyles = [
   { value: 'qqnt', label: 'QQ NT' },
+  { value: 'yunli', label: '云离' },
   { value: 'classic', label: '简约' },
   { value: 'retro', label: '立体' },
 ] as const;

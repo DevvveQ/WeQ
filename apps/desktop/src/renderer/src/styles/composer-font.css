@@ -64,7 +64,8 @@
   background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
 }
 
-.composer-font-option:has(input:focus-visible) {
+:where(:root:not([data-weq-input-modality='pointer']))
+  .composer-font-option:has(input:focus-visible) {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: -2px;
 }

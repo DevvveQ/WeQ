@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Conversation } from '../im-template/template/types';
 import { getQueryKey } from '@trpc/react-query';
 import { replaceEqualDeep, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { client, trpc } from '../trpc/client';
@@ -35,9 +36,10 @@ export function useRecentContactTargets(
     scope: string;
     queue: ReturnType<typeof createUnreadTargetRefresh>;
     visibleIds: ReadonlySet<string>;
+    bufferedIds: ReadonlySet<string>;
     assistantPreview?: string;
   } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!uin || !configId || !active) return;
     const binding = { expectedAccountUin: uin, expectedAccountConfigId: configId };
     const headKey = recentContactHeadOptions(binding).queryKey;
@@ -53,6 +55,7 @@ export function useRecentContactTargets(
     };
     const queue = createUnreadTargetRefresh(
       async (targets) => {
+        const buffered = current.current?.bufferedIds;
         const batches = queryInputBatches(
           'account.listRecentContactTargets',
           targets,
@@ -79,7 +82,12 @@ export function useRecentContactTargets(
             const protectedIds = new Set(visible.current);
             if (current.current?.assistantPreview)
               protectedIds.add(current.current.assistantPreview);
-            const displayed = rows.filter((row) => protectedIds.has(row.targetUid));
+            const displayed = rows.filter(
+              (row) =>
+                protectedIds.has(row.targetUid) ||
+                buffered?.has(row.targetUid) ||
+                current.current?.bufferedIds.has(row.targetUid),
+            );
             if (displayed.length)
               setPreviews((previous) => {
                 const currentRows = previous?.scope === scope ? previous.rows : EMPTY_PREVIEWS;
@@ -108,13 +116,37 @@ export function useRecentContactTargets(
       256,
       500,
     );
-    current.current = { scope, queue, visibleIds: new Set() };
+    current.current = { scope, queue, visibleIds: new Set(), bufferedIds: new Set() };
     return () => {
       stopped = true;
       queue.dispose();
       if (current.current?.queue === queue) current.current = null;
     };
   }, [uin, configId, scope, active, cache]);
+  const prefetchPreviews = useCallback(
+    (rows: readonly Conversation[]) => {
+      const observer = current.current;
+      if (!active || observer?.scope !== scope) return;
+      const next = new Set<string>();
+      for (const row of rows) {
+        if (
+          row.lastMessage?.previewDeferred &&
+          row.type !== 'merged' &&
+          !row.generated &&
+          (!row.directoryKind || row.directoryKind === 'qq')
+        )
+          next.add(row.id);
+      }
+      if (
+        next.size === observer.bufferedIds.size &&
+        [...next].every((id) => observer.bufferedIds.has(id))
+      )
+        return;
+      observer.bufferedIds = next;
+      observer.queue.prefetch([...next].map((uid) => ({ chatType: 0, uid })));
+    },
+    [active, scope],
+  );
   const refresh = useCallback(
     (ids?: readonly string[]) => {
       if (current.current?.scope !== scope) return;
@@ -146,6 +178,7 @@ export function useRecentContactTargets(
   }, [active, visibleIds, scope, cache]);
   return {
     refresh,
+    prefetchPreviews: IS_WEB ? undefined : prefetchPreviews,
     previewRows: previews?.scope === scope ? previews.rows : EMPTY_PREVIEWS,
     setAssistantPreview,
   };

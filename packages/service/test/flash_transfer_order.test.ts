@@ -68,6 +68,22 @@ function fakeNative() {
           }),
         );
       }
+      if (command === 0x12a9 && subCommand === 100) {
+        const { head } = decode(PrepareUpload.reqSchema, body) as {
+          head: { config: { field103: number } };
+        };
+        const index = {
+          fileUuid: 'server-index-' + head.config.field103,
+          storeId: 1,
+          uploadTime: 1800000000,
+          ttl: head.config.field103 === 22 ? 1209598 : 8985599,
+        };
+        return Buffer.from(
+          encode(PrepareUpload.respSchema, {
+            upload: { msgInfo: { msgInfoBody: [{ index, fileExist: true }] } },
+          }),
+        );
+      }
       if (command === 0x12a9 && subCommand === 103) {
         return Buffer.from(
           encode(ApplyUpload.respSchema, { payload: { filesetWrap: FILESET_REF } }),
@@ -108,6 +124,168 @@ describe('FlashTransferService 发送时序', () => {
 
   afterAll(async () => {
     if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each(['photo.jpg', 'photo.PNG'])(
+    '单图 %s 等原图确认后再投递，一次上传只发一张卡片',
+    async (name) => {
+      const nt = fakeNative();
+      const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+      const stages: string[] = [];
+      const cached: string[] = [];
+      const result = await svc.sendFlashTransfer({
+        beforePublish: async (id) => {
+          await Promise.resolve();
+          expect(nt.calls.map(label).at(-1)).toBe('0x93d1_1');
+          cached.push(id);
+        },
+        files: [{ path: mainPath, name }],
+        peerType: 'c2c',
+        targetId: '20002',
+        thumbPath: coverPath,
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+        onUpload: (_, stage) => stages.push(stage),
+      });
+      await result.uploaded;
+      expect(nt.calls.map(label)).toEqual([
+        '0x93cf_1',
+        '0x93d0_1',
+        '0x93db_1',
+        '0x12a9_100',
+        '0x12a9_103',
+        '0x12a9_100',
+        '0x12a9_103',
+        '0x93d1_1',
+        '0x93d7_1',
+      ]);
+      expect(cached).toEqual([result.filesetUuid]);
+      expect(stages.at(-1)).toBe('done');
+    },
+  );
+  it('单图分别注册文件集封面及与原图同 UUID 的详情预览，两个阶段的角色一致', async () => {
+    const nt = fakeNative();
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    // JPEG SOF：320 × 240，仅用于离线读取文件头。
+    const previewJpeg = Buffer.from('ffd8ffc000110800f0014003011100021100031100ffd9', 'hex');
+    await svc.sendFlashTransfer({
+      files: [{ path: mainPath, name: 'image.jpg', previewJpeg }],
+      peerType: 'c2c',
+      targetId: '20002',
+      thumbPath: coverPath,
+      uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+    });
+    expect(
+      nt.calls
+        .filter((c) => c.command === 0x12a9 && c.subCommand === 103)
+        .map(
+          (c) =>
+            (decode(ApplyUpload.reqSchema, c.body) as { payload: { wrapper: unknown } }).payload
+              .wrapper,
+        ),
+    ).toMatchObject(
+      [23, 22, 24].map((role) => ({
+        fileId: 'server-index-' + role,
+        field3: 1,
+        field4: 1800000000,
+        field5: role === 22 ? 1209598 : 8985599,
+      })),
+    );
+    expect(nt.calls.slice(-8).map(label)).toEqual([
+      '0x12a9_100',
+      '0x12a9_103',
+      '0x12a9_100',
+      '0x12a9_103',
+      '0x12a9_100',
+      '0x12a9_103',
+      '0x93d1_1',
+      '0x93d7_1',
+    ]);
+    for (const spec of [PrepareUpload, ApplyUpload]) {
+      const uploads = nt.calls
+        .filter((c) => c.command === spec.command && c.subCommand === spec.subCommand)
+        .map(
+          (c) =>
+            decode(spec.reqSchema, c.body) as {
+              head: { config: { field103: number } };
+              payload: {
+                filesetWrap: { fileUuid: string };
+                wrapper: { fileInfo: { fileName: string } };
+              };
+            },
+        );
+      expect(uploads.map((u) => u.head.config.field103)).toEqual([23, 22, 24]);
+      const [cover, original, preview] = uploads.map((u) => u.payload.filesetWrap);
+      expect(cover).toMatchObject({ field4: 2, field5: 1, field6: 0, field7: 26 });
+      expect(cover!.fileUuid).not.toEqual(original!.fileUuid);
+      expect(preview).toMatchObject({
+        field4: 3,
+        field5: 0,
+        field6: 1,
+        field7: 26,
+        fileUuid: original!.fileUuid,
+      });
+      expect(uploads[0]!.payload.wrapper.fileInfo.fileName).toMatch(/_one\.png$/);
+      expect(uploads[2]!.payload.wrapper.fileInfo).toMatchObject({
+        fileName: expect.stringMatching(/^[a-f0-9]{32}\.jpg$/),
+        field6: 320,
+        field7: 240,
+      });
+    }
+  });
+
+  it('准备响应没有文件索引时不得随机生成 ID 或投递不可用卡片', async () => {
+    const nt = fakeNative();
+    const send = nt.sendOidbPacket;
+    nt.sendOidbPacket = async (...args: Parameters<typeof send>) =>
+      args[1] === 0x12a9 && args[2] === 100 ? Buffer.alloc(0) : send(...args);
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    await expect(
+      svc.sendFlashTransfer({
+        files: [{ path: mainPath, name: 'image.jpg' }],
+        peerType: 'c2c',
+        targetId: '20002',
+        thumbPath: coverPath,
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+      }),
+    ).rejects.toThrow('文件索引');
+    expect(nt.calls.some((c) => c.command === 0x93d7 || c.subCommand === 103)).toBe(false);
+  });
+  it('预览注册失败时不投递缺图卡片', async () => {
+    const nt = fakeNative();
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    await expect(
+      svc.sendFlashTransfer({
+        files: [{ path: mainPath, name: 'image.jpg', previewJpeg: tinyPng() }],
+        peerType: 'c2c',
+        targetId: '20002',
+        thumbPath: coverPath,
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+      }),
+    ).rejects.toThrow('JPEG');
+    expect(nt.calls.some((c) => c.command === 0x93d7)).toBe(false);
+  });
+
+  it('单图上传确认失败时不发送空卡片，错误返回给调用方', async () => {
+    const nt = fakeNative();
+    const send = nt.sendOidbPacket;
+    nt.sendOidbPacket = async (...args: Parameters<typeof send>) => {
+      if (args[1] === 0x93d1) throw new Error('模拟确认失败');
+      return send(...args);
+    };
+    const svc = new FlashTransferService(nt, fakeSession(), () => PID);
+    const stages: string[] = [];
+    await expect(
+      svc.sendFlashTransfer({
+        files: [{ path: mainPath, name: 'picture.jpg' }],
+        peerType: 'group',
+        targetId: '20002',
+        thumbPath: coverPath,
+        uploader: { uin: '10001', nickname: 'me', uid: 'u_me' },
+        onUpload: (_, stage) => stages.push(stage),
+      }),
+    ).rejects.toThrow('模拟确认失败');
+    expect(stages.at(-1)).toBe('failed');
+    expect(nt.calls.some((c) => c.command === 0x93d7)).toBe(false);
   });
 
   it('封面在 0x93d7 之前传完，主文件留在发送之后', async () => {

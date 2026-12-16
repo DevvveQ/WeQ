@@ -1,3 +1,61 @@
+html:not([data-custom-window-controls]) .weq-image-preview-window-header {
+  display: none;
+}
+html[data-custom-window-controls] .weq-image-preview-window-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1203;
+  display: flex;
+  gap: 12px;
+  -webkit-app-region: drag;
+}
+.weq-image-preview-window-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  -webkit-app-region: drag;
+}
+.weq-image-preview-window-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  -webkit-app-region: drag;
+}
+.weq-image-preview-window-count {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--weq-fg-secondary);
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: drag;
+}
+html[data-custom-window-controls] .weq-image-preview-window-header .app-title-bar-actions {
+  -webkit-app-region: no-drag;
+}
+html[data-custom-window-controls]
+  body.weq-image-preview-window
+  .weq-lightbox-layer.weq-unified-preview {
+  top: 32px;
+}
+body.weq-image-preview-window .weq-lightbox-layer.weq-unified-preview {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+body.weq-image-preview-window .weq-unified-preview .weq-lightbox-stage {
+  --weq-preview-fit-height: calc(100dvh - 144px);
+}
+html[data-custom-window-controls]
+  body.weq-image-preview-window
+  .weq-unified-preview
+  .weq-lightbox-stage {
+  --weq-preview-fit-height: calc(100dvh - 176px);
+}
+
 .weq-lightbox-layer.weq-unified-preview {
   --weq-lightbox-control-fg: var(--weq-fg-primary);
   display: grid;
@@ -266,6 +324,13 @@ html[data-theme='dark'] .weq-lightbox-layer.weq-unified-preview {
     height: 44px;
   }
 }
+/* 超窄屏下保留缩放的触摸面积，把其他操作放在第二行。 */
+@media (max-width: 380px) {
+  .weq-unified-preview .weq-lightbox-actions[data-toolbar-overflow] {
+    flex-wrap: wrap;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .weq-unified-preview .weq-lightbox-frame,
   .weq-unified-preview video,

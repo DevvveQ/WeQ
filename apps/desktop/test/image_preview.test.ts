@@ -98,4 +98,50 @@ describe('受限图片预览', () => {
     await expect(next).resolves.toEqual(await first);
     expect(load).not.toHaveBeenCalled();
   });
+
+  it('支持有界并发解码，超出并发上限才进入排队', async () => {
+    const preview = createImagePreviewer({ maxConcurrent: 2, maxPending: 1 });
+    const releases: Array<(data: Buffer) => void> = [];
+    let started = 0;
+    const makeTask = () =>
+      preview(
+        () =>
+          new Promise<Buffer>((resolve) => {
+            started++;
+            releases.push(resolve);
+          }),
+      );
+    const first = makeTask();
+    const second = makeTask();
+    const third = makeTask();
+    expect(started).toBe(2);
+    await expect(preview(async () => Buffer.from('bad'))).rejects.toThrow('preview capacity');
+    const image = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: '#123456' },
+    })
+      .png()
+      .toBuffer();
+    releases[0]!(image);
+    releases[1]!(image);
+    await expect(first).resolves.toBeInstanceOf(Buffer);
+    await expect(second).resolves.toBeInstanceOf(Buffer);
+    expect(started).toBe(3);
+    releases[2]!(image);
+    await expect(third).resolves.toBeInstanceOf(Buffer);
+  });
+
+  it('相同图片并发请求共享在途编码结果，单个取消不影响其余消费者', async () => {
+    const preview = createImagePreviewer({ maxConcurrent: 4 });
+    const image = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#336699' },
+    })
+      .png()
+      .toBuffer();
+    const controller = new AbortController();
+    const first = preview(async () => image, controller.signal);
+    const second = preview(async () => image);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toBeInstanceOf(Buffer);
+    expect(b.equals(a)).toBe(true);
+  });
 });

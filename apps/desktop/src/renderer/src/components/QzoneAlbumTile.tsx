@@ -4,6 +4,7 @@ import type { MultiSelectionItemProps } from '../hooks/useMultiSelection';
 import { useAlbumMediaLoadAction } from '../hooks/useMediaLoadAction';
 import { ShimmerImage } from './ShimmerImage';
 import { MediaLoadingRing } from './TransferRing';
+import '../styles/qzone-album-dialog.css';
 
 export function QzoneAlbumTile({
   name,

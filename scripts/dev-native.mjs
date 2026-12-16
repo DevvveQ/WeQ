@@ -150,6 +150,7 @@ export async function verifyNativeBundle(
     const nt = require(process.argv[1]);
     assert.equal(nt.getInitStatus(), 0, 'native 初始化失败或构建已过期');
     assert.equal(nt.getBuildInfo().isDev, process.argv[3] === 'local', 'native 来源模式不一致');
+    assert.equal(typeof nt.ptFetchOidbPskey, 'function', '当前 native 缺少 QQ 空间和频道所需的 ptFetchOidbPskey，请更新配套 native 后重新启动');
     for (const kind of process.argv[3] === 'local' ? ['font', 'bubble', 'widget'] : []) {
       const { response: { items } } = JSON.parse(fs.readFileSync(path.join(process.argv[2], 'resources/dress', 'ranking-' + kind + '.json')));
       assert(items.slice(0, 20).some(({ item }) => ['config.json', 'main', 'fzfont', 'aio_50.png'].some(part =>

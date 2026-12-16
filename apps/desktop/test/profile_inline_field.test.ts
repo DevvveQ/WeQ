@@ -14,6 +14,9 @@ const mock = vi.hoisted(() => ({
   binding: { expectedAccountUin: '10001', expectedAccountConfigId: 'source' },
   online: true,
   friend: true,
+  canEditRemark: false,
+  remarkGroupId: null as number | null,
+  peerUin: '20002' as string | null,
   role: 'owner',
   permissionRole: 'owner',
   remark: '旧备注' as string | null,
@@ -53,6 +56,10 @@ vi.mock('../src/renderer/src/trpc/client', () => {
     if (name === 'peerState')
       return {
         friend: mock.friend,
+        friendUin: mock.friend ? mock.peerUin : null,
+        peerUin: mock.peerUin,
+        canEditRemark: mock.friend || mock.canEditRemark,
+        remarkGroupId: mock.remarkGroupId,
         role: mock.role,
         remark: mock.remark,
         groupName: mock.groupName,
@@ -115,6 +122,7 @@ function render(
   field: 'friendRemark' | 'groupRemark' | 'groupName' | 'friendCategory' = 'friendRemark',
   initial = '旧备注',
   inline = false,
+  groupId?: number,
 ) {
   act(() =>
     root.render(
@@ -124,6 +132,7 @@ function render(
         h(QQProfileField, {
           field,
           target: field.startsWith('group') ? '20001' : 'u_peer',
+          groupId,
           initial,
           inline,
         }),
@@ -148,6 +157,9 @@ beforeEach(() => {
     binding: { expectedAccountUin: '10001', expectedAccountConfigId: 'source' },
     online: true,
     friend: true,
+    canEditRemark: false,
+    remarkGroupId: null as number | null,
+    peerUin: '20002' as string | null,
     role: 'owner',
     permissionRole: 'owner',
     remark: '旧备注' as string | null,
@@ -213,12 +225,44 @@ it.each(['friendRemark', 'groupRemark'] as const)(
   async (field) => {
     mock.remarkNullOnEmpty = true;
     try {
+      if (field === 'friendRemark') {
+        cache.setQueryData(['contact-cloud-name', mock.binding, 'user', '20002'], {
+          name: '昵称',
+          remark: '旧备注',
+        });
+        cache.setQueryData(['contact-profile', '10001', 'source', 'u_peer'], {
+          uid: 'u_peer',
+          uin: '20002',
+          remark: '旧备注',
+        });
+      } else {
+        cache.setQueryData(['group-profile', mock.binding, '20001'], {
+          groupCode: '20001',
+          remark: '旧备注',
+        });
+      }
       render(field);
       await click('编辑备注');
       await fill('');
       await click('保存备注');
       expect(host.querySelector('input')).toBeNull();
       expect(button('编辑备注').textContent).toBe('添加备注');
+      if (field === 'friendRemark') {
+        expect(cache.getQueryData(['contact-cloud-name', mock.binding, 'user', '20002'])).toEqual({
+          name: '昵称',
+          remark: '',
+        });
+        expect(cache.getQueryData(['contact-profile', '10001', 'source', 'u_peer'])).toEqual({
+          uid: 'u_peer',
+          uin: '20002',
+          remark: '',
+        });
+      } else {
+        expect(cache.getQueryData(['group-profile', mock.binding, '20001'])).toEqual({
+          groupCode: '20001',
+          remark: '',
+        });
+      }
     } finally {
       mock.remarkNullOnEmpty = false;
     }
@@ -393,6 +437,33 @@ it('群成员共用编辑器拒绝重复提交，失败保留文本', async () =
   expect(save).toHaveBeenCalledOnce();
   await act(async () => finish(false));
   expect(host.querySelector('input')?.value).toBe('新昵称');
+});
+
+it('同群非好友备注允许原位编辑、透传 groupId 并同步缓存', async () => {
+  mock.friend = false;
+  mock.canEditRemark = true;
+  mock.remarkGroupId = 556677;
+  mock.peerUin = '30003';
+  cache.setQueryData(['contact-cloud-name', mock.binding, 'user', '30003'], {
+    name: '群友',
+    remark: '旧备注',
+  });
+  render('friendRemark', '旧备注', false, 556677);
+  await click('编辑备注');
+  await fill('同群新备注');
+  await click('保存备注');
+  expect(mock.writes).toHaveBeenCalledWith(
+    'friendRemark',
+    expect.objectContaining({
+      uid: 'u_peer',
+      remark: '同群新备注',
+      groupId: 556677,
+    }),
+  );
+  expect(cache.getQueryData(['contact-cloud-name', mock.binding, 'user', '30003'])).toEqual({
+    name: '群友',
+    remark: '同群新备注',
+  });
 });
 
 it.each([false, true])('备注编辑及读取失败状态（%s）按 Esc 取消且不传给名片', async (readError) => {

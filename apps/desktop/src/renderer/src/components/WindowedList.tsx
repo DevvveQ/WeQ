@@ -1,5 +1,6 @@
 import {
   Component,
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -96,6 +97,31 @@ class WindowedListMotion<T> extends Component<ListMotionProps<T>> {
   }
 }
 
+// 列表自身滚动时，重叠区间沿用已有行。父组件换渲染函数时仍更新事件和选中状态。
+function WindowedRowContent<T>({
+  item,
+  index,
+  rowHeight,
+  motionKey,
+  renderItem,
+}: {
+  item: T;
+  index: number;
+  rowHeight: number;
+  motionKey?: string;
+  renderItem: (item: T, index: number) => ReactNode;
+}) {
+  return (
+    <div
+      data-weq-layout-row={motionKey}
+      style={{ position: 'absolute', top: index * rowHeight, height: rowHeight, left: 0, right: 0 }}
+    >
+      {renderItem(item, index)}
+    </div>
+  );
+}
+const WindowedRow = memo(WindowedRowContent) as typeof WindowedRowContent;
+
 /** 固定行高的会话选择器共用，DOM 数量只随可视区域增长。 */
 export function WindowedList<T>({
   items,
@@ -112,6 +138,7 @@ export function WindowedList<T>({
   nearEndOffset = rowHeight * 8,
   resetKey,
   onVisibleItems,
+  onBufferedItems,
   onInitialVisibleItems,
   bufferScreens = 0,
   restoreScrollTop = 0,
@@ -132,6 +159,8 @@ export function WindowedList<T>({
   nearEndOffset?: number;
   resetKey?: string;
   onVisibleItems?: (items: readonly T[]) => void;
+  /** 已渲染的有界窗口只用于轻量摘要预读，不能触发整段聊天记录加载。 */
+  onBufferedItems?: (items: readonly T[]) => void;
   /** 取得首屏实际行，用于在绘制前启动读取。 */
   onInitialVisibleItems?: (items: readonly T[]) => (() => void) | undefined;
   /** 主滚动列表可显式预留视口缓冲；选择器默认保留紧凑 DOM 预算。 */
@@ -142,6 +171,7 @@ export function WindowedList<T>({
   layoutMotion?: { paused: boolean };
 }) {
   const [top, setTop] = useState(0);
+  const [backward, setBackward] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const applied = useRef<string | null>(null);
   const restoredKey = useRef<string | undefined>(undefined);
@@ -204,7 +234,10 @@ export function WindowedList<T>({
     const rows = items.slice(first, end);
     if (rows.length) initialVisible.current = { release: onInitialVisibleItems(rows) };
   }, [items, onInitialVisibleItems, rowHeight, height, resetKey, scrollToKey, scrollRevision]);
-  const range = visibleListRange(items.length, rowHeight, height, top, bufferScreens);
+  const range = visibleListRange(items.length, rowHeight, height, top, bufferScreens, backward);
+  useEffect(() => {
+    if (onBufferedItems) onBufferedItems(items.slice(range.start, range.end));
+  }, [items, onBufferedItems, range.start, range.end]);
   const renderedRangeRef = useRef(range);
   renderedRangeRef.current = range;
   const published = useRef<{
@@ -274,13 +307,27 @@ export function WindowedList<T>({
         const first = Math.floor(offset / rowHeight);
         const last = Math.ceil((offset + viewportHeight) / rowHeight);
         const current = renderedRangeRef.current;
-        const next = visibleListRange(items.length, rowHeight, height, offset, bufferScreens);
+        const movingUp = bufferScreens > 0 && offset < top;
+        const next = visibleListRange(
+          items.length,
+          rowHeight,
+          height,
+          offset,
+          bufferScreens,
+          movingUp,
+        );
+        const threshold =
+          bufferScreens > 0 ? Math.max(4, Math.ceil(viewportHeight / rowHeight / 2)) : 4;
         // 仅在消耗缓冲时移动窗口；滚动事件内交付新行，不能等普通状态更新补画。
         if (
-          (first < current.start + 4 || last > current.end - 4) &&
+          ((current.start > 0 && first < current.start + threshold) ||
+            (current.end < items.length && last > current.end - threshold)) &&
           (next.start !== current.start || next.end !== current.end)
         )
-          flushSync(() => setTop(offset));
+          flushSync(() => {
+            setBackward(movingUp);
+            setTop(offset);
+          });
         if (viewportHeight) publishVisible(offset, viewportHeight);
         if (onNearEnd && offset + viewportHeight >= items.length * rowHeight - nearEndOffset)
           onNearEnd();
@@ -290,19 +337,14 @@ export function WindowedList<T>({
         {items.slice(range.start, range.end).map((item, offset) => {
           const key = itemKey(item);
           return (
-            <div
+            <WindowedRow
               key={key}
-              data-weq-layout-row={layoutMotion ? key : undefined}
-              style={{
-                position: 'absolute',
-                top: (range.start + offset) * rowHeight,
-                height: rowHeight,
-                left: 0,
-                right: 0,
-              }}
-            >
-              {renderItem(item, range.start + offset)}
-            </div>
+              motionKey={layoutMotion ? key : undefined}
+              item={item}
+              index={range.start + offset}
+              rowHeight={rowHeight}
+              renderItem={renderItem}
+            />
           );
         })}
       </div>

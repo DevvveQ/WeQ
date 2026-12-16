@@ -1197,3 +1197,67 @@ it('新消息加载保留可点击的旧候选，结果到达后替换，会话�
     host.remove();
   }
 });
+
+it('展开长回复历史时仅虚拟化渲染可见窗口，滚动到顶部切换至最早记录', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  host.className = 'chat-pane';
+  document.body.append(host);
+  const root = createRoot(host);
+  const entries: ReplySuggestionHistoryEntry[] = Array.from({ length: 500 }, (_, index) => ({
+    id: `hist-${500 - index}`,
+    createdAt: 1794283200000 - index * 1000,
+    target: {
+      msgId: `msg-${500 - index}`,
+      msgSeq: String(500 - index),
+      senderUin: '10000',
+      sendTime: 1794283200 - index,
+    },
+    suggestions: [{ text: `历史候选 ${500 - index}` }],
+  }));
+  fixture.historyQuery.mockReturnValue({
+    data: entries,
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: fixture.historyRefetch,
+  });
+  try {
+    act(() =>
+      root.render(
+        createElement(IntentSuggestionBar, {
+          kind: 'c2c',
+          conv: 'fixture',
+          latestMessageId: 'latest',
+          onInsert: vi.fn(),
+        }),
+      ),
+    );
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="展开回复历史"]')!.click());
+    const rows = host.querySelectorAll('.weq-int-history-row');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(30);
+    const texts = [...host.querySelectorAll('.weq-int-history-row .weq-int-suggest-text')].map(
+      (node) => node.textContent,
+    );
+    expect(texts.at(-1)).toBe('历史候选 500');
+    expect(host.style.getPropertyValue('--weq-int-history-content-height')).toBe(
+      `${500 * 34 + 1}px`,
+    );
+
+    const scroller = host.querySelector<HTMLDivElement>('.weq-int-history')!;
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 120 });
+    scroller.scrollTop = 0;
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    const topTexts = [...host.querySelectorAll('.weq-int-history-row .weq-int-suggest-text')].map(
+      (node) => node.textContent,
+    );
+    expect(topTexts[0]).toBe('历史候选 1');
+    expect(topTexts.length).toBeLessThan(30);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

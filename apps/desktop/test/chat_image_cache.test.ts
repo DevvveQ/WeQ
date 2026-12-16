@@ -113,6 +113,34 @@ it('按最近查看顺序淘汰，重复资源只计算一次；可见资源受�
   expect(cache.stats().bytes).toBeLessThanOrEqual(cache.stats().limit);
 });
 
+it('单图变更只通知同源订阅，预算变更与淘汰独立通知', () => {
+  const cache = createChatImageCache(1);
+  const a = vi.fn(),
+    b = vi.fn(),
+    budget = vi.fn();
+  const stop = cache.subscribe('a', a);
+  cache.subscribe('b', b);
+  cache.subscribeBudget(budget);
+  const release = cache.activate('a');
+  cache.remember('a', image);
+  cache.remember('a', image);
+  release();
+  expect(a).toHaveBeenCalledOnce();
+  expect(b).not.toHaveBeenCalled();
+  cache.remember('b', image);
+  expect(a).toHaveBeenCalledTimes(2);
+  expect(b).toHaveBeenCalledOnce();
+  expect(budget).not.toHaveBeenCalled();
+  stop();
+  cache.setBudgetMiB(2);
+  cache.setBudgetMiB(2);
+  cache.remember('a', image);
+  cache.clear();
+  expect(a).toHaveBeenCalledTimes(2);
+  expect(b).toHaveBeenCalledTimes(2);
+  expect(budget).toHaveBeenCalledOnce();
+});
+
 it('预算缩小、关闭和清空立即生效，异常尺寸与超大单图不会进入保留缓存', () => {
   const cache = createChatImageCache(2);
   cache.remember('a', image);

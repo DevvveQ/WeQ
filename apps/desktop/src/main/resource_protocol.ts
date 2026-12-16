@@ -114,6 +114,8 @@ async function routeResourceRequest(request: Request): Promise<Response> {
   const target = containedPath(root, relative);
   if (!target) return new Response('forbidden', { status: 403 });
 
+  // 非表情的随包资源需保留按次协商（no-cache），避免桌面端开发/更新后命中旧资源；
+  // Web 端由 web/http.ts 统一升级为五分钟私有复用。
   return fileResponse(target, request, { revalidate: true });
 }
 
@@ -126,19 +128,27 @@ async function routeResourceRequest(request: Request): Promise<Response> {
 async function handleEmojiRequest(request: Request, url: URL): Promise<Response> {
   const roots = resolveEmojiRoots();
   const relative = decodeURIComponent(url.pathname);
-  for (const root of roots) {
-    const target = containedPath(root, relative);
-    if (!target) return new Response('forbidden', { status: 403 });
-    const res = await fileResponse(target, request, { revalidate: true });
-    if (res.status !== 404) return res;
+  const faceId = faceIdOf(url.pathname);
+  const isNumericFace = Boolean(faceId && /^\d+$/.test(faceId));
+  const isStaticPng = isNumericFace && relative === `/${faceId}/png/${faceId}.png`;
+  const isApng = isNumericFace && relative === `/${faceId}/apng/${faceId}.png`;
+  // 静态轻图档位优先命中 QQ 本机 png/<id>.png（均 ~17KB），缺失时自动回退 apng/<id>.png。
+  const candidates = isStaticPng ? [relative, `/${faceId}/apng/${faceId}.png`] : [relative];
+
+  for (const candidate of candidates) {
+    for (const root of roots) {
+      const target = containedPath(root, candidate);
+      if (!target) return new Response('forbidden', { status: 403 });
+      const res = await fileResponse(target, request, { maxAge: 86400 });
+      if (res.status !== 404) return res;
+    }
   }
 
-  const faceId = faceIdOf(url.pathname);
-  if (faceId && /^\d+$/.test(faceId) && relative === `/${faceId}/apng/${faceId}.png`) {
+  if (isStaticPng || isApng) {
     const root = resolveResourceRoot();
     if (root) {
       const classic = join(root, 'emoji', 'classic', `${faceId}.png`);
-      const response = await fileResponse(classic, request, { revalidate: true });
+      const response = await fileResponse(classic, request, { maxAge: 86400 });
       if (response.status !== 404) return response;
     }
   }
@@ -151,8 +161,11 @@ async function handleEmojiRequest(request: Request, url: URL): Promise<Response>
     return new Response('not found', { status: 404 });
   }
 
-  const cachePath = containedPath(download.root(), relative);
-  return cachePath
-    ? fileResponse(cachePath, request, { revalidate: true })
-    : new Response('not found', { status: 404 });
+  for (const candidate of candidates) {
+    const cachePath = containedPath(download.root(), candidate);
+    if (!cachePath) return new Response('not found', { status: 404 });
+    const response = await fileResponse(cachePath, request, { maxAge: 86400 });
+    if (response.status !== 404) return response;
+  }
+  return new Response('not found', { status: 404 });
 }

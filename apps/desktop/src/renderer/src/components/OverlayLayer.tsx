@@ -81,6 +81,7 @@ export type OverlayLayerProps = {
   /** 点遮罩空白处 / 按 Esc 时调用。不传则两种关闭都不响应。 */
   onClose?: () => void;
   dismissOnOutside?: boolean;
+  focusContainerOnOpen?: boolean;
   /** 轻浮窗可在关闭时继续执行背后控件的同次点击，其余浮层默认消费。 */
   consumeOutsidePress?: boolean;
   /** 快速名片与会话资料共用纯淡入淡出，普通浮层不使用。 */
@@ -147,6 +148,7 @@ function OpenOverlayLayer({
   anchor,
   anchorPlacement,
   dismissOnOutside = true,
+  focusContainerOnOpen = false,
   consumeOutsidePress = true,
   profileCard = false,
   profileTrigger,
@@ -180,6 +182,7 @@ function OpenOverlayLayer({
     presentation === 'modal',
     100,
     scope,
+    focusContainerOnOpen,
   );
   const anchorElement = anchor && 'element' in anchor ? anchor.element : anchor;
   const trigger = profileCard ? (profileTrigger ?? anchorElement ?? undefined) : undefined;

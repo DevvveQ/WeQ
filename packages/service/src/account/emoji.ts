@@ -1,10 +1,14 @@
+import supplement from '../../../../resources/emoji/supplement.json';
+import { bundledSystemFaceCatalog } from '../common/system_face_text';
+import { JsonStore } from '../common/json_store';
 import { networkFetch } from '@weq/network';
 /**
  * EmojiService — handles QQ "Market Face" (store emoji) decryption and fallback.
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type AccountSession, algoFor } from '@weq/account';
 import type { Platform } from '@weq/platform';
@@ -220,7 +224,63 @@ export interface MarketPackKey {
   source: string;
 }
 
+type FaceDefinition = NonNullable<Awaited<ReturnType<typeof FetchSysFace.invoke>>>;
+function catalogEntry(face: FaceDefinition): SysEmoji | undefined {
+  if (
+    !/^\d{1,4}$/.test(face.qSid) ||
+    !face.qDes?.trim() ||
+    face.qDes.length > 100 ||
+    !face.advUrl?.startsWith('https://wa.qq.com/') ||
+    face.advUrl.length > 1024
+  )
+    return;
+  const { aniStickerType: type, aniStickerPackId: pack, aniStickerId: stickerId } = face;
+  if (type === 5) return;
+  const sticker = Boolean(type && [1, 2, 3].includes(type) && pack && stickerId);
+  return {
+    id: face.qSid,
+    desc: face.qDes,
+    unicodeId: 0,
+    emojiType: 1,
+    special: 0,
+    category: '补充表情',
+    sticker,
+    packId: sticker ? String(pack) : '',
+    stickerId: sticker ? String(stickerId) : '',
+    stickerType: sticker ? Number(type) : 0,
+    staticUrl: face.url ?? '',
+    apngUrl: face.advUrl,
+  };
+}
+
 export class EmojiService {
+  private readonly catalog?: JsonStore<SysEmoji[]>;
+  cachedSystemFaces() {
+    return this.catalog?.data ?? [];
+  }
+
+  private rememberFaces(definitions: FaceDefinition[]) {
+    if (!this.catalog) return;
+    const merged = new Map(this.cachedSystemFaces().map((row) => [row.id, row]));
+    let changed = false;
+    for (const item of definitions) {
+      const row = catalogEntry(item);
+      if (!row || (merged.get(row.id)?.sticker && !row.sticker)) continue;
+      merged.set(row.id, row);
+      changed = true;
+    }
+    if (!changed) return;
+    this.catalog.replace([...merged.values()].slice(-1024));
+    this.sysFaces = null;
+    this.sysFaceRaw = null;
+    this.shortcutFaces = null;
+  }
+
+  async refreshSystemFaces() {
+    if (!this.online || !this.catalog || !scopedNetworkAllowed('emoji')) return;
+    const packs = await this.onlineSystemFaces();
+    this.rememberFaces(packs.flatMap((pack) => pack.emojis));
+  }
   /** emoji.db 是只读静态表，一个账号会话内缓存一次。 */
   private sysFaces: SystemFaceEntry[] | null = null;
   /** base_sys_emoji_table 原始行（带分类 81266），面板用。 */
@@ -237,13 +297,41 @@ export class EmojiService {
   private packDetailCache = new Map<string, Promise<MarketPackDetail | null>>();
   /** packId → 解密密钥，会话内缓存（native 恢复较快但结果稳定，缓存省重复爆破）。 */
   private packKeyCache = new Map<string, Promise<MarketPackKey | null>>();
+  /** `${itemId}:${emojiHash}` → 在途商城表情解析/下载去重。 */
+  private marketFaceInFlight = new Map<string, Promise<string | null>>();
+  /** `${itemId}:${emojiHash}` → 商城表情 CDN 全失败冷却时刻（ms）。 */
+  private marketFaceFailedAt = new Map<string, number>();
+  private marketFaceWriteSeq = 0;
 
   constructor(
     private readonly session: Pick<AccountSession, 'context'>,
     private readonly platform: Platform,
     private readonly online?: EmojiOnlineDeps,
     favoriteCacheDir?: string,
+    systemCacheDir?: string,
   ) {
+    if (systemCacheDir)
+      this.catalog = new JsonStore<SysEmoji[]>(join(systemCacheDir, 'catalog.json'), () => [], {
+        normalize: (raw) =>
+          Array.isArray(raw)
+            ? raw
+                .filter(
+                  (row) =>
+                    row &&
+                    typeof row.id === 'string' &&
+                    /^\d{1,4}$/.test(row.id) &&
+                    typeof row.desc === 'string' &&
+                    typeof row.apngUrl === 'string' &&
+                    row.apngUrl.startsWith('https://wa.qq.com/') &&
+                    typeof row.staticUrl === 'string' &&
+                    typeof row.packId === 'string' &&
+                    typeof row.stickerId === 'string' &&
+                    typeof row.sticker === 'boolean' &&
+                    Number.isInteger(row.stickerType),
+                )
+                .slice(-1024)
+            : [],
+      });
     this.favoriteCache = new FavoriteEmojiCache(favoriteCacheDir);
   }
 
@@ -263,6 +351,7 @@ export class EmojiService {
     const item = await FetchSysFace.invoke(online.nt, pid, { faceId });
     if (online.resolvePid() !== pid) throw new Error('QQ 会话已切换');
     if (item && item.qSid !== String(faceId)) throw new Error('表情回包与查询目标不一致');
+    if (item) this.rememberFaces([item]);
     return item;
   }
 
@@ -296,10 +385,6 @@ export class EmojiService {
     }
   }
 
-  /**
-   * 列出内置系统表情（id + 外显文字），用于前端把克隆体回复里的 `/捂脸` 这类
-   * faceText 渲染成表情图。读 emoji.db 的 base_sys_emoji_table，失败/缺库返回空表。
-   */
   /** emoji.db 的绝对路径，不存在返回 null。 */
   private emojiDbPath(): string | null {
     const dir = this.platform.ntDbDir(this.session.context.uin);
@@ -325,14 +410,45 @@ export class EmojiService {
   private async loadSysFaceRows(): Promise<SysEmoji[]> {
     if (this.sysFaceRaw) return this.sysFaceRaw;
     const dbPath = this.emojiDbPath();
-    if (!dbPath) return [];
-    try {
-      const db = new BaseSysEmojiDb(this.platform.native.ntHelper, this.emojiDbOptions(dbPath));
-      this.sysFaceRaw = await db.listAll();
-      return this.sysFaceRaw;
-    } catch {
-      return [];
+    let rows: SysEmoji[] = [];
+    if (dbPath) {
+      try {
+        const db = new BaseSysEmojiDb(this.platform.native.ntHelper, this.emojiDbOptions(dbPath));
+        rows = await db.listAll().finally(() => db.close());
+      } catch {
+        /* 静态备份可能没有可读取的表情库。 */
+      }
     }
+    const known = new Set(rows.map((row) => row.id));
+    for (const row of this.cachedSystemFaces())
+      if (!known.has(row.id)) {
+        rows.push(row);
+        known.add(row.id);
+      }
+    const extra = new Map(supplement.map((row) => [row.id, row]));
+    for (const { id, desc, hidden } of bundledSystemFaceCatalog()) {
+      if (hidden || known.has(id)) continue;
+      const metadata = extra.get(id);
+      const sticker = Boolean(
+        metadata?.pack && metadata.sticker && [1, 2, 3].includes(metadata.type),
+      );
+      rows.push({
+        id,
+        desc,
+        unicodeId: 0,
+        emojiType: 1,
+        special: 0,
+        category: metadata ? '补充表情' : '小黄脸表情',
+        sticker,
+        packId: sticker ? String(metadata!.pack) : '',
+        stickerId: sticker ? String(metadata!.sticker) : '',
+        stickerType: sticker ? metadata!.type : 0,
+        staticUrl: '',
+        apngUrl: '',
+      });
+    }
+    this.sysFaceRaw = rows;
+    return rows;
   }
 
   /**
@@ -359,7 +475,7 @@ export class EmojiService {
 
   /**
    * 面板用：按 `81266` 分类列出内置表情。字符表情（`81214` 非 0，id 是字形）
-   * 单独成组（`unicode: true`），不与小黄脸等图片表情混排。失败/缺库返回空表。
+   * 单独成组（`unicode: true`），不与小黄脸等图片表情混排。缺库时仍可使用内置目录。
    *
    * QQ 原目录优先，普通表情补齐有静态资源的缺项；大号能力只使用真实贴纸字段。
    */
@@ -981,63 +1097,90 @@ export class EmojiService {
     if (existsSync(packCachePath)) return packCachePath;
     if (existsSync(pngCachePath)) return pngCachePath;
 
-    // 2. Check QQ's local cache. A sticker is stored as the raw encrypted GIF
-    //    (`<hash>` with no extension, XOR-obfuscated) and/or a plaintext PNG
-    //    whose name is the hash plus a suffix (`<hash>_aio.png`, `<hash>_thu.png`
-    //    or a bare `<hash>.png`). Prefer the animated GIF; fall back to the PNG.
-    //    Crucially the PNG is copied as-is — it must NOT be XOR-"decrypted".
-    const uin = this.session.context.uin;
-    const qqMarketFaceDir = this.platform.marketFaceDir(uin);
-    if (qqMarketFaceDir) {
-      const itemDir = join(qqMarketFaceDir, itemId);
+    const key = `${itemId}:${emojiHash.toLowerCase()}`;
+    const existing = !localOnly ? this.marketFaceInFlight.get(key) : undefined;
+    if (existing) return existing;
 
-      // (a) encrypted GIF: exactly `<hash>`, no extension → XOR-decrypt.
-      const rawPath = join(itemDir, emojiHash);
-      if (isFile(rawPath)) {
-        try {
-          const decrypted = this.decrypt(readFileSync(rawPath));
-          mkdirSync(weqCacheDir, { recursive: true });
-          writeFileSync(gifCachePath, decrypted);
-          return gifCachePath;
-        } catch {
-          // Fall through to PNG / CDN if decryption/save fails.
+    const resolveFace = async (): Promise<string | null> => {
+      // 2. Check QQ's local cache. A sticker is stored as the raw encrypted GIF
+      //    (`<hash>` with no extension, XOR-obfuscated) and/or a plaintext PNG
+      //    whose name is the hash plus a suffix (`<hash>_aio.png`, `<hash>_thu.png`
+      //    or a bare `<hash>.png`). Prefer the animated GIF; fall back to the PNG.
+      //    Crucially the PNG is copied as-is — it must NOT be XOR-"decrypted".
+      const uin = this.session.context.uin;
+      const qqMarketFaceDir = this.platform.marketFaceDir(uin);
+      if (qqMarketFaceDir) {
+        const itemDir = join(qqMarketFaceDir, itemId);
+
+        // (a) encrypted GIF: exactly `<hash>`, no extension → XOR-decrypt.
+        const rawPath = join(itemDir, emojiHash);
+        if (isFile(rawPath)) {
+          try {
+            const decrypted = this.decrypt(await readFile(rawPath));
+            await this.atomicWriteFile(gifCachePath, decrypted);
+            this.marketFaceFailedAt.delete(key);
+            return gifCachePath;
+          } catch {
+            // Fall through to PNG / CDN if decryption/save fails.
+          }
+        }
+
+        // (b) plaintext PNG: `<hash>` + suffix + `.png` → copy verbatim.
+        const localPng = findLocalPng(itemDir, emojiHash);
+        if (localPng) {
+          try {
+            await this.atomicWriteFile(pngCachePath, await readFile(localPng));
+            this.marketFaceFailedAt.delete(key);
+            return pngCachePath;
+          } catch {
+            // Fall through to CDN if copy fails.
+          }
         }
       }
 
-      // (b) plaintext PNG: `<hash>` + suffix + `.png` → copy verbatim.
-      const localPng = findLocalPng(itemDir, emojiHash);
-      if (localPng) {
-        try {
-          mkdirSync(weqCacheDir, { recursive: true });
-          writeFileSync(pngCachePath, readFileSync(localPng));
-          return pngCachePath;
-        } catch {
-          // Fall through to CDN if copy fails.
+      if (localOnly || !scopedNetworkAllowed('emoji')) return null;
+      const failedAt = this.marketFaceFailedAt.get(key);
+      if (failedAt !== undefined && Date.now() - failedAt < 60_000) return null;
+
+      // 3. Fallback to CDN. CDN bytes are PLAINTEXT — unlike QQ's local encrypted
+      // GIF (step 2a) they are NOT XOR-encrypted, so they're saved as-is.
+      const hashPrefix = emojiHash.slice(0, 2);
+      const baseUrl = `https://i.gtimg.cn/club/item/parcel/item/${hashPrefix}/${emojiHash}`;
+
+      // Try GIF sizes 300, 200.
+      for (const size of [300, 200]) {
+        const gifUrl = `${baseUrl}/raw${size}.gif`;
+        const result = await this.download(gifUrl, gifCachePath);
+        if (result) {
+          this.marketFaceFailedAt.delete(key);
+          return result;
         }
       }
-    }
 
-    if (localOnly || !scopedNetworkAllowed('emoji')) return null;
-    // 3. Fallback to CDN. CDN bytes are PLAINTEXT — unlike QQ's local encrypted
-    // GIF (step 2a) they are NOT XOR-encrypted, so they're saved as-is.
-    const hashPrefix = emojiHash.slice(0, 2);
-    const baseUrl = `https://i.gtimg.cn/club/item/parcel/item/${hashPrefix}/${emojiHash}`;
+      // Try PNG fallback sizes 300, 200.
+      for (const size of [300, 200]) {
+        const pngUrl = `${baseUrl}/${size}x${size}.png`;
+        const result = await this.download(pngUrl, pngCachePath);
+        if (result) {
+          this.marketFaceFailedAt.delete(key);
+          return result;
+        }
+      }
 
-    // Try GIF sizes 300, 200.
-    for (const size of [300, 200]) {
-      const gifUrl = `${baseUrl}/raw${size}.gif`;
-      const result = await this.download(gifUrl, gifCachePath);
-      if (result) return result;
-    }
+      this.marketFaceFailedAt.set(key, Date.now());
+      if (this.marketFaceFailedAt.size > 512) {
+        const oldest = this.marketFaceFailedAt.keys().next().value;
+        if (oldest !== undefined) this.marketFaceFailedAt.delete(oldest);
+      }
+      return null;
+    };
 
-    // Try PNG fallback sizes 300, 200.
-    for (const size of [300, 200]) {
-      const pngUrl = `${baseUrl}/${size}x${size}.png`;
-      const result = await this.download(pngUrl, pngCachePath);
-      if (result) return result;
-    }
-
-    return null;
+    if (localOnly) return resolveFace();
+    const task = resolveFace().finally(() => {
+      if (this.marketFaceInFlight.get(key) === task) this.marketFaceInFlight.delete(key);
+    });
+    this.marketFaceInFlight.set(key, task);
+    return task;
   }
 
   async localMarketFaceVariants(itemId: string, emojiHash: string): Promise<string[]> {
@@ -1087,6 +1230,19 @@ export class EmojiService {
     return output;
   }
 
+  /** 异步原子落盘，避免阻塞事件循环或并发踩写半截文件。 */
+  private async atomicWriteFile(targetPath: string, data: Uint8Array): Promise<void> {
+    await mkdir(join(targetPath, '..'), { recursive: true });
+    const tmp = `${targetPath}.${process.pid}.${++this.marketFaceWriteSeq}.tmp`;
+    try {
+      await writeFile(tmp, data);
+      await rename(tmp, targetPath);
+    } catch (error) {
+      await unlink(tmp).catch(() => {});
+      throw error;
+    }
+  }
+
   /** Download CDN bytes and save as-is (CDN content is plaintext). */
   private async download(url: string, targetPath: string): Promise<string | null> {
     try {
@@ -1098,8 +1254,7 @@ export class EmojiService {
       const data = Buffer.from(await res.arrayBuffer());
       if (data.length === 0) return null;
 
-      mkdirSync(join(targetPath, '..'), { recursive: true });
-      writeFileSync(targetPath, data);
+      await this.atomicWriteFile(targetPath, data);
       return targetPath;
     } catch {
       return null;

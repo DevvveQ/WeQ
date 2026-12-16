@@ -36,6 +36,7 @@ import { BaseSysEmojiDb } from '@weq/db';
 import { readZipEntries } from '../common/zip';
 import { scopedNetworkAllowed } from '../common/network_scope';
 import { resolveUnicodeFaceGlyph } from '../common/unicodeFaceMap';
+import type { EmojiService } from './emoji';
 import { fallbackSysEmojiUrls } from './sys_emoji_fallback';
 
 /** 一个内置表情的 CDN 资源包地址（来自 base_sys_emoji_table）。 */
@@ -121,6 +122,7 @@ export class SysEmojiDownloadService {
     private readonly platform: Platform,
     private readonly cacheRoot: string,
     private readonly lookupOnline?: OnlineSysEmojiLookup,
+    private readonly catalog?: Pick<EmojiService, 'refreshSystemFaces' | 'cachedSystemFaces'>,
   ) {}
 
   /** 镜像根目录（协议层缺资源时按这个根再找一次）。 */
@@ -129,18 +131,27 @@ export class SysEmojiDownloadService {
   }
 
   /**
-   * id → 资源包地址。优先 `base_sys_emoji_table`（腾讯会更新它），库缺失 / 读失败
-   * / **表为空** 时退到硬编码兜底表。
+   * id → 资源包地址。每项优先读取 QQ 表，其次读取已缓存的在线目录和内置资源地址。
    */
   async listSources(): Promise<Map<string, SysEmojiSource>> {
     if (!this.sources) {
       this.sources = this.loadSources()
         .catch(() => new Map<string, SysEmojiSource>())
         .then((fromDb) => {
-          // 空表和读失败一样要兜底——实测存在表在但 0 行的环境。
-          if (fromDb.size > 0) return fromDb;
-          this.fellBack = true;
-          return fallbackSources();
+          this.fellBack = fromDb.size === 0;
+          // 桌面目录可能仅缺一段，或同一行只提供静态包。逐个资源回退。
+          const fallback = fallbackSources();
+          for (const { id, staticUrl, apngUrl } of this.catalog?.cachedSystemFaces() ?? [])
+            fallback.set(id, { id, staticUrl, apngUrl });
+          for (const [id, source] of fallback) {
+            const local = fromDb.get(id);
+            fromDb.set(id, {
+              id,
+              staticUrl: local?.staticUrl || source.staticUrl,
+              apngUrl: local?.apngUrl || source.apngUrl,
+            });
+          }
+          return fromDb;
         });
     }
     return this.sources;
@@ -157,7 +168,7 @@ export class SysEmojiDownloadService {
       key: this.session.context.dbKey,
       algo: algoFor(this.session.context, dbPath),
     });
-    const rows = await db.listAll();
+    const rows = await db.listAll().finally(() => db.close());
     const out = new Map<string, SysEmojiSource>();
     for (const row of rows) {
       const id = row.id.trim();
@@ -201,6 +212,11 @@ export class SysEmojiDownloadService {
   async ensureAll(
     onProgress?: (done: number, total: number) => void,
   ): Promise<SysEmojiDownloadResult> {
+    if (this.catalog) {
+      // 只在用户主动补全时整批更新，离线账号和目录服务不可用时继续使用本地记录。
+      await this.catalog.refreshSystemFaces().catch(() => undefined);
+      this.sources = null;
+    }
     const sources = await this.listSources();
     const ids = [...sources.keys()];
     const result: SysEmojiDownloadResult = {

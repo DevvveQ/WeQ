@@ -106,6 +106,84 @@ describe('AntiRecallDb recall log (offline fixture)', () => {
     expect((await db.reconcile([])).installed).toEqual([]);
   });
 
+  it.each(['group', 'c2c'] as const)(
+    '%s 开关重写触发器，按撤回者补一条灰条，ID 冲突保留原文',
+    async (kind) => {
+      createFixture(false);
+      let sql = fixtureDb(dbPath);
+      const table = `${kind}_msg_table`;
+      const isGroup = kind === 'group';
+      const conv = isGroup ? '777' : 'u_peer';
+      const self = `u_${'s'.repeat(22)}`;
+      const other = `u_${'o'.repeat(22)}`;
+      const largeId = 7_700_000_000_000_000_010n;
+      sql.exec(`CREATE TABLE ${table} (
+      [40001] INTEGER PRIMARY KEY,[40002] INTEGER,[40003] INTEGER,[40005] INTEGER,[40006] INTEGER,
+      [40008] INTEGER,[40009] INTEGER,[40010] INTEGER,[40011] INTEGER,[40012] INTEGER,[40013] INTEGER,
+      [40020] TEXT,[40026] INTEGER,[40021] TEXT,[40027] INTEGER,[40040] INTEGER,[40041] INTEGER,
+      [40050] INTEGER,[40052] INTEGER,[40058] INTEGER,[40030] INTEGER,[40033] INTEGER,[40105] INTEGER,
+      [40100] INTEGER,[40060] INTEGER,[40850] INTEGER,[40851] INTEGER,[40090] TEXT,[40093] TEXT,[40800] BLOB,
+      UNIQUE([40027],${isGroup ? '[40003]' : '[40005]'},[40002]))`);
+      const body = new ProtoMsg(MsgBody);
+      const original = body.encode({ elements: [{ elementType: 1, textContent: '原文' }] });
+      const insert = sql.prepare(`INSERT INTO ${table}
+      ([40001],[40002],[40003],[40005],[40010],[40020],[40021],[40027],[40050],[40800])
+      VALUES (?,1,?,?,?,?,?,777,123,?)`);
+      insert.setReadBigInts(true);
+      for (const id of [10, 20, 21, 30, 40])
+        insert.run(id, id, id + 1, isGroup ? 2 : 1, id === 40 ? self : other, conv, original);
+      insert.run(largeId, 50, 51, isGroup ? 2 : 1, self, conv, original);
+      const targets = [{ kind, id: conv }];
+      await db.reconcile(targets);
+      expect((await db.reconcile(targets, false, undefined, undefined, self)).changed).toBe(true);
+      const recall = (uid: string) =>
+        body.encode({
+          elements: [
+            { elementType: 8, subType: 1, recallRevokeUid: uid, recallDisplayText: '消息已撤回' },
+          ],
+        });
+      sql = fixtureDb(dbPath);
+      const updateSql = `UPDATE ${table} SET [40800]=? WHERE [40001]=?`;
+      const update = sql.prepare(updateSql);
+      update.setReadBigInts(true);
+      sql.exec('BEGIN');
+      for (const id of [10, 10, 20]) update.run(recall(other), id);
+      update.run(recall(isGroup ? other : ''), 40);
+      for (let i = 0; i < 3; i++) update.run(recall(self), largeId);
+      sql.exec('COMMIT');
+      expect((await db.reconcile(targets)).changed).toBe(true);
+      sql = fixtureDb(dbPath);
+      sql.prepare(updateSql).run(recall(other), 30);
+      const query = sql.prepare(`SELECT * FROM ${table} ORDER BY [40001]`);
+      query.setReadBigInts(true);
+      const rows = query.all();
+      expect(rows).toHaveLength(9);
+      for (const [id, seq, actor] of [
+        [11n, 10n, '对方'],
+        [41n, 40n, isGroup ? '对方' : '你'],
+        [largeId + 1n, 50n, '你'],
+      ] as const) {
+        const tip = rows.find((row) => row['40001'] === id);
+        expect(tip).toMatchObject({
+          '40003': seq,
+          '40005': seq + 1n,
+          '40010': isGroup ? 2n : 1n,
+          '40011': 5n,
+          '40012': 17n,
+          '40013': 3n,
+          '40021': conv,
+          '40027': 777n,
+          '40050': 123n,
+        });
+        expect(body.decode(tip?.['40800'] as Uint8Array).elements?.[0]?.tipJson).toContain(
+          `${actor}尝试撤回以上消息，已拦截。`,
+        );
+      }
+      for (const row of rows.filter((row) => row['40011'] !== 5n))
+        expect(Buffer.from(row['40800'] as Uint8Array)).toEqual(Buffer.from(original));
+    },
+  );
+
   it('确认撤回时先记录未知撤回者，随后补齐身份，普通灰条与未确认的写入不留记录', async () => {
     createFixture(false);
     const setup = fixtureDb(dbPath);

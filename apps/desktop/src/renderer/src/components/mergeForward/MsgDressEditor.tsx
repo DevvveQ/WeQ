@@ -137,8 +137,8 @@ export function MsgDressEditor({
   /** 从商城选中后带回的款名（仅用于展示）。 */
   const [names, setNames] = useState<Partial<Record<DressKind, string>>>({});
 
-  // 商城灯箱打开时把 Escape 让给它。
-  useSurfaceEscape(ref, onClose, pickFor === null, true);
+  // 商城灯箱打开时层级高于本卡片，topSurface 会自动把 Escape 与 Tab 让给上层。
+  useSurfaceEscape(ref, onClose, true, true);
   useEffect(() => {
     const previous = returnFocus.current;
     ref.current?.querySelector<HTMLInputElement>('input')?.focus();
@@ -316,14 +316,9 @@ function DressMallPicker({
   const layerRef = useRef<HTMLDivElement>(null);
   useMobileWebViewport(layerRef, IS_WEB);
   const ref = useRef<HTMLDivElement>(null);
-  const returnFocus = useRef(document.activeElement as HTMLElement | null);
-  useSurfaceEscape(ref, onBack, true, true);
+  useSurfaceEscape(ref, onBack, true, true, 100, undefined, true);
   useEffect(() => {
-    const previous = returnFocus.current;
-    ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    return () => {
-      if (previous?.isConnected) previous.focus();
-    };
+    ref.current?.focus({ preventScroll: true });
   }, [document]);
   const [draft, setDraft] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -351,6 +346,7 @@ function DressMallPicker({
     >
       <div
         ref={ref}
+        tabIndex={-1}
         className="weq-mf-mall-card"
         role="dialog"
         aria-modal="true"

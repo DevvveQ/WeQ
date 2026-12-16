@@ -1140,6 +1140,7 @@ html[data-theme='dark'] .weq-report-root {
   backdrop-filter: blur(10px);
   /* 灯箱里的滚动只属于灯箱：滚到边界不再把滚动链交给下面的报告舞台。 */
   overscroll-behavior: contain;
+  outline: none;
   animation: weq-qzshare-fade 220ms var(--rp-ease-drop);
 }
 

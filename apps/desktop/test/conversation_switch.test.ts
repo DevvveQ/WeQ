@@ -4228,6 +4228,8 @@ it('切换会话立即更新目标并启动对应消息读取，返回时立即�
       elements: [{ type: 'text', text: id }],
     });
     await act(async () => f.reads[0]!.show({ complete: false, rows: [message('partial-a')] }));
+    // 本地页先显示，传给时间线的首屏标记要持续到校准结束。
+    expect(state()).toEqual({ id: '10001', loading: true, rows: ['partial-a'] });
     f.commit = () => f.reads[0]!.show({ complete: false, rows: [message('stale-a')] });
     await select('10002');
     expect(state()).toEqual({ id: '10002', loading: true, rows: [] });
@@ -4236,7 +4238,7 @@ it('切换会话立即更新目标并启动对应消息读取，返回时立即�
     expect(state().rows).not.toContain('stale-a');
     const currentA = f.reads.at(-1)!;
     await act(async () => currentA.show({ complete: true, rows: [message('message-a')] }));
-    expect(state().rows).toEqual(['message-a']);
+    expect(state()).toEqual({ id: '10001', loading: false, rows: ['message-a'] });
     await select('10002');
     expect(state()).toEqual({ id: '10002', loading: true, rows: [] });
     await act(async () => f.reads.at(-1)!.show({ complete: true, rows: [message('message-b')] }));

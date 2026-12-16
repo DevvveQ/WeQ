@@ -19,12 +19,13 @@
  */
 
 import { useMemo, useState, type ReactElement } from 'react';
+import { mediaUrl } from '../lib/resourceUrl';
 import { cachedAvatarUrl } from '../lib/avatarCache';
 import { FlashShareDialog } from './FlashShareDialog';
 import { FlashTransferViewer } from './FlashTransferViewer';
 import { useToast } from './Toast.shared';
 import { formatBytes } from '../lib/format';
-import { parseFlashTransfer } from './QqFlashTransfer.shared';
+import { parseFlashTransfer, flashCoverSources } from './QqFlashTransfer.shared';
 import { CardPreviewImage } from './CardPreviewImage';
 import { TransferRing } from './TransferRing';
 import { useTransferProgress } from '../lib/transferActivity';
@@ -34,21 +35,19 @@ import { flashFilesetTransferTarget } from '../../../shared/transfer_progress';
 
 const FLASH_EXPIRE_DAYS = 14;
 
-/** "X 天后过期" computed from createTime (seconds); falls back to the 14d default. */
-function expiryText(createTimeSec: number): string {
-  if (!Number.isFinite(createTimeSec) || createTimeSec <= 0) return `${FLASH_EXPIRE_DAYS} 天后过期`;
-  const expireMs = (createTimeSec + FLASH_EXPIRE_DAYS * 86400) * 1000;
-  const daysLeft = Math.ceil((expireMs - Date.now()) / 86400000);
+// QQ 在 flashTransferInfo 的第 6 个字段回传到期时间，解码键名沿用 createTime。
+function expiryText(expiresAtSec: number): string {
+  if (!Number.isFinite(expiresAtSec) || expiresAtSec <= 0) return `${FLASH_EXPIRE_DAYS} 天后过期`;
+  const daysLeft = Math.ceil((expiresAtSec * 1000 - Date.now()) / 86400000);
   if (daysLeft <= 0) return '已过期';
   return `${daysLeft} 天后过期`;
 }
 
-/** Standard 闪传 desc line: "<size> · 1 项 · <expiry>". */
+/** 没有富卡片描述时展示已知大小和有效期。 */
 function buildDesc(info: Record<string, unknown> | undefined): string {
   const parts: string[] = [];
   const size = formatBytes(Number(info?.fileBytes));
   if (size) parts.push(size);
-  parts.push('1 项');
   parts.push(expiryText(Number(info?.createTime)));
   return parts.join(' · ');
 }
@@ -72,6 +71,7 @@ function FlashCardView({
   desc,
   cover,
   fallbackCover,
+  retryPlaceholder,
   tailIcon,
   tailText,
   onOpen,
@@ -80,7 +80,8 @@ function FlashCardView({
   title: string;
   desc: string;
   cover: string;
-  fallbackCover: string;
+  fallbackCover: readonly string[];
+  retryPlaceholder?: string | undefined;
   tailIcon: string;
   tailText: string;
   onOpen: () => void;
@@ -108,6 +109,7 @@ function FlashCardView({
             className="weq-flash-cover"
             src={cover}
             fallbackSrc={fallbackCover}
+            retryPlaceholder={retryPlaceholder}
             mediaLoading
           />
         </div>
@@ -143,14 +145,17 @@ export function QqFlashTransfer({
   const view = useMemo(() => parseFlashTransfer(markdownContent), [markdownContent]);
   const pushToast = useToast((s) => s.push);
   const [viewerOpen, setViewerOpen] = useState(false);
-  if (!view) return null;
-
   const infoObj = (info ?? {}) as Record<string, unknown>;
-  const filesetId = resolveFilesetId(infoObj, view.schema);
-  const desc = view.descText || buildDesc(infoObj);
-  const cover = view.coverImg ?? '';
-  const fallbackCover = view.failedSrc ?? '';
-  const tailIcon = view.tailIcon ? (cachedAvatarUrl(view.tailIcon) ?? view.tailIcon) : '';
+  const filesetId = resolveFilesetId(infoObj, view?.schema ?? '');
+  if (!view && !filesetId) return null;
+  const title = view?.title || '闪传文件';
+  const desc = view?.descText || buildDesc(infoObj);
+  const [cover = '', ...fallbackCover] = flashCoverSources(
+    view,
+    infoObj,
+    filesetId ? (size) => mediaUrl('flashcover', { id: filesetId, size }) : undefined,
+  );
+  const tailIcon = view?.tailIcon ? (cachedAvatarUrl(view.tailIcon) ?? view.tailIcon) : '';
 
   /** 点击卡片：直接打开文件浏览弹窗。 */
   function handleOpen(): void {
@@ -168,19 +173,24 @@ export function QqFlashTransfer({
   return (
     <>
       <FlashCardView
-        title={view.title}
+        title={title}
         desc={desc}
         cover={cover}
         fallbackCover={fallbackCover}
+        retryPlaceholder={
+          /^https:\/\/multimedia\.qfile\.qq\.com\//i.test(cover)
+            ? view?.failedSrc.trim()
+            : undefined
+        }
         tailIcon={tailIcon}
-        tailText={view.tailText}
+        tailText={view?.tailText || 'QQ闪传'}
         id={filesetId}
         onOpen={handleOpen}
       />
       {viewerOpen ? (
         <FlashTransferViewer
           filesetId={filesetId}
-          title={view.title}
+          title={title}
           onClose={() => setViewerOpen(false)}
         />
       ) : null}
@@ -207,7 +217,7 @@ export function QqFlashTransferLink({ code }: { code: string }): ReactElement {
         title="闪传文件"
         desc="QQ闪传分享 · 点击打开查看"
         cover=""
-        fallbackCover=""
+        fallbackCover={[]}
         tailIcon=""
         tailText="QQ闪传"
         id={code}

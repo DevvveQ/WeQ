@@ -117,12 +117,30 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
     expect(host.querySelector('.weq-agentlab-transcript')).toBeNull();
     expect(host.querySelector('.weq-asst-composer')).toBeNull();
     expect(host.querySelector('[aria-label="运行中发送方式"]')).toBeNull();
-    const effort = host.querySelector<HTMLButtonElement>('button[aria-label^="本会话思考强度"]')!;
-    act(() => effort.click());
-    const high = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(
-      (option) => option.textContent === 'high',
-    )!;
-    await act(async () => high.click());
+    const slider = host.querySelector<HTMLInputElement>('input[aria-label="本会话思考强度"]')!;
+    const saves = () => requests.filter((call) => call.name === 'setAssistantSessionGeneration');
+    const before = saves().length;
+    slider.setPointerCapture = vi.fn();
+    act(() => {
+      slider.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, button: 0 }),
+      );
+    });
+    const move = (level: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        slider,
+        level,
+      );
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    act(() => move('2'));
+    expect(slider.getAttribute('aria-valuetext')).toBe('minimal');
+    act(() => move('3'));
+    expect(saves()).toHaveLength(before);
+    await act(async () => {
+      slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    expect(saves()).toHaveLength(before + 1);
     expect(
       requests.findLast((call) => call.name === 'setAssistantSessionGeneration')?.input,
     ).toEqual({
@@ -132,7 +150,7 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
       generation: { reasoningEffort: 'high' },
     });
     expect(requests.some((call) => call.name === 'setAssistantConfig')).toBe(false);
-    expect(effort.textContent).toBe('high');
+    expect(slider.getAttribute('aria-valuetext')).toBe('high');
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="助手设置"]')!.click(),
     );

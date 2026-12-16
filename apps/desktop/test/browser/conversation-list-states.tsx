@@ -22,7 +22,11 @@ const conversations = ['10001', '10002', '10003'].map((id, index) => ({
 }));
 
 const root = createRoot(document.getElementById('root')!);
-function render(rows = conversations, assistant = false) {
+function render(
+  rows = conversations,
+  assistant = false,
+  locate: { id: string; revision: number } | null = null,
+) {
   const view = assistant ? 'groupAssistant' : 'regular';
   const directory = conversationViewFixture({ regular: rows, groupAssistant: rows }, view);
   root.render(
@@ -41,6 +45,7 @@ function render(rows = conversations, assistant = false) {
               ...directory,
               real: rows,
               virtual: [],
+              locate,
               onCreate: () => {},
               onVirtual: () => {},
             }}
@@ -62,6 +67,8 @@ Object.assign(window, {
   conversationStatesQa: {
     store: useThemeStore,
     setAssistant: (enabled: boolean) => render(conversations, enabled),
+    setLocate: (id: string | null, revision = 1, assistant = false) =>
+      render(conversations, assistant, id ? { id, revision } : null),
     promote: () =>
       render(
         conversations.map((row) =>

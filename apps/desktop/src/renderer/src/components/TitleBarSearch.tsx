@@ -15,11 +15,13 @@ import { useSurfaceOutside } from '../lib/surfaceOutside';
 import { useExitMotion } from '../hooks/useExitMotion';
 import { IS_WEB } from '../lib/target.shared';
 import { RESTORE_SEARCH_EVENT } from './search/searchPosition.shared';
-import { Search, X } from 'lucide-react';
+import { Regex, Search, X } from 'lucide-react';
 
 export function TitleBarSearch({
   query,
   onQueryChange,
+  regexSearch,
+  onRegexSearch,
   onSearchFocus,
   onSearchDismiss,
   results,
@@ -27,6 +29,8 @@ export function TitleBarSearch({
 }: {
   query: string;
   onQueryChange: (query: string) => void;
+  regexSearch?: boolean;
+  onRegexSearch?: (enabled: boolean) => void;
   onSearchFocus?: () => void;
   onSearchDismiss?: () => void;
   results?: ReactNode;
@@ -271,13 +275,28 @@ export function TitleBarSearch({
         aria-label="搜索内容、功能与设置"
         hidden={!persistent && !expanded}
         value={query}
-        placeholder="搜索内容、功能与设置"
+        placeholder={regexSearch ? '正则搜索 QQ 聊天记录' : '搜索内容、功能与设置'}
         onChange={(event) => onQueryChange(event.target.value)}
         onFocus={() => {
           setPinned(true);
           onSearchFocus?.();
         }}
       />
+      {(persistent || expanded) && onRegexSearch && (
+        <button
+          type="button"
+          className="weq-regex-toggle"
+          aria-label="正则搜索聊天记录"
+          title="正则搜索 QQ 私聊和群聊（忽略大小写）"
+          aria-pressed={!!regexSearch}
+          onClick={() => {
+            onRegexSearch(!regexSearch);
+            input.current?.focus();
+          }}
+        >
+          <Regex size={16} aria-hidden />
+        </button>
+      )}
       {(persistent || expanded) && query ? (
         <button
           type="button"

@@ -113,7 +113,7 @@ html[data-theme='dark'] .unread-dock-button.tone-info {
 }
 
 html[data-theme='dark'] .unread-dock-button:hover,
-html[data-theme='dark'] .unread-dock-button:focus-visible {
+html[data-theme='dark']:not([data-weq-input-modality='pointer']) .unread-dock-button:focus-visible {
   background: color-mix(in srgb, var(--dock-tone, #4db3ff) 18%, #23262a);
   box-shadow:
     0 6px 22px rgba(0, 0, 0, 0.48),
@@ -513,14 +513,29 @@ html[data-theme='dark'] .group-announcement-content.is-empty {
   background: color-mix(in srgb, var(--weq-bg-surface) 72%, transparent);
 }
 
-html[data-theme='dark'] .group-info-toggle {
+html[data-theme='dark']:where(
+    :not([data-component-style='yunli']),
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  )
+  .group-info-toggle {
   border-color: #242527;
   background: rgba(38, 39, 41, 0.94);
   color: #8f9297;
 }
 
-html[data-theme='dark'] .group-info-toggle:hover,
-html[data-theme='dark'] .group-info-toggle:focus-visible {
+html[data-theme='dark']:where(
+    :not([data-component-style='yunli']),
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  )
+  .group-info-toggle:hover,
+html[data-theme='dark']:where(
+    :not([data-component-style='yunli']),
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  )
+  .group-info-toggle:focus-visible {
   background: #303133;
   color: #cfd2d6;
 }

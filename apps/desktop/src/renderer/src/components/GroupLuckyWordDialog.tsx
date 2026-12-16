@@ -84,12 +84,16 @@ export function GroupLuckyWordDialog({
   const [catalogWord, setCatalogWord] = useState<(typeof luckyWordCatalog)[number] | null>(null);
   const selectedCatalogId = catalogWord?.id;
   const [catalogIndex, setCatalogIndex] = useState(0);
-  const [drawResult, setDrawResult] = useState<{
-    wordId: string;
-    wording: string;
-    desc: string;
-    charCount: number;
-  } | null>(null);
+  const [drawResult, setDrawResult] = useState<
+    | {
+        wordId: string;
+        wording: string;
+        desc: string;
+        charCount: number;
+      }
+    | 'miss'
+    | null
+  >(null);
   const [drawing, setDrawing] = useState(false);
 
   const requestSeq = useRef(0);
@@ -227,7 +231,11 @@ export function GroupLuckyWordDialog({
       });
       await loadGroup();
     } catch (cause) {
-      pushError('抽取群幸运词失败', cause);
+      if (errorText(cause) === '抽取群幸运词的回包缺少词信息') {
+        setDrawResult('miss');
+      } else {
+        pushError('抽取群幸运词失败', cause);
+      }
     } finally {
       setDrawing(false);
       setBusy(null);
@@ -533,6 +541,20 @@ export function GroupLuckyWordDialog({
             <div className="weq-lucky-word-draw-card">
               <Shuffle size={30} className="weq-lucky-word-spin" aria-hidden />
               <strong>正在抽取…</strong>
+            </div>
+          </div>
+        ) : drawResult === 'miss' ? (
+          <div className="weq-lucky-word-draw-overlay" role="dialog" aria-label="抽取结果">
+            <div className="weq-lucky-word-draw-card is-result">
+              <Shuffle size={30} aria-hidden />
+              <strong>这次没抽中</strong>
+              <button
+                type="button"
+                className="weq-lucky-word-primary"
+                onClick={() => setDrawResult(null)}
+              >
+                知道了
+              </button>
             </div>
           </div>
         ) : drawResult ? (

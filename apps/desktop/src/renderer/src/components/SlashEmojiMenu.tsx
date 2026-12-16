@@ -75,7 +75,7 @@ export function SlashEmojiMenu({
           onPointerMove={() => onActiveIndexChange(index)}
           onClick={() => onSelect(item)}
         >
-          <img src={emojiUrl(item.id, 'apng', `${item.id}.png`)} alt="" />
+          <img src={emojiUrl(item.id, 'png', `${item.id}.png`)} alt="" />
           <span className="weq-slash-emoji-name">
             {item.desc.replace(/^\//u, '').replace(/^\[([^\]]+)\]$/u, '$1')}
           </span>

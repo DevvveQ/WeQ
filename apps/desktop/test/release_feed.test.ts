@@ -178,3 +178,43 @@ it('拒绝无效签名和倒退版本，不以缓存伪装成功检查', async (
     ),
   ).toBeNull();
 });
+it('应用更新索引同样附带刷新参数与 no-cache 请求头以绕过固定地址缓存', async () => {
+  const feed = new ReleaseFeed('weq-devs/WeQ', undefined, keys);
+  let published = index('2.8.4');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-14T03:00:00Z'));
+  const cached = new Map<string, ReturnType<typeof signReleaseIndex>>();
+  const headersSeen: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    headersSeen.push(new Headers(init?.headers).get('cache-control') ?? '');
+    if (!cached.has(url)) cached.set(url, signReleaseIndex(published, privatePem));
+    return Response.json(cached.get(url));
+  };
+  expect((await feed.read(true, undefined, fetcher))?.releases[0]?.version).toBe('2.8.4');
+  expect(headersSeen.every((value) => value === 'no-cache')).toBe(true);
+
+  published = { ...index('2.8.5'), generatedAt: '2026-12-14T03:20:00Z' };
+  clock.mockReturnValue(Date.parse('2026-12-14T03:25:00Z'));
+  expect((await feed.read(true, undefined, fetcher))?.releases[0]?.version).toBe('2.8.5');
+});
+it('同批并发中较快镜像返回旧缓存时，等待并采纳更晚返回的新索引', async () => {
+  const feed = new ReleaseFeed('weq-devs/WeQ', undefined, keys);
+  const stale = signReleaseIndex(
+    { ...index('2.8.4'), generatedAt: '2026-12-10T21:51:18Z' },
+    privatePem,
+  );
+  const fresh = signReleaseIndex(
+    { ...index('2.8.5'), generatedAt: '2026-12-14T01:20:43Z' },
+    privatePem,
+  );
+  await feed.read(true, undefined, async () => Response.json(stale));
+  const fetcher: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith('https://github.com/')) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return Response.json(fresh);
+    }
+    return Response.json(stale);
+  };
+  expect((await feed.read(true, undefined, fetcher))?.releases[0]?.version).toBe('2.8.5');
+});

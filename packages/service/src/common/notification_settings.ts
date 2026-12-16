@@ -9,7 +9,11 @@ export const NOTIFICATION_GROUPS = [
     label: '重点消息',
     events: ['specialCare', 'mentionMe', 'mentionAll', 'replyMe', 'redPacket', 'keyword'],
   },
-  { id: 'activity', label: '其他通知', events: ['recall', 'contact', 'mail'] },
+  {
+    id: 'activity',
+    label: '其他通知',
+    events: ['recall', 'poke', 'inputStatus', 'contact', 'mail'],
+  },
   {
     id: 'app',
     label: '应用与任务',
@@ -71,6 +75,8 @@ export const NOTIFICATION_LABELS: Record<NotificationEvent, string> = {
   redPacket: '红包消息',
   keyword: '群关键词',
   recall: '撤回提醒',
+  poke: '戳一戳',
+  inputStatus: '输入状态通知',
   contact: '联系人与群通知',
   mail: '新邮件',
   progress: '任务或操作进行中',
@@ -98,6 +104,8 @@ const BANNER_DISABLED_DEFAULTS = new Set<NotificationEvent>([
   'redPacket',
   'keyword',
   'recall',
+  'poke',
+  'inputStatus',
   'contact',
   'mail',
 ]);
@@ -111,6 +119,7 @@ const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'replyMe',
   'keyword',
   'recall',
+  'poke',
   'contact',
   'mail',
   'taskFailure',
@@ -179,12 +188,18 @@ export const SCOPED_NOTIFICATION_EVENTS = [
   'replyMe',
   'redPacket',
   'keyword',
+  'recall',
+  'poke',
+  'inputStatus',
 ] as const;
 export type ScopedNotificationEvent = (typeof SCOPED_NOTIFICATION_EVENTS)[number];
 export const GROUP_ONLY_NOTIFICATION_EVENTS: ReadonlySet<ScopedNotificationEvent> = new Set([
   'mentionAll',
   'replyMe',
   'keyword',
+]);
+export const C2C_ONLY_NOTIFICATION_EVENTS: ReadonlySet<ScopedNotificationEvent> = new Set([
+  'inputStatus',
 ]);
 export function isScopedNotificationEvent(
   event: NotificationEvent,
@@ -263,10 +278,34 @@ export function notificationOverrideKey(event: ScopedNotificationEvent, conversa
   return `${notificationOverridePrefix(event)}${conversationKey}`;
 }
 
+export function resolveRecallNotificationScope(
+  records: Readonly<Record<string, unknown>> | undefined,
+  legacyNotifyTargets?: readonly string[],
+): NotificationScope {
+  if (records?.recall != null) return normalizeNotificationScope(records.recall);
+  if (legacyNotifyTargets?.length)
+    return normalizeNotificationScope({ mode: 'selected', targets: legacyNotifyTargets });
+  return { mode: 'selected', targets: [] };
+}
+
+export function hasRecallNotificationCandidates(
+  records: Readonly<Record<string, unknown>> | undefined,
+  legacyNotifyTargets?: readonly string[],
+): boolean {
+  const scope = resolveRecallNotificationScope(records, legacyNotifyTargets);
+  if (scope.mode !== 'selected' || scope.targets.length > 0) return true;
+  if (!records) return false;
+  const prefix = notificationOverridePrefix('recall');
+  return Object.entries(records).some(([key, value]) => key.startsWith(prefix) && value === true);
+}
+
 export function isNotificationOverrideKey(key: string): boolean {
-  const match = /^override:([^:]+):(c2c|group):.+$/.exec(key);
+  const match = /^override:([^:]+):(c2c|group|dataline):.+$/.exec(key);
   const event = SCOPED_NOTIFICATION_EVENTS.find((candidate) => candidate === match?.[1]);
-  return Boolean(event && (match?.[2] === 'group' || !GROUP_ONLY_NOTIFICATION_EVENTS.has(event)));
+  if (!event) return false;
+  if (match?.[2] === 'dataline') return event === 'recall';
+  if (match?.[2] === 'group') return !C2C_ONLY_NOTIFICATION_EVENTS.has(event);
+  return !GROUP_ONLY_NOTIFICATION_EVENTS.has(event);
 }
 
 export function conversationNotificationOverride(
@@ -283,8 +322,12 @@ export function conversationNotificationIncluded(
   event: ScopedNotificationEvent,
   conversation: NotificationScopeConversation,
 ): boolean {
+  const scope =
+    event === 'recall'
+      ? resolveRecallNotificationScope(records)
+      : normalizeNotificationScope(records[event]);
   return (
     conversationNotificationOverride(records, event, conversation.key) ??
-    notificationScopeIncludes(normalizeNotificationScope(records[event]), conversation)
+    notificationScopeIncludes(scope, conversation)
   );
 }

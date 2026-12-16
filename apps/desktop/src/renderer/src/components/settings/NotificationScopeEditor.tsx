@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Save, SlidersHorizontal } from 'lucide-react';
-import { classifyChatType } from '@weq/codec';
+import { Pencil, Save, SlidersHorizontal } from 'lucide-react';
+import { classifyChatType, datalineName } from '@weq/codec';
 import {
+  C2C_ONLY_NOTIFICATION_EVENTS,
+  GROUP_ONLY_NOTIFICATION_EVENTS,
   normalizeNotificationScope,
   NOTIFICATION_LABELS,
   NOTIFICATION_SCOPE_OPTIONS,
+  resolveRecallNotificationScope,
   type NotificationScopeMode,
   type ScopedNotificationEvent,
 } from '@weq/service/notification-settings';
+import { deviceAvatarDataUri, isDataline } from '../../lib/deviceAvatar';
 import { trpc } from '../../trpc/client';
 import {
   accountBinding,
@@ -26,14 +30,25 @@ import { useAppLock } from '../../state/lock';
 import { useTabActive } from '../RetainedTabs.shared';
 import '../../styles/notification-scope-editor.css';
 
-export function NotificationScopeEditor({ event }: { event: ScopedNotificationEvent }) {
+export function NotificationScopeEditor({
+  event,
+  triggerVariant = 'icon',
+  disabled = false,
+  legacyRecallTargets,
+}: {
+  event: ScopedNotificationEvent;
+  triggerVariant?: 'icon' | 'button';
+  disabled?: boolean;
+  legacyRecallTargets?: readonly string[];
+}) {
   useClientPreferences((state) => state.tick);
   const hasAccount = Boolean(useViewState((state) => state.openedUin));
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<NotificationScopeMode>('all');
+  const [mode, setMode] = useState<NotificationScopeMode>(event === 'recall' ? 'selected' : 'all');
   const [selected, setSelected] = useState(new Set<string>());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [edited, setEdited] = useState(false);
   const source = useRef(accountBinding());
   const active = useTabActive();
   const locked = useAppLock((state) => state.locked);
@@ -41,11 +56,45 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
   useEffect(() => {
     if (!active || locked || sourceKey !== JSON.stringify(source.current)) setOpen(false);
   }, [active, locked, sourceKey]);
-  const saved = normalizeNotificationScope(sharedAccountRecords('notifications')[event]);
-  const groupOnly = event === 'replyMe' || event === 'keyword';
+  const notificationRecords = sharedAccountRecords('notifications');
+  const legacyRecallQuery = trpc.settings.antiRecall.getStatus.useQuery(undefined, {
+    enabled:
+      event === 'recall' &&
+      open &&
+      legacyRecallTargets === undefined &&
+      notificationRecords.recall == null &&
+      hasAccount &&
+      active &&
+      !locked,
+    refetchOnWindowFocus: false,
+  });
+  const saved =
+    event === 'recall'
+      ? resolveRecallNotificationScope(
+          notificationRecords,
+          legacyRecallTargets ?? legacyRecallQuery.data?.notifyTargets,
+        )
+      : normalizeNotificationScope(notificationRecords[event]);
+  const groupOnly = GROUP_ONLY_NOTIFICATION_EVENTS.has(event);
+  const c2cOnly = C2C_ONLY_NOTIFICATION_EVENTS.has(event);
+  const scopeOptions = c2cOnly
+    ? NOTIFICATION_SCOPE_OPTIONS.filter((option) => option.value !== 'nonGroupAssistant')
+    : NOTIFICATION_SCOPE_OPTIONS;
+  const savedMode: NotificationScopeMode =
+    c2cOnly && saved.mode === 'nonGroupAssistant' ? 'all' : saved.mode;
   const savedTargets = groupOnly
     ? saved.targets.filter((target) => target.startsWith('group:'))
-    : saved.targets;
+    : c2cOnly
+      ? saved.targets.filter((target) => target.startsWith('c2c:'))
+      : event === 'recall'
+        ? saved.targets
+        : saved.targets.filter((target) => !target.startsWith('dataline:'));
+  const savedTargetsKey = JSON.stringify([...savedTargets].sort());
+  useEffect(() => {
+    if (!open || edited) return;
+    setMode(savedMode);
+    setSelected(new Set(JSON.parse(savedTargetsKey) as string[]));
+  }, [open, edited, savedMode, savedTargetsKey]);
   const query = trpc.account.listConversations.useQuery(undefined, {
     enabled: open && hasAccount && active && !locked,
     refetchOnWindowFocus: false,
@@ -53,8 +102,28 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
   const items = useMemo(
     () =>
       (query.data ?? []).flatMap((row) => {
+        if (!row.targetUid) return [];
         const type = classifyChatType(row.chatType);
-        if (type !== 'group' && (groupOnly || type !== 'direct')) return [];
+        if (groupOnly && type !== 'group') return [];
+        if (c2cOnly && type !== 'direct') return [];
+        if (type === 'dataline') {
+          if (event !== 'recall') return [];
+          const dataline = isDataline(row.chatType);
+          return [
+            {
+              id: `dataline:${row.targetUid}`,
+              name:
+                row.targetDisplayName ||
+                (dataline ? datalineName(row.targetUid) : null) ||
+                row.targetUid,
+              kind: 'c2c' as const,
+              uin: row.targetUin,
+              avatarUrl: deviceAvatarDataUri(row.targetUid),
+              meta: '数据线',
+            },
+          ];
+        }
+        if (type !== 'group' && type !== 'direct') return [];
         const kind = type === 'group' ? ('group' as const) : ('c2c' as const);
         return [
           {
@@ -66,32 +135,46 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
           },
         ];
       }),
-    [groupOnly, query.data],
+    [c2cOnly, event, groupOnly, query.data],
   );
+  const openEditor = () => {
+    source.current = accountBinding();
+    setMode(savedMode);
+    setSelected(new Set(savedTargets));
+    setEdited(false);
+    setError('');
+    setOpen(true);
+  };
   return (
     <>
-      <button
-        type="button"
-        className="weq-set-iconbtn"
-        title="选择提醒会话"
-        aria-label={`${NOTIFICATION_LABELS[event]}：选择提醒会话`}
-        disabled={!hasAccount || !isAccountStateReady()}
-        onClick={() => {
-          source.current = accountBinding();
-          setMode(saved.mode);
-          setSelected(new Set(savedTargets));
-          setError('');
-          setOpen(true);
-        }}
-      >
-        <SlidersHorizontal size={14} aria-hidden />
-      </button>
+      {triggerVariant === 'button' ? (
+        <button
+          type="button"
+          className="weq-set-btn"
+          disabled={disabled || !hasAccount || !isAccountStateReady()}
+          onClick={openEditor}
+        >
+          <Pencil size={14} aria-hidden />
+          选择提醒会话
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="weq-set-iconbtn"
+          title="选择提醒会话"
+          aria-label={`${NOTIFICATION_LABELS[event]}：选择提醒会话`}
+          disabled={disabled || !hasAccount || !isAccountStateReady()}
+          onClick={openEditor}
+        >
+          <SlidersHorizontal size={14} aria-hidden />
+        </button>
+      )}
       {open && (
         <ToolSurface
           title={`${NOTIFICATION_LABELS[event]} · 默认提醒范围`}
           presentation="modal"
           draft={
-            mode !== saved.mode ||
+            mode !== savedMode ||
             JSON.stringify([...selected].sort()) !== JSON.stringify([...savedTargets].sort())
               ? [mode, [...selected].sort()]
               : null
@@ -135,8 +218,11 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
                   <SegmentedControl
                     label="默认提醒范围"
                     value={mode}
-                    options={NOTIFICATION_SCOPE_OPTIONS}
-                    onChange={setMode}
+                    options={scopeOptions}
+                    onChange={(next) => {
+                      setEdited(true);
+                      setMode(next);
+                    }}
                   />
                   {error && <p role="alert">{error}</p>}
                   {mode === 'selected' && (
@@ -144,7 +230,10 @@ export function NotificationScopeEditor({ event }: { event: ScopedNotificationEv
                       items={items}
                       loading={query.isLoading}
                       selected={selected}
-                      onChange={setSelected}
+                      onChange={(next) => {
+                        setEdited(true);
+                        setSelected(next);
+                      }}
                       emptyText="暂无适用会话"
                     />
                   )}

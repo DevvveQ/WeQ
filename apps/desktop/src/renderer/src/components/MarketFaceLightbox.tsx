@@ -89,6 +89,7 @@ export function MarketFaceLightbox(): ReactElement | null {
         anchorPlacement="side"
         className="weq-mface-popover-layer"
         consumeOutsidePress={false}
+        focusContainerOnOpen
         onClose={close}
       >
         <div ref={detailRef} className="weq-mface-popover" role="dialog" aria-label="商城表情">

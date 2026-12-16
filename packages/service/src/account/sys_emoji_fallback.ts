@@ -1,20 +1,8 @@
+import supplement from '../../../../resources/emoji/supplement.json';
 /**
- * 内置表情资源地址的兜底表 —— 当 `emoji.db` 的 `base_sys_emoji_table` 读不到内容时使用。
- *
- * 这张表**不是**为了替代数据库，而是残缺环境的最后退路。已知的两种残缺:
- *   - emoji.db 整个不存在（只拿到一份解密库的静态账号）；
- *   - **表在但 0 行** —— QQ 尚未同步过内置表情，实测发生在从没登录过桌面端的环境。
- *     此时 QQ 自己的 EmojiSystermResource 目录多半也不存在，两头皆空。
- *
- * 数据来自一份真实的 emoji.db（一次性 dump 生成）。
- * 腾讯会更新这张表（新表情、资源改版会换时间戳），所以**数据库永远优先**，这里只在
- * 库读不到时兜底 —— 表情少几个、或某个表情停在旧版本，都好过一个都渲染不出来。
- *
- * URL 完全由 (前缀, id, 时间戳) 决定，且同一 id 的 _base/_adv 共用一组:
- *   <prefix>/<id>_base_<ts>.zip   静态 png
- *   <prefix>/<id>_adv_<ts>.zip    apng + lottie
- * 所以按 (前缀, 时间戳) 分组存 id 列表最省 —— 286 个表情压进 19 组。
- * 只收有 adv 包的表情；Unicode 字符表情（😊 那批）没有资源包，按字符渲染。
+ * 内置系统表情的逐项兜底地址。优先使用 emoji.db ，缺项查询已缓存的在线目录及本表。
+ * GROUPS 保留已确认的同时间戳资源；supplement 中的静态包和动画包可能不同步。
+ * 更新补充目录见 scripts/update-system-faces.mjs。
  */
 
 /** [前缀, 时间戳, 逗号分隔的 id 列表] */
@@ -86,6 +74,13 @@ export function fallbackSysEmojiUrls(): Map<string, FallbackSysEmojiUrls> {
         apngUrl: `${prefix}/${id}_adv_${ts}.zip`,
       });
     }
+  }
+  for (const { id, ts, baseTs } of supplement) {
+    const prefix = `https://wa.qq.com/qgif-web-permanent/sysemoji/v1/singleres/${id}`;
+    out.set(id, {
+      staticUrl: `${prefix}_base_${baseTs ?? ts}.zip`,
+      apngUrl: `${prefix}_adv_${ts}.zip`,
+    });
   }
   cached = out;
   return out;

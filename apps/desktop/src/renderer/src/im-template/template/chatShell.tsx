@@ -49,6 +49,8 @@ export function ChatShell({
   friendNoticeCount,
   groupNoticeCount,
   searchPanel,
+  regexSearch,
+  onRegexSearch,
   onSearchFocus,
   onSearchDismiss,
   sidebarContent,
@@ -100,6 +102,8 @@ export function ChatShell({
   groupNoticeCount: number;
   /** 搜索框下方的浮层（统一搜索下拉 / 最近搜索）。 */
   searchPanel?: ReactNode;
+  regexSearch?: boolean;
+  onRegexSearch?: (enabled: boolean) => void;
   onSearchFocus?: () => void;
   onSearchDismiss?: () => void;
   sidebarContent: ReactNode;
@@ -139,7 +143,8 @@ export function ChatShell({
   useMobileWebViewport(root, sharedShell);
   const mainPageOpen = useWorkspaceMainPageOpen();
   const sidecarOpen = useWorkspaceSidecarOpen();
-  const sidebarHidden = settingsOpen || mainPageOpen || (view === 'messages' && sidecarOpen);
+  const sidebarHidden =
+    sidebarWidth <= 0 || settingsOpen || mainPageOpen || (view === 'messages' && sidecarOpen);
   // 宽屏主视图原位替换时淡入；单栏由 MobileNavigationRuntime 负责转场。
   const previousView = useRef(view);
   useLayoutEffect(() => {
@@ -236,6 +241,8 @@ export function ChatShell({
         statusIndicators={!singleColumn ? statusIndicators : undefined}
         search={
           <TitleBarSearch
+            regexSearch={regexSearch}
+            onRegexSearch={onRegexSearch}
             persistent
             query={query}
             onQueryChange={onQueryChange}
@@ -249,6 +256,8 @@ export function ChatShell({
       {sharedShell && <MobileNavigationRuntime root={root} />}
       {sharedShell && (
         <MobileWebNavigation
+          regexSearch={regexSearch}
+          onRegexSearch={onRegexSearch}
           user={user}
           selfProfileGroup={selfProfileGroup}
           view={view}

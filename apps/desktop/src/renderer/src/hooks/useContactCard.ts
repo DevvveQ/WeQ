@@ -12,6 +12,7 @@ export type ProfilePerson = User &
   Partial<Contact> &
   Omit<Partial<GroupMember>, keyof User | keyof Contact> & {
     leftGroup?: boolean;
+    remarkGroupId?: string;
   };
 export function useContactCardSettings(binding: QQWriteBinding | null = null) {
   const query = trpc.bootstrap.getSettings.useQuery(undefined, PROFILE_QUERY_OPTIONS);

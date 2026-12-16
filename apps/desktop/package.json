@@ -1,6 +1,6 @@
 {
   "name": "@weq/desktop",
-  "version": "2.8.4",
+  "version": "2.8.5",
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",
@@ -23,6 +23,7 @@
     "@electron-toolkit/utils": "^4.0.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@noble/hashes": "2.3.0",
+    "@phosphor-icons/react": "2.1.10",
     "@resvg/resvg-js": "^2.6.2",
     "@resvg/resvg-js-darwin-arm64": "2.6.2",
     "@resvg/resvg-js-darwin-x64": "2.6.2",

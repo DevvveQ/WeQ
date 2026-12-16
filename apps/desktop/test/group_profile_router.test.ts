@@ -13,6 +13,7 @@ const rpc = vi.hoisted(() => ({
   profiles: vi.fn(),
   member: vi.fn(),
   identity: vi.fn(),
+  uinByUid: vi.fn(),
   setAdmin: vi.fn(),
   syncMemberRoles: vi.fn(),
 }));
@@ -47,7 +48,7 @@ vi.mock('../src/main/context/app_context', () => {
   return {
     accountEventBus: new EventEmitter(),
     getAppContext: () => ({
-      account: { context: { uin: rpc.uin } },
+      account: { context: { uin: rpc.uin }, uidMap: { uinByUid: rpc.uinByUid } },
       services,
       bootstrap: bootstrap(),
       platform: null,
@@ -104,6 +105,26 @@ it('满额后名单读取失败仍返回满额结果，其他 QQ 错误继续抛
   await expect(api.setGroupAdmin(target)).rejects.toThrow('OIDB error 1201010040');
   expect(rpc.syncMemberRoles).toHaveBeenCalledTimes(1);
 });
+it('通知头像优先用本地映射，陌生人按在线状态补全，切换数据源丢弃结果', async () => {
+  const api = accountRouter.createCaller({});
+  const target = { ...input, uid: 'u_peer' };
+  rpc.uinByUid.mockReturnValueOnce(10002n);
+  expect(await api.getNoticeAvatar(target)).toEqual({ uin: '10002', avatarUrl: '' });
+  expect(rpc.identity).not.toHaveBeenCalled();
+  rpc.identity.mockResolvedValueOnce({ uin: '', avatarUrl: '' });
+  await api.getNoticeAvatar(target);
+  expect(rpc.identity).toHaveBeenLastCalledWith('u_peer', { online: false });
+  rpc.qqOnline = true;
+  rpc.identity.mockResolvedValueOnce({ uin: '10003', avatarUrl: '', nick: '昵称' });
+  expect(await api.getNoticeAvatar(target)).toEqual({ uin: '10003', avatarUrl: '' });
+  expect(rpc.identity).toHaveBeenLastCalledWith('u_peer', { online: true });
+  rpc.identity.mockImplementationOnce(async () => {
+    rpc.configId = 'source-b';
+    return { uin: '10003' };
+  });
+  await expect(api.getNoticeAvatar(target)).rejects.toThrow('数据源已切换');
+});
+
 it('默认仅查询缓存，刷新选项显式转交服务', async () => {
   const api = accountRouter.createCaller({});
   await api.getGroupExtendedProfile(input);

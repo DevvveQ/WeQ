@@ -127,7 +127,7 @@ function emptyForm(): ProviderForm {
   };
 }
 
-/** 模板标签去掉括号说明后的显示名：硅基流动 SiliconFlow（推荐）→ 硅基流动 SiliconFlow。 */
+/** 显示名称省略模板标签中的括号说明。 */
 function templateDisplayName(label: string | undefined): string {
   return label?.replace(/（.*?）/g, '').trim() ?? '';
 }
@@ -584,8 +584,6 @@ export function AgentLabSection(): ReactElement {
       label: m.label ?? '',
       capabilities: m.capabilities as Capability[],
     }));
-    // 没有推荐模型的模板（如「OpenAI 兼容（自定义）」）不动现有列表。
-    if (preset.length === 0) return base;
     const templateIds = templateModelIdsRef.current;
     const kept = base.filter((m) => !templateIds.has(m.id));
     const keptIds = new Set(kept.map((m) => m.id));
@@ -605,12 +603,11 @@ export function AgentLabSection(): ReactElement {
     const defaults = templateDefaultsRef.current;
     const baseUrlUntouched = base.baseUrl.trim() === '' || base.baseUrl.trim() === defaults.baseUrl;
     const nameUntouched = base.name.trim() === '' || base.name.trim() === defaults.name;
-    const baseUrl = baseUrlUntouched && presetBaseUrl ? presetBaseUrl : base.baseUrl;
+    const baseUrl = baseUrlUntouched ? presetBaseUrl : base.baseUrl;
     const name = nameUntouched && presetName ? presetName : base.name;
-    // 模板没提供该字段（自定义厂商）时以当前值为新基线，之后切模板仍能刷新。
     templateDefaultsRef.current = {
-      baseUrl: presetBaseUrl || baseUrl.trim(),
-      name: presetName || name.trim(),
+      baseUrl: presetBaseUrl,
+      name: presetName,
     };
     return {
       ...base,
@@ -629,7 +626,11 @@ export function AgentLabSection(): ReactElement {
   function applyVendor(vendor: string): void {
     setFetchedModels(null);
     setCheckedModelIds([]);
-    setForm((current) => withVendorTemplate(current, vendor));
+    // 应用模板会更新默认值记录，避免 React 重放状态更新时重复执行。
+    const next = withVendorTemplate(formRef.current, vendor);
+    formRef.current = next;
+    setForm(next);
+    setExpandedModels(new Set());
   }
 
   function importTemplateModels(): void {
@@ -971,7 +972,7 @@ export function AgentLabSection(): ReactElement {
                   : [],
               }),
         }));
-      if (models.length === 0) throw new Error('至少配置一个模型（可点「导入模板推荐」）。');
+      if (models.length === 0) throw new Error('至少配置一个模型（可点「导入模板模型」）。');
       await saveProvider.mutateAsync({
         id,
         name: form.name.trim() || id,
@@ -1191,7 +1192,7 @@ export function AgentLabSection(): ReactElement {
               ) : null}
               <Row
                 label="服务商模板"
-                desc="选模板自动带入 base_url 与推荐模型。"
+                desc="选择模板自动填入显示名称、Base URL 和预设模型。"
                 control={
                   <FormSelect
                     className="weq-set-input"
@@ -1219,7 +1220,7 @@ export function AgentLabSection(): ReactElement {
                     aria-label="API 显示名称"
                     value={form.name}
                     onChange={(e) => update('name', e.target.value)}
-                    placeholder="硅基流动"
+                    placeholder="服务商名称"
                   />
                 }
               />
@@ -1236,7 +1237,7 @@ export function AgentLabSection(): ReactElement {
                     aria-label="API Base URL"
                     value={form.baseUrl}
                     onChange={(e) => update('baseUrl', e.target.value)}
-                    placeholder="https://api.siliconflow.cn/v1"
+                    placeholder="https://example.com/v1"
                   />
                 }
               />
@@ -1280,7 +1281,7 @@ export function AgentLabSection(): ReactElement {
                     onClick={importTemplateModels}
                     disabled={!vendorEntry?.models.length}
                   >
-                    <Sparkles size={12} /> 导入模板推荐
+                    <Sparkles size={12} /> 导入模板模型
                     {newModelCount > 0 ? <NumericText>{` (${newModelCount})`}</NumericText> : ''}
                   </button>
                   <button

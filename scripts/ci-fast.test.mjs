@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isBiomeTarget, parseCliArgs, planFastChecks } from './ci-fast.mjs';
+import {
+  groupStepsByPhase,
+  isBiomeTarget,
+  isTypecheckTarget,
+  parseCliArgs,
+  planFastChecks,
+  resolveTestConcurrency,
+  resolveVitestWorkers,
+} from './ci-fast.mjs';
 
 test('isBiomeTarget 只匹配主仓受支持文件，跳过子模块', () => {
   assert.equal(isBiomeTarget('apps/desktop/src/renderer/src/App.tsx'), true);
@@ -162,4 +170,85 @@ test('--skip-tests 保留增量类型检查，--skip-typecheck 才跳过类型�
     skipTests: true,
   }).map((s) => s.id);
   assert.deepEqual(commitSteps, ['biome']);
+});
+
+test('改动发布控制脚本或发布配置时在 push/working 触发秒级 release-gate 校验，staged 与普通改动不触发', () => {
+  for (const file of [
+    'scripts/release-control.mjs',
+    'scripts/set-version.mjs',
+    '.github/workflows/release.yml',
+    'apps/desktop/electron-builder.yml',
+  ]) {
+    const pushIds = planFastChecks([file], { mode: 'push', skipTests: true }).map((s) => s.id);
+    assert.ok(pushIds.includes('release-gate'), `${file} 在 push 应触发 release-gate`);
+
+    const stagedIds = planFastChecks([file], {
+      mode: 'staged',
+      skipTypecheck: true,
+      skipTests: true,
+    }).map((s) => s.id);
+    assert.ok(!stagedIds.includes('release-gate'), `${file} 在 staged 不应触发 release-gate`);
+  }
+
+  const normalIds = planFastChecks(['apps/desktop/src/renderer/src/App.tsx'], {
+    mode: 'push',
+    skipTests: true,
+  }).map((s) => s.id);
+  assert.ok(!normalIds.includes('release-gate'));
+});
+
+test('纯样式或图片改动不触发费时的 TypeScript 类型检查，仅保留 Biome 与增量单测', () => {
+  assert.equal(isTypecheckTarget('apps/desktop/src/renderer/src/styles/app.css'), false);
+  assert.equal(isTypecheckTarget('apps/desktop/src/renderer/src/App.tsx'), true);
+  assert.equal(isTypecheckTarget('apps/desktop/tsconfig.web.json'), true);
+
+  const steps = planFastChecks(['apps/desktop/src/renderer/src/styles/app.css'], {
+    baseRef: 'origin/dev',
+  });
+  assert.deepEqual(
+    steps.map((s) => s.id),
+    ['biome', 'test-desktop-changed'],
+  );
+});
+
+test('resolveVitestWorkers 与 resolveTestConcurrency 按核数与环境变量动态分配并发', () => {
+  assert.equal(resolveVitestWorkers('desktop', {}, 10), 4);
+  assert.equal(resolveVitestWorkers('service', {}, 10), 6);
+  assert.equal(resolveVitestWorkers('desktop', {}, 2), 2);
+  assert.equal(resolveVitestWorkers('service', { WEQ_CI_FAST_WORKERS: '3' }, 10), 3);
+
+  assert.equal(resolveTestConcurrency(10), 2);
+  assert.equal(resolveTestConcurrency(4), 1);
+});
+
+test('groupStepsByPhase 将前置检查、下游类型检查与包单测分阶段并发编排', () => {
+  const steps = planFastChecks(
+    [
+      'packages/service/src/common/settings_catalog/index.ts',
+      'apps/desktop/src/main/index.ts',
+      'apps/desktop/src/renderer/src/App.tsx',
+      'scripts/ci-fast.mjs',
+    ],
+    { baseRef: 'origin/dev' },
+  );
+  const phases = groupStepsByPhase(steps);
+  assert.deepEqual(
+    phases.preflight.map((s) => s.id),
+    ['biome', 'settings-docs', 'typecheck-packages'],
+  );
+  assert.deepEqual(
+    phases.typechecks.map((s) => s.id),
+    ['typecheck-desktop-node', 'typecheck-desktop-web', 'typecheck-web', 'test-ci-scripts'],
+  );
+  assert.deepEqual(
+    phases.tests.map((s) => s.id),
+    ['test-desktop-changed', 'test-pkg-service'],
+  );
+});
+
+test('parseCliArgs 支持 --fail-fast / --bail 与 --continue 参数', () => {
+  assert.equal(parseCliArgs(['--fail-fast']).failFast, true);
+  assert.equal(parseCliArgs(['--bail']).failFast, true);
+  assert.equal(parseCliArgs(['--continue']).continueOnError, true);
+  assert.equal(parseCliArgs(['--no-bail']).continueOnError, true);
 });

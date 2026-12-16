@@ -34,7 +34,13 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { fileIconUrl, localFileUrl, localVoiceFileUrl, mediaUrl } from '@renderer/lib/resourceUrl';
+import {
+  fileIconUrl,
+  localFileUrl,
+  localVoiceFileUrl,
+  mediaUrl,
+  videoCoverUrl,
+} from '@renderer/lib/resourceUrl';
 import { useDataSaver } from '@renderer/lib/dataSaver';
 import { cn } from '@renderer/lib/utils';
 import { client, trpc } from '@renderer/trpc/client';
@@ -254,7 +260,13 @@ export function QqImage({
   const isAnimatedEmoji = num(data, 'subType') === 1;
 
   // 定位规则升级后换 URL，避免继续命中此前空文件名误选图片的浏览器缓存。
-  const params: Record<string, string | number> = { t: sendTimeMs, name, token, lookup: 2 };
+  const params: Record<string, string | number> = {
+    t: sendTimeMs,
+    name,
+    token,
+    lookup: 2,
+    scene: conv ? 'group' : 'c2c',
+  };
   if (cacheScope && !isAnimatedEmoji) params.cacheScope = cacheScope;
   if (isAnimatedEmoji) params.recv = 1;
   if (orig) params.orig = orig;
@@ -581,21 +593,17 @@ export function QqVideo({
   const cdn = useCdn();
   const [coverCdnFailed, setCoverCdnFailed] = useState(false);
   const coverCdn = cdn.remote ? null : cdnVideoCoverUrl(cdn, conv !== '', coverToken);
-  const proxyCover = mediaUrl('video', {
-    t: sendTimeMs,
-    name,
-    v: 'thumb',
-    token: coverToken,
-    ...(browse ? { intent: 'interactive' } : {}),
-  });
-  // 合并转发编辑器里拼的视频带 `localPath` / `thumbLocalPath`（本机绝对路径）——
-  // 还没上传、不在 Video 缓存里，按发送时间 / 文件名去找会 404，直接从本机文件流
-  // （主进程只放行 nt_data 内 + 用户亲手选中的路径）。乐观渲染的视频带
-  // `localPreviewUrl`（blob:）。真实消息不带这几个字段，主时间线行为不变。
+  const proxyCover = videoCoverUrl(data, sendTimeMs, browse);
+  // 本地视频的 blob 地址只能交给播放器；海报用单独提取的首帧。
   const localPath = str(data, 'localPath');
   const thumbLocalPath = str(data, 'thumbLocalPath');
   const localPreviewUrl = str(data, 'localPreviewUrl');
-  const localCoverSrc = thumbLocalPath ? localFileUrl(thumbLocalPath) : localPreviewUrl;
+  const coverUrl = str(data, 'localCoverUrl');
+  const localCoverSrc = thumbLocalPath
+    ? localFileUrl(thumbLocalPath)
+    : coverUrl.startsWith('data:image/jpeg;base64,')
+      ? coverUrl
+      : '';
   const previewSize = useMediaPreviewSize(
     'video',
     data,

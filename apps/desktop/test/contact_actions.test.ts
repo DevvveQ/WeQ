@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ContactActions } from '../src/renderer/src/components/contactProfile/ContactActions';
 import { ConversationDirectoryContext } from '../src/renderer/src/lib/conversationDirectory';
 import { QzoneNavigationContext } from '../src/renderer/src/lib/qzoneNavigation';
+import { PersonCalendarNavigationContext } from '../src/renderer/src/lib/calendarNavigation';
 import {
   GroupSpeechPreviewContext,
   ProfilePreviewSourceContext,
@@ -11,7 +12,7 @@ import type { ProfilePerson } from '../src/renderer/src/hooks/useContactCard';
 import { createQueryRoot } from './support/query_root';
 
 vi.mock('../src/renderer/src/hooks/useQQWriteSession', () => ({
-  useQQWriteSession: () => ({ binding: { configId: 'fixture' } }),
+  useQQWriteSession: () => ({ binding: { configId: 'fixture', expectedAccountUin: '10001' } }),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: { account: { conversationBoundary: { query: async () => null } } },
@@ -116,7 +117,7 @@ it('全部适用操作直接常驻，打开会话、预览、空间和分析仍�
       buttons[0],
     ]);
     expect(host.querySelector('details')).toBeNull();
-    for (const label of ['查看消息', '更多操作', '预览空间', '赞资料卡'])
+    for (const label of ['查看消息', '更多操作', '预览空间', '赞资料卡', 'QQ 运动'])
       expect(host.textContent).not.toContain(label);
     act(() => buttons[0]!.click());
     expect(open).toHaveBeenCalledOnce();
@@ -160,6 +161,75 @@ it('没有历史会话时仍显示发起会话，不额外展示不适用操作'
     });
     expect(host.querySelectorAll('button')).toHaveLength(1);
     expect(host.querySelector('button')?.className).toBe('weq-contact-secondary');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it.each([
+  { label: '普通账号', extra: {}, allowOnlineCommon: true },
+  { label: '机器人账号', extra: { kind: 'bot' as const }, allowOnlineCommon: false },
+  {
+    label: '企业账号',
+    extra: { extInfo: { isEnterprise: true, album: [], interactMarks: [], privileges: [] } },
+    allowOnlineCommon: false,
+  },
+])(
+  '存在个人日历上下文时对 $label 显示会话日历按钮并传递正确查询权限',
+  async ({ extra, allowOnlineCommon }) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createQueryRoot(host);
+    const openPersonCalendar = vi.fn();
+    const close = vi.fn();
+    try {
+      await act(async () =>
+        root.render(
+          h(
+            PersonCalendarNavigationContext.Provider,
+            { value: openPersonCalendar },
+            h(ContactActions, {
+              person: { ...person, ...extra },
+              onClose: close,
+              onOpenChat: vi.fn(),
+            }),
+          ),
+        ),
+      );
+      const calendarButton = [...host.querySelectorAll('button')].find(
+        (button) => button.textContent === '会话日历',
+      )!;
+      expect(calendarButton).toBeDefined();
+      act(() => calendarButton.click());
+      expect(close).toHaveBeenCalledOnce();
+      expect(openPersonCalendar).toHaveBeenCalledWith({
+        uid: 'u_fixture',
+        uin: '10002',
+        name: '合成联系人',
+        avatarUrl: null,
+        allowOnlineCommon,
+        knownGroupCodes: ['10003'],
+      });
+    } finally {
+      act(() => root.unmount());
+    }
+  },
+);
+
+it('本人名片与资料卡操作区不再显示「QQ 运动」按钮', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createQueryRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(ContactActions, {
+          person: { ...person, identityValue: '10001', profileContext: undefined },
+          onOpenChat: vi.fn(),
+        }),
+      ),
+    );
+    expect(host.textContent).not.toContain('QQ 运动');
   } finally {
     act(() => root.unmount());
   }

@@ -82,6 +82,7 @@ export const ConversationDirectoryContext = createContext<{
   groupAssistantIds?: ReadonlySet<string>;
   showContactUnreadCount?: boolean;
   interactionBadges?: ReadonlySet<string>;
+  typingBadges?: ReadonlyMap<string, string>;
   locate?: ConversationLocateRequest | null;
   onListInteraction?: () => void;
   onVirtual: (item: VirtualConversation) => void;
@@ -103,6 +104,7 @@ export const ConversationDirectoryContext = createContext<{
   onReadState?: (conversations: Conversation[], unread: boolean) => void;
   readStateBusy?: boolean;
   onVisibleConversations?: (rows: readonly Conversation[], warmMessages?: boolean) => void;
+  onPreviewWindow?: (rows: readonly Conversation[]) => void;
   onConversationIntent?: (row: Conversation) => void;
   onCalendar?: (query: string) => void;
 } | null>(null);

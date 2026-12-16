@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
 const { chromium } = await import(process.env.WEQ_PLAYWRIGHT_IMPORT ?? 'playwright');
+await mkdir(resolve(root, 'node_modules/.cache'), { recursive: true });
 const cacheDir = await mkdtemp(resolve(root, 'node_modules/.cache/composer-actions-'));
 const server = await createServer({
   configFile: false,
@@ -115,6 +116,11 @@ try {
       );
     }
     if (output) await page.screenshot({ path: resolve(output, `${theme}-${width}-toolbar.png`) });
+    await checkFlashPicker(page, theme, width);
+    if (process.env.WEQ_COMPOSER_ONLY_FLASH === '1') {
+      results.push({ theme, width, background, accent });
+      continue;
+    }
     await page.locator('.composer-tools button[title="表情"]').click();
     assert(await page.locator('.emoji-panel').isVisible(), 'Emoji panel did not open directly');
     await page
@@ -213,16 +219,6 @@ try {
       );
       if (output) await page.screenshot({ path: resolve(output, `${theme}-${width}-voice.png`) });
       await page.keyboard.press('Escape');
-      await page.locator('.composer-tools button[title="发送图片或文件"]').click();
-      assert(
-        (await page.getByRole('menuitem').allTextContents()).join(',') ===
-          '发送图片,发送文件,闪照,泡泡消息,QQ闪传',
-        'File menu mismatch',
-      );
-      if (output) await page.screenshot({ path: resolve(output, `${theme}-${width}-files.png`) });
-      await page.getByRole('menuitem', { name: 'QQ闪传', exact: true }).click();
-      await page.locator('.flash-composer').waitFor();
-      await page.keyboard.press('Escape');
       await page.locator('.composer-tools button[title="发送 Ark 卡片"]').click();
       const ark = page.locator('.composer > .ark-panel');
       await ark.waitFor();
@@ -253,4 +249,138 @@ try {
   await browser?.close();
   await server.close();
   await rm(cacheDir, { recursive: true, force: true });
+}
+
+async function checkFlashPicker(page, theme, width) {
+  await page.locator('.composer-tools button[title="发送图片或文件"]').click();
+  assert(
+    (await page.getByRole('menuitem').allTextContents()).join(',') ===
+      '发送图片,发送视频,发送文件,闪照,泡泡消息,QQ闪传,闪传文件夹',
+    'File menu mismatch',
+  );
+  if (output) await page.screenshot({ path: resolve(output, `${theme}-${width}-files.png`) });
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('menuitem', { name: 'QQ闪传', exact: true }).click(),
+  ]);
+  assert(
+    picker.isMultiple() && !(await page.locator('.flash-composer,.flash-lightbox').count()),
+    'Flash picker should open directly',
+  );
+  const imageData = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    const ctx = canvas.getContext('2d');
+    const sky = ctx.createLinearGradient(0, 0, 0, 540);
+    sky.addColorStop(0, '#23608c');
+    sky.addColorStop(1, '#f7c291');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 1280, 720);
+    ctx.fillStyle = '#ffedba';
+    ctx.beginPath();
+    ctx.arc(930, 280, 78, 0, 2 * Math.PI);
+    ctx.fill();
+    for (const [i, color] of ['#8e8790', '#4f647b', '#213e53', '#102230'].entries()) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, 720);
+      for (let x = 0; x <= 1280; x += 8)
+        ctx.lineTo(
+          x,
+          385 +
+            i * 86 +
+            65 * Math.sin(x / 155 + i * 2) +
+            16 * Math.cos(x / 56) +
+            3 * Math.sin(x / 5),
+        );
+      ctx.lineTo(1280, 720);
+      ctx.fill();
+    }
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  const jpg = {
+    name: '远山.jpg',
+    mimeType: 'image/jpeg',
+    buffer: Buffer.concat([Buffer.from(imageData, 'base64'), Buffer.alloc(7500000)]),
+  };
+  await picker.setFiles(jpg);
+  const card = page.locator('.flash-lightbox-card');
+  const cover = card.locator('.flash-lightbox-cover img');
+  await card.getByText('图片预览', { exact: true }).waitFor();
+  assert(
+    await cover.evaluate(async (img) => {
+      await img.decode();
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(img, 0, 0, 100, 100);
+      const [r, g, b] = ctx.getImageData(73, 39, 1, 1).data;
+      return (
+        img.naturalWidth === 960 &&
+        img.naturalHeight === 540 &&
+        img.src.length < 1398100 &&
+        r > 230 &&
+        g > 210 &&
+        b < 205
+      );
+    }),
+    'Expected pixels of the selected photo, not the file icon',
+  );
+  if (output) await card.screenshot({ path: resolve(output, `${theme}-${width}-flash.png`) });
+  await card.getByText('仅用图标').click();
+  await card.getByText('文件图标', { exact: true }).waitFor();
+  await card.getByText('恢复默认').click();
+  await card.getByText('图片预览', { exact: true }).waitFor();
+  const [extra] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    card.getByText('加文件', { exact: true }).click(),
+  ]);
+  await extra.setFiles({ ...jpg, name: '山间.jpg' });
+  await card.getByText('拼图预览', { exact: true }).waitFor();
+  await card.getByRole('button', { name: '移除 山间.jpg' }).click();
+  await card.getByText('图片预览', { exact: true }).waitFor();
+  const [custom] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    card.getByText('换封面', { exact: true }).click(),
+  ]);
+  await custom.setFiles({ ...jpg, name: '大封面.jpg' });
+  await card.getByText('自选封面', { exact: true }).waitFor();
+  assert((await cover.getAttribute('src')).length < 1398100, 'Custom cover was not scaled');
+  await card.getByText('恢复默认').click();
+  if (width === 1280 && theme === 'light') {
+    const movie = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 180;
+      const ctx = canvas.getContext('2d');
+      const stream = canvas.captureStream(15);
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const chunks = [];
+      const recording = new Promise((resolve, reject) => {
+        recorder.ondataavailable = (e) => chunks.push(e.data);
+        recorder.onerror = reject;
+        recorder.onstop = () => resolve(new Blob(chunks).arrayBuffer());
+      });
+      recorder.start();
+      ctx.fillStyle = '#158c73';
+      ctx.fillRect(0, 0, 320, 180);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      recorder.stop();
+      for (const track of stream.getTracks()) track.stop();
+      return Array.from(new Uint8Array(await recording));
+    });
+    const [addMovie] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      card.getByText('加文件', { exact: true }).click(),
+    ]);
+    await addMovie.setFiles({
+      name: '视频.webm',
+      mimeType: 'video/webm',
+      buffer: Buffer.from(movie),
+    });
+    await card.getByRole('button', { name: '移除 远山.jpg' }).click();
+    await card.getByText('视频首帧', { exact: true }).waitFor({ timeout: 8000 });
+  }
+  await card.locator('.flash-lightbox-input').focus();
+  await page.keyboard.press('Escape');
+  await card.waitFor({ state: 'hidden' });
 }

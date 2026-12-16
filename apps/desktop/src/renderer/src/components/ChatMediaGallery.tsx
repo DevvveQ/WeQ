@@ -26,7 +26,7 @@ export function ChatMediaGallery({
   browseThumbnails = false,
   scopeKey = conv,
 }: {
-  messages: GalleryMessage[];
+  messages: GalleryMessage[] | (() => GalleryMessage[]);
   children?: ReactNode;
   conv?: string;
   kind?: 'c2c' | 'group';
@@ -50,12 +50,17 @@ export function ChatMediaGallery({
     },
     [conv, kind, carrier, mediaKind, browseThumbnails],
   );
-  const items = useMemo(() => mediaFor(messages), [messages, mediaFor]);
-  const latest = useRef(items);
-  latest.current = items;
+  // 普通聊天滚动和收消息不需要整窗媒体地址。网格、点击和已打开的预览共用同一份结果。
+  const getItems = useMemo(() => {
+    let items: PreviewMedia[] | undefined;
+    return () => (items ??= mediaFor(typeof messages === 'function' ? messages() : messages));
+  }, [messages, mediaFor]);
+  const latest = useRef(getItems);
+  latest.current = getItems;
   useEffect(() => {
-    handle.current?.update(items);
-  }, [items]);
+    // 未打开预览时不计算整窗媒体，只有已打开的预览需要跟随消息更新。
+    if (handle.current) handle.current.update(getItems());
+  }, [getItems]);
   useEffect(
     () => () => {
       handle.current?.close();
@@ -65,11 +70,10 @@ export function ChatMediaGallery({
   );
   const open = useCallback<GalleryOpen>(
     (key, owner, clicked) => {
-      const index = latest.current.findIndex((item) => item.key === key);
+      const items = latest.current();
+      const index = items.findIndex((item) => item.key === key);
       if (index < 0) return false;
-      const initial = latest.current.map((item) =>
-        item.key === key ? { ...item, ...clicked, key } : item,
-      );
+      const initial = items.map((item) => (item.key === key ? { ...item, ...clicked, key } : item));
       const anchor = initial[index]?.order?.rawId ?? key.slice(0, key.lastIndexOf(':'));
       const cursors: Partial<
         Record<'older' | 'newer', { msgSeq: string; sendTime: string; msgId: string }>
@@ -118,7 +122,7 @@ export function ChatMediaGallery({
   );
   return (
     <GalleryContext.Provider value={open}>
-      <GalleryItemsContext.Provider value={items}>{children}</GalleryItemsContext.Provider>
+      <GalleryItemsContext.Provider value={getItems}>{children}</GalleryItemsContext.Provider>
     </GalleryContext.Provider>
   );
 }

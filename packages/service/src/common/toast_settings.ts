@@ -1,3 +1,15 @@
+export const TOAST_DIRECTIONS = ['top-to-bottom', 'bottom-to-top'] as const;
+export type ToastDirection = (typeof TOAST_DIRECTIONS)[number];
+export const DEFAULT_TOAST_DIRECTION: ToastDirection = 'top-to-bottom';
+
+export function isToastDirection(value: unknown): value is ToastDirection {
+  return value === 'top-to-bottom' || value === 'bottom-to-top';
+}
+
+export function normalizeToastDirection(value: unknown): ToastDirection {
+  return isToastDirection(value) ? value : DEFAULT_TOAST_DIRECTION;
+}
+
 export interface ToastDurations {
   successSeconds: number;
   failureSeconds: number;

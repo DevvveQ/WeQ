@@ -1,4 +1,9 @@
-import { observedBackgroundTask } from '../../../shared/task_archive';
+import {
+  backgroundResult,
+  isTaskArchived,
+  observedBackgroundTask,
+} from '../../../shared/task_archive';
+import { taskArchiveStore } from '../../task_archive';
 import { JsonStore, OperationError } from '@weq/service';
 import { z } from 'zod/v3';
 import {
@@ -9,11 +14,19 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { CalendarCheckpointStore } from '@weq/service/conversation-calendar-store';
 import type { AccountSession } from '@weq/account';
-import { type CalendarMetadataDb, withDatabasePriority, withDatabaseReadBudget } from '@weq/db';
+import {
+  type CalendarMetadataDb,
+  matchesCalendarSender,
+  normalizeCalendarSender,
+  type CalendarSenderFilter,
+  withDatabasePriority,
+  withDatabaseReadBudget,
+} from '@weq/db';
 import {
   CALENDAR_CACHE_BYTES,
   ConversationCalendarJob,
   calendarMonthDays,
+  calendarSenderFilterKey,
   calendarToday,
   calendarTargetKey,
   CALENDAR_SOURCE_ORDER,
@@ -28,9 +41,20 @@ import {
 import { onAccountClosing } from '../../context/account_runtime';
 import { procedure, router } from '../trpc';
 import { exportAccountBindingInput } from './export_save';
-import { c2cMsgToWire, groupMsgToWire, type ChatMsgWire } from '../serde';
+import {
+  c2cMsgToWire,
+  groupMsgToWire,
+  guildDirectMsgToWire,
+  type ChatMsgWire,
+  type GuildDirectMsgWire,
+} from '../serde';
+import { withMessageBubbles } from '../message_bubbles';
 import { roamingMsgToWire } from '../roaming_message_wire';
-import { timelineRowKey } from '@weq/service/roaming-timeline';
+import {
+  mergeRoamingTimeline,
+  timelineRowKey,
+  type TimelineRow,
+} from '@weq/service/roaming-timeline';
 import { backgroundTasks } from '../../background_tasks';
 import type { BackgroundTask, BackgroundTaskScope } from '../../../shared/background_task';
 
@@ -60,12 +84,20 @@ const dayInput = z
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .optional();
 const kindsInput = z.array(targetInput.shape.kind).max(CALENDAR_SOURCE_ORDER.length).optional();
+const senderFilterInput = z.object({
+  uid: z.string().max(128).optional(),
+  uin: z
+    .string()
+    .regex(/^[1-9]\d{0,19}$/)
+    .optional(),
+});
 const calendarStartInput = exportAccountBindingInput.extend({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
   targets: z.array(targetInput).max(12000),
   day: dayInput,
   kinds: kindsInput,
   scopeLabel: z.string().max(128).optional(),
+  senderFilter: senderFilterInput.optional(),
   refresh: z.boolean().default(false),
 });
 const calendarReceipt = z.object({
@@ -92,7 +124,10 @@ interface Entry {
   day?: string;
   scopeLabel?: string;
   taskKinds?: CalendarKind[];
+  senderFilter?: CalendarSenderFilter;
+  senderKey?: string;
   retiring?: boolean;
+  suppressAbortSync?: boolean;
   receiptStore?: CalendarReceipts;
   job: ConversationCalendarJob;
   session: AccountSession;
@@ -146,8 +181,37 @@ onAccountClosing((session: AccountSession | null) => {
   }
 });
 
-function syncTask(value: Entry) {
-  if (!value.taskId) return;
+function linkedBackgroundTask(value: Pick<Entry, 'taskId'>): BackgroundTask | undefined {
+  return value.taskId
+    ? backgroundTasks.snapshot().find((task) => task.id === value.taskId)
+    : undefined;
+}
+
+function isCalendarTaskArchived(
+  services: AccountServices,
+  task: BackgroundTask | undefined,
+): boolean {
+  const appDataRoot = getAppContext().platform?.appDataRoot?.();
+  const configId = services.accountConfig.getRecord()?.configId;
+  return Boolean(
+    task &&
+      appDataRoot &&
+      configId &&
+      isTaskArchived(
+        taskArchiveStore(appDataRoot, configId).get(`background:host:${task.id}`),
+        backgroundResult(task),
+      ),
+  );
+}
+
+function isActiveBackgroundTask(task: BackgroundTask | undefined): boolean {
+  return task?.status === 'running' || task?.status === 'paused';
+}
+
+function syncTask(value: Entry, reopen = false) {
+  if (!value.taskId || value.suppressAbortSync) return;
+  const previous = backgroundTasks.snapshot().find((task) => task.id === value.taskId);
+  if (!previous) return;
   const snapshot = value.job.snapshot(value.day, 0, true, 0);
   const { completedSources: done, totalSources: total, failedSources: failed } = snapshot.progress;
   const complete = done === total && snapshot.complete && !snapshot.hasPending;
@@ -160,8 +224,12 @@ function syncTask(value: Entry) {
       : !snapshot.canRun || snapshot.controls.month.state === 'empty'
         ? 'paused'
         : 'running';
-  const previous = backgroundTasks.snapshot().find((task) => task.id === value.taskId);
-  if (!previous) return;
+  if (
+    !reopen &&
+    (previous.status === 'completed' || previous.status === 'cancelled') &&
+    status !== previous.status
+  )
+    return;
   const patch = {
     progress: total ? (done / total) * 100 : 0,
     note:
@@ -224,7 +292,7 @@ function syncTask(value: Entry) {
   }
 }
 
-function runInBackground(value: Entry) {
+function runInBackground(value: Entry, reopen = false) {
   withDatabasePriority(
     'background',
     () =>
@@ -237,7 +305,7 @@ function runInBackground(value: Entry) {
       ),
     value.job.controller.signal,
   );
-  syncTask(value);
+  syncTask(value, reopen);
   void value.job.settled().then(() => syncTask(value));
 }
 
@@ -288,7 +356,7 @@ function calendarActions(
         }
         value.job.retryTimedOut();
         value.job.control('month', 'continue');
-        runInBackground(value);
+        runInBackground(value, true);
       },
     },
   ];
@@ -410,7 +478,9 @@ async function openCalendarTask(
   const record = calendarReceipts(session, scope)?.data.find((item) => item.id === taskId);
   if (!record) throw new Error('日历任务已结束');
   const { id } = await startCalendar(record.request, true);
-  return [id, entry({ ...input, id })];
+  const value = entry({ ...input, id });
+  if (!value.taskId) value.taskId = taskId;
+  return [id, value];
 }
 
 function entry(input: z.infer<typeof requestInput>): Entry {
@@ -453,26 +523,52 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     Object.entries(target.hiddenIds ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, ids]) => [key, [...ids].sort()]);
+  const senderFilter = normalizeCalendarSender(input.senderFilter);
+  const senderKey = calendarSenderFilterKey(senderFilter);
   const key = JSON.stringify([
     input.month,
     unique
       .map((target) => [calendarTargetKey(target), visibility(target)])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    ...(senderKey ? [senderKey] : []),
   ]);
   const receiptKey = createHash('sha256').update(key).digest('hex');
   const receipt = receiptStore?.data.find((item) => item.key === receiptKey);
+  const receiptTask = receipt
+    ? backgroundTasks.snapshot().find((task) => task.id === receipt.id)
+    : undefined;
+  const receiptArchived = isCalendarTaskArchived(services, receiptTask);
+  const attachReceipt = Boolean(
+    receipt &&
+      (inspectOnly || (receiptTask && !receiptArchived && receiptTask.status !== 'cancelled')),
+  );
   const existing = [...cache].find(([, value]) => value.key === key);
   if (existing) {
     const [id, value] = existing;
     await value.ready;
     if (current(input).session !== session) throw new Error('账号或数据源已切换');
-    const status = backgroundTasks.snapshot().find((task) => task.id === value.taskId)?.status;
+    const task = linkedBackgroundTask(value);
+    const archived = isCalendarTaskArchived(value.services, task);
+    if (!inspectOnly && (!task || archived || task.status === 'cancelled')) {
+      value.taskId = undefined;
+      value.job.leaveBackground();
+    }
+    const activeTask =
+      !inspectOnly && Boolean(value.taskId) && !archived && isActiveBackgroundTask(task);
+    const status = value.taskId ? task?.status : undefined;
     if (!value.taskId) value.scopeLabel = input.scopeLabel;
     if (inspectOnly || (!input.refresh && status === 'paused')) {
       if (!inspectOnly && input.kinds) value.job.setKinds(input.kinds);
-      return { id, day: value.day, background: value.job.inBackground };
+      return { id, day: value.day, background: value.job.inBackground || activeTask };
     }
-    if (input.refresh) value.job.cancel();
+    if (input.refresh) {
+      value.suppressAbortSync = true;
+      try {
+        value.job.cancel();
+      } finally {
+        value.suppressAbortSync = false;
+      }
+    }
     if (value.job.controller.signal.aborted) {
       await value.job.settled();
       current(input);
@@ -486,7 +582,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     value.job.setKinds(input.kinds ?? [...CALENDAR_SOURCE_ORDER]);
     runJob(value, value.day);
     syncTask(value);
-    return { id, day: value.day, background: value.job.inBackground };
+    return { id, day: value.day, background: value.job.inBackground || activeTask };
   }
   if (
     unique.some(
@@ -504,6 +600,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     services,
     targets: unique,
     readers: new Map<CalendarKind, CalendarMetadataDb>(),
+    sender: senderFilter,
   };
   let tracked: Entry | undefined;
   const sources = createCalendarSources(value, native, () => {
@@ -558,16 +655,19 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
       }
     },
     coverage,
+    senderKey,
   );
   tracked = {
     ...value,
     key,
     job,
     day: input.day,
-    scopeLabel: receipt?.request.scopeLabel ?? input.scopeLabel,
-    taskKinds: receipt?.request.kinds,
+    scopeLabel: (attachReceipt ? receipt?.request.scopeLabel : undefined) ?? input.scopeLabel,
+    taskKinds: attachReceipt ? receipt?.request.kinds : undefined,
+    senderFilter,
+    senderKey,
     loaded: true,
-    taskId: receipt?.id,
+    taskId: attachReceipt ? receipt?.id : undefined,
     receiptStore,
   };
   cache.set(id, tracked);
@@ -583,7 +683,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
       (message) => {
         job.persistenceError = message;
       },
-      JSON.stringify([...sourceScope, input.month]),
+      JSON.stringify([...sourceScope, input.month, ...(senderKey ? [senderKey] : [])]),
     );
     entry.store = store;
     entry.ready = (async () => {
@@ -594,7 +694,12 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
       if (!input.refresh && !inspectOnly && !job.persistenceError && job.canReuseCompleted) {
         for (const other of [...pool.values()].reverse()) {
           if (!job.canReuseCompleted) break;
-          if (other !== entry && other.loaded && other.job.month === input.month)
+          if (
+            other !== entry &&
+            other.loaded &&
+            other.job.month === input.month &&
+            other.senderKey === senderKey
+          )
             job.reuseCompleted(other.job.checkpoint());
         }
         if (job.canReuseCompleted)
@@ -604,7 +709,7 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
           }
       }
       entry.day = job.day ?? input.day;
-      if (receipt) {
+      if (attachReceipt && receipt) {
         if (entry.taskKinds) job.setKinds(entry.taskKinds);
         else entry.taskKinds = job.snapshot(undefined, 0, false, 0).enabledKinds;
         if (receipt.status !== 'completed') job.suspend();
@@ -627,17 +732,175 @@ async function startCalendar(input: z.infer<typeof calendarStartInput>, inspectO
     retire(cache.get(first));
     cache.delete(first);
   }
-  if (!inspectOnly && (!receipt || input.refresh || receipt.status === 'completed')) {
-    if (receipt && input.refresh) job.invalidate();
+  if (!inspectOnly && (!attachReceipt || input.refresh || receipt?.status === 'completed')) {
+    if (attachReceipt && receipt && input.refresh) job.invalidate();
     job.retryTimedOut();
     job.setKinds(input.kinds ?? [...CALENDAR_SOURCE_ORDER]);
     runJob(tracked);
     entry.store?.schedule();
   }
-  return { id, day: tracked.day, background: false };
+  return {
+    id,
+    day: tracked.day,
+    background: Boolean(attachReceipt && !receiptArchived && isActiveBackgroundTask(receiptTask)),
+  };
 }
 
 const calendarTaskInput = exportAccountBindingInput.extend({ taskId: z.string().uuid() });
+const dayPreviewCursorInput = z.object({
+  local: z.object({ time: z.number().int(), rowId: z.string().regex(/^-?\d+$/) }).optional(),
+  localDone: z.boolean().optional(),
+  roamingOffset: z.number().int().nonnegative().optional(),
+  guild: z
+    .object({
+      time: z.string().regex(/^-?\d+$/),
+      id: z.string().regex(/^-?\d+$/),
+    })
+    .optional(),
+  offset: z.number().int().nonnegative().optional(),
+});
+type DayPreviewCursor = z.infer<typeof dayPreviewCursorInput>;
+
+function wireLocalCursor(cursor: { time: number | bigint; rowId: string | bigint }) {
+  return { time: Number(cursor.time), rowId: String(cursor.rowId) };
+}
+
+function beijingDayBounds(day: string): { start: number; end: number; exclusiveEnd: number } {
+  const start = Math.floor(Date.parse(`${day}T00:00:00+08:00`) / 1000);
+  return { start, end: start + 86399, exclusiveEnd: start + 86400 };
+}
+
+function compareDayPreviewOrder(
+  a: { sendTime: string; msgSeq: string; msgId: string },
+  b: { sendTime: string; msgSeq: string; msgId: string },
+): number {
+  const timeDiff = Number(a.sendTime) - Number(b.sendTime);
+  if (timeDiff !== 0) return timeDiff;
+  const seqA = /^\d+$/.test(a.msgSeq) ? BigInt(a.msgSeq) : 0n;
+  const seqB = /^\d+$/.test(b.msgSeq) ? BigInt(b.msgSeq) : 0n;
+  if (seqA !== seqB) return seqA < seqB ? -1 : 1;
+  return a.msgId.localeCompare(b.msgId);
+}
+
+async function readDayRoamingOnly(
+  session: AccountSession,
+  services: AccountServices,
+  target: CalendarTarget,
+  range: { start: number; exclusiveEnd: number },
+  groupSender: CalendarSenderFilter | undefined,
+  hiddenSet: ReadonlySet<string>,
+): Promise<ChatMsgWire[]> {
+  if (
+    (target.kind !== 'c2c' && target.kind !== 'group' && target.kind !== 'dataline') ||
+    !services.gapHistory.hasCalendarCache?.()
+  )
+    return [];
+  const chatKind = target.kind === 'group' ? 'group' : 'c2c';
+  const cachedConvs = await services.gapHistory
+    .calendarConversations(chatKind, [target.conv])
+    .catch(() => [] as string[]);
+  if (!cachedConvs.includes(target.conv)) return [];
+  const matched: Awaited<ReturnType<AccountServices['gapHistory']['calendarPage']>> = [];
+  let cursor: { msgSeq: number; sendTime: number; msgId: string } | undefined;
+  let filterDates = true;
+  let scanned = 0;
+  while (scanned < 5000) {
+    const page = await services.gapHistory
+      .calendarPage(
+        chatKind,
+        target.conv,
+        256,
+        cursor,
+        filterDates ? { start: range.start, end: range.exclusiveEnd } : undefined,
+      )
+      .catch((error: unknown) => {
+        if (!filterDates || !String(error).includes('database_query_execution_timeout'))
+          throw error;
+        filterDates = false;
+        return services.gapHistory.calendarPage(chatKind, target.conv, 256, cursor);
+      });
+    if (!page.length) break;
+    scanned += page.length;
+    for (const row of page) {
+      const time = Number(row.sendTime);
+      if (time < range.start || time >= range.exclusiveEnd) continue;
+      if (hiddenSet.has(row.msgId) || hiddenSet.has(timelineRowKey({ ...row, source: 'roaming' })))
+        continue;
+      if (
+        groupSender &&
+        !matchesCalendarSender(row.senderUid ?? '', row.senderUin ?? '', groupSender)
+      )
+        continue;
+      matched.push(row);
+    }
+    const last = page.at(-1);
+    if (page.length < 256 || !last) break;
+    cursor = {
+      msgSeq: Number(last.msgSeq),
+      sendTime: Number(last.sendTime),
+      msgId: last.msgId,
+    };
+  }
+  if (!matched.length) return [];
+  const seqs = [
+    ...new Set(
+      matched
+        .map((row) => (/^[1-9]\d*$/.test(row.msgSeq) ? BigInt(row.msgSeq) : 0n))
+        .filter((seq) => seq > 0n),
+    ),
+  ];
+  const localRows: Array<{
+    msgId: string;
+    msgSeq: string;
+    sendTime: string;
+    msgRandom?: string;
+    senderUid?: string;
+  }> = [];
+  if (seqs.length) {
+    const sortNo = target.kind === 'c2c' ? session.uidMap.sortNoByUid(target.conv) : undefined;
+    const c2cPart = sortNo !== undefined ? { sortNo } : { uid: target.conv };
+    for (let index = 0; index < seqs.length; index += 256) {
+      const chunk = seqs.slice(index, index + 256);
+      const found =
+        chatKind === 'group'
+          ? await session.groupMsgs.listBySeqsInPartition(target.conv, chunk)
+          : await (target.kind === 'dataline'
+              ? session.datalineMsgs
+              : session.c2cMsgs
+            ).listBySeqsInPartition(c2cPart, chunk);
+      for (const row of found) {
+        localRows.push({
+          msgId: String(row.msgId),
+          msgSeq: String(row.msgSeq),
+          sendTime: String(row.sendTime),
+          msgRandom: String(row.msgRandom ?? ''),
+          senderUid: row.senderUid,
+        });
+      }
+    }
+  }
+  const identity = (row: { msgSeq: string; msgRandom?: string; senderUid?: string }) =>
+    row.msgRandom && row.msgRandom !== '0' && row.senderUid
+      ? `${row.msgSeq}:${row.msgRandom}:${row.senderUid}`
+      : '';
+  const localIds = new Set(localRows.map((row) => row.msgId));
+  const localIdentities = new Set(localRows.map(identity).filter(Boolean));
+  const merged = mergeRoamingTimeline<TimelineRow & { senderUin?: string }>(
+    chatKind,
+    localRows,
+    matched.map((row) => ({ ...row, source: 'roaming' as const })),
+    { allowZeroSeq: target.kind === 'dataline' },
+  ).filter(
+    (row) =>
+      row.source === 'roaming' && !localIds.has(row.msgId) && !localIdentities.has(identity(row)),
+  );
+  const byKey = new Map(matched.map((row) => [timelineRowKey({ ...row, source: 'roaming' }), row]));
+  return merged
+    .map((row) => byKey.get(timelineRowKey(row)))
+    .filter((row): row is (typeof matched)[number] => Boolean(row))
+    .map(roamingMsgToWire)
+    .sort((a, b) => compareDayPreviewOrder(b, a));
+}
 
 export const conversationCalendarRouter = router({
   start: procedure
@@ -656,19 +919,107 @@ export const conversationCalendarRouter = router({
       targets: value.targets,
       scopeLabel: value.scopeLabel,
       kinds: value.taskKinds ?? [...CALENDAR_SOURCE_ORDER],
+      ...(value.senderFilter ? { senderFilter: value.senderFilter } : {}),
     };
   }),
+  personTargets: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        uid: z.string().max(128).optional(),
+        uin: z
+          .string()
+          .regex(/^[1-9]\d{0,19}$/)
+          .optional(),
+        allowOnlineCommon: z.boolean().default(false),
+        knownGroupCodes: z.array(z.string().max(32)).max(64).optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const { session, services } = current(input);
+      let uid = input.uid?.trim() || '';
+      let uin = input.uin?.trim() || '';
+      if (!uid && uin === session.context.uin) uid = session.selfUid || '';
+      if (!uid && uin && /^[1-9]\d{0,19}$/.test(uin))
+        uid = session.uidMap.uidByUin(BigInt(uin)) ?? '';
+      if (uid && !uin) {
+        if (uid === session.selfUid) uin = session.context.uin;
+        else {
+          const mapped = session.uidMap.uinByUid(uid);
+          if (mapped && mapped > 0n) uin = String(mapped);
+        }
+      }
+      if (!uid && !uin) return { uid: '', uin: '', groups: [] };
+      const groupNames = new Map<string, string>();
+      const [memberCodes, roamingCodes] = await Promise.all([
+        services.groupInfo.listUserGroupCodes(uid, uin, true),
+        services.gapHistory.calendarSenderGroups(uid, uin).catch(() => [] as string[]),
+      ]);
+      if (current(input).session !== session) throw new Error('账号或数据源已切换');
+      const codes = new Set<string>([
+        ...memberCodes,
+        ...roamingCodes,
+        ...(input.knownGroupCodes ?? []).filter((code) => /^[1-9]\d{0,19}$/.test(code)),
+      ]);
+      if (input.allowOnlineCommon && uin && uin !== session.context.uin && services.accountWrite) {
+        try {
+          const online = await Promise.race([
+            services.accountWrite.commonRelationships(uin, 0, 'attributes'),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+          ]);
+          if (current(input).session !== session) throw new Error('账号或数据源已切换');
+          for (const group of online?.groups ?? []) {
+            if (!group.groupCode) continue;
+            codes.add(group.groupCode);
+            if (group.name) groupNames.set(group.groupCode, group.name);
+          }
+        } catch (error) {
+          if (String(error).includes('账号或数据源已切换')) throw error;
+        }
+      }
+      const codeList = [...codes].filter((code) => /^[1-9]\d{0,19}$/.test(code));
+      for (let offset = 0; offset < codeList.length; offset += 500) {
+        const chunk = codeList.slice(offset, offset + 500).map((code) => BigInt(code));
+        const details = await services.groupInfo.listAllGroups(chunk.length, 0, chunk);
+        for (const detail of details) {
+          const code = detail.groupCode.toString();
+          const label = detail.remark?.trim() || detail.groupName?.trim();
+          if (label) groupNames.set(code, label);
+        }
+      }
+      if (current(input).session !== session) throw new Error('账号或数据源已切换');
+      return {
+        uid,
+        uin,
+        groups: codeList
+          .sort((a, b) => a.localeCompare(b, 'en'))
+          .map((groupCode) => ({ groupCode, name: groupNames.get(groupCode) })),
+      };
+    }),
   background: procedure.input(requestInput).mutation(({ input }) => {
     const value = entry(input);
     if (value.job.controller.signal.aborted) throw new Error('日历任务已停止，请重新打开日历');
-    if (!value.taskId || !backgroundTasks.snapshot().some((task) => task.id === value.taskId)) {
+    const existingTask = value.taskId
+      ? backgroundTasks.snapshot().find((task) => task.id === value.taskId)
+      : undefined;
+    const appDataRoot = getAppContext().platform?.appDataRoot?.();
+    const configId = value.services.accountConfig.getRecord()?.configId;
+    const existingArchived = Boolean(
+      existingTask &&
+        appDataRoot &&
+        configId &&
+        isTaskArchived(
+          taskArchiveStore(appDataRoot, configId).get(`background:host:${existingTask.id}`),
+          backgroundResult(existingTask),
+        ),
+    );
+    if (!existingTask || existingArchived) {
       value.taskId = backgroundTasks.start({
         name: `会话日历 · ${value.job.month}`,
         display: { action: '统计会话日历', subject: value.job.month, numericSubject: true },
         kind: 'calendar',
         scope: {
           uin: value.session.context.uin,
-          configId: value.services.accountConfig.getRecord()?.configId,
+          configId,
         },
       });
       value.taskKinds = value.job.snapshot(undefined, 0, false, 0).enabledKinds;
@@ -690,12 +1041,13 @@ export const conversationCalendarRouter = router({
           updatedAt: now,
           request: {
             expectedAccountUin: value.session.context.uin,
-            expectedAccountConfigId: value.services.accountConfig.getRecord()?.configId,
+            expectedAccountConfigId: configId,
             month: value.job.month,
             targets: value.targets,
             day: value.day,
             scopeLabel: value.scopeLabel,
             kinds: value.taskKinds,
+            ...(value.senderFilter ? { senderFilter: value.senderFilter } : {}),
             refresh: false,
           },
         };
@@ -715,7 +1067,7 @@ export const conversationCalendarRouter = router({
         }
       }
     }
-    runInBackground(value);
+    runInBackground(value, existingTask?.status !== 'completed');
     return { taskId: value.taskId };
   }),
   poll: procedure
@@ -781,6 +1133,12 @@ export const conversationCalendarRouter = router({
     }),
   stop: procedure.input(requestInput).mutation(({ input }) => {
     const value = entry(input);
+    const task = linkedBackgroundTask(value);
+    if (
+      value.job.inBackground ||
+      (task && !isCalendarTaskArchived(value.services, task) && isActiveBackgroundTask(task))
+    )
+      return value.store?.flush().then(() => true) ?? true;
     value.job.cancel();
     return value.store?.flush().then(() => true) ?? true;
   }),
@@ -802,16 +1160,19 @@ export const conversationCalendarRouter = router({
           once: true,
         });
       }
+      const reopen =
+        input.action === 'retry' ||
+        (input.action === 'continue' && linkedBackgroundTask(value)?.status !== 'completed');
       value.job.control(input.scope, input.action, input.day);
       if (
         input.action !== 'pause' &&
         value.taskId &&
         backgroundTasks.snapshot().some((task) => task.id === value.taskId)
       ) {
-        runInBackground(value);
+        runInBackground(value, reopen);
       } else {
         runJob(value);
-        syncTask(value);
+        syncTask(value, reopen);
         void value.job.settled().then(() => syncTask(value));
       }
       await value.store?.flush();
@@ -893,5 +1254,244 @@ export const conversationCalendarRouter = router({
       }
       current(input);
       return { target, anchor, record };
+    }),
+  dayPreview: procedure
+    .input(
+      exportAccountBindingInput.extend({
+        target: targetInput,
+        day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        senderFilter: senderFilterInput.optional(),
+        cursor: dayPreviewCursorInput.optional(),
+        limit: z.number().int().min(1).max(200).default(50),
+      }),
+    )
+    .query(async ({ input }) => {
+      const { session, services } = current(input);
+      const { target, day, cursor, limit } = input;
+      const bounds = beijingDayBounds(day);
+      const startMs = bounds.start * 1000;
+      const endMs = bounds.exclusiveEnd * 1000;
+
+      if (target.kind === 'assistant') {
+        const offset = cursor?.offset ?? 0;
+        const rows = (services.assistant?.getConversation(target.conv) ?? [])
+          .filter((row) => row.status !== 'running' && row.ts >= startMs && row.ts < endMs)
+          .sort((a, b) => b.ts - a.ts || (b.id ?? '').localeCompare(a.id ?? ''));
+        const descItems = rows.slice(offset, offset + limit);
+        const nextOffset = offset + descItems.length;
+        const hasMore = nextOffset < rows.length;
+        return {
+          mode: 'assistant' as const,
+          items: descItems.reverse(),
+          hasMore,
+          nextCursor: hasMore ? ({ offset: nextOffset } satisfies DayPreviewCursor) : null,
+        };
+      }
+
+      if (target.kind === 'persona') {
+        const offset = cursor?.offset ?? 0;
+        const sessionIds: Array<string | null> = [
+          null,
+          ...services.agentLab.listPersonaSessions(target.conv).map((item) => item.id),
+        ];
+        const rows = sessionIds
+          .flatMap((sessionId) => {
+            const hidden = new Set(target.hiddenIds?.[sessionId ?? 'draft']);
+            const list =
+              sessionId === null
+                ? services.agentLab.getConversation(target.conv)
+                : services.agentLab.getPersonaSessionConversation(target.conv, sessionId);
+            return list
+              .filter(
+                (row) => (!row.id || !hidden.has(row.id)) && row.ts >= startMs && row.ts < endMs,
+              )
+              .map((row) => ({ ...row, sessionId }));
+          })
+          .sort((a, b) => b.ts - a.ts || (b.id ?? '').localeCompare(a.id ?? ''));
+        const descItems = rows.slice(offset, offset + limit);
+        const nextOffset = offset + descItems.length;
+        const hasMore = nextOffset < rows.length;
+        return {
+          mode: 'persona' as const,
+          items: descItems.reverse(),
+          hasMore,
+          nextCursor: hasMore ? ({ offset: nextOffset } satisfies DayPreviewCursor) : null,
+        };
+      }
+
+      if (target.kind === 'cloneGroup') {
+        const offset = cursor?.offset ?? 0;
+        const sessionIds: Array<string | null> = [
+          null,
+          ...services.agentLab.listGroupSessions(target.conv).map((item) => item.id),
+        ];
+        const rows = sessionIds
+          .flatMap((sessionId) => {
+            const hidden = new Set(target.hiddenIds?.[sessionId ?? 'draft']);
+            const list =
+              sessionId === null
+                ? services.agentLab.getGroupMessages(target.conv)
+                : services.agentLab.getGroupSessionConversation(target.conv, sessionId);
+            return list
+              .filter(
+                (row) => (!row.id || !hidden.has(row.id)) && row.ts >= startMs && row.ts < endMs,
+              )
+              .map((row) => ({ ...row, sessionId }));
+          })
+          .sort((a, b) => b.ts - a.ts || (b.id ?? '').localeCompare(a.id ?? ''));
+        const descItems = rows.slice(offset, offset + limit);
+        const nextOffset = offset + descItems.length;
+        const hasMore = nextOffset < rows.length;
+        return {
+          mode: 'cloneGroup' as const,
+          items: descItems.reverse(),
+          hasMore,
+          nextCursor: hasMore ? ({ offset: nextOffset } satisfies DayPreviewCursor) : null,
+        };
+      }
+
+      if (target.kind === 'official' || target.kind === 'service') {
+        const page =
+          target.kind === 'official'
+            ? await services.officialAccount.listDayMessages(
+                target.conv,
+                { start: bounds.start, end: bounds.end },
+                cursor?.local,
+                limit,
+              )
+            : await services.serviceAccount.listDayMessages(
+                target.conv,
+                { start: bounds.start, end: bounds.end },
+                cursor?.local,
+                limit,
+              );
+        current(input);
+        return {
+          mode: 'readonly' as const,
+          items: withMessageBubbles<ChatMsgWire | GuildDirectMsgWire>(
+            page.items.map(c2cMsgToWire),
+            services.dressInstall,
+          ),
+          hasMore: page.hasMore,
+          nextCursor:
+            page.hasMore && page.nextCursor
+              ? ({ local: wireLocalCursor(page.nextCursor) } satisfies DayPreviewCursor)
+              : null,
+        };
+      }
+
+      if (target.kind === 'guild') {
+        const page = await services.guildDirect.listDayMessages(
+          target.conv,
+          { start: bounds.start, end: bounds.end },
+          cursor?.guild,
+          limit,
+        );
+        current(input);
+        return {
+          mode: 'readonly' as const,
+          items: withMessageBubbles<ChatMsgWire | GuildDirectMsgWire>(
+            page.items.map(guildDirectMsgToWire),
+            services.dressInstall,
+          ),
+          hasMore: page.hasMore,
+          nextCursor:
+            page.hasMore && page.nextCursor
+              ? ({ guild: page.nextCursor } satisfies DayPreviewCursor)
+              : null,
+        };
+      }
+
+      const chatKind = target.kind === 'group' ? 'group' : 'c2c';
+      const groupSender =
+        target.kind === 'group' ? normalizeCalendarSender(input.senderFilter) : undefined;
+      const hiddenIds = services.msgs.getHiddenDeletedMsgIds(chatKind, target.conv);
+      const deletedIds = services.msgs.getDeletedMsgIds(chatKind, target.conv);
+      const hiddenSet = new Set(hiddenIds);
+      const [localPage, roamingOnly] = await Promise.all([
+        cursor?.localDone
+          ? Promise.resolve({ items: [], cursor: null, hasMore: false })
+          : services.msgs.browseDay(
+              chatKind,
+              target.conv,
+              { start: bounds.start, end: bounds.end },
+              { sender: groupSender, cursor: cursor?.local, limit },
+            ),
+        readDayRoamingOnly(session, services, target, bounds, groupSender, hiddenSet),
+      ]);
+      current(input);
+
+      const localWire = localPage.items.map((entry) => ({
+        wire:
+          chatKind === 'group'
+            ? groupMsgToWire(entry.message as Parameters<typeof groupMsgToWire>[0])
+            : c2cMsgToWire(entry.message as Parameters<typeof c2cMsgToWire>[0]),
+        rowId: entry.rowId,
+        time: entry.time,
+      }));
+
+      if (!roamingOnly.length) {
+        return {
+          mode: 'qq' as const,
+          items: withMessageBubbles(
+            localWire.map((entry) => entry.wire).reverse(),
+            services.dressInstall,
+          ),
+          deletedIds,
+          hiddenIds,
+          hasMore: localPage.hasMore,
+          nextCursor:
+            localPage.hasMore && localPage.cursor
+              ? ({ local: wireLocalCursor(localPage.cursor) } satisfies DayPreviewCursor)
+              : null,
+        };
+      }
+
+      const roamingOffset = cursor?.roamingOffset ?? 0;
+      const roamingSlice = roamingOnly.slice(roamingOffset, roamingOffset + limit);
+      const mergedDesc: ChatMsgWire[] = [];
+      let localIndex = 0;
+      let roamingIndex = 0;
+      while (
+        mergedDesc.length < limit &&
+        (localIndex < localWire.length || roamingIndex < roamingSlice.length)
+      ) {
+        const localItem = localWire[localIndex];
+        const roamingItem = roamingSlice[roamingIndex];
+        if (
+          !roamingItem ||
+          (localItem && compareDayPreviewOrder(localItem.wire, roamingItem) >= 0)
+        ) {
+          mergedDesc.push(localItem!.wire);
+          localIndex++;
+        } else {
+          mergedDesc.push(roamingItem);
+          roamingIndex++;
+        }
+      }
+      const nextLocalDone =
+        Boolean(cursor?.localDone) || (!localPage.hasMore && localIndex === localWire.length);
+      const nextLocalCursor =
+        localIndex > 0
+          ? { time: localWire[localIndex - 1]!.time, rowId: localWire[localIndex - 1]!.rowId }
+          : localPage.items.length === 0 && localPage.cursor
+            ? wireLocalCursor(localPage.cursor)
+            : cursor?.local;
+      const nextRoamingOffset = roamingOffset + roamingIndex;
+      const hasMore = !nextLocalDone || nextRoamingOffset < roamingOnly.length;
+      return {
+        mode: 'qq' as const,
+        items: withMessageBubbles(mergedDesc.reverse(), services.dressInstall),
+        deletedIds,
+        hiddenIds,
+        hasMore,
+        nextCursor: hasMore
+          ? ({
+              ...(nextLocalCursor ? { local: nextLocalCursor } : {}),
+              ...(nextLocalDone ? { localDone: true } : {}),
+              roamingOffset: nextRoamingOffset,
+            } satisfies DayPreviewCursor)
+          : null,
+      };
     }),
 });

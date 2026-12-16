@@ -6,6 +6,7 @@ import { ProfileInlineField } from './ProfileInlineField';
 import { ContactInlineError, ContactRow } from './contactProfile/ContactRow';
 import { QQWriteResult } from './QQWriteControls';
 import { useProfileFieldEscape } from '../hooks/useProfileFieldEscape';
+import { syncRemarkQueryCaches } from '../lib/qqPeerUpdates';
 import { groupPermission } from '@weq/service/qq-permissions';
 
 type Field = 'friendRemark' | 'groupRemark' | 'groupName' | 'friendCategory';
@@ -15,6 +16,7 @@ type Props = {
   initial: string;
   label?: string;
   nameTarget?: string;
+  groupId?: number;
   valueClassName?: string;
   inline?: boolean;
   groupRole?: string | null;
@@ -124,6 +126,7 @@ function QQProfileFieldEditor({
   target,
   label,
   nameTarget,
+  groupId,
   inline = false,
   onClose,
   onSaved,
@@ -156,7 +159,11 @@ function QQProfileFieldEditor({
             groupId: Number(target),
             includeNamePermission: field === 'groupName' ? true : undefined,
           }
-        : { kind: 'c2c', uid: target },
+        : {
+            kind: 'c2c',
+            uid: target,
+            ...(groupId !== undefined ? { groupId } : {}),
+          },
     },
     options,
   );
@@ -193,7 +200,9 @@ function QQProfileFieldEditor({
         role: peer.data?.role,
         memberCanRename: peer.data?.memberCanRename,
       })
-    : Boolean(peer.data?.friend);
+    : field === 'friendRemark'
+      ? Boolean(peer.data?.friend || peer.data?.canEditRemark)
+      : Boolean(peer.data?.friend);
   useProfileFieldEscape(editor, !ready || !allowed, onClose, session.busy);
   const initial =
     field === 'friendRemark'
@@ -249,8 +258,17 @@ function QQProfileFieldEditor({
           onSave={async (value) => {
             const ok = await session.run(
               (binding) => {
-                if (field === 'friendRemark')
-                  return friendRemark.mutateAsync({ ...binding, uid: target, remark: value });
+                if (field === 'friendRemark') {
+                  const effectiveGroupId = peer.data?.friend
+                    ? undefined
+                    : (groupId ?? peer.data?.remarkGroupId ?? undefined);
+                  return friendRemark.mutateAsync({
+                    ...binding,
+                    uid: target,
+                    remark: value,
+                    ...(effectiveGroupId !== undefined ? { groupId: effectiveGroupId } : {}),
+                  });
+                }
                 if (field === 'groupRemark')
                   return groupRemark.mutateAsync({
                     ...binding,
@@ -268,6 +286,7 @@ function QQProfileFieldEditor({
               undefined,
               {
                 profileUid: group ? undefined : target,
+                confirmedRemark: field === 'friendRemark' ? value : undefined,
                 groupCode: group ? target : undefined,
                 requireReadback: true,
                 readbackSuccessText: value ? `${label}已保存` : `${label}已清空`,
@@ -304,17 +323,37 @@ function QQProfileFieldEditor({
                   : value,
               );
               // 名片的云端名称和群详情使用独立 Query key，写入后也要刷新。
-              void cache.invalidateQueries({
-                queryKey: [
-                  'contact-cloud-name',
+              if (field === 'friendRemark') {
+                syncRemarkQueryCaches(
+                  cache,
                   session.binding,
-                  group ? 'group' : 'user',
-                  nameTarget ?? target,
-                ],
-              });
-              if (group) {
-                void cache.invalidateQueries({ queryKey: ['group-profile'] });
-                void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
+                  {
+                    kind: 'user',
+                    uid: target,
+                    uin: nameTarget ?? peer.data?.peerUin ?? peer.data?.friendUin,
+                  },
+                  value,
+                );
+              } else if (field === 'groupRemark') {
+                syncRemarkQueryCaches(
+                  cache,
+                  session.binding,
+                  { kind: 'group', groupCode: target },
+                  value,
+                );
+              } else {
+                void cache.invalidateQueries({
+                  queryKey: [
+                    'contact-cloud-name',
+                    session.binding,
+                    group ? 'group' : 'user',
+                    nameTarget ?? target,
+                  ],
+                });
+                if (group) {
+                  void cache.invalidateQueries({ queryKey: ['group-profile'] });
+                  void cache.invalidateQueries({ queryKey: ['group-profile-name'] });
+                }
               }
               if (field === 'friendCategory') void utils.account.listCategories.invalidate();
             }

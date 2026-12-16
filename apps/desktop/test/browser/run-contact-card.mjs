@@ -597,7 +597,6 @@ try {
           '预览消息',
           '本群发言',
           '查看空间',
-          '在线资料',
           '聊天分析',
         ]);
         await checkPrivileges(card);
@@ -629,7 +628,7 @@ try {
           }),
         );
         assert.ok(
-          layout.length === 6 &&
+          layout.length === 5 &&
             layout.every((item) => item.direction === 'row' && item.centered && item.fits),
         );
         // 主操作（打开会话）填充、其余描边：主次各自内部样式一致。
@@ -638,15 +637,19 @@ try {
           assert.deepEqual(item.appearance, layout[1].appearance, '所有次操作按钮样式应一致');
         const bounds = await card.boundingBox();
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+        const refreshBounds = await card
+          .getByRole('button', { name: '刷新资料', exact: true })
+          .boundingBox();
         const expandBounds = await card
           .getByRole('button', { name: '打开完整资料页', exact: true })
           .boundingBox();
         const closeBounds = await card
           .getByRole('button', { name: '关闭', exact: true })
           .boundingBox();
+        assert.ok(refreshBounds.x + refreshBounds.width <= expandBounds.x);
         assert.ok(expandBounds.x + expandBounds.width <= closeBounds.x);
         assert.ok(
-          expandBounds.x >= bounds.x &&
+          refreshBounds.x >= bounds.x &&
             closeBounds.x + closeBounds.width <= bounds.x + bounds.width,
         );
         if (output)
@@ -771,15 +774,27 @@ try {
     const workspace = page.locator('.weq-contact-workspace-v2');
     assert.equal(await workspace.locator('.weq-qq-level').innerText(), '32');
     assert.equal(await workspace.locator('.weq-qq-level').getAttribute('title'), 'QQ 等级 32 级');
-    await page.getByRole('button', { name: '在线资料', exact: true }).click();
-    const online = page.getByRole('dialog', { name: '在线 QQ 资料', exact: true });
-    assert.equal(await online.locator('.weq-qq-level').innerText(), '');
-    assert.equal(await online.locator('.weq-qq-level').getAttribute('title'), 'QQ 等级 64 级');
-    assert.match(await online.locator('.weq-qq-level img').getAttribute('src'), /crown\.png$/);
-    await online.getByRole('button', { name: '关闭在线 QQ 资料' }).click();
+    assert.equal(await page.getByRole('button', { name: '在线资料', exact: true }).count(), 0);
     const expanded = await page.evaluate(() => window.contactCardQa.calls);
     assert.equal(expanded.filter((call) => call.path === 'account.getProfile').length, 1);
     assert.equal(expanded.filter((call) => call.path === 'account.getCardDisplayNames').length, 1);
+    assert.deepEqual(
+      await page
+        .locator('.weq-profile-page-toolbar button')
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label'))),
+      ['刷新资料', '会话设置', '关闭资料'],
+    );
+    await page.getByRole('button', { name: '刷新资料', exact: true }).click();
+    await page.waitForFunction(() =>
+      window.contactCardQa.calls.some(
+        (call) => call.path === 'account.qqActions.onlinePerson' && call.input.force === true,
+      ),
+    );
+    const refreshed = await page.evaluate(() => window.contactCardQa.calls);
+    assert.ok(
+      refreshed.filter((call) => call.path === 'account.getProfile').length >= 2 &&
+        refreshed.filter((call) => call.path === 'account.getCardDisplayNames').length >= 2,
+    );
     assert.equal(await page.getByRole('button', { name: '标签相册', exact: true }).count(), 0);
     await page.getByRole('button', { name: /没有照片的标签/ }).click();
     await page.getByText('暂无照片', { exact: true }).waitFor();

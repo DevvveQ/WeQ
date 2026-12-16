@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { resolveEmptyMessageSender } from '../src/renderer/src/components/EmptyMessageTip.shared';
-import { messageGapCount } from '../src/renderer/src/im-template/template/messageGap.shared';
+import {
+  indexEmptySequences,
+  messageGapCount,
+} from '../src/renderer/src/im-template/template/messageGap.shared';
 import { grayTipOf } from '../src/renderer/src/im-template/template/messageRow.shared';
 import { SELF_LABEL } from '../src/renderer/src/lib/selfIdentity';
 import {
@@ -48,12 +51,30 @@ describe('empty messages display & false-gap suppression', () => {
     // Without knownEmptySeqs and includeSingle=true (e.g. autoFetchGaps), reports 1 missing.
     expect(messageGapCount(prev, curr, true)).toBe(1);
     // When 20733 is a known hidden empty seq, gap count drops to 0.
-    expect(messageGapCount(prev, curr, true, new Set(['20733']))).toBe(0);
+    expect(messageGapCount(prev, curr, true, indexEmptySequences(new Set(['20733'])))).toBe(0);
 
     // Partial coverage: 20732 -> 20736 has 3 seqs in between; 1 empty leaves 2 real missing.
-    expect(messageGapCount(prev, makeMsg('20736'), false, new Set(['20733']))).toBe(2);
+    expect(
+      messageGapCount(prev, makeMsg('20736'), false, indexEmptySequences(new Set(['20733']))),
+    ).toBe(2);
     // Out-of-range seqs do not affect gap count.
-    expect(messageGapCount(prev, makeMsg('20736'), false, new Set(['20730', '20737']))).toBe(3);
+    expect(
+      messageGapCount(
+        prev,
+        makeMsg('20736'),
+        false,
+        indexEmptySequences(new Set(['20730', '20737'])),
+      ),
+    ).toBe(3);
+  });
+
+  it('排除区间端点、无效序号，保留超过安全整数范围的缺口精度', () => {
+    const base = 9007199254740992n;
+    const seq = (offset: number) => String(base + BigInt(offset));
+    const count = indexEmptySequences(new Set([seq(5), '0', seq(1), 'bad', seq(0), seq(3)]));
+    expect(messageGapCount(makeMsg(seq(0)), makeMsg(seq(5)), true, count)).toBe(2);
+    expect(messageGapCount(makeMsg(seq(1)), makeMsg(seq(3)), true, count)).toBe(1);
+    expect(messageGapCount(makeMsg(seq(2)), makeMsg(seq(4)), true, count)).toBe(0);
   });
 
   it('classifies local and roaming empty messages uniformly as non-renderable', () => {

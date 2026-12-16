@@ -62,7 +62,7 @@ it('汇总页按真实条数累计，重试清除来源缓存，源缓存容量�
   restored.cancel();
 });
 
-it('分页随统计更新从发现顺序切换到总数顺序，关闭来源后不复用旧分页', async () => {
+it('分页随统计更新从发现顺序切换到最后消息时间倒序，保留最早定位锚点', async () => {
   const second = { ...target, conv: 'u_second' };
   const group: CalendarTarget = { ...target, kind: 'group', conv: 'g_third' };
   const job = new ConversationCalendarJob(
@@ -85,7 +85,7 @@ it('分页随统计更新从发现顺序切换到总数顺序，关闭来源后�
         kind: 'group',
         count: async () => 0,
         page: async () => ({
-          rows: [{ ...message('4', start, group.conv), count: 3 }],
+          rows: [{ ...message('4', start + 2, group.conv), count: 3 }],
           done: true,
         }),
       },
@@ -101,13 +101,59 @@ it('分页随统计更新从发现顺序切换到总数顺序，关闭来源后�
   expect(page(0)).toMatchObject({
     complete: true,
     totalRows: 3,
-    rows: [{ target: second, count: 5, anchor: { id: '3' } }],
+    rows: [{ target: group, count: 3, lastTime: start + 2, anchor: { id: '4' } }],
   });
-  expect(page(1).rows[0]?.target).toEqual(group);
+  expect(page(1).rows[0]).toMatchObject({
+    target: second,
+    count: 5,
+    lastTime: start + 1,
+    anchor: { id: '3' },
+  });
+  expect(page(2).rows[0]?.target).toEqual(target);
   job.setKinds(['c2c']);
   expect(page(1)).toMatchObject({ totalRows: 2, rows: [{ target }] });
   job.setKinds(['c2c', 'group']);
-  expect(page(1)).toMatchObject({ totalRows: 3, rows: [{ target: group }] });
+  expect(page(1)).toMatchObject({ totalRows: 3, rows: [{ target: second }] });
+  job.cancel();
+});
+
+it('当日最后消息时间取最大时间戳，早期消息锚点保持不变', async () => {
+  const olderConv = { ...target, conv: 'u_older', name: '消息多但更早' };
+  const newerConv = { ...target, conv: 'u_newer', name: '消息少但更新' };
+  const job = new ConversationCalendarJob(
+    '2026-11',
+    [olderConv, newerConv],
+    [
+      {
+        kind: 'c2c',
+        count: async () => 0,
+        page: async () => ({
+          rows: [
+            { ...message('1', start + 10, olderConv.conv), count: 50 },
+            message('2', start + 300, newerConv.conv),
+            message('3', start + 400, newerConv.conv),
+          ],
+          done: true,
+        }),
+      },
+    ],
+  );
+  job.keepAlive(day);
+  await finish(job);
+  const rows = job.snapshot(day).rows;
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatchObject({
+    target: newerConv,
+    count: 2,
+    lastTime: start + 400,
+    anchor: { id: '2', time: start + 300 },
+  });
+  expect(rows[1]).toMatchObject({
+    target: olderConv,
+    count: 50,
+    lastTime: start + 10,
+    anchor: { id: '1', time: start + 10 },
+  });
   job.cancel();
 });
 

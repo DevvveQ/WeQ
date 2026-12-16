@@ -47,6 +47,7 @@ import {
   useContactStats,
   type ProfilePerson,
 } from '../../hooks/useContactCard';
+import { useContactOnlinePerson } from '../../hooks/useContactOnlinePerson';
 import { useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { client, trpc } from '../../trpc/client';
 import { PersonRelationshipStatus } from '../RelationshipStatus';
@@ -116,6 +117,7 @@ export function ContactIdentity({
   settings,
   cardBody = false,
   full = false,
+  localOnly = false,
 }: {
   person: ProfilePerson;
   pendant?: boolean;
@@ -123,6 +125,7 @@ export function ContactIdentity({
   /** 名片与联系人资料页共用分行身份正文。 */
   cardBody?: boolean;
   full?: boolean;
+  localOnly?: boolean;
 }) {
   const relationship = usePersonRelationship(person);
   const self = useSelfProfileFields();
@@ -130,6 +133,18 @@ export function ContactIdentity({
   const showNickname = full || settings?.visible.nickname !== false;
   const showNumber = full || settings?.visible.qqNumber !== false;
   const showRemark = full || settings?.visible.remark !== false;
+  const showQid = !person.clone && settings?.visible.qid !== false;
+  const signatureTime = settings?.visible.signatureUpdated
+    ? profileTimeText(person.sigUpdateTime)
+    : null;
+  const showSignature = !person.clone && (settings?.visible.signature !== false || signatureTime);
+  const online = useContactOnlinePerson(person, {
+    enabled:
+      !localOnly &&
+      !self &&
+      ((showQid && !person.qid) ||
+        (settings?.visible.signature !== false && !person.clone && !person.signature)),
+  });
   const names = useCardDisplayNames(
     'user',
     person.identityValue,
@@ -138,8 +153,9 @@ export function ContactIdentity({
       ['QQ', 'UIN'].includes(person.identityLabel),
   );
   const remark = person.clone ? undefined : (names?.remark ?? person.remark)?.trim();
+  const cloudNickname = online.forceRefreshed ? online.data?.nickname?.trim() : undefined;
   // 主标题必须是真实昵称（云端昵称 → 本地昵称 → 身份），备注单独展示，不顶替标题。
-  const nickname = !person.clone ? names?.name || person.nick?.trim() : undefined;
+  const nickname = !person.clone ? names?.name || cloudNickname || person.nick?.trim() : undefined;
   const title = person.clone
     ? person.displayName
     : nickname || (showNumber ? person.identityValue || person.username : '联系人');
@@ -164,8 +180,21 @@ export function ContactIdentity({
   const showCategory = full || settings?.visible.category !== false;
   const showAccountIdentity =
     !person.clone && (full || settings?.visible.accountIdentity !== false);
+  const remarkGroupCode =
+    person.profileContext?.groupCode ||
+    (typeof person.remarkGroupId === 'string' ? person.remarkGroupId : undefined);
+  const remarkGroupId =
+    remarkGroupCode &&
+    /^[1-9]\d*$/.test(remarkGroupCode) &&
+    Number.isSafeInteger(Number(remarkGroupCode))
+      ? Number(remarkGroupCode)
+      : undefined;
   const editableRemark =
-    relationship === 'friend' && !person.clone && /^u_/.test(person.uid || person.id);
+    relationship !== 'self' &&
+    !person.clone &&
+    person.kind !== 'bot' &&
+    /^u_/.test(person.uid || person.id) &&
+    (relationship === 'friend' || Boolean(remarkGroupId) || Boolean(remark));
   const showStatus = !person.clone && settings?.visible.status !== false;
   const onlineStatus = person.onlineStatus?.trim();
   const customStatus = person.customStatus?.trim();
@@ -181,6 +210,7 @@ export function ContactIdentity({
             field="friendRemark"
             target={person.uid || person.id}
             nameTarget={person.identityValue}
+            groupId={relationship === 'friend' ? undefined : remarkGroupId}
             initial={remark || ''}
             valueClassName="weq-profile-identity-remark"
           />
@@ -189,12 +219,16 @@ export function ContactIdentity({
         )}
       </div>
     ) : null;
-  const signatureTime = settings?.visible.signatureUpdated
-    ? profileTimeText(person.sigUpdateTime)
-    : null;
-  const showQid = !person.clone && settings?.visible.qid !== false;
   const showUid = !person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id);
-  const showSignature = !person.clone && (settings?.visible.signature !== false || signatureTime);
+  const cloudQid = online.data?.qid?.trim() || undefined;
+  const qidValue = online.forceRefreshed ? cloudQid || person.qid : person.qid || cloudQid;
+  const cloudSign = online.data?.sign?.trim() || undefined;
+  const signatureText =
+    settings?.visible.signature !== false
+      ? online.forceRefreshed
+        ? cloudSign || person.signature || ''
+        : person.signature || cloudSign || ''
+      : '';
   const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
   const personQq =
     !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
@@ -228,9 +262,9 @@ export function ContactIdentity({
     qid: showQid ? (
       <ContactRow
         label="QID"
-        value={person.qid}
+        value={qidValue}
         number
-        copyValue={person.qid ?? undefined}
+        copyValue={qidValue ?? undefined}
         activateTitle="复制 QID"
       />
     ) : null,
@@ -260,7 +294,7 @@ export function ContactIdentity({
       ) : (
         <SignatureRow
           key={person.identityValue}
-          text={settings?.visible.signature !== false ? person.signature || '' : ''}
+          text={signatureText}
           updated={signatureTime}
           historyUin={
             person.kind !== 'bot' &&
@@ -895,7 +929,23 @@ export function ContactGroupContent({
     ),
     leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
     groupLevel: <ContactRow label="群等级" value={groupLevel} />,
-    joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
+    joinedAt: (
+      <>
+        {memberTimeRow('joinedAt', '入群时间', member.joinedAt)}
+        {member.joinedAt && (
+          <ContactRow
+            label="进群方式"
+            value={
+              action.member?.joinMethod === 'invite'
+                ? '受邀入群'
+                : action.member?.joinMethod === 'approve'
+                  ? '申请获批'
+                  : '未知（暂无入群记录）'
+            }
+          />
+        )}
+      </>
+    ),
     lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
     muteUntil: <MemberMuteUntil action={action} />,
     senderNameHistory: <GroupSenderNameHistory person={person} groupCode={context.groupCode} />,
@@ -966,6 +1016,7 @@ export function ContactContent({
   );
   const navigate = useContext(ContactWorkspaceNavigationContext);
   const relationship = usePersonRelationship(person);
+  const self = useSelfProfileFields();
   const enabled = (key: ContactCardContent) =>
     (!fields || fields.includes(key)) && (full || settings.visible[key]);
   const ext = person.extInfo;
@@ -974,6 +1025,26 @@ export function ContactContent({
     ['QQ', 'UIN'].includes(person.identityLabel) && /^[1-9]\d{4,19}$/.test(person.identityValue);
   const personal = !person.clone && person.kind !== 'bot' && !ext?.isEnterprise && hasQQ;
   const onlineFallback = personal && !localOnly && !preview;
+  const localGender = person.gender === 1 ? '男' : person.gender === 2 ? '女' : null;
+  const online = useContactOnlinePerson(person, {
+    enabled:
+      onlineFallback &&
+      !self &&
+      ((enabled('gender') && !localGender) ||
+        (enabled('age') && birth.age === null) ||
+        (enabled('signature') && !person.signature)),
+  });
+  const cloudGender =
+    online.data?.sex === 'male' ? '男' : online.data?.sex === 'female' ? '女' : null;
+  const genderValue = online.forceRefreshed
+    ? cloudGender || localGender
+    : localGender || cloudGender;
+  const cloudAge = online.data && online.data.age > 0 ? online.data.age : null;
+  const ageValue = online.forceRefreshed ? (cloudAge ?? birth.age) : (birth.age ?? cloudAge);
+  const cloudSign = online.data?.sign?.trim() || undefined;
+  const signatureText = online.forceRefreshed
+    ? cloudSign || person.signature || ''
+    : person.signature || cloudSign || '';
   const occupation = occupationText(ext?.occupation);
   const region = [
     ...new Set(
@@ -994,10 +1065,10 @@ export function ContactContent({
   }
   const rows: Partial<Record<ContactCardContent, ReactNode>> = {
     qqShow: hasQQ && !person.clone && person.kind !== 'bot' ? <QqShowRow person={person} /> : null,
-    signature: person.signature ? (
+    signature: signatureText ? (
       <SignatureRow
         key={person.identityValue}
-        text={person.signature}
+        text={signatureText}
         historyUin={personal && !preview ? person.identityValue : undefined}
       />
     ) : null,
@@ -1010,19 +1081,14 @@ export function ContactContent({
     ),
     gender: (
       <SelfProfileSlot field="gender">
-        {
-          <ContactRow
-            label="性别"
-            value={person.gender === 1 ? '男' : person.gender === 2 ? '女' : null}
-          />
-        }
+        {<ContactRow label="性别" value={genderValue} />}
       </SelfProfileSlot>
     ),
     age: (
       <SelfProfileSlot field="age">
         <ContactRow
           label="年龄"
-          value={birth.age === null ? null : <NumericText>{`${birth.age} 岁`}</NumericText>}
+          value={ageValue === null ? null : <NumericText>{`${ageValue} 岁`}</NumericText>}
         />
       </SelfProfileSlot>
     ),
@@ -1040,20 +1106,23 @@ export function ContactContent({
     bloodType: <ContactRow label="血型" value={bloodTypeText(ext?.bloodType)} />,
     occupation: (
       <SelfProfileSlot field="profession">
-        {occupation || !onlineFallback ? (
+        {!onlineFallback || (occupation && !online.forceRefreshed) ? (
           <ContactRow label="职业" value={occupation} />
         ) : (
-          <ContactOnlineOccupation uin={person.identityValue} />
+          <ContactOnlineOccupation
+            uin={person.identityValue}
+            fallbackValue={occupation ?? undefined}
+          />
         )}
       </SelfProfileSlot>
     ),
     region: (
       <>
         <SelfProfileSlot field="region">
-          {region || !onlineFallback ? (
+          {!onlineFallback || (region && !online.forceRefreshed) ? (
             <ContactRow label="所在地" value={region} />
           ) : (
-            <ContactOnlineRegion uin={person.identityValue} />
+            <ContactOnlineRegion uin={person.identityValue} fallbackValue={region} />
           )}
         </SelfProfileSlot>
         <SelfProfileSlot field="hometown">
@@ -1076,7 +1145,7 @@ export function ContactContent({
           </button>
         )}
       >
-        {ext?.school?.trim() || !onlineFallback ? (
+        {!onlineFallback || (ext?.school?.trim() && !online.forceRefreshed) ? (
           <ContactRow
             label="学校"
             value={school}
@@ -1087,6 +1156,7 @@ export function ContactContent({
           <ContactOnlineSchool
             uin={person.identityValue}
             cachedDegree={ext?.degree}
+            fallbackValue={school}
             onOpen={(anchor) => open('education', anchor)}
           />
         )}

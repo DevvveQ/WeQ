@@ -1,11 +1,51 @@
 import type { AnimationConfigWithData, AnimationItem } from 'lottie-web';
-import { scheduleBackgroundLoad } from './backgroundLoad';
 
 const MAX_RENDERERS = 6;
 const MAX_RESOURCES = 64;
 const FRAME_SIZE = 512;
 const RENDER_SLICE_MS = 2000;
 const FRAME_BUDGET_MS = 8;
+const MAX_CACHED_JSON_ENTRIES = 48;
+const MAX_CACHED_JSON_BYTES = 12 * 1024 * 1024;
+
+type CachedJsonEntry = { text: string; width: number; height: number; bytes: number };
+const jsonCache = new Map<string, CachedJsonEntry>();
+let jsonCacheBytes = 0;
+
+function readCachedJson(src: string): CachedJsonEntry | undefined {
+  const entry = jsonCache.get(src);
+  if (!entry) return undefined;
+  jsonCache.delete(src);
+  jsonCache.set(src, entry);
+  return entry;
+}
+
+function rememberCachedJson(src: string, text: string, width: number, height: number): void {
+  const bytes = text.length * 2;
+  if (bytes <= 0 || bytes > MAX_CACHED_JSON_BYTES) return;
+  const previous = jsonCache.get(src);
+  if (previous) {
+    jsonCacheBytes -= previous.bytes;
+    jsonCache.delete(src);
+  }
+  while (
+    jsonCache.size >= MAX_CACHED_JSON_ENTRIES ||
+    jsonCacheBytes + bytes > MAX_CACHED_JSON_BYTES
+  ) {
+    const oldest = jsonCache.keys().next().value;
+    if (oldest === undefined) break;
+    jsonCacheBytes -= jsonCache.get(oldest)?.bytes ?? 0;
+    jsonCache.delete(oldest);
+  }
+  jsonCache.set(src, { text, width, height, bytes });
+  jsonCacheBytes += bytes;
+}
+
+/** 仅用于测试重置内存 Lottie JSON 缓存。 */
+export function clearFaceLottieCache(): void {
+  jsonCache.clear();
+  jsonCacheBytes = 0;
+}
 
 type Viewer = {
   canvas: HTMLCanvasElement;
@@ -13,6 +53,7 @@ type Viewer = {
   loop: boolean;
   onLoad(width: number, height: number): void;
   onFrame(frame: number): void;
+  onFirstFrame?(): void;
   onComplete(): void;
   onError(): void;
 };
@@ -21,6 +62,7 @@ type Subscription = Viewer & {
   context: CanvasRenderingContext2D;
   timestamp?: number;
   drawnFrame?: number;
+  notifiedFirstFrame?: boolean;
 };
 
 type Clip = {
@@ -29,12 +71,12 @@ type Clip = {
   controller: AbortController;
   started: boolean;
   ready: boolean;
+  drawnOnce: boolean;
   readyAt?: number;
   width?: number;
   height?: number;
   canvas?: HTMLCanvasElement;
   animation?: AnimationItem;
-  cancelLoad?: () => void;
 };
 
 const pools = new WeakMap<Document, ReturnType<typeof createPool>>();
@@ -67,7 +109,6 @@ function createPool(document: Document) {
     if (clips.get(clip.src) !== clip) return;
     clips.delete(clip.src);
     clip.controller.abort();
-    clip.cancelLoad?.();
     clip.animation?.destroy();
     clip.animation = undefined;
     if (clip.canvas) clip.canvas.width = clip.canvas.height = 0;
@@ -89,7 +130,14 @@ function createPool(document: Document) {
 
   function render(timestamp: number) {
     frameRequest = undefined;
-    let rotations = [...clips.values()].filter((clip) => !clip.started).length;
+    let rotations = 0;
+    let uninitializedWaiting = 0;
+    for (const clip of clips.values()) {
+      if (clip.started) continue;
+      rotations++;
+      if ([...clip.viewers].some((viewer) => viewer.drawnFrame === undefined))
+        uninitializedWaiting++;
+    }
     const readyClips = [...clips.values()].filter((clip) => clip.ready);
     const started = performance.now();
     let visited = 0;
@@ -134,6 +182,11 @@ function createPool(document: Document) {
                 height,
               );
               viewer.drawnFrame = frame;
+              clip.drawnOnce = true;
+              if (!viewer.notifiedFirstFrame) {
+                viewer.notifiedFirstFrame = true;
+                viewer.onFirstFrame?.();
+              }
             }
           }
           for (const viewer of viewers) {
@@ -147,9 +200,12 @@ function createPool(document: Document) {
       } catch {
         fail(clip);
       }
+      const shouldYieldForFirstFrame = clip.drawnOnce && uninitializedWaiting > 0;
+      const shouldYieldForRotation = timestamp - clip.readyAt >= RENDER_SLICE_MS && rotations > 0;
       if (!clip.viewers.size) dispose(clip);
-      else if (timestamp - clip.readyAt >= RENDER_SLICE_MS && rotations > 0) {
-        // 资源种类超过槽位时轮转，循环表情也会给排队资源让出位置。
+      else if (shouldYieldForFirstFrame || shouldYieldForRotation) {
+        // 资源种类超过槽位时轮转：有未出首帧的排队表情时立即让出，避免硬等 2 秒白屏；
+        // 其余情况按 2 秒时间片轮播，切回时复用内存 JSON 缓存不再重复 fetch。
         clip.animation?.destroy();
         clip.animation = undefined;
         if (clip.canvas) clip.canvas.width = clip.canvas.height = 0;
@@ -161,6 +217,7 @@ function createPool(document: Document) {
         clips.set(clip.src, clip);
         active--;
         rotations--;
+        if (shouldYieldForFirstFrame) uninitializedWaiting--;
         pump();
       }
       // 多种重动画轮流绘制，给输入和滚动留出任务间隙，进度仍按真实时间推进。
@@ -173,73 +230,78 @@ function createPool(document: Document) {
     const { signal } = clip.controller;
     try {
       player ??= import('lottie-web/build/player/lottie_light_canvas');
-      const [{ default: lottie }, response] = await Promise.all([
-        player,
-        fetch(clip.src, { signal }),
-      ]);
-      if (!response.ok) throw new Error(`lottie fetch ${response.status}`);
-      const text = await response.text();
+      const cached = readCachedJson(clip.src);
+      let lottie: typeof import('lottie-web/build/player/lottie_light_canvas')['default'];
+      let text: string;
+      if (cached) {
+        ({ default: lottie } = await player);
+        text = cached.text;
+      } else {
+        const [{ default: loadedPlayer }, response] = await Promise.all([
+          player,
+          fetch(clip.src, { signal }),
+        ]);
+        if (!response.ok) throw new Error(`lottie fetch ${response.status}`);
+        lottie = loadedPlayer;
+        text = await response.text();
+      }
       if (signal.aborted) return;
-      // 解析和初始化逐个让出主线程，沿用输入／滚动优先的后台队列。
-      clip.cancelLoad = scheduleBackgroundLoad(() => {
-        clip.cancelLoad = undefined;
+      const data = JSON.parse(text);
+      const width = Number(data.w);
+      const height = Number(data.h);
+      if (!(width > 0 && height > 0 && Number.isFinite(width + height)))
+        throw new Error('Invalid Lottie dimensions');
+      if (!cached) rememberCachedJson(clip.src, text, width, height);
+      clip.width = width;
+      clip.height = height;
+      for (const viewer of clip.viewers) viewer.onLoad(width, height);
+      const canvas = document.createElement('canvas');
+      const size = Math.min(
+        FRAME_SIZE,
+        Math.max(
+          ...[...clip.viewers].map((viewer) => Math.max(viewer.canvas.width, viewer.canvas.height)),
+        ),
+      );
+      canvas.width = Math.max(1, Math.round((size * width) / Math.max(width, height)));
+      canvas.height = Math.max(1, Math.round((size * height) / Math.max(width, height)));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas 2D unavailable');
+      clip.canvas = canvas;
+      // Lottie 支持直接传入外部 context，此模式无需 container，声明仍将它列为必填。
+      const animation = lottie.loadAnimation({
+        renderer: 'canvas',
+        autoplay: false,
+        loop: false,
+        animationData: data as unknown,
+        // QQ 的结果片段使用轨道遮罩，需要先建立被引用的图层。
+        rendererSettings: { context, dpr: 1 },
+      } as AnimationConfigWithData<'canvas'>);
+      clip.animation = animation;
+      animation.setSubframe(false);
+      const ready = () => {
         if (signal.aborted) return;
-        try {
-          const data = JSON.parse(text);
-          const width = Number(data.w);
-          const height = Number(data.h);
-          if (!(width > 0 && height > 0 && Number.isFinite(width + height)))
-            throw new Error('Invalid Lottie dimensions');
-          clip.width = width;
-          clip.height = height;
-          for (const viewer of clip.viewers) viewer.onLoad(width, height);
-          const canvas = document.createElement('canvas');
-          const size = Math.min(
-            FRAME_SIZE,
-            Math.max(
-              ...[...clip.viewers].map((viewer) =>
-                Math.max(viewer.canvas.width, viewer.canvas.height),
-              ),
-            ),
-          );
-          canvas.width = Math.max(1, Math.round((size * width) / Math.max(width, height)));
-          canvas.height = Math.max(1, Math.round((size * height) / Math.max(width, height)));
-          const context = canvas.getContext('2d');
-          if (!context) throw new Error('Canvas 2D unavailable');
-          clip.canvas = canvas;
-          // Lottie 支持直接传入外部 context，此模式无需 container，声明仍将它列为必填。
-          const animation = lottie.loadAnimation({
-            renderer: 'canvas',
-            autoplay: false,
-            loop: false,
-            animationData: data as unknown,
-            // QQ 的结果片段使用轨道遮罩，需要先建立被引用的图层。
-            rendererSettings: { context, dpr: 1 },
-          } as AnimationConfigWithData<'canvas'>);
-          clip.animation = animation;
-          animation.setSubframe(false);
-          const ready = () => {
-            if (signal.aborted) return;
-            clip.ready = true;
-            requestFrame();
-          };
-          animation.addEventListener('DOMLoaded', ready);
-          animation.addEventListener('data_failed', () => fail(clip));
-          animation.addEventListener('error', () => fail(clip));
-          if (animation.isLoaded) ready();
-        } catch {
-          fail(clip);
-        }
-      }, 0);
+        clip.ready = true;
+        requestFrame();
+      };
+      animation.addEventListener('DOMLoaded', ready);
+      animation.addEventListener('data_failed', () => fail(clip));
+      animation.addEventListener('error', () => fail(clip));
+      if (animation.isLoaded) ready();
     } catch {
       if (!signal.aborted) fail(clip);
     }
   }
 
   function pump() {
-    for (const clip of clips.values()) {
+    // 尚未画出首帧的排队资源优先拿槽，让同屏所有大表情尽快首帧上屏。
+    const candidates = [...clips.values()].filter((clip) => !clip.started);
+    candidates.sort((a, b) => {
+      const aNeedsFirst = [...a.viewers].some((v) => v.drawnFrame === undefined) ? 0 : 1;
+      const bNeedsFirst = [...b.viewers].some((v) => v.drawnFrame === undefined) ? 0 : 1;
+      return aNeedsFirst - bNeedsFirst;
+    });
+    for (const clip of candidates) {
       if (active >= MAX_RENDERERS) break;
-      if (clip.started) continue;
       clip.started = true;
       active++;
       void load(clip);
@@ -255,12 +317,16 @@ function createPool(document: Document) {
       }
       let clip = clips.get(src);
       if (!clip) {
+        const cached = readCachedJson(src);
         clip = {
           src,
           viewers: new Set(),
           controller: new AbortController(),
           started: false,
           ready: false,
+          drawnOnce: false,
+          width: cached?.width,
+          height: cached?.height,
         };
         clips.set(src, clip);
       }

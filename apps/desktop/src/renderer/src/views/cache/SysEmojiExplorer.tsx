@@ -38,6 +38,7 @@ function faceUrl(name: string, fmt: 'png' | 'apng' | 'lottie', file: string): st
 
 export function SysEmojiExplorer(): ReactElement {
   const visible = useTabActive();
+  const utils = trpc.useUtils();
   const [preview, setPreview] = useState<SysEmojiEntry | null>(null);
   const [filling, setFilling] = useState(false);
   const [fillError, setFillError] = useState('');
@@ -83,6 +84,12 @@ export function SysEmojiExplorer(): ReactElement {
     setFillError('');
     try {
       await client.account.sysEmoji.downloadAll.mutate();
+      await Promise.allSettled([
+        utils.account.emojiPanel.catalog.invalidate(),
+        utils.account.emojiPanel.shortcuts.invalidate(),
+        utils.account.emojiPanel.overview.invalidate(),
+        utils.account.getSystemFaces.invalidate(),
+      ]);
     } catch (e) {
       setFillError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -90,7 +97,7 @@ export function SysEmojiExplorer(): ReactElement {
       fillPending.current = false;
       setFilling(false);
     }
-  }, [running, statusQuery, progressQuery, reload]);
+  }, [running, statusQuery, progressQuery, reload, utils]);
 
   if (error && entries.length === 0) {
     return <div className="weq-cache-grid-state is-error">{error}</div>;
@@ -106,20 +113,22 @@ export function SysEmojiExplorer(): ReactElement {
           {status && !status.qqRoot ? ' · QQ 资源目录缺失，已改用下载补全' : ''}
           {status?.usingFallback ? ' · emoji.db 无表情数据，用内置地址表兜底' : ''}
         </span>
-        {missing > 0 || filling || running ? (
+        {status || filling || running ? (
           <button
             type="button"
             className="weq-cache-sysemoji-fill"
             onClick={() => void fillMissing()}
             disabled={filling || running}
-            title="从官方 CDN 下载缺失的内置表情"
+            title="刷新可用的 QQ 表情目录，并从官方 CDN 下载缺失资源"
           >
             {filling || running ? (
               <RefreshCw size={13} className="is-spin" />
             ) : (
               <Download size={13} />
             )}
-            <NumericText>{filling || running ? '补全中…' : `补全 ${missing} 个`}</NumericText>
+            <NumericText>
+              {filling || running ? '补全中…' : !missing ? '刷新并补全' : `补全 ${missing} 个`}
+            </NumericText>
           </button>
         ) : null}
       </div>

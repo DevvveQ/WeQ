@@ -304,7 +304,11 @@ async function run() {
       await page.evaluate(() => window.timelineTest.growTail());
       await page.waitForTimeout(250);
       const duringLoadingGrowth = await snapshot();
-      await page.evaluate((count) => window.timelineTest.entryStage(count + 10, true), count);
+      // 首屏 25 条补到 50 条时会切换为虚拟列表，关闭自动跟随也应定位到最新。
+      await page.evaluate(
+        (count) => window.timelineTest.entryStage(Math.max(50, count + 10), true),
+        count,
+      );
       await page.waitForTimeout(500);
       const afterLoading = await snapshot();
       await page.evaluate(() => window.timelineTest.beginEntry());

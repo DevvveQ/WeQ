@@ -391,7 +391,7 @@ html[data-theme='dark'] .lbs-map {
   cursor: grabbing;
 }
 
-.lbs-joystick:focus-visible {
+:where(:root:not([data-weq-input-modality='pointer'])) .lbs-joystick:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective, #0099ff) 45%, transparent);
 }
 

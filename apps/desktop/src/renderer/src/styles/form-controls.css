@@ -17,7 +17,8 @@ html[data-theme] :where(input:is([type='checkbox'], [type='radio'], [type='range
   accent-color: var(--weq-accent-solid);
 }
 
-html[data-theme] input:is([type='checkbox'], [type='radio'], [type='range']):focus-visible {
+html[data-theme]:not([data-weq-input-modality='pointer'])
+  input:is([type='checkbox'], [type='radio'], [type='range']):focus-visible {
   outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
   outline-offset: 2px;
 }
@@ -289,6 +290,9 @@ html:root[data-theme][data-component-style] body
 html:root[data-theme][data-component-style] body
   :is(
     .search-box,
+    .weq-channel-search,
+    .weq-mail-search,
+    .weq-settings-search,
     .group-info-member-search,
     .group-album-search,
     .weq-group-call-search,
@@ -345,6 +349,64 @@ html:root[data-theme][data-component-style] body
 
   &:has(:is(input, textarea, .weq-select-trigger):is(.is-error, [aria-invalid='true'])) {
     border-color: var(--weq-list-alert-ink, var(--destructive));
+  }
+
+  /* 搜索只用底色区分，焦点放在整组而非内部输入框上。 */
+  &:is(
+      .search-box,
+      .weq-channel-search,
+      .weq-mail-search,
+      .weq-settings-search,
+      .group-album-search,
+      .weq-group-call-search,
+      .weq-clone-add-search,
+      .weq-cache-search,
+      .weq-filebrowser-search,
+      .weq-db-cards-search,
+      .weq-analysis-search,
+      .weq-roaming-search,
+      .weq-dress-search,
+      .weq-collection-search,
+      .weq-exp-search,
+      .group-keyword-search,
+      .weq-msglist-search,
+      .weq-face-search,
+      .weq-mf-search,
+      .weq-mf-mall-search,
+      .weq-gift-search,
+      .weq-grouppick-search,
+      .ark-search,
+      .weq-titlebar-search,
+      .weq-analysis-reports-search,
+      .weq-group-sections .group-info-member-search
+    ):where(html[data-component-style='yunli'] *) {
+    border: 0;
+    border-radius: var(--weq-radius-control, 10px);
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, var(--weq-bg-surface));
+
+    &.weq-titlebar-search {
+      background: color-mix(in srgb, var(--weq-bg-surface) 84%, transparent);
+      border-radius: 11px;
+    }
+
+    &:hover {
+      background: color-mix(in srgb, var(--weq-fg-primary) 9%, var(--weq-bg-surface));
+    }
+
+    &:has(input:focus) {
+      background: color-mix(in srgb, var(--weq-accent-effective) 9%, var(--weq-bg-surface));
+    }
+
+    &:where(html[data-weq-input-modality='keyboard'] *):has(input:focus-visible) {
+      box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 62%, transparent);
+    }
+
+    @media (forced-colors: active) {
+      outline: 1px solid CanvasText;
+      &:focus-within {
+        outline: 2px solid Highlight;
+      }
+    }
   }
 
   & :is(input, textarea, .weq-select-trigger):is(:enabled, :disabled) {

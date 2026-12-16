@@ -153,13 +153,20 @@
 
 .weq-group-sections .group-info-member-row .member-name-text {
   font-size: 12px;
-  color: var(--weq-fg-primary);
+  color: var(--weq-qqnt-preview, var(--weq-fg-primary));
 }
 
 .weq-group-sections .member-name-with-badge {
   display: flex;
   width: 100%;
   gap: 5px;
+}
+
+html:is([data-component-style='qqnt'], [data-component-style='yunli']) .weq-group-sections {
+  & .group-info-member-row .avatar {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 .weq-group-sidebar-close {
@@ -189,4 +196,89 @@ html[data-theme='dark'] .weq-group-sections {
   > .group-info-panel.weq-group-sections:not([hidden]) {
   display: flex;
   overflow: hidden;
+}
+
+/* 成员栏与输入框底边对齐。单栏模式继续使用浮层，全尺寸群资料页沿用自己的布局。 */
+html[data-theme][data-component-style='yunli']:not(
+    [data-weq-layout='single'],
+    [data-weq-mobile-client='true']
+  ) .chat-pane
+  > .group-info-panel.weq-group-sections {
+  margin: 0 var(--weq-pane-gap, 8px) var(--weq-pane-gap, 8px) 0;
+  width: calc(var(--group-info-panel-width) - var(--weq-pane-gap, 8px));
+  padding-top: 6px;
+  gap: 4px;
+  border: 0;
+  border-radius: var(--weq-radius-card);
+  background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
+
+  &:is([inert], .chat-pane:has(> .weq-chat-backdrop) > *) {
+    background: var(--weq-bg-surface);
+  }
+
+  & > .weq-group-summary {
+    margin-inline: 6px;
+  }
+
+  & > .weq-group-summary > button {
+    padding-inline: 6px;
+    border-radius: var(--weq-radius-control);
+  }
+
+  & > .weq-group-content-actions {
+    flex: 0 0 60px;
+    height: 60px;
+    margin: 0 8px 2px;
+    padding: 0 0 6px;
+    gap: 3px;
+    border-bottom: 1px solid var(--weq-border-subtle);
+  }
+
+  & > .weq-group-content-actions button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    gap: 4px;
+    border-radius: var(--weq-radius-control);
+    color: var(--weq-fg-secondary);
+    line-height: 1.25;
+  }
+
+  & > .weq-group-content-actions button > svg {
+    width: 19px;
+    height: 19px;
+    color: var(--weq-fg-primary);
+  }
+
+  & > .weq-group-content-actions button:is(:hover, :focus-visible, [aria-expanded='true']) {
+    color: var(--weq-accent-ink);
+    background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+
+    & > svg {
+      color: inherit;
+    }
+  }
+
+  & .group-info-heading {
+    padding: 0 8px 0 12px;
+  }
+
+  & .group-info-member-search {
+    margin-inline: 8px;
+  }
+
+  & .group-info-member-list {
+    padding-inline: 5px;
+  }
+
+  & .group-info-member-row {
+    padding-inline: 7px;
+    border-radius: var(--weq-radius-control);
+  }
+
+  & .group-info-member-row::after {
+    content: none;
+  }
 }

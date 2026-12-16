@@ -14,8 +14,9 @@
  *   pnpm ci:fast --list          # 只打印命中的检查计划，不执行
  */
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkDressManifest } from './dress-artifacts.mjs';
@@ -34,6 +35,19 @@ const BIOME_EXTENSIONS = new Set([
   '.json',
   '.jsonc',
   '.css',
+]);
+
+const TYPECHECK_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.mts',
+  '.cts',
+  '.json',
+  '.jsonc',
 ]);
 
 const SUBMODULE_PATHS = ['docs', 'vendor/weqbot'];
@@ -69,6 +83,15 @@ const DRESS_MANIFEST_TRIGGERS = [
   'scripts/dress-artifacts.mjs',
 ];
 
+const RELEASE_GATE_TRIGGERS = [
+  'scripts/release-control.mjs',
+  'scripts/release-prepare.mjs',
+  'scripts/set-version.mjs',
+  'scripts/version-input.mjs',
+  '.github/workflows/release.yml',
+  'apps/desktop/electron-builder.yml',
+];
+
 function git(root, ...args) {
   return execFileSync('git', ['-C', root, ...args], {
     encoding: 'utf8',
@@ -101,6 +124,35 @@ export function isBiomeTarget(filePath) {
     return false;
   }
   return BIOME_EXTENSIONS.has(extname(normalized).toLowerCase());
+}
+
+export function isTypecheckTarget(filePath) {
+  const normalized = normalizePath(filePath);
+  if (normalized === 'vendor/weqbot' || normalized.startsWith('vendor/weqbot/')) {
+    return true;
+  }
+  if (
+    normalized === 'tsconfig.base.json' ||
+    normalized === 'package.json' ||
+    normalized === 'pnpm-lock.yaml' ||
+    normalized.startsWith('apps/desktop/tsconfig') ||
+    normalized === 'apps/desktop/package.json'
+  ) {
+    return true;
+  }
+  return TYPECHECK_EXTENSIONS.has(extname(normalized).toLowerCase());
+}
+
+export function resolveVitestWorkers(pkg, env = process.env, cpuCount = cpus().length) {
+  const override = Number.parseInt(env.WEQ_CI_FAST_WORKERS ?? '', 10);
+  if (Number.isFinite(override) && override > 0) return override;
+  const cores = Math.max(1, cpuCount);
+  if (pkg === 'desktop') return Math.max(2, Math.min(4, Math.floor(cores / 2) || 2));
+  return Math.max(2, Math.min(6, Math.max(2, cores - 2)));
+}
+
+export function resolveTestConcurrency(cpuCount = cpus().length) {
+  return cpuCount >= 8 ? 2 : 1;
 }
 
 /**
@@ -206,6 +258,19 @@ export function planFastChecks(
     });
   }
 
+  // 5.5 发布门禁跨目录契约校验（仅命中发布关键文件且非 staged 时执行，约 1s，不拖慢日常提交/推送）
+  if (mode !== 'staged' && files.some((file) => matchesPrefix(file, RELEASE_GATE_TRIGGERS))) {
+    steps.push({
+      id: 'release-gate',
+      name: '发布门禁契约校验（release_gate）',
+      kind: 'exec',
+      command: 'pnpm',
+      args: ['--filter', '@weq/desktop', 'exec', 'vitest', 'run', 'test/release_gate.test.ts'],
+      fixHint:
+        '运行 pnpm --filter @weq/desktop exec vitest run test/release_gate.test.ts 修复发布门禁回归',
+    });
+  }
+
   if (skipTypecheck && skipTests) return steps;
 
   // 6. TypeScript 分包增量类型检查
@@ -218,6 +283,7 @@ export function planFastChecks(
   let touchedSharedConfig = false;
 
   for (const file of files) {
+    if (!isTypecheckTarget(file)) continue;
     if (file === 'tsconfig.base.json' || file === 'package.json' || file === 'pnpm-lock.yaml') {
       touchedSharedConfig = true;
     } else if (file.startsWith('packages/')) {
@@ -297,9 +363,17 @@ export function planFastChecks(
   const skipVitestChanged = mode === 'push' && hasDirtyTrackedSource;
   if (!skipVitestChanged) {
     const changedFlag = `--changed=${baseRef}`;
+    const changedPackages = new Set(touchedPackages);
+    for (const file of files) {
+      if (file.startsWith('packages/')) {
+        const pkg = file.split('/')[1];
+        if (pkg) changedPackages.add(pkg);
+      }
+    }
     const desktopTouched =
-      files.some((file) => file.startsWith('apps/desktop/')) || touchedPackages.size > 0;
+      files.some((file) => file.startsWith('apps/desktop/')) || changedPackages.size > 0;
     if (desktopTouched) {
+      const workers = resolveVitestWorkers('desktop');
       steps.push({
         id: 'test-desktop-changed',
         name: '桌面端增量单测（@weq/desktop）',
@@ -311,14 +385,15 @@ export function planFastChecks(
           'test',
           changedFlag,
           '--passWithNoTests',
-          '--maxWorkers=2',
+          `--maxWorkers=${workers}`,
           '--minWorkers=1',
           '--bail=1',
         ],
         fixHint: '运行失败的 @weq/desktop 单测并同步更新断言或修复回归',
       });
     }
-    for (const pkg of [...touchedPackages].sort()) {
+    for (const pkg of [...changedPackages].sort()) {
+      const workers = resolveVitestWorkers(pkg);
       steps.push({
         id: `test-pkg-${pkg}`,
         name: `增量单测（@weq/${pkg}）`,
@@ -330,7 +405,7 @@ export function planFastChecks(
           'test',
           changedFlag,
           '--passWithNoTests',
-          '--maxWorkers=2',
+          `--maxWorkers=${workers}`,
           '--minWorkers=1',
           '--bail=1',
         ],
@@ -339,7 +414,11 @@ export function planFastChecks(
     }
   }
 
-  if (touchedWebDirect || touchedSharedConfig) {
+  if (
+    touchedWebDirect ||
+    touchedSharedConfig ||
+    files.some((file) => file.startsWith('apps/web/'))
+  ) {
     steps.push({
       id: 'test-web',
       name: 'Web 服务端离线断言（@weq/web）',
@@ -460,6 +539,44 @@ function hasDirtyTrackedSourceFiles(root) {
   return dirty.length > 0;
 }
 
+const PREFLIGHT_IDS = new Set([
+  'biome',
+  'submodules',
+  'settings-docs',
+  'feature-docs',
+  'dress-manifest',
+  'release-gate',
+  'typecheck-packages',
+]);
+
+const DOWNSTREAM_TYPECHECK_IDS = new Set([
+  'typecheck-desktop-node',
+  'typecheck-desktop-web',
+  'typecheck-web',
+]);
+
+const SCRIPT_TEST_IDS = new Set([
+  'test-ci-scripts',
+  'test-dev-bootstrap',
+  'test-packaging-scripts',
+  'test-export-schema',
+]);
+
+export function groupStepsByPhase(steps) {
+  const preflight = [];
+  const typechecks = [];
+  const tests = [];
+  for (const step of steps) {
+    if (PREFLIGHT_IDS.has(step.id)) preflight.push(step);
+    else if (DOWNSTREAM_TYPECHECK_IDS.has(step.id) || SCRIPT_TEST_IDS.has(step.id)) {
+      typechecks.push(step);
+    } else {
+      tests.push(step);
+    }
+  }
+  return { preflight, typechecks, tests };
+}
+
 export function parseCliArgs(argv) {
   let mode = 'working';
   let baseRef = '';
@@ -468,6 +585,8 @@ export function parseCliArgs(argv) {
   let quiet = false;
   let fix = false;
   let listOnly = false;
+  let failFast = false;
+  let continueOnError = false;
   let help = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -480,6 +599,8 @@ export function parseCliArgs(argv) {
     else if (arg === '--quiet' || arg === '-q') quiet = true;
     else if (arg === '--fix') fix = true;
     else if (arg === '--list') listOnly = true;
+    else if (arg === '--fail-fast' || arg === '--bail') failFast = true;
+    else if (arg === '--continue' || arg === '--no-bail') continueOnError = true;
     else if (arg === '--base') {
       baseRef = argv[++i] ?? '';
       if (!baseRef) throw new Error('参数 --base 缺少基准引用');
@@ -490,21 +611,151 @@ export function parseCliArgs(argv) {
     }
   }
 
-  return { mode, baseRef, skipTypecheck, skipTests, quiet, fix, listOnly, help };
+  return {
+    mode,
+    baseRef,
+    skipTypecheck,
+    skipTests,
+    quiet,
+    fix,
+    listOnly,
+    failFast,
+    continueOnError,
+    help,
+  };
 }
 
-function runCommand(command, args, cwd, { quiet = false } = {}) {
+function runCommandAsync(command, args, cwd, { quiet = false, buffered = false, signal } = {}) {
   const started = Date.now();
-  const res = spawnSync(command, args, {
-    cwd,
-    encoding: quiet ? 'utf8' : undefined,
-    maxBuffer: quiet ? 16 * 1024 * 1024 : undefined,
-    stdio: quiet ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-    shell: process.platform === 'win32' && command === 'pnpm',
+  const capture = quiet || buffered;
+  return new Promise((resolvePromise) => {
+    const child = spawn(command, args, {
+      cwd,
+      stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+      shell: process.platform === 'win32' && command === 'pnpm',
+    });
+    const chunks = [];
+    if (capture) {
+      child.stdout?.on('data', (chunk) => chunks.push(chunk));
+      child.stderr?.on('data', (chunk) => chunks.push(chunk));
+    }
+    const onAbort = () => {
+      if (!child.killed) child.kill('SIGTERM');
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.on('error', (error) => {
+      signal?.removeEventListener('abort', onAbort);
+      const seconds = ((Date.now() - started) / 1000).toFixed(1);
+      const output = capture
+        ? [Buffer.concat(chunks).toString('utf8'), error.message].filter(Boolean).join('\n').trim()
+        : error.message;
+      resolvePromise({ ok: false, seconds, status: 1, signal: null, aborted: false, output });
+    });
+    child.on('close', (code, termSignal) => {
+      signal?.removeEventListener('abort', onAbort);
+      const seconds = ((Date.now() - started) / 1000).toFixed(1);
+      const output = capture ? Buffer.concat(chunks).toString('utf8').trim() : '';
+      resolvePromise({
+        ok: code === 0,
+        seconds,
+        status: code,
+        signal: termSignal,
+        aborted: Boolean(signal?.aborted),
+        output,
+      });
+    });
   });
-  const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  const output = quiet ? [res.stdout, res.stderr].filter(Boolean).join('').trim() : '';
-  return { ok: res.status === 0, seconds, status: res.status, signal: res.signal, output };
+}
+
+async function runStep(step, cwd, { quiet = false, buffered = false, signal } = {}) {
+  if (step.kind === 'dress-manifest') {
+    const started = Date.now();
+    try {
+      checkDressManifest(cwd);
+      return {
+        ok: true,
+        seconds: ((Date.now() - started) / 1000).toFixed(1),
+        aborted: false,
+        output: '',
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        seconds: ((Date.now() - started) / 1000).toFixed(1),
+        aborted: false,
+        output: message,
+      };
+    }
+  }
+  return runCommandAsync(step.command, step.args, cwd, { quiet, buffered, signal });
+}
+
+function printStepResult(step, result, { quiet = false, buffered = false } = {}) {
+  if (quiet) {
+    if (result.ok) {
+      console.log(`ci:fast ✓ ${step.name}（${result.seconds}s）`);
+    } else {
+      console.error(`ci:fast ✗ ${step.name}（${result.seconds}s）`);
+      if (result.output) console.error(result.output);
+      if (step.fixHint) console.error(`  修复建议：${step.fixHint}`);
+    }
+    return;
+  }
+
+  if (buffered) {
+    console.log(`\n▶ ${step.name}`);
+    if (result.output) console.log(result.output);
+  } else if (!result.ok && result.output) {
+    console.error(result.output);
+  }
+  if (result.ok) {
+    console.log(`  ✓ 通过（${result.seconds}s）`);
+  } else {
+    console.error(`  ✗ 失败（${result.seconds}s）`);
+    if (step.fixHint) console.error(`  修复建议：${step.fixHint}`);
+  }
+}
+
+async function runBatch(
+  batch,
+  cwd,
+  { quiet = false, concurrency = batch.length, failFast = false } = {},
+) {
+  if (batch.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, batch.length));
+  const buffered = quiet || limit > 1;
+  const controller = failFast ? new AbortController() : null;
+  const results = new Array(batch.length);
+  let nextIndex = 0;
+
+  if (!quiet && buffered) {
+    for (const step of batch) {
+      console.log(`▶ 开始 ${step.name}`);
+    }
+  }
+
+  const worker = async () => {
+    while (true) {
+      if (controller?.signal.aborted) return;
+      const index = nextIndex++;
+      if (index >= batch.length) return;
+      const step = batch[index];
+      if (!quiet && !buffered) console.log(`\n▶ ${step.name}`);
+      const result = await runStep(step, cwd, {
+        quiet,
+        buffered,
+        signal: controller?.signal,
+      });
+      if (result.aborted) return;
+      results[index] = { step, result };
+      printStepResult(step, result, { quiet, buffered });
+      if (!result.ok && controller) controller.abort();
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results.filter(Boolean);
 }
 
 async function main() {
@@ -518,6 +769,8 @@ async function main() {
         '  --base <ref>      指定对比基准（默认自动检测 @{upstream}）',
         '  --skip-typecheck  跳过增量 TypeScript 类型检查',
         '  --skip-tests      跳过单测与脚本测试，保留 Biome、文档、清单与增量类型检查',
+        '  --fail-fast, --bail  任一步骤失败立即中止',
+        '  --continue      类型检查失败后仍继续执行后续单测',
         '  --quiet, -q     安静模式：通过时仅输出精简摘要，失败时回显子命令日志',
         '  --fix           先对命中的源码运行 Biome 自动修复，再执行检查',
         '  --list          只列出命中的检查计划，不执行',
@@ -526,6 +779,7 @@ async function main() {
     return;
   }
 
+  const totalStarted = Date.now();
   const baseRef = options.baseRef || resolveDefaultBase(repoRoot);
   const changedFiles = collectChangedFiles(repoRoot, { mode: options.mode, baseRef });
   if (changedFiles.length === 0) {
@@ -581,7 +835,7 @@ async function main() {
       if (!options.quiet) {
         console.log(`\n▶ 自动修复 Biome（${biomeStep.biomeFiles.length} 个文件）`);
       }
-      runCommand(
+      await runCommandAsync(
         'pnpm',
         ['exec', 'biome', 'check', '--write', '--no-errors-on-unmatched', ...biomeStep.biomeFiles],
         repoRoot,
@@ -590,48 +844,72 @@ async function main() {
     }
   }
 
-  const failed = [];
-  for (const step of steps) {
-    if (!options.quiet) console.log(`\n▶ ${step.name}`);
-    let result;
-    if (step.kind === 'dress-manifest') {
-      const started = Date.now();
-      try {
-        checkDressManifest(repoRoot);
-        result = { ok: true, seconds: ((Date.now() - started) / 1000).toFixed(1), output: '' };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (!options.quiet) console.error(message);
-        result = {
-          ok: false,
-          seconds: ((Date.now() - started) / 1000).toFixed(1),
-          output: message,
-        };
-      }
-    } else {
-      result = runCommand(step.command, step.args, repoRoot, { quiet: options.quiet });
-    }
+  const phases = groupStepsByPhase(steps);
+  const completed = [];
+  const runSummary = (items) => items.filter(({ result }) => !result.ok).map(({ step }) => step);
 
-    if (result.ok) {
-      if (options.quiet) {
-        console.log(`ci:fast ✓ ${step.name}（${result.seconds}s）`);
+  // Phase 1：并发运行轻量静态检查与 packages 类型检查
+  const phase1 = await runBatch(phases.preflight, repoRoot, {
+    quiet: options.quiet,
+    concurrency: phases.preflight.length,
+    failFast: options.failFast,
+  });
+  completed.push(...phase1);
+
+  const packageTypecheckFailed = phase1.some(
+    ({ step, result }) => step.id === 'typecheck-packages' && !result.ok,
+  );
+  const phase1Failed = phase1.some(({ result }) => !result.ok);
+
+  if (!(options.failFast && phase1Failed)) {
+    // Phase 2：并发运行下游应用类型检查（packages 类型失败时默认跳过级联类型报错）
+    const phase2Queue =
+      packageTypecheckFailed && !options.continueOnError
+        ? phases.typechecks.filter((step) => !DOWNSTREAM_TYPECHECK_IDS.has(step.id))
+        : phases.typechecks;
+    if (packageTypecheckFailed && !options.continueOnError && !options.quiet) {
+      console.log(
+        '\n提示：packages 类型检查已失败，跳过下游应用类型检查（可加 --continue 强制运行）。',
+      );
+    }
+    const phase2 = await runBatch(phase2Queue, repoRoot, {
+      quiet: options.quiet,
+      concurrency: phase2Queue.length,
+      failFast: options.failFast,
+    });
+    completed.push(...phase2);
+
+    const anyTypecheckFailed = [...phase1, ...phase2].some(
+      ({ step, result }) => step.id.startsWith('typecheck-') && !result.ok,
+    );
+    const phase2Failed = phase2.some(({ result }) => !result.ok);
+
+    if (!(options.failFast && phase2Failed) && phases.tests.length > 0) {
+      if (anyTypecheckFailed && !options.continueOnError) {
+        if (!options.quiet) {
+          console.log(
+            `\n提示：类型检查未通过，跳过 ${phases.tests.length} 项增量单测（可加 --continue 强制运行）。`,
+          );
+        }
       } else {
-        console.log(`  ✓ 通过（${result.seconds}s）`);
+        // Phase 3：高核数机器并发运行工作区单测（上限 2 个包并发）
+        const phase3 = await runBatch(phases.tests, repoRoot, {
+          quiet: options.quiet,
+          concurrency: resolveTestConcurrency(),
+          failFast: options.failFast,
+        });
+        completed.push(...phase3);
       }
-    } else {
-      if (options.quiet) {
-        console.error(`ci:fast ✗ ${step.name}（${result.seconds}s）`);
-        if (result.output) console.error(result.output);
-      } else {
-        console.error(`  ✗ 失败（${result.seconds}s）`);
-      }
-      if (step.fixHint) console.error(`  修复建议：${step.fixHint}`);
-      failed.push(step);
     }
   }
 
+  const failed = runSummary(completed);
+  const totalSeconds = ((Date.now() - totalStarted) / 1000).toFixed(1);
+
   if (failed.length > 0) {
-    console.error(`\nci:fast 共 ${failed.length}/${steps.length} 项失败：`);
+    console.error(
+      `\nci:fast 共 ${failed.length}/${completed.length} 项失败（耗时 ${totalSeconds}s）：`,
+    );
     for (const step of failed) {
       console.error(`  • ${step.name}${step.fixHint ? ` -> ${step.fixHint}` : ''}`);
     }
@@ -640,7 +918,7 @@ async function main() {
   }
 
   if (!options.quiet) {
-    console.log(`\nci:fast 全部通过（${steps.length} 项）`);
+    console.log(`\nci:fast 全部通过（${completed.length} 项，耗时 ${totalSeconds}s）`);
   }
 }
 

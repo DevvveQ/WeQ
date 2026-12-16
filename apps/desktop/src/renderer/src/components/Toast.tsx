@@ -1,25 +1,8 @@
 import { NumericText } from './NumericText';
 import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
-/**
- * 右下角可展开横幅，完成态停留时间由全局设置控制。
- *
- * Layout / animation / timer behavior mirror ./tmp/demo.html:
- *   - header row: tone icon + title + actions (expand when detail exists, close)
- *   - collapsible detail body (grid 0fr -> 1fr), with a copy button
- *   - footer row: shows the remaining time (hovering the toast pauses it)
- *   - bottom progress bar driven by the remaining time
- *
- *   - useToast()    imperative store: push({ tone, title, detail })
- *   - <ToastHost/>  mounted once near the root; stacks toasts bottom-right
- *
- * Call sites historically passed `message` (and often `title` as well).
- * Backward-compatible mapping keeps every existing call working:
- *   - the single content becomes the title
- *   - `detail` (or the old `message` when a `title` was also given) becomes
- *     the expandable detail
- */
-
+import { prefersReducedMotion, surfaceMotionTiming } from '../lib/surfaceMotion';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 import { useNotificationPolicy } from '../lib/notificationPolicy';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { taskNotificationPresented } from '../lib/taskNotificationPresentation';
@@ -29,6 +12,7 @@ import { version } from '../../../../package.json';
 import { IS_WEB } from '../lib/target.shared';
 import { notificationInlineText, privateToastCopy } from '../../../shared/notification_copy';
 import { useAppLock } from '../state/lock';
+import { normalizeToastDirection } from '@weq/service/toast-settings';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
 import { useToastLayer } from '../lib/overlayStack';
 import '../styles/toast-action.css';
@@ -59,20 +43,21 @@ const TONE_CONFIG: Record<ToastTone, { icon: ReactElement }> = {
   success: { icon: <CircleCheck size={20} strokeWidth={2} aria-hidden /> },
 };
 
-async function copyText(text: string): Promise<boolean> {
+async function copyText(text: string, ownerDocument: Document = document): Promise<boolean> {
+  const clipboard = ownerDocument.defaultView?.navigator.clipboard ?? navigator.clipboard;
   try {
-    await navigator.clipboard.writeText(text);
+    await clipboard.writeText(text);
     return true;
   } catch {
     try {
-      const ta = document.createElement('textarea');
+      const ta = ownerDocument.createElement('textarea');
       ta.value = text;
       ta.setAttribute('readonly', '');
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
-      document.body.appendChild(ta);
+      ownerDocument.body.appendChild(ta);
       ta.select();
-      const ok = document.execCommand('copy');
+      const ok = ownerDocument.execCommand('copy');
       ta.remove();
       return ok;
     } catch {
@@ -81,8 +66,8 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** 退场动画时长，与横幅淡出及 .weq-toast-slot 占位收拢的 transition 保持一致。 */
-const LEAVE_MS = 400;
+/** 先滑出视口，再收拢占位。 */
+const LEAVE_MS = surfaceMotionTiming.toast + surfaceMotionTiming.enter;
 
 const ACTION_ICONS = {
   reload: RefreshCw,
@@ -116,7 +101,15 @@ function sameActionValue(left: unknown, right: unknown): boolean {
   return [...keys].every((key) => sameActionValue(a[key], b[key]));
 }
 
-function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }): ReactElement {
+function ToastRow({
+  toast,
+  hidePreview,
+  ownerDocument,
+}: {
+  toast: Toast;
+  hidePreview: boolean;
+  ownerDocument: Document;
+}): ReactElement {
   const enabled = useNotificationPolicy((state) => state.events[toast.event ?? 'success'].banner);
   const presented = useWorkspaceMenu((state) =>
     taskNotificationPresented(toast.event, toast.source, state.taskPanelScope, toast.taskId),
@@ -139,6 +132,22 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
   const timeLeftRef = useRef(toast.ttl);
   const copiedTimerRef = useRef<number | undefined>(undefined);
 
+  const card = useRef<HTMLDivElement>(null);
+  const previousRevision = useRef(toast.timerRevision);
+  useEffect(() => {
+    const repeated = previousRevision.current !== toast.timerRevision;
+    previousRevision.current = toast.timerRevision;
+    const node = card.current;
+    if (!repeated || !node?.animate || leaving || prefersReducedMotion(node)) return;
+    if (toast.tone !== 'error' && toast.tone !== 'warning') return;
+    const bounce = node.animate(
+      ['0', '-6px', '4px', '-2px', '1px', '0'].map((translate) => ({ translate })),
+      { duration: 230, easing: 'ease-out' },
+    );
+    void bounce.finished.catch(() => {});
+    return () => bounce.cancel();
+  }, [toast.timerRevision, toast.tone, leaving]);
+
   // 进场动画：挂载后下一帧加上 show
   useEffect(() => {
     const raf = requestAnimationFrame(() => setShown(true));
@@ -148,7 +157,10 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
   // 退场动画结束后真正移除
   useEffect(() => {
     if (!leaving) return;
-    const timer = setTimeout(() => remove(toast.id), LEAVE_MS);
+    const timer = setTimeout(
+      () => remove(toast.id),
+      prefersReducedMotion(card.current) ? 0 : LEAVE_MS,
+    );
     return () => clearTimeout(timer);
   }, [leaving, toast.id, remove]);
 
@@ -203,6 +215,7 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
             text,
           ].join('\n')
         : text,
+      ownerDocument,
     );
     if (ok) {
       setCopied(true);
@@ -250,6 +263,7 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
   return (
     <div className={`weq-toast-slot${leaving ? ' is-leaving' : shown ? '' : ' is-entering'}`}>
       <div
+        ref={card}
         hidden={!visible}
         data-toast-key={toast.key}
         className={`weq-toast weq-toast-${toast.tone}${shown ? ' show' : ''}${leaving ? ' fade-out' : ''}${expanded ? ' expanded' : ''}`}
@@ -297,7 +311,7 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
                 title={action.label}
                 onClick={action.run}
               >
-                <ActionIcon size={16} aria-hidden />
+                {action.showLabel ? action.label : <ActionIcon size={16} aria-hidden />}
               </button>
             ) : null}
             {extraAction ? (
@@ -398,17 +412,35 @@ function ToastRow({ toast, hidePreview }: { toast: Toast; hidePreview: boolean }
   );
 }
 
-/** Mount once near the root. Stacks active toasts bottom-right. */
-export function ToastHost(): ReactElement | null {
-  const toasts = useToast((s) => s.toasts);
+/** 每个窗口挂载一次，提示从标题栏下方向下排列。 */
+export function ToastHost({
+  ownerDocument,
+}: {
+  ownerDocument?: Document;
+} = {}): ReactElement | null {
+  const hostDocument = ownerDocument ?? document;
+  const allToasts = useToast((s) => s.toasts);
+  const toasts = allToasts.filter((toast) =>
+    hostDocument === document
+      ? !toast.ownerDocument || toast.ownerDocument === document
+      : toast.ownerDocument === hostDocument,
+  );
   const layer = useToastLayer();
   const locked = useAppLock((s) => s.locked);
   const privacy = useClientPreferences(() => preferenceValue('privacyMode') === true);
+  const direction = useClientPreferences(() =>
+    normalizeToastDirection(preferenceValue('toastDirection')),
+  );
+  const bottomToTop = direction === 'bottom-to-top';
   const host = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const lastScrollTop = useRef(0);
   const hasToasts = toasts.length > 0;
+  useEffect(() => {
+    if (hostDocument === document) return;
+    return () => useToast.getState().clearDocument(hostDocument);
+  }, [hostDocument]);
   useLayoutEffect(() => {
     const scroll = host.current;
     const content = stack.current;
@@ -417,22 +449,23 @@ export function ToastHost(): ReactElement | null {
       lastScrollTop.current = 0;
       return;
     }
-    // 占位逐帧展开时，已经在末尾的视口继续跟随最新横幅。
+    // 列表高度变化时，已经在最新端的视口继续跟随最新横幅。
     const scrollToLatest = () => {
       if (!follow.current) return;
-      scroll.scrollTop = scroll.scrollHeight;
+      scroll.scrollTop = bottomToTop ? 0 : scroll.scrollHeight;
       lastScrollTop.current = scroll.scrollTop;
     };
     scrollToLatest();
     const resize = new ResizeObserver(scrollToLatest);
     resize.observe(content);
     return () => resize.disconnect();
-  }, [hasToasts]);
+  }, [hasToasts, bottomToTop]);
   if (!hasToasts) return null;
-  return (
+  const content = (
     <div
       ref={host}
-      className={`weq-toast-host${IS_WEB ? ' is-web' : ''}`}
+      data-toast-direction={direction}
+      className={`weq-toast-host${IS_WEB ? ' is-web' : ''}${bottomToTop ? ' is-bottom-to-top' : ''}`}
       style={{ zIndex: layer }}
       aria-live="polite"
       onScrollCapture={(event) => {
@@ -444,15 +477,23 @@ export function ToastHost(): ReactElement | null {
         // 程序跟随产生的 scroll 事件可能晚于下一帧尺寸变化。
         if (element.scrollTop === lastScrollTop.current) return;
         lastScrollTop.current = element.scrollTop;
-        follow.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 8;
+        follow.current = bottomToTop
+          ? element.scrollTop <= 8
+          : element.scrollHeight - element.scrollTop - element.clientHeight <= 8;
       }}
     >
       <div className="weq-toast-stack" ref={stack}>
         {toasts.map((t) => (
-          <ToastRow key={t.id} toast={t} hidePreview={locked || privacy} />
+          <ToastRow
+            key={t.id}
+            toast={t}
+            hidePreview={locked || privacy}
+            ownerDocument={hostDocument}
+          />
         ))}
       </div>
     </div>
   );
+  return hostDocument === document ? content : createPortal(content, hostDocument.body);
 }
 export type { ToastTone, ToastDurationKind, ToastPatch, ToastAction } from './Toast.shared';

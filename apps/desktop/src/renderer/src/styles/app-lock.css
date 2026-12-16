@@ -75,6 +75,12 @@ html[data-theme] .weq-totp-digits:is(.is-lg, .is-sm) .weq-totp-digit {
 
 html[data-theme] .weq-totp-digits .weq-totp-digit:focus {
   border-color: var(--weq-accent-ink);
+  box-shadow: none;
+}
+
+html[data-theme][data-weq-input-modality='keyboard']
+  .weq-totp-digits
+  .weq-totp-digit:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-ink) 25%, transparent);
 }
 

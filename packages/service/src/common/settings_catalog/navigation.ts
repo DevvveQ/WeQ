@@ -16,11 +16,11 @@ export const SETTINGS_PAGE_LABELS = {
   appearance: '主题与布局',
   global: '通知与提醒',
   'main-navigation': '主导航',
-  contacts: '联系人',
+  contacts: '联系人页',
   startup: '启动与退出',
   home: '主页',
   'weq-storage': 'WeQ 存储管理',
-  'chat-messages': '消息',
+  'chat-messages': '会话列表',
   'message-display': '会话浏览',
   'message-content': '消息显示',
   'chat-interaction': '消息发送',
@@ -210,6 +210,7 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'custom-message-display',
       'group-consecutive-messages',
       'show-empty-messages',
+      'animate-inline-faces',
       'message-seq',
       'message-date',
       'message-time',
@@ -279,7 +280,16 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   { id: 'notification-events', section: 'global', label: '事件通知', from: ['global'] },
   ...NOTIFICATION_EVENTS.filter(
-    (event) => !['directMessage', 'mail', 'recall', 'runtime', 'databaseDamage'].includes(event),
+    (event) =>
+      ![
+        'directMessage',
+        'mail',
+        'recall',
+        'poke',
+        'inputStatus',
+        'runtime',
+        'databaseDamage',
+      ].includes(event),
   ).map(
     (event): ItemRedirect => ({
       id: `notification-${event}`,
@@ -353,6 +363,15 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['global', 'message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
   },
   {
+    id: 'conversation-typing-badge',
+    section: 'chat-messages',
+    label: '正在输入红点',
+    aliases: ['输入提醒', '对方正在输入', '输入状态红点'],
+    // 全局页的「对方正在输入」沿用系统通知入口。
+    aliasesFrom: ['message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
+    from: ['global', 'message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
+  },
+  {
     id: 'show-conversation-preview',
     section: 'chat-messages',
     label: '显示会话预览',
@@ -386,6 +405,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['toast-success', 'global', '成功通知停留时长'],
       ['toast-failure', 'global', '失败通知停留时长'],
       ['toast-message', 'global', '消息通知停留时长'],
+      ['toast-direction', 'global', '横幅排列方向'],
       ['startup-show-window', 'startup', '自启时显示窗口'],
       ['call-mode', 'call-recording', '录音来源'],
       ['call-system-audio', 'call-recording', '同时录电脑声音'],
@@ -766,6 +786,14 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     aliases: ['转发', '引用转发文案'],
     from: ['qzone'],
   },
+  {
+    id: 'mcp-account-access',
+    section: 'mcp',
+    label: '令牌可访问的账号',
+    aliases: ['默认令牌尚未授权任何账号', '只读授权当前账号', 'MCP 账号权限'],
+    from: ['mcp'],
+    desktopOnly: true,
+  },
   ...(
     [
       ['call-p2p', 'call-recording', '禁用 P2P 直连', '连接方式', '通话中转'],
@@ -1136,6 +1164,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
       ['show-empty-messages', '显示无正文消息', '无正文占位', '空消息', '占位消息'],
+      ['animate-inline-faces', '播放小表情动画', '系统表情', '动图', '静态图', 'APNG'],
       ['message-seq', '显示消息序号（seq）'],
       ['message-date', '显示发送日期'],
       ['message-time', '显示发送时间', '显示发送时间（精确到秒）'],
@@ -1305,10 +1334,17 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['anti-recall', 'chat-interaction', 'global'],
   },
   {
+    id: 'poke-notifications',
+    section: 'global',
+    label: '戳一戳通知',
+    aliases: ['戳一戳', '拍一拍', '拍一拍通知', 'notification-poke'],
+    from: ['global'],
+  },
+  {
     id: 'input-status-notifications',
     section: 'global',
     label: '输入状态通知',
-    aliases: ['对方正在输入', '私聊输入提醒'],
+    aliases: ['对方正在输入', '私聊输入提醒', 'notification-inputStatus'],
     from: ['global'],
   },
   {

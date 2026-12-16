@@ -57,7 +57,8 @@ function App() {
         owner: 'browser',
         fresh: () => Boolean(cache.get('first')),
         valid: () => current.current,
-        version: () => 0,
+        version: () => cache.revision,
+        changedSince: (_target, version) => cache.changedSince('first', version),
         subscribe(_target, _window, prefetch, stage) {
           qa.reads++;
           const local = setTimeout(
@@ -77,14 +78,14 @@ function App() {
         },
         promote() {},
         cancel() {},
-        store(_target, result) {
+        store(_target, result, prefetched, revision) {
           cache.put('first', {
             rows: [...result].reverse(),
             anchored: true,
             hasOlder: false,
             hasNewer: false,
-            scrollTop: 0,
-            revision: 0,
+            prefetched,
+            revision,
             dirty: false,
             storedAt: Date.now(),
             verifiedAt: Date.now(),

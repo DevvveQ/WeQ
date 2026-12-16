@@ -468,3 +468,38 @@ it('撤回和拍一拍按同会话同序号的正文归因，缺行不猜，普�
     db.close();
   }
 });
+
+it('存在 nt_uid_mapping_table 时私聊灰条归因走真实 sortNo 而非最近会话表的 40027=1', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-unread-uidmap-'));
+  roots.push(root);
+  const path = join(root, 'msg.db');
+  const sql = fixtureDb(path);
+  sql.exec(`CREATE TABLE nt_uid_mapping_table("48901" INTEGER PRIMARY KEY,"48902" TEXT,"1002" INTEGER);
+    CREATE TABLE msg_unread_info_table("48901" TEXT PRIMARY KEY,"48902" BLOB);
+    CREATE TABLE recent_contact_v3_table("40021" TEXT,"40003" INTEGER,"40010" INTEGER,"40020" TEXT,
+      "40011" INTEGER,"40051" BLOB,"40001" INTEGER,"40027" INTEGER,"40050" INTEGER);
+    CREATE TABLE c2c_msg_table("40027" INTEGER,"40003" INTEGER,"40011" INTEGER,"40001" INTEGER,"40020" TEXT);
+    CREATE INDEX c2c_seq ON c2c_msg_table("40027","40003");
+    INSERT INTO nt_uid_mapping_table VALUES (1,'u_other',10002),(284,'u_peer',3321266509);
+    INSERT INTO c2c_msg_table VALUES (1,110,2,90001,'u_other'),(284,110,2,90002,'u_self');`);
+  const poke = new ProtoMsg(RecentContactBody).encode({
+    preview: [
+      { elementType: ElementType.GRAY_TIP, subType: GrayTipSubType.JSON, detailedId: 1061 },
+    ],
+  });
+  sql
+    .prepare('INSERT INTO recent_contact_v3_table VALUES (?,110,1,?,5,?,?,1,NULL)')
+    .run('u_peer', 'u_peer', poke, 91002);
+  sql
+    .prepare('INSERT INTO msg_unread_info_table VALUES (?,?)')
+    .run('1_u_peer', new ProtoMsg(UnreadInfo).encode({ info: { msgSeq: 109 } }));
+
+  const db = new UnreadInfoDb(createSqliteStub(), { dbPath: path });
+  try {
+    const [row] = await db.getUnreadInfos([{ chatType: 1, uid: 'u_peer' }]);
+    expect(row?.latestSenderUid).toBe('u_self');
+    expect(row?.latestSeqNonMessage).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});

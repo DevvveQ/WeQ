@@ -14,6 +14,30 @@ export interface CalendarCursor {
   id: string;
   conv?: string;
 }
+export interface CalendarSenderFilter {
+  uid?: string;
+  uin?: string;
+}
+export function normalizeCalendarSender(
+  sender?: CalendarSenderFilter,
+): CalendarSenderFilter | undefined {
+  if (!sender) return undefined;
+  const uid = sender.uid?.trim() || undefined;
+  const rawUin = sender.uin?.trim() || '';
+  const uin = /^[1-9]\d{0,19}$/.test(rawUin) ? rawUin : undefined;
+  return uid || uin ? { ...(uid ? { uid } : {}), ...(uin ? { uin } : {}) } : undefined;
+}
+export function matchesCalendarSender(
+  senderUid: string,
+  senderUin: string,
+  sender?: CalendarSenderFilter,
+): boolean {
+  const normalized = normalizeCalendarSender(sender);
+  if (!normalized) return true;
+  if (normalized.uid && senderUid === normalized.uid) return true;
+  if (normalized.uin && senderUin === normalized.uin) return true;
+  return false;
+}
 export interface CalendarMetadata {
   id: string;
   seq: string;
@@ -69,7 +93,14 @@ export class CalendarMetadataDb {
     return this.conversationIndexed;
   }
 
-  private filter(convs: string[], start: number, end: number, hidden: string[], direct = false) {
+  private filter(
+    convs: string[],
+    start: number,
+    end: number,
+    hidden: string[],
+    direct = false,
+    sender?: CalendarSenderFilter,
+  ) {
     if (!convs.length) throw new Error('日历会话范围为空');
     const params: SqlValue[] = [BigInt(start), BigInt(end), ...convs];
     const column = direct ? `"${columns[this.table]}"` : `CAST("${columns[this.table]}" AS TEXT)`;
@@ -77,6 +108,20 @@ export class CalendarMetadataDb {
     if (hidden.length) {
       sql += ` AND CAST("40001" AS TEXT) NOT IN (${hidden.map(() => '?').join(',')})`;
       params.push(...hidden);
+    }
+    const normalized =
+      this.table === 'group_msg_table' ? normalizeCalendarSender(sender) : undefined;
+    if (normalized) {
+      if (normalized.uid && normalized.uin) {
+        sql += ' AND ("40020"=? OR "40033"=?)';
+        params.push(normalized.uid, BigInt(normalized.uin));
+      } else if (normalized.uid) {
+        sql += ' AND "40020"=?';
+        params.push(normalized.uid);
+      } else if (normalized.uin) {
+        sql += ' AND "40033"=?';
+        params.push(BigInt(normalized.uin));
+      }
     }
     return { sql, params };
   }
@@ -86,11 +131,12 @@ export class CalendarMetadataDb {
     start: number,
     end: number,
     hidden: string[],
+    sender?: CalendarSenderFilter,
   ): Promise<number | null> {
     if (convs.length + hidden.length > 2048) return null;
     const scoped = convs.length === 1 && (await this.conversationTimeIndex());
     if (!scoped && !(await this.timeIndex())) return null;
-    const filter = this.filter(convs, start, end, hidden, scoped);
+    const filter = this.filter(convs, start, end, hidden, scoped, sender);
     const rows = await this.qq.query(
       `SELECT COUNT(*) FROM ${this.table} WHERE ${filter.sql}`,
       filter.params,
@@ -105,6 +151,7 @@ export class CalendarMetadataDb {
     limit: number,
     ark = false,
     conv?: string,
+    sender?: CalendarSenderFilter,
   ): Promise<{
     items: CalendarMetadata[];
     cursor: CalendarCursor | undefined;
@@ -117,6 +164,11 @@ export class CalendarMetadataDb {
       (!cursor || cursor.conv === conv) &&
       (await this.conversationTimeIndex());
     const indexed = scoped || (await this.timeIndex());
+    const normalized =
+      this.table === 'group_msg_table' ? normalizeCalendarSender(sender) : undefined;
+    const hasSender = Boolean(normalized);
+    const baseLimit = Math.max(1, Math.min(256, limit));
+    const batchLimit = hasSender ? baseLimit * 8 : baseLimit;
     const params: SqlValue[] = [];
     let where = '';
     if (indexed) {
@@ -147,15 +199,22 @@ export class CalendarMetadataDb {
       params.push(BigInt(cursor.id));
     }
     const order = indexed ? '"40050","40040",rowid' : 'rowid';
+    const senderOffset = ark ? 6 : 5;
     const rows = await this.qq.query(
-      `SELECT rowid,"40003","40050","${columns[this.table]}",${indexed ? '"40040"' : 'NULL'}${ark ? ',"40800"' : ''} FROM ${this.table}${where ? ` WHERE ${where}` : ''} ORDER BY ${order} LIMIT ?`,
-      [...params, BigInt(Math.max(1, Math.min(256, limit)))],
+      `SELECT rowid,"40003","40050","${columns[this.table]}",${indexed ? '"40040"' : 'NULL'}${ark ? ',"40800"' : ''}${hasSender ? ',"40020","40033"' : ''} FROM ${this.table}${where ? ` WHERE ${where}` : ''} ORDER BY ${order} LIMIT ?`,
+      [...params, BigInt(batchLimit)],
     );
     const last = rows.at(-1);
     return {
       scanned: rows.length,
       items: rows
-        .filter((row) => Number(row[2]) >= start && Number(row[2]) < end)
+        .filter((row) => {
+          if (Number(row[2]) < start || Number(row[2]) >= end) return false;
+          if (!normalized) return true;
+          const rowUid = row[senderOffset] == null ? '' : String(row[senderOffset]);
+          const rowUin = row[senderOffset + 1] == null ? '' : String(row[senderOffset + 1]);
+          return matchesCalendarSender(rowUid, rowUin, normalized);
+        })
         .map((row) => ({
           id: String(row[0]),
           seq: String(row[1] ?? '0'),
@@ -171,7 +230,7 @@ export class CalendarMetadataDb {
             ...(scoped ? { conv } : {}),
           }
         : cursor,
-      done: rows.length < limit,
+      done: rows.length < (hasSender ? batchLimit : limit),
     };
   }
 

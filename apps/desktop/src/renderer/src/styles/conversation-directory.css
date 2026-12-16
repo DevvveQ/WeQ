@@ -251,6 +251,11 @@
   overflow: auto;
   align-content: start;
 }
+/* 离屏联系人沿用各密度的行高，进入视口附近再排版头像、签名和徽标。 */
+.weq-contact-directory-scroll .contact-cat-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 0px;
+}
 .weq-contact-directory .row-unread {
   position: static;
   flex: none;
@@ -274,8 +279,8 @@ html[data-theme='dark'] .weq-conversation-selection-toolbar {
 }
 .weq-conversation-locate-highlight {
   position: absolute;
-  inset: 1px;
-  border-radius: 4px;
+  inset: 0;
+  border-radius: inherit;
   pointer-events: none;
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
   box-shadow: inset 0 0 0 2px

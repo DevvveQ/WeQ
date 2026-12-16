@@ -58,21 +58,29 @@ try {
         window.syncStatusQa.theme.getState().setAccent(theme === 'light' ? '#b5243e' : '#81c995');
       }, theme);
       await page.waitForTimeout(600);
-      assert.equal(await page.locator('.weq-sync-status').count(), 0);
+      assert.equal(await page.locator('[data-toast-key="client-preferences-sync"]').count(), 0);
       await page.evaluate(() =>
         window.syncStatusQa.preferences.setState({
           error: '共享设置读取失败：无法连接电脑端服务，修改暂时只保存在本机。',
         }),
       );
-      await page.locator('.weq-sync-status').waitFor();
-      const fits = await page.locator('.weq-sync-status').evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        return (
-          rect.left >= 0 && rect.right <= innerWidth && element.scrollWidth <= element.clientWidth
-        );
-      });
+      await page.locator('[data-toast-key="client-preferences-sync"]').waitFor();
+      const card = page.locator('[data-toast-key="client-preferences-sync"]');
+      assert.equal(await card.locator('.weq-toast-title').innerText(), '设置未保存');
+      assert.ok((await card.boundingBox()).y < 100);
+      assert.ok(await card.getByRole('button', { name: '重试' }).isVisible());
+      const fits = await page
+        .locator('[data-toast-key="client-preferences-sync"]')
+        .evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return (
+            rect.left >= 0 && rect.right <= innerWidth && element.scrollWidth <= element.clientWidth
+          );
+        });
       assert.equal(fits, true, `同步提示溢出：${width}/${theme}`);
       if (out) await page.screenshot({ path: resolve(out, `sync-error-${width}-${theme}.png`) });
+      await card.getByRole('button', { name: '关闭', exact: true }).click();
+      await card.waitFor({ state: 'detached' });
       results.push({ width, theme, fits });
     }
   }

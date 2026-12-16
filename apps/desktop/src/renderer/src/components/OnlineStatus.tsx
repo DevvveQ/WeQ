@@ -14,6 +14,7 @@ const SUB_ICONS: Record<number, string> = {
   1030: 'weather_3x.png',
   2003: 'chuqulang2.png',
   2015: 'gototravel.png',
+  2017: 'dailywalk.png',
   2014: 'tkong.png',
   1051: 'relationship_3x.png',
   1071: 'jinli@2x.png',
@@ -103,15 +104,20 @@ export function OnlineStatus({
     ) : (
       content
     );
-  if (!status || status.typeName === '未知' || (status.uid && status.uid !== uid))
-    return fallbackText
+  if (!status || status.typeName === '未知' || (status.uid && status.uid !== uid)) {
+    const fallback = fallbackText?.replace(
+      /^在线[\s\u200b\ufeff\ufffc]*[-—·|]+[\s\u200b\ufeff\ufffc]*$/u,
+      '在线',
+    );
+    return fallback
       ? wrap(
-          <span className={statusClassName} title={fallbackText}>
-            {fallbackText}
+          <span className={statusClassName} title={fallback}>
+            {fallback}
           </span>,
-          fallbackText,
+          fallback,
         )
       : null;
+  }
 
   const customText =
     status.type === 10 && status.subType === 2000 ? status.customStatus?.text?.trim() : '';

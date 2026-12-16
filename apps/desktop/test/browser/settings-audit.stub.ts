@@ -1,6 +1,7 @@
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
 const region = [{ code: '1', name: '合成地区名称', children: [] }];
 const data: Record<string, unknown> = {
+  'settingsReset.preview': { items: [], source: null, logPrune: null, recallTriggers: [] },
   'account.getAccountConfig': { uin: '10001', configId: 'fixture' },
   'account.getGroupAlbumAccessState': {
     qqOnline: true,

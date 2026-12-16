@@ -10,6 +10,7 @@
  */
 
 import { create } from 'zustand';
+import { dismissPrivateNotificationSystem } from '../lib/notificationPolicy';
 
 interface AppLockState {
   locked: boolean;
@@ -19,6 +20,9 @@ interface AppLockState {
 
 export const useAppLock = create<AppLockState>((set) => ({
   locked: false,
-  lock: () => set({ locked: true }),
+  lock: () => {
+    set({ locked: true });
+    dismissPrivateNotificationSystem();
+  },
   unlock: () => set({ locked: false }),
 }));

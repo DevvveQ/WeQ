@@ -15,9 +15,17 @@ const api = vi.hoisted(() => ({
   mutate: vi.fn(),
   createToken: vi.fn(),
   setAccountGrant: vi.fn(),
+  mcpToken: 'synthetic',
   mcpGrants: null as null | {
+    currentConfigId?: string;
     accounts: { configId: string; displayName: string; uin: string; static: boolean }[];
-    grants: { id: string; label: string; configIds: string[]; writeConfigIds?: string[] }[];
+    grants: {
+      id: string;
+      label: string;
+      configIds: string[];
+      writeConfigIds?: string[];
+      primary?: true;
+    }[];
   },
   settings: {
     externalRkey: {
@@ -75,7 +83,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
                           enabled: false,
                           running: false,
                           port: 48765,
-                          token: 'synthetic',
+                          token: api.mcpToken,
                           url: 'http://127.0.0.1:48765',
                           sharedService: api.mcpGrants !== null,
                         }
@@ -110,6 +118,7 @@ beforeEach(() => {
   api.mutate.mockClear();
   api.createToken.mockReset();
   api.setAccountGrant.mockReset();
+  api.mcpToken = 'synthetic';
   api.mcpGrants = null;
   host = document.createElement('div');
   document.body.append(host);
@@ -366,4 +375,55 @@ it('SSE 同值重新读取不覆盖正在编辑的调优值', () => {
   render('sse');
   expect(host.querySelector<HTMLInputElement>('[aria-label="防抖毫秒"]')!.value).toBe('3500');
   expect(host.querySelector<HTMLInputElement>('[aria-label="大量消息阈值"]')!.value).toBe('75');
+});
+
+it('MCP 首次配置先提示启用，再显式只读授权当前来源，不按同名账号或列表顺序猜测', async () => {
+  const backup = { ...testAccount, configId: 'backup', static: true };
+  const primary = {
+    id: 'primary',
+    label: '默认令牌',
+    primary: true as const,
+    configIds: [] as string[],
+  };
+  api.mcpToken = '';
+  api.mcpGrants = { accounts: [testAccount, backup], currentConfigId: 'backup', grants: [] };
+  render('mcp');
+  expect(host.textContent).toContain('接着选择要授权的账号');
+  expect(host.textContent).not.toContain('只读授权当前账号');
+  api.mcpToken = 'synthetic';
+  api.mcpGrants.grants = [primary];
+  render('mcp');
+  expect(host.textContent).toContain('默认令牌尚未授权任何账号');
+  expect(api.setAccountGrant).not.toHaveBeenCalled();
+  await act(async () => buttonWithin(host, '只读授权当前账号').click());
+  expect(api.setAccountGrant).toHaveBeenCalledOnce();
+  expect(api.setAccountGrant).toHaveBeenCalledWith({
+    id: 'primary',
+    configId: 'backup',
+    permission: 'read',
+  });
+  primary.configIds = ['backup'];
+  render('mcp');
+  expect(host.textContent).toContain('默认令牌已授权 1 个账号数据源');
+  expect(host.textContent).not.toContain('只读授权当前账号');
+});
+
+it('MCP 没有账号、当前来源已移除、Remote 等情况下不提供一键授权', () => {
+  api.mcpGrants = {
+    accounts: [],
+    currentConfigId: 'missing',
+    grants: [{ ...newGrant, primary: true }],
+  };
+  render('mcp');
+  expect(host.textContent).toContain('还没有可授权的账号');
+  api.mcpGrants.accounts = [testAccount];
+  render('mcp');
+  expect(host.textContent).toContain('请在下方选择账号');
+  expect(host.textContent).not.toContain('只读授权当前账号');
+  api.remote = true;
+  api.query.mockClear();
+  render('mcp');
+  expect(host.textContent).not.toContain('令牌可访问的账号');
+  expect(api.query).not.toHaveBeenCalledWith('.bootstrap.getMcpAccountGrants');
+  expect(api.setAccountGrant).not.toHaveBeenCalled();
 });

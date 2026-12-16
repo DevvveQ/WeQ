@@ -89,9 +89,12 @@ it('前台列表消费创建、暂停、恢复和完成，关闭后不补发；�
   expect(rpc.notify).not.toHaveBeenCalled();
   render([task({ id: 'roaming:next' })], true);
   render([task({ id: 'roaming:next' })]);
-  await act(async () => render([task({ id: 'roaming:next', activity: 'finished' })]));
+  await act(async () => {
+    render([task({ id: 'roaming:next', activity: 'finished' })]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(useToast.getState().toasts.map((item) => item.event)).toEqual(['taskComplete']);
-  expect(rpc.notify).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(rpc.notify).toHaveBeenCalledOnce());
 });
 
 it('打开列表立即移除旧普通横幅，失败和等待处理不被吞掉，恢复后清掉旧警告', () => {
@@ -117,7 +120,7 @@ it('轻量保存受理与执行保持静默，只在任务结束时提醒', asyn
     event: 'taskComplete',
     loading: false,
   });
-  expect(rpc.notify).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(rpc.notify).toHaveBeenCalledOnce());
 });
 
 it('受理早于首次任务快照时仍接上完成状态，不重放历史任务', () => {
@@ -140,7 +143,7 @@ it('列表留在失焦窗口不抑制后台完成，重新聚焦清除已在列�
   });
   await act(async () => render([task({ activity: 'finished' })], true));
   expect(useToast.getState().toasts[0]?.event).toBe('taskComplete');
-  expect(rpc.notify).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(rpc.notify).toHaveBeenCalledOnce());
   act(() => {
     focused.mockReturnValue(true);
     window.dispatchEvent(new Event('focus'));

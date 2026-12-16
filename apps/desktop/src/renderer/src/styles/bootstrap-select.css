@@ -279,6 +279,12 @@ html[data-theme] .weq-select :is(.weq-static-error, .weq-static-input.is-error) 
 
 html[data-theme] .weq-select .weq-static-input.is-error:focus {
   border-color: var(--destructive);
+  box-shadow: none;
+}
+
+html[data-theme][data-weq-input-modality='keyboard']
+  .weq-select
+  .weq-static-input.is-error:focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 15%, transparent);
 }
 

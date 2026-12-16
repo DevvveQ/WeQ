@@ -111,7 +111,7 @@ function LocalBrowserSection() {
   const active = useTabActive();
   const web = trpc.remote.webStatus.useQuery(undefined, {
     enabled: active,
-    refetchInterval: active ? 1500 : false,
+    refetchInterval: active ? (current) => (current?.enabled ? 10_000 : 30_000) : false,
     retry: false,
   });
   const webToggle = trpc.remote.setWebEnabled.useMutation();
@@ -193,7 +193,20 @@ function RemoteConnectionSection() {
   const active = useTabActive();
   const status = trpc.remote.status.useQuery(undefined, {
     enabled: active,
-    refetchInterval: active ? 1500 : false,
+    refetchInterval: active
+      ? (current) => {
+          if (!current) return 1_500;
+          if (
+            current.pending.length > 0 ||
+            (current.accountRequests?.length ?? 0) > 0 ||
+            current.invitationExpiresAt ||
+            current.network.state === 'starting' ||
+            current.network.state === 'login'
+          )
+            return 1_500;
+          return current.enabled ? 5_000 : 15_000;
+        }
+      : false,
     retry: false,
   });
   const { acting, error, act } = useEntryActions(active, status.refetch, 'WeQ Remote');

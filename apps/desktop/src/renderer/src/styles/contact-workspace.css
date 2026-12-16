@@ -490,6 +490,13 @@
   flex-wrap: wrap;
 }
 
+/* 覆盖紧凑密度下 .weq-set-select 的固定 height: 28px，保持下拉框与「群名片」按钮等高对齐。 */
+.weq-contact-group-workspace .weq-profile-group-target
+  > :is(.weq-select-trigger, .weq-profile-group-link) {
+  align-self: stretch;
+  height: auto;
+}
+
 .weq-profile-group-target .weq-select-trigger {
   /* 窄屏优先和「群名片」按钮同处一行：允许收缩，不强行换行成三行。 */
   flex: 1 1 200px;

@@ -6,6 +6,7 @@ import { ListTodo, X } from 'lucide-react';
 import {
   filterCalendarTargets,
   CALENDAR_SOURCE_ORDER,
+  calendarSenderFilterKey,
   calendarTargetKey,
   type CalendarAnchor,
   type CalendarKind,
@@ -14,16 +15,18 @@ import {
   type CalendarControlAction,
 } from '@weq/service/conversation-calendar';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
-import { client } from '../trpc/client';
+import { client, trpc } from '../trpc/client';
 import { beijingDay } from '../lib/messageCalendar';
 import { calendarTargetsWithHiddenMessages } from '../lib/calendarHiddenMessages';
 import { calendarTargetSetKey } from '../lib/calendarSourceRevision';
-import type { CalendarTaskOpening } from '../lib/calendarNavigation';
+import type { CalendarTaskOpening, PersonCalendarOpening } from '../lib/calendarNavigation';
 import { Modal } from './Dialog';
 import { MessageCalendar } from './MessageCalendar';
 import { CalendarStatistics } from './CalendarStatistics';
 import { calendarReadLabel } from './CalendarStatistics.shared';
 import { CalendarStatisticsProgress } from './CalendarStatisticsProgress';
+import { CalendarDayPreview } from './CalendarDayPreview';
+import type { CalendarPreviewContext } from './CalendarDayPreview.shared';
 import { SegmentedControl } from './SegmentedControl';
 import { useTabActive } from './RetainedTabs.shared';
 import '../styles/conversation-overview-calendar.css';
@@ -36,6 +39,11 @@ const kindOptions = [
   { value: 'c2c', label: '私聊' },
   { value: 'group', label: '群聊' },
 ] as const;
+const personKindOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'c2c', label: '私聊' },
+  { value: 'group', label: '群聊' },
+] as const;
 type KindFilter = (typeof kindOptions)[number]['value'];
 const calendarKinds: Record<KindFilter, CalendarKind[]> = {
   all: [...CALENDAR_SOURCE_ORDER],
@@ -45,29 +53,39 @@ const calendarKinds: Record<KindFilter, CalendarKind[]> = {
 
 export function ConversationOverviewCalendar({
   task,
+  person,
   targets,
   scope,
   ready,
   directoryError,
   sourceRevision,
   binding: providedBinding,
+  preview,
   onClose,
   onLocate,
 }: {
   task?: CalendarTaskOpening;
+  person?: PersonCalendarOpening;
   targets: CalendarTarget[];
   scope: ConversationView;
   ready: boolean;
   directoryError?: string;
   sourceRevision?: string;
   binding: QQWriteBinding | null;
+  preview?: CalendarPreviewContext;
   onClose: () => void;
   onLocate: (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => void;
 }) {
+  const utils = trpc.useUtils?.();
   const [month, setMonth] = useState(() => task?.month ?? beijingDay().slice(0, 7));
   const [day, setDay] = useState(() => task?.day ?? (task ? `${task.month}-01` : beijingDay()));
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const [previewGroupMode, setPreviewGroupMode] = useState<'sender' | 'all'>('sender');
   const [rowLimit, setRowLimit] = useState(50);
+  const [previewSelection, setPreviewSelection] = useState<{
+    target: CalendarTarget;
+    anchor: CalendarAnchor;
+  } | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -87,16 +105,36 @@ export function ConversationOverviewCalendar({
   const live = useRef(true);
   const backgroundIds = useRef(new Set<string>());
   const sentRefreshRevision = useRef(0);
+  const previewScrollMemory = useRef(new Map<string, { scrollTop: number; atBottom: boolean }>());
   const canFilterKinds =
-    !task && (scope === 'regular' || scope === 'all' || scope === 'hidden' || scope === 'deleted');
+    !task &&
+    (Boolean(person) ||
+      scope === 'regular' ||
+      scope === 'all' ||
+      scope === 'hidden' ||
+      scope === 'deleted');
   const kinds = task?.kinds ?? calendarKinds[canFilterKinds ? kindFilter : 'all'];
   const latestKinds = useRef(kinds);
   latestKinds.current = kinds;
+  const senderFilter = useMemo(() => {
+    if (task?.senderFilter) return task.senderFilter;
+    if (!person) return undefined;
+    const uid = person.uid?.trim() || undefined;
+    const uin = person.uin?.trim() || undefined;
+    return uid || uin ? { ...(uid ? { uid } : {}), ...(uin ? { uin } : {}) } : undefined;
+  }, [task?.senderFilter, person]);
+  const senderKey = calendarSenderFilterKey(senderFilter);
+  const latestSenderFilter = useRef(senderFilter);
+  latestSenderFilter.current = senderFilter;
   const viewLabel =
     scope === 'regular' || scope === 'all'
       ? CONVERSATION_VIEW_LABELS[scope]
       : `${scope === 'assistant' ? '仅 ' : '仅'}${CONVERSATION_VIEW_LABELS[scope]}`;
-  const scopeLabel = task ? (task.scopeLabel ?? '任务范围') : viewLabel;
+  const scopeLabel = task
+    ? (task.scopeLabel ?? '任务范围')
+    : person
+      ? `${person.name} · 私聊与共同群`
+      : viewLabel;
   const latestScopeLabel = useRef(scopeLabel);
   latestScopeLabel.current = scopeLabel;
   useEffect(() => {
@@ -114,6 +152,11 @@ export function ConversationOverviewCalendar({
         : null,
     [expectedAccountUin, expectedAccountConfigId],
   );
+  useEffect(() => {
+    setPreviewSelection(null);
+    setPreviewGroupMode('sender');
+    previewScrollMemory.current.clear();
+  }, [binding]);
   const selected = useMemo(
     () => task?.targets ?? filterCalendarTargets(targets, 'all', ''),
     [task, targets],
@@ -128,8 +171,8 @@ export function ConversationOverviewCalendar({
   const latestDay = useRef(day);
   latestDay.current = day;
   const request = useMemo(
-    () => ({ month, selectionKey, binding, ready, active, visible, revision, task }),
-    [month, selectionKey, binding, ready, active, visible, revision, task],
+    () => ({ month, selectionKey, binding, ready, active, visible, revision, task, senderKey }),
+    [month, selectionKey, binding, ready, active, visible, revision, task, senderKey],
   );
   const [job, setJob] = useState<{ id: string; request: typeof request }>();
   // 渲染切换时便停用旧句柄，不能等 effect 清空 ID 后才阻止旧月份轮询。
@@ -213,6 +256,7 @@ export function ConversationOverviewCalendar({
         targets,
         kinds: latestKinds.current,
         scopeLabel: latestScopeLabel.current,
+        ...(latestSenderFilter.current ? { senderFilter: latestSenderFilter.current } : {}),
         refresh,
         day: latestDay.current.startsWith(`${month}-`) ? latestDay.current : undefined,
       });
@@ -344,6 +388,8 @@ export function ConversationOverviewCalendar({
     (value: string) => {
       if (value === day) return;
       setAutoRefreshPending(false);
+      setPreviewSelection(null);
+      setPreviewGroupMode('sender');
       setSnapshot((current) =>
         current ? { ...current, rows: [], totalRows: 0, complete: false } : current,
       );
@@ -353,6 +399,8 @@ export function ConversationOverviewCalendar({
     [day],
   );
   const changeMonth = useCallback((value: string) => {
+    setPreviewSelection(null);
+    setPreviewGroupMode('sender');
     setSnapshot(undefined);
     setMonth(value);
     setDay(`${value}-01`);
@@ -361,6 +409,8 @@ export function ConversationOverviewCalendar({
   function changeKindFilter(value: KindFilter) {
     if (value === kindFilter) return;
     latestKinds.current = calendarKinds[value];
+    setPreviewSelection(null);
+    setPreviewGroupMode('sender');
     setKindFilter(value);
     setSnapshot(undefined);
     setRowLimit(50);
@@ -403,6 +453,7 @@ export function ConversationOverviewCalendar({
     backgroundIds.current.add(id);
     try {
       await client.account.calendarOverview.background.mutate({ ...binding, id });
+      void utils?.backgroundTasks?.list?.invalidate?.();
       if (live.current && latestId.current === id) onClose();
     } catch (failure) {
       backgroundIds.current.delete(id);
@@ -413,12 +464,69 @@ export function ConversationOverviewCalendar({
       if (live.current) setBusy(false);
     }
   }
+  const latestPreviewSelection = useRef(previewSelection);
+  latestPreviewSelection.current = previewSelection;
+  const selectConversation = useCallback(
+    (target: CalendarTarget, anchor: CalendarAnchor) => {
+      if (preview && binding) {
+        setError('');
+        const current = latestPreviewSelection.current;
+        if (!current || calendarTargetKey(current.target) !== calendarTargetKey(target)) {
+          setPreviewGroupMode('sender');
+        }
+        setPreviewSelection({ target, anchor });
+        return;
+      }
+      void locate(target, anchor);
+    },
+    [preview, binding, locate],
+  );
+  const locateFromPreview = useCallback(
+    (target: CalendarTarget, anchor: CalendarAnchor, record?: Located['record']) => {
+      onLocate(selectedByKey.get(calendarTargetKey(target)) ?? target, anchor, record);
+      onClose();
+    },
+    [onLocate, onClose, selectedByKey],
+  );
+  const activePreviewKey = previewSelection
+    ? calendarTargetKey(previewSelection.target)
+    : undefined;
+  const activePreviewTarget = previewSelection
+    ? (selectedByKey.get(activePreviewKey!) ?? previewSelection.target)
+    : undefined;
+  const previewSenderFilter =
+    activePreviewTarget?.kind === 'group' && previewGroupMode === 'sender'
+      ? senderFilter
+      : undefined;
+  const previewSenderKey = calendarSenderFilterKey(previewSenderFilter);
+  const activePreviewMemoryKey =
+    activePreviewTarget && activePreviewKey
+      ? `${day}:${activePreviewKey}:${activePreviewTarget.kind === 'group' ? (previewSenderKey ?? '') : ''}`
+      : undefined;
+  const savedPreviewScroll = activePreviewMemoryKey
+    ? previewScrollMemory.current.get(activePreviewMemoryKey)
+    : undefined;
+  const rememberPreviewScroll = useCallback(
+    (position: { scrollTop: number; atBottom: boolean }) => {
+      if (!activePreviewMemoryKey) return;
+      previewScrollMemory.current.set(activePreviewMemoryKey, position);
+    },
+    [activePreviewMemoryKey],
+  );
+  const activePreviewAnchor = useMemo(() => {
+    if (!previewSelection || !activePreviewKey) return undefined;
+    const matched = snapshot?.rows.find(
+      (row) => calendarTargetKey(row.target) === activePreviewKey,
+    );
+    return matched?.anchor ?? previewSelection.anchor;
+  }, [previewSelection, activePreviewKey, snapshot?.rows]);
+  const previewOpen = Boolean(activePreviewTarget && preview && binding);
   const dayError = day > today ? '未来日期不统计' : !ready ? '正在读取会话目录…' : directoryError;
   return (
     <Modal
       onClose={onClose}
-      width={820}
-      className="weq-overview-calendar-modal"
+      width={previewOpen ? 'min(1180px, calc(100vw - 32px))' : 820}
+      className={`weq-overview-calendar-modal${previewOpen ? ' is-preview-open' : ''}`}
       labelledBy="conversation-overview-calendar-title"
     >
       <div className="weq-overview-calendar" data-conversation-view={scope}>
@@ -450,7 +558,7 @@ export function ConversationOverviewCalendar({
             <X size={16} />
           </button>
         </header>
-        <div className="weq-overview-calendar-body">
+        <div className={`weq-overview-calendar-body${previewOpen ? ' is-preview-open' : ''}`}>
           <div className="weq-overview-calendar-left">
             <MessageCalendar
               maxDay={today}
@@ -490,19 +598,40 @@ export function ConversationOverviewCalendar({
             busy={busy}
             error={dayError}
             targets={selectedByKey}
-            onLocate={locate}
+            activeKey={previewOpen ? activePreviewKey : undefined}
+            onLocate={selectConversation}
             onLoadMore={loadMore}
           >
             {canFilterKinds ? (
               <SegmentedControl
                 label="会话类型"
-                options={kindOptions}
+                options={person ? personKindOptions : kindOptions}
                 value={kindFilter}
                 onChange={changeKindFilter}
                 disabled={busy}
               />
             ) : null}
           </CalendarStatistics>
+          {previewOpen && activePreviewTarget && activePreviewAnchor && preview && binding ? (
+            <CalendarDayPreview
+              key={activePreviewMemoryKey}
+              target={activePreviewTarget}
+              day={day}
+              senderFilter={senderFilter}
+              groupMode={previewGroupMode}
+              onGroupModeChange={setPreviewGroupMode}
+              binding={binding}
+              context={preview}
+              locating={busy || !id}
+              initialScrollTop={
+                savedPreviewScroll?.atBottom === false ? savedPreviewScroll.scrollTop : undefined
+              }
+              onScrollPositionChange={rememberPreviewScroll}
+              onClose={() => setPreviewSelection(null)}
+              onJumpToConversation={() => void locate(activePreviewTarget, activePreviewAnchor)}
+              onLocateMessage={locateFromPreview}
+            />
+          ) : null}
         </div>
         <div className="weq-overview-calendar-errors">
           {[

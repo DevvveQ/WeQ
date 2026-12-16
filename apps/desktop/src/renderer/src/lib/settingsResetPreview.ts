@@ -48,6 +48,7 @@ const labels: Record<string, string> = {
   wash: '淡洗染',
   telegram: '电报墙',
   qqnt: 'QQ NT',
+  yunli: '云离',
   classic: '简约',
   minimal: '简约',
   retro: '立体',
@@ -59,6 +60,8 @@ const labels: Record<string, string> = {
   interrupt: '立即补充',
   boundary: '下一步补充',
   queue: '排队发送',
+  'top-to-bottom': '从上到下',
+  'bottom-to-top': '从下到上',
 };
 const selections = new Set([
   'typing:selection',

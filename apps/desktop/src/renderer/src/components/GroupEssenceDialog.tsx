@@ -17,6 +17,7 @@ import {
 } from '../state/qqEssence';
 import { qqEssenceTargetParts } from '../lib/qqEssenceTarget';
 import { QQEssenceAction } from './QQMessageEssenceAction';
+import '../styles/group-essence-dialog.css';
 import '../styles/group-essence-actions.css';
 import { ContactEmptyState } from './contactProfile/ContactRow';
 

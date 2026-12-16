@@ -1,8 +1,8 @@
 {
-  "tag": "nt-helper-20261214-2498d4f",
-  "commit": "2498d4f34790c9fd8de5f81365ea436b0ae07567",
-  "builtAt": "2026-12-14T00:15:58.000Z",
-  "expiresAt": "2027-02-12T00:15:58.000Z",
-  "pinnedAt": "2026-12-14",
+  "tag": "nt-helper-20261215-d7e0428",
+  "commit": "d7e042850c14c806df8857669cdc22b234db3f17",
+  "builtAt": "2026-12-15T20:35:18.000Z",
+  "expiresAt": "2027-02-13T20:35:18.000Z",
+  "pinnedAt": "2026-12-15",
   "note": "WeQ 认这一份 native 构建（pnpm native:fetch 默认取它）。升级时对同一明确 tag 使用 --version 验证并 --write-pin，同时更新兼容的 resources/dress/index-manifest.json，提交两份版本锚。"
 }

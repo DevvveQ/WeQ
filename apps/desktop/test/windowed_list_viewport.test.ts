@@ -2,6 +2,49 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { WindowedList } from '../src/renderer/src/components/WindowedList';
+import { visibleListRange } from '../src/renderer/src/components/WindowedList.shared';
+
+it('主列表回滑时把额外缓冲移到上方，窗口交集不重绘', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const items = Array.from({ length: 1000 }, (_, index) => String(index));
+  const renderItem = vi.fn((id: string) => createElement('button', null, id));
+  try {
+    act(() =>
+      root.render(
+        createElement(WindowedList<string>, {
+          items,
+          rowHeight: 50,
+          height: 400,
+          bufferScreens: 1,
+          itemKey: (id) => id,
+          renderItem,
+        }),
+      ),
+    );
+    const list = host.querySelector<HTMLDivElement>('[data-weq-windowed-list]')!;
+    Object.defineProperty(list, 'clientHeight', { value: 400 });
+    function scrollToRow(index: number) {
+      act(() => {
+        list.scrollTop = index * 50;
+        list.dispatchEvent(new Event('scroll', { bubbles: true }));
+      });
+    }
+    scrollToRow(100);
+    renderItem.mockClear();
+    scrollToRow(94);
+    const previous = visibleListRange(items.length, 50, 400, 5000, 1);
+    const current = visibleListRange(items.length, 50, 400, 4700, 1, true);
+    expect(current.start).toBe(78);
+    expect(host.querySelector('button')?.textContent).toBe('78');
+    expect(renderItem).toHaveBeenCalledTimes(previous.start - current.start);
+    expect(host.querySelectorAll('button')).toHaveLength(32);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it('预取回调只报告真实可视行，不含虚拟列表预留行', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -122,4 +165,50 @@ it('首屏预读覆盖恢复位置的可见行，之后滚动不重复触发', (
     vi.unstubAllGlobals();
   }
   expect(release).toHaveBeenCalledOnce();
+});
+
+it('滑动只渲染新进入缓冲区的行，父层更新仍替换点击回调', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const items = Array.from({ length: 200 }, (_, index) => String(index));
+  const clicked = vi.fn();
+  const draw = vi.fn();
+  const render = (version: number) =>
+    act(() =>
+      root.render(
+        createElement(WindowedList<string>, {
+          items,
+          rowHeight: 50,
+          height: 400,
+          itemKey: (item) => item,
+          renderItem: (item) => {
+            draw(item);
+            return createElement('button', { onClick: () => clicked(version) }, item);
+          },
+        }),
+      ),
+    );
+  try {
+    render(1);
+    const viewport = host.querySelector<HTMLDivElement>('[data-weq-windowed-list]')!;
+    Object.defineProperty(viewport, 'clientHeight', { value: 400 });
+    const initial = new Set([...host.querySelectorAll('button')].map((row) => row.textContent));
+    draw.mockClear();
+    act(() => {
+      viewport.scrollTop = 500;
+      viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    const added = [...host.querySelectorAll('button')]
+      .map((row) => row.textContent)
+      .filter((id) => !initial.has(id));
+    expect(added.length).toBeGreaterThan(0);
+    expect(draw.mock.calls.flat()).toEqual(added);
+    render(2);
+    host.querySelector('button')!.click();
+    expect(clicked).toHaveBeenCalledWith(2);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

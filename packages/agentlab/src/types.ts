@@ -121,7 +121,7 @@ export interface AgentLabProviderCatalogEntry {
   label: string;
   baseUrl: string;
   apiKeyHint?: string;
-  /** 重点推荐（如硅基流动），UI 可高亮 */
+  /** 是否在界面中高亮推荐 */
   recommended?: boolean;
   models: AgentLabProviderModel[];
 }

@@ -5,19 +5,25 @@ import { useViewState } from '../state/view';
 import { useAppLock } from '../state/lock';
 import { preferenceValue } from '../lib/clientPreferences';
 import { browserNoticeChannel } from '../lib/browserNotifications';
-import { notificationEnabled, claimMessageBanner } from '../lib/notificationPolicy';
+import {
+  claimMessageBanner,
+  dismissMailNotificationSystem,
+  notificationEnabled,
+} from '../lib/notificationPolicy';
 import { useToast } from './Toast.shared';
 import { notificationSource } from '../lib/notificationNavigation.shared';
 import { IS_WEB } from '../lib/target.shared';
-import { PRIVATE_MESSAGE_NOTICE, PRIVATE_RECALL_NOTICE } from '../../../shared/notification_copy';
+import {
+  mailNotificationKey,
+  PRIVATE_MESSAGE_NOTICE,
+  PRIVATE_RECALL_NOTICE,
+} from '../../../shared/notification_copy';
 import {
   conversationInteractionId,
   interactionBannerPrefix,
 } from '../../../shared/conversation_interaction';
 
-function mailBannerKey(uin: string, configId: string, id: string): string {
-  return JSON.stringify(['mail', uin, configId, id]);
-}
+const mailBannerKey = mailNotificationKey;
 
 export function WebNotifications() {
   const enabled = useWebNotices((state) => state.enabled);
@@ -36,6 +42,10 @@ export function WebNotifications() {
           if (notice.kind === 'mail-read') {
             const { resolve } = useToast.getState();
             for (const id of notice.mailIds) resolve(mailBannerKey(notice.uin, configId, id));
+            dismissMailNotificationSystem(
+              { expectedAccountUin: notice.uin, expectedAccountConfigId: configId },
+              notice.mailIds,
+            );
             return;
           }
           const event = notice.kind;
@@ -60,6 +70,21 @@ export function WebNotifications() {
                   action: 'recall',
                 })
               : undefined;
+          const noticeKey = notice.mail
+            ? mailBannerKey(notice.uin, configId, notice.mail.id)
+            : recallKey;
+          const messageReadTarget =
+            event === 'keyword' && notice.target
+              ? {
+                  binding: {
+                    expectedAccountUin: notice.uin,
+                    expectedAccountConfigId: configId,
+                  },
+                  chatType: notice.target.kind === 'group' ? (2 as const) : (1 as const),
+                  uid: notice.target.conv,
+                  seq: notice.target.seq,
+                }
+              : undefined;
           if (
             notificationEnabled(event, 'banner') &&
             (event !== 'keyword' ||
@@ -73,22 +98,11 @@ export function WebNotifications() {
           )
             useToast.getState().push({
               event,
-              key: notice.mail ? mailBannerKey(notice.uin, configId, notice.mail.id) : recallKey,
+              key: noticeKey,
               title: bannerCopy.title,
               summary: bannerCopy.body,
               detail: !hide && event === 'keyword' ? bannerCopy.body : undefined,
-              messageReadTarget:
-                event === 'keyword' && notice.target
-                  ? {
-                      binding: {
-                        expectedAccountUin: notice.uin,
-                        expectedAccountConfigId: configId,
-                      },
-                      chatType: notice.target.kind === 'group' ? 2 : 1,
-                      uid: notice.target.conv,
-                      seq: notice.target.seq,
-                    }
-                  : undefined,
+              messageReadTarget,
               source: notice.mail
                 ? notificationSource(
                     { kind: 'mail', folderId: notice.mail.folderId, mailId: notice.mail.id },
@@ -109,13 +123,23 @@ export function WebNotifications() {
                   : undefined,
             });
           if (IS_WEB && useWebNotices.getState().enabled && notificationEnabled(event, 'system'))
-            channel.show(systemCopy);
+            channel.show(systemCopy, {
+              key: noticeKey,
+              mailId: notice.mail?.id,
+              messageReadTarget: messageReadTarget
+                ? {
+                    chatType: messageReadTarget.chatType,
+                    uid: messageReadTarget.uid,
+                    seq: messageReadTarget.seq,
+                  }
+                : undefined,
+              containsPrivateContent: !hide && event !== 'mail',
+            });
         },
       },
     );
     return () => {
       subscription.unsubscribe();
-      channel.close();
     };
   }, [enabled, uin, configId]);
   return null;

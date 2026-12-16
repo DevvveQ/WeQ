@@ -15,7 +15,6 @@
 
 import { currentAccountRuntime } from './context/account_runtime';
 import { networkFetch } from '@weq/network';
-import { Notification } from 'electron';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +25,11 @@ import { pushConversationJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
 import { globalClientState } from './ipc/routers/client_state';
 import { PRIVATE_RECALL_NOTICE } from '../shared/notification_copy';
+import {
+  conversationInteractionId,
+  interactionBannerPrefix,
+} from '../shared/conversation_interaction';
+import { systemNotifications } from './system_notifications';
 
 const logger = getLogger().child({ scope: 'recall-notify' });
 
@@ -56,29 +60,57 @@ async function handle(
     getAppContext().bootstrap?.userConfig.getSettings().notificationEvents?.recall.system === false
   )
     return;
-  if (!Notification.isSupported()) return;
+  if (!systemNotifications.isSupported()) return;
   const ctx = getAppContext();
   const services = ctx.services;
   if (!services) return;
+  const configId = services.accountConfig?.getRecord()?.configId ?? '';
+  const uin = String(ctx.account?.context.uin ?? '');
+  const recallKey =
+    uin && configId && event.msgId
+      ? interactionBannerPrefix(uin, configId) +
+        conversationInteractionId({
+          kind: event.kind === 'group' ? 'group' : 'c2c',
+          conv: event.conv,
+          msgId: event.msgId,
+          action: 'recall',
+        })
+      : undefined;
 
   const isPrivate = () => globalClientState().snapshot().values.privacyMode === true;
-  const iconPath = isPrivate() ? null : await conversationIconPath(services, event);
-  if (getAppContext().services !== services) return;
+  const pending = systemNotifications.reserve({
+    key: recallKey,
+    account:
+      uin && configId ? { expectedAccountUin: uin, expectedAccountConfigId: configId } : undefined,
+    containsPrivateContent: !isPrivate(),
+    privateNotice: PRIVATE_RECALL_NOTICE,
+  });
+
+  let iconPath: string | null;
+  try {
+    iconPath = isPrivate() ? null : await conversationIconPath(services, event);
+  } catch (error) {
+    pending.cancel();
+    throw error;
+  }
+  if (pending.cancelled || getAppContext().services !== services) {
+    pending.cancel();
+    return;
+  }
   const hidden = isPrivate();
 
-  const notification = new Notification({
-    ...(hidden ? PRIVATE_RECALL_NOTICE : copy),
-    icon: hidden ? undefined : (iconPath ?? undefined),
-    silent: false,
-  });
-  notification.on(
-    'click',
+  pending.commit(
+    {
+      ...(hidden ? PRIVATE_RECALL_NOTICE : copy),
+      icon: hidden ? undefined : (iconPath ?? undefined),
+      silent: false,
+    },
     currentAccountRuntime().bind(() => {
       if (getAppContext().services !== services) return;
       openConversationAt(event);
     }),
+    { containsPrivateContent: !hidden },
   );
-  notification.show();
 }
 
 /**

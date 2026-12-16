@@ -64,7 +64,7 @@ git('config', '--local', 'push.recurseSubmodules', 'check');
 log('已启用 push.recurseSubmodules = check（推送主仓前自动校验子模块已推送）');
 
 if (process.platform !== 'win32') {
-  for (const name of ['pre-commit', 'pre-push']) {
+  for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
     const hookFile = join(repoRoot, '.githooks', name);
     if (existsSync(hookFile)) chmodSync(hookFile, 0o755);
   }
