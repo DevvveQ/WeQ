@@ -355,6 +355,85 @@ it.each([false, true])(
     }
   },
 );
+it('同一批两次戳一戳累计为 2 次', async () => {
+  useNotificationPolicy.getState().setEvents({
+    ...normalizeNotificationEvents(undefined),
+    directMessage: { banner: false, system: false },
+    poke: { banner: true, system: false },
+  });
+  const pokeElements = [
+    {
+      type: 'grayTipPoke',
+      data: {
+        detailedId: 1061,
+        grayTipXmlContent:
+          '<gtip><qq uin="peer" nm="测试联系人" /><nor txt="拍了拍" /><qq uin="self" /></gtip>',
+      },
+    },
+  ];
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => {
+      f.receive?.({
+        ...batch('792', { msgId: '9001', msgSeq: '792', elements: pokeElements }),
+        messages: [
+          batch('792', { msgId: '9001', msgSeq: '792', elements: pokeElements }).messages[0]!,
+          {
+            ...batch('793', { msgId: '9002', msgSeq: '793', elements: pokeElements }).messages[0]!,
+          },
+        ],
+      });
+    });
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({
+      event: 'poke',
+      title: '戳一戳 · 测试联系人 · 2 次',
+      summary: '测试联系人戳了戳你',
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('同批戳一戳与消息分开提醒，普通消息不会因戳一戳而漏掉', async () => {
+  useNotificationPolicy.getState().setEvents({
+    ...normalizeNotificationEvents(undefined),
+    directMessage: { banner: true, system: false },
+    poke: { banner: true, system: false },
+  });
+  const poke = batch('500', {
+    msgId: '9001',
+    msgSeq: '500',
+    elements: [
+      {
+        type: 'grayTipPoke',
+        data: {
+          detailedId: 1061,
+          grayTipXmlContent:
+            '<gtip><qq uin="peer" nm="测试联系人" /><nor txt="拍了拍" /><qq uin="self" /></gtip>',
+        },
+      },
+    ],
+  });
+  const message = batch('501');
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => {
+      f.receive?.({ ...poke, messages: [...poke.messages, ...message.messages] });
+    });
+    expect(useToast.getState().toasts.map((toast) => toast.event)).toEqual([
+      'poke',
+      'directMessage',
+    ]);
+    expect(useToast.getState().toasts.at(-1)).toMatchObject({
+      title: '测试联系人',
+      summary: '消息正文',
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 const batch = (id = '1', patch = {}) =>
   ({
     accountUin: '10001',

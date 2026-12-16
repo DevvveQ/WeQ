@@ -222,4 +222,18 @@ describe('普通消息通知与应用角标', () => {
     ).toEqual(['m']);
     expect(trimMessageDigestForRead(merged, { readError: true, readSeq: '99' })).toHaveLength(3);
   });
+
+  it('同一消息以多个原因再次到达时只保留一条摘要记录，并保留全部原因', () => {
+    const merged = mergeMessageDigest(
+      [{ identity: 'm1', seq: '10', reasons: ['groupMessage'] }],
+      [{ identity: 'm1', seq: '10', reasons: ['mentionMe'] }],
+    );
+    expect(merged).toEqual([{ identity: 'm1', seq: '10', reasons: ['groupMessage', 'mentionMe'] }]);
+    expect(pickMessageDigest(merged)).toMatchObject({
+      topEvent: 'mentionMe',
+      count: 1,
+      topEntry: { identity: 'm1' },
+      latestEntry: { identity: 'm1' },
+    });
+  });
 });

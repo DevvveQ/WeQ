@@ -39,8 +39,18 @@ export function mergeMessageDigest<T extends MessageDigestEntry>(
   incoming: readonly T[],
 ): T[] {
   const entries = new Map(current.map((entry) => [entry.identity, entry]));
-  for (const entry of incoming)
-    if (!entries.has(entry.identity)) entries.set(entry.identity, entry);
+  for (const entry of incoming) {
+    const previous = entries.get(entry.identity);
+    if (previous) {
+      const reasons = [...new Set([...previous.reasons, ...entry.reasons])];
+      entries.set(entry.identity, {
+        ...previous,
+        ...entry,
+        seq: previous.seq,
+        reasons,
+      });
+    } else entries.set(entry.identity, entry);
+  }
   return [...entries.values()].sort((a, b) => compareSeq(a.seq, b.seq));
 }
 

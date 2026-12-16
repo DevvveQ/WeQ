@@ -94,6 +94,11 @@ function nextDigestId(): string {
   return `d${Date.now().toString(36)}-${digestSequence.toString(36)}`;
 }
 
+/** 同一行原地更新（尤其是连续戳一戳）仍是新事件；普通重复投递的身份和时刻不变。 */
+function noticeIdentity(message: IncomingMessage): string {
+  return message.noticeIdentity ?? `${message.msgId}:${message.sendTime}`;
+}
+
 function formatReactionEmojiText(emojiCode: string): string {
   const faceId = Number(emojiCode);
   if (Number.isInteger(faceId)) {
@@ -195,6 +200,10 @@ export function useMessageNotifications(options: {
   const seen = useRef(new Set<string>());
   const pending = useRef(new Map<string, { message: IncomingMessage; observedAt: number }>());
   const digests = useRef<ConversationDigests>({
+    banner: new Map(),
+    system: new Map(),
+  });
+  const pokeDigests = useRef<ConversationDigests>({
     banner: new Map(),
     system: new Map(),
   });
@@ -378,27 +387,41 @@ export function useMessageNotifications(options: {
         const kind = row.chatType === 2 ? 'group' : 'c2c';
         const conversationKey = `${kind}:${row.uid}`;
         const digest = digestMap.get(conversationKey);
-        if (!digest) continue;
-        const entries = trimMessageDigestForRead(digest.entries, readRow);
-        if (entries.length === digest.entries.length) continue;
-        digest.entries = entries;
-        digest.revision += 1;
-        if (entries.length) {
-          renderDigestRef.current(destination, conversationKey);
-        } else {
-          digestMap.delete(conversationKey);
-          if (destination === 'banner') useToast.getState().resolve(digest.key, { system: false });
-          else dismissNotificationSystem(digest.key);
+        if (digest) {
+          const entries = trimMessageDigestForRead(digest.entries, readRow);
+          if (entries.length !== digest.entries.length) {
+            digest.entries = entries;
+            digest.revision += 1;
+            if (entries.length) {
+              renderDigestRef.current(destination, conversationKey);
+            } else {
+              digestMap.delete(conversationKey);
+              if (destination === 'banner')
+                useToast.getState().resolve(digest.key, { system: false });
+              else dismissNotificationSystem(digest.key);
+            }
+          }
         }
+        // 戳一戳没有独立的已读水位，沿用互动红点的确认结果收起，不能拿正文的
+        // readSeq 当作戳一戳已读；否则一条普通消息会误收起更晚的戳一戳。
       }
     }
   };
   const dismissDigestByKeyRef = useRef<(key: string) => void>(() => undefined);
   dismissDigestByKeyRef.current = (key) => {
-    for (const [conversationKey, digest] of digests.current.system) {
-      if (digest.key !== key) continue;
-      digests.current.system.delete(conversationKey);
-      return;
+    for (const entries of [digests.current.banner, digests.current.system]) {
+      for (const [conversationKey, digest] of entries) {
+        if (digest.key !== key) continue;
+        entries.delete(conversationKey);
+        return;
+      }
+    }
+    for (const entries of [pokeDigests.current.banner, pokeDigests.current.system]) {
+      for (const [conversationKey, digest] of entries) {
+        if (digest.key !== key) continue;
+        entries.delete(conversationKey);
+        return;
+      }
     }
   };
   const process = useRef<(batch?: NewMessagesWire) => void>(() => undefined);
@@ -424,11 +447,7 @@ export function useMessageNotifications(options: {
           useToast.getState().resolve(inputNotificationKey(entry.configId, message.conv));
         }
       }
-      const key = JSON.stringify([
-        message.kind,
-        message.conv,
-        message.noticeIdentity ?? message.msgId,
-      ]);
+      const key = JSON.stringify([message.kind, message.conv, noticeIdentity(message)]);
       const previous = pending.current.get(key);
       if (message.live && previous && !previous.message.live) continue;
       pending.current.set(key, {
@@ -591,12 +610,7 @@ export function useMessageNotifications(options: {
             !(keywordNotifies && keywordOwnsChannel) &&
             reasons.some((event) => events[event][destination]),
         );
-        const event = incomingNoticePriority.find(
-          (event) =>
-            events[event][destination] && eligible.some((item) => item.reasons.includes(event)),
-        );
-        if (!event) return;
-        if (event !== 'poke') {
+        if (eligible.some((item) => !item.reasons.includes('poke'))) {
           const messageItems = eligible.filter((item) => !item.reasons.includes('poke'));
           if (!messageItems.length) return;
           const digestMap = digests.current[destination];
@@ -617,22 +631,198 @@ export function useMessageNotifications(options: {
             digestMap.set(conversationKey, digest);
           }
           digest.name = name;
-          const additions = messageItems.map((item) => ({
-            identity: item.message.noticeIdentity ?? item.message.msgId,
-            seq: item.message.msgSeq,
-            reasons: item.reasons.filter((reason) => events[reason][destination]),
-            message: item.message,
-            elements: item.elements,
-          }));
+          const additionsByIdentity = new Map<string, ConversationDigestEntry>();
+          for (const item of messageItems) {
+            const identity = noticeIdentity(item.message);
+            const reasons = item.reasons.filter((reason) => events[reason][destination]);
+            const previous = additionsByIdentity.get(identity);
+            if (previous) {
+              previous.reasons = [...new Set([...previous.reasons, ...reasons])];
+            } else {
+              additionsByIdentity.set(identity, {
+                identity,
+                seq: item.message.msgSeq,
+                reasons,
+                message: item.message,
+                elements: item.elements,
+              });
+            }
+          }
+          const additions = [...additionsByIdentity.values()];
           const entries = mergeMessageDigest(digest.entries, additions);
           if (entries.length !== digest.entries.length) {
             digest.entries = entries;
             digest.revision += 1;
             renderDigestRef.current(destination, conversationKey);
+          } else if (
+            additions.some((addition) => {
+              const previous = digest.entries.find((entry) => entry.identity === addition.identity);
+              return (
+                previous && addition.reasons.some((reason) => !previous.reasons.includes(reason))
+              );
+            })
+          ) {
+            digest.entries = mergeMessageDigest(digest.entries, additions);
+            digest.revision += 1;
+            renderDigestRef.current(destination, conversationKey);
           }
+        }
+        // 戳一戳和普通消息共用批次时，两者必须各自处理，不能由优先级较高的一项
+        // 返回后把另一种通知整批吞掉。
+        const matching = eligible.filter(
+          (item) => item.reasons.includes('poke') && events.poke[destination],
+        );
+        if (!matching.length) return;
+        const event = 'poke' as const;
+        const uniqueMatching = new Map<string, (typeof matching)[number]>();
+        for (const item of matching) {
+          const identity = noticeIdentity(item.message);
+          const present = uniqueMatching.get(identity);
+          if (!present) uniqueMatching.set(identity, item);
+          else if (BigInt(item.message.msgSeq) < BigInt(present.message.msgSeq))
+            uniqueMatching.set(identity, item);
+        }
+        const matchedPokes = [...uniqueMatching.values()];
+        const firstMatched = matching[0]!;
+        if (matchedPokes.length && firstMatched.message.kind === 'c2c') {
+          const digestMap = pokeDigests.current[destination];
+          let digest = digestMap.get(conversationKey);
+          if (!digest) {
+            digest = {
+              id: nextDigestId(),
+              key: messageDigestKey(
+                destination,
+                scope.expectedAccountConfigId,
+                firstMatched.message.kind,
+                firstMatched.message.conv,
+              ),
+              name,
+              entries: [],
+              revision: 0,
+            };
+            digestMap.set(conversationKey, digest);
+          }
+          digest.name = name;
+          const additions = matchedPokes.map((item) => ({
+            identity: noticeIdentity(item.message),
+            seq: item.message.msgSeq,
+            reasons: ['poke'] as const,
+            message: item.message,
+            elements: item.elements,
+            pokeActor: item.pokeActor,
+          }));
+          const entries = mergeMessageDigest(digest.entries, additions);
+          if (entries.length === digest.entries.length) return;
+          const previousKey = digest.key;
+          digest.entries = entries;
+          digest.revision += 1;
+          const currentRevision = digest.revision;
+          const view = pickMessageDigest(entries);
+          if (!view) return;
+          const { message: latestPoke, elements } = view.latestEntry;
+          digest.key =
+            interactionBannerPrefix(scope.expectedAccountUin, scope.expectedAccountConfigId) +
+            conversationInteractionId({
+              kind: latestPoke.kind,
+              conv: latestPoke.conv,
+              msgId: latestPoke.msgId,
+              action: 'poke',
+            });
+          const show = (resolvedName = '') => {
+            if (
+              generation.current !== currentGeneration ||
+              digest.revision !== currentRevision ||
+              digestMap.get(conversationKey) !== digest ||
+              JSON.stringify(accountBinding()) !== scopeKey ||
+              !latest.current.enabled ||
+              !currentNoticeEvents().poke[destination] ||
+              (document.visibilityState === 'visible' &&
+                document.hasFocus() &&
+                latest.current.foregroundConversation === latestPoke.conv)
+            )
+              return;
+            const sender = latestPoke.kind === 'group' ? resolvedName.trim() || '群成员' : '';
+            const { title, body, detail } = latest.current.privacy
+              ? { ...PRIVATE_POKE_NOTICE, detail: undefined }
+              : incomingMessageDigestCopy({
+                  name:
+                    digest.name.trim() ||
+                    (latestPoke.kind === 'group' ? `群聊 ${latestPoke.conv}` : '私聊'),
+                  sender,
+                  elements,
+                  event: 'poke',
+                  count: view.count,
+                  selfUid: latest.current.selfUid,
+                });
+            const seq = /^[1-9]\d*$/.test(latestPoke.msgSeq) ? latestPoke.msgSeq : '';
+            const target = {
+              kind: latestPoke.kind,
+              conv: latestPoke.conv,
+              seq,
+              msgId: latestPoke.live ? latestPoke.noticeIdentity : latestPoke.msgId,
+            };
+            const notice: WebNotice = {
+              uin: scope.expectedAccountUin,
+              configId: scope.expectedAccountConfigId,
+              kind: 'message',
+              title,
+              body,
+              ...(latestPoke.noticeIdentity ? { noticeIdentity: latestPoke.noticeIdentity } : {}),
+              target,
+            };
+            if (destination === 'banner') {
+              if (previousKey !== digest.key)
+                useToast.getState().resolve(previousKey, { system: false });
+              useToast.getState().push({
+                event: 'poke',
+                key: digest.key,
+                title,
+                summary: body,
+                detail,
+                onManualDismiss: () => {
+                  if (digestMap.get(conversationKey) === digest) digestMap.delete(conversationKey);
+                },
+                action: {
+                  label: '定位消息',
+                  icon: 'conversation',
+                  run: () =>
+                    window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: notice })),
+                },
+              });
+            } else if (IS_WEB) {
+              if (previousKey !== digest.key) dismissNotificationSystem(previousKey);
+              channel.current?.show(notice, {
+                key: digest.key,
+                messageReadTarget: undefined,
+                containsPrivateContent: !latest.current.privacy,
+                skipClaim: true,
+              });
+            } else {
+              if (previousKey !== digest.key) dismissNotificationSystem(previousKey);
+              markNotificationSystemActive(digest.key);
+              void client.account.messageNotifications.notify
+                .mutate({
+                  ...scope,
+                  messageId: `digest:${digest.id}:${digest.revision}`,
+                  anchorId: target.msgId,
+                  kind: latestPoke.kind,
+                  conv: latestPoke.conv,
+                  seq: target.seq,
+                  dismissKey: digest.key,
+                  skipGroupClaim: true,
+                  title,
+                  body,
+                  private: latest.current.privacy,
+                  reasons: ['poke'],
+                })
+                .catch((error: unknown) =>
+                  console.warn('[message-notifications] 通知未提交', error),
+                );
+            }
+          };
+          show();
           return;
         }
-        const matching = eligible.filter((item) => item.reasons.includes(event));
         // 合并提醒从第一条匹配消息读起，预览和点击必须指向同一条。
         const { message, elements, pokeActor } = matching[0]!;
         const show = (resolvedName = '') => {
@@ -666,7 +856,7 @@ export function useMessageNotifications(options: {
                 sender,
                 elements,
                 event,
-                count: matching.length,
+                count: matchedPokes?.length ?? matching.length,
                 selfUid: options.selfUid,
               });
           const seq = /^[1-9]\d*$/.test(message.msgSeq) ? message.msgSeq : '';
