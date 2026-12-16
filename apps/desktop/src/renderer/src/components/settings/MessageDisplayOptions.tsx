@@ -1,15 +1,11 @@
 import { Monitor, UsersRound } from 'lucide-react';
-import type { ReactionEventDisplayMode } from '@weq/service/client-preferences';
 import {
   changePreference,
   preferenceValue,
   useClientPreferences,
 } from '../../lib/clientPreferences';
-import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { trpc } from '../../trpc/client';
-import { FormSelect } from '../FormSelect';
 import { useTabActive } from '../RetainedTabs.shared';
-import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row } from './controls';
 import { QqShowSettings } from './QqShowSettings';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
@@ -43,18 +39,10 @@ const groups = [
   },
 ] as const;
 
-const reactionDisplayOptions = [
-  { value: 'off', label: '不显示' },
-  { value: 'self', label: '仅回应自己' },
-  { value: 'all', label: '全部' },
-] as const;
-
 export function MessageDisplayOptions() {
   const active = useTabActive();
-  const compact = useMobileWebLayout();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { enabled: active });
   useClientPreferences((state) => state.tick);
-  const reactionDisplayMode = preferenceValue('showReactionEvents');
   const renderGroup = (group: (typeof groups)[number]) => (
     <Row
       key={group.label}
@@ -124,36 +112,8 @@ export function MessageDisplayOptions() {
         />
         <Row
           settingId="show-reaction-events"
-          label="显示表情回应"
-          desc="在群聊时间线中以居中灰条展示完整模式实时记录的贴表情与取消回应动态。"
-          control={
-            compact ? (
-              <FormSelect
-                className="weq-set-input weq-chat-jump-select"
-                aria-label="显示表情回应"
-                value={reactionDisplayMode}
-                onChange={(event) => {
-                  const option = reactionDisplayOptions.find(
-                    ({ value }) => value === event.target.value,
-                  );
-                  if (option) void changePreference('showReactionEvents', option.value);
-                }}
-              >
-                {reactionDisplayOptions.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </FormSelect>
-            ) : (
-              <SegmentedControl<ReactionEventDisplayMode>
-                label="显示表情回应"
-                options={reactionDisplayOptions}
-                value={reactionDisplayMode}
-                onChange={(next) => void changePreference('showReactionEvents', next)}
-              />
-            )
-          }
+          desc="除 QQ 原生自带的回应自己提示外，在群聊时间线中额外展示完整模式实时记录的全部贴表情与取消回应动态。"
+          control={<SharedDisplayToggle name="showReactionEvents" label="显示他人表情回应动态" />}
         />
       </Card>
     </>

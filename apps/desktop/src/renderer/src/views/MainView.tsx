@@ -5671,9 +5671,7 @@ function MainWorkspace(): ReactElement {
   );
   const reactionRange = useMemo(
     () =>
-      showReactionEvents !== 'off' && isGroup
-        ? reactionTimeWindow(displayWires, anchoredToLatest)
-        : null,
+      showReactionEvents && isGroup ? reactionTimeWindow(displayWires, anchoredToLatest) : null,
     [showReactionEvents, isGroup, displayWires, anchoredToLatest],
   );
   const reactionEventsQuery = trpc.account.reactionEvents.listInRange.useQuery(
@@ -5683,15 +5681,11 @@ function MainWorkspace(): ReactElement {
       groupCode: selectedUid,
       minTime: reactionRange?.minTime ?? 0,
       maxTime: reactionRange?.maxTime ?? 0,
-      onlySelf: showReactionEvents === 'self',
+      onlySelf: false,
     },
     {
       enabled: Boolean(
-        showReactionEvents !== 'off' &&
-          isGroup &&
-          selectedUid &&
-          pinSession.binding &&
-          reactionRange,
+        showReactionEvents && isGroup && selectedUid && pinSession.binding && reactionRange,
       ),
       staleTime: 10_000,
       refetchOnWindowFocus: false,

@@ -11,7 +11,3 @@ export interface ReactionEventWire {
   targetSenderUin: string;
   targetIsSelf: boolean;
 }
-
-/** 聊天流「显示表情回应」分段设置。 */
-export const REACTION_EVENT_DISPLAY_MODES = ['off', 'self', 'all'] as const;
-export type ReactionEventDisplayMode = (typeof REACTION_EVENT_DISPLAY_MODES)[number];

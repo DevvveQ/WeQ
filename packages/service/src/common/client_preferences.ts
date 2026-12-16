@@ -35,8 +35,7 @@ export const CHAT_JUMP_MODE_KEYS = [
 export const STICKER_CLICK_MODES = ['insert', 'smart', 'send'] as const;
 export type StickerClickMode = (typeof STICKER_CLICK_MODES)[number];
 export const STICKER_CLICK_MODE_KEYS = ['stickerClickModeWide', 'stickerClickModeNarrow'] as const;
-export const REACTION_EVENT_DISPLAY_MODES = ['off', 'self', 'all'] as const;
-export type ReactionEventDisplayMode = (typeof REACTION_EVENT_DISPLAY_MODES)[number];
+const LEGACY_REACTION_EVENT_MODES = ['off', 'self', 'all'] as const;
 
 export const preferenceDefaults = {
   ...dataSaverBehaviorDefaults,
@@ -86,7 +85,7 @@ export const preferenceDefaults = {
   showMessageDate: false,
   showMessageSeq: false,
   showEmptyMessages: false,
-  showReactionEvents: 'off' as ReactionEventDisplayMode,
+  showReactionEvents: false,
   animateInlineFaces: true,
   groupConsecutiveMessages: false,
   showUnreadDivider: false,
@@ -264,9 +263,13 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = CHAT_JUMP_MODES.some((mode) => mode === entry);
     else if (STICKER_CLICK_MODE_KEYS.some((mode) => mode === key))
       valid = STICKER_CLICK_MODES.some((mode) => mode === entry);
-    else if (key === 'showReactionEvents')
-      valid = REACTION_EVENT_DISPLAY_MODES.some((mode) => mode === entry);
-    else if (Object.hasOwn(preferenceDefaults, key) || retiredUnreadPreferences.has(key))
+    else if (key === 'showReactionEvents') {
+      if (typeof entry === 'boolean') valid = true;
+      else if (LEGACY_REACTION_EVENT_MODES.some((mode) => mode === entry)) {
+        if (!Object.isFrozen(value)) value[key] = entry === 'all';
+        valid = true;
+      }
+    } else if (Object.hasOwn(preferenceDefaults, key) || retiredUnreadPreferences.has(key))
       valid = typeof entry === 'boolean';
     if (!valid) throw new Error(`无效的共享偏好：${key}`);
   }

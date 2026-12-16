@@ -172,7 +172,7 @@ export const CLIENT_SETTING_FIELDS = (
     ['quote-replies', 'swipeToQuote', 'swipe-to-quote', '左滑引用消息'],
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
     ['message-content', 'showEmptyMessages', 'show-empty-messages', '显示无正文消息'],
-    ['message-content', 'showReactionEvents', 'show-reaction-events', '显示表情回应'],
+    ['message-content', 'showReactionEvents', 'show-reaction-events', '显示他人表情回应动态'],
     ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
     ['message-content', 'showGroupMemberName', 'group-message-name', '显示群消息发送者名称'],
     ['message-content', 'showGroupMemberLevel', 'group-message-level', '显示群成员等级'],

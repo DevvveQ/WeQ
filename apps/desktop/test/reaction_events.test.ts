@@ -155,7 +155,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         },
       ],
       '70001',
-      'all',
+      true,
       range,
       true,
     );

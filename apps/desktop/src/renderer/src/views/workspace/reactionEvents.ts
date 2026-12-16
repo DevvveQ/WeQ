@@ -26,21 +26,20 @@ export function reactionTimeWindow(
   return { minTime: min, maxTime };
 }
 
-/** 合并历史查询与实时推送的表情回应事件，按 id 去重并按窗口范围与分段模式过滤。 */
+/** 合并历史查询与实时推送的表情回应事件，按 id 去重并按窗口范围过滤。 */
 export function combineReactionEvents(
   queried: readonly ReactionEventWire[] | undefined,
   live: readonly ReactionEventWire[],
   groupCode: string,
-  mode: 'off' | 'self' | 'all',
+  enabled: boolean,
   range: ReactionTimeWindow | null,
   anchoredToLatest = false,
 ): ReactionEventWire[] {
-  if (mode === 'off' || !groupCode || !range) return [];
+  if (!enabled || !groupCode || !range) return [];
   const byId = new Map<number, ReactionEventWire>();
   for (const list of [queried ?? [], live]) {
     for (const item of list) {
       if (item.groupCode !== groupCode) continue;
-      if (mode === 'self' && !item.targetIsSelf) continue;
       if (item.eventTime < range.minTime) continue;
       if (!anchoredToLatest && item.eventTime > range.maxTime) continue;
       byId.set(item.id, item);
