@@ -39,7 +39,7 @@ export function ReactionEventTip({
   const personName = createGrayTipNameResolver(conversation, message, user, fallbackNames);
   const selfIds = new Set(selfIdentityValues(user));
 
-  const operatorUid = data.operatorUid?.trim() || '';
+  const operatorUid = typeof data?.operatorUid === 'string' ? data.operatorUid.trim() : '';
   const operatorIsSelf = Boolean(operatorUid && isSelfIdentity(selfIds, operatorUid));
   const rawOperatorName = operatorUid
     ? operatorIsSelf
@@ -48,11 +48,12 @@ export function ReactionEventTip({
     : '';
   const operatorName = !isOpaqueFallback(rawOperatorName) ? rawOperatorName : '';
 
-  const targetUid = data.targetSenderUid?.trim() || '';
-  const targetUin = data.targetSenderUin?.trim() || '';
+  const targetUid = typeof data?.targetSenderUid === 'string' ? data.targetSenderUid.trim() : '';
+  const targetUin = typeof data?.targetSenderUin === 'string' ? data.targetSenderUin.trim() : '';
   const targetIdentities = [targetUid, targetUin].filter(Boolean);
   const targetIsSelf =
-    data.targetIsSelf || targetIdentities.some((identity) => isSelfIdentity(selfIds, identity));
+    Boolean(data?.targetIsSelf) ||
+    targetIdentities.some((identity) => isSelfIdentity(selfIds, identity));
   const rawTargetName = targetIsSelf
     ? SELF_LABEL
     : targetIdentities.length
@@ -60,9 +61,11 @@ export function ReactionEventTip({
       : '';
   const targetName = !isOpaqueFallback(rawTargetName) ? rawTargetName : '';
 
-  const targetSeq = Number.isSafeInteger(data.targetSeq) && data.targetSeq > 0 ? data.targetSeq : 0;
-  const faceId = Number(data.emojiCode);
-  const emojiType = data.emojiCode.length > 3 ? 2 : 1;
+  const targetSeq =
+    Number.isSafeInteger(data?.targetSeq) && data.targetSeq > 0 ? data.targetSeq : 0;
+  const emojiCode = typeof data?.emojiCode === 'string' ? data.emojiCode.trim() : '';
+  const faceId = emojiCode ? Number(emojiCode) : Number.NaN;
+  const emojiType = emojiCode.length > 3 ? 2 : 1;
 
   const messageLink = targetSeq ? (
     <button
@@ -93,7 +96,7 @@ export function ReactionEventTip({
       ) : (
         <span>有人</span>
       )}
-      {data.added ? (
+      {data?.added ? (
         <>
           <span>回应了</span>
           {targetName ? (
@@ -134,11 +137,11 @@ export function ReactionEventTip({
           <span>的回应：</span>
         </>
       )}
-      {Number.isInteger(faceId) ? (
+      {emojiCode && Number.isInteger(faceId) && faceId >= 0 ? (
         <FaceEmoji element={{ faceId, emojiType }} size="1.25em" className="inline align-middle" />
-      ) : (
-        <span>{data.emojiCode}</span>
-      )}
+      ) : emojiCode ? (
+        <span>{emojiCode}</span>
+      ) : null}
     </div>
   );
 }

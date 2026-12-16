@@ -1201,6 +1201,18 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       label,
       aliases,
       section: chatMessagePageFor(id),
+      ...(id === 'show-reaction-events'
+        ? {
+            // 全局页的「贴表情」沿用表情回应通知入口。
+            aliasesFrom: [
+              'message-display',
+              'message-content',
+              'chat-messages',
+              'chat-interaction',
+              'notification-badges',
+            ] as const,
+          }
+        : {}),
       from: (
         [
           'message-display',
