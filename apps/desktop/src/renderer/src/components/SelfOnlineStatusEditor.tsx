@@ -20,6 +20,14 @@ import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 import { FacePicker } from './compose/FacePicker';
 import { FaceEmoji } from './FaceEmoji';
 import { OnlineStatusIcon } from './OnlineStatus';
+import { BatteryStatusFields, WeatherStatusFields } from './OnlineStatusDetailsFields';
+import {
+  BATTERY_STATUS,
+  WEATHER_STATUS,
+  batteryPercent,
+  emptyWeatherDraft,
+  weatherStatusDetails,
+} from '../lib/onlineStatusDetails';
 import '../styles/qq-write.css';
 
 type SelfState = inferRouterOutputs<AppRouter>['account']['qqWrite']['selfState'];
@@ -78,6 +86,7 @@ export default function SelfOnlineStatusEditor({
       ) : null}
       {query.data ? (
         <StatusForm
+          binding={binding}
           initial={query.data}
           session={session}
           available={sameSource && session.available}
@@ -90,12 +99,14 @@ export default function SelfOnlineStatusEditor({
 }
 
 function StatusForm({
+  binding,
   initial,
   session,
   available,
   onSaved,
   refresh,
 }: {
+  binding: QQWriteBinding;
   initial: SelfState;
   session: ReturnType<typeof useQQWriteSession>;
   available: boolean;
@@ -130,6 +141,9 @@ function StatusForm({
       });
   }, [readBase, readExtended, readWording, readFaceId]);
   const [choosingFace, setChoosingFace] = useState(false);
+  const [battery, setBattery] = useState({ percent: '100', charging: false });
+  const [weather, setWeather] = useState(emptyWeatherDraft);
+  const [weatherLoading, setWeatherLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(true);
@@ -176,9 +190,15 @@ function StatusForm({
   const mutation = trpc.account.qqWrite.onlineStatus.useMutation();
   const effectiveExtended = base === 10 ? extended : 0;
   const isCustom = base === 10 && extended === 2000;
+  const isBattery = effectiveExtended === BATTERY_STATUS;
+  const isWeather = effectiveExtended === WEATHER_STATUS;
+  const percent = isBattery ? batteryPercent(battery.percent) : undefined;
+  const weatherDetails = isWeather ? weatherStatusDetails(weather) : undefined;
   const valid =
     base !== null &&
     initial.statusOptions.some((option) => option.value === base) &&
+    (!isBattery || percent !== undefined) &&
+    (!isWeather || (weatherDetails !== undefined && !weatherLoading)) &&
     (!isCustom || (wording.trim().length > 0 && selectedFace !== undefined));
   async function save() {
     if (disabled || !valid || base === null || running.current) return;
@@ -190,15 +210,28 @@ function StatusForm({
       extStatus: effectiveExtended,
       ...(isCustom ? { custom: { faceId: faceId!, faceType: 1, wording } } : {}),
     };
+    const details =
+      isBattery && percent !== undefined
+        ? { kind: 'battery' as const, value: { percent, charging: battery.charging } }
+        : weatherDetails
+          ? {
+              kind: 'weather' as const,
+              value: {
+                ...weatherDetails,
+                observedAt: weather.observedAt ?? Math.floor(Date.now() / 1000),
+              },
+            }
+          : undefined;
     try {
       const binding = session.binding;
       if (!binding) return;
       const saved = await session.run(
-        (current) => mutation.mutateAsync({ ...current, ...desired }),
+        (current) =>
+          mutation.mutateAsync({ ...current, ...desired, ...(details ? { details } : {}) }),
         refresh,
         {
           requireReadback: true,
-          readbackSuccessText: '在线状态已更新',
+          readbackSuccessText: details ? '在线状态已更新，详情已提交' : '在线状态已更新',
           readback: () =>
             client.account.qqWrite.selfStatusReadback.query({ ...binding, ...desired }),
         },
@@ -228,7 +261,10 @@ function StatusForm({
             className="weq-qq-write-input"
             value={base ?? ''}
             renderOptionIcon={baseStatusIcon}
-            onChange={(event) => updateDraft({ base: Number(event.target.value) })}
+            onChange={(event) => {
+              updateDraft({ base: Number(event.target.value) });
+              setWeatherLoading(false);
+            }}
           >
             <option value="" data-placeholder disabled>
               选择在线状态
@@ -252,6 +288,7 @@ function StatusForm({
           onClick={() => {
             updateDraft({ base: 10, extended: isCustom ? 0 : 2000 });
             setChoosingFace(false);
+            setWeatherLoading(false);
           }}
         >
           <SmilePlus size={15} className="weq-self-status-custom-icon" aria-hidden="true" />
@@ -328,10 +365,17 @@ function StatusForm({
               onChange={(event) => {
                 updateDraft({ extended: Number(event.target.value) });
                 setChoosingFace(false);
+                setWeatherLoading(false);
               }}
             >
               <option value={0}>无扩展状态</option>
               <option value={2000}>自定义状态</option>
+              {!presets.data?.some(({ value }) => value === BATTERY_STATUS) ? (
+                <option value={BATTERY_STATUS}>我的电量</option>
+              ) : null}
+              {!presets.data?.some(({ value }) => value === WEATHER_STATUS) ? (
+                <option value={WEATHER_STATUS}>今日天气</option>
+              ) : null}
               {(presets.data ?? [])
                 .filter((option) => option.value !== 0 && option.value !== 2000)
                 .map((option) => (
@@ -341,11 +385,35 @@ function StatusForm({
                 ))}
               {extended !== 0 &&
               extended !== 2000 &&
+              extended !== BATTERY_STATUS &&
+              extended !== WEATHER_STATUS &&
               !presets.data?.some((option) => option.value === extended) ? (
                 <option value={extended}>未识别（{extended}）</option>
               ) : null}
             </FormSelect>
           </label>
+        ) : null}
+        {isBattery ? (
+          <BatteryStatusFields
+            value={battery.percent}
+            charging={battery.charging}
+            onChange={(percent, charging) => {
+              dirty.current = true;
+              setBattery({ percent, charging });
+            }}
+          />
+        ) : null}
+        {isWeather ? (
+          <WeatherStatusFields
+            binding={binding}
+            draft={weather}
+            onChange={(patch) => {
+              dirty.current = true;
+              setWeather((current) => ({ ...current, ...patch }));
+            }}
+            loading={weatherLoading}
+            onLoading={setWeatherLoading}
+          />
         ) : null}
       </fieldset>
       {presets.error ? <p role="alert">扩展状态读取失败：{presets.error.message}</p> : null}

@@ -3,7 +3,8 @@ import type { AccountServices } from '../../context/app_context';
 import { procedure as baseProcedure, router } from '../trpc';
 import { groupMemberToWire, userProfileToWire } from '../serde';
 import { QQ_REGIONS, QQ_PROFESSIONS } from '@weqbot/protocol';
-import { PROFILE_DISPLAY_KEYS } from '@weqbot/protocol';
+import { BATTERY_STATUS, PROFILE_DISPLAY_KEYS, WEATHER_STATUS } from '@weqbot/protocol';
+import { fetchStatusWeather } from '@weq/service';
 
 const binding = z.object({
   expectedAccountUin: z.string().min(1),
@@ -20,6 +21,35 @@ const onlineStatusInput = binding.extend({
   batteryStatus: uint32.optional(),
   custom: z.object({ faceId: uint32, faceType: uint32, wording: z.string().max(1024) }).optional(),
 });
+const statusDetails = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('battery'),
+    value: z.object({ percent: z.number().int().min(0).max(100), charging: z.boolean() }),
+  }),
+  z.object({
+    kind: z.literal('weather'),
+    value: z.object({
+      condition: z.string().trim().min(1).max(24),
+      conditionCode: z.string().trim().min(1).max(16),
+      regionCode: z.number().int().min(100000).max(999999),
+      observedAt: uint32.positive(),
+      city: z.string().trim().min(1).max(32),
+      district: z.string().trim().max(32),
+      temperature: z.number().int().min(-999).max(999),
+      tip: z.string().trim().max(120),
+    }),
+  }),
+]);
+const onlineStatusWriteInput = onlineStatusInput
+  .extend({ details: statusDetails.optional() })
+  .refine(
+    ({ details, status, extStatus, custom }) =>
+      !details ||
+      (status === 10 &&
+        !custom &&
+        extStatus === (details.kind === 'battery' ? BATTERY_STATUS : WEATHER_STATUS)),
+    { message: '状态详情与所选在线状态不匹配', path: ['details'] },
+  );
 
 export type QQWriteBinding = z.infer<typeof binding>;
 
@@ -528,9 +558,27 @@ export function createQQWriteRouter(
         services.profile.invalidateSelfProfile();
         return result;
       }),
-    onlineStatus: procedure
-      .input(onlineStatusInput)
-      .mutation(({ input }) => resolve(input).accountWrite.onlineStatus(input)),
+    onlineStatus: procedure.input(onlineStatusWriteInput).mutation(({ input }) => {
+      const services = resolve(input);
+      return services.accountWrite.onlineStatus(input, () => {
+        assertWritable?.(input);
+        if (resolve(input) !== services) throw new Error('账号已切换，请重新操作');
+      });
+    }),
+    statusWeather: procedure
+      .input(
+        binding.extend({
+          province: z.string().trim().min(1).max(32),
+          city: z.string().trim().min(1).max(32),
+          district: z.string().trim().max(32),
+        }),
+      )
+      .query(async ({ input }) => {
+        const services = read(input);
+        const weather = await fetchStatusWeather(input);
+        if (read(input) !== services) throw new Error('账号已切换，请重新查询天气');
+        return weather;
+      }),
     selfStatusReadback: procedure.input(onlineStatusInput).query(async ({ input }) => {
       const services = resolve(input);
       const matched = await services.onlineStatus.confirmSelfStatus(input);

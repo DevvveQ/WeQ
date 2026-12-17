@@ -4,6 +4,7 @@ import type { ContactMetricsService } from './contact_metrics';
 import { SelfProfileDisplayService } from './profile_display';
 import { ProfileInteractionWrites } from './profile_interactions';
 import {
+  BATTERY_STATUS,
   ClearFriendRemark,
   DeleteFriend,
   FetchStrangerRemarks,
@@ -35,7 +36,10 @@ import {
   UpdateFriendCategories,
   DeleteFriendCategory,
   SetSelfProfile,
+  SetBusinessInfo,
   SetOnlineStatus,
+  SyncBusinessInfo,
+  WEATHER_STATUS,
   setSelfAvatar,
   setGroupAvatar,
   type PacketNative,
@@ -43,6 +47,8 @@ import {
   type GroupMessagePolicy,
   type SelfProfilePatch,
   type SetOnlineStatusParams,
+  type BatteryStatusDetails,
+  type WeatherStatusDetails,
 } from '@weqbot/protocol';
 
 export interface AccountWriteIdentity {
@@ -66,6 +72,12 @@ export interface AccountWriteOutcome {
   /** confirmed 仅表示服务端确认了目标和值，不代表 QQ 本地缓存已经刷新。 */
   state: 'confirmed' | 'accepted' | 'unconfirmed' | 'unchanged';
 }
+
+export type OnlineStatusWriteParams = SetOnlineStatusParams & {
+  details?:
+    | { kind: 'battery'; value: BatteryStatusDetails }
+    | { kind: 'weather'; value: WeatherStatusDetails };
+};
 
 const ONLINE_PERSON_CACHE_MS = 5 * 60_000;
 const ONLINE_PERSON_ERROR_COOLDOWN_MS = 60_000;
@@ -102,6 +114,7 @@ export class AccountWriteService {
     promise: Promise<Map<string, StrangerRemarkItem>>;
   };
   private strangerRemarksVersion = 0;
+  private writingOnlineStatus = false;
   constructor(
     private readonly nt: PacketNative,
     private readonly identity: AccountWriteIdentity,
@@ -830,9 +843,43 @@ export class AccountWriteService {
     return { state: 'accepted' };
   }
 
-  async onlineStatus(params: SetOnlineStatusParams): Promise<AccountWriteOutcome> {
-    await SetOnlineStatus.invoke(this.nt, this.resolvePid(), params);
-    return { state: 'accepted' };
+  async onlineStatus(
+    { details, ...params }: OnlineStatusWriteParams,
+    assertCurrentAccount?: () => void,
+  ): Promise<AccountWriteOutcome> {
+    if (this.writingOnlineStatus) throw new Error('在线状态正在保存，请稍后再试');
+    const pid = this.resolvePid();
+    if (details) {
+      const extStatus = details.kind === 'battery' ? BATTERY_STATUS : WEATHER_STATUS;
+      if (params.status !== 10 || params.extStatus !== extStatus || params.custom)
+        throw new Error('状态详情与所选在线状态不匹配');
+      if (details.kind === 'battery') SyncBusinessInfo.serialize(details.value);
+      else SetBusinessInfo.serialize(details.value);
+    }
+    this.writingOnlineStatus = true;
+    try {
+      await SetOnlineStatus.invoke(this.nt, pid, {
+        ...params,
+        ...(details?.kind === 'battery' ? { batteryStatus: details.value.percent } : {}),
+      });
+      if (details) {
+        try {
+          assertCurrentAccount?.();
+          this.assertCurrentPid(pid);
+          if (details.kind === 'battery')
+            await SyncBusinessInfo.invoke(this.nt, pid, details.value);
+          else await SetBusinessInfo.invoke(this.nt, pid, details.value);
+        } catch (cause) {
+          throw new Error(
+            `QQ 已受理状态切换，详情提交未完成：${cause instanceof Error ? cause.message : String(cause)}`,
+            { cause },
+          );
+        }
+      }
+      return { state: 'accepted' };
+    } finally {
+      this.writingOnlineStatus = false;
+    }
   }
 
   async selfAvatar(source: string): Promise<AccountWriteOutcome> {

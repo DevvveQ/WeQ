@@ -7,11 +7,15 @@ import {
   SetGroupMessagePolicy,
   GetFriendSnsPage,
   MoveFriendCategory,
+  SetOnlineStatus,
+  SyncBusinessInfo,
 } from '@weqbot/protocol';
 import { AccountWriteService, type AccountWriteIdentity } from '../src/account/account_write';
 import { OnlineStatusService, OnlineType, ONLINE_TYPE_NAMES } from '../src/account/online_status';
 
-function fixture() {
+function fixture(
+  sendPacket = async (_pid: number, _cmd: string, _body: Buffer) => Buffer.alloc(0),
+) {
   const calls: Array<{ command: number; sub: number; body: Buffer }> = [];
   let live = true;
   let categoryId = 0;
@@ -81,7 +85,7 @@ function fixture() {
           return Buffer.from(encode(SetGroupMessagePolicy.respSchema, { body: { groupId: 123 } }));
         return Buffer.alloc(0);
       },
-      sendPacket: async () => Buffer.alloc(0),
+      sendPacket,
     },
     identity,
     () => {
@@ -100,6 +104,49 @@ function fixture() {
 }
 
 describe('账号写操作编排', () => {
+  it('电量先切换桌面状态，再同步包含充电标志的手机电量', async () => {
+    const calls: Array<{ cmd: string; body: Buffer }> = [];
+    const { service } = fixture(async (_pid, cmd, body) => {
+      calls.push({ cmd, body });
+      return Buffer.from('0800', 'hex');
+    });
+    await expect(
+      service.onlineStatus({
+        status: 10,
+        extStatus: 1000,
+        details: { kind: 'battery', value: { percent: 42, charging: true } },
+      }),
+    ).resolves.toEqual({ state: 'accepted' });
+    expect(calls.map(({ cmd }) => cmd)).toEqual([SetOnlineStatus.cmd, SyncBusinessInfo.cmd]);
+    expect(decode(SetOnlineStatus.reqSchema, calls[0]!.body)).toEqual({
+      status: 10,
+      extStatus: 1000,
+      batteryStatus: 42,
+    });
+    expect(decode(SyncBusinessInfo.reqSchema, calls[1]!.body)).toEqual({
+      status: 11,
+      extStatus: 1000,
+      battery: 170,
+    });
+  });
+
+  it('状态切换后账号失效时终止详情发送并报告部分成功', async () => {
+    const calls: string[] = [];
+    const f = fixture(async (_pid, cmd) => {
+      calls.push(cmd);
+      f.close();
+      return Buffer.from('0800', 'hex');
+    });
+    await expect(
+      f.service.onlineStatus({
+        status: 10,
+        extStatus: 1000,
+        details: { kind: 'battery', value: { percent: 42, charging: true } },
+      }),
+    ).rejects.toThrow(/已受理状态切换.*账号已切换/);
+    expect(calls).toEqual([SetOnlineStatus.cmd]);
+  });
+
   it('可编辑状态沿用读取侧的枚举，不把离线混成状态设置', () => {
     const options = OnlineStatusService.prototype.editableStatuses();
     expect(options).not.toContainEqual({
