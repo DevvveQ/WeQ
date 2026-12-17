@@ -100,6 +100,7 @@ export function ChatMainContent({
   onDeleteMessage,
   onDismissUnsentMessage,
   onStartOutgoingMessage,
+  onCancelOutgoingMessage,
   onOpenGroupAlbums,
   onOpenGroupFiles,
   onOpenGroupAnnouncements,
@@ -207,6 +208,7 @@ export function ChatMainContent({
   | 'onDeleteMessage'
   | 'onDismissUnsentMessage'
   | 'onStartOutgoingMessage'
+  | 'onCancelOutgoingMessage'
   | 'onOpenGroupAlbums'
   | 'onOpenGroupFiles'
   | 'onOpenGroupAnnouncements'
@@ -428,6 +430,7 @@ export function ChatMainContent({
       onDeleteMessage={onDeleteMessage}
       onDismissUnsentMessage={onDismissUnsentMessage}
       onStartOutgoingMessage={onStartOutgoingMessage}
+      onCancelOutgoingMessage={onCancelOutgoingMessage}
       onOpenGroupAlbums={onOpenGroupAlbums}
       onOpenGroupFiles={onOpenGroupFiles}
       onOpenGroupAnnouncements={onOpenGroupAnnouncements}

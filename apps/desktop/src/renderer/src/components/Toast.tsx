@@ -1,11 +1,22 @@
 import { NumericText } from './NumericText';
 import { preciseTimeFormatter as eventTimeFormatter } from '@weq/time';
 import { prefersReducedMotion, surfaceMotionTiming } from '../lib/surfaceMotion';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  Component,
+  useEffect,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useNotificationPolicy } from '../lib/notificationPolicy';
 import { useWorkspaceMenu } from '../state/workspaceMenu';
 import { taskNotificationPresented } from '../lib/taskNotificationPresentation';
+import { allowsLayoutMotion, RowLayoutMotion } from '../lib/layoutMotion';
 import { openNotificationSource } from '../lib/notificationNavigation.shared';
 import type { NotificationSource } from '../lib/notificationNavigation';
 import { version } from '../../../../package.json';
@@ -104,17 +115,14 @@ function sameActionValue(left: unknown, right: unknown): boolean {
 function ToastRow({
   toast,
   hidePreview,
+  visible,
   ownerDocument,
 }: {
   toast: Toast;
   hidePreview: boolean;
+  visible: boolean;
   ownerDocument: Document;
 }): ReactElement {
-  const enabled = useNotificationPolicy((state) => state.events[toast.event ?? 'success'].banner);
-  const presented = useWorkspaceMenu((state) =>
-    taskNotificationPresented(toast.event, toast.source, state.taskPanelScope, toast.taskId),
-  );
-  const visible = enabled && !presented;
   const dismiss = useToast((s) => s.dismiss);
   const remove = useToast((s) => s.remove);
   const update = useToast((s) => s.update);
@@ -261,7 +269,10 @@ function ToastRow({
   const ExtraActionIcon = ACTION_ICONS[extraAction?.icon ?? sourceActionIcon(extraAction?.source)];
 
   return (
-    <div className={`weq-toast-slot${leaving ? ' is-leaving' : shown ? '' : ' is-entering'}`}>
+    <div
+      className={`weq-toast-slot${leaving ? ' is-leaving' : shown ? '' : ' is-entering'}`}
+      data-toast-id={toast.id}
+    >
       <div
         ref={card}
         hidden={!visible}
@@ -412,6 +423,73 @@ function ToastRow({
   );
 }
 
+type ToastStackMotionProps = {
+  stackRef: RefObject<HTMLDivElement | null>;
+  syncScroll: () => void;
+  children: ReactNode;
+};
+
+/**
+ * 兜底立即移除或原地更新后的剩余横幅：先记下旧位置，DOM 更新后把位移补成 FLIP 动画。
+ * 正常退场仍走槽位的网格收拢；走这条路径的横幅已立即从布局中消失。
+ */
+class ToastStackMotion extends Component<ToastStackMotionProps> {
+  private node: HTMLDivElement | null = null;
+  private readonly motion = new RowLayoutMotion();
+
+  override getSnapshotBeforeUpdate() {
+    const node = this.node;
+    if (!node || !allowsLayoutMotion(node)) return null;
+    const tops = new Map<string, number>();
+    for (const slot of node.querySelectorAll<HTMLElement>('.weq-toast-slot[data-toast-id]')) {
+      const rect = slot.getBoundingClientRect();
+      if (rect.height > 0) tops.set(slot.dataset.toastId!, rect.top);
+    }
+    return tops;
+  }
+
+  override componentDidUpdate(
+    _previous: ToastStackMotionProps,
+    _state: unknown,
+    snapshot: Map<string, number> | null,
+  ) {
+    this.props.syncScroll();
+    const node = this.node;
+    if (!node || !snapshot) return;
+    const moved: Array<{ element: HTMLElement; offset: number }> = [];
+    for (const slot of node.querySelectorAll<HTMLElement>('.weq-toast-slot[data-toast-id]')) {
+      const previousTop = snapshot.get(slot.dataset.toastId!);
+      if (previousTop === undefined) continue;
+      const rect = slot.getBoundingClientRect();
+      if (rect.height === 0) continue;
+      const offset = previousTop - rect.top;
+      if (Math.abs(offset) >= 1) moved.push({ element: slot, offset });
+    }
+    if (!moved.length) return;
+    this.motion.stop();
+    for (const { element, offset } of moved)
+      this.motion.shift(element, offset, Number.POSITIVE_INFINITY);
+  }
+
+  override componentWillUnmount() {
+    this.motion.stop();
+  }
+
+  override render() {
+    return (
+      <div
+        className="weq-toast-stack"
+        ref={(node) => {
+          this.node = node;
+          this.props.stackRef.current = node;
+        }}
+      >
+        {this.props.children}
+      </div>
+    );
+  }
+}
+
 /** 每个窗口挂载一次，提示从标题栏下方向下排列。 */
 export function ToastHost({
   ownerDocument,
@@ -428,6 +506,9 @@ export function ToastHost({
   const layer = useToastLayer();
   const locked = useAppLock((s) => s.locked);
   const privacy = useClientPreferences(() => preferenceValue('privacyMode') === true);
+  const notificationEvents = useNotificationPolicy((s) => s.events);
+  const taskPanelScope = useWorkspaceMenu((s) => s.taskPanelScope);
+  const taskScope = useWorkspaceMenu((s) => s.taskScope);
   const direction = useClientPreferences(() =>
     normalizeToastDirection(preferenceValue('toastDirection')),
   );
@@ -437,6 +518,16 @@ export function ToastHost({
   const follow = useRef(true);
   const lastScrollTop = useRef(0);
   const hasToasts = toasts.length > 0;
+  // 最新一条贴着所在角落：右上角最新在上，右下角最新在下。
+  const orderedToasts = bottomToTop ? toasts : toasts.toReversed();
+  const scrollToLatest = useCallback(() => {
+    const scroll = host.current;
+    const content = stack.current;
+    if (!scroll || !content) return;
+    if (!follow.current) return;
+    scroll.scrollTop = bottomToTop ? scroll.scrollHeight : 0;
+    lastScrollTop.current = scroll.scrollTop;
+  }, [bottomToTop]);
   useEffect(() => {
     if (hostDocument === document) return;
     return () => useToast.getState().clearDocument(hostDocument);
@@ -450,16 +541,11 @@ export function ToastHost({
       return;
     }
     // 列表高度变化时，已经在最新端的视口继续跟随最新横幅。
-    const scrollToLatest = () => {
-      if (!follow.current) return;
-      scroll.scrollTop = bottomToTop ? 0 : scroll.scrollHeight;
-      lastScrollTop.current = scroll.scrollTop;
-    };
     scrollToLatest();
     const resize = new ResizeObserver(scrollToLatest);
     resize.observe(content);
     return () => resize.disconnect();
-  }, [hasToasts, bottomToTop]);
+  }, [hasToasts, bottomToTop, scrollToLatest]);
   if (!hasToasts) return null;
   const content = (
     <div
@@ -478,20 +564,30 @@ export function ToastHost({
         if (element.scrollTop === lastScrollTop.current) return;
         lastScrollTop.current = element.scrollTop;
         follow.current = bottomToTop
-          ? element.scrollTop <= 8
-          : element.scrollHeight - element.scrollTop - element.clientHeight <= 8;
+          ? element.scrollHeight - element.scrollTop - element.clientHeight <= 8
+          : element.scrollTop <= 8;
       }}
     >
-      <div className="weq-toast-stack" ref={stack}>
-        {toasts.map((t) => (
-          <ToastRow
-            key={t.id}
-            toast={t}
-            hidePreview={locked || privacy}
-            ownerDocument={hostDocument}
-          />
-        ))}
-      </div>
+      <ToastStackMotion stackRef={stack} syncScroll={scrollToLatest}>
+        {orderedToasts.map((t) => {
+          const visible =
+            notificationEvents[t.event ?? 'success'].banner &&
+            !(
+              taskPanelScope &&
+              (t.source?.binding || taskScope === taskPanelScope) &&
+              taskNotificationPresented(t.event, t.source, taskPanelScope, t.taskId)
+            );
+          return (
+            <ToastRow
+              key={t.id}
+              toast={t}
+              hidePreview={locked || privacy}
+              visible={visible}
+              ownerDocument={hostDocument}
+            />
+          );
+        })}
+      </ToastStackMotion>
     </div>
   );
   return hostDocument === document ? content : createPortal(content, hostDocument.body);

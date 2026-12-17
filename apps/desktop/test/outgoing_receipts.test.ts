@@ -8,6 +8,8 @@ vi.mock('../src/main/ipc/trpc', async () => {
 });
 import {
   OutgoingReceipts,
+  OutgoingControls,
+  outgoingSubmission,
   outgoingProcedure,
   outgoingRouter,
 } from '../src/main/ipc/outgoing_receipts';
@@ -67,4 +69,45 @@ it('回执重放有数量和时效上限', () => {
   const expired = vi.fn();
   store.subscribe(channel, expired)();
   expect(expired).not.toHaveBeenCalled();
+});
+
+it('取消按尝试与账号隔离，提交前可取消，已提交不能取消', () => {
+  const controls = new OutgoingControls();
+  const id = crypto.randomUUID();
+  controls.begin(id, 'scope');
+  expect(controls.cancel(id, 'other')).toBe('missing');
+  expect(controls.cancel(id, 'scope')).toBe('cancelled');
+  expect(controls.cancel(id, 'scope')).toBe('cancelled');
+  expect(() => controls.check(id)).toThrow('已取消发送');
+  const next = crypto.randomUUID();
+  controls.begin(next, 'scope');
+  controls.submitted(next);
+  expect(controls.cancel(next, 'scope')).toBe('submitted');
+  controls.finish(next);
+  expect(controls.cancel(next, 'scope')).toBe('submitted');
+});
+
+it('闪传卡片已提交时可停止后台上传，但不撤回卡片', () => {
+  const controls = new OutgoingControls();
+  const id = crypto.randomUUID();
+  controls.begin(id, 'scope');
+  controls.submitted(id);
+  controls.upload(id, true);
+  controls.finish(id);
+  expect(controls.cancel(id, 'scope')).toBe('upload-stopped');
+  expect(() => controls.check(id)).toThrow('已取消发送');
+  expect(outgoingSubmission('OidbSvcTrpcTcp.0x93d7_1')).toBe(true);
+  expect(outgoingSubmission('OidbSvcTrpcTcp.0x93cf_0')).toBe(false);
+  expect(outgoingSubmission('OidbSvcTrpcTcp.0x6d9_4')).toBe(true);
+  expect(outgoingSubmission('MessageSvc.PbSendMsg')).toBe(true);
+});
+
+it('取消早于请求到达时，迟到的同次尝试不能发送', () => {
+  const controls = new OutgoingControls();
+  const id = crypto.randomUUID();
+  expect(controls.cancel(id, 'scope')).toBe('cancelled');
+  expect(controls.begin(id, 'scope').aborted).toBe(true);
+  expect(() => controls.check(id)).toThrow('已取消发送');
+  controls.finish(id);
+  expect(controls.cancel(id, 'scope')).toBe('cancelled');
 });

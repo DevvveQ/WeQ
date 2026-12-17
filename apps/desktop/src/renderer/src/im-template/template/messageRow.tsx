@@ -28,7 +28,7 @@ import { SystemMessageContent } from '../../components/MessageProvenance';
 import type { ReactionInteraction } from '../../components/SetEmojiReactions';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
-import { type GrayTipMatch, grayTipOf } from './messageRow.shared';
+import { type GrayTipMatch, grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
 import type { MessageGroupPosition } from './chatTimelineModel';
 
 /**
@@ -223,7 +223,7 @@ export const MessageRow = memo(function MessageRow({
   textResult?: ReactNode;
   textResultRevision?: unknown;
   grayTipClassName?: string;
-}): ReactElement {
+}): ReactElement | null {
   recordMessageCounter('rowRenders');
   const reactions = useMemo(
     () =>
@@ -245,6 +245,8 @@ export const MessageRow = memo(function MessageRow({
     ],
   );
   const gt = grayTipOf(message);
+  // 触发器补进的「已拦截」灰条只服务本机 QQ；WeQ 原消息已有撤回标记，不再重复显示。
+  if (isAntiRecallInterceptTip(message)) return null;
   if (gt) {
     return (
       // 右鍵菜单与普通消息同一入口（聊天区靠它弹「复制 / 删除 / 多选」），

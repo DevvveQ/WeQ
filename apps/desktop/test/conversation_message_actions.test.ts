@@ -11,6 +11,9 @@ import { useContentExportRequest } from '../src/renderer/src/state/contentSelect
 vi.mock('../src/renderer/src/components/OverlayLayer', () => ({
   OverlayLayer: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock('../src/renderer/src/trpc/client', () => ({
+  trpc: { account: {} },
+}));
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true));
 afterEach(() => vi.unstubAllGlobals());
 

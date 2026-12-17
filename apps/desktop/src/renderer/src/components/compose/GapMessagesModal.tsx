@@ -47,7 +47,7 @@ import {
   messageTimelineSpacing,
 } from '../../im-template/template/chatTimelineModel';
 import { messageGapCount } from '../../im-template/template/messageGap.shared';
-import { grayTipOf } from '../../im-template/template/messageRow.shared';
+import { grayTipOf, isAntiRecallInterceptTip } from '../../im-template/template/messageRow.shared';
 import { resolveMessageSender } from '../../im-template/template/conversationDisplay';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
 import type { Conversation, Message, User } from '../../im-template/template/types';
@@ -258,7 +258,11 @@ export function GapMessagesModal({
     [hiddenIds, preview, conversation.id],
   );
   const visibleMessages = useMemo(
-    () => (hidden.size ? messages.filter(({ id }) => !hidden.has(deletionIdentity(id))) : messages),
+    () =>
+      (hidden.size
+        ? messages.filter(({ id }) => !hidden.has(deletionIdentity(id)))
+        : messages
+      ).filter((message) => !isAntiRecallInterceptTip(message)),
     [messages, hidden],
   );
   const pickedMessages = selection

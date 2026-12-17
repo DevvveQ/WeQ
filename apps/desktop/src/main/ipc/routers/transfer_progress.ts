@@ -96,6 +96,7 @@ export function updateFlashUpload(
   received?: number,
   total?: number,
   shortCode?: string,
+  outgoingId?: string,
 ) {
   for (const alias of [fileset, ...(shortCode ? [shortCode] : [])]) {
     const key = flashFilesetTransferTarget(alias, 'upload');
@@ -111,6 +112,13 @@ export function updateFlashUpload(
       setTimeout(() => setTransfer(services, 'upload', key), 5 * 60_000).unref();
     }
   }
+  if (outgoingId)
+    setTransfer(
+      services,
+      'upload',
+      outgoingId,
+      phase === 'done' ? undefined : { phase, received, total },
+    );
 }
 
 function snapshot(services: AccountServices): ActiveTransfer[] {

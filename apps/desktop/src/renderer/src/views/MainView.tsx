@@ -288,7 +288,8 @@ import {
   type OutgoingRemoval,
 } from '../lib/localOutgoing';
 import { useFailedOutgoingRemoval } from '../hooks/useFailedOutgoingRemoval';
-import { OutgoingQueue } from '../lib/outgoingQueue';
+import { OutgoingQueue, outgoingBlocksQueue } from '../lib/outgoingQueue';
+import { outgoingCancelled } from '../lib/outgoingCancellation';
 import { outgoingMediaSend, useOutgoingTransferTasks } from '../hooks/useOutgoingTransferTasks';
 import { newOutgoingRequestId, useOutgoingReceipts } from '../hooks/useOutgoingReceipts';
 import { useTransferActivity } from '../lib/transferActivity';
@@ -2276,10 +2277,31 @@ function MainWorkspace(): ReactElement {
     recentContactsData,
   );
   const outgoingQueue = useRef(new OutgoingQueue());
+  const outgoingActive = useRef(new Map<string, AbortController>());
+  const beginOutgoing = useCallback((id: string): AbortController => {
+    const previous = outgoingActive.current.get(id);
+    if (previous && !previous.signal.aborted) return previous;
+    const controller = new AbortController();
+    outgoingActive.current.set(id, controller);
+    return controller;
+  }, []);
+
+  const finishOutgoing = useCallback((id: string, controller: AbortController) => {
+    if (outgoingActive.current.get(id) === controller) outgoingActive.current.delete(id);
+  }, []);
+
+  const removeOutgoing = useCallback((id: string) => {
+    setOptimisticMessages((rows) => rows.filter((row) => row.id !== id));
+    setOptimisticArks((rows) => rows.filter((row) => row.id !== id));
+    setOptimisticForwards((rows) => rows.filter((row) => row.id !== id));
+  }, []);
+
   const composerPreviewReleases = useRef(new Map<string, (() => void)[]>());
   useEffect(() => {
     return () => {
       outgoingQueue.current.clear();
+      for (const controller of outgoingActive.current.values()) controller.abort();
+      outgoingActive.current.clear();
     };
   }, [messageScope]);
   useEffect(() => {
@@ -4223,6 +4245,7 @@ function MainWorkspace(): ReactElement {
       const title = draft.title || draftTitle(draft.nodes);
       const preview = draftCardPreview(draft);
       const optimisticId = `optimistic-${mfId('of')}`;
+      const controller = beginOutgoing(optimisticId);
       setOptimisticForwards((current) => [
         ...current,
         {
@@ -4269,6 +4292,7 @@ function MainWorkspace(): ReactElement {
           );
           return sent && 'outcome' in sent ? sent.outcome : null;
         };
+        controller.signal.throwIfAborted();
         const outcome = hasChatFiles(nodes)
           ? await forwardWithFiles()
           : await client.account.sendForward.mutate({ ...request, ...content });
@@ -4313,6 +4337,10 @@ function MainWorkspace(): ReactElement {
         }
         return { seq: cardKeys.seq };
       } catch (error) {
+        if (outgoingCancelled(error) || controller.signal.aborted) {
+          removeOutgoing(optimisticId);
+          throw error;
+        }
         if (!(error instanceof MergeForwardUnconfirmed))
           patch({ state: 'failed', error: error instanceof Error ? error.message : String(error) });
         if (!taskFeedback)
@@ -4322,6 +4350,8 @@ function MainWorkspace(): ReactElement {
             detail: error instanceof Error ? error.message : String(error),
           });
         throw error;
+      } finally {
+        finishOutgoing(optimisticId, controller);
       }
     },
     [
@@ -4332,6 +4362,9 @@ function MainWorkspace(): ReactElement {
       outgoingReceipt,
       configId,
       messageScopeRef,
+      beginOutgoing,
+      finishOutgoing,
+      removeOutgoing,
     ],
   );
 
@@ -6284,7 +6317,44 @@ function MainWorkspace(): ReactElement {
     optimisticMessages,
     pinSession.binding,
     messagesTabActive && readViewportActive ? selectedConversation?.id : undefined,
+    (id, convId) => {
+      const message = optimisticMessages.find((row) => row.id === id && row.convId === convId);
+      if (message)
+        void cancelOutgoing({
+          id,
+          conversationId: convId,
+          optimistic: message.state,
+          outgoingUpload: message.outgoingUpload,
+        } as Message);
+    },
   );
+  useEffect(() => {
+    if (!transferActivity) return;
+    const cleanups: (() => void)[] = [];
+    for (const row of optimisticMessages) {
+      if (!row.outgoingUpload || !row.transferId) continue;
+      const id = row.transferId;
+      let seen = Boolean(transferActivity.get(id));
+      const clear = () =>
+        setOptimisticMessages((rows) =>
+          rows.map((item) => (item.id === row.id ? { ...item, outgoingUpload: false } : item)),
+        );
+      const stop = transferActivity.subscribe(id, () => {
+        if (transferActivity.get(id)) seen = true;
+        else if (seen) clear();
+      });
+      const timer = window.setTimeout(() => {
+        if (!transferActivity.get(id)) clear();
+      }, 2000);
+      cleanups.push(() => {
+        stop();
+        window.clearTimeout(timer);
+      });
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [optimisticMessages, transferActivity]);
   const readPolicy = useRef({ readSettingsReady, readThroughViewport, readViewportActive });
   readPolicy.current = { readSettingsReady, readThroughViewport, readViewportActive };
   const applyUnreadRows = useCallback(
@@ -9002,6 +9072,63 @@ function MainWorkspace(): ReactElement {
     return created.length ? next : locals;
   }
 
+  async function cancelOutgoing(message: Message): Promise<void> {
+    const binding = pinSession.binding;
+    if (!binding) return;
+    if (message.optimistic === 'queued') {
+      if (!outgoingQueue.current.cancel(message.id)) return;
+      outgoingActive.current.get(message.id)?.abort();
+      outgoingActive.current.delete(message.id);
+      removeOutgoing(message.id);
+      return;
+    }
+    if (
+      message.optimistic !== 'sending' &&
+      !(message.optimistic === 'sent' && message.outgoingUpload)
+    )
+      return;
+    const operation = outgoingReceipt.operation(message.id);
+    if (!operation) {
+      const controller = outgoingActive.current.get(message.id);
+      if (!controller) return;
+      controller.abort();
+      outgoingActive.current.delete(message.id);
+      outgoingQueue.current.cancel(message.id, true);
+      removeOutgoing(message.id);
+      return;
+    }
+    try {
+      const result = await client.account.cancelOutgoing.mutate({ ...binding, id: operation });
+      if (result === 'cancelled') {
+        outgoingActive.current.get(message.id)?.abort();
+        outgoingActive.current.delete(message.id);
+        outgoingQueue.current.cancel(message.id, true);
+        removeOutgoing(message.id);
+      } else if (result === 'upload-stopped') {
+        setOptimisticMessages((rows) =>
+          rows.map((row) => (row.id === message.id ? { ...row, outgoingUpload: false } : row)),
+        );
+        pushToast({ tone: 'info', durationKind: 'success', message: '已停止上传，闪传卡片仍保留' });
+      } else if (result === 'submitted' || result === 'missing') {
+        if (message.outgoingUpload)
+          setOptimisticMessages((rows) =>
+            rows.map((row) => (row.id === message.id ? { ...row, outgoingUpload: false } : row)),
+          );
+        pushToast({
+          tone: 'info',
+          durationKind: 'success',
+          message: '消息已提交或结果待确认，无法取消',
+        });
+      }
+    } catch (error) {
+      pushToast({
+        tone: 'warning',
+        message: '无法确认取消结果，请核对原消息',
+        detail: composerSendError(error),
+      });
+    }
+  }
+
   async function sendComposerMessage(
     body: string,
     locals?: LocalMediaRef[],
@@ -9019,6 +9146,7 @@ function MainWorkspace(): ReactElement {
       afterSeq: outgoingAfterSeq(conversation?.id),
       at: Date.now(),
     };
+    const controller = beginOutgoing(submission.id);
     let render = { body: '消息未发送', elements: [] as unknown[] };
     try {
       const renderLocals = withOutgoingFilePreviews(submission.id, body, locals);
@@ -9031,7 +9159,9 @@ function MainWorkspace(): ReactElement {
       // 原稿仍交给发送计划校验，失败时保留编辑和重试入口。
     }
     const isCurrent = () =>
-      useViewState.getState().openedUin === account && messageScopeRef.current === scope;
+      !controller.signal.aborted &&
+      useViewState.getState().openedUin === account &&
+      messageScopeRef.current === scope;
     const target = sendTargetOf(conversation);
     const fontRequest = outgoingFontRequest(target, render.elements);
     const expectedAccountConfigId = pinSession.binding?.expectedAccountConfigId;
@@ -9088,63 +9218,73 @@ function MainWorkspace(): ReactElement {
       );
     }
     let fontPreparation = prepareQueuedFont();
-    outgoingQueue.current.add(submission.id, conversation.id, async () => {
-      setOptimisticMessages((current) =>
-        current.map((item) =>
-          item.id === submission.id
-            ? {
-                ...item,
-                state: 'sending',
-                hostReceived: false,
-                transferId: undefined,
-                error: undefined,
-              }
-            : item,
-        ),
-      );
-      try {
-        fontPreparation ??= prepareQueuedFont();
-        if (fontPreparation) {
-          const result = await fontPreparation;
-          if ('error' in result) {
-            fontPreparation = undefined;
-            if (isCurrent() && !submission.mediaSend) {
-              const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-              pushToast({
-                tone: 'error',
-                message: '发送失败',
-                detail: composerSendError(result.error),
-              });
-            }
-            throw result.error;
-          }
-          submission.preparedChatFont = result.font;
-        }
-        await sendMessage(
-          body,
-          locals,
-          undefined,
-          conversation,
-          isCurrent,
-          expectedAccountConfigId,
-          submission,
-        );
-      } catch (error) {
+    outgoingQueue.current.add(
+      submission.id,
+      conversation.id,
+      async () => {
         setOptimisticMessages((current) =>
           current.map((item) =>
-            item.id === submission.id && !item.seqRejected
+            item.id === submission.id
               ? {
                   ...item,
-                  state: 'failed',
-                  error: composerSendError(error),
+                  state: 'sending',
+                  hostReceived: false,
+                  transferId: undefined,
+                  error: undefined,
                 }
               : item,
           ),
         );
-        throw error;
-      }
-      if (submission.accepted && isCurrent()) onAccepted?.();
-    });
+        try {
+          fontPreparation ??= prepareQueuedFont();
+          if (fontPreparation) {
+            const result = await fontPreparation;
+            if ('error' in result) {
+              fontPreparation = undefined;
+              if (isCurrent() && !submission.mediaSend) {
+                const pushToast = sourceToastPush(conversationNotificationSource(conversation));
+                pushToast({
+                  tone: 'error',
+                  message: '发送失败',
+                  detail: composerSendError(result.error),
+                });
+              }
+              throw result.error;
+            }
+            submission.preparedChatFont = result.font;
+          }
+          await sendMessage(
+            body,
+            locals,
+            undefined,
+            conversation,
+            isCurrent,
+            expectedAccountConfigId,
+            submission,
+          );
+        } catch (error) {
+          if (outgoingCancelled(error) || controller.signal.aborted) {
+            removeOutgoing(submission.id);
+            return;
+          }
+          setOptimisticMessages((current) =>
+            current.map((item) =>
+              item.id === submission.id && !item.seqRejected
+                ? {
+                    ...item,
+                    state: 'failed',
+                    error: composerSendError(error),
+                  }
+                : item,
+            ),
+          );
+          throw error;
+        }
+        if (submission.accepted && isCurrent()) onAccepted?.();
+        finishOutgoing(submission.id, controller);
+      },
+      outgoingBlocksQueue(render.elements),
+    );
   }
 
   async function sendMessage(
@@ -9192,6 +9332,10 @@ function MainWorkspace(): ReactElement {
     // 正文回显与请求共用字体快照，目录、媒体和提及仍在回显后准备。
     const fileExistingMsgIds = loadedRef.current.map((message) => message.msgId);
     const optimisticId = submission?.id ?? `optimistic-${mfId('msg')}`;
+    const controller = beginOutgoing(optimisticId);
+    const current = isCurrent;
+    isCurrent = () => !controller.signal.aborted && current();
+    const operationRequest = outgoingReceipt(optimisticId);
     let preparedChatFont = submission?.preparedChatFont;
     if (submission) submission.started = true;
     const render = submission
@@ -9324,7 +9468,7 @@ function MainWorkspace(): ReactElement {
       if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
       if (plan.kind === 'flashTransfer') {
         outcome = await client.account.forwardFlashTransfer.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           expectedAccountUin: user.identityValue,
           ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
           peerType: target.peerType,
@@ -9336,7 +9480,7 @@ function MainWorkspace(): ReactElement {
         const fileName = plan.fileName;
         const sendFile = (source: { path: string } | { uploadId: string }) =>
           client.account.sendFile.mutate({
-            ...outgoingReceipt(optimisticId),
+            ...operationRequest,
             expectedAccountUin: user.identityValue,
             ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
             peerType: target.peerType,
@@ -9354,7 +9498,7 @@ function MainWorkspace(): ReactElement {
               expectedAccountUin: user.identityValue,
               expectedAccountConfigId,
             },
-            undefined,
+            controller.signal,
             reportToHost,
           );
           if (!isCurrent()) throw new Error('账号或会话已切换，未发送文件');
@@ -9383,7 +9527,7 @@ function MainWorkspace(): ReactElement {
         // 录音是 webm/opus，主进程只收 WAV/SILK：先在渲染层解成 24k WAV。
         const wav = await decodeRecordingToWav(plan.recording);
         outcome = await client.account.sendVoice.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           random: registerRequestRandom(),
           expectedAccountUin: user.identityValue,
           expectedAccountConfigId,
@@ -9408,7 +9552,7 @@ function MainWorkspace(): ReactElement {
         }
         patchOptimistic({ awaitingAiVoice: true, generatedExistingMsgIds: fileExistingMsgIds });
         outcome = await client.account.sendAiVoice.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           expectedAccountUin: user.identityValue,
           expectedAccountConfigId,
           groupId: target.targetId,
@@ -9417,7 +9561,7 @@ function MainWorkspace(): ReactElement {
         });
       } else {
         outcome = await client.account.sendElements.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           random: registerRequestRandom(),
           expectedAccountUin: user.identityValue,
           ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
@@ -9430,12 +9574,17 @@ function MainWorkspace(): ReactElement {
         });
       }
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       const reason = composerSendError(error);
       patchOptimistic({ state: 'failed', error: reason });
       if (!mediaSend) pushToast({ tone: 'error', message: '发送失败', detail: reason });
       throw error;
     } finally {
       if (transferId) transferActivity?.setLocal(transferId);
+      finishOutgoing(optimisticId, controller);
     }
 
     // 服务端明确拒绝（result≠0）不抛传输异常，只能靠回执判断 —— 不把「调用了」当「发成功」。
@@ -9557,8 +9706,36 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('qq offline');
     }
+    const id = `optimistic-${mfId('meme')}`;
+    const controller = beginOutgoing(id);
+    const request = outgoingReceipt(id);
+    setOptimisticMessages((rows) => [
+      ...rows,
+      {
+        id,
+        convId: conversation.id,
+        body: '[动画表情]',
+        elements: [
+          {
+            type: 'pic',
+            data: {
+              subType: 1,
+              localPreviewUrl: item.thumbUrl,
+              originalUrl: item.url,
+              imgWidth: item.width,
+              imgHeight: item.height,
+            },
+          },
+        ],
+        state: 'sending',
+        afterSeq: outgoingAfterSeq(conversation.id),
+        at: Date.now(),
+      },
+    ]);
     try {
-      await client.account.memeSuggest.send.mutate({
+      controller.signal.throwIfAborted();
+      const outcome = await client.account.memeSuggest.send.mutate({
+        ...request,
         peerType: target.peerType,
         targetId: target.targetId,
         ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
@@ -9566,13 +9743,40 @@ function MainWorkspace(): ReactElement {
         width: item.width,
         height: item.height,
       });
+      if (!outcome.ok) throw new Error(outcome.errMsg || outcome.hint || '表情发送失败');
+      setOptimisticMessages((rows) =>
+        rows.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                ...expectedKeysOf({
+                  ...outcome,
+                  peerType: target.peerType,
+                  targetId: target.targetId,
+                }),
+                state: 'sent',
+              }
+            : row,
+        ),
+      );
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(id);
+        throw error;
+      }
+      setOptimisticMessages((rows) =>
+        rows.map((row) =>
+          row.id === id ? { ...row, state: 'failed', error: composerSendError(error) } : row,
+        ),
+      );
       pushToast({
         tone: 'error',
         message: '表情发送失败',
         detail: composerSendError(error),
       });
       throw error;
+    } finally {
+      finishOutgoing(id, controller);
     }
   }
 
@@ -9778,6 +9982,7 @@ function MainWorkspace(): ReactElement {
         }),
     );
     const optimisticId = `optimistic-${mfId('flp')}`;
+    const controller = beginOutgoing(optimisticId);
     const transferId = newOutgoingRequestId();
     const optimisticElement = (url: string, name: string): unknown => ({
       type: 'pic',
@@ -9822,6 +10027,7 @@ function MainWorkspace(): ReactElement {
       if (source instanceof Uint8Array && source.length === 0)
         throw new Error('图片是空的，无法发送闪照。');
       if (messageScopeRef.current !== scope) throw new Error('账号数据源已切换，未发送闪照');
+      controller.signal.throwIfAborted();
       const outcome = await client.account.sendElements.mutate({
         ...outgoingReceipt(optimisticId),
         expectedAccountUin: user.identityValue,
@@ -9858,12 +10064,17 @@ function MainWorkspace(): ReactElement {
         state: 'sent',
       });
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       patchOptimistic({
         state: 'failed',
         error: error instanceof Error ? error.message : String(error),
       });
       throw error;
     } finally {
+      finishOutgoing(optimisticId, controller);
       // blob 由乐观条目持有：真消息回来后整条被收掉，届时统一释放。
       // 这里不释放 —— 提前 revoke 会让气泡里的预览图当场裂开。
       optimisticBlobs.current.set(optimisticId, previewUrl);
@@ -9920,6 +10131,7 @@ function MainWorkspace(): ReactElement {
       payload.file ?? new Blob([bytes], { type: 'video/mp4' }),
     );
     const optimisticId = `optimistic-${mfId('bub')}`;
+    const controller = beginOutgoing(optimisticId);
     const transferId = newOutgoingRequestId();
     setOptimisticMessages((current) => [
       ...current,
@@ -9964,6 +10176,7 @@ function MainWorkspace(): ReactElement {
         throw new Error('视频是空的，无法发送泡泡消息。');
       const meta = payload.file ? await readVideoMeta(previewUrl) : payload;
       if (messageScopeRef.current !== scope) throw new Error('账号数据源已切换，未发送泡泡消息');
+      controller.signal.throwIfAborted();
       const outcome = await client.account.sendElements.mutate({
         ...outgoingReceipt(optimisticId),
         expectedAccountUin: user.identityValue,
@@ -10009,12 +10222,17 @@ function MainWorkspace(): ReactElement {
         state: 'sent',
       });
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       patchOptimistic({
         state: 'failed',
         error: error instanceof Error ? error.message : String(error),
       });
       throw error;
     } finally {
+      finishOutgoing(optimisticId, controller);
       optimisticBlobs.current.set(optimisticId, previewUrl);
     }
   }
@@ -10063,11 +10281,20 @@ function MainWorkspace(): ReactElement {
     const coverUrl = payload.coverDataUrl || undefined;
 
     const optimisticId = `optimistic-${mfId('fl')}`;
+    const controller = beginOutgoing(optimisticId);
+    const request = outgoingReceipt(optimisticId);
     setOptimisticMessages((current) => [
       ...current,
       {
         id: optimisticId,
         convId: conversation.id,
+        transferId: request.outgoingId,
+        mediaSend: {
+          scope: messageScopeRef.current,
+          subject: title,
+          conversationName: conversationRowName(conversation),
+          conversationKind: target.peerType,
+        },
         body: `[QQ闪传] ${title}`,
         generatedExistingMsgIds: loadedRef.current.map((message) => message.msgId),
         afterSeq: outgoingAfterSeq(conversation.id),
@@ -10089,8 +10316,9 @@ function MainWorkspace(): ReactElement {
       );
 
     try {
+      controller.signal.throwIfAborted();
       const result = await client.account.sendFlashTransfer.mutate({
-        ...outgoingReceipt(optimisticId),
+        ...request,
         peerType: target.peerType,
         targetId: target.targetId,
         files: payload.files.map((file) => ({ path: file.path, name: file.name })),
@@ -10104,6 +10332,7 @@ function MainWorkspace(): ReactElement {
       const shareCode = flashShareCodeOfUrl(result.shareUrl);
       patchOptimistic({
         state: 'sent',
+        outgoingUpload: result.uploadPending,
         signatures: [`flash:${result.filesetUuid}`, ...(shareCode ? [`flash:${shareCode}`] : [])],
         elements: [
           buildFlashOptimisticElement({
@@ -10116,6 +10345,10 @@ function MainWorkspace(): ReactElement {
         ],
       });
     } catch (err) {
+      if (outgoingCancelled(err) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw err;
+      }
       patchOptimistic({
         state: 'failed',
         error: err instanceof Error ? err.message : String(err),
@@ -10126,6 +10359,8 @@ function MainWorkspace(): ReactElement {
         detail: err instanceof Error ? err.message : String(err),
       });
       throw err;
+    } finally {
+      finishOutgoing(optimisticId, controller);
     }
   }
 
@@ -10245,6 +10480,7 @@ function MainWorkspace(): ReactElement {
     // 位置卡片与自定义 JSON 从一开始就是最终形状；推荐好友 / 推荐群先画一张本地占位
     // 卡，拿到服务端取回的那份 arkJson 后原位替换（所以同步到位时不会跳变）。
     const optimisticId = `optimistic-${mfId('oa')}`;
+    const controller = beginOutgoing(optimisticId);
     const startOptimistic = (arkData: string): void => {
       setOptimisticArks((current) => [
         ...current,
@@ -10267,6 +10503,7 @@ function MainWorkspace(): ReactElement {
     try {
       if (payload.type === 'contact') {
         startOptimistic(buildContactPlaceholderArk(payload.kind, payload.contactId));
+        controller.signal.throwIfAborted();
         const outcome = await client.account.sendContactArkCard.mutate({
           ...outgoingReceipt(optimisticId),
           peerType: target.peerType,
@@ -10316,6 +10553,7 @@ function MainWorkspace(): ReactElement {
             imageUrl: payload.imageUrl ?? '',
           }),
         );
+        controller.signal.throwIfAborted();
         await client.account.sendGroupSignup.mutate({
           ...outgoingReceipt(optimisticId),
           groupCode: String(payload.groupCode),
@@ -10333,6 +10571,7 @@ function MainWorkspace(): ReactElement {
 
       if (payload.type === 'location') {
         startOptimistic(buildLocationArkJson(payload));
+        controller.signal.throwIfAborted();
         const outcome = await client.account.sendLocationArkCard.mutate({
           ...outgoingReceipt(optimisticId),
           peerType: target.peerType,
@@ -10376,6 +10615,7 @@ function MainWorkspace(): ReactElement {
             previewUrl: payload.previewUrl,
           }),
         );
+        controller.signal.throwIfAborted();
         const outcome = await client.account.sendTuwenArk.mutate({
           ...outgoingReceipt(optimisticId),
           peerType: target.peerType,
@@ -10395,6 +10635,7 @@ function MainWorkspace(): ReactElement {
       }
 
       startOptimistic(payload.arkData);
+      controller.signal.throwIfAborted();
       const outcome = await client.account.sendArkCard.mutate({
         ...outgoingReceipt(optimisticId),
         ...binding,
@@ -10422,6 +10663,10 @@ function MainWorkspace(): ReactElement {
       }
       return { messageId: optimisticId };
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       // 失败不删卡：留着那张卡片 + 「发送失败」标识，比一个只闪现几秒的 toast 有用。
       patchOptimistic({
         state: 'failed',
@@ -10433,6 +10678,8 @@ function MainWorkspace(): ReactElement {
         detail: error instanceof Error ? error.message : String(error),
       });
       throw error;
+    } finally {
+      finishOutgoing(optimisticId, controller);
     }
   }
 
@@ -13290,6 +13537,7 @@ function MainWorkspace(): ReactElement {
                               )
                                 outgoingQueue.current.start(message.id);
                             }}
+                            onCancelOutgoingMessage={cancelOutgoing}
                             onRepeatMessage={repeatMessage}
                             onResolveMentions={resolveMentions}
                             onSearchMentionMembers={async (query, conversation) => {

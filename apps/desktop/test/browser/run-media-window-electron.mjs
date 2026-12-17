@@ -197,6 +197,21 @@ try {
   const [next] = await Promise.all([application.waitForEvent('window'), button.click()]);
   await next.locator('[data-weq-media-preview]').waitFor();
   await next.close();
+  const [direct] = await Promise.all([
+    application.waitForEvent('window'),
+    page.getByRole('button', { name: '打开混排', exact: true }).click(),
+  ]);
+  direct.on('pageerror', (error) => report.errors.push(error.message));
+  await direct.locator('[data-weq-media-preview]').waitFor();
+  assert.equal(await page.locator('[data-weq-media-preview]').count(), 0);
+  assert.equal(await direct.locator('.weq-preview-header').count(), 0);
+  assert.equal(await direct.title(), '混排图片 · 1 / 2');
+  await direct.getByRole('button', { name: '下一项媒体', exact: true }).click();
+  await direct.waitForFunction(() => document.title === '混排视频 · 2 / 2');
+  await direct.getByRole('button', { name: '追加合成媒体', exact: true }).click();
+  await direct.waitForFunction(() => document.title === '混排视频 · 2 / 3');
+  assert.equal(await direct.getByRole('textbox', { name: '媒体评论' }).count(), 1);
+  await Promise.all([direct.waitForEvent('close'), direct.keyboard.down('Escape')]);
   await page.evaluate(() => {
     window.open = () => null;
   });

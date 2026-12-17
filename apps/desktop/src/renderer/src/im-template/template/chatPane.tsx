@@ -61,6 +61,7 @@ import {
   ProfileChatShortcutContext,
 } from '../../lib/chatNavigation';
 import { sendTargetOf } from '../../lib/conversationIdentity';
+import { outgoingCanCancel } from '../../lib/outgoingCancellation';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import {
@@ -344,7 +345,7 @@ import { useComposerFont } from './composerFontPanel.shared';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
-import { grayTipOf, messageElements } from './messageRow.shared';
+import { grayTipOf, isAntiRecallInterceptTip, messageElements } from './messageRow.shared';
 import { IntentSenseProvider } from '../../components/intentSense/context';
 import { useIntentSenseStatus } from '../../components/intentSense/context.shared';
 import { intentTimelineTargets, messageHasIntentText } from '../../lib/intentTimeline';
@@ -704,6 +705,7 @@ export type ChatPaneProps = {
    */
   onDismissUnsentMessage?: (message: Message) => void;
   onStartOutgoingMessage?: (message: Message) => void;
+  onCancelOutgoingMessage?: (message: Message) => void;
   onOpenGroupAlbums?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   onOpenGroupFiles?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   onOpenGroupAnnouncements?: (
@@ -895,6 +897,7 @@ function ChatPaneContent({
   onDeleteMessage,
   onDismissUnsentMessage,
   onStartOutgoingMessage,
+  onCancelOutgoingMessage,
   onOpenGroupAlbums,
   onOpenGroupFiles,
   onOpenGroupAnnouncements,
@@ -1697,13 +1700,14 @@ function ChatPaneContent({
     (id: string) => hiddenMessageIds.has(id) || hiddenDeletedKeys.has(deletionIdentity(id)),
     [hiddenMessageIds, hiddenDeletedKeys],
   );
-  const visibleMessages = useMemo(
-    () =>
+  const visibleMessages = useMemo(() => {
+    const visible =
       hiddenMessageIds.size || hiddenDeletedKeys.size
         ? messages.filter((message) => !isTimelineMessageHidden(message.id))
-        : messages,
-    [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden],
-  );
+        : messages;
+    const filtered = visible.filter((message) => !isAntiRecallInterceptTip(message));
+    return filtered.length === visible.length ? visible : filtered;
+  }, [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden]);
   const waitingForEntry = Boolean(loading && !loadError && visibleMessages.length === 0);
   const mediaGalleryMessages = useCallback(
     () =>
@@ -2113,6 +2117,7 @@ function ChatPaneContent({
   const rowReedit = useStableCallback(reeditMessage);
   const rowDismiss = useStableCallback(onDismissUnsentMessage);
   const rowStart = useStableCallback(onStartOutgoingMessage);
+  const rowCancel = useStableCallback(onCancelOutgoingMessage);
   const rowToggle = useStableCallback(toggleSelectMessage);
   const rowReaction = useStableCallback(changeMessageReaction);
   const rowAvatar = useStableCallback(effectiveOpenGroupMember);
@@ -8848,6 +8853,14 @@ function ChatPaneContent({
           }
           repeatBlockedReason={
             sendGateReason || (sending || repeating ? '正在发送消息，请稍候' : null)
+          }
+          onCancelOutgoing={
+            outgoingCanCancel(activeContextMenu.message) && rowCancel
+              ? (message) => {
+                  setContextMenu(null);
+                  rowCancel(message);
+                }
+              : undefined
           }
           onForward={
             onForwardMessages

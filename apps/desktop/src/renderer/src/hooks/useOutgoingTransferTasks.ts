@@ -44,6 +44,7 @@ export function useOutgoingTransferTasks(
   messages: readonly OptimisticMessage[],
   binding: Binding | null | undefined,
   activeConversationId?: string,
+  cancel?: (id: string, convId: string) => void,
 ) {
   const projected = useRef(new Map<string, BackgroundTask>());
   const uin = binding?.expectedAccountUin;
@@ -64,7 +65,7 @@ export function useOutgoingTransferTasks(
       const { mediaSend } = message;
       if (mediaSend?.scope !== scope) continue;
       const uncertain = message.state === 'sent' && outgoingSequenceRejected(message);
-      if (message.state === 'sent' && !uncertain) continue;
+      if (message.state === 'sent' && !uncertain && !message.outgoingUpload) continue;
       const id = `send:${message.id}`;
       present.add(id);
       const previous = records.get(id);
@@ -78,6 +79,12 @@ export function useOutgoingTransferTasks(
             ? '排队中'
             : undefined;
       const inConversation = activeConversationId === message.convId;
+      const canCancel =
+        cancel &&
+        (message.state === 'queued' ||
+          message.state === 'sending' ||
+          Boolean(message.outgoingUpload));
+      const cancelLabel = message.state === 'sent' ? '停止上传' : '取消发送';
       const transfer = failed
         ? undefined
         : { id: message.transferId, toHost: !message.hostReceived, inConversation };
@@ -87,7 +94,8 @@ export function useOutgoingTransferTasks(
         previous.note === message.error &&
         previous.outgoingTransfer?.id === transfer?.id &&
         previous.outgoingTransfer?.toHost === transfer?.toHost &&
-        previous.outgoingTransfer?.inConversation === transfer?.inConversation
+        previous.outgoingTransfer?.inConversation === transfer?.inConversation &&
+        previous.actions.some((action) => action.id === 'cancel') === Boolean(canCancel)
       )
         continue;
       const messageTarget = {
@@ -118,7 +126,7 @@ export function useOutgoingTransferTasks(
         needsConfirmation: uncertain,
         note: message.error,
         outgoingTransfer: transfer,
-        actions: [],
+        actions: canCancel ? [{ id: 'cancel', label: cancelLabel }] : [],
         startedAt: message.at,
         updatedAt: now,
         finishedAt: failed ? now : undefined,
@@ -126,6 +134,9 @@ export function useOutgoingTransferTasks(
       records.set(id, task);
       localBackgroundTasks.project(task, [
         { id: 'open-message', label: source.label, run: () => openNotificationSource(source) },
+        ...(canCancel
+          ? [{ id: 'cancel', label: cancelLabel, run: () => cancel!(message.id, message.convId) }]
+          : []),
       ]);
       const key = taskNotificationKey(scope, `background:window:${id}`);
       if (!failed) useToast.getState().resolve(key);
@@ -150,5 +161,5 @@ export function useOutgoingTransferTasks(
       localBackgroundTasks.discardProjection(id);
       useToast.getState().resolve(taskNotificationKey(scope, `background:window:${id}`));
     }
-  }, [messages, uin, configId, activeConversationId]);
+  }, [messages, uin, configId, activeConversationId, cancel]);
 }

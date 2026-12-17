@@ -98,6 +98,7 @@ export interface MessageReactionUsersPage {
 }
 
 export interface SendGroupSignupServiceParams {
+  beforeSend?: (command?: string) => void;
   /** 目标群号（数字或纯数字字符串）。 */
   groupCode: string | number;
   /** 标题。 */
@@ -196,7 +197,9 @@ export class InteractionService {
   async sendGroupSignup(
     params: SendGroupSignupServiceParams,
   ): Promise<{ image?: SendGroupSignupImage }> {
+    params.beforeSend?.();
     const image = params.imageUrl ? await this.resolveSignupImage(params.imageUrl) : undefined;
+    params.beforeSend?.('OidbSvcTrpcTcp.0x921b_0');
     try {
       await SendGroupSignup.invoke(this.nt, this.resolvePid(), {
         groupCode: Number(params.groupCode),

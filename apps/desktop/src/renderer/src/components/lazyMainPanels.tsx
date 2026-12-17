@@ -9,6 +9,7 @@ import { DeferredSurfaceLoading } from './DeferredSurfaceLoading';
 import { surfaceLoading } from './DeferredSurfaceLoading.shared';
 import { LoadingIndicator, PanelLoading } from './LoadingIndicator';
 import { MediaPreviewShell } from './MediaPreviewShell';
+import { canDetachMediaPreview } from './mediaPreviewStore.shared';
 import { MemberProfileCardFrame } from './MemberProfileCardFrame';
 import { MessageHistorySurface } from './MessageHistorySurface';
 import { WorkspacePage } from './WorkspacePages';
@@ -244,6 +245,7 @@ export function GroupTodos(props: ComponentProps<typeof GroupTodosContent>) {
 export const MediaPreview = lazyPanel<ComponentProps<typeof import('./MediaPreview').MediaPreview>>(
   () => import('./MediaPreview').then((m) => ({ default: m.MediaPreview })),
   ({ active, items, initialKey, initialIndex, label, ownerDocument, onClose }) => {
+    if (canDetachMediaPreview()) return null;
     const item =
       initialKey === undefined
         ? items[initialIndex ?? 0]

@@ -186,11 +186,12 @@ export function useToolWindow({
       setFallback(true);
       return null;
     }
+    next.document.body.classList.add('weq-tool-window', bodyClass);
     owned.current = next;
     setPopup(next);
     setFallback(false);
     return next;
-  }, [name, width, height]);
+  }, [name, width, height, bodyClass]);
   const close = useCallback(() => {
     closeToolPopup(owned.current);
     owned.current = null;

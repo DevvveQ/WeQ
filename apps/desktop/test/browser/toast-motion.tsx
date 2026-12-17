@@ -1,13 +1,28 @@
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ToastHost } from '../../src/renderer/src/components/Toast';
 import { useToast } from '../../src/renderer/src/components/Toast.shared';
+import { acceptPreferences } from '../../src/renderer/src/lib/clientPreferences';
+import { useNotificationPolicy } from '../../src/renderer/src/lib/notificationPolicy';
 import { useThemeStore } from '../../src/renderer/src/state/theme';
 import '../../src/renderer/src/styles/index.css';
 
+let preferenceRevision = 0;
 Object.assign(window, {
   toastMotion: {
     theme: useThemeStore,
     store: useToast,
+    notificationPolicy: useNotificationPolicy,
+    setDirection(direction: 'top-to-bottom' | 'bottom-to-top') {
+      acceptPreferences(
+        {
+          revision: ++preferenceRevision,
+          values: { toastDirection: direction },
+          records: {},
+        },
+        false,
+      );
+    },
     reset() {
       useToast.setState({ toasts: [], leaving: [] });
       for (const [index, title] of ['上方通知', '中间通知', '下方通知'].entries()) {
@@ -22,4 +37,8 @@ Object.assign(window, {
     },
   },
 });
-createRoot(document.getElementById('root')!).render(<ToastHost />);
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <ToastHost />
+  </StrictMode>,
+);
