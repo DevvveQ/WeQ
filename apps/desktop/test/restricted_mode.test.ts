@@ -1367,7 +1367,12 @@ describe('非阻塞提权入口', () => {
         expect(f.host.querySelectorAll('.weq-toast-warning')).toHaveLength(1);
         act(() => useRestrictedMode.getState().setOpen(true));
         submitAuthorization(f.host.querySelector('form')!);
-        expect(f.host.querySelector('.weq-toast-title')?.textContent).toBe('正在启用 QQ 在线能力');
+        expect(f.host.querySelector('.weq-toast-info .weq-toast-title')?.textContent).toBe(
+          '正在启用 QQ 在线能力',
+        );
+        expect(f.host.querySelector('.weq-toast-error .weq-toast-title')?.textContent).toBe(
+          '另一个未解决错误',
+        );
         mock.access = { ...ready };
         mock.updatedAt = Date.now() + 1;
         f.render();
