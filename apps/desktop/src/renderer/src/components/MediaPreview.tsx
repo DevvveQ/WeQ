@@ -52,7 +52,7 @@ type OriginalImageRequest = {
   phase: 'download' | 'decode' | 'ready' | 'failed';
 };
 
-export function MediaPreview(options: MediaPreviewOptions) {
+export function MediaPreview(options: MediaPreviewOptions & { standaloneWindow?: boolean }) {
   const contextDocument = useRenderDocument();
   const { items: supplied, onClose, ownerDocument = contextDocument, active = true } = options;
   const [items, setItems] = useState(supplied);
@@ -199,6 +199,7 @@ export function MediaPreview(options: MediaPreviewOptions) {
         item={item}
         livePhotoToggle={options.livePhotoToggle}
         ownerDocument={ownerDocument}
+        standaloneWindow={options.standaloneWindow}
         active={active}
         onClose={close}
         title={item.title || options.label || (item.kind === 'image' ? '图片预览' : '视频预览')}
@@ -261,6 +262,7 @@ function MediaPreviewItemBody({
   item: media,
   livePhotoToggle,
   ownerDocument,
+  standaloneWindow,
   active,
   onClose,
   title,
@@ -275,6 +277,7 @@ function MediaPreviewItemBody({
   item: PreviewMedia;
   livePhotoToggle?: boolean;
   ownerDocument: Document;
+  standaloneWindow?: boolean;
   active: boolean;
   onClose: () => void;
   title: string;
@@ -590,6 +593,7 @@ function MediaPreviewItemBody({
       ariaLabel={label}
       count={count}
       ownerDocument={ownerDocument}
+      standaloneWindow={standaloneWindow}
       active={active}
       onClose={onClose}
       onWheelAt={zoom.wheelAt}

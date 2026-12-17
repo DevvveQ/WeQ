@@ -10,7 +10,7 @@ import { LoadingIndicator } from './LoadingIndicator';
 import { ToastHost } from './Toast';
 import '../styles/window-controls.css';
 import {
-  MediaPreviewWindowHeaderContext,
+  listenPreviewWindowHeader,
   initialPreviewWindowHeader,
   usePreviews,
   type PreviewComponent,
@@ -28,12 +28,19 @@ export function MediaPreviewHost() {
   const [windowHeader, setWindowHeader] = useState<PreviewWindowHeaderState>(() =>
     initialPreviewWindowHeader(main),
   );
+  const headerSession = useRef(main?.id);
   const updateWindowHeader = useCallback((next: PreviewWindowHeaderState) => {
     setWindowHeader((current) =>
       current.title === next.title && current.count === next.count ? current : next,
     );
   }, []);
   useLayoutEffect(() => {
+    if (!imageWindow || imageWindow === document) return;
+    return listenPreviewWindowHeader(imageWindow, updateWindowHeader);
+  }, [imageWindow, updateWindowHeader]);
+  useLayoutEffect(() => {
+    if (headerSession.current === main?.id) return;
+    headerSession.current = main?.id;
     setWindowHeader(initialPreviewWindowHeader(main));
   }, [main]);
   const [Preview, setPreview] = useState<PreviewComponent | undefined>(() => loadedPreview);
@@ -73,50 +80,48 @@ export function MediaPreviewHost() {
         const loadingHeader = initialPreviewWindowHeader(session);
         return (
           <RenderDocumentContext.Provider key={session.id} value={target}>
-            <MediaPreviewWindowHeaderContext.Provider
-              value={standaloneWindow ? updateWindowHeader : null}
-            >
-              {standaloneWindow ? (
-                <ImagePreviewWindowHeader
-                  ownerDocument={target}
-                  title={windowHeader.title}
-                  count={windowHeader.count}
-                />
-              ) : null}
-              {target !== document ? <ToastHost ownerDocument={target} /> : null}
-              {Preview ? (
-                <Preview
-                  key={session.id}
-                  {...session}
-                  ownerDocument={target}
-                  onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
-                />
-              ) : (
-                <MediaPreviewShell
-                  key={session.id}
-                  title={loadingHeader.title}
-                  count={loadingHeader.count}
-                  active={session.active}
-                  ownerDocument={target}
-                  onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
-                >
-                  <div className="weq-panel-loading" role={failed ? 'alert' : 'status'}>
-                    {failed ? (
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        onClick={() => setRetry((value) => value + 1)}
-                      >
-                        <RefreshCw size={16} aria-hidden />
-                        重新加载预览
-                      </button>
-                    ) : (
-                      <LoadingIndicator />
-                    )}
-                  </div>
-                </MediaPreviewShell>
-              )}
-            </MediaPreviewWindowHeaderContext.Provider>
+            {standaloneWindow ? (
+              <ImagePreviewWindowHeader
+                ownerDocument={target}
+                title={windowHeader.title}
+                count={windowHeader.count}
+              />
+            ) : null}
+            {target !== document ? <ToastHost ownerDocument={target} /> : null}
+            {Preview ? (
+              <Preview
+                key={session.id}
+                {...session}
+                ownerDocument={target}
+                standaloneWindow={standaloneWindow}
+                onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
+              />
+            ) : (
+              <MediaPreviewShell
+                key={session.id}
+                title={loadingHeader.title}
+                count={loadingHeader.count}
+                active={session.active}
+                ownerDocument={target}
+                standaloneWindow={standaloneWindow}
+                onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
+              >
+                <div className="weq-panel-loading" role={failed ? 'alert' : 'status'}>
+                  {failed ? (
+                    <button
+                      type="button"
+                      className="weq-set-btn"
+                      onClick={() => setRetry((value) => value + 1)}
+                    >
+                      <RefreshCw size={16} aria-hidden />
+                      重新加载预览
+                    </button>
+                  ) : (
+                    <LoadingIndicator />
+                  )}
+                </div>
+              </MediaPreviewShell>
+            )}
           </RenderDocumentContext.Provider>
         );
       })}

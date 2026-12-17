@@ -1,4 +1,3 @@
-import { createContext } from 'react';
 import { create } from 'zustand';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
 import type { MediaPreviewOptions } from './mediaPreviewTypes';
@@ -8,9 +7,29 @@ export type PreviewWindowHeaderState = {
   count?: string;
 };
 
-export const MediaPreviewWindowHeaderContext = createContext<
-  ((next: PreviewWindowHeaderState) => void) | null
->(null);
+const previewWindowHeaderEvent = 'weq-image-preview-window-header';
+
+export function isImagePreviewWindow(owner: Document): boolean {
+  return owner.body.classList.contains('weq-image-preview-window');
+}
+
+export function publishPreviewWindowHeader(owner: Document, header: PreviewWindowHeaderState) {
+  owner.title = formatPreviewWindowTitle(header.title, header.count);
+  const Event = owner.defaultView?.CustomEvent ?? CustomEvent;
+  owner.dispatchEvent(
+    new Event<PreviewWindowHeaderState>(previewWindowHeaderEvent, { detail: header }),
+  );
+}
+
+export function listenPreviewWindowHeader(
+  owner: Document,
+  listener: (header: PreviewWindowHeaderState) => void,
+): () => void {
+  const update = (event: Event) =>
+    listener((event as CustomEvent<PreviewWindowHeaderState>).detail);
+  owner.addEventListener(previewWindowHeaderEvent, update);
+  return () => owner.removeEventListener(previewWindowHeaderEvent, update);
+}
 
 export function formatPreviewWindowTitle(title: string, count?: string): string {
   const trimmedTitle = title.trim();
