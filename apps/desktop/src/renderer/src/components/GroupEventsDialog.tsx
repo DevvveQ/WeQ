@@ -8,23 +8,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   BookImage,
+  BookOpenCheck,
+  Brush,
   Check,
   ChevronDown,
   Clapperboard,
   Clock,
   Copy,
   Download,
+  Eye,
+  EyeOff,
+  Frame,
   Image as ImageIcon,
+  Images,
+  ListChecks,
   ListTree,
   Loader2,
   MapPin,
   MessageSquare,
+  Palette,
+  PenLine,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
+  UserRound,
   Users,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import {
@@ -993,15 +1005,31 @@ export function GroupEventsDialog({
 
               <section className="weq-group-events-section" aria-label="选择事件">
                 <div className="weq-group-events-section-head">
-                  <h3>选择事件</h3>
+                  <h3 className="weq-ge-section-title">
+                    <ListChecks size={15} aria-hidden />
+                    选择事件
+                  </h3>
                   <span className="weq-group-events-muted">
                     已选 {selectedEvents.length} / {GROUP_EVENTS_MAX_COMIC_EVENTS}
                   </span>
                 </div>
                 {rangeEvents.length === 0 ? (
-                  <p className="weq-group-events-muted">
-                    所选时间范围内暂无事件，可在「事件时间线」页重新整理。
-                  </p>
+                  <EmptyState
+                    compact
+                    icon={<ListChecks />}
+                    title="暂无可选事件"
+                    body="所选时间范围内暂无事件，可在「事件时间线」页重新整理。"
+                    action={
+                      <button
+                        type="button"
+                        className="weq-set-btn"
+                        onClick={() => setTab('events')}
+                      >
+                        <ListTree size={14} />
+                        去事件时间线
+                      </button>
+                    }
+                  />
                 ) : (
                   <ul className="weq-ge-pick-list">
                     {rangeEvents.map((event) => {
@@ -1068,12 +1096,18 @@ export function GroupEventsDialog({
 
               <section className="weq-group-events-section" aria-label="生成漫画">
                 <div className="weq-group-events-section-head">
-                  <h3>生成群友漫画</h3>
+                  <h3 className="weq-ge-section-title">
+                    <WandSparkles size={15} aria-hidden />
+                    生成群友漫画
+                  </h3>
                   <span className="weq-group-events-muted">将生成 1 张竖版漫画</span>
                 </div>
                 <div className="weq-group-events-comic-form">
                   <label className="weq-group-events-field">
-                    <span>风格</span>
+                    <span className="weq-ge-field-label">
+                      <Palette size={13} aria-hidden />
+                      风格
+                    </span>
                     <select
                       className="weq-set-input"
                       aria-label="漫画风格"
@@ -1089,7 +1123,10 @@ export function GroupEventsDialog({
                   </label>
                   {style === 'custom' ? (
                     <label className="weq-group-events-field is-wide">
-                      <span>自定义风格</span>
+                      <span className="weq-ge-field-label">
+                        <Brush size={13} aria-hidden />
+                        自定义风格
+                      </span>
                       <input
                         type="text"
                         className="weq-set-input"
@@ -1101,7 +1138,10 @@ export function GroupEventsDialog({
                     </label>
                   ) : null}
                   <label className="weq-group-events-field is-wide">
-                    <span>补充描述（可选）</span>
+                    <span className="weq-ge-field-label">
+                      <PenLine size={13} aria-hidden />
+                      补充描述（可选）
+                    </span>
                     <textarea
                       className="weq-set-input"
                       rows={2}
@@ -1117,14 +1157,20 @@ export function GroupEventsDialog({
                       checked={anonymous}
                       onChange={(event) => setAnonymous(event.target.checked)}
                     />
-                    <span>匿名模式（替换已知昵称，使用中性造型）</span>
+                    <span className="weq-ge-field-label">
+                      {anonymous ? <EyeOff size={13} aria-hidden /> : <Eye size={13} aria-hidden />}
+                      匿名模式（替换已知昵称，使用中性造型）
+                    </span>
                   </label>
                 </div>
 
                 {prepared ? (
                   <div className="weq-group-events-characters">
                     <div className="weq-group-events-section-head">
-                      <h4>本次人物描述（可修改）</h4>
+                      <h4 className="weq-ge-section-title">
+                        <UserRound size={14} aria-hidden />
+                        本次人物描述（可修改）
+                      </h4>
                       <span className="weq-group-events-muted">
                         {prepared.anonymous
                           ? '匿名模式：仅使用角色代号'
@@ -1163,6 +1209,7 @@ export function GroupEventsDialog({
                           setCharacterDescriptions({});
                         }}
                       >
+                        <ArrowLeft size={14} />
                         返回修改选择
                       </button>
                     </div>
@@ -1170,7 +1217,8 @@ export function GroupEventsDialog({
                 ) : null}
 
                 <div className="weq-group-events-comic-actions">
-                  <span className="weq-group-events-muted">
+                  <span className="weq-group-events-muted weq-ge-summary">
+                    <Palette size={13} aria-hidden />
                     {COMIC_STYLES[style].label}，{anonymous ? '匿名' : '显示群昵称'}
                     {selectedEvents.length > 0 ? `，${selectedEvents.length} 个事件` : ''}
                   </span>
@@ -1225,7 +1273,10 @@ export function GroupEventsDialog({
 
               <section className="weq-group-events-section" aria-label="已保存漫画">
                 <div className="weq-group-events-section-head">
-                  <h3>已保存漫画</h3>
+                  <h3 className="weq-ge-section-title">
+                    <Images size={15} aria-hidden />
+                    已保存漫画
+                  </h3>
                   <span className="weq-group-events-muted">{comics.length} 张</span>
                 </div>
                 {comics.length === 0 && retryingComicId ? (
@@ -1250,7 +1301,8 @@ export function GroupEventsDialog({
                           )}
                         >
                           <div className="weq-group-events-comic-info">
-                            <strong>
+                            <strong className="weq-ge-comic-title">
+                              <BookImage size={14} aria-hidden />
                               {comic.styleLabel} · {comic.anonymous ? '匿名' : '群昵称'}
                               {comic.auto ? ' · 自动' : ''}
                             </strong>
@@ -1274,6 +1326,7 @@ export function GroupEventsDialog({
                                   setPreviewImage(null);
                                 }}
                               >
+                                <Eye size={14} />
                                 预览
                               </button>
                             ) : null}
@@ -1304,7 +1357,10 @@ export function GroupEventsDialog({
                 {previewComic ? (
                   <div className="weq-group-events-preview">
                     <div className="weq-group-events-section-head">
-                      <h4>漫画预览</h4>
+                      <h4 className="weq-ge-section-title">
+                        <BookOpenCheck size={14} aria-hidden />
+                        漫画预览
+                      </h4>
                       <div className="weq-group-events-comic-buttons">
                         <button
                           type="button"
@@ -1345,14 +1401,20 @@ export function GroupEventsDialog({
                         {previewComic.panels.map((panel, index) => (
                           // biome-ignore lint/suspicious/noArrayIndexKey: 保存的分镜按固定格序展示，不可排序，允许重复画面。
                           <li key={`${previewComic.id}-${index}`}>
-                            <strong>
-                              第 {index + 1} 格 · {panel.eventCode}
+                            <strong className="weq-ge-panel-title">
+                              <Clapperboard size={13} aria-hidden />第 {index + 1} 格 ·{' '}
+                              {panel.eventCode}
                               {panel.caption ? ` · ${panel.caption}` : ''}
                             </strong>
-                            <span>
+                            <span className="weq-ge-panel-text">
+                              <Frame size={12} aria-hidden />
                               {panel.scene} · {panel.action}
                             </span>
-                            {panel.dialogue ? <em>「{panel.dialogue}」</em> : null}
+                            {panel.dialogue ? (
+                              <em className="weq-ge-panel-dialogue">
+                                <MessageSquare size={12} aria-hidden />「{panel.dialogue}」
+                              </em>
+                            ) : null}
                           </li>
                         ))}
                       </ol>
