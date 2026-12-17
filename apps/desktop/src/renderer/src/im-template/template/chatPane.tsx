@@ -345,7 +345,7 @@ import { useComposerFont } from './composerFontPanel.shared';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
-import { grayTipOf, messageElements } from './messageRow.shared';
+import { grayTipOf, isAntiRecallInterceptTip, messageElements } from './messageRow.shared';
 import { IntentSenseProvider } from '../../components/intentSense/context';
 import { useIntentSenseStatus } from '../../components/intentSense/context.shared';
 import { intentTimelineTargets, messageHasIntentText } from '../../lib/intentTimeline';
@@ -1700,13 +1700,14 @@ function ChatPaneContent({
     (id: string) => hiddenMessageIds.has(id) || hiddenDeletedKeys.has(deletionIdentity(id)),
     [hiddenMessageIds, hiddenDeletedKeys],
   );
-  const visibleMessages = useMemo(
-    () =>
+  const visibleMessages = useMemo(() => {
+    const visible =
       hiddenMessageIds.size || hiddenDeletedKeys.size
         ? messages.filter((message) => !isTimelineMessageHidden(message.id))
-        : messages,
-    [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden],
-  );
+        : messages;
+    const filtered = visible.filter((message) => !isAntiRecallInterceptTip(message));
+    return filtered.length === visible.length ? visible : filtered;
+  }, [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden]);
   const waitingForEntry = Boolean(loading && !loadError && visibleMessages.length === 0);
   const mediaGalleryMessages = useCallback(
     () =>
