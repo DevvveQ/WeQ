@@ -381,7 +381,9 @@ it('单库后台解密使用真实 db 产物，按明确文件名保存且不改
     mode: 'safe',
     savePolicy: { mode: 'before', filePath: target },
   });
-  await vi.waitFor(() => expect(manager.getTask(id)?.save?.status).toBe('saved'));
+  await settled();
+  expect(manager.getTask(id)?.status).toBe('completed');
+  expect(manager.getTask(id)?.save?.status).toBe('saved');
   expect(manager.getTask(id)?.bundleDir).toBeUndefined();
   expect(manager.getTask(id)?.resource?.output?.extension).toBe('db');
   expect(readFileSync(target, 'utf8')).toBe('synthetic-plain-database');

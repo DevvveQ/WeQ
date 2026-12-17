@@ -114,6 +114,7 @@ function makeHarness(
       scene: '群聊现场',
       action: '讨论计划',
       expression: '认真',
+      caption: '分格标题',
       dialogue: '好呀',
     })),
   });
@@ -130,16 +131,15 @@ function makeHarness(
       return Response.json({ data: [{ b64_json: PNG_BASE64 }] });
     }
     const messagesList = (body.messages as Array<{ role: string; content: string }>) ?? [];
-    const system = messagesList.find((m) => m.role === 'system')?.content ?? '';
     const user = messagesList.find((m) => m.role === 'user')?.content ?? '{}';
     const payload = JSON.parse(user) as Record<string, unknown>;
-    if (system.includes('从输入消息中分离')) {
+    if (Array.isArray(payload.messages) && Array.isArray(payload.participants)) {
       if (analysisDelay) return analysisDelay(init?.signal as AbortSignal);
       return Response.json({
         choices: [{ message: { content: JSON.stringify(analysisHandler(payload)) } }],
       });
     }
-    if (system.includes('让每个事件的参与者')) {
+    if (Array.isArray(payload.characters) && Array.isArray(payload.events)) {
       return Response.json({
         choices: [{ message: { content: JSON.stringify(storyboardHandler(payload)) } }],
       });
@@ -805,6 +805,8 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
     expect(comic.imageFile).toBeTruthy();
     expect(comic.characters[0]!.name).toBe('A');
     expect(comic.characters[0]!.description).toContain('戴圆框眼镜');
+    expect(comic.panels[0]!.caption).toBe('分格标题');
+    expect(comic.panels[0]!.dialogue).toBe('好呀');
 
     const chatCalls = harness.calls.filter((c) => c.url.endsWith('/chat/completions'));
     const imageCalls = harness.calls.filter((c) => c.url.endsWith('/images/generations'));
@@ -827,6 +829,8 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
     expect(chatText).toContain('@成员');
     expect(imageText).not.toContain('小艾');
     expect(imageCalls[0]!.body.prompt).toContain('Q 版');
+    expect(imageCalls[0]!.body.prompt).toContain('caption strip');
+    expect(imageCalls[0]!.body.prompt).toContain('speech bubble');
     expect(imageCalls[0]!.body.size).toBe('1024x1536');
   });
 
