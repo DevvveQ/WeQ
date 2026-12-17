@@ -23,13 +23,16 @@ const TYPE_ICONS: Record<number, () => React.ReactNode> = {
 export function OnlineStatusIcon({
   type,
   subType = 0,
+  icon,
   fallback,
 }: {
   type: number;
   subType?: number;
+  /** 目录里的图标文件名（`subTypeIcon`）；缺省时回退到内置映射。 */
+  icon?: string;
   fallback?: React.ReactNode;
 }) {
-  const filename = type === 10 && SUB_ICONS[subType];
+  const filename = type === 10 ? icon || SUB_ICONS[subType] : undefined;
   if (filename)
     return (
       <img src={resourceUrl('onlinestatus', filename)} alt="" style={{ width: 16, height: 16 }} />
@@ -110,7 +113,7 @@ export function OnlineStatus({
         {status.type === 10 && status.subType === 2000 && status.customStatus?.faceType === 1 ? (
           <FaceEmoji element={{ faceId: status.customStatus.faceId }} size={16} />
         ) : (
-          <OnlineStatusIcon type={status.type} subType={status.subType} />
+          <OnlineStatusIcon type={status.type} subType={status.subType} icon={status.subTypeIcon} />
         )}
       </span>
       <span className="weq-online-status-text">{detail}</span>

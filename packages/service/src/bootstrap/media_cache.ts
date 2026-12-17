@@ -33,7 +33,9 @@ export type CacheSubdir =
   | 'qqshow'
   | 'gift'
   /** 红包封面 / 弹层图（离线目录里的 URL，静态物料）。 */
-  | 'redpack';
+  | 'redpack'
+  /** 在线状态图标（UnitedConfig 里的静态 URL，按 URL 哈希缓存）。 */
+  | 'onlinestatus';
 
 /** Bytes + content type for one resolved media resource. */
 export interface MediaBlob {
@@ -132,6 +134,7 @@ const TTL_BY_SUBDIR: Record<CacheSubdir, number> = {
   qqshow: 30 * DAY_MS,
   gift: 30 * DAY_MS,
   redpack: 30 * DAY_MS,
+  onlinestatus: 30 * DAY_MS,
 };
 
 /** 某个子目录的默认磁盘 TTL（毫秒）；`get` 的显式 `ttl` 参数优先。 */
@@ -178,7 +181,9 @@ export class MediaCacheService {
             ? 'dress'
             : subdir === 'linkpreview'
               ? 'link-preview'
-              : undefined,
+              : subdir === 'onlinestatus'
+                ? 'emoji'
+                : undefined,
       )
     ) {
       const local = await this.getLocal(url, subdir);

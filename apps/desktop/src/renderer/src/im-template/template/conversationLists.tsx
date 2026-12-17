@@ -3004,7 +3004,7 @@ const TYPE_ICONS: Record<number, () => JSX.Element> = {
 
 function ContactOnlineStatusIcon({ status }: { status: OnlineStatusInfo | undefined }) {
   if (!status) return null;
-  const filename = status.type === 10 && SUB_ICONS[status.subType];
+  const filename = status.type === 10 && (status.subTypeIcon || SUB_ICONS[status.subType]);
   if (filename) {
     return (
       <img src={resourceUrl('onlinestatus', filename)} alt="" style={{ width: 14, height: 14 }} />

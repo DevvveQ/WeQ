@@ -461,6 +461,18 @@ export type { FileType, SearchResult } from './account/file_search';
 export { OnlineStatusService } from './account/online_status';
 export type { OnlineStatusOnlineDeps } from './account/online_status';
 export type { FormattedOnlineStatus } from './account/online_status';
+export {
+  fallbackOnlineStatusCatalog,
+  fallbackOnlineStatusIconUrl,
+  parseOnlineStatusCatalog,
+  readOnlineStatusCatalog,
+  iconFileForUrl,
+  isSafeIconFile,
+} from './account/online_status_catalog';
+export type {
+  OnlineStatusCatalog,
+  OnlineStatusCatalogEntry,
+} from './account/online_status_catalog';
 export { AgentLabService, type CloneConversationEvent } from './account/agentlab';
 export type {
   AgentLabMediaDeps,
