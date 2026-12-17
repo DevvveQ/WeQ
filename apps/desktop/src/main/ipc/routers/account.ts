@@ -6729,7 +6729,10 @@ export const accountRouter = router({
       );
       requireQqOnlineForAlbum();
       return services.messageSend.sendForward({
-        beforeSend: outgoingGuard(input.outgoingId),
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
         peerType: input.peerType,
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
@@ -7917,7 +7920,10 @@ export const accountRouter = router({
           targetId: input.targetId,
           ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
           kind: 'record',
-          beforeSend: outgoingGuard(input.outgoingId),
+          beforeSend: (command?: string) => {
+            outgoingGuard(input.outgoingId)(command);
+            if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+          },
           random: input.random,
           source: silk.silk,
           durationSec: input.durationSec ?? silk.durationSec,
@@ -8104,7 +8110,10 @@ export const accountRouter = router({
       if (requireServices() !== services) throw new Error('账号已切换，未发送 AI 声聊。');
       const outcome = await services.messageSend.sendAiVoice({
         ...input,
-        beforeSend: outgoingGuard(input.outgoingId),
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
       });
       const hash = voiceFileHash({ md5: outcome.fileHash, fileName: outcome.fileName });
       if (outcome.ok && hash) {
@@ -8266,8 +8275,12 @@ export const accountRouter = router({
       const unavailable = qqActionUnavailable.sendGroupSignup;
       if (unavailable) throw new OperationError(unavailable, 'expected');
       requireQqOnlineForAlbum();
-      const result = await requireServices().interaction.sendGroupSignup({
-        beforeSend: outgoingGuard(input.outgoingId),
+      const services = requireServices();
+      const result = await services.interaction.sendGroupSignup({
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
         groupCode: input.groupCode,
         title: input.title.trim(),
         detail: input.detail.trim(),

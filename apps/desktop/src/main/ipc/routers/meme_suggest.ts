@@ -83,7 +83,10 @@ export const memeSuggestRouter = router({
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         kind: 'image',
-        beforeSend: outgoingGuard(input.outgoingId),
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
         source: url,
         subType: 1,
         summary: '[动画表情]',
