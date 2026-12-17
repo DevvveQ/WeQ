@@ -13671,6 +13671,8 @@ function MainWorkspace(): ReactElement {
               key={groupEventsDialog.groupId}
               groupId={groupEventsDialog.groupId}
               groupName={groupEventsDialog.groupName}
+              profiles={profileByUid}
+              lookupMembers={groupMemberLookup.load}
               onClose={() => setGroupEventsDialog(null)}
               onLocateSource={(seq, msgId) =>
                 jumpToConvSeq('group', groupEventsDialog.groupId, seq, true, undefined, msgId)

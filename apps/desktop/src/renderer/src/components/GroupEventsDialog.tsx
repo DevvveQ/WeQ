@@ -34,6 +34,9 @@ import { trpc } from '../trpc/client';
 import { useDialog } from './Dialog.shared';
 import { Avatar } from '../im-template/template/primitives';
 import { resolveAvatar } from '../lib/avatarResolver';
+import { isMemberUin, type GroupMemberLookup } from '../lib/groupMemberRefresh';
+import { useGroupMemberResolver } from '../hooks/useGroupMemberResolver';
+import type { GroupMemberWire, UserProfileWire } from '../views/workspace/types';
 import { EmptyState } from './EmptyState';
 import { OverlayLayer } from './OverlayLayer';
 import { cn } from '../im-template/template/classNames';
@@ -100,11 +103,15 @@ function jobPhaseLabel(job: GroupEventsJobSnapshot): string {
 export function GroupEventsDialog({
   groupId,
   groupName,
+  profiles,
+  lookupMembers,
   onClose,
   onLocateSource,
 }: {
   groupId: string;
   groupName: string;
+  profiles: ReadonlyMap<string, UserProfileWire>;
+  lookupMembers: GroupMemberLookup<GroupMemberWire>;
   onClose: () => void;
   onLocateSource?: (seq: string, msgId: string) => void;
 }) {
@@ -188,6 +195,25 @@ export function GroupEventsDialog({
         .sort((a, b) => b.startTime - a.startTime),
     [events, range.from, range.to],
   );
+
+  const { missingMembers, resolveMembers } = useGroupMemberResolver(0, lookupMembers);
+  useEffect(() => {
+    const missing = new Set<string>();
+    for (const event of rangeEvents) {
+      for (const { uid } of event.participants) {
+        if (!isMemberUin(uid) && !isMemberUin(profiles.get(uid)?.uin ?? '')) missing.add(uid);
+      }
+    }
+    resolveMembers(groupId, missing, new Set(), () => true);
+  }, [groupId, rangeEvents, profiles, resolveMembers]);
+
+  function participantAvatar(uid: string) {
+    const profile = profiles.get(uid);
+    const uin = [uid, profile?.uin, missingMembers[groupId]?.[uid]?.uin].find(
+      (value) => value && isMemberUin(value),
+    );
+    return resolveAvatar({ uin, profileAvatarUrl: profile?.avatarUrl, size: 100 });
+  }
 
   // 预选主要事件；时间变化时移除失效选择。
   useEffect(() => {
@@ -727,7 +753,8 @@ export function GroupEventsDialog({
                               <span key={participant.uid} className="weq-group-events-participant">
                                 <Avatar
                                   name={participant.name}
-                                  avatarUrl={resolveAvatar({ uin: participant.uid, size: 100 })}
+                                  avatarUrl={participantAvatar(participant.uid)}
+                                  resolution="small"
                                   seed={participant.uid}
                                 />
                                 <span title={participant.name}>{participant.name}</span>

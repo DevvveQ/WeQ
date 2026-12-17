@@ -505,6 +505,40 @@ describe('手动重新整理、失败与取消', () => {
 });
 
 describe('事件校验与合并规则', () => {
+  it('按本批代号还原群名片或昵称，保留其他标识', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      members: [
+        { uid: 'u_alice', card: '小艾', nick: 'Alice' },
+        { uid: 'u_bob', nick: '阿博' },
+      ],
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '确认', nowSec - 600),
+        msg(GROUP_A, 2, 'u_bob', '提议', nowSec - 500),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    harness.setAnalysisHandler(() => ({
+      events: [
+        {
+          existingEventId: null,
+          title: 'u2的提议',
+          progress: 'u2提议，u1确认，保留cpu1、u10和u2_test',
+          conclusion: 'U1同意',
+          messageCodes: ['m2', 'm1'],
+          participantCodes: ['u2', 'u1'],
+        },
+      ],
+    }));
+    await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    expect(service.getGroupState(GROUP_A).events[0]).toMatchObject({
+      title: '阿博的提议',
+      progress: '阿博提议，小艾确认，保留cpu1、u10和u2_test',
+      conclusion: '小艾同意',
+    });
+  });
+
   it('丢弃引用未知消息/参与者或缺少字段的事件', async () => {
     const nowSec = Math.floor(nowMs / 1000);
     const harness = makeHarness({
