@@ -288,7 +288,7 @@ import {
   type OutgoingRemoval,
 } from '../lib/localOutgoing';
 import { useFailedOutgoingRemoval } from '../hooks/useFailedOutgoingRemoval';
-import { OutgoingQueue } from '../lib/outgoingQueue';
+import { OutgoingQueue, outgoingBlocksQueue } from '../lib/outgoingQueue';
 import { outgoingCancelled } from '../lib/outgoingCancellation';
 import { outgoingMediaSend, useOutgoingTransferTasks } from '../hooks/useOutgoingTransferTasks';
 import { newOutgoingRequestId, useOutgoingReceipts } from '../hooks/useOutgoingReceipts';
@@ -9218,68 +9218,73 @@ function MainWorkspace(): ReactElement {
       );
     }
     let fontPreparation = prepareQueuedFont();
-    outgoingQueue.current.add(submission.id, conversation.id, async () => {
-      setOptimisticMessages((current) =>
-        current.map((item) =>
-          item.id === submission.id
-            ? {
-                ...item,
-                state: 'sending',
-                hostReceived: false,
-                transferId: undefined,
-                error: undefined,
-              }
-            : item,
-        ),
-      );
-      try {
-        fontPreparation ??= prepareQueuedFont();
-        if (fontPreparation) {
-          const result = await fontPreparation;
-          if ('error' in result) {
-            fontPreparation = undefined;
-            if (isCurrent() && !submission.mediaSend) {
-              const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-              pushToast({
-                tone: 'error',
-                message: '发送失败',
-                detail: composerSendError(result.error),
-              });
-            }
-            throw result.error;
-          }
-          submission.preparedChatFont = result.font;
-        }
-        await sendMessage(
-          body,
-          locals,
-          undefined,
-          conversation,
-          isCurrent,
-          expectedAccountConfigId,
-          submission,
-        );
-      } catch (error) {
-        if (outgoingCancelled(error) || controller.signal.aborted) {
-          removeOutgoing(submission.id);
-          return;
-        }
+    outgoingQueue.current.add(
+      submission.id,
+      conversation.id,
+      async () => {
         setOptimisticMessages((current) =>
           current.map((item) =>
-            item.id === submission.id && !item.seqRejected
+            item.id === submission.id
               ? {
                   ...item,
-                  state: 'failed',
-                  error: composerSendError(error),
+                  state: 'sending',
+                  hostReceived: false,
+                  transferId: undefined,
+                  error: undefined,
                 }
               : item,
           ),
         );
-        throw error;
-      }
-      if (submission.accepted && isCurrent()) onAccepted?.();
-      finishOutgoing(submission.id, controller);
-    });
+        try {
+          fontPreparation ??= prepareQueuedFont();
+          if (fontPreparation) {
+            const result = await fontPreparation;
+            if ('error' in result) {
+              fontPreparation = undefined;
+              if (isCurrent() && !submission.mediaSend) {
+                const pushToast = sourceToastPush(conversationNotificationSource(conversation));
+                pushToast({
+                  tone: 'error',
+                  message: '发送失败',
+                  detail: composerSendError(result.error),
+                });
+              }
+              throw result.error;
+            }
+            submission.preparedChatFont = result.font;
+          }
+          await sendMessage(
+            body,
+            locals,
+            undefined,
+            conversation,
+            isCurrent,
+            expectedAccountConfigId,
+            submission,
+          );
+        } catch (error) {
+          if (outgoingCancelled(error) || controller.signal.aborted) {
+            removeOutgoing(submission.id);
+            return;
+          }
+          setOptimisticMessages((current) =>
+            current.map((item) =>
+              item.id === submission.id && !item.seqRejected
+                ? {
+                    ...item,
+                    state: 'failed',
+                    error: composerSendError(error),
+                  }
+                : item,
+            ),
+          );
+          throw error;
+        }
+        if (submission.accepted && isCurrent()) onAccepted?.();
+        finishOutgoing(submission.id, controller);
+      },
+      outgoingBlocksQueue(render.elements),
+    );
   }
 
   async function sendMessage(

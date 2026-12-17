@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { OutgoingQueue } from '../src/renderer/src/lib/outgoingQueue';
+import { OutgoingQueue, outgoingBlocksQueue } from '../src/renderer/src/lib/outgoingQueue';
 
 const flush = async () => {
   await Promise.resolve();
@@ -332,4 +332,152 @@ it('取消的发送移除占位后仍放行后继', async () => {
   queue.retain(new Set(['next']));
   await flush();
   expect(next).toHaveBeenCalledOnce();
+});
+
+describe('发送中的文件不阻塞队列', () => {
+  it('只有文件消息不占用队列，图片、视频和文字仍然阻塞', () => {
+    expect(outgoingBlocksQueue([{ type: 'file' }])).toBe(false);
+    expect(outgoingBlocksQueue([{ type: 'text' }])).toBe(true);
+    expect(outgoingBlocksQueue([{ type: 'pic' }, { type: 'text' }])).toBe(true);
+    expect(outgoingBlocksQueue([{ type: 'video' }])).toBe(true);
+  });
+
+  it('上传中的文件后面可直接发送新消息', async () => {
+    const queue = new OutgoingQueue();
+    const file = vi.fn(() => new Promise<void>(() => {}));
+    const text = vi.fn().mockResolvedValue(undefined);
+    queue.add('file', 'chat', file, false);
+    queue.add('text', 'chat', text);
+    expect(file).toHaveBeenCalledOnce();
+    expect(text).toHaveBeenCalledOnce();
+    await flush();
+  });
+
+  it('文件仍等前一条普通消息确认，之后的普通消息不再等文件上传完', async () => {
+    const queue = new OutgoingQueue();
+    let finishFirst!: () => void;
+    let finishFile!: () => void;
+    let finishSecond!: () => void;
+    const first = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+    );
+    const file = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFile = resolve;
+        }),
+    );
+    const second = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSecond = resolve;
+        }),
+    );
+    const third = vi.fn().mockResolvedValue(undefined);
+    queue.add('a', 'chat', first);
+    queue.add('file', 'chat', file, false);
+    queue.add('b', 'chat', second);
+    expect(file).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    finishFirst();
+    await flush();
+    expect(file).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+    queue.add('c', 'chat', third);
+    expect(third).not.toHaveBeenCalled();
+    finishSecond();
+    await flush();
+    expect(third).toHaveBeenCalledOnce();
+    finishFile();
+    await flush();
+  });
+
+  it('文件上传失败不影响已放行的后续消息', async () => {
+    const queue = new OutgoingQueue();
+    let finishFirst!: () => void;
+    let failFile!: (error: Error) => void;
+    let finishSecond!: () => void;
+    queue.add(
+      'a',
+      'chat',
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+    );
+    queue.add(
+      'file',
+      'chat',
+      () =>
+        new Promise<void>((_, reject) => {
+          failFile = reject;
+        }),
+      false,
+    );
+    const second = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSecond = resolve;
+        }),
+    );
+    const third = vi.fn().mockResolvedValue(undefined);
+    queue.add('b', 'chat', second);
+    finishFirst();
+    await flush();
+    expect(second).toHaveBeenCalledOnce();
+    failFile(new Error('上传失败'));
+    await flush();
+    queue.add('c', 'chat', third);
+    expect(third).not.toHaveBeenCalled();
+    finishSecond();
+    await flush();
+    expect(third).toHaveBeenCalledOnce();
+  });
+
+  it('取消排队中的文件不改变后续消息等待的前驱', async () => {
+    const queue = new OutgoingQueue();
+    let finishFirst!: () => void;
+    const first = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+    );
+    const file = vi.fn().mockResolvedValue(undefined);
+    const next = vi.fn().mockResolvedValue(undefined);
+    queue.add('a', 'chat', first);
+    queue.add('file', 'chat', file, false);
+    queue.add('b', 'chat', next);
+    expect(queue.cancel('file')).toBe(true);
+    expect(next).not.toHaveBeenCalled();
+    finishFirst();
+    await flush();
+    expect(file).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('取消文件前面的普通消息后，文件改等原前驱成功', async () => {
+    const queue = new OutgoingQueue();
+    let finishFirst!: () => void;
+    const first = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+    );
+    const canceled = vi.fn().mockResolvedValue(undefined);
+    const file = vi.fn().mockResolvedValue(undefined);
+    queue.add('a', 'chat', first);
+    queue.add('b', 'chat', canceled);
+    queue.add('file', 'chat', file, false);
+    expect(queue.cancel('b')).toBe(true);
+    expect(file).not.toHaveBeenCalled();
+    finishFirst();
+    await flush();
+    expect(canceled).not.toHaveBeenCalled();
+    expect(file).toHaveBeenCalledOnce();
+  });
 });
