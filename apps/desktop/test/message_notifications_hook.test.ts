@@ -34,6 +34,7 @@ const f = vi.hoisted(() => ({
   dismissReadBrowser: vi.fn(() => 0),
   dismissMailBrowser: vi.fn(() => 0),
   dismissPrivateBrowser: vi.fn(() => 0),
+  dismissConfigured: vi.fn(async () => 0),
   suppressInput: vi.fn(async () => undefined),
   badge: vi.fn(async () => true),
   unsubscribe: vi.fn(),
@@ -113,7 +114,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       },
     },
     bootstrap: {
-      dismissConfiguredNotification: { mutate: async () => 0 },
+      dismissConfiguredNotification: { mutate: f.dismissConfigured },
       dismissPrivateNotifications: { mutate: async () => 0 },
     },
   },
@@ -137,6 +138,7 @@ afterEach(() => {
   f.dismissReadBrowser.mockClear();
   f.dismissMailBrowser.mockClear();
   f.dismissPrivateBrowser.mockClear();
+  f.dismissConfigured.mockClear();
   f.suppressInput.mockClear();
   f.badge.mockClear();
   f.unsubscribe.mockClear();
@@ -390,6 +392,103 @@ it('同一批两次戳一戳累计为 2 次', async () => {
       title: '戳一戳 · 测试联系人 · 2 次',
       summary: '测试联系人戳了戳你',
     });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it.each([false, true])('群聊连续戳一戳跨批次合并为一条并累计次数（Web=%s）', async (web) => {
+  f.web = web;
+  useNotificationPolicy.getState().setEvents({
+    ...normalizeNotificationEvents(undefined),
+    groupMessage: { banner: false, system: false },
+    poke: { banner: true, system: true },
+  });
+  const resolveGroupSenderName = vi.fn(async () => '本地群名片');
+  const groupPoke = (seq: string, msgId: string) =>
+    batch(seq, {
+      kind: 'group',
+      conv: '10003',
+      msgId,
+      msgSeq: seq,
+      senderUid: 'actor',
+      senderUin: '10002',
+      elements: [
+        {
+          type: 'grayTipPoke',
+          data: {
+            detailedId: 1061,
+            grayTipXmlContent:
+              '<gtip><qq uin="10002" nm="星风酱" /><nor txt="戳了戳" /><qq uin="10001" /></gtip>',
+          },
+        },
+      ],
+    });
+  const pokeKey = (msgId: string) =>
+    `${JSON.stringify(['interaction', '10001', 'fixture'])}:${JSON.stringify([
+      'group',
+      '10003',
+      msgId,
+      'poke',
+    ])}`;
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Probe, { resolveGroupSenderName })));
+    await act(async () => f.receive?.(groupPoke('800', '9001')));
+    if (web) {
+      expect(f.browserNotify).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: '戳一戳 · 测试群',
+          body: '本地群名片戳了戳你',
+          target: { kind: 'group', conv: '10003', seq: '800', msgId: '9001' },
+        }),
+        expect.objectContaining({
+          key: pokeKey('9001'),
+          messageReadTarget: undefined,
+          skipClaim: true,
+        }),
+      );
+    } else {
+      expect(f.notify).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: '戳一戳 · 测试群',
+          body: '本地群名片戳了戳你',
+          kind: 'group',
+          conv: '10003',
+          seq: '800',
+          dismissKey: pokeKey('9001'),
+          reasons: ['poke'],
+        }),
+      );
+    }
+    await act(async () => f.receive?.(groupPoke('801', '9002')));
+    if (web) {
+      expect(f.browserNotify).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: '戳一戳 · 测试群 · 2 次' }),
+        expect.objectContaining({ key: pokeKey('9002') }),
+      );
+      expect(f.dismissBrowserByKey).toHaveBeenCalledWith(pokeKey('9001'));
+    } else {
+      expect(f.notify).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: '戳一戳 · 测试群 · 2 次',
+          body: '本地群名片戳了戳你',
+          dismissKey: pokeKey('9002'),
+        }),
+      );
+      expect(f.dismissConfigured).toHaveBeenCalledWith({ key: pokeKey('9001') });
+    }
+    const state = useToast.getState();
+    const activePokes = state.toasts.filter(
+      (toast) => toast.event === 'poke' && !state.leaving.includes(toast.id),
+    );
+    expect(activePokes).toHaveLength(1);
+    expect(activePokes[0]).toMatchObject({
+      key: pokeKey('9002'),
+      title: '戳一戳 · 测试群 · 2 次',
+      summary: '本地群名片戳了戳你',
+    });
+    expect(resolveGroupSenderName).toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
   }

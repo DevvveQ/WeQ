@@ -20,7 +20,6 @@ import {
   incomingNoticeEligible,
   incomingImportantEvents,
   incomingMessageDigestCopy,
-  incomingMessageCopy,
   incomingNoticePriority,
   incomingPokeEvent,
   incomingPokeNoticeEligible,
@@ -66,6 +65,7 @@ type IncomingMessage = NewMessagesWire['messages'][number];
 interface ConversationDigestEntry extends MessageDigestEntry {
   message: IncomingMessage;
   elements: PlainElement[];
+  pokeActor?: { actorId: string; actorName: string };
 }
 
 interface ConversationDigest {
@@ -673,7 +673,6 @@ export function useMessageNotifications(options: {
           (item) => item.reasons.includes('poke') && events.poke[destination],
         );
         if (!matching.length) return;
-        const event = 'poke' as const;
         const uniqueMatching = new Map<string, (typeof matching)[number]>();
         for (const item of matching) {
           const identity = noticeIdentity(item.message);
@@ -683,8 +682,7 @@ export function useMessageNotifications(options: {
             uniqueMatching.set(identity, item);
         }
         const matchedPokes = [...uniqueMatching.values()];
-        const firstMatched = matching[0]!;
-        if (matchedPokes.length && firstMatched.message.kind === 'c2c') {
+        if (matchedPokes.length) {
           const digestMap = pokeDigests.current[destination];
           let digest = digestMap.get(conversationKey);
           if (!digest) {
@@ -693,8 +691,8 @@ export function useMessageNotifications(options: {
               key: messageDigestKey(
                 destination,
                 scope.expectedAccountConfigId,
-                firstMatched.message.kind,
-                firstMatched.message.conv,
+                matchedPokes[0]!.message.kind,
+                matchedPokes[0]!.message.conv,
               ),
               name,
               entries: [],
@@ -719,7 +717,7 @@ export function useMessageNotifications(options: {
           const currentRevision = digest.revision;
           const view = pickMessageDigest(entries);
           if (!view) return;
-          const { message: latestPoke, elements } = view.latestEntry;
+          const { message: latestPoke, elements, pokeActor } = view.latestEntry;
           digest.key =
             interactionBannerPrefix(scope.expectedAccountUin, scope.expectedAccountConfigId) +
             conversationInteractionId({
@@ -741,7 +739,16 @@ export function useMessageNotifications(options: {
                 latest.current.foregroundConversation === latestPoke.conv)
             )
               return;
-            const sender = latestPoke.kind === 'group' ? resolvedName.trim() || '群成员' : '';
+            const fallbackSenderUin =
+              pokeActor && /^[1-9]\d*$/.test(pokeActor.actorId)
+                ? pokeActor.actorId
+                : latestPoke.senderUin;
+            const sender =
+              latestPoke.kind === 'group'
+                ? resolvedName.trim() ||
+                  pokeActor?.actorName.trim() ||
+                  (/^[1-9]\d*$/.test(fallbackSenderUin) ? fallbackSenderUin : '群成员')
+                : '';
             const { title, body, detail } = latest.current.privacy
               ? { ...PRIVATE_POKE_NOTICE, detail: undefined }
               : incomingMessageDigestCopy({
@@ -820,137 +827,36 @@ export function useMessageNotifications(options: {
                 );
             }
           };
-          show();
-          return;
-        }
-        // 合并提醒从第一条匹配消息读起，预览和点击必须指向同一条。
-        const { message, elements, pokeActor } = matching[0]!;
-        const show = (resolvedName = '') => {
-          if (
-            generation.current !== currentGeneration ||
-            JSON.stringify(accountBinding()) !== scopeKey ||
-            !latest.current.enabled ||
-            !currentNoticeEvents()[event][destination] ||
-            (document.visibilityState === 'visible' &&
-              document.hasFocus() &&
-              latest.current.foregroundConversation === message.conv)
-          )
+          const resolve = latest.current.resolveGroupSenderName;
+          if (latestPoke.kind !== 'group' || latest.current.privacy || !resolve) {
+            show();
             return;
-          const fallbackSenderUin =
-            event === 'poke' && pokeActor && /^[1-9]\d*$/.test(pokeActor.actorId)
-              ? pokeActor.actorId
-              : message.senderUin;
-          const sender =
-            message.kind === 'group'
-              ? resolvedName.trim() ||
-                (event === 'poke' ? pokeActor?.actorName.trim() : '') ||
-                (/^[1-9]\d*$/.test(fallbackSenderUin) ? fallbackSenderUin : '群成员')
-              : '';
-          const { title, body, detail } = latest.current.privacy
-            ? {
-                ...(event === 'poke' ? PRIVATE_POKE_NOTICE : PRIVATE_MESSAGE_NOTICE),
-                detail: undefined,
-              }
-            : incomingMessageCopy({
-                name: name.trim() || (message.kind === 'group' ? `群聊 ${message.conv}` : '私聊'),
-                sender,
-                elements,
-                event,
-                count: matchedPokes?.length ?? matching.length,
-                selfUid: options.selfUid,
-              });
-          const seq = /^[1-9]\d*$/.test(message.msgSeq) ? message.msgSeq : '';
-          const target = {
-            kind: message.kind,
-            conv: message.conv,
-            seq,
-            msgId: message.live ? message.noticeIdentity : message.msgId,
-          };
-          const notice: WebNotice = {
-            uin: scope.expectedAccountUin,
-            configId: scope.expectedAccountConfigId,
-            kind: 'message',
-            title,
-            body,
-            ...(message.noticeIdentity ? { noticeIdentity: message.noticeIdentity } : {}),
-            target,
-          };
-          const latestPokeMsgId = matching.at(-1)?.message.msgId;
-          const pokeDismissKey = latestPokeMsgId
-            ? interactionBannerPrefix(scope.expectedAccountUin, scope.expectedAccountConfigId) +
-              conversationInteractionId({
-                kind: message.kind,
-                conv: message.conv,
-                msgId: latestPokeMsgId,
-                action: 'poke',
-              })
-            : undefined;
-          if (destination === 'banner') {
-            useToast.getState().push({
-              event,
-              ...(pokeDismissKey ? { key: pokeDismissKey } : {}),
-              title,
-              summary: body,
-              detail,
-              action: {
-                label: '定位消息',
-                icon: 'conversation',
-                run: () =>
-                  window.dispatchEvent(new CustomEvent(WEB_NOTICE_OPEN, { detail: notice })),
-              },
-            });
-          } else if (IS_WEB) {
-            channel.current?.show(notice, {
-              ...(pokeDismissKey ? { key: pokeDismissKey } : {}),
-              messageReadTarget: undefined,
-              containsPrivateContent: !latest.current.privacy,
-            });
-          } else {
-            markNotificationSystemActive(pokeDismissKey);
-            void client.account.messageNotifications.notify
-              .mutate({
-                ...scope,
-                messageId: message.noticeIdentity ?? message.msgId,
-                anchorId: target.msgId,
-                kind: message.kind,
-                conv: message.conv,
-                seq: target.seq,
-                ...(pokeDismissKey ? { dismissKey: pokeDismissKey } : {}),
-                title,
-                body,
-                private: latest.current.privacy,
-                reasons: [event],
-              })
-              .catch((error: unknown) => console.warn('[message-notifications] 通知未提交', error));
           }
-        };
-        const resolve = latest.current.resolveGroupSenderName;
-        if (message.kind !== 'group' || latest.current.privacy || !resolve) {
-          show();
-          return;
-        }
-        const senderMessage =
-          event === 'poke' && pokeActor
+          const senderMessage = pokeActor
             ? {
-                ...message,
+                ...latestPoke,
                 senderUid: pokeActor.actorId.startsWith('u_')
                   ? pokeActor.actorId
-                  : message.senderUid,
-                senderUin: /^\d+$/.test(pokeActor.actorId) ? pokeActor.actorId : message.senderUin,
+                  : latestPoke.senderUid,
+                senderUin: /^\d+$/.test(pokeActor.actorId)
+                  ? pokeActor.actorId
+                  : latestPoke.senderUin,
               }
-            : message;
-        const key = senderMessage.senderUid || senderMessage.senderUin;
-        let senderName = names.get(key);
-        if (!senderName) {
-          senderName = Promise.resolve()
-            .then(() => resolve(senderMessage))
-            .catch((error: unknown) => {
-              console.warn('[message-notifications] 发送者名称未补全', error);
-              return '';
-            });
-          names.set(key, senderName);
+            : latestPoke;
+          const senderKey = senderMessage.senderUid || senderMessage.senderUin;
+          let senderName = names.get(senderKey);
+          if (!senderName) {
+            senderName = Promise.resolve()
+              .then(() => resolve(senderMessage))
+              .catch((error: unknown) => {
+                console.warn('[message-notifications] 发送者名称未补全', error);
+                return '';
+              });
+            names.set(senderKey, senderName);
+          }
+          void senderName.then(show);
+          return;
         }
-        void senderName.then(show);
       };
       showOn('banner');
       showOn('system');
