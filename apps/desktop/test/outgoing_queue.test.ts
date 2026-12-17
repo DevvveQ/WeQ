@@ -216,12 +216,12 @@ describe('逐条发送队列', () => {
     expect(third).toHaveBeenCalledOnce();
   });
 
-  it('正在发送或已失败的任务不能取消', async () => {
+  it('只有确认可取消后才放行正在发送的任务，普通失败不能取消', async () => {
     const queue = new OutgoingQueue();
     const pending = new Promise<void>(() => {});
     queue.add('sending', 'chat', () => pending);
     queue.add('waiting', 'chat', vi.fn().mockResolvedValue(undefined));
-    expect(queue.cancel('sending')).toBe(false);
+    expect(queue.cancel('sending')).toBe(true);
     queue.add('failed', 'other', vi.fn().mockRejectedValue(new Error('失败')));
     await flush();
     expect(queue.cancel('failed')).toBe(false);
@@ -302,4 +302,34 @@ describe('逐条发送队列', () => {
     expect(canceled).not.toHaveBeenCalled();
     expect(third).toHaveBeenCalledOnce();
   });
+});
+
+it('确认取消后，正在发送的任务失败也放行后继', async () => {
+  const queue = new OutgoingQueue();
+  let reject!: (error: Error) => void;
+  const next = vi.fn().mockResolvedValue(undefined);
+  queue.add(
+    'sending',
+    'chat',
+    () =>
+      new Promise<void>((_, fail) => {
+        reject = fail;
+      }),
+  );
+  queue.add('next', 'chat', next);
+  expect(queue.cancel('sending', true)).toBe(true);
+  reject(new Error('已取消发送'));
+  await flush();
+  expect(next).toHaveBeenCalledOnce();
+});
+
+it('取消的发送移除占位后仍放行后继', async () => {
+  const queue = new OutgoingQueue();
+  const next = vi.fn().mockResolvedValue(undefined);
+  queue.add('sending', 'chat', () => new Promise<void>(() => {}));
+  queue.add('next', 'chat', next);
+  expect(queue.cancel('sending', true)).toBe(true);
+  queue.retain(new Set(['next']));
+  await flush();
+  expect(next).toHaveBeenCalledOnce();
 });

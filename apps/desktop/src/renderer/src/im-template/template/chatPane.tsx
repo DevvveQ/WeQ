@@ -61,6 +61,7 @@ import {
   ProfileChatShortcutContext,
 } from '../../lib/chatNavigation';
 import { sendTargetOf } from '../../lib/conversationIdentity';
+import { outgoingCanCancel } from '../../lib/outgoingCancellation';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import {
@@ -8853,7 +8854,7 @@ function ChatPaneContent({
             sendGateReason || (sending || repeating ? '正在发送消息，请稍候' : null)
           }
           onCancelOutgoing={
-            activeContextMenu.message.optimistic === 'queued' && rowCancel
+            outgoingCanCancel(activeContextMenu.message) && rowCancel
               ? (message) => {
                   setContextMenu(null);
                   rowCancel(message);

@@ -180,7 +180,12 @@ import { transferRestricted } from '@weq/service/transfer-policy';
 import { resolveLocalOcrModel, runLocalOcr, type LocalOcrModel } from '../../ocr/local';
 import { resolveResource } from '../../resource';
 import { procedure, router } from '../trpc';
-import { outgoingProcedure, outgoingRouter } from '../outgoing_receipts';
+import {
+  outgoingProcedure,
+  outgoingRouter,
+  outgoingControls,
+  outgoingGuard,
+} from '../outgoing_receipts';
 import {
   observeUpload,
   transferIdInput,
@@ -1536,6 +1541,21 @@ export const accountRouter = router({
       }),
   }),
   outgoing: outgoingRouter,
+  cancelOutgoing: procedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        expectedAccountUin: z.string().min(1),
+        expectedAccountConfigId: z.string().min(1),
+      }),
+    )
+    .mutation(({ input }) => {
+      requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+      return outgoingControls.cancel(
+        input.id,
+        JSON.stringify([input.expectedAccountUin, input.expectedAccountConfigId]),
+      );
+    }),
   transfers: transferProgressRouter,
   groupJoinEffect: procedure
     .input(
@@ -6709,6 +6729,7 @@ export const accountRouter = router({
       );
       requireQqOnlineForAlbum();
       return services.messageSend.sendForward({
+        beforeSend: outgoingGuard(input.outgoingId),
         peerType: input.peerType,
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
@@ -6739,7 +6760,8 @@ export const accountRouter = router({
       const { expectedAccountUin, expectedAccountConfigId, content } = input;
       const services = requireExpectedAccount(expectedAccountUin, expectedAccountConfigId);
       const pid = services.accountConfig.getRecord()?.qqPid;
-      const check = () => {
+      const check = (command?: string) => {
+        outgoingGuard(input.outgoingId)(command);
         if (
           requireExpectedAccount(expectedAccountUin, expectedAccountConfigId) !== services ||
           services.accountConfig.getRecord()?.qqPid !== pid
@@ -7650,7 +7672,8 @@ export const accountRouter = router({
       );
       requireQqOnlineForAlbum(services);
       const configId = services.accountConfig.getRecord()?.configId;
-      const checkCurrent = (): void => {
+      const checkCurrent = (command?: string): void => {
+        outgoingGuard(input.outgoingId)(command);
         if (
           requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
             services ||
@@ -7681,9 +7704,9 @@ export const accountRouter = router({
             ? { preparedChatFont: input.preparedChatFont }
             : {}),
           ...(input.dress ? { dress: input.dress as never } : {}),
+          beforeSend: checkCurrent,
           ...(input.transferId
             ? {
-                beforeSend: checkCurrent,
                 onUploadProgress: ({ index, count, received, total }) =>
                   update({
                     phase: 'upload',
@@ -7799,7 +7822,8 @@ export const accountRouter = router({
                   onUploaded: () => update({ phase: 'confirming' }),
                 }
               : {}),
-            beforeSend: () => {
+            beforeSend: (command?: string) => {
+              outgoingGuard(input.outgoingId)(command);
               if (
                 requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
                   services ||
@@ -7893,6 +7917,7 @@ export const accountRouter = router({
           targetId: input.targetId,
           ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
           kind: 'record',
+          beforeSend: outgoingGuard(input.outgoingId),
           random: input.random,
           source: silk.silk,
           durationSec: input.durationSec ?? silk.durationSec,
@@ -7940,7 +7965,8 @@ export const accountRouter = router({
       const configId = services.accountConfig.getRecord()?.configId;
       return services.flashTransfer.forwardFlashTransfer({
         ...input,
-        beforeSend: () => {
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
           if (
             requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
               services ||
@@ -7992,6 +8018,10 @@ export const accountRouter = router({
       if (coverPath && coverBytes) await writeFile(coverPath, coverBytes, { mode: 0o600 });
 
       const uploads = services.flashTransfer.sendFlashTransfer({
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送闪传。');
+        },
         files: previewJpeg ? [{ ...input.files[0]!, previewJpeg }] : input.files,
         peerType: input.peerType,
         targetId: input.targetId,
@@ -8014,8 +8044,10 @@ export const accountRouter = router({
           }
         },
         onUpload: (fileset, phase, received, total, shareUrl) => {
+          if (input.outgoingId)
+            outgoingControls.upload(input.outgoingId, phase !== 'done' && phase !== 'failed');
           const shortCode = shareUrl.match(/^https?:\/\/qfile\.qq\.com\/q\/([\w-]+)/i)?.[1];
-          updateFlashUpload(services, fileset, phase, received, total, shortCode);
+          updateFlashUpload(services, fileset, phase, received, total, shortCode, input.outgoingId);
         },
         uploader: {
           uin: record?.uin ?? '',
@@ -8031,7 +8063,11 @@ export const accountRouter = router({
           const path = coverPath;
           void result.uploaded.finally(() => unlink(path).catch(() => undefined));
         }
-        return { filesetUuid: result.filesetUuid, shareUrl: result.shareUrl };
+        return {
+          filesetUuid: result.filesetUuid,
+          shareUrl: result.shareUrl,
+          uploadPending: result.uploadPending,
+        };
       } catch (err) {
         // 登记、上传或投递失败，直接清理临时封面。
         if (coverPath) await unlink(coverPath).catch(() => undefined);
@@ -8066,7 +8102,10 @@ export const accountRouter = router({
             .catch(() => [])
         : [];
       if (requireServices() !== services) throw new Error('账号已切换，未发送 AI 声聊。');
-      const outcome = await services.messageSend.sendAiVoice(input);
+      const outcome = await services.messageSend.sendAiVoice({
+        ...input,
+        beforeSend: outgoingGuard(input.outgoingId),
+      });
       const hash = voiceFileHash({ md5: outcome.fileHash, fileName: outcome.fileName });
       if (outcome.ok && hash) {
         services.sentVoiceTranscripts?.remember({
@@ -8111,7 +8150,10 @@ export const accountRouter = router({
         input.expectedAccountConfigId,
       );
       requireQqOnlineForAlbum(services);
-      return services.messageSend.sendArkCard(input);
+      return services.messageSend.sendArkCard({
+        ...input,
+        beforeSend: outgoingGuard(input.outgoingId),
+      });
     }),
 
   /**
@@ -8145,6 +8187,7 @@ export const accountRouter = router({
         throw new Error(`图文卡片的目标不合法：${input.targetId}`);
       }
       const result = await requireServices().flashTransfer.sendTuwenArk({
+        beforeSend: outgoingGuard(input.outgoingId),
         targetId,
         peerType: input.peerType === 'group' ? 1 : 0,
         title: input.title.trim(),
@@ -8187,7 +8230,14 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       requireQqOnlineForAlbum();
-      return requireServices().messageSend.sendContactCard(input);
+      const services = requireServices();
+      return services.messageSend.sendContactCard({
+        ...input,
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送卡片。');
+        },
+      });
     }),
 
   /**
@@ -8217,6 +8267,7 @@ export const accountRouter = router({
       if (unavailable) throw new OperationError(unavailable, 'expected');
       requireQqOnlineForAlbum();
       const result = await requireServices().interaction.sendGroupSignup({
+        beforeSend: outgoingGuard(input.outgoingId),
         groupCode: input.groupCode,
         title: input.title.trim(),
         detail: input.detail.trim(),
@@ -8248,7 +8299,14 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       requireQqOnlineForAlbum();
-      return requireServices().messageSend.sendLocationCard(input);
+      const services = requireServices();
+      return services.messageSend.sendLocationCard({
+        ...input,
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送卡片。');
+        },
+      });
     }),
 
   /**

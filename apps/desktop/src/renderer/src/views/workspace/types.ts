@@ -319,6 +319,7 @@ export type RenderElementWire = {
  */
 export type OptimisticForward = {
   hostReceived?: boolean;
+  outgoingUpload?: boolean;
   id: string;
   /** 目标会话 id（模板层 Conversation.id）。 */
   convId: string;
@@ -356,6 +357,7 @@ export type OptimisticForward = {
  */
 export type OptimisticArk = {
   hostReceived?: boolean;
+  outgoingUpload?: boolean;
   id: string;
   /** 目标会话 id（模板层 Conversation.id）。 */
   convId: string;
@@ -422,6 +424,7 @@ export type PendingScrollRestore = {
  */
 export type OptimisticMessage = {
   hostReceived?: boolean;
+  outgoingUpload?: boolean;
   transferId?: string;
   mediaSend?: {
     scope: string;

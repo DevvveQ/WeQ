@@ -464,7 +464,7 @@ describe('输入区发送交接', () => {
       f.close();
     }
   });
-  it('排队中的消息在右键菜单用取消发送替代撤回，发送中不提供', () => {
+  it('排队及发送中的消息在右键菜单用取消发送替代撤回', () => {
     const f = mount();
     const cancel = vi.fn();
     const start = vi.fn();
@@ -475,9 +475,9 @@ describe('输入区发送交接', () => {
       body: '待发内容',
       createdAt: '2026-10-25T01:00:00Z',
     };
-    const openMenu = (optimistic: 'queued' | 'sending') => {
+    const openMenu = (optimistic: 'queued' | 'sending' | 'sent', outgoingUpload = false) => {
       f.render({
-        messages: [{ ...base, optimistic }],
+        messages: [{ ...base, optimistic, ...(outgoingUpload ? { outgoingUpload } : {}) }],
         onCancelOutgoingMessage: cancel,
         onStartOutgoingMessage: start,
       });
@@ -512,9 +512,20 @@ describe('输入区发送交接', () => {
         [...sending.querySelectorAll<HTMLButtonElement>('button')].some(
           (button) => button.textContent === '取消发送',
         ),
-      ).toBe(false);
-      expect(sending.querySelector('button[aria-label="撤回"]')).not.toBeNull();
+      ).toBe(true);
+      expect(sending.querySelector('button[aria-label="撤回"]')).toBeNull();
       expect(f.host.querySelector('button[aria-label="取消发送"]')).toBeNull();
+      const uploaded = openMenu('sent', true);
+      expect(
+        [...uploaded.querySelectorAll<HTMLButtonElement>('button')].some(
+          (button) => button.textContent === '停止上传',
+        ),
+      ).toBe(true);
+      expect(
+        [...openMenu('sent').querySelectorAll<HTMLButtonElement>('button')].some(
+          (button) => button.textContent === '停止上传',
+        ),
+      ).toBe(false);
     } finally {
       f.close();
     }

@@ -1,7 +1,7 @@
 interface OutgoingJob {
   conversationId: string;
   previous?: string;
-  state: 'queued' | 'sending' | 'failed';
+  state: 'queued' | 'sending' | 'failed' | 'cancelled';
   run: () => Promise<void>;
 }
 
@@ -22,20 +22,24 @@ export class OutgoingQueue {
 
   start(id: string): void {
     const job = this.jobs.get(id);
-    if (!job || job.state === 'sending') return;
+    if (!job || job.state === 'sending' || job.state === 'cancelled') return;
     job.state = 'sending';
     void job.run().then(
+      () => this.settle(id, job),
       () => {
         if (this.jobs.get(id) !== job) return;
-        this.jobs.delete(id);
-        if (this.tails.get(job.conversationId) === id) this.tails.delete(job.conversationId);
-        for (const [nextId, next] of this.jobs)
-          if (next.previous === id && next.state === 'queued') this.start(nextId);
-      },
-      () => {
-        if (this.jobs.get(id) === job) job.state = 'failed';
+        if (job.state === 'cancelled') this.settle(id, job);
+        else job.state = 'failed';
       },
     );
+  }
+
+  private settle(id: string, job: OutgoingJob) {
+    if (this.jobs.get(id) !== job) return;
+    this.jobs.delete(id);
+    if (this.tails.get(job.conversationId) === id) this.tails.delete(job.conversationId);
+    for (const [nextId, next] of this.jobs)
+      if (next.previous === id && next.state === 'queued') this.start(nextId);
   }
 
   clear(): void {
@@ -44,14 +48,23 @@ export class OutgoingQueue {
   }
 
   /**
-   * 取消排队中的一条消息，正在发送的不接受取消。
+   * 取消排队中的一条；进行中的任务只在调用方确认可取消后结清。
    *
    * 后继改接被取消条的前驱：前驱仍在发送就继续等它的回执，前驱已失败则同样等待；
    * 不会因为取消而越过前驱自动发送。
    */
-  cancel(id: string): boolean {
+  cancel(id: string, confirmed = false): boolean {
     const job = this.jobs.get(id);
-    if (job?.state !== 'queued') return false;
+    if (confirmed && job?.state === 'failed') {
+      job.state = 'cancelled';
+      this.settle(id, job);
+      return true;
+    }
+    if (job?.state !== 'queued' && job?.state !== 'sending') return false;
+    if (job.state === 'sending') {
+      job.state = 'cancelled';
+      return true;
+    }
     const previous = job.previous && this.jobs.has(job.previous) ? job.previous : undefined;
     this.jobs.delete(id);
     for (const next of this.jobs.values())
@@ -67,6 +80,10 @@ export class OutgoingQueue {
   retain(ids: ReadonlySet<string>): void {
     for (const [id, job] of this.jobs) {
       if (ids.has(id) || job.state === 'sending') continue;
+      if (job.state === 'cancelled') {
+        this.settle(id, job);
+        continue;
+      }
       this.jobs.delete(id);
       if (this.tails.get(job.conversationId) === id) this.tails.delete(job.conversationId);
     }

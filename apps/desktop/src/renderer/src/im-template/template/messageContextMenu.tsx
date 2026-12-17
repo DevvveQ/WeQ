@@ -556,7 +556,9 @@ export function MessageContextMenu(props: Props) {
                     props.onCancelOutgoing
                       ? action(
                           'cancel-outgoing',
-                          '取消发送',
+                          state.message.outgoingUpload && state.message.optimistic === 'sent'
+                            ? '停止上传'
+                            : '取消发送',
                           <X {...icon} />,
                           call(props.onCancelOutgoing),
                           null,
