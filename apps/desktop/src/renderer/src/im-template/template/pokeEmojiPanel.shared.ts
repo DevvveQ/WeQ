@@ -8,8 +8,8 @@
  *
  * 设计要点 —— **「连击」与「结果」在前端是同一个东西**：
  *   - 一个预览台：戳一戳按连击显示 `resources/pokeemoji/<id>.png`，随机表情直接
- *     复用聊天里的 `FaceEmoji` 渲染 `<faceId>_<innerId>.json` 结果片段；
- *   - 一排编号按钮：戳一戳是 `0..3` 的连击档，随机表情是 `1..n` 的结果编号，
+ *     复用聊天里的 `FaceEmoji` 播放基础动画（0）或指定结果片段（正数）；
+ *   - 一排编号按钮：戳一戳是 `0..3` 的连击档，随机表情是 `0..n` 的结果编号，
  *     共用同一套 `.poke-combo` / `.poke-combo-btn` 控件；
  *   - 底部只有一枚发送按钮，按当前选中是「戳一戳」还是「随机表情」决定发什么。
  *
@@ -52,7 +52,7 @@ export type RandomFaceDraft = {
  * 草稿 → 元素 token（chatPane 的 extraTokens 直接吃）。
  *
  * 与 pokeEmoji 不同，这枚走的是**普通系统表情**的 svc37 通路：把选中的结果写进
- * `superSticker.resultId`，收端就会渲染 `lottie/<faceId>_<innerId>.json`。
+ * `superSticker.resultId`，0 播放 `<faceId>.json`，正数播放 `<faceId>_<innerId>.json`。
  */
 export function randomFaceToken(draft: RandomFaceDraft): string {
   return elementToToken({

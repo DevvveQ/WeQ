@@ -198,7 +198,8 @@ export function FaceEmoji({
 
   // Big faces prefer the looping Lottie when the dir has one; fetch failure
   // (no lottie for this face) falls back to the static APNG.
-  if (animated) {
+  // 随机表情显式指定 0 时只播放基础动画，面板预览也走这里。
+  if (animated || innerId === '0') {
     return (
       <FaceLottie
         key={apngSrc}

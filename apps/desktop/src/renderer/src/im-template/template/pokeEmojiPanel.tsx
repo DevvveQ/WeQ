@@ -9,8 +9,8 @@
  *
  * 设计要点 —— **「连击」与「结果」在前端是同一个东西**：
  *   - 一个预览台：戳一戳按连击显示 `resources/pokeemoji/<id>.png`，随机表情直接
- *     复用聊天里的 `FaceEmoji` 渲染 `<faceId>_<innerId>.json` 结果片段；
- *   - 一排编号按钮：戳一戳是 `0..3` 的连击档，随机表情是 `1..n` 的结果编号，
+ *     复用聊天里的 `FaceEmoji` 播放基础动画（0）或指定结果片段（正数）；
+ *   - 一排编号按钮：戳一戳是 `0..3` 的连击档，随机表情是 `0..n` 的结果编号，
  *     共用同一套 `.poke-combo` / `.poke-combo-btn` 控件；
  *   - 预览旁共用一个发送按钮，按当前选中的表情决定发什么。
  *
@@ -152,7 +152,7 @@ export function PokeEmojiPanel({
                 aria-label={random ? '随机结果' : '连击次数'}
               >
                 {random
-                  ? selectedRandom.innerIds.map((id) => {
+                  ? [...new Set(['0', ...selectedRandom.innerIds])].map((id) => {
                       const active = id === randomInner;
                       return (
                         <button
