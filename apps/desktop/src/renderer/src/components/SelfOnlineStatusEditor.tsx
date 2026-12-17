@@ -33,10 +33,17 @@ function baseStatusIcon(value: string) {
   );
 }
 
-function extendedStatusIcon(value: string) {
+function extendedStatusIcon(value: string, icons?: ReadonlyMap<string, string>) {
   if (value === '0') return <CircleMinus size={14} />;
   if (value === '2000') return <SmilePlus size={14} />;
-  return <OnlineStatusIcon type={10} subType={Number(value)} fallback={<Sparkles size={14} />} />;
+  return (
+    <OnlineStatusIcon
+      type={10}
+      subType={Number(value)}
+      icon={icons?.get(value)}
+      fallback={<Sparkles size={14} />}
+    />
+  );
 }
 
 export default function SelfOnlineStatusEditor({
@@ -152,6 +159,11 @@ function StatusForm({
     retry: false,
     staleTime: 60_000,
   });
+  const presetIcons = new Map(
+    (presets.data ?? []).flatMap((option) =>
+      option.icon ? [[String(option.value), option.icon] as const] : [],
+    ),
+  );
   const faces = trpc.account.getSystemFaces.useQuery(undefined, {
     enabled: base === 10 && extended === 2000,
     staleTime: 60_000,
@@ -312,7 +324,7 @@ function StatusForm({
               aria-label="扩展在线状态"
               className="weq-qq-write-input"
               value={extended}
-              renderOptionIcon={extendedStatusIcon}
+              renderOptionIcon={(value) => extendedStatusIcon(value, presetIcons)}
               onChange={(event) => {
                 updateDraft({ extended: Number(event.target.value) });
                 setChoosingFace(false);

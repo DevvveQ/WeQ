@@ -1,0 +1,177 @@
+[
+  {
+    "id": 1000,
+    "title": "我的电量",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/battery_3x.png"
+  },
+  {
+    "id": 1028,
+    "title": "听歌中",
+    "icon": "https://static-res.qq.com/static-res/jossiezhu/music@2x.png"
+  },
+  {
+    "id": 2047,
+    "title": "做好事",
+    "icon": "https://downv6.qq.com/qqweb/xiaohonghua100.png"
+  },
+  {
+    "id": 2003,
+    "title": "出去浪",
+    "icon": "https://downv6.qq.com/qqface/chuqulang2.png"
+  },
+  {
+    "id": 2015,
+    "title": "去旅行",
+    "icon": "https://downv6.qq.com/qqface/gototravel.png"
+  },
+  {
+    "id": 2014,
+    "title": "被掏空",
+    "icon": "https://downv6.qq.com/qqface/tkong.png"
+  },
+  {
+    "id": 2017,
+    "title": "今日步数",
+    "icon": "https://downv6.qq.com/qqface/dailywalk.png"
+  },
+  {
+    "id": 1030,
+    "title": "今日天气",
+    "icon": "https://static-res.qq.com/static-res/online_status/intelligent_state/weather_3x.png"
+  },
+  {
+    "id": 2019,
+    "title": "我crush了",
+    "icon": "https://downv6.qq.com/qqface/crush.png"
+  },
+  {
+    "id": 2006,
+    "title": "爱你",
+    "icon": "https://downv6.qq.com/qqface/aiziji@2x.png"
+  },
+  {
+    "id": 1051,
+    "title": "恋爱中",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/relationship_3x.png"
+  },
+  {
+    "id": 1071,
+    "title": "好运锦鲤",
+    "icon": "https://static-res.qq.com/static-res/jossiezhu/jinli@2x.png"
+  },
+  {
+    "id": 1201,
+    "title": "水逆退散",
+    "icon": "https://static-res.qq.com/static-res/status/normal-status/luck@2x.png"
+  },
+  {
+    "id": 1056,
+    "title": "嗨到飞起",
+    "icon": "https://static-res.qq.com/static-res/online_status/mymood_state/happytofly@3x.png"
+  },
+  {
+    "id": 1058,
+    "title": "元气满满",
+    "icon": "https://static-res.qq.com/static-res/online_status/mymood_state/fullofyuanqi@3x.png"
+  },
+  {
+    "id": 1063,
+    "title": "一言难尽",
+    "icon": "https://static-res.qq.com/static-res/online_status/mymood_state/hardtosay@3x.png"
+  },
+  {
+    "id": 2001,
+    "title": "难得糊涂",
+    "icon": "https://downv6.qq.com/qqface/nandehutu.png"
+  },
+  {
+    "id": 1401,
+    "title": "emo中",
+    "icon": "https://static-res.qq.com/static-res/online_status/jaxlin/emonew@2x.png"
+  },
+  {
+    "id": 1062,
+    "title": "我太难了",
+    "icon": "https://static-res.qq.com/static-res/online_status/mymood_state/toohard@3x.png"
+  },
+  {
+    "id": 2013,
+    "title": "我想开了",
+    "icon": "https://downv6.qq.com/qqface/woxiangkaile.png"
+  },
+  {
+    "id": 1052,
+    "title": "我没事",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/imfine_3x.png"
+  },
+  {
+    "id": 1061,
+    "title": "想静静",
+    "icon": "https://static-res.qq.com/static-res/online_status/mymood_state/bequiet@3x.png"
+  },
+  {
+    "id": 1059,
+    "title": "悠哉哉",
+    "icon": "https://static-res.qq.com/static-res/online_status/mymood_state/youzaizai@3x.png"
+  },
+  {
+    "id": 1011,
+    "title": "信号弱",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/signal_3x.png"
+  },
+  {
+    "id": 1016,
+    "title": "睡觉中",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/sleeping_3x.png"
+  },
+  {
+    "id": 2012,
+    "title": "肝作业",
+    "icon": "https://downv6.qq.com/qqface/ganzuoye.png"
+  },
+  {
+    "id": 1018,
+    "title": "学习中",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/study_3x.png"
+  },
+  {
+    "id": 2023,
+    "title": "搬砖中",
+    "icon": "https://downv6.qq.com/qqweb/banzhuan.png"
+  },
+  {
+    "id": 1300,
+    "title": "摸鱼中",
+    "icon": "https://static-res.qq.com/static-res/status/normal-status/fish@2x.png"
+  },
+  {
+    "id": 1060,
+    "title": "无聊中",
+    "icon": "https://static-res.qq.com/static-res/online_status/mymood_state/boring@3x.png"
+  },
+  {
+    "id": 1027,
+    "title": "TiMi 中",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/timi_3x.png"
+  },
+  {
+    "id": 2025,
+    "title": "一起元梦",
+    "icon": "https://downv6.qq.com/qqface/yiqiyuanmeng.png"
+  },
+  {
+    "id": 2026,
+    "title": "求星搭子",
+    "icon": "https://downv6.qq.com/qqface/qiuxingdazi.png"
+  },
+  {
+    "id": 1032,
+    "title": "熬夜中",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/stayup_3x.png"
+  },
+  {
+    "id": 1021,
+    "title": "追剧中",
+    "icon": "https://static-res.qq.com/static-res/online_status/normal_state/tv_3x.png"
+  }
+]

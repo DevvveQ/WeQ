@@ -2809,6 +2809,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               return Boolean(record?.qqOnline && record.qqPid);
             },
           },
+          platform,
         ),
         collection: collectionSvc,
         redbag: redbagSvc,
@@ -3912,6 +3913,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               return Boolean(record?.qqOnline && record.qqPid);
             },
           },
+          staticPlatform,
         ),
         collection: collectionSvc,
         redbag: redbagSvc,

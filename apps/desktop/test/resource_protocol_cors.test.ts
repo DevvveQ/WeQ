@@ -11,14 +11,34 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { gunzipSync } from 'node:zlib';
-import { test, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, vi } from 'vitest';
+import { MediaCacheService } from '@weq/service';
 import {
   RESOURCE_PRIVILEGED_SCHEME,
   handleResourceRequest,
 } from '../src/main/resource_protocol.ts';
 import { handleRequest } from '../src/main/web/http.ts';
 
-vi.mock('../src/main/context/app_context', () => ({ getAppContext: () => ({}) }));
+const onlineStatusMock = vi.hoisted(() => ({
+  iconUrlFor: vi.fn(async () => ''),
+  fetchMock: vi.fn(),
+  bootstrap: undefined as { avatarCache: unknown } | undefined,
+  services: undefined as
+    | { onlineStatus?: { iconUrlFor: (...args: unknown[]) => Promise<string> } }
+    | undefined,
+}));
+vi.mock('@weq/network', () => ({
+  networkFetch: (...args: unknown[]) => onlineStatusMock.fetchMock(...args),
+}));
+vi.mock('../src/main/context/app_context', () => ({
+  getAppContext: () => ({
+    bootstrap: onlineStatusMock.bootstrap,
+    ...(onlineStatusMock.services ? { services: onlineStatusMock.services } : {}),
+  }),
+}));
 
 test('资源协议被注册为支持 CORS 的特权协议', () => {
   assert.equal(RESOURCE_PRIVILEGED_SCHEME.privileges.corsEnabled, true);
@@ -133,5 +153,91 @@ test('Web 端 /_asset JSON 资源在客户端支持 gzip 时透明压缩返回',
     assert.deepEqual(gunzipSync(res.body), rawBytes);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('在线状态图标：随包图标直接返回，缺失图标按配置 URL 下载并写入缓存', async () => {
+  const cacheRoot = mkdtempSync(join(tmpdir(), 'weq-online-status-cache-'));
+  try {
+    const cache = new MediaCacheService({
+      cacheDir: (subdir: string) => {
+        const dir = join(cacheRoot, subdir);
+        mkdirSync(dir, { recursive: true });
+        return dir;
+      },
+    } as never);
+    onlineStatusMock.bootstrap = { avatarCache: cache };
+    onlineStatusMock.services = {
+      onlineStatus: { iconUrlFor: (...args: unknown[]) => onlineStatusMock.iconUrlFor(...args) },
+    } as never;
+    onlineStatusMock.iconUrlFor
+      .mockReset()
+      .mockImplementation(async (name: string) =>
+        name === 'custom@2x.png'
+          ? 'https://static-res.qq.com/static-res/online_status/custom@2x.png'
+          : '',
+      );
+    onlineStatusMock.fetchMock.mockReset().mockResolvedValue(
+      new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+    );
+
+    const bundled = await handleResourceRequest(
+      new Request('weq-asset://onlinestatus/study_3x.png'),
+    );
+    expect(bundled.status).toBe(200);
+    expect(bundled.headers.get('content-type')).toMatch(/^image\/png/);
+    expect(onlineStatusMock.fetchMock).not.toHaveBeenCalled();
+
+    const downloaded = await handleResourceRequest(
+      new Request('weq-asset://onlinestatus/custom@2x.png'),
+    );
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get('content-type')).toBe('image/png');
+    expect(onlineStatusMock.fetchMock).toHaveBeenCalledWith(
+      'https://static-res.qq.com/static-res/online_status/custom@2x.png',
+      expect.any(Object),
+    );
+    const dir = join(cacheRoot, 'onlinestatus');
+    const names = readdirSync(dir);
+    expect(names.some((name) => /^[0-9a-f]{40}\.png$/.test(name))).toBe(true);
+    expect(readFileSync(join(dir, names[0]!))[0]).toBe(0x89);
+
+    onlineStatusMock.fetchMock.mockClear();
+    const cached = await handleResourceRequest(
+      new Request('weq-asset://onlinestatus/custom@2x.png'),
+    );
+    expect(cached.status).toBe(200);
+    expect(onlineStatusMock.fetchMock).not.toHaveBeenCalled();
+  } finally {
+    onlineStatusMock.bootstrap = undefined;
+    onlineStatusMock.services = undefined;
+    rmSync(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test('在线状态图标：未知文件名或非白名单域名返回 404', async () => {
+  onlineStatusMock.bootstrap = {
+    avatarCache: {
+      cacheDir: () => '/tmp',
+      getLocal: async () => null,
+    },
+  };
+  onlineStatusMock.services = {
+    onlineStatus: { iconUrlFor: (...args: unknown[]) => onlineStatusMock.iconUrlFor(...args) },
+  } as never;
+  onlineStatusMock.iconUrlFor.mockReset().mockResolvedValue('https://evil.example/x.png');
+  try {
+    const badHost = await handleResourceRequest(new Request('weq-asset://onlinestatus/evil.png'));
+    expect(badHost.status).toBe(404);
+    const unknown = await handleResourceRequest(
+      new Request('weq-asset://onlinestatus/no-such-file.png'),
+    );
+    expect(unknown.status).toBe(404);
+  } finally {
+    onlineStatusMock.bootstrap = undefined;
+    onlineStatusMock.services = undefined;
   }
 });
