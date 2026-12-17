@@ -1,0 +1,1007 @@
+/**
+ * GroupEventsService 单测：覆盖群聊事件整理、自动检查、手动重算、漫画两阶段、
+ * 匿名与隐私边界、自动生图去重和来源定位。
+ *
+ * 全部离线：session 用结构化桩，fetch 全局打桩，时钟通过 `now` 注入。
+ */
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountSession } from '@weq/account';
+import { GroupEventsService, GROUP_EVENTS_MAX_COMIC_EVENTS } from '../src/account/group_events';
+
+const PNG_BASE64 = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]).toString('base64');
+
+interface StubMsg {
+  msgId: bigint;
+  msgSeq: bigint;
+  targetGroupCode: string;
+  senderUid: string;
+  senderUin: bigint;
+  sendTime: bigint;
+  msgRandom: bigint;
+  elements: Array<{ kind: 'text'; textContent: string }>;
+}
+
+function msg(
+  groupId: string,
+  seq: number,
+  senderUid: string,
+  text: string,
+  timeSec: number,
+): StubMsg {
+  return {
+    msgId: BigInt(seq),
+    msgSeq: BigInt(seq),
+    targetGroupCode: groupId,
+    senderUid,
+    senderUin: BigInt(100000 + seq),
+    sendTime: BigInt(timeSec),
+    msgRandom: BigInt(seq),
+    elements: [{ kind: 'text', textContent: text }],
+  };
+}
+
+interface CallRecord {
+  url: string;
+  body: Record<string, unknown>;
+}
+
+function makeHarness(
+  options: {
+    messages?: StubMsg[];
+    members?: Array<{ uid: string; card?: string; nick?: string }>;
+  } = {},
+) {
+  const messages = options.messages ?? [];
+  const members = options.members ?? [
+    { uid: 'u_alice', card: '小艾', nick: 'Alice' },
+    { uid: 'u_bob', card: '阿博', nick: 'Bob' },
+  ];
+  const session = {
+    context: { uin: 10000n },
+    groupMsgs: {
+      listBatch: vi.fn(
+        async (
+          groupId: string,
+          afterSeq: bigint,
+          limit: number,
+          startTime?: number,
+          endTime?: number,
+        ) =>
+          messages
+            .filter((m) => m.targetGroupCode === groupId && m.msgSeq > afterSeq)
+            .filter(
+              (m) =>
+                (startTime == null || Number(m.sendTime) >= startTime) &&
+                (endTime == null || Number(m.sendTime) <= endTime),
+            )
+            .slice(0, limit),
+      ),
+      listByMsgIds: vi.fn(async (ids: bigint[]) => messages.filter((m) => ids.includes(m.msgId))),
+    },
+    groupMembers: {
+      getMembersByUids: vi.fn(async (_groupId: bigint, uids: string[]) =>
+        members.filter((m) => uids.includes(m.uid)),
+      ),
+    },
+  } as unknown as AccountSession;
+
+  const calls: CallRecord[] = [];
+  let analysisHandler: (payload: Record<string, unknown>) => unknown = (payload) => ({
+    events: [
+      {
+        existingEventId: null,
+        title: '周末聚餐讨论',
+        progress: '小艾提议周末聚餐，阿博附和',
+        conclusion: '暂定周六',
+        messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+        participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+      },
+    ],
+  });
+  let storyboardHandler: (payload: Record<string, unknown>) => unknown = (payload) => ({
+    characters: (payload.characters as Array<{ code: string; description: string }>).map((c) => ({
+      code: c.code,
+      description: c.description,
+    })),
+    panels: (payload.events as Array<{ code: string; participants: string[] }>).map((event) => ({
+      eventCode: event.code,
+      characters: event.participants.slice(0, 1),
+      scene: '群聊现场',
+      action: '讨论计划',
+      expression: '认真',
+      dialogue: '好呀',
+    })),
+  });
+  let imageFail = false;
+  let analysisDelay: ((signal: AbortSignal) => Promise<Response>) | null = null;
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const rawBody = typeof init?.body === 'string' ? init.body : '';
+    const body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
+    calls.push({ url, body });
+    if (url.endsWith('/images/generations')) {
+      if (imageFail) return new Response('image failed', { status: 500 });
+      return Response.json({ data: [{ b64_json: PNG_BASE64 }] });
+    }
+    const messagesList = (body.messages as Array<{ role: string; content: string }>) ?? [];
+    const system = messagesList.find((m) => m.role === 'system')?.content ?? '';
+    const user = messagesList.find((m) => m.role === 'user')?.content ?? '{}';
+    const payload = JSON.parse(user) as Record<string, unknown>;
+    if (system.includes('从输入消息中分离')) {
+      if (analysisDelay) return analysisDelay(init?.signal as AbortSignal);
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(analysisHandler(payload)) } }],
+      });
+    }
+    if (system.includes('让每个事件的参与者')) {
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(storyboardHandler(payload)) } }],
+      });
+    }
+    return new Response('unexpected request', { status: 400 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  return {
+    session,
+    calls,
+    fetchMock,
+    setAnalysisHandler: (fn: typeof analysisHandler) => {
+      analysisHandler = fn;
+    },
+    setStoryboardHandler: (fn: typeof storyboardHandler) => {
+      storyboardHandler = fn;
+    },
+    setImageFail: (value: boolean) => {
+      imageFail = value;
+    },
+    setAnalysisDelay: (fn: typeof analysisDelay) => {
+      analysisDelay = fn;
+    },
+  };
+}
+
+let dir: string;
+let nowMs: number;
+const GROUP_A = '10001';
+const GROUP_B = '10002';
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'weq-group-events-'));
+  nowMs = 1_700_000_000_000;
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  vi.unstubAllGlobals();
+});
+
+function makeService(
+  harness: ReturnType<typeof makeHarness>,
+  storeDir = dir,
+  gapHistory?: Pick<
+    import('../src/account/gap_history').GapHistoryService,
+    'groupEventPage' | 'cachedTimeline'
+  >,
+) {
+  return new GroupEventsService(harness.session, storeDir, {
+    gapHistory,
+    now: () => nowMs,
+    resolveEndpoint: (_ref, capability) =>
+      capability === 'image'
+        ? {
+            baseUrl: 'https://image.invalid/v1',
+            apiKey: 'synthetic',
+            model: 'image-model',
+            feature: 'group-comic-image',
+          }
+        : {
+            baseUrl: 'https://text.invalid/v1',
+            apiKey: 'synthetic',
+            model: 'text-model',
+            feature: 'group-events-analysis',
+          },
+  });
+}
+
+async function configureModels(service: GroupEventsService) {
+  await service.setConfig({
+    textProviderRef: { useDefault: true },
+    imageProviderRef: { providerId: 'p', model: 'image-model' },
+    comicStyle: 'japanese',
+  });
+}
+
+describe('配置与群隔离', () => {
+  it('默认风格为日系、生图模型为空、群设置默认关闭且自动整理开、自动生图关', async () => {
+    const harness = makeHarness();
+    const service = makeService(harness);
+    const status = service.getStatus();
+    expect(status.comicStyle).toBe('japanese');
+    expect(status.imageProviderRef).toBeNull();
+    expect(status.textConfigured).toBe(true);
+    expect(status.imageConfigured).toBe(false);
+    expect(service.getGroupSettings(GROUP_A)).toEqual({
+      enabled: false,
+      autoAnalyze: true,
+      autoComic: false,
+    });
+  });
+
+  it('按账号和群隔离：A 群开启不影响 B 群；风格与自定义描述可保存', async () => {
+    const harness = makeHarness();
+    const service = makeService(harness);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: false });
+    expect(service.getGroupSettings(GROUP_A).enabled).toBe(true);
+    expect(service.getGroupSettings(GROUP_B).enabled).toBe(false);
+    const status = await service.setConfig({ comicStyle: 'custom', customStylePrompt: '水彩绘本' });
+    expect(status.comicStyle).toBe('custom');
+    expect(status.customStylePrompt).toBe('水彩绘本');
+  });
+});
+
+describe('自动整理与检查间隔', () => {
+  it('首次开启立即整理最近 24 小时并保存事件、参与者、证据与来源段', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '周末一起聚餐吗？', nowSec - 7200),
+        msg(GROUP_A, 2, 'u_bob', '好呀，周六怎么样', nowSec - 7100),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+
+    const state = service.getGroupState(GROUP_A);
+    expect(state.events).toHaveLength(1);
+    const event = state.events[0]!;
+    expect(event.title).toBe('周末聚餐讨论');
+    expect(event.participants.map((p) => p.name)).toEqual(['小艾', '阿博']);
+    expect(event.evidence).toHaveLength(2);
+    expect(event.segments.length).toBeGreaterThanOrEqual(1);
+    expect(event.startTime).toBe(nowSec - 7200);
+    expect(event.endTime).toBe(nowSec - 7100);
+    expect(state.lastSuccessfulCheckAt).toBe(nowMs);
+    expect(state.coverageEnd).toBe(nowSec);
+    expect(harness.calls.filter((c) => c.url.endsWith('/chat/completions'))).toHaveLength(1);
+  });
+
+  it('空区间不请求模型，仍记录成功检查与覆盖位置', async () => {
+    const harness = makeHarness({ messages: [] });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+    expect(harness.calls).toHaveLength(0);
+    const state = service.getGroupState(GROUP_A);
+    expect(state.lastSuccessfulCheckAt).toBe(nowMs);
+    expect(state.coverageEnd).toBe(Math.floor(nowMs / 1000));
+  });
+
+  it('未满 24 小时不自动触发；满 24 小时后只整理上次覆盖位置之后', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '第一天的消息', nowSec - 3600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+    const firstCalls = harness.calls.length;
+
+    nowMs += 12 * 3600 * 1000;
+    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: false });
+    await service.whenIdle(GROUP_A);
+    expect(harness.calls.length).toBe(firstCalls);
+
+    nowMs += 13 * 3600 * 1000;
+    harness.setAnalysisHandler((payload) => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '第二天的新话题',
+          progress: '阿博分享新消息',
+          conclusion: '',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+    }));
+    const secondSec = Math.floor(nowMs / 1000);
+    (harness.session.groupMsgs.listBatch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (
+        groupId: string,
+        afterSeq: bigint,
+        limit: number,
+        startTime?: number,
+        endTime?: number,
+      ) => {
+        const all = [
+          msg(GROUP_A, 1, 'u_alice', '第一天的消息', nowSec - 3600),
+          msg(GROUP_A, 2, 'u_bob', '第二天的新消息', secondSec - 600),
+        ];
+        return all
+          .filter((m) => m.targetGroupCode === groupId && m.msgSeq > afterSeq)
+          .filter(
+            (m) =>
+              (startTime == null || Number(m.sendTime) >= startTime) &&
+              (endTime == null || Number(m.sendTime) <= endTime),
+          )
+          .slice(0, limit);
+      },
+    );
+    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: true });
+    await service.whenIdle(GROUP_A);
+    const state = service.getGroupState(GROUP_A);
+    expect(state.events.map((e) => e.title).sort()).toEqual(['周末聚餐讨论', '第二天的新话题']);
+    expect(state.lastSuccessfulCheckAt).toBe(nowMs);
+  });
+
+  it('自动整理最多回补 7 天并记录截断待补区间；手动补齐不改变自动检查时间', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '旧消息', nowSec - 3600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+    const firstCheckAt = service.getGroupState(GROUP_A).lastSuccessfulCheckAt;
+
+    // 跳过 10 天，触发自动整理：只能回补 7 天，更早的 3 天记为待补。
+    nowMs += 10 * 24 * 3600 * 1000;
+    const upper = Math.floor(nowMs / 1000);
+    const previousCoverage = nowSec;
+    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: true });
+    await service.whenIdle(GROUP_A);
+    const afterAuto = service.getGroupState(GROUP_A);
+    expect(afterAuto.pendingGap).toEqual({
+      from: previousCoverage,
+      to: upper - 7 * 24 * 3600,
+    });
+    expect(afterAuto.lastSuccessfulCheckAt).toBe(nowMs);
+    expect(afterAuto.coverageEnd).toBe(upper);
+
+    // 手动补齐待补区间：不改变自动检查时间与覆盖位置，并清除待补区间。
+    await service.reanalyze(GROUP_A, {
+      from: previousCoverage,
+      to: upper - 7 * 24 * 3600,
+    });
+    const afterManual = service.getGroupState(GROUP_A);
+    expect(afterManual.pendingGap).toBeNull();
+    expect(afterManual.lastSuccessfulCheckAt).toBe(nowMs);
+    expect(afterManual.coverageEnd).toBe(upper);
+    expect(afterManual.lastSuccessfulCheckAt).not.toBe(firstCheckAt);
+  });
+});
+
+describe('手动重新整理、失败与取消', () => {
+  it('手动重新整理替换对应范围并保留范围外证据，不推迟自动检查', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '上午讨论', nowSec - 7200),
+        msg(GROUP_A, 2, 'u_bob', '下午讨论', nowSec - 1800),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+    const before = service.getGroupState(GROUP_A);
+    expect(before.events).toHaveLength(1);
+    const checkAt = before.lastSuccessfulCheckAt;
+
+    harness.setAnalysisHandler((payload) => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '下午的新结论',
+          progress: '重新整理下午消息',
+          conclusion: '已确认',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+    }));
+    await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    const after = service.getGroupState(GROUP_A);
+    expect(after.lastSuccessfulCheckAt).toBe(checkAt);
+    const titles = after.events.map((e) => e.title).sort();
+    expect(titles).toEqual(['下午的新结论', '周末聚餐讨论']);
+    const oldEvent = after.events.find((e) => e.title === '周末聚餐讨论')!;
+    expect(oldEvent.evidence.map((e) => e.seq)).toEqual(['1']);
+    const newEvent = after.events.find((e) => e.title === '下午的新结论')!;
+    expect(newEvent.evidence.map((e) => e.seq)).toEqual(['2']);
+  });
+
+  it('模型失败不记完成、保留旧版本；重试成功后清除失败状态', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '需要整理的消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    harness.setAnalysisHandler(() => {
+      throw new Error('模型不可用');
+    });
+    const snapshot = await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    expect(snapshot.status).toBe('failed');
+    const failed = service.getGroupState(GROUP_A);
+    expect(failed.events).toHaveLength(0);
+    expect(failed.lastSuccessfulCheckAt).toBeNull();
+    expect(failed.lastFailed?.error).toContain('模型不可用');
+
+    harness.setAnalysisHandler((payload) => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '重试成功',
+          progress: '重试后整理完成',
+          conclusion: '',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+    }));
+    const retried = await service.retry(GROUP_A);
+    expect(retried?.status).toBe('completed');
+    const state = service.getGroupState(GROUP_A);
+    expect(state.events.map((e) => e.title)).toEqual(['重试成功']);
+    expect(state.lastFailed).toBeNull();
+  });
+
+  it('取消后不记完成，未完成范围不推进检查时间', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '会被取消的消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    let started: () => void = () => {};
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    harness.setAnalysisDelay(
+      (signal) =>
+        new Promise<Response>((_resolve, reject) => {
+          started();
+          signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+        }),
+    );
+    const jobPromise = service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    await startedPromise;
+    expect(service.cancel(GROUP_A)).toBe(true);
+    const snapshot = await jobPromise;
+    expect(snapshot.status).toBe('cancelled');
+    const state = service.getGroupState(GROUP_A);
+    expect(state.events).toHaveLength(0);
+    expect(state.lastSuccessfulCheckAt).toBeNull();
+  });
+
+  it('同一范围重复手动整理去重，不重复请求模型', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '并发去重消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const first = service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    const second = service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    expect(second).toBe(first);
+    await Promise.all([first, second]);
+    expect(harness.calls.filter((c) => c.url.endsWith('/chat/completions'))).toHaveLength(1);
+  });
+});
+
+describe('事件校验与合并规则', () => {
+  it('丢弃引用未知消息/参与者或缺少字段的事件', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '有效消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    harness.setAnalysisHandler(() => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '有效事件',
+          progress: '有效进展',
+          conclusion: '',
+          messageCodes: ['m1'],
+          participantCodes: ['u1'],
+        },
+        {
+          existingEventId: null,
+          title: '未知消息',
+          progress: 'x',
+          conclusion: '',
+          messageCodes: ['m99'],
+          participantCodes: ['u1'],
+        },
+        {
+          existingEventId: null,
+          title: '未知参与者',
+          progress: 'x',
+          conclusion: '',
+          messageCodes: ['m1'],
+          participantCodes: ['u99'],
+        },
+        {
+          existingEventId: null,
+          title: '缺少结论字段',
+          progress: 'x',
+          messageCodes: ['m1'],
+          participantCodes: ['u1'],
+        },
+      ],
+    }));
+    await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    const state = service.getGroupState(GROUP_A);
+    expect(state.events.map((e) => e.title)).toEqual(['有效事件']);
+  });
+
+  it('同名证据不足分开；明确延续且 48 小时内才更新同一事件', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '第一次讨论', nowSec - 7200),
+        msg(GROUP_A, 2, 'u_bob', '第二次讨论', nowSec - 3600),
+        msg(GROUP_A, 3, 'u_alice', '第三次讨论', nowSec - 600),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    harness.setAnalysisHandler((payload) => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '同名话题',
+          progress: '第一次',
+          conclusion: '',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+    }));
+    await service.reanalyze(GROUP_A, { from: nowSec - 7200, to: nowSec - 6000 });
+    await service.reanalyze(GROUP_A, { from: nowSec - 4000, to: nowSec - 3000 });
+    let state = service.getGroupState(GROUP_A);
+    expect(state.events).toHaveLength(2);
+
+    const existingId = state.events.find((e) => e.evidence.some((ev) => ev.seq === '1'))!.id;
+    harness.setAnalysisHandler((payload) => ({
+      events: [
+        {
+          existingEventId: existingId,
+          title: '同名话题',
+          progress: '延续更新',
+          conclusion: '有进展',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+    }));
+    await service.reanalyze(GROUP_A, { from: nowSec - 1000, to: nowSec });
+    state = service.getGroupState(GROUP_A);
+    const merged = state.events.find((e) => e.id === existingId)!;
+    expect(merged.evidence.map((e) => e.seq)).toEqual(['1', '3']);
+    expect(merged.progress).toBe('延续更新');
+    expect(state.events).toHaveLength(2);
+  });
+
+  it('删除事件后长期保存状态，重建服务仍可读取', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '持久化消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+    const eventId = service.getGroupState(GROUP_A).events[0]!.id;
+    expect(service.deleteEvent(GROUP_A, eventId)).toBe(true);
+    expect(service.getGroupState(GROUP_A).events).toHaveLength(0);
+
+    const reopened = makeService(harness);
+    expect(reopened.getGroupState(GROUP_A).events).toHaveLength(0);
+    expect(reopened.getGroupSettings(GROUP_A).enabled).toBe(true);
+  });
+});
+
+describe('群友漫画：选角、匿名、两阶段与重试', () => {
+  async function seedEvent(harness: ReturnType<typeof makeHarness>, service: GroupEventsService) {
+    const nowSec = Math.floor(nowMs / 1000);
+    harness.setAnalysisHandler((payload) => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '小艾和阿博的聚餐计划',
+          progress: '小艾提议，阿博确认',
+          conclusion: '周六见',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+    }));
+    await service.reanalyze(GROUP_A, { from: nowSec - 7200, to: nowSec });
+    return service.getGroupState(GROUP_A).events[0]!;
+  }
+
+  it('准备角色表：真实参与者映射角色代号，重名成员按内部身份分别映射，不读取头像', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '小艾发言', nowSec - 3600),
+        msg(GROUP_A, 2, 'u_bob', '阿博发言', nowSec - 3500),
+      ],
+      members: [
+        { uid: 'u_alice', card: '同名', nick: '同名' },
+        { uid: 'u_bob', card: '同名', nick: '同名' },
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const event = await seedEvent(harness, service);
+    const prepared = await service.prepareComic(GROUP_A, {
+      from: nowSec - 7200,
+      to: nowSec,
+      eventIds: [event.id],
+    });
+    expect(prepared.characters.map((c) => c.code)).toEqual(['A', 'B']);
+    expect(prepared.characters.map((c) => c.uid)).toEqual(['u_alice', 'u_bob']);
+    expect(prepared.characters[0]!.name).toBe('同名');
+    expect(prepared.characters[0]!.description).not.toBe(prepared.characters[1]!.description);
+    expect(prepared.events[0]!.messages.map((m) => m.senderCode)).toEqual(['A', 'B']);
+  });
+
+  it('跨天事件只取选定时段片段；未选事件或时间无片段时报错', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '第一天消息', nowSec - 7200),
+        msg(GROUP_A, 2, 'u_bob', '第二天消息', nowSec - 600),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const event = await seedEvent(harness, service);
+    const clipped = await service.prepareComic(GROUP_A, {
+      from: nowSec - 1000,
+      to: nowSec,
+      eventIds: [event.id],
+    });
+    expect(clipped.events[0]!.messages.map((m) => m.text)).toEqual(['第二天消息']);
+    harness.calls.length = 0;
+    await service.generateComic(GROUP_A, {
+      from: nowSec - 1000,
+      to: nowSec,
+      eventIds: [event.id],
+      style: 'custom',
+      customStyle: '阿博 u_bob 123456789 https://example.invalid/avatar',
+      anonymous: true,
+    });
+    const sent = JSON.stringify(harness.calls.map((c) => c.body));
+    expect(sent).toContain('第二天消息');
+    for (const hidden of [
+      '第一天消息',
+      '周末聚餐',
+      '暂定周六',
+      '阿博',
+      'u_bob',
+      '123456789',
+      'example.invalid',
+    ])
+      expect(sent).not.toContain(hidden);
+    await expect(
+      service.prepareComic(GROUP_A, {
+        from: nowSec - 1000,
+        to: nowSec,
+        eventIds: ['evt_missing'],
+      }),
+    ).rejects.toThrow('所选事件已不存在');
+    await expect(
+      service.prepareComic(GROUP_A, {
+        from: nowSec - 9000,
+        to: nowSec - 8000,
+        eventIds: [event.id],
+      }),
+    ).rejects.toThrow('没有可用片段');
+  });
+
+  it('事件过多提示缩减或拆页；未配置生图模型时给出明确错误', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await service.setConfig({ textProviderRef: { useDefault: true }, imageProviderRef: null });
+    const event = await seedEvent(harness, service);
+    await expect(
+      service.generateComic(GROUP_A, {
+        from: nowSec - 3600,
+        to: nowSec,
+        eventIds: [event.id],
+      }),
+    ).rejects.toThrow('未配置生图模型');
+    await expect(
+      service.prepareComic(GROUP_A, {
+        from: nowSec - 3600,
+        to: nowSec,
+        eventIds: Array.from({ length: GROUP_EVENTS_MAX_COMIC_EVENTS + 1 }, (_, i) => `evt_${i}`),
+      }),
+    ).rejects.toThrow('一次最多生成');
+  });
+
+  it('两阶段请求只含角色设定、画风与分镜；匿名替换昵称、号码与补充描述；不传 QQ 号/内部标识/头像', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '小艾：@阿博 我的QQ是 123456789，周六见', nowSec - 3600),
+        msg(GROUP_A, 2, 'u_bob', '阿博：收到，Alice 也来', nowSec - 3500),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const event = await seedEvent(harness, service);
+    harness.calls.length = 0;
+
+    const comic = await service.generateComic(GROUP_A, {
+      from: nowSec - 7200,
+      to: nowSec,
+      eventIds: [event.id],
+      style: 'chibi',
+      anonymous: true,
+      extraPrompt: '让小艾和阿博在 123456789 群里搞笑出场',
+      characterDescriptions: { A: '小艾的虚构形象：戴圆框眼镜' },
+    });
+    expect(comic.status).toBe('ready');
+    expect(comic.anonymous).toBe(true);
+    expect(comic.imageFile).toBeTruthy();
+    expect(comic.characters[0]!.name).toBe('A');
+    expect(comic.characters[0]!.description).toContain('戴圆框眼镜');
+
+    const chatCalls = harness.calls.filter((c) => c.url.endsWith('/chat/completions'));
+    const imageCalls = harness.calls.filter((c) => c.url.endsWith('/images/generations'));
+    expect(chatCalls).toHaveLength(1);
+    expect(imageCalls).toHaveLength(1);
+    const chatText = JSON.stringify(chatCalls[0]!.body);
+    const imageText = JSON.stringify(imageCalls[0]!.body);
+    for (const text of [chatText, imageText]) {
+      expect(text).not.toContain('u_alice');
+      expect(text).not.toContain('u_bob');
+      expect(text).not.toContain('123456789');
+      expect(text).not.toContain('avatar');
+      expect(text).not.toContain('http://');
+      expect(text).not.toContain('https://');
+    }
+    expect(chatText).not.toContain('小艾');
+    expect(chatText).not.toContain('阿博');
+    expect(chatText).not.toContain('Alice');
+    expect(chatText).toContain('[号码]');
+    expect(chatText).toContain('@成员');
+    expect(imageText).not.toContain('小艾');
+    expect(imageCalls[0]!.body.prompt).toContain('Q 版');
+    expect(imageCalls[0]!.body.size).toBe('1024x1536');
+  });
+
+  it('非匿名漫画保留群昵称；重试只重绘复用绘图提示词，不重新请求文本模型', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '小艾发言', nowSec - 3600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const event = await seedEvent(harness, service);
+    harness.calls.length = 0;
+    harness.setImageFail(true);
+    await expect(
+      service.generateComic(GROUP_A, {
+        from: nowSec - 7200,
+        to: nowSec,
+        eventIds: [event.id],
+      }),
+    ).rejects.toThrow('生成漫画失败');
+    const failed = service.getGroupState(GROUP_A).comics[0]!;
+    expect(failed.status).toBe('failed');
+    expect(failed.drawingPrompt).toContain('小艾');
+
+    harness.calls.length = 0;
+    harness.setImageFail(false);
+    const retried = await service.retryComic(GROUP_A, failed.id);
+    expect(retried.status).toBe('ready');
+    expect(harness.calls.filter((c) => c.url.endsWith('/chat/completions'))).toHaveLength(0);
+    expect(harness.calls.filter((c) => c.url.endsWith('/images/generations'))).toHaveLength(1);
+    expect(harness.calls[0]!.body.prompt).toBe(failed.drawingPrompt);
+    expect(service.getComicImage(GROUP_A, retried.id)).toMatch(/^data:image\/png;base64,/);
+    expect(service.deleteComic(GROUP_A, retried.id)).toBe(true);
+    expect(service.getComicImage(GROUP_A, retried.id)).toBeNull();
+    expect(existsSync(join(dir, 'comics', GROUP_A))).toBe(true);
+  });
+});
+
+describe('自动生图与来源定位', () => {
+  it('自动整理成功且出现新事件时按默认配置生成一张；同次任务重试去重；手动重整不触发', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '自动漫画消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true, autoComic: true });
+    await service.whenIdle(GROUP_A);
+    let state = service.getGroupState(GROUP_A);
+    expect(state.comics).toHaveLength(1);
+    expect(state.comics[0]!.auto).toBe(true);
+    expect(state.comics[0]!.status).toBe('ready');
+    expect(harness.calls.filter((c) => c.url.endsWith('/images/generations'))).toHaveLength(1);
+
+    // 手动重整不触发自动生图。
+    harness.calls.length = 0;
+    await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    expect(harness.calls.filter((c) => c.url.endsWith('/images/generations'))).toHaveLength(0);
+
+    // 同次任务重试：事件未变（autoKey 相同）时不重复生成。
+    harness.calls.length = 0;
+    nowMs += 25 * 3600 * 1000;
+    const secondSec = Math.floor(nowMs / 1000);
+    (harness.session.groupMsgs.listBatch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (
+        groupId: string,
+        afterSeq: bigint,
+        limit: number,
+        startTime?: number,
+        endTime?: number,
+      ) => {
+        const all = [
+          msg(GROUP_A, 1, 'u_alice', '自动漫画消息', nowSec - 600),
+          msg(GROUP_A, 2, 'u_bob', '第二天消息', secondSec - 300),
+        ];
+        return all
+          .filter((m) => m.targetGroupCode === groupId && m.msgSeq > afterSeq)
+          .filter(
+            (m) =>
+              (startTime == null || Number(m.sendTime) >= startTime) &&
+              (endTime == null || Number(m.sendTime) <= endTime),
+          )
+          .slice(0, limit);
+      },
+    );
+    harness.setAnalysisHandler((payload) => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '新事件',
+          progress: '新进展',
+          conclusion: '',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+    }));
+    expect(service.onEnterGroup(GROUP_A)).toEqual({ started: true });
+    await service.whenIdle(GROUP_A);
+    state = service.getGroupState(GROUP_A);
+    expect(state.comics.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('来源消息存在时可定位，删除或失效后返回 found=false', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '来源消息', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+    const event = service.getGroupState(GROUP_A).events[0]!;
+    const evidence = event.evidence[0]!;
+    expect(await service.locateSource(GROUP_A, evidence.id)).toEqual({
+      found: true,
+      seq: '1',
+      msgId: '1',
+    });
+    (harness.session.groupMsgs.listByMsgIds as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    expect(await service.locateSource(GROUP_A, evidence.id)).toEqual({ found: false });
+    expect(await service.locateSource(GROUP_A, 'missing')).toEqual({ found: false });
+  });
+});
+
+it('同秒 1201 条跨页、跨批次全部保留，部分预览不会提前写入历史', async () => {
+  const to = Math.floor(nowMs / 1000);
+  const harness = makeHarness({
+    messages: Array.from({ length: 1201 }, (_, i) =>
+      msg(GROUP_A, i + 1, 'u_alice', '第' + i + '条', to - 5),
+    ),
+  });
+  const service = makeService(harness);
+  await configureModels(service);
+  let preview = 0;
+  service.onJob((job) => {
+    if (job.partial && job.completedBatches === 1)
+      preview = service.getGroupState(GROUP_A).events.length;
+  });
+  await service.setGroupSettings(GROUP_A, { enabled: true });
+  await service.whenIdle(GROUP_A);
+  expect(preview).toBe(1);
+  expect(
+    new Set(service.getGroupState(GROUP_A).events.flatMap((e) => e.evidence.map((m) => m.id))).size,
+  ).toBe(1201);
+  expect(harness.calls).toHaveLength(21);
+});
+it('本地读取失败不会被记为空群，重启后可重试', async () => {
+  const harness = makeHarness();
+  vi.mocked(harness.session.groupMsgs.listBatch).mockRejectedValueOnce(new Error('unavailable'));
+  const service = makeService(harness);
+  await service.setGroupSettings(GROUP_A, { enabled: true });
+  await service.whenIdle(GROUP_A);
+  const restored = makeService(harness);
+  expect(restored.getGroupState(GROUP_A).coverageEnd).toBeNull();
+  expect((await restored.retry(GROUP_A))?.status).toBe('completed');
+});
+it('跨秒进入复用自动任务，关闭时取消，不会在重启后自动执行', async () => {
+  const to = Math.floor(nowMs / 1000);
+  const harness = makeHarness({ messages: [msg(GROUP_A, 1, 'u_alice', '测试', to - 3)] });
+  const service = makeService(harness);
+  await configureModels(service);
+  harness.setAnalysisDelay(
+    (signal) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('cancelled'))),
+      ),
+  );
+  await service.setGroupSettings(GROUP_A, { enabled: true });
+  await vi.waitFor(() => expect(harness.calls).toHaveLength(1));
+  nowMs += 2000;
+  service.onEnterGroup(GROUP_A);
+  await service.setGroupSettings(GROUP_A, { enabled: false });
+  await service.whenIdle(GROUP_A);
+  expect(service.getGroupState(GROUP_A).job?.status).toBe('cancelled');
+  expect(makeService(harness).onEnterGroup(GROUP_A).started).toBe(false);
+  expect(harness.calls).toHaveLength(1);
+});
+
+it('漫游缓存独立按时间读取，包含原库以外的消息并去重', async () => {
+  const to = nowMs / 1000;
+  const harness = makeHarness({ messages: [msg(GROUP_A, 2, 'u_alice', '正文', to - 30)] });
+  const groupEventPage = vi.fn(async () =>
+    [1, 2, 3].map(
+      (seq) =>
+        ({
+          kind: 'group',
+          conv: GROUP_A,
+          msgId: String(seq),
+          msgSeq: String(seq),
+          sendTime: String(to - 30),
+          senderUid: 'u_alice',
+          elements: [{ type: 'text', data: { textContent: '正文' } }],
+        }) as import('../src/account/gap_history').GapFetchedMessage,
+    ),
+  );
+  const service = makeService(harness, dir, { groupEventPage, cachedTimeline: async () => [] });
+  await configureModels(service);
+  await service.setGroupSettings(GROUP_A, { enabled: true });
+  await service.whenIdle(GROUP_A);
+  expect(groupEventPage).toHaveBeenCalledWith(
+    GROUP_A,
+    { start: to - 86400, end: to },
+    400,
+    undefined,
+  );
+  expect(service.getGroupState(GROUP_A).events[0]?.evidence.map((m) => m.seq)).toEqual([
+    '1',
+    '2',
+    '3',
+  ]);
+});

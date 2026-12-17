@@ -35,6 +35,7 @@ const DEFAULT_MODEL_LABELS = {
   chat: '默认聊天模型',
   vision: '默认视觉模型',
   embedding: '默认向量模型',
+  image: '默认生图模型',
 } as const;
 
 export class AgentLabConfigService {
@@ -71,6 +72,8 @@ export class AgentLabConfigService {
   }
 
   getDefaultModel(capability: AgentLabModelCapability = 'chat'): AgentLabModelRef | null {
+    // 生图模型由各功能独立选择，不提供全局默认生图模型。
+    if (capability === 'image') return null;
     return this.userConfig.getSettings().agentLab[DEFAULT_MODEL_FIELDS[capability]];
   }
 
@@ -133,6 +136,7 @@ export class AgentLabConfigService {
   }
 
   setDefaultModel(ref: AgentLabModelRef | null, capability: AgentLabModelCapability = 'chat') {
+    if (capability === 'image') throw new Error('生图模型请在对应功能中单独选择');
     const next = ref ? { providerId: ref.providerId.trim(), model: ref.model.trim() } : null;
     if (next && (next.providerId.includes('\0') || next.model.includes('\0')))
       throw new Error(`${DEFAULT_MODEL_LABELS[capability]}引用无效`);

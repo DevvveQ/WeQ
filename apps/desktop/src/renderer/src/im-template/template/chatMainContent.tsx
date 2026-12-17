@@ -114,6 +114,7 @@ export function ChatMainContent({
   onKickGroupMember,
   onOpenConversationSettings,
   onOpenGroupBug,
+  onOpenGroupEvents,
   onOpenGroupLeftMembers,
   groupBugOnline,
   onOpenGroupMember,
@@ -220,6 +221,7 @@ export function ChatMainContent({
   | 'onKickGroupMember'
   | 'onOpenConversationSettings'
   | 'onOpenGroupBug'
+  | 'onOpenGroupEvents'
   | 'onOpenGroupLeftMembers'
   | 'groupBugOnline'
   | 'onOpenGroupMember'
@@ -440,6 +442,7 @@ export function ChatMainContent({
       onKickGroupMember={onKickGroupMember}
       onOpenConversationSettings={onOpenConversationSettings}
       onOpenGroupBug={onOpenGroupBug}
+      onOpenGroupEvents={onOpenGroupEvents}
       onOpenGroupLeftMembers={onOpenGroupLeftMembers}
       groupBugOnline={groupBugOnline}
       onOpenGroupMember={onOpenGroupMember}

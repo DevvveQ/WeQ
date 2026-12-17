@@ -345,6 +345,13 @@ export const GroupEssenceDialog = lazyPanel<
   () => import('./GroupEssenceDialog').then((m) => ({ default: m.GroupEssenceDialog })),
   (props) => <GroupFeatureLoading {...props} feature="essence" />,
 );
+export const GroupEventsDialog = lazyPanel<
+  ComponentProps<typeof import('./GroupEventsDialog').GroupEventsDialog>
+>(
+  () => import('./GroupEventsDialog').then((m) => ({ default: m.GroupEventsDialog })),
+  (props) => <GroupFeatureLoading {...props} feature="leftMembers" />,
+);
+
 export const GroupLeftMembersDialog = lazyPanel<
   ComponentProps<typeof import('./GroupLeftMembersDialog').GroupLeftMembersDialog>
 >(

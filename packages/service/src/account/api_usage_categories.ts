@@ -6,6 +6,7 @@ const CATEGORY_LABELS = {
   intent: '意图感知',
   suggestions: '推荐回复',
   profile: '互动画像',
+  groupEvents: '群聊事件',
   settings: '模型与识别设置',
   recognition: '图片识别',
   speech: '语音服务',
@@ -31,6 +32,10 @@ const BUSINESS_SCOPES: Record<string, Category> = {
   profile: 'profile',
   'intent-profile': 'profile',
   'profile-image': 'profile',
+  groupEvents: 'groupEvents',
+  'group-events-analysis': 'groupEvents',
+  'group-comic-storyboard': 'groupEvents',
+  'group-comic-image': 'groupEvents',
 };
 
 const FEATURES: Record<string, readonly [Category, string]> = {
@@ -49,6 +54,9 @@ const FEATURES: Record<string, readonly [Category, string]> = {
   'clone-name': ['clone', '克隆体起名'],
   'profile-extract': ['clone', '画像提炼'],
   'profile-card': ['clone', '画像卡'],
+  'group-events-analysis': ['groupEvents', '群聊事件整理'],
+  'group-comic-storyboard': ['groupEvents', '群友漫画分镜'],
+  'group-comic-image': ['groupEvents', '群友漫画绘图'],
   'deep-profile-chunk': ['clone', '深层画像分块'],
   'deep-profile-merge': ['clone', '深层画像合并'],
   'dialogue-samples': ['clone', '对话样本'],
@@ -104,7 +112,9 @@ export function classifyApiUsage(
         ? 'image-analysis'
         : record.kind === 'speech'
           ? 'tts-synthesis'
-          : 'embedding'
+          : record.kind === 'image'
+            ? 'group-comic-image'
+            : 'embedding'
       : raw;
   const feature =
     lookup(FEATURE_ALIASES, purpose) ??

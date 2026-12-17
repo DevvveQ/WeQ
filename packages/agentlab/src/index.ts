@@ -192,5 +192,6 @@ export { normalizeCloneGeneration } from './generation';
 export type { AgentLabGenerationConfig } from './generation';
 export { ConversationContextCompactor, estimateContextTokens } from './conversation_context';
 export * from './images';
+export { requestImageGeneration, type GeneratedImage } from './image_generation';
 export { ImageRecognitionRequests } from './image_requests';
 export { imageDescriptionCache } from './image_cache';

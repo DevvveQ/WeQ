@@ -2,6 +2,7 @@ import { z } from 'zod/v3';
 import { procedure, router } from '../trpc';
 import { getAppContext, requireBootstrap, emitDressChanged } from '../../context/app_context';
 import { intentSenseFeatureProcedures } from './intent_sense';
+import { groupEventsFeatureProcedures } from './group_events';
 import { antiRecallSettingsProcedures } from './anti_recall';
 import {
   mergeAssistantConfig,
@@ -219,6 +220,10 @@ export const sharedSettingsRouter = router({
   intent: router({
     getStatus: intentSenseFeatureProcedures.getStatus,
     setConfig: intentSenseFeatureProcedures.setConfig,
+  }),
+  groupEvents: router({
+    getStatus: groupEventsFeatureProcedures.getStatus,
+    setConfig: groupEventsFeatureProcedures.setConfig,
   }),
   mail: router({
     get: procedure.query(() => sharedMailPreferences()),

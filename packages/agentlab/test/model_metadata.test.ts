@@ -145,11 +145,12 @@ it('图片生成不是图像输入，向量模型不附带聊天和思考档位'
     },
     { id: 'embed', kind: 'embedding' },
   ]);
-  expect(models[0]!.capabilities).toEqual([]);
+  expect(models[0]!.capabilities).toEqual(['image']);
   expect(models[1]!.capabilities).toEqual(['embedding']);
   expect(models[1]!.metadata!.capabilities).toEqual({
     chat: 'unsupported',
     embedding: 'supported',
+    image: 'unsupported',
     vision: 'unsupported',
   });
 });

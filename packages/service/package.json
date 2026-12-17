@@ -21,6 +21,7 @@
     "./assistant-config": "./src/account/assistant_config.ts",
     "./ocr-models": "./src/common/ocr_models.ts",
     "./ocr-cache": "./src/common/ocr_cache.ts",
+    "./group-event-styles": "./src/common/group_event_styles.ts",
     "./shared-preferences": "./src/common/shared_preferences.ts",
     "./console-output": "./src/common/console_output.ts",
     "./contact-card": "./src/common/contact_card.ts",

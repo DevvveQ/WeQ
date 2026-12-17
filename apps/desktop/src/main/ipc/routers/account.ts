@@ -218,6 +218,7 @@ import { dbExplorerRouter } from './db_explorer';
 import { annualReportRouter } from './annual_report';
 import { antiRecallRouter } from './anti_recall';
 import { intentSenseRouter } from './intent_sense';
+import { groupEventsRouter } from './group_events';
 import { avatarResourceRouter } from './avatar_resource';
 import { sysEmojiRouter } from './sys_emoji';
 import { marketEmojiRouter } from './market_emoji';
@@ -1844,6 +1845,8 @@ export const accountRouter = router({
   antiRecall: antiRecallRouter,
   // ---- 意图感知（消息意图/情绪分析 + 对方画像 + 回复建议）----
   intentSense: intentSenseRouter,
+  // ---- 群聊事件整理与群友出演漫画 ----
+  groupEvents: groupEventsRouter,
   // ---- local avatar cache browser (nt_data/avatar/*) ----
   avatarResource: avatarResourceRouter,
   // ---- built-in system emoji resource browser ----

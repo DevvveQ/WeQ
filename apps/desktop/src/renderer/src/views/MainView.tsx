@@ -410,6 +410,7 @@ import {
   GroupSignDialog,
   GroupEssenceDialog,
   GroupLeftMembersDialog,
+  GroupEventsDialog,
   AddMessageModal,
   MergeForwardDialog,
   ForwardedConversationsDialog,
@@ -2175,6 +2176,11 @@ function MainWorkspace(): ReactElement {
     groupCode: string;
     groupName: string;
   } | null>(null);
+  // 群聊事件分析窗口（仅群聊；入口在群工具菜单，由该群开关控制）。
+  const [groupEventsDialog, setGroupEventsDialog] = useState<{
+    groupId: string;
+    groupName: string;
+  } | null>(null);
   const [memberCard, setMemberCard] = useState<{
     member: User;
     anchor: ProfilePoint;
@@ -2665,6 +2671,16 @@ function MainWorkspace(): ReactElement {
       });
     },
     [convFetchKey, messageScope],
+  );
+
+  const handleOpenGroupEvents = useCallback(
+    (conversation: Extract<Conversation, { type: 'group' }>) => {
+      setGroupEventsDialog({
+        groupId: conversation.id,
+        groupName: conversation.group.name,
+      });
+    },
+    [],
   );
 
   const handleOpenGroupLeftMembers = useCallback(
@@ -3516,6 +3532,13 @@ function MainWorkspace(): ReactElement {
   useEffect(() => {
     if (inputHistoryUid && selectedUid !== inputHistoryUid) setInputHistoryUid('');
   }, [selectedUid, inputHistoryUid]);
+
+  // 进入已启用群时检查是否到期；服务端自行判断开关与 24 小时间隔。
+  useEffect(() => {
+    if (selectedConversation?.type !== 'group') return;
+    const groupId = selectedConversation.id;
+    void client.account.groupEvents.onEnterGroup.mutate({ groupId }).catch(() => undefined);
+  }, [selectedConversation?.id, selectedConversation?.type]);
 
   const selectedUidRef = useRef(selectedUid);
   selectedUidRef.current = selectedUid;
@@ -13343,6 +13366,7 @@ function MainWorkspace(): ReactElement {
                             onKickGroupMember={handleKickGroupMember}
                             onOpenConversationSettings={handleOpenConversationSettings}
                             onOpenGroupBug={handleOpenGroupBug}
+                            onOpenGroupEvents={handleOpenGroupEvents}
                             onOpenGroupLeftMembers={handleOpenGroupLeftMembers}
                             groupBugOnline={groupBugStatus.data?.online ?? false}
                             onOpenGroupMember={handleOpenGroupMember}
@@ -13640,6 +13664,17 @@ function MainWorkspace(): ReactElement {
               groupId={groupBugDialog.groupCode}
               groupName={groupBugDialog.groupName}
               onClose={() => setGroupBugDialog(null)}
+            />
+          ) : null}
+          {groupEventsDialog ? (
+            <GroupEventsDialog
+              key={groupEventsDialog.groupId}
+              groupId={groupEventsDialog.groupId}
+              groupName={groupEventsDialog.groupName}
+              onClose={() => setGroupEventsDialog(null)}
+              onLocateSource={(seq, msgId) =>
+                jumpToConvSeq('group', groupEventsDialog.groupId, seq, true, undefined, msgId)
+              }
             />
           ) : null}
           {groupLeftMembersDialog ? (

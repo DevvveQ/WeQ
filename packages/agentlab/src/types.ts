@@ -1,6 +1,6 @@
 // ── Provider / 模型配置（设置里只存 provider；model 在 agent 里选）──────────────
 
-export type AgentLabModelCapability = 'chat' | 'embedding' | 'vision';
+export type AgentLabModelCapability = 'chat' | 'embedding' | 'vision' | 'image';
 
 export type ModelMetadataStatus = 'supported' | 'unsupported' | 'unknown';
 export interface ModelReasoningControl {
@@ -180,7 +180,7 @@ export interface AgentLabUsage {
   stream?: boolean;
   source?: 'api' | 'local';
   model: string;
-  kind: 'chat' | 'embedding' | 'vision' | 'speech';
+  kind: 'chat' | 'embedding' | 'vision' | 'image' | 'speech';
   promptTokens: number | null;
   completionTokens: number | null;
   totalTokens: number | null;

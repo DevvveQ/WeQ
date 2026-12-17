@@ -96,6 +96,7 @@ import {
   LazyHelpSection,
   LazyHomeSettingsSection,
   LazyIntentSenseSection,
+  LazyGroupEventsSection,
   LazyInteractionProfileSection,
   LazyLogPerformanceSettings,
   LazyLoginAccountPanel,
@@ -165,6 +166,7 @@ const SETTINGS_PAGE_RENDERERS: Record<
   'weq-assistant': () => <LazyWeqAssistantSettingsSection />,
   'reply-suggestions': () => <LazyReplySuggestionsSection />,
   'intent-sense': () => <LazyIntentSenseSection />,
+  'group-events': () => <LazyGroupEventsSection />,
   'interaction-profile': () => <LazyInteractionProfileSection />,
   'api-providers': () => (
     <>

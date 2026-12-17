@@ -122,7 +122,7 @@ export function ApiModelSelect({
   onChange: (value: AgentLabModelSelection | null) => void;
   label: string;
   disabled?: boolean;
-  capability?: 'chat' | 'embedding' | 'vision';
+  capability?: 'chat' | 'embedding' | 'vision' | 'image';
   emptyLabel?: string;
   required?: boolean;
   allowDefault?: boolean;

@@ -77,6 +77,9 @@ const ttsProviders = createLazySection(() =>
 const intentSense = createLazySection(() =>
   import('./IntentSenseSection').then((m) => m.IntentSenseSection),
 );
+const groupEvents = createLazySection(() =>
+  import('./GroupEventsSection').then((m) => m.GroupEventsSection),
+);
 const interactionProfile = createLazySection(() =>
   import('./InteractionProfileSection').then((m) => m.InteractionProfileSection),
 );
@@ -165,6 +168,7 @@ export const LazyApiProvidersSection = apiProviders.Component;
 export const LazyApiModelsSection = apiModels.Component;
 export const LazyTtsProvidersCard = ttsProviders.Component;
 export const LazyIntentSenseSection = intentSense.Component;
+export const LazyGroupEventsSection = groupEvents.Component;
 export const LazyInteractionProfileSection = interactionProfile.Component;
 export const LazyWeqAssistantSettingsSection = weqAssistantSettings.Component;
 export const LazyReplySuggestionsSection = replySuggestions.Component;
@@ -207,6 +211,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   'weq-assistant': [weqAssistantSettings.preload],
   'reply-suggestions': [replySuggestions.preload],
   'intent-sense': [intentSense.preload],
+  'group-events': [groupEvents.preload],
   'interaction-profile': [interactionProfile.preload],
   'api-providers': [apiProviders.preload, ttsProviders.preload],
   'api-models': [apiModels.preload],

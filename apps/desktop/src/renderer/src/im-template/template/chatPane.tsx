@@ -754,6 +754,8 @@ export type ChatPaneProps = {
     anchor?: HTMLElement,
   ) => void;
   onOpenGroupBug?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
+  /** 群聊事件分析窗口（仅群聊且该群已开启时显示入口）。 */
+  onOpenGroupEvents?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   /**
    * 群资料面板「已退群」入口：把信号交给应用层，由它拉本地 group_member3 并弹出灯箱
    * （与群公告 / 群精华同层，见 components/GroupLeftMembersDialog）。不传则入口不渲染。
@@ -907,6 +909,7 @@ function ChatPaneContent({
   onKickGroupMember,
   onOpenConversationSettings,
   onOpenGroupBug,
+  onOpenGroupEvents,
   onOpenGroupLeftMembers,
   groupBugOnline,
   onOpenGroupMember,
@@ -7035,6 +7038,11 @@ function ChatPaneContent({
                   onOpenConversationSettings
                     ? (anchor) =>
                         onOpenConversationSettings(conversation, compactHeader ? undefined : anchor)
+                    : undefined
+                }
+                onGroupEvents={
+                  conversation.type === 'group' && onOpenGroupEvents
+                    ? () => onOpenGroupEvents(conversation)
                     : undefined
                 }
                 settingsLabel={settingsLabel}

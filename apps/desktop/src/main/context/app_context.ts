@@ -235,6 +235,7 @@ import {
   DeletedMsgStore,
   AntiRecallService,
   IntentSenseService,
+  GroupEventsService,
   DbDecryptService,
   DbExplorerService,
   AvatarResourceService,
@@ -1547,6 +1548,8 @@ export interface AccountServices {
   antiRecall: AntiRecallService;
   /** 意图感知：消息意图/情绪分析 + 对方画像 + 回复建议。 */
   intentSense: IntentSenseService;
+  /** 群聊事件整理与群友出演漫画。 */
+  groupEvents: GroupEventsService;
   /** Browse the account's local avatar cache (nt_data/avatar/*). */
   avatarResource: AvatarResourceService;
   /** Browse the account's built-in system emoji resource dir. */
@@ -3092,6 +3095,20 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             deletedMsgs,
           },
         ),
+        groupEvents: new GroupEventsService(
+          session,
+          userConfig.cacheDir(join('group_events', exportConfigId)),
+          {
+            preferences: sharedPreferencePersistence(
+              userConfig,
+              'groupEvents',
+              join(userConfig.cacheDir(join('group_events', exportConfigId)), 'config.json'),
+              ['groupOverrides'],
+            ),
+            resolveEndpoint: resolveAgentEndpoint,
+            gapHistory,
+          },
+        ),
         avatarResource: new AvatarResourceService(session, platform),
         sysEmoji: new SysEmojiResourceService(session, platform, () => sysEmojiDownload.root()),
         sysEmojiDownload,
@@ -4156,6 +4173,20 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             deletedMsgs,
           },
         ),
+        groupEvents: new GroupEventsService(
+          session,
+          userConfig.cacheDir(join('group_events', exportConfigId)),
+          {
+            preferences: sharedPreferencePersistence(
+              userConfig,
+              'groupEvents',
+              join(userConfig.cacheDir(join('group_events', exportConfigId)), 'config.json'),
+              ['groupOverrides'],
+            ),
+            resolveEndpoint: resolveAgentEndpoint,
+            gapHistory,
+          },
+        ),
         avatarResource: new AvatarResourceService(session, staticPlatform),
         sysEmoji: new SysEmojiResourceService(session, staticPlatform, () =>
           sysEmojiDownload.root(),
@@ -4791,13 +4822,19 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
   let capabilityMode = userConfig.getSetting('qqCapabilityMode');
   state.stopFullModeSettings = onSettingsChanged(
     currentAccountRuntime().bind((change) => {
-      if (ctx.services && (!change || change.groups.includes('intent'))) {
+      if (
+        ctx.services &&
+        (!change || change.groups.includes('intent') || change.groups.includes('groupEvents'))
+      ) {
         const services = ctx.services;
         // 单项编辑也会广播。等待该写入发布内存值后，再接收其他窗口或预设的变更。
         queueMicrotask(() => {
           if (ctx.services !== services) return;
           try {
-            services.intentSense.refreshSharedConfig();
+            if (!change || change.groups.includes('groupEvents'))
+              services.groupEvents.refreshSharedConfig();
+            if (!change || change.groups.includes('intent'))
+              services.intentSense.refreshSharedConfig();
           } catch (error) {
             logger.warn('读取共享 AI 设置失败', { error: String(error) });
           }

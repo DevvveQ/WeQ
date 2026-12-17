@@ -177,6 +177,7 @@ export function parseModelMetadata(raw: Record<string, unknown>, source = 'model
     chat: 'unknown',
     embedding: 'unknown',
     vision: 'unknown',
+    image: 'unknown',
   };
   const set = (key: keyof typeof capabilities, value: unknown) => {
     if (typeof value === 'boolean') capabilities[key] = value ? 'supported' : 'unsupported';
@@ -188,6 +189,7 @@ export function parseModelMetadata(raw: Record<string, unknown>, source = 'model
   ) {
     set('chat', kind === 'chat' || kind === 'llm' || kind === 'language');
     set('embedding', kind === 'embedding' || kind === 'embeddings');
+    set('image', kind === 'image');
   }
   const methods = strings(raw.supportedGenerationMethods);
   if (Object.keys(record(at(raw, 'api_capabilities.anthropic_messages'))).length) set('chat', true);

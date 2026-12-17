@@ -371,6 +371,28 @@ export class GapHistoryService {
   calendarSenderGroups(uid?: string, uin?: string) {
     return this.cache.calendarSenderGroups(uid, uin);
   }
+  /** 只查已有漫游正文，按时间过滤后分页，不发起网络请求。 */
+  groupEventPage(
+    conv: string,
+    range: { start: number; end: number },
+    limit: number,
+    cursor?: { msgSeq: number; sendTime: number; msgId: string },
+  ) {
+    return this.cache.query(
+      'group',
+      conv,
+      1,
+      Number.MAX_SAFE_INTEGER,
+      false,
+      limit,
+      false,
+      false,
+      cursor,
+      false,
+      range,
+    );
+  }
+
   calendarPage(
     kind: 'c2c' | 'group',
     conv: string,

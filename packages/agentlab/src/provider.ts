@@ -19,7 +19,7 @@ function trimSlash(value: string): string {
 
 export function normalizeModelCapabilities(input: unknown): AgentLabModelCapability[] {
   const caps = Array.isArray(input) ? input : [];
-  return (['chat', 'embedding', 'vision'] as AgentLabModelCapability[]).filter((c) =>
+  return (['chat', 'embedding', 'vision', 'image'] as AgentLabModelCapability[]).filter((c) =>
     caps.includes(c),
   );
 }
@@ -41,8 +41,8 @@ export function normalizeModelConfig(
     label: input.label?.trim() || undefined,
     ...(input.metadata ? { metadata: input.metadata } : {}),
     ...(input.overrides ? { overrides: input.overrides } : {}),
-    capabilities: (['chat', 'embedding', 'vision'] as AgentLabModelCapability[]).filter((c) =>
-      caps.includes(c),
+    capabilities: (['chat', 'embedding', 'vision', 'image'] as AgentLabModelCapability[]).filter(
+      (c) => caps.includes(c),
     ),
     ...(thinking ? { thinking } : {}),
     createdAt: input.createdAt ?? now,

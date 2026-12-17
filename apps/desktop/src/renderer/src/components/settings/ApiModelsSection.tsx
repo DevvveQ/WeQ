@@ -53,6 +53,7 @@ type Capability = AgentLabModelCapability;
 const CAPABILITIES: { value: Capability; label: string; Icon: LucideIcon }[] = [
   { value: 'chat', label: '聊天', Icon: MessageSquare },
   { value: 'vision', label: '视觉', Icon: Image },
+  { value: 'image', label: '生图', Icon: Image },
   { value: 'embedding', label: '向量', Icon: Layers },
 ];
 

@@ -2921,7 +2921,7 @@ export const bootstrapRouter = router({
         providerId: z.string().min(1),
         id: z.string().min(1),
         label: z.string().optional(),
-        capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])),
+        capabilities: z.array(z.enum(['chat', 'embedding', 'vision', 'image'])),
         thinking: z
           .object({
             mode: z.enum([
@@ -2935,7 +2935,7 @@ export const bootstrapRouter = router({
           .optional(),
         overrides: z
           .object({
-            capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])).optional(),
+            capabilities: z.array(z.enum(['chat', 'embedding', 'vision', 'image'])).optional(),
             reasoning: z.boolean().optional(),
             request: modelRequestPropertiesSchema.optional(),
           })
@@ -2946,6 +2946,7 @@ export const bootstrapRouter = router({
               chat: z.enum(['supported', 'unsupported', 'unknown']),
               embedding: z.enum(['supported', 'unsupported', 'unknown']),
               vision: z.enum(['supported', 'unsupported', 'unknown']),
+              image: z.enum(['supported', 'unsupported', 'unknown']),
             }),
             reasoning: z.object({
               supported: z.boolean().optional(),
@@ -2992,7 +2993,7 @@ export const bootstrapRouter = router({
         model: z.string().min(1),
         providerId: z.string().min(1).optional(),
         providerName: z.string().optional(),
-        capability: z.enum(['chat', 'embedding', 'vision']).optional(),
+        capability: z.enum(['chat', 'embedding', 'vision', 'image']).optional(),
         requestProperties: modelRequestPropertiesSchema.optional(),
       }),
     )
@@ -3008,7 +3009,7 @@ export const bootstrapRouter = router({
         model: z.string().min(1),
         providerId: z.string().min(1).optional(),
         providerName: z.string().optional(),
-        capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])).optional(),
+        capabilities: z.array(z.enum(['chat', 'embedding', 'vision', 'image'])).optional(),
         reasoning: z.boolean().optional(),
         requestProperties: modelRequestPropertiesSchema.optional(),
       }),

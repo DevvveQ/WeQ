@@ -10,6 +10,7 @@ export type ConversationSettingsSection =
   | 'antirecall'
   | 'keyword'
   | 'intentsense'
+  | 'groupevents'
   | 'dress';
 
 export interface ConversationSettingsRequest {

@@ -512,6 +512,36 @@ export type {
 } from './account/anti_recall';
 export { notifyKey } from './account/anti_recall';
 export {
+  GroupEventsService,
+  COMIC_STYLES,
+  COMIC_STYLE_IDS,
+  DEFAULT_GROUP_EVENTS_CONFIG,
+  DEFAULT_GROUP_SETTINGS,
+  GROUP_EVENTS_MAX_COMIC_EVENTS,
+  normalizeGroupEventsConfig,
+} from './account/group_events';
+export type {
+  ComicStyleId,
+  GroupSettings,
+  GroupEventsConfig,
+  GroupEventsGlobalConfig,
+  GroupEventsStatus,
+  GroupEvent,
+  GroupEventEvidence,
+  GroupEventParticipant,
+  GroupEventSegment,
+  GroupComic,
+  GroupComicCharacter,
+  GroupComicPanel,
+  GroupEventsState,
+  GroupEventsStateView,
+  GroupEventsJobSnapshot,
+  GroupEventsPendingGap,
+  PreparedComic,
+  ComicGenerateRequest,
+  GroupEventsOptions,
+} from './account/group_events';
+export {
   IntentSenseService,
   INTENT_LABELS,
   EMOTION_LABELS,
