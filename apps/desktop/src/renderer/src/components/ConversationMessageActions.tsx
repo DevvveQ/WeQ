@@ -88,10 +88,13 @@ export function ConversationMessageActions({
     compact && showPortrait && conversation.type === 'direct' ? conversation.otherUser : null;
   const active = useTabActive();
   const remoteShell = useRemoteShellAvailable();
-  // 群聊事件入口只在群聊且该群已开启时显示；测试桩未提供该路由时静默隐藏。
+  // 群聊事件入口只在群聊、非虚拟会话且传入打开回调时查询；测试桩未提供该路由时静默隐藏。
   const groupEventsState = trpc.account.groupEvents?.getGroupSettings?.useQuery(
     { groupId: conversation.type === 'group' ? conversation.id : '' },
-    { enabled: active && conversation.type === 'group', refetchOnWindowFocus: false },
+    {
+      enabled: active && !generated && conversation.type === 'group' && Boolean(onGroupEvents),
+      refetchOnWindowFocus: false,
+    },
   );
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [menu, setMenu] = useState<{

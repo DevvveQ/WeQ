@@ -66,11 +66,16 @@ it('有模型元数据、手动属性和请求时限的 API 备份可以重新�
   const source = settings();
   const provider = source.agentLab.providers[0]!;
   provider.timeoutMs = 120_000;
-  const [model] = parseModelList([
+  const [chatModel, imageModel] = parseModelList([
     { id: 'synthetic-model', kind: 'chat', context_length: 8192, reasoning_levels: ['low'] },
+    { id: 'synthetic-image-model', kind: 'image' },
   ]);
-  provider.models[0] = { ...model!, overrides: { request: { temperatureSupported: false } } };
+  provider.models[0] = { ...chatModel!, overrides: { request: { temperatureSupported: false } } };
+  provider.models.push(imageModel!);
   const api = JSON.parse(JSON.stringify(snapshotWeqApiSettings(source)));
+  expect(() => validateWeqApiSettings(api)).not.toThrow();
+  // 兼容旧版未记录 image 能力的模型元数据备份。
+  delete api.agentLab.providers[0].models[0].metadata.capabilities.image;
   expect(() => validateWeqApiSettings(api)).not.toThrow();
   api.agentLab.providers[0].models[0].overrides.request.maxOutputTokens = 0;
   expect(() => validateWeqApiSettings(api)).toThrow('maxOutputTokens');

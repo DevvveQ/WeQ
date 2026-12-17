@@ -758,7 +758,10 @@ function providerTimes(row: Record<string, unknown>, path: string) {
 }
 
 function modelCapabilities(value: unknown, path: string): void {
-  if (!Array.isArray(value) || value.some((cap) => !['chat', 'embedding', 'vision'].includes(cap)))
+  if (
+    !Array.isArray(value) ||
+    value.some((cap) => !['chat', 'embedding', 'vision', 'image'].includes(cap))
+  )
     fail(path);
 }
 
@@ -852,11 +855,12 @@ function validateProviderModel(model: Record<string, unknown>, path: string): vo
     strings(metadata, where, ['source'], ['error']);
     number(metadata.fetchedAt, `${where}.fetchedAt`);
     record(metadata.raw, `${where}.raw`);
-    const caps = fields(metadata.capabilities, `${where}.capabilities`, [
-      'chat',
-      'vision',
-      'embedding',
-    ]);
+    const caps = fields(
+      metadata.capabilities,
+      `${where}.capabilities`,
+      ['chat', 'vision', 'embedding'],
+      ['image'],
+    );
     if (
       Object.values(caps).some(
         (status) => status !== 'supported' && status !== 'unsupported' && status !== 'unknown',
