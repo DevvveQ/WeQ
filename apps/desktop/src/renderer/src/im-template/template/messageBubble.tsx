@@ -202,6 +202,7 @@ function MessageBubbleBody({
   onReedit,
   onDismissUnsent,
   onStartOutgoing,
+  onCancelOutgoing,
   onAvatarClick,
   getAvatarChatShortcut,
   onAvatarContextMenu,
@@ -272,6 +273,8 @@ function MessageBubbleBody({
    */
   onDismissUnsent?: (message: Message) => void;
   onStartOutgoing?: (message: Message) => void;
+  /** 取消仍在排队、尚未开始发送的消息。 */
+  onCancelOutgoing?: (message: Message) => void;
   onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
   getAvatarChatShortcut?: (sender: User) => ProfileShortcut | undefined;
   /** 右键头像：弹出「@他 / 戳一戳」轻互动菜单。 */
@@ -870,32 +873,50 @@ function MessageBubbleBody({
         {outgoingMetadata ? (
           <MessageExpansion>
             {mine && !selectionMode && optimistic === 'queued' ? (
-              <button
-                type="button"
-                className={cn(
-                  'weq-msg-optimistic-tag weq-msg-reedit-trigger is-queued',
-                  reeditArmed && 'is-armed',
-                )}
-                title="立即发送这条消息"
-                aria-label="立即发送"
-                disabled={!onStartOutgoing}
-                onMouseEnter={() => setReeditArmed(true)}
-                onMouseLeave={() => setReeditArmed(false)}
-                onFocus={() => setReeditArmed(true)}
-                onBlur={() => setReeditArmed(false)}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onStartOutgoing?.(message);
-                }}
-              >
-                {reeditArmed ? (
-                  <SendHorizontal size={12} aria-hidden />
-                ) : (
-                  <Clock size={12} aria-hidden />
-                )}
-                <span>{reeditArmed ? '立即发送' : '排队中'}</span>
-              </button>
+              <span className={cn('weq-msg-status-row')}>
+                <button
+                  type="button"
+                  className={cn(
+                    'weq-msg-optimistic-tag weq-msg-reedit-trigger is-queued',
+                    reeditArmed && 'is-armed',
+                  )}
+                  title="立即发送这条消息"
+                  aria-label="立即发送"
+                  disabled={!onStartOutgoing}
+                  onMouseEnter={() => setReeditArmed(true)}
+                  onMouseLeave={() => setReeditArmed(false)}
+                  onFocus={() => setReeditArmed(true)}
+                  onBlur={() => setReeditArmed(false)}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onStartOutgoing?.(message);
+                  }}
+                >
+                  {reeditArmed ? (
+                    <SendHorizontal size={12} aria-hidden />
+                  ) : (
+                    <Clock size={12} aria-hidden />
+                  )}
+                  <span>{reeditArmed ? '立即发送' : '排队中'}</span>
+                </button>
+                {onCancelOutgoing ? (
+                  <button
+                    type="button"
+                    className="weq-msg-dismiss-unsent weq-msg-cancel-queued"
+                    title="取消发送这条消息"
+                    aria-label="取消发送"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCancelOutgoing(message);
+                    }}
+                  >
+                    <X size={12} aria-hidden />
+                    <span>取消发送</span>
+                  </button>
+                ) : null}
+              </span>
             ) : optimisticText ? (
               // 状态条与「移除」并排：未送达占位没有可信序号、只能挂在时间线末尾，
               // 一键移除比一路点开右键菜单短得多。

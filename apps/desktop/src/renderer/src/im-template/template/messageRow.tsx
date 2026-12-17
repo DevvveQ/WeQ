@@ -159,6 +159,7 @@ export const MessageRow = memo(function MessageRow({
   onReedit,
   onDismissUnsent,
   onStartOutgoing,
+  onCancelOutgoing,
   onAvatarClick,
   getAvatarChatShortcut,
   onAvatarContextMenu,
@@ -207,6 +208,7 @@ export const MessageRow = memo(function MessageRow({
   /** 「可能未送达」占位的移除（见 MessageBubble 的同名 prop）。 */
   onDismissUnsent?: (message: Message) => void;
   onStartOutgoing?: (message: Message) => void;
+  onCancelOutgoing?: (message: Message) => void;
   onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
   getAvatarChatShortcut?: (sender: User) => ProfileShortcut | undefined;
   onAvatarContextMenu?: (event: ReactMouseEvent, sender: User) => void;
@@ -326,6 +328,7 @@ export const MessageRow = memo(function MessageRow({
       onReedit={onReedit}
       onDismissUnsent={onDismissUnsent}
       onStartOutgoing={onStartOutgoing}
+      onCancelOutgoing={onCancelOutgoing}
       onAvatarClick={onAvatarClick}
       getAvatarChatShortcut={getAvatarChatShortcut}
       onAvatarContextMenu={onAvatarContextMenu}

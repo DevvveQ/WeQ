@@ -23,6 +23,7 @@ import {
   SmilePlus,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import { MessageMenuFeedbackContext } from '../../lib/messageMenuFeedback';
 import { NumericText } from '../../components/NumericText';
@@ -86,6 +87,7 @@ type Props = {
   replyBlockedReason?: string | null;
   onRepeat?: (message: Message) => void;
   repeatBlockedReason?: string | null;
+  onCancelOutgoing?: (message: Message) => void;
   onRecall?: (message: Message) => void;
   recallBlockedReason?: string | null;
   onAddToComposition?: (message: Message) => void;
@@ -464,6 +466,12 @@ export function MessageContextMenu(props: Props) {
                   aria-label="基础操作"
                 >
                   {render([
+                    action(
+                      'cancel-outgoing',
+                      '取消发送',
+                      <X {...icon} />,
+                      call(props.onCancelOutgoing),
+                    ),
                     action('locate', '定位原消息', <LocateFixed {...icon} />, props.onLocate),
                     action('copy', '复制', <Copy {...icon} />, () => void onCopy(message)),
                     action(

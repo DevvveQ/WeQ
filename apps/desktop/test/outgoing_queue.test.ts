@@ -190,4 +190,116 @@ describe('逐条发送队列', () => {
     await flush();
     expect(second).toHaveBeenCalledOnce();
   });
+
+  it('取消排队中的消息不调用发送，后继改等原前驱成功', async () => {
+    const queue = new OutgoingQueue();
+    let finish!: () => void;
+    const first = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const canceled = vi.fn().mockResolvedValue(undefined);
+    const third = vi.fn().mockResolvedValue(undefined);
+    queue.add('a', 'chat', first);
+    queue.add('b', 'chat', canceled);
+    queue.add('c', 'chat', third);
+    expect(queue.cancel('b')).toBe(true);
+    expect(queue.cancel('b')).toBe(false);
+    expect(canceled).not.toHaveBeenCalled();
+    expect(third).not.toHaveBeenCalled();
+    finish();
+    await flush();
+    await flush();
+    expect(canceled).not.toHaveBeenCalled();
+    expect(third).toHaveBeenCalledOnce();
+  });
+
+  it('正在发送或已失败的任务不能取消', async () => {
+    const queue = new OutgoingQueue();
+    const pending = new Promise<void>(() => {});
+    queue.add('sending', 'chat', () => pending);
+    queue.add('waiting', 'chat', vi.fn().mockResolvedValue(undefined));
+    expect(queue.cancel('sending')).toBe(false);
+    queue.add('failed', 'other', vi.fn().mockRejectedValue(new Error('失败')));
+    await flush();
+    expect(queue.cancel('failed')).toBe(false);
+  });
+
+  it('取消队尾后，新提交的消息仍排在未完成的前驱之后', async () => {
+    const queue = new OutgoingQueue();
+    let finish!: () => void;
+    const first = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const canceled = vi.fn().mockResolvedValue(undefined);
+    const next = vi.fn().mockResolvedValue(undefined);
+    queue.add('a', 'chat', first);
+    queue.add('b', 'chat', canceled);
+    expect(queue.cancel('b')).toBe(true);
+    queue.add('c', 'chat', next);
+    expect(next).not.toHaveBeenCalled();
+    finish();
+    await flush();
+    await flush();
+    expect(canceled).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('取消中间条后，后继与新提交的消息仍逐条等待同一前驱', async () => {
+    const queue = new OutgoingQueue();
+    let finishFirst!: () => void;
+    let finishThird!: () => void;
+    const first = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+    );
+    const canceled = vi.fn().mockResolvedValue(undefined);
+    const third = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishThird = resolve;
+        }),
+    );
+    const fourth = vi.fn().mockResolvedValue(undefined);
+    queue.add('a', 'chat', first);
+    queue.add('b', 'chat', canceled);
+    queue.add('c', 'chat', third);
+    queue.add('d', 'chat', fourth);
+    expect(queue.cancel('b')).toBe(true);
+    finishFirst();
+    await flush();
+    await flush();
+    expect(third).toHaveBeenCalledOnce();
+    expect(fourth).not.toHaveBeenCalled();
+    finishThird();
+    await flush();
+    await flush();
+    expect(canceled).not.toHaveBeenCalled();
+    expect(fourth).toHaveBeenCalledOnce();
+  });
+
+  it('取消失败前驱后的排队条，后继要等重试成功才继续', async () => {
+    const queue = new OutgoingQueue();
+    const first = vi.fn().mockRejectedValueOnce(new Error('失败')).mockResolvedValue(undefined);
+    const canceled = vi.fn().mockResolvedValue(undefined);
+    const third = vi.fn().mockResolvedValue(undefined);
+    queue.add('a', 'chat', first);
+    queue.add('b', 'chat', canceled);
+    queue.add('c', 'chat', third);
+    await flush();
+    expect(queue.cancel('b')).toBe(true);
+    expect(third).not.toHaveBeenCalled();
+    queue.start('a');
+    await flush();
+    await flush();
+    expect(canceled).not.toHaveBeenCalled();
+    expect(third).toHaveBeenCalledOnce();
+  });
 });

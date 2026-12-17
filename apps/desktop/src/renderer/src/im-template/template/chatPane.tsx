@@ -704,6 +704,7 @@ export type ChatPaneProps = {
    */
   onDismissUnsentMessage?: (message: Message) => void;
   onStartOutgoingMessage?: (message: Message) => void;
+  onCancelOutgoingMessage?: (message: Message) => void;
   onOpenGroupAlbums?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   onOpenGroupFiles?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   onOpenGroupAnnouncements?: (
@@ -895,6 +896,7 @@ function ChatPaneContent({
   onDeleteMessage,
   onDismissUnsentMessage,
   onStartOutgoingMessage,
+  onCancelOutgoingMessage,
   onOpenGroupAlbums,
   onOpenGroupFiles,
   onOpenGroupAnnouncements,
@@ -2113,6 +2115,7 @@ function ChatPaneContent({
   const rowReedit = useStableCallback(reeditMessage);
   const rowDismiss = useStableCallback(onDismissUnsentMessage);
   const rowStart = useStableCallback(onStartOutgoingMessage);
+  const rowCancel = useStableCallback(onCancelOutgoingMessage);
   const rowToggle = useStableCallback(toggleSelectMessage);
   const rowReaction = useStableCallback(changeMessageReaction);
   const rowAvatar = useStableCallback(effectiveOpenGroupMember);
@@ -7290,6 +7293,7 @@ function ChatPaneContent({
                           onStartOutgoing={
                             !sendAvailable || currentPreference.blocked ? undefined : rowStart
                           }
+                          onCancelOutgoing={rowCancel}
                           repeatAction={
                             !selectionMode &&
                             onRepeatMessage &&
@@ -8848,6 +8852,14 @@ function ChatPaneContent({
           }
           repeatBlockedReason={
             sendGateReason || (sending || repeating ? '正在发送消息，请稍候' : null)
+          }
+          onCancelOutgoing={
+            activeContextMenu.message.optimistic === 'queued' && rowCancel
+              ? (message) => {
+                  setContextMenu(null);
+                  rowCancel(message);
+                }
+              : undefined
           }
           onForward={
             onForwardMessages

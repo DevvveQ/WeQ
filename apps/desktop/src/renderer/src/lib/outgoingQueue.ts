@@ -43,6 +43,27 @@ export class OutgoingQueue {
     this.tails.clear();
   }
 
+  /**
+   * 取消排队中的一条消息，正在发送的不接受取消。
+   *
+   * 后继改接被取消条的前驱：前驱仍在发送就继续等它的回执，前驱已失败则同样等待；
+   * 不会因为取消而越过前驱自动发送。
+   */
+  cancel(id: string): boolean {
+    const job = this.jobs.get(id);
+    if (job?.state !== 'queued') return false;
+    const previous = job.previous && this.jobs.has(job.previous) ? job.previous : undefined;
+    this.jobs.delete(id);
+    for (const next of this.jobs.values())
+      if (next.conversationId === job.conversationId && next.previous === id)
+        next.previous = previous;
+    if (this.tails.get(job.conversationId) === id) {
+      if (previous) this.tails.set(job.conversationId, previous);
+      else this.tails.delete(job.conversationId);
+    }
+    return true;
+  }
+
   retain(ids: ReadonlySet<string>): void {
     for (const [id, job] of this.jobs) {
       if (ids.has(id) || job.state === 'sending') continue;

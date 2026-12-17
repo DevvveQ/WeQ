@@ -9002,6 +9002,17 @@ function MainWorkspace(): ReactElement {
     return created.length ? next : locals;
   }
 
+  /** 取消仍在排队的待发消息；已经从队列开始发送的任务不让潜在竞态误删。 */
+  function cancelQueuedOutgoing(message: Message): void {
+    if (
+      message.conversationId !== selectedConversation?.id ||
+      message.optimistic !== 'queued' ||
+      !outgoingQueue.current.cancel(message.id)
+    )
+      return;
+    setOptimisticMessages((current) => current.filter((item) => item.id !== message.id));
+  }
+
   async function sendComposerMessage(
     body: string,
     locals?: LocalMediaRef[],
@@ -13290,6 +13301,7 @@ function MainWorkspace(): ReactElement {
                               )
                                 outgoingQueue.current.start(message.id);
                             }}
+                            onCancelOutgoingMessage={cancelQueuedOutgoing}
                             onRepeatMessage={repeatMessage}
                             onResolveMentions={resolveMentions}
                             onSearchMentionMembers={async (query, conversation) => {

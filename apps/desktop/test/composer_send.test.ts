@@ -464,6 +464,75 @@ describe('输入区发送交接', () => {
       f.close();
     }
   });
+  it('排队中的消息可一键取消发送，不改动输入框草稿', () => {
+    const f = mount();
+    const cancel = vi.fn();
+    const start = vi.fn();
+    const message = {
+      id: 'optimistic-cancel',
+      conversationId: f.props.conversation.id,
+      senderId: f.props.user.id,
+      body: '待发内容',
+      createdAt: '2026-10-25T01:00:00Z',
+      optimistic: 'queued' as const,
+    };
+    try {
+      f.render({
+        messages: [message],
+        onStartOutgoingMessage: start,
+        onCancelOutgoingMessage: cancel,
+      });
+      const button = f.host.querySelector<HTMLButtonElement>('button[aria-label="取消发送"]')!;
+      expect(button.textContent).toContain('取消发送');
+      expect(button.closest('.message-bubble')).not.toBeNull();
+      act(() => button.click());
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledWith(message);
+      expect(start).not.toHaveBeenCalled();
+      expect(serializeComposer(f.editor())).toBe('第一条');
+      expect(f.onSend).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+  it('排队中的消息右键提供取消发送，发送中不提供', () => {
+    const f = mount();
+    const cancel = vi.fn();
+    const base = {
+      id: 'optimistic-menu',
+      conversationId: f.props.conversation.id,
+      senderId: f.props.user.id,
+      body: '待发内容',
+      createdAt: '2026-10-25T01:00:00Z',
+    };
+    const openMenu = (optimistic: 'queued' | 'sending') => {
+      f.render({
+        messages: [{ ...base, optimistic }],
+        onCancelOutgoingMessage: cancel,
+      });
+      act(() =>
+        f.host
+          .querySelector('[data-message-id="optimistic-menu"] .message-bubble')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }),
+          ),
+      );
+      return [...document.querySelectorAll<HTMLButtonElement>('.message-context-menu button')].find(
+        (button) => button.textContent === '取消发送',
+      );
+    };
+    try {
+      const queued = openMenu('queued');
+      expect(queued).toBeDefined();
+      act(() => queued!.click());
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledWith({ ...base, optimistic: 'queued' });
+      expect(openMenu('sending')).toBeUndefined();
+      expect(f.host.querySelector('button[aria-label="取消发送"]')).toBeNull();
+    } finally {
+      f.close();
+    }
+  });
   it.each([true, false])(
     '已经加载最新窗口但在阅读上方历史时，发送后按设置滚到底部：%s',
     async (enabled) => {
