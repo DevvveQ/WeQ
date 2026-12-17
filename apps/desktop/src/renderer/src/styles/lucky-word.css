@@ -15,7 +15,7 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 16px;
+  border-radius: 6px;
   background: var(--weq-bg-surface);
   box-shadow: var(--weq-shadow-card);
   color: var(--weq-fg-primary);
@@ -63,7 +63,7 @@
   gap: 6px;
   padding: 6px 12px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 4px;
   background: var(--weq-accent-solid);
   color: var(--weq-accent-solid-foreground);
   font-size: 13px;
@@ -100,7 +100,7 @@
 .weq-lucky-word-tabs button {
   padding: 6px 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 4px;
   background: transparent;
   color: var(--weq-fg-secondary);
   font-size: 12px;
@@ -149,7 +149,7 @@
 .weq-lucky-word-status button {
   padding: 4px 12px;
   border: 1px solid var(--weq-border-strong);
-  border-radius: 999px;
+  border-radius: 4px;
   background: transparent;
   color: var(--weq-fg-primary);
   font-size: 12px;
@@ -177,7 +177,7 @@
   gap: 6px;
   min-height: 300px;
   padding: 32px 9% 28px;
-  border-radius: 18px;
+  border-radius: 6px;
   background-color: #fdf8ee;
   background-repeat: no-repeat;
   background-position: center;
@@ -265,7 +265,7 @@
   height: 6px;
   margin-top: 6px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: 2px;
   background: rgba(120, 82, 32, 0.16);
 }
 
@@ -292,7 +292,7 @@
   height: 28px;
   padding: 0 5px;
   border: 1px solid #dbc3a3;
-  border-radius: 6px;
+  border-radius: 4px;
   background: #fffaf1;
   color: inherit;
   font-variant-numeric: tabular-nums;
@@ -343,7 +343,7 @@
   width: 100%;
   padding: 8px 12px 8px 8px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 12px;
+  border-radius: 6px;
   background: var(--weq-bg-surface);
   color: inherit;
   text-align: left;
@@ -367,7 +367,7 @@
   width: 72px;
   height: 48px;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: 4px;
   background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
 }
 
@@ -401,8 +401,8 @@
 }
 
 .weq-lucky-word-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 2px 6px;
+  border-radius: 3px;
   background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
   color: var(--weq-accent-ink);
   font-size: 10px;
@@ -419,7 +419,7 @@
 .weq-lucky-word-primary {
   padding: 8px 18px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--weq-accent-solid);
   color: var(--weq-accent-solid-foreground);
   font-size: 12px;
@@ -443,6 +443,29 @@
   cursor: default;
 }
 
+.weq-lucky-word-secondary {
+  padding: 8px 18px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.weq-lucky-word-secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+}
+
+.weq-lucky-word-draw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 /* ── 全部幸运词网格 ── */
 
 .weq-lucky-word-grid {
@@ -462,7 +485,7 @@
   aspect-ratio: 4 / 3;
   padding: 6px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 10px;
+  border-radius: 4px;
   background: var(--weq-bg-surface);
   color: var(--weq-fg-muted);
   font-size: 10px;
@@ -497,7 +520,7 @@
   gap: 8px;
   padding: 48px 20px;
   border: 1px dashed var(--weq-border-subtle);
-  border-radius: 16px;
+  border-radius: 6px;
   color: var(--weq-fg-secondary);
   text-align: center;
 }
@@ -547,7 +570,7 @@
   width: min(360px, 100%);
   padding: 28px 24px;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 18px;
+  border-radius: 6px;
   background: var(--weq-bg-elevated);
   box-shadow: var(--weq-shadow-card);
   color: var(--weq-fg-primary);
