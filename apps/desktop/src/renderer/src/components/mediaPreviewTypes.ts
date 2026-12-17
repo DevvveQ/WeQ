@@ -44,6 +44,7 @@ export interface MediaPreviewOptions {
   label?: string;
   active?: boolean;
   onClose: () => void;
+  onSelectionChange?: (key: string) => void;
   renderToolbarActions?: (item: PreviewMedia) => ReactNode;
   renderActions?: (item: PreviewMedia) => ReactNode;
   livePhotoToggle?: boolean;

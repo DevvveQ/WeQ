@@ -1033,6 +1033,107 @@ it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍
   }
 });
 
+it('桌面各入口的直接预览统一到独立窗，视频可单独打开且关闭回调只触发一次', async () => {
+  const popup = new HappyWindow();
+  vi.stubGlobal('electron', { ipcRenderer: { send: vi.fn() } });
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  const close = vi.fn();
+  const selected = vi.fn();
+  const scene = (active = true, label = '业务详情') =>
+    h(
+      'div',
+      null,
+      h(MediaPreviewHost),
+      h(MediaPreview, {
+        items: [items[1]!],
+        active,
+        label,
+        onClose: close,
+        onSelectionChange: selected,
+        renderActions: () => h('button', { type: 'button' }, label),
+      }),
+    );
+  await act(async () => root.render(scene()));
+  try {
+    await vi.waitFor(() => expect(popup.document.querySelector('video')).not.toBeNull());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-weq-media-preview]')).toBeNull();
+    expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
+    expect(popup.document.title).toBe('视频B · 1 / 1');
+    expect(popup.document.body.textContent).toContain('业务详情');
+    expect(selected).toHaveBeenCalledWith('b');
+    await act(async () => root.render(scene(true, '更新后的业务详情')));
+    expect(popup.document.body.textContent).toContain('更新后的业务详情');
+    expect(open).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      popup.document.querySelector<HTMLButtonElement>('[aria-label="关闭预览"]')?.click(),
+    );
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => closeMediaPreview(document));
+    expect(close).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(scene(false)));
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => closeMediaPreview(document));
+    await Promise.resolve();
+    popup.close();
+  }
+});
+
+it('直接入口在业务页面隐藏时关闭独立窗，再打开保留当前项，并把子工具窗作为开窗失败的回退目标', async () => {
+  const origin = new HappyWindow();
+  const popup = new HappyWindow();
+  vi.stubGlobal('electron', { ipcRenderer: { send: vi.fn() } });
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  const nativeClose = vi.spyOn(popup, 'close');
+  const close = vi.fn();
+  const scene = (active: boolean) =>
+    h(
+      'div',
+      null,
+      h(MediaPreviewHost),
+      h(MediaPreview, {
+        items,
+        initialKey: 'a',
+        active,
+        ownerDocument: origin.document,
+        onClose: close,
+      }),
+    );
+  await act(async () => root.render(scene(true)));
+  try {
+    await vi.waitFor(() =>
+      expect(popup.document.querySelector('[data-weq-media-preview]')).not.toBeNull(),
+    );
+    await act(async () =>
+      popup.document.querySelector<HTMLButtonElement>('[aria-label="下一项媒体"]')!.click(),
+    );
+    expect(popup.document.title).toBe('视频B · 2 / 3');
+    await act(async () => root.render(scene(false)));
+    expect(nativeClose).toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    const next = new HappyWindow();
+    open.mockReturnValue(next as unknown as Window);
+    await act(async () => root.render(scene(true)));
+    await vi.waitFor(() => expect(next.document.title).toBe('视频B · 2 / 3'));
+    expect(next.document.querySelector('.weq-preview-header')).toBeNull();
+    await act(async () => root.render(scene(false)));
+    open.mockReturnValue(null);
+    await act(async () => root.render(scene(true)));
+    await vi.waitFor(() =>
+      expect(origin.document.querySelector('[data-weq-media-preview]')).not.toBeNull(),
+    );
+    expect(origin.document.querySelector('.weq-preview-header')).not.toBeNull();
+    expect(origin.document.querySelector('.weq-preview-title')?.textContent).toBe('视频B');
+    expect(document.querySelector('[data-weq-media-preview]')).toBeNull();
+  } finally {
+    act(() => closeMediaPreview(document));
+    await Promise.resolve();
+    popup.close();
+    origin.close();
+  }
+});
+
 it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步到系统标题栏，进入时聚焦容器并同步输入模态', async () => {
   const popup = new HappyWindow();
   vi.stubGlobal('electron', { ipcRenderer: { send: vi.fn() } });

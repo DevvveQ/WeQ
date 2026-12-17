@@ -3,13 +3,13 @@ import { createPortal } from 'react-dom';
 import { Minus, RefreshCw, Square, X } from 'lucide-react';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
 import { useToolWindow } from '../hooks/useCompositionWindow';
-import { IS_ELECTRON } from '../lib/target.shared';
 import { RenderDocumentContext } from '../lib/renderDocument';
 import { MediaPreviewShell } from './MediaPreviewShell';
 import { LoadingIndicator } from './LoadingIndicator';
 import { ToastHost } from './Toast';
 import '../styles/window-controls.css';
 import {
+  canDetachMediaPreview,
   listenPreviewWindowHeader,
   initialPreviewWindowHeader,
   usePreviews,
@@ -74,9 +74,9 @@ export function MediaPreviewHost() {
   return (
     <>
       {[...sessions.values()].map((session) => {
-        const target = session === main ? imageWindow : session.ownerDocument;
+        const target = session === main ? imageWindow : session.originDocument;
         if (!target) return null;
-        const standaloneWindow = session === main && target !== document;
+        const standaloneWindow = session === main && target !== session.originDocument;
         const loadingHeader = initialPreviewWindowHeader(session);
         return (
           <RenderDocumentContext.Provider key={session.id} value={target}>
@@ -135,8 +135,7 @@ function useImageWindow(session?: PreviewSession) {
     ...IMAGE_PREVIEW_WINDOW,
     bodyClass: 'weq-image-preview-window',
   });
-  const id =
-    IS_ELECTRON && window.electron?.ipcRenderer && session?.detached ? session.id : undefined;
+  const id = canDetachMediaPreview() && session?.detached ? session.id : undefined;
   const requested = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (id === undefined) {
@@ -150,7 +149,7 @@ function useImageWindow(session?: PreviewSession) {
       closeMediaPreview(document, id);
     }
   }, [id, popup, fallback, open, close]);
-  if (id === undefined || fallback) return document;
+  if (id === undefined || fallback) return session?.originDocument ?? document;
   return popup && !popup.closed ? popup.document : null;
 }
 

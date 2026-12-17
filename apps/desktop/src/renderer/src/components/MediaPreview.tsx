@@ -38,7 +38,7 @@ import { mediaRetryUrl } from '../lib/mediaRetryUrl';
 import { notifyMediaCached } from '../lib/mediaCacheArrival';
 import { NotificationSourceProvider } from '../lib/notificationNavigation';
 import { notificationSource } from '../lib/notificationNavigation.shared';
-import { openMediaPreview } from './mediaPreviewStore.shared';
+import { canDetachMediaPreview, openMediaPreview } from './mediaPreviewStore.shared';
 import { topSurface } from '../lib/surfaceEscape';
 import type { MediaPreviewOptions, PreviewMedia } from './mediaPreviewTypes';
 import { mergePreviewMedia } from './MediaPreview.shared';
@@ -52,7 +52,74 @@ type OriginalImageRequest = {
   phase: 'download' | 'decode' | 'ready' | 'failed';
 };
 
-export function MediaPreview(options: MediaPreviewOptions & { standaloneWindow?: boolean }) {
+export function MediaPreview(options: MediaPreviewOptions) {
+  const contextDocument = useRenderDocument();
+  const ownerDocument = options.ownerDocument ?? contextDocument;
+  const detached = canDetachMediaPreview();
+  const handle = useRef<ReturnType<typeof openMediaPreview> | null>(null);
+  const latest = useRef(options);
+  latest.current = options;
+  const mounted = useRef(false);
+  const selected = useRef<string | undefined>(
+    options.initialKey ?? options.items[options.initialIndex ?? 0]?.key,
+  );
+  const initial = useRef({ key: options.initialKey, index: options.initialIndex });
+  const selectionChanged = useCallback((key: string) => {
+    selected.current = key;
+    latest.current.onSelectionChange?.(key);
+  }, []);
+  const active = options.active !== false;
+  useLayoutEffect(() => {
+    if (!detached) return;
+    if (!active || !options.items.length) {
+      handle.current?.dispose();
+      handle.current = null;
+      return;
+    }
+    const previous = initial.current;
+    if (options.initialKey !== previous.key || options.initialIndex !== previous.index) {
+      initial.current = { key: options.initialKey, index: options.initialIndex };
+      selected.current = options.initialKey ?? options.items[options.initialIndex ?? 0]?.key;
+      handle.current?.dispose();
+      handle.current = null;
+    }
+    if (handle.current) {
+      handle.current.update({
+        ...options,
+        onSelectionChange: selectionChanged,
+        onClose: () => {
+          handle.current = null;
+          latest.current.onClose();
+        },
+      });
+      return;
+    }
+    handle.current = openMediaPreview({
+      ...options,
+      ownerDocument,
+      initialKey: selected.current,
+      onClose: () => {
+        handle.current = null;
+        latest.current.onClose();
+      },
+      onSelectionChange: selectionChanged,
+    });
+  });
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      queueMicrotask(() => {
+        if (mounted.current) return;
+        handle.current?.dispose();
+        handle.current = null;
+      });
+    };
+  }, []);
+  return detached ? null : <MediaPreviewContent {...options} />;
+}
+
+export function MediaPreviewContent(options: MediaPreviewOptions & { standaloneWindow?: boolean }) {
   const contextDocument = useRenderDocument();
   const { items: supplied, onClose, ownerDocument = contextDocument, active = true } = options;
   const [items, setItems] = useState(supplied);
@@ -77,6 +144,9 @@ export function MediaPreview(options: MediaPreviewOptions & { standaloneWindow?:
     setItems((previous) => mergePreviewMedia(previous, supplied));
   }, [supplied]);
   const currentIndex = items.findIndex((item) => item.key === key);
+  useEffect(() => {
+    if (key !== undefined) options.onSelectionChange?.(key);
+  }, [key, options.onSelectionChange]);
   const originalItem = items[currentIndex];
   const mediaLoads = useRef(
     new Map<
