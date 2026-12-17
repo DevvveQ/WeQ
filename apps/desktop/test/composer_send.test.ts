@@ -464,40 +464,10 @@ describe('输入区发送交接', () => {
       f.close();
     }
   });
-  it('排队中的消息可一键取消发送，不改动输入框草稿', () => {
+  it('排队中的消息在右键菜单用取消发送替代撤回，发送中不提供', () => {
     const f = mount();
     const cancel = vi.fn();
     const start = vi.fn();
-    const message = {
-      id: 'optimistic-cancel',
-      conversationId: f.props.conversation.id,
-      senderId: f.props.user.id,
-      body: '待发内容',
-      createdAt: '2026-10-25T01:00:00Z',
-      optimistic: 'queued' as const,
-    };
-    try {
-      f.render({
-        messages: [message],
-        onStartOutgoingMessage: start,
-        onCancelOutgoingMessage: cancel,
-      });
-      const button = f.host.querySelector<HTMLButtonElement>('button[aria-label="取消发送"]')!;
-      expect(button.textContent).toContain('取消发送');
-      expect(button.closest('.message-bubble')).not.toBeNull();
-      act(() => button.click());
-      expect(cancel).toHaveBeenCalledOnce();
-      expect(cancel).toHaveBeenCalledWith(message);
-      expect(start).not.toHaveBeenCalled();
-      expect(serializeComposer(f.editor())).toBe('第一条');
-      expect(f.onSend).not.toHaveBeenCalled();
-    } finally {
-      f.close();
-    }
-  });
-  it('排队中的消息右键提供取消发送，发送中不提供', () => {
-    const f = mount();
-    const cancel = vi.fn();
     const base = {
       id: 'optimistic-menu',
       conversationId: f.props.conversation.id,
@@ -509,6 +479,7 @@ describe('输入区发送交接', () => {
       f.render({
         messages: [{ ...base, optimistic }],
         onCancelOutgoingMessage: cancel,
+        onStartOutgoingMessage: start,
       });
       act(() =>
         f.host
@@ -517,17 +488,32 @@ describe('输入区发送交接', () => {
             new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }),
           ),
       );
-      return [...document.querySelectorAll<HTMLButtonElement>('.message-context-menu button')].find(
-        (button) => button.textContent === '取消发送',
-      );
+      return document.querySelector<HTMLElement>('.message-context-menu')!;
     };
     try {
       const queued = openMenu('queued');
-      expect(queued).toBeDefined();
-      act(() => queued!.click());
+      const cancelButton = [...queued.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === '取消发送',
+      );
+      expect(cancelButton).toBeDefined();
+      expect(cancelButton!.closest('.message-menu-group')?.getAttribute('aria-label')).toBe(
+        '撤回与删除',
+      );
+      expect(queued.querySelector('button[aria-label="撤回"]')).toBeNull();
+      expect(f.host.querySelector('button[aria-label="取消发送"]')).toBeNull();
+      act(() => cancelButton!.click());
       expect(cancel).toHaveBeenCalledOnce();
       expect(cancel).toHaveBeenCalledWith({ ...base, optimistic: 'queued' });
-      expect(openMenu('sending')).toBeUndefined();
+      expect(start).not.toHaveBeenCalled();
+      expect(serializeComposer(f.editor())).toBe('第一条');
+      expect(f.onSend).not.toHaveBeenCalled();
+      const sending = openMenu('sending');
+      expect(
+        [...sending.querySelectorAll<HTMLButtonElement>('button')].some(
+          (button) => button.textContent === '取消发送',
+        ),
+      ).toBe(false);
+      expect(sending.querySelector('button[aria-label="撤回"]')).not.toBeNull();
       expect(f.host.querySelector('button[aria-label="取消发送"]')).toBeNull();
     } finally {
       f.close();

@@ -7293,7 +7293,6 @@ function ChatPaneContent({
                           onStartOutgoing={
                             !sendAvailable || currentPreference.blocked ? undefined : rowStart
                           }
-                          onCancelOutgoing={rowCancel}
                           repeatAction={
                             !selectionMode &&
                             onRepeatMessage &&

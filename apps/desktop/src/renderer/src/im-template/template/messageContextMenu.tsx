@@ -466,12 +466,6 @@ export function MessageContextMenu(props: Props) {
                   aria-label="基础操作"
                 >
                   {render([
-                    action(
-                      'cancel-outgoing',
-                      '取消发送',
-                      <X {...icon} />,
-                      call(props.onCancelOutgoing),
-                    ),
                     action('locate', '定位原消息', <LocateFixed {...icon} />, props.onLocate),
                     action('copy', '复制', <Copy {...icon} />, () => void onCopy(message)),
                     action(
@@ -559,15 +553,25 @@ export function MessageContextMenu(props: Props) {
                 </div>
                 <div className="message-menu-group" role="group" aria-label="撤回与删除">
                   {render([
-                    action(
-                      'recall',
-                      '撤回',
-                      <Undo2 {...icon} />,
-                      call(props.onRecall),
-                      props.recallBlockedReason,
-                      Boolean(props.onRecall),
-                      true,
-                    ),
+                    props.onCancelOutgoing
+                      ? action(
+                          'cancel-outgoing',
+                          '取消发送',
+                          <X {...icon} />,
+                          call(props.onCancelOutgoing),
+                          null,
+                          true,
+                          true,
+                        )
+                      : action(
+                          'recall',
+                          '撤回',
+                          <Undo2 {...icon} />,
+                          call(props.onRecall),
+                          props.recallBlockedReason,
+                          Boolean(props.onRecall),
+                          true,
+                        ),
                     action(
                       'delete',
                       props.deleteLabel ?? '本地删除',
