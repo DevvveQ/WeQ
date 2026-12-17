@@ -1,4 +1,4 @@
-export const GROUP_EVENTS_MAX_COMIC_EVENTS = 4;
+export const GROUP_EVENTS_MAX_COMIC_EVENTS = 8;
 export const COMIC_STYLE_IDS = [
   'japanese',
   'chibi',

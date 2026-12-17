@@ -552,13 +552,27 @@ export function GroupLuckyWordDialog({
             <div className="weq-lucky-word-draw-card is-result">
               <Shuffle size={30} aria-hidden />
               <strong>这次没抽中</strong>
-              <button
-                type="button"
-                className="weq-lucky-word-primary"
-                onClick={() => setDrawResult(null)}
-              >
-                知道了
-              </button>
+              <p>再抽一次试试，可能就中了。</p>
+              <div className="weq-lucky-word-draw-actions">
+                <button
+                  type="button"
+                  className="weq-lucky-word-primary"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setDrawResult(null);
+                    void runDraw();
+                  }}
+                >
+                  再试一次
+                </button>
+                <button
+                  type="button"
+                  className="weq-lucky-word-secondary"
+                  onClick={() => setDrawResult(null)}
+                >
+                  关闭
+                </button>
+              </div>
             </div>
           </div>
         ) : drawResult ? (
