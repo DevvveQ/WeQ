@@ -23,6 +23,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ArrowUp } from 'lucide-react';
+import { formatChatTime, formatDateTime, timeDate } from '@weq/time';
 import type { UrlVerifyInfo } from '@weq/service';
 import type { MessageFontSizeEffect } from '@weq/codec';
 import { isChatVideoAttachment } from '@weq/service/message-filter';
@@ -722,18 +723,26 @@ const REPLY_MEDIA_LABEL: Record<string, string> = {
   onlineFolder: '[在线文件夹]',
 };
 
+function toEpochMs(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  // origMsgTime is seconds in the proto — multiply unless it already looks
+  // like milliseconds (post-2001 epoch in ms is > 1e12).
+  return n > 1e12 ? n : n * 1000;
+}
+
 /** Resolve the wall-clock time the quoted message was sent. The reply element
  * carries `origMsgTime` in seconds (QQ NT proto); fall back to the host
  * message's send time so animated emoji / image URLs can still time-stamp the
  * media protocol request. Returns 0 when neither is usable. */
 function quoteSendTimeMs(replyData: Record<string, unknown>, hostSendTimeMs: number): number {
-  const origMs = Number(replyData.origMsgTime);
-  if (Number.isFinite(origMs) && origMs > 0) {
-    // origMsgTime is seconds in the proto — multiply unless it already looks
-    // like milliseconds (post-2001 epoch in ms is > 1e12).
-    return origMs > 1e12 ? origMs : origMs * 1000;
-  }
-  return hostSendTimeMs || 0;
+  return toEpochMs(replyData.origMsgTime) || hostSendTimeMs || 0;
+}
+
+/** Resolve the quoted message's own send time for display without falling back
+ * to the host reply message time. */
+function explicitQuoteTimeMs(replyData: Record<string, unknown>, localReply?: LocalReply): number {
+  return toEpochMs(localReply?.sendTime) || toEpochMs(replyData.origMsgTime);
 }
 
 /**
@@ -820,7 +829,7 @@ function replyPreviewElements(origElements: RenderElement[]): RenderElement[] {
   return origElements.filter((element) => element.type !== 'reply' && isMeaningful(element));
 }
 
-type LocalReply = { senderName?: string; onJump?: () => void };
+type LocalReply = { senderName?: string; sendTime?: number | string; onJump?: () => void };
 
 /**
  * The darker quote box for a `reply` element. Two lines:
@@ -846,6 +855,11 @@ function ReplyQuote({
   const summary = typeof data.replyTextSummary === 'string' ? data.replyTextSummary.trim() : '';
   const senderName = localReply?.senderName || origSenderDisplay(data);
   const quoteTimeMs = quoteSendTimeMs(data, sendTimeMs);
+  const explicitMs = explicitQuoteTimeMs(data, localReply);
+  const origTimeDate = explicitMs > 0 ? timeDate(explicitMs) : null;
+  const origTimeText = origTimeDate ? formatChatTime(origTimeDate) : '';
+  const origTimeTitle = origTimeDate ? formatDateTime(origTimeDate, 'second') : undefined;
+  const origTimeIso = origTimeDate ? origTimeDate.toISOString() : undefined;
   // Pass both 40003 candidates; the host picks by conversation kind. Verified
   // against the live DB: group → origMsgSeq(47402), c2c → origMsgIndex(47419).
   const seq = data.origMsgSeq as number | string | undefined;
@@ -897,7 +911,14 @@ function ReplyQuote({
       }}
     >
       <div className="qq-reply-quote-stack">
-        <div className="qq-reply-quote-sender">{senderName ?? '原消息'}</div>
+        <div className="qq-reply-quote-head">
+          <div className="qq-reply-quote-sender">{senderName ?? '原消息'}</div>
+          {origTimeText ? (
+            <time className="qq-reply-quote-time" dateTime={origTimeIso} title={origTimeTitle}>
+              {origTimeText}
+            </time>
+          ) : null}
+        </div>
         <div className="qq-reply-quote-body">
           {previewEls.length > 0 ? (
             previewEls.map((element, i) => (

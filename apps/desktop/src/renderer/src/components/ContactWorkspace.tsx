@@ -30,11 +30,13 @@ import '../styles/contact-workspace.css';
 
 export function ContactWorkspace({
   contact,
+  identityBody,
   tab,
   onTabChange,
   onNavigateAway,
 }: {
   contact: Contact;
+  identityBody?: ReactNode;
   personalityProfile: PersonalityHomeProfile;
   tab?: ContactWorkspaceTab;
   onTabChange?: (tab: ContactWorkspaceTab) => void;
@@ -85,6 +87,7 @@ export function ContactWorkspace({
       return (
         <>
           {self?.feedback}
+          {identityBody}
           {content([
             'gender',
             'age',

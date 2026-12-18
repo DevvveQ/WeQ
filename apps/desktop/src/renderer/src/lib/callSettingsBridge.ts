@@ -23,7 +23,9 @@ export type SettingsSection =
   | 'enhancementVoice'
   | 'recognition'
   | 'weqAssistant'
-  | 'dataSaver';
+  | 'dataSaver'
+  | 'groupEvents'
+  | 'apiProviders';
 
 function isSettingsSection(section: unknown): section is SettingsSection {
   return (
@@ -36,7 +38,9 @@ function isSettingsSection(section: unknown): section is SettingsSection {
     section === 'enhancementVoice' ||
     section === 'recognition' ||
     section === 'weqAssistant' ||
-    section === 'dataSaver'
+    section === 'dataSaver' ||
+    section === 'groupEvents' ||
+    section === 'apiProviders'
   );
 }
 

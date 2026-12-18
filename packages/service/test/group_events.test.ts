@@ -650,6 +650,28 @@ describe('事件校验与合并规则', () => {
     expect(reopened.getGroupState(GROUP_A).events).toHaveLength(0);
     expect(reopened.getGroupSettings(GROUP_A).enabled).toBe(true);
   });
+
+  it('轻量摘要不触发无关群的状态文件读取，并反映已保存事件数量与失败状态', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '摘要测试', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    expect(service.getGroupSummary(GROUP_B)).toEqual({
+      eventCount: 0,
+      comicCount: 0,
+      lastSuccessfulCheckAt: null,
+      runningPhase: null,
+      failed: false,
+    });
+    await configureModels(service);
+    await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    const summary = service.getGroupSummary(GROUP_A);
+    expect(summary.eventCount).toBe(1);
+    expect(summary.comicCount).toBe(0);
+    expect(summary.runningPhase).toBeNull();
+    expect(summary.failed).toBe(false);
+  });
 });
 
 describe('群友漫画：选角、匿名、两阶段与重试', () => {

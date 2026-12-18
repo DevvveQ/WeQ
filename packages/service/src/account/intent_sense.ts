@@ -265,6 +265,48 @@ export interface MbtiDim {
   leftPct: number;
 }
 
+export type IntentProfileStage =
+  | 'loading_messages'
+  | 'reading_cache'
+  | 'analyzing_samples'
+  | 'inferring_profile'
+  | 'scoring'
+  | 'done'
+  | 'empty'
+  | 'failed';
+
+export interface IntentProfileProgress {
+  peerUid: string;
+  revision: number;
+  stage: IntentProfileStage;
+  engine: 'api' | 'local' | 'heuristic';
+  manual: boolean;
+  startedAt: number;
+  updatedAt: number;
+  messagesLoaded?: number;
+  samplesTotal?: number;
+  reusedSamples?: number;
+  missingSamples?: number;
+  fillCompleted?: number;
+  fillFailed?: number;
+  hintsState?: 'pending' | 'ok' | 'skipped' | 'fallback' | 'failed';
+  note?: string;
+  error?: string;
+}
+
+export interface IntentProfileDiagnostics {
+  requestedEngine: 'api' | 'local' | 'heuristic';
+  effectiveEngine: 'api' | 'local' | 'heuristic';
+  durationMs: number;
+  messagesLoaded: number;
+  samplesTotal: number;
+  reusedSamples: number;
+  filledSamples: number;
+  fillFailed: number;
+  hintsStatus: 'ok' | 'skipped' | 'fallback';
+  fallbackReason?: string;
+}
+
 export interface IntentProfile {
   /** 好感度 0-100（启发式综合，非客观事实）。 */
   affinity: number | null;
@@ -283,6 +325,7 @@ export interface IntentProfile {
   analyzedSamples: number;
   engine: 'local' | 'api' | 'heuristic';
   computedAt: number;
+  diagnostics?: IntentProfileDiagnostics;
 }
 
 /** 引擎侧的画像提示（可选增强；api 的结构化推断 / local 的 Laya 维度打分）。 */
@@ -919,8 +962,8 @@ export class IntentSenseService {
       {
         localEngine: this.opts.localEngine,
         readAnalyses: (peerUid, msgIds) => this.getMessageAnalyses('c2c', peerUid, msgIds),
-        fillAnalyses: (peerUid, samples, automatic, isCurrent) =>
-          this.fillProfileAnalyses(peerUid, samples, automatic, isCurrent),
+        fillAnalyses: (peerUid, samples, automatic, isCurrent, onFillProgress) =>
+          this.fillProfileAnalyses(peerUid, samples, automatic, isCurrent, onFillProgress),
       },
     );
   }
@@ -1289,6 +1332,10 @@ export class IntentSenseService {
     };
   }
 
+  onProfileProgress(cb: (e: IntentProfileProgress) => void): () => void {
+    return this.profileService.onProgress(cb);
+  }
+
   private emitAnalysisProgress(progress: IntentAnalysisProgress): void {
     const key = conversationKey(progress.kind, progress.conv);
     if (progress.pendingIds.length) this.analysisProgress.set(key, progress);
@@ -1347,21 +1394,37 @@ export class IntentSenseService {
     samples: Pick<SenseRow, 'msgId' | 'sendTime'>[],
     automatic: boolean,
     isCurrent: () => boolean,
+    onFillProgress?: (p: { completed: number; failed: number; note?: string }) => void,
   ): Promise<void> {
     const allowed = () =>
       isCurrent() &&
       this.effectiveFor('c2c', peerUid) &&
       !(automatic && (this.config.analysisMode === 'manual' || automaticAiRestricted()));
-    if (!allowed()) return;
+    if (!allowed()) {
+      onFillProgress?.({
+        completed: 0,
+        failed: 0,
+        note: '当前设置未允许自动补齐，仅使用已有分析结果',
+      });
+      return;
+    }
     const revision = this.analysisRevision;
     const targets = new Map(samples.map(({ msgId, sendTime }) => [msgId, sendTime]));
-    await this.queueAnalysisBatch('c2c', peerUid, revision, () =>
-      this.runEnsure('c2c', peerUid, this.config.profileMessages, revision, {
-        targets,
-        automatic,
-        allowed,
-      }),
-    );
+    const off = this.onAnalysisProgress((event) => {
+      if (event.kind !== 'c2c' || event.conv !== peerUid || event.revision !== revision) return;
+      onFillProgress?.({ completed: event.completed, failed: event.failed });
+    });
+    try {
+      await this.queueAnalysisBatch('c2c', peerUid, revision, () =>
+        this.runEnsure('c2c', peerUid, this.config.profileMessages, revision, {
+          targets,
+          automatic,
+          allowed,
+        }),
+      );
+    } finally {
+      off();
+    }
   }
 
   private queueAnalysisBatch(

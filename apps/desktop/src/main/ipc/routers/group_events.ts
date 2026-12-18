@@ -124,7 +124,12 @@ export const groupEventsFeatureProcedures = {
   getGroupSettings: procedure.input(z.object({ groupId: groupIdSchema })).query(({ input }) => {
     const service = requireServices().groupEvents;
     const { textConfigured, imageConfigured } = service.getStatus();
-    return { settings: service.getGroupSettings(input.groupId), textConfigured, imageConfigured };
+    return {
+      settings: service.getGroupSettings(input.groupId),
+      textConfigured,
+      imageConfigured,
+      summary: service.getGroupSummary(input.groupId),
+    };
   }),
 
   getGroupState: procedure

@@ -366,8 +366,9 @@ export function enrichReplyElements(
     if (el.type !== 'reply') return element;
     const data = (el.data ?? {}) as Record<string, unknown>;
     const needsPreview = !Array.isArray(data.origElements) || data.origElements.length === 0;
+    const needsTime = !(Number(data.origMsgTime) > 0);
     const source =
-      needsPreview || showHistoricalNames
+      needsPreview || needsTime || showHistoricalNames
         ? findReplySource(conversation.type === 'group' ? 'group' : 'c2c', data, replySources)
         : undefined;
     const historical = showHistoricalNames
@@ -381,7 +382,11 @@ export function enrichReplyElements(
     const preview = needsPreview
       ? source?.elements.filter((item) => (item as { type?: string } | null)?.type !== 'reply')
       : undefined;
-    if (!nick && !preview?.length) return element;
+    const sourceTime =
+      needsTime && source?.sendTime && Number(source.sendTime) > 0
+        ? Number(source.sendTime)
+        : undefined;
+    if (!nick && !preview?.length && sourceTime === undefined) return element;
     mutated = true;
     return {
       ...el,
@@ -389,6 +394,7 @@ export function enrichReplyElements(
         ...data,
         ...(nick ? { origSenderDisplayName: nick } : {}),
         ...(preview?.length ? { origElements: preview } : {}),
+        ...(sourceTime !== undefined ? { origMsgTime: sourceTime } : {}),
       },
     };
   });

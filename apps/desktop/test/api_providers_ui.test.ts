@@ -620,13 +620,33 @@ describe('API 供应商与模型分页', () => {
     });
   });
 
-  it('拉取可用模型跳过已存在模型并保存新勾选项', async () => {
-    state.fetchModels.mockResolvedValue(
+  it('每个服务商均展示拉取按钮，点击直接拉取并跳过已存在模型', async () => {
+    state.providers.push({
+      id: 'empty-provider',
+      name: 'Empty Provider',
+      vendor: 'deepseek',
+      baseUrl: 'https://two.example.invalid/v1',
+      apiKey: 'synthetic-second-key',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    state.fetchModels.mockResolvedValueOnce(
       parseModelList([{ id: 'shared-model' }, { id: 'new-a', kind: 'chat' }, { id: 'new-b' }]),
     );
     const f = mount('models');
-    act(() => f.button('导入模型').click());
-    await act(async () => f.button('获取模型列表').click());
+    expect(f.host.textContent).toContain('Empty Provider');
+    expect(f.host.textContent).toContain('暂无模型');
+    await act(async () =>
+      f.host
+        .querySelector<HTMLButtonElement>('[aria-label="从 Synthetic Provider 拉取模型"]')!
+        .click(),
+    );
+    expect(state.fetchModels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseUrl: 'https://one.example.invalid/v1',
+        vendor: 'siliconflow',
+      }),
+    );
     expect(f.button('导入选中 (0)').disabled).toBe(true);
     act(() => f.button('全选').click());
     await act(async () => f.button('导入选中 (2)').click());
@@ -636,6 +656,60 @@ describe('API 供应商与模型分页', () => {
       'new-b',
       'shared-model',
     ]);
+  });
+
+  it('拉取失败在弹窗内显示错误并支持重试；按服务商新建预填所属服务商', async () => {
+    state.providers.push({
+      id: 'empty-provider',
+      name: 'Empty Provider',
+      vendor: 'deepseek',
+      baseUrl: 'https://two.example.invalid/v1',
+      apiKey: 'synthetic-second-key',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    state.fetchModels
+      .mockRejectedValueOnce(new Error('上游返回 502'))
+      .mockResolvedValueOnce(parseModelList([{ id: 'deep-a', kind: 'chat' }]));
+    const f = mount('models');
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="从 Empty Provider 拉取模型"]')!.click(),
+    );
+    expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('上游返回 502');
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="重试获取"]')!.click(),
+    );
+    expect(f.host.textContent).toContain('deep-a');
+    act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click());
+    act(() =>
+      f.host
+        .querySelector<HTMLButtonElement>('[aria-label="在 Empty Provider 下新建模型"]')!
+        .click(),
+    );
+    expect(
+      f.host.querySelector<HTMLButtonElement>('[aria-label="所属服务商"]')!.dataset.value,
+    ).toBe('empty-provider');
+  });
+
+  it('关闭拉取弹窗后忽略过期返回，不重新弹出错误或模型', async () => {
+    let rejectFetch!: (error: Error) => void;
+    state.fetchModels.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectFetch = reject;
+      }),
+    );
+    const f = mount('models');
+    act(() =>
+      f.host
+        .querySelector<HTMLButtonElement>('[aria-label="从 Synthetic Provider 拉取模型"]')!
+        .click(),
+    );
+    act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click());
+    await act(async () => {
+      rejectFetch(new Error('延迟失败'));
+    });
+    expect(f.host.querySelector('.weq-provider-modal')).toBeNull();
+    expect(state.error).not.toHaveBeenCalled();
   });
 
   it('模型选择读取失败保留已保存引用，不误标不可用，并可重试', () => {

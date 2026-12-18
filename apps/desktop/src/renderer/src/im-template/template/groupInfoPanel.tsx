@@ -9,6 +9,7 @@ import {
   Bot,
   CalendarCheck,
   ChevronRight,
+  Clapperboard,
   MoreHorizontal,
   Search,
   Sparkles,
@@ -23,6 +24,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -43,6 +45,7 @@ import { VirtualConversationBadge } from '../../components/VirtualConversationAv
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { DirectorySortMenu } from '../../components/DirectorySortMenu';
 import { Toggle } from '../../components/settings/controls';
+import { trpc } from '../../trpc/client';
 import {
   GROUP_MEMBER_PRIORITIZE_ADMINS_DEFAULT,
   type GroupMemberSort,
@@ -242,6 +245,7 @@ export function GroupInfoPanel({
   onAddMember,
   onOpenAnnouncements,
   groupTodos,
+  onOpenGroupEvents,
   onOpenEssence,
   onOpenAlbums,
   onOpenFiles,
@@ -304,6 +308,8 @@ export function GroupInfoPanel({
   ) => void;
   onOpenAnnouncements?: (anchor: HTMLElement) => void;
   groupTodos?: ReactNode;
+  /** 打开群聊事件窗口：侧栏常驻入口，不依赖自动整理是否开启。 */
+  onOpenGroupEvents?: () => void;
   onOpenEssence?: (anchor: HTMLElement) => void;
   onOpenAlbums?: (anchor: HTMLElement) => void;
   onOpenFiles?: (anchor: HTMLElement) => void;
@@ -344,11 +350,6 @@ export function GroupInfoPanel({
       setVisible(false);
     };
   }, [active, groupId, onMemberVisibilityChange, suspended]);
-  const [contentMenu, setContentMenu] = useState<{
-    x: number;
-    y: number;
-    anchor: HTMLElement;
-  } | null>(null);
   const [memberMenu, setMemberMenu] = useState<{
     x: number;
     y: number;
@@ -373,6 +374,108 @@ export function GroupInfoPanel({
     readEntranceQuestion,
     group.entranceQ,
   );
+  // 复用会话工具菜单 / 群事件设置的同 key 查询，只读轻量设置与摘要，不触发 getGroupState。
+  // 旧单测的 trpc 桩可能没有 groupEvents 路由，缺失时静默不查，入口照常渲染。
+  const showGroupEventsCard =
+    active &&
+    !suspended &&
+    !conversation.generated &&
+    layout === 'sidebar' &&
+    Boolean(onOpenGroupEvents);
+  const groupEventsUtils = trpc.useUtils?.();
+  const groupEventsSettingsQuery = trpc.account?.groupEvents?.getGroupSettings?.useQuery?.(
+    { groupId: conversation.id },
+    {
+      enabled: showGroupEventsCard,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const [liveGroupEventJob, setLiveGroupEventJob] = useState<{
+    groupId: string;
+    phase: string | null;
+  } | null>(null);
+  const groupEventsSubInput = useMemo(() => ({ groupId: conversation.id }), [conversation.id]);
+  trpc.account?.groupEvents?.onJob?.useSubscription?.(groupEventsSubInput, {
+    enabled: showGroupEventsCard,
+    onData: (next) => {
+      if (next.status === 'running') {
+        setLiveGroupEventJob({ groupId: conversation.id, phase: next.phase });
+        return;
+      }
+      setLiveGroupEventJob((prev) => (prev?.groupId === conversation.id ? null : prev));
+      void groupEventsUtils?.account?.groupEvents?.getGroupSettings?.invalidate?.({
+        groupId: conversation.id,
+      });
+    },
+  });
+  const groupEventsQueryData = groupEventsSettingsQuery?.data;
+  const groupEventsSettings = groupEventsQueryData?.settings;
+  const groupEventsSummary = groupEventsQueryData?.summary;
+  const groupEventsTextConfigured = groupEventsQueryData?.textConfigured ?? true;
+  const groupEventsEnabled = Boolean(groupEventsSettings?.enabled);
+  const groupEventsAutoOn = Boolean(groupEventsEnabled && groupEventsSettings?.autoAnalyze);
+  const groupEventsEventCount = groupEventsSummary?.eventCount ?? 0;
+  const groupEventsComicCount = groupEventsSummary?.comicCount ?? 0;
+  const groupEventsRunningPhase =
+    (liveGroupEventJob?.groupId === conversation.id ? liveGroupEventJob.phase : null) ??
+    groupEventsSummary?.runningPhase ??
+    null;
+  const groupEventsFailed = Boolean(groupEventsSummary?.failed);
+  const groupEventsLastCheck = groupEventsSummary?.lastSuccessfulCheckAt
+    ? formatShortDate(new Date(groupEventsSummary.lastSuccessfulCheckAt).toISOString())
+    : null;
+  let groupEventsStatusText = '';
+  let groupEventsStatusTone: 'default' | 'accent' | 'warn' | 'danger' = 'default';
+  if (groupEventsRunningPhase) {
+    groupEventsStatusText =
+      groupEventsRunningPhase === 'storyboard' || groupEventsRunningPhase === 'drawing'
+        ? '绘图中…'
+        : '整理中…';
+    groupEventsStatusTone = 'accent';
+  } else if (groupEventsQueryData) {
+    if (!groupEventsTextConfigured) {
+      groupEventsStatusText = '未配置';
+      groupEventsStatusTone = 'warn';
+    } else if (!groupEventsEnabled) {
+      groupEventsStatusText = '未开启';
+    } else if (!groupEventsSummary) {
+      // 主进程尚未返回摘要时（如旧版主进程未重启）不臆造「待整理」。
+      groupEventsStatusText = '已开启';
+    } else if (groupEventsFailed) {
+      groupEventsStatusText = '整理失败';
+      groupEventsStatusTone = 'danger';
+    } else if (groupEventsEventCount > 0 && groupEventsComicCount > 0) {
+      groupEventsStatusText = `${groupEventsEventCount} 条 · ${groupEventsComicCount} 漫画`;
+    } else if (groupEventsEventCount > 0) {
+      groupEventsStatusText = `${groupEventsEventCount} 条事件`;
+    } else if (groupEventsComicCount > 0) {
+      groupEventsStatusText = `${groupEventsComicCount} 张漫画`;
+    } else if (groupEventsSummary.lastSuccessfulCheckAt != null) {
+      groupEventsStatusText = '暂无事件';
+    } else {
+      groupEventsStatusText = groupEventsAutoOn ? '待整理' : '手动';
+    }
+  }
+  const groupEventsTitleParts = ['群聊事件'];
+  if (!groupEventsQueryData) {
+    groupEventsTitleParts.push('时间线与群友漫画');
+  } else if (!groupEventsTextConfigured) {
+    groupEventsTitleParts.push('未配置文本模型');
+  } else if (!groupEventsEnabled) {
+    groupEventsTitleParts.push(
+      groupEventsEventCount > 0 ? `未开启 · 已有 ${groupEventsEventCount} 条历史事件` : '未开启',
+    );
+  } else {
+    groupEventsTitleParts.push(groupEventsAutoOn ? '自动整理已开启' : '已开启（手动整理）');
+    if (groupEventsEventCount > 0 || groupEventsComicCount > 0) {
+      groupEventsTitleParts.push(
+        `已有 ${groupEventsEventCount} 条事件、${groupEventsComicCount} 张漫画`,
+      );
+    }
+    if (groupEventsLastCheck) groupEventsTitleParts.push(`上次检查 ${groupEventsLastCheck}`);
+    if (groupEventsFailed) groupEventsTitleParts.push('上次整理失败');
+  }
+  const groupEventsTitle = groupEventsTitleParts.join(' · ');
   const announcement =
     group.announcement?.trim() || group.bulletins?.find((item) => item.text?.trim())?.text || '';
   // 侧栏只留「日常扫一眼」能用的字段：长简介在资料页看，这里给明确的入口，
@@ -559,29 +662,37 @@ export function GroupInfoPanel({
       ) : null}
     </section>
   ) : null;
-  // 一行放不下：打卡与幸运词收进「更多」，精华 / 相册 / 文件留在外面。
-  const moreActions: ConversationMenuAction[] = [];
-  if (onOpenSign)
-    moreActions.push({
-      label: '群打卡',
-      icon: <CalendarCheck size={15} />,
-      action: () => {
-        const anchor = contentMenu?.anchor;
-        setContentMenu(null);
-        if (anchor) onOpenSign(anchor);
-      },
-    });
-  if (onOpenLuckyWord)
-    moreActions.push({
-      label: '群幸运词',
-      icon: <Sparkles size={15} />,
-      action: () => {
-        setContentMenu(null);
-        onOpenLuckyWord();
-      },
-    });
+  const groupEventsCard =
+    layout === 'sidebar' && onOpenGroupEvents && !conversation.generated ? (
+      <section className="weq-group-weq-card" aria-label="群聊事件">
+        <button
+          type="button"
+          className="weq-group-weq-card-main"
+          onClick={() => onOpenGroupEvents()}
+          title={groupEventsTitle}
+          aria-label={groupEventsStatusText ? `群聊事件，${groupEventsStatusText}` : '打开群聊事件'}
+        >
+          <span className="weq-group-weq-card-icon" aria-hidden>
+            <Clapperboard size={14} />
+          </span>
+          <strong className="weq-group-weq-card-title">群聊事件</strong>
+          {groupEventsStatusText ? (
+            <span
+              className={cn(
+                'weq-group-weq-card-status',
+                groupEventsStatusTone !== 'default' && `is-${groupEventsStatusTone}`,
+              )}
+            >
+              {groupEventsStatusText}
+            </span>
+          ) : null}
+          <ChevronRight size={14} className="weq-group-weq-card-chevron" aria-hidden />
+        </button>
+      </section>
+    ) : null;
+  // QQ 原生群内容拆开单行平铺（精华/相册/文件/打卡/幸运词），不再收进「更多」，也不重复放「资料」。
   const contentActions =
-    onOpenEssence || onOpenAlbums || onOpenFiles || moreActions.length > 0 ? (
+    onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign || onOpenLuckyWord ? (
       <nav className="weq-group-content-actions" aria-label="群内容">
         {onOpenEssence ? (
           <button
@@ -614,21 +725,21 @@ export function GroupInfoPanel({
             <span>文件</span>
           </button>
         ) : null}
-        {moreActions.length > 0 ? (
+        {onOpenSign ? (
           <button
             type="button"
-            title="更多群内容"
-            aria-haspopup="menu"
-            aria-expanded={Boolean(contentMenu)}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setContentMenu((current) =>
-                current ? null : { x: rect.right, y: rect.bottom + 4, anchor: event.currentTarget },
-              );
-            }}
+            onClick={(event) => onOpenSign(event.currentTarget)}
+            aria-expanded={activeFeature === 'sign'}
+            title="群打卡"
           >
-            <MoreHorizontal size={17} />
-            <span>更多</span>
+            <CalendarCheck size={17} aria-hidden />
+            <span>打卡</span>
+          </button>
+        ) : null}
+        {onOpenLuckyWord ? (
+          <button type="button" onClick={() => onOpenLuckyWord()} title="群幸运词">
+            <Sparkles size={17} aria-hidden />
+            <span>幸运词</span>
           </button>
         ) : null}
       </nav>
@@ -833,24 +944,13 @@ export function GroupInfoPanel({
           !event.defaultPrevented &&
           onClose &&
           !activeFeature &&
-          !memberMenu &&
-          !contentMenu
+          !memberMenu
         ) {
           event.stopPropagation();
           onClose();
         }
       }}
     >
-      {contentMenu && active && !suspended ? (
-        <ConversationActionsMenu
-          x={contentMenu.x}
-          y={contentMenu.y}
-          dropdown
-          label="更多群内容"
-          actions={moreActions}
-          onClose={() => setContentMenu(null)}
-        />
-      ) : null}
       {memberMenu && active && !suspended ? (
         conversation.generated ? (
           <ConversationActionsMenu
@@ -890,6 +990,7 @@ export function GroupInfoPanel({
           {announcementSection}
           {groupTodos ?? null}
           {contentActions}
+          {groupEventsCard}
           {memberList}
         </>
       )}

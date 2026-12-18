@@ -7,7 +7,7 @@ import { useContactCardSettings, useContactProfile } from '../../hooks/useContac
 import { useContactProfileRefresh } from '../../hooks/useContactOnlinePerson';
 import { MemberProfileCard } from '../MemberProfileCard';
 import { ContactWorkspace } from '../ContactWorkspace';
-import { ContactIdentity } from './ContactContent';
+import { ContactIdentity, ContactIdentityBody } from './ContactContent';
 import { ContactActions } from './ContactActions';
 import { ProfilePageHeader } from './ProfilePageHeader';
 import { toPersonalityProfile } from '../../im-template/template/profilePanes.shared';
@@ -116,7 +116,7 @@ function ContactProfilePage({
                   <ContactIdentity
                     person={person}
                     settings={settings}
-                    cardBody
+                    omitBody
                     full
                     pendant={settings.ready && settings.visible.pendant}
                   />
@@ -142,6 +142,14 @@ function ContactProfilePage({
               <ContactWorkspace
                 key={JSON.stringify([...scope, person.id, person.profileContext?.groupCode])}
                 contact={person}
+                identityBody={
+                  <ContactIdentityBody
+                    person={person}
+                    settings={settings}
+                    full
+                    fields={['remark', 'qid', 'uid', 'signature']}
+                  />
+                }
                 tab={tab}
                 onTabChange={onTabChange}
                 onNavigateAway={onClose}

@@ -7595,6 +7595,9 @@ function ChatPaneContent({
                   : undefined
               }
               groupTodos={groupTodos}
+              onOpenGroupEvents={
+                onOpenGroupEvents ? () => onOpenGroupEvents(conversation) : undefined
+              }
               activeFeature={groupSidebarFeature}
               onOpenSign={
                 onOpenGroupSign ? (anchor) => onOpenGroupSign(conversation, anchor) : undefined

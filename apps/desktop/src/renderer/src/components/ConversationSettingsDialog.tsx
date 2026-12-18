@@ -424,7 +424,7 @@ export function ConversationSettingsDialog({
           <Card title="群聊事件" icon={<Clapperboard size={15} strokeWidth={1.9} />}>
             <Row
               label="启用群聊事件分析"
-              desc="开启后在本群工具菜单显示「群聊事件分析」。外部模型会收到本群消息文本片段与参与者昵称，自动整理和自动生图可能产生 API 费用。"
+              desc="随时可在群聊侧栏的「群聊事件」卡片查看状态与入口；开启后可按群启用自动整理与自动生成漫画，外部模型会收到本群消息文本片段与参与者昵称，可能产生 API 费用。"
               control={
                 <Toggle
                   label="启用群聊事件分析"

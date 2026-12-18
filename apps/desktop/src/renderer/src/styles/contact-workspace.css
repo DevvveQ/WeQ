@@ -19,6 +19,12 @@
   overflow: auto;
 }
 
+.weq-contact-profile-v2 .weq-profile-workspace-body .weq-contact-identity-body:not(:empty) {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
 .weq-profile-page-identity,
 .weq-profile-page-actions {
   min-width: 0;
@@ -43,6 +49,24 @@
   button {
   justify-content: center;
   width: 100%;
+}
+
+/* 联系人页头只保留紧凑身份与操作，避免长字段冻结占据大半屏高度。 */
+.weq-contact-profile-v2 .weq-profile-page-header--split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
+  max-height: 35dvh;
+}
+
+.weq-contact-profile-v2 .weq-profile-page-actions .weq-contact-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 260px;
+}
+
+.weq-contact-profile-v2 .weq-profile-page-actions .weq-contact-actions button {
+  width: auto;
 }
 
 :is(.weq-contact-profile-v2, .weq-group-page) .weq-profile-page-header .weq-contact-identity {
@@ -619,6 +643,11 @@ html[data-theme='dark'] .weq-profile-group-picker .weq-select-trigger {
   :is(.weq-contact-profile-v2, .weq-group-page) .weq-profile-page-actions .weq-contact-actions {
     flex-direction: row;
     flex-wrap: wrap;
+  }
+
+  .weq-contact-profile-v2 .weq-profile-page-actions .weq-contact-actions {
+    justify-content: flex-start;
+    max-width: none;
   }
 
   :is(.weq-contact-profile-v2, .weq-group-page)

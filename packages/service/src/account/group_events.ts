@@ -239,6 +239,14 @@ export interface GroupEventsState {
   updatedAt: number;
 }
 
+export interface GroupEventsSummary {
+  eventCount: number;
+  comicCount: number;
+  lastSuccessfulCheckAt: number | null;
+  runningPhase: GroupEventsJobSnapshot['phase'] | null;
+  failed: boolean;
+}
+
 export interface GroupEventsStateView {
   groupId: string;
   settings: GroupSettings;
@@ -848,6 +856,26 @@ export class GroupEventsService {
         ...logErrorContext(error),
       });
     }
+  }
+
+  /** 轻量摘要：仅在状态已加载或本地文件已存在时读取，避免侧栏挂载时为无关群建缓存对象。 */
+  getGroupSummary(groupId: string): GroupEventsSummary {
+    const active = this.activeJobs.get(groupId)?.snapshot;
+    const runningPhase = active?.status === 'running' ? active.phase : null;
+    const existing = this.stateStores.get(groupId);
+    let data: GroupEventsState | null = existing?.data ?? null;
+    if (!data) {
+      const path = join(this.storeDir, 'groups', `${fileSafe(groupId)}.json`);
+      if (existsSync(path)) data = this.store(groupId).data;
+    }
+    const events = this.previews.get(groupId) ?? data?.events ?? [];
+    return {
+      eventCount: events.length,
+      comicCount: data?.comics.length ?? 0,
+      lastSuccessfulCheckAt: data?.lastSuccessfulCheckAt ?? null,
+      runningPhase,
+      failed: Boolean(data?.lastFailed),
+    };
   }
 
   getGroupState(groupId: string): GroupEventsStateView {

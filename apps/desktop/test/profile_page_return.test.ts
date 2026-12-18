@@ -30,6 +30,7 @@ vi.mock('../src/renderer/src/hooks/useGroupProfile', () => ({
 }));
 vi.mock('../src/renderer/src/components/contactProfile/ContactContent', () => ({
   ContactIdentity: () => h('span', null, '联系人'),
+  ContactIdentityBody: () => null,
 }));
 vi.mock('../src/renderer/src/components/contactProfile/ContactActions', () => ({
   ContactActions: () => null,

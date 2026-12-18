@@ -110,76 +110,57 @@ const automaticFields: readonly ContactCardContent[] = [
   'botFeatures',
 ];
 
-/** 标题、副标题、编号与关系：名片和资料页共用同一份身份区。 */
-export function ContactIdentity({
+/** 联系人资料页正文与名片身份区共享的备注 / 编号 / 签名渲染数据。 */
+function useContactIdentityExtras({
   person,
-  pendant = false,
   settings,
-  cardBody = false,
   full = false,
   localOnly = false,
+  fields,
 }: {
   person: ProfilePerson;
-  pendant?: boolean;
   settings?: ContactCardSettings;
-  /** 名片与联系人资料页共用分行身份正文。 */
-  cardBody?: boolean;
   full?: boolean;
   localOnly?: boolean;
+  fields?: ReadonlyArray<(typeof CONTACT_IDENTITY_BODY_FIELDS)[number]>;
 }) {
   const relationship = usePersonRelationship(person);
   const self = useSelfProfileFields();
-  const showAvatar = full || settings?.visible.avatar !== false;
-  const showNickname = full || settings?.visible.nickname !== false;
-  const showNumber = full || settings?.visible.qqNumber !== false;
-  const showRemark = full || settings?.visible.remark !== false;
-  const showQid = !person.clone && settings?.visible.qid !== false;
+  const allowed = (key: (typeof CONTACT_IDENTITY_BODY_FIELDS)[number]) =>
+    !fields || fields.includes(key);
+  const showNumber = allowed('qqNumber') && (full || settings?.visible.qqNumber !== false);
+  const showRemark = allowed('remark') && (full || settings?.visible.remark !== false);
+  const showQid = allowed('qid') && !person.clone && settings?.visible.qid !== false;
+  const showUid =
+    allowed('uid') &&
+    !person.clone &&
+    Boolean(settings?.visible.uid) &&
+    /^u_/.test(person.uid || person.id);
   const signatureTime = settings?.visible.signatureUpdated
     ? profileTimeText(person.sigUpdateTime)
     : null;
-  const showSignature = !person.clone && (settings?.visible.signature !== false || signatureTime);
+  const showSignature =
+    allowed('signature') &&
+    !person.clone &&
+    (settings?.visible.signature !== false || Boolean(signatureTime));
   const online = useContactOnlinePerson(person, {
     enabled:
       !localOnly &&
       !self &&
       ((showQid && !person.qid) ||
-        (settings?.visible.signature !== false && !person.clone && !person.signature)),
+        (allowed('signature') &&
+          settings?.visible.signature !== false &&
+          !person.clone &&
+          !person.signature)),
   });
   const names = useCardDisplayNames(
     'user',
     person.identityValue,
-    (showAvatar || showNickname || showRemark) &&
-      !person.clone &&
-      ['QQ', 'UIN'].includes(person.identityLabel),
+    showRemark && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel),
   );
   const remark = person.clone ? undefined : (names?.remark ?? person.remark)?.trim();
-  const cloudNickname = online.forceRefreshed ? online.data?.nickname?.trim() : undefined;
-  // 主标题必须是真实昵称（云端昵称 → 本地昵称 → 身份），备注单独展示，不顶替标题。
-  const nickname = !person.clone ? names?.name || cloudNickname || person.nick?.trim() : undefined;
-  const title = person.clone
-    ? person.displayName
-    : nickname || (showNumber ? person.identityValue || person.username : '联系人');
-  const renderName = (value: ReactNode, copyable: boolean) => {
-    const className = 'weq-profile-name weq-contact-name';
-    return copyable && typeof value === 'string' && value.trim() ? (
-      <CopyButton
-        text={value}
-        className={className}
-        title="复制昵称"
-        aria-label={`复制昵称：${value}`}
-      >
-        {value}
-      </CopyButton>
-    ) : (
-      <span className={className}>{value}</span>
-    );
-  };
   const identity = person.clone ? person.id.replace(/^virtual:/, '') : person.identityValue;
   const identityLabel = person.clone ? 'ID' : person.identityLabel;
-  const showRelationship = full || settings?.visible.friendRelationship !== false;
-  const showCategory = full || settings?.visible.category !== false;
-  const showAccountIdentity =
-    !person.clone && (full || settings?.visible.accountIdentity !== false);
   const remarkGroupCode =
     person.profileContext?.groupCode ||
     (typeof person.remarkGroupId === 'string' ? person.remarkGroupId : undefined);
@@ -195,13 +176,6 @@ export function ContactIdentity({
     person.kind !== 'bot' &&
     /^u_/.test(person.uid || person.id) &&
     (relationship === 'friend' || Boolean(remarkGroupId) || Boolean(remark));
-  const showStatus = !person.clone && settings?.visible.status !== false;
-  const onlineStatus = person.onlineStatus?.trim();
-  const customStatus = person.customStatus?.trim();
-  const fallbackStatus =
-    (onlineStatus && customStatus && !onlineStatus.includes(customStatus)
-      ? `${onlineStatus} · ${customStatus}`
-      : onlineStatus || customStatus) || (relationship === 'self' ? '尚未读取' : undefined);
   const remarks =
     showRemark && (remark || editableRemark) ? (
       <div className="weq-contact-remarks">
@@ -219,7 +193,6 @@ export function ContactIdentity({
         )}
       </div>
     ) : null;
-  const showUid = !person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id);
   const cloudQid = online.data?.qid?.trim() || undefined;
   const qidValue = online.forceRefreshed ? cloudQid || person.qid : person.qid || cloudQid;
   const cloudSign = online.data?.sign?.trim() || undefined;
@@ -229,26 +202,12 @@ export function ContactIdentity({
         ? cloudSign || person.signature || ''
         : person.signature || cloudSign || ''
       : '';
-  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
-  const personQq =
-    !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
-  useEffect(() => {
-    if (personQq) revalidateUserAvatar(personQq);
-  }, [personQq]);
-  const avatarContent = (
-    <>
-      <Avatar name={title} avatarUrl={person.avatarUrl} seed={person.identityValue} />
-      {person.clone ? <VirtualConversationBadge /> : null}
-      {pendant && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? (
-        <ContactPendant person={person} />
-      ) : null}
-    </>
-  );
-  const orderedIdentity =
+  const orderedIdentity = (
     full || !settings
       ? CONTACT_IDENTITY_BODY_FIELDS
-      : settings.order.filter(isContactIdentityBodyField);
-  const identityRows = {
+      : settings.order.filter(isContactIdentityBodyField)
+  ).filter(allowed);
+  const identityRows: Record<(typeof CONTACT_IDENTITY_BODY_FIELDS)[number], ReactNode> = {
     remark: remarks,
     qqNumber: showNumber ? (
       <ContactRow
@@ -308,6 +267,125 @@ export function ContactIdentity({
       )
     ) : null,
   };
+  const body = (
+    <div className="weq-contact-identity-body weq-profile-data">
+      {orderedIdentity.map((key) => (
+        <Fragment key={key}>{identityRows[key]}</Fragment>
+      ))}
+    </div>
+  );
+  return { remarks, body };
+}
+
+/** 资料页滚动正文顶部渲染的备注 / QID / UID / 个性签名块，避免长期冻结在页头。 */
+export function ContactIdentityBody(props: {
+  person: ProfilePerson;
+  settings?: ContactCardSettings;
+  full?: boolean;
+  localOnly?: boolean;
+  fields?: ReadonlyArray<(typeof CONTACT_IDENTITY_BODY_FIELDS)[number]>;
+}) {
+  return useContactIdentityExtras(props).body;
+}
+
+/** 标题、副标题、编号与关系：名片和资料页共用同一份身份区。 */
+export function ContactIdentity({
+  person,
+  pendant = false,
+  settings,
+  cardBody = false,
+  omitBody = false,
+  full = false,
+  localOnly = false,
+}: {
+  person: ProfilePerson;
+  pendant?: boolean;
+  settings?: ContactCardSettings;
+  /** 名片与联系人资料页共用分行身份正文。 */
+  cardBody?: boolean;
+  /** 仅保留紧凑身份页头（头像、昵称、状态、关系与内联账号），长字段下沉至正文滚动区。 */
+  omitBody?: boolean;
+  full?: boolean;
+  localOnly?: boolean;
+}) {
+  const relationship = usePersonRelationship(person);
+  const self = useSelfProfileFields();
+  const showAvatar = full || settings?.visible.avatar !== false;
+  const showNickname = full || settings?.visible.nickname !== false;
+  const showNumber = full || settings?.visible.qqNumber !== false;
+  const showRemark = full || settings?.visible.remark !== false;
+  const showQid = !person.clone && settings?.visible.qid !== false;
+  const online = useContactOnlinePerson(person, {
+    enabled:
+      !localOnly &&
+      !self &&
+      ((showQid && !person.qid && !omitBody) ||
+        (settings?.visible.signature !== false && !person.clone && !person.signature && !omitBody)),
+  });
+  const names = useCardDisplayNames(
+    'user',
+    person.identityValue,
+    (showAvatar || showNickname || (showRemark && !omitBody)) &&
+      !person.clone &&
+      ['QQ', 'UIN'].includes(person.identityLabel),
+  );
+  const cloudNickname = online.forceRefreshed ? online.data?.nickname?.trim() : undefined;
+  // 主标题必须是真实昵称（云端昵称 → 本地昵称 → 身份），备注单独展示，不顶替标题。
+  const nickname = !person.clone ? names?.name || cloudNickname || person.nick?.trim() : undefined;
+  const title = person.clone
+    ? person.displayName
+    : nickname || (showNumber ? person.identityValue || person.username : '联系人');
+  const renderName = (value: ReactNode, copyable: boolean) => {
+    const className = 'weq-profile-name weq-contact-name';
+    return copyable && typeof value === 'string' && value.trim() ? (
+      <CopyButton
+        text={value}
+        className={className}
+        title="复制昵称"
+        aria-label={`复制昵称：${value}`}
+      >
+        {value}
+      </CopyButton>
+    ) : (
+      <span className={className}>{value}</span>
+    );
+  };
+  const identity = person.clone ? person.id.replace(/^virtual:/, '') : person.identityValue;
+  const identityLabel = person.clone ? 'ID' : person.identityLabel;
+  const showRelationship = full || settings?.visible.friendRelationship !== false;
+  const showCategory = full || settings?.visible.category !== false;
+  const showAccountIdentity =
+    !person.clone && (full || settings?.visible.accountIdentity !== false);
+  const showStatus = !person.clone && settings?.visible.status !== false;
+  const onlineStatus = person.onlineStatus?.trim();
+  const customStatus = person.customStatus?.trim();
+  const fallbackStatus =
+    (onlineStatus && customStatus && !onlineStatus.includes(customStatus)
+      ? `${onlineStatus} · ${customStatus}`
+      : onlineStatus || customStatus) || (relationship === 'self' ? '尚未读取' : undefined);
+  const showUid = !person.clone && settings?.visible.uid && /^u_/.test(person.uid || person.id);
+  const extras = useContactIdentityExtras({
+    person,
+    settings,
+    full,
+    localOnly,
+    fields: omitBody ? [] : undefined,
+  });
+  const avatarClass = `weq-profile-avatar${person.clone ? ' weq-clone-profile-avatar' : ''}`;
+  const personQq =
+    !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? person.identityValue : '';
+  useEffect(() => {
+    if (personQq) revalidateUserAvatar(personQq);
+  }, [personQq]);
+  const avatarContent = (
+    <>
+      <Avatar name={title} avatarUrl={person.avatarUrl} seed={person.identityValue} />
+      {person.clone ? <VirtualConversationBadge /> : null}
+      {pendant && !person.clone && ['QQ', 'UIN'].includes(person.identityLabel) ? (
+        <ContactPendant person={person} />
+      ) : null}
+    </>
+  );
   return (
     <>
       <div className="weq-profile-hero weq-contact-identity" data-privacy-sensitive>
@@ -411,24 +489,20 @@ export function ContactIdentity({
               </span>
             ) : null}
           </div>
-          {!cardBody ? (
+          {!cardBody || omitBody ? (
             <div className="weq-contact-meta">
               {showNumber ? <IdentityNumber label={identityLabel} value={identity} /> : null}
-              {showQid && person.qid ? <IdentityNumber label="QID" value={person.qid} /> : null}
-              {showUid ? <IdentityNumber label="UID" value={person.uid || person.id} /> : null}
+              {!omitBody && showQid && person.qid ? (
+                <IdentityNumber label="QID" value={person.qid} />
+              ) : null}
+              {!omitBody && showUid ? (
+                <IdentityNumber label="UID" value={person.uid || person.id} />
+              ) : null}
             </div>
           ) : null}
         </div>
       </div>
-      {cardBody ? (
-        <div className="weq-contact-identity-body weq-profile-data">
-          {orderedIdentity.map((key) => (
-            <Fragment key={key}>{identityRows[key]}</Fragment>
-          ))}
-        </div>
-      ) : (
-        remarks
-      )}
+      {omitBody ? null : cardBody ? extras.body : extras.remarks}
     </>
   );
 }

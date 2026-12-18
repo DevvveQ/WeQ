@@ -461,6 +461,16 @@ export const intentSenseFeatureProcedures = {
       requireServices().intentSense.onAnalysisProgress((event) => emit.next(event)),
     );
   }),
+  onProfileProgress: procedure
+    .input(z.object({ peerUid: z.string().min(1).optional() }).optional())
+    .subscription(({ input }) => {
+      return observable<import('@weq/service').IntentProfileProgress>((emit) =>
+        requireServices().intentSense.onProfileProgress((event) => {
+          if (input?.peerUid && event.peerUid !== input.peerUid) return;
+          emit.next(event);
+        }),
+      );
+    }),
 };
 
 // 新入口不依赖账号；旧 account.intentSense 路径保留兼容，共享同一下载与进度。

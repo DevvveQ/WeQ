@@ -532,6 +532,106 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   color: var(--weq-fg-secondary);
 }
 
+.weq-int-profile-progress {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 9px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-secondary);
+  font-size: 11.5px;
+}
+
+.weq-int-profile-progress-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--weq-fg-primary);
+}
+
+.weq-int-profile-progress-head strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.weq-int-profile-progress-head > span:not(.weq-int-profile-elapsed) {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 26%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+  color: color-mix(in srgb, var(--weq-accent-effective) 30%, var(--weq-fg-primary));
+  font-size: 10.5px;
+}
+
+.weq-int-profile-elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-int-profile-progress-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  line-height: 1.45;
+}
+
+.weq-int-profile-progress-track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-fg-secondary) 16%, transparent);
+}
+
+.weq-int-profile-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--weq-accent-effective);
+  transition: width 220ms ease-out;
+}
+
+.weq-int-profile-progress-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.weq-int-profile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--weq-border-subtle);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-int-profile-fail {
+  color: color-mix(in srgb, #d97706 55%, var(--weq-fg-primary));
+  font-weight: 600;
+}
+
+.weq-int-profile-fallback {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 70%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 /* ── 回复建议（composer 上方紧凑单行滚动 pills）──────────────────────── */
 
 .chat-pane:has(> .weq-int-suggest) {
@@ -1055,6 +1155,9 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   .weq-intent-popover .weq-spin,
   .weq-int-dialog .weq-spin {
     animation: none;
+  }
+  .weq-int-profile-progress-track > span {
+    transition: none;
   }
   .weq-intent-popover-bar > span,
   .weq-int-mbti-track > span,

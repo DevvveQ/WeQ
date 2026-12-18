@@ -40,6 +40,15 @@
   flex-shrink: 0;
 }
 
+.weq-group-events-banner > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.weq-group-events-banner > button {
+  flex: 0 0 auto;
+}
+
 .weq-group-events-title > div {
   display: grid;
   min-width: 0;
@@ -126,6 +135,7 @@
 
 .weq-group-events-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;

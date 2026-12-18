@@ -61,6 +61,7 @@ function mount({
   media = 'pic',
   quoted = true,
   seq = 42,
+  origMsgTime = 1700000000 as number | undefined,
   previewElements = [media],
   imageData = {} as Record<string, unknown>,
   bodyImage = false,
@@ -85,7 +86,7 @@ function mount({
               decodeElement({ elementType: ElementType.REPLY, replyTextSummary }),
             ])[0]?.data,
             origMsgSeq: seq,
-            origMsgTime: 1700000000,
+            ...(origMsgTime !== undefined ? { origMsgTime } : {}),
             origElements: previewElements.map((type) =>
               type === 'text' ? { type, data: { textContent: '图文说明' } } : { ...preview, type },
             ),
@@ -158,6 +159,18 @@ it.each([
 ])('引用优先显示已有正文，缺正文时显示 QQ 摘要', ({ previewElements, expected }) => {
   const { host } = mount({ previewElements, replyTextSummary: ' QQ 保存的原文摘要 ' });
   expect(host.querySelector('.qq-reply-quote-body')?.textContent).toBe(expected);
+});
+
+it('引用原文有有效时间时展示时间与完整提示，缺时间时不回退宿主消息时间', () => {
+  const withTime = mount({ origMsgTime: 1700000000 });
+  const timeEl = withTime.host.querySelector<HTMLTimeElement>('.qq-reply-quote-time');
+  expect(timeEl).not.toBeNull();
+  expect(timeEl?.textContent).toBe('2023-11-15 06:13');
+  expect(timeEl?.getAttribute('title')).toBe('2023-11-15 06:13:20');
+  expect(timeEl?.getAttribute('datetime')).toBe('2023-11-14T22:13:20.000Z');
+
+  const withoutTime = mount({ origMsgTime: 0 });
+  expect(withoutTime.host.querySelector('.qq-reply-quote-time')).toBeNull();
 });
 
 it.each(['.qq-reply-quote-arrow', '.qq-reply-quote-sender'])(

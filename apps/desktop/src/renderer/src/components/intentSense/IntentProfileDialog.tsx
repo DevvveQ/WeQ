@@ -7,8 +7,9 @@
  * 引擎增强），画像为启发式推断 —— 底部固定一行「仅供娱乐参考」。
  */
 
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { BrainCircuit, RefreshCw, X } from 'lucide-react';
+import type { IntentProfileProgress, IntentProfileStage } from '@weq/service';
 import { client, trpc } from '../../trpc/client';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
 import { OverlayLayer } from '../OverlayLayer';
@@ -24,6 +25,32 @@ const MBTI_LABELS: Record<string, [string, string]> = {
 };
 
 const TIER_LABELS = ['初识', '熟络', '亲近', '挚友', '羁绊'];
+const STAGE_LABELS: Record<IntentProfileStage, string> = {
+  loading_messages: '读取聊天记录',
+  reading_cache: '核对分析缓存',
+  analyzing_samples: '补齐消息情绪',
+  inferring_profile: '推断互动风格',
+  scoring: '汇总画像指标',
+  done: '画像已生成',
+  empty: '无可分析消息',
+  failed: '画像生成失败',
+};
+const ENGINE_LABELS: Record<IntentProfileProgress['engine'], string> = {
+  api: 'API',
+  local: '本地模型',
+  heuristic: '本地统计',
+};
+const DIAGNOSTIC_ENGINE_LABELS = {
+  api: 'API',
+  local: '本地模型',
+  heuristic: '统计估算',
+} as const;
+
+function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
 
 function ProfileSkeleton() {
   return (
@@ -40,6 +67,72 @@ function ProfileSkeleton() {
           <span />
         </div>
       ))}
+    </div>
+  );
+}
+
+function ProfileProgress({
+  progress,
+  elapsedSeconds,
+}: {
+  progress: IntentProfileProgress | null;
+  elapsedSeconds: number;
+}) {
+  const stage = progress?.stage ?? 'loading_messages';
+  const engine = progress?.engine ?? 'heuristic';
+  const samplesTotal = progress?.samplesTotal;
+  const missingSamples = progress?.missingSamples;
+  const fillCompleted = progress?.fillCompleted;
+  const hasGap =
+    typeof missingSamples === 'number' &&
+    missingSamples > 0 &&
+    typeof samplesTotal === 'number' &&
+    samplesTotal > 0;
+  const ratio = hasGap ? Math.min(1, Math.max(0, (fillCompleted ?? 0) / missingSamples)) : null;
+  return (
+    <div
+      className="weq-int-profile-progress"
+      role="status"
+      aria-live="polite"
+      aria-label="互动画像进度"
+    >
+      <div className="weq-int-profile-progress-head">
+        <strong>{STAGE_LABELS[stage]}</strong>
+        <span>{ENGINE_LABELS[engine]}</span>
+        <span className="weq-int-profile-elapsed weq-number weq-number-inherit">
+          已等待 {elapsedSeconds}s
+        </span>
+      </div>
+      <div className="weq-int-profile-progress-detail">
+        {typeof progress?.messagesLoaded === 'number' ? (
+          <span>读取 {progress.messagesLoaded} 条</span>
+        ) : null}
+        {typeof samplesTotal === 'number' ? <span>采样 {samplesTotal} 条</span> : null}
+        {typeof progress?.reusedSamples === 'number' ? (
+          <span>复用 {progress.reusedSamples} 条</span>
+        ) : null}
+        {typeof missingSamples === 'number' ? <span>待补齐 {missingSamples} 条</span> : null}
+        {typeof fillCompleted === 'number' ? (
+          <span>
+            已处理 {fillCompleted}
+            {hasGap ? `/${missingSamples}` : ''}
+            {progress?.fillFailed ? `（失败 ${progress.fillFailed}）` : ''}
+          </span>
+        ) : null}
+      </div>
+      {ratio !== null ? (
+        <div
+          className="weq-int-profile-progress-track"
+          role="progressbar"
+          aria-label="分析补齐进度"
+          aria-valuemin={0}
+          aria-valuemax={missingSamples}
+          aria-valuenow={Math.min(missingSamples!, fillCompleted ?? 0)}
+        >
+          <span style={{ width: `${Math.round(ratio * 100)}%` }} />
+        </div>
+      ) : null}
+      {progress?.note ? <p className="weq-int-profile-progress-note">{progress.note}</p> : null}
     </div>
   );
 }
@@ -129,6 +222,11 @@ export function IntentProfileDialog({
   const active = useTabActive();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState('');
+  const [progress, setProgress] = useState<IntentProfileProgress | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const progressRef = useRef<IntentProfileProgress | null>(null);
+  progressRef.current = progress;
+  const startedAtRef = useRef<number | null>(null);
   const status = useIntentSenseStatus();
   const restricted = useAutomaticAiRestricted();
   const paused = restricted && status.data?.profileEngine === 'api';
@@ -147,6 +245,64 @@ export function IntentProfileDialog({
   );
 
   const data = profile.data;
+  const busy = profile.isLoading || profile.isFetching || refreshing;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const wasBusyRef = useRef(false);
+  const lastProfileRef = useRef<IntentProfileProgress | null>(null);
+  const profileRevision = status.data?.profileRevision;
+
+  const subscriptionInput = useMemo(() => ({ peerUid }), [peerUid]);
+  trpc.account.intentSense.onProfileProgress?.useSubscription?.(subscriptionInput, {
+    enabled: active && Boolean(peerUid),
+    onData: (next) => {
+      if (profileRevision !== undefined && next.revision !== profileRevision) return;
+      const previous = progressRef.current;
+      if (
+        previous &&
+        previous.peerUid === next.peerUid &&
+        previous.revision === next.revision &&
+        previous.startedAt > next.startedAt &&
+        !busyRef.current
+      ) {
+        return;
+      }
+      const last = lastProfileRef.current;
+      if (last && next.startedAt < last.startedAt) return;
+      lastProfileRef.current = next;
+      setProgress(next);
+    },
+  });
+
+  useEffect(() => {
+    if (!busy) {
+      wasBusyRef.current = false;
+      startedAtRef.current = null;
+      setElapsedSeconds(0);
+      return;
+    }
+    if (!wasBusyRef.current || startedAtRef.current === null) {
+      startedAtRef.current = Date.now();
+    }
+    wasBusyRef.current = true;
+    const tick = () => {
+      if (startedAtRef.current === null) startedAtRef.current = Date.now();
+      const startedAt = startedAtRef.current;
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => {
+    setProgress(null);
+    lastProfileRef.current = null;
+    progressRef.current = null;
+    setElapsedSeconds(0);
+    startedAtRef.current = null;
+  }, [peerUid]);
+
   useEffect(() => {
     if (data === undefined) return;
     utils.account.intentSense.getProfile.setData(
@@ -229,6 +385,9 @@ export function IntentProfileDialog({
         </span>
       </header>
       <div className="group-keyword-body" aria-busy={profile.isFetching || refreshing}>
+        {busy && progress?.stage !== 'empty' ? (
+          <ProfileProgress progress={progress} elapsedSeconds={elapsedSeconds} />
+        ) : null}
         {profile.error || refreshError ? (
           <p className="weq-int-note" role="alert">
             {data ? '画像更新失败，保留上次结果' : '画像读取失败'}：
@@ -326,6 +485,26 @@ export function IntentProfileDialog({
               <span className="weq-number weq-number-inherit">{data.analyzedSamples}</span> 条）
               的启发式推断，仅供娱乐参考。
             </p>
+            {data.diagnostics ? (
+              <>
+                <p className="weq-int-profile-meta">
+                  <span>耗时 {formatDuration(data.diagnostics.durationMs)}</span>
+                  <span>读取 {data.diagnostics.messagesLoaded} 条</span>
+                  <span>采样 {data.diagnostics.samplesTotal} 条</span>
+                  <span>复用 {data.diagnostics.reusedSamples} 条</span>
+                  <span>补齐 {data.diagnostics.filledSamples} 条</span>
+                  {data.diagnostics.fillFailed > 0 ? (
+                    <span className="weq-int-profile-fail">
+                      失败 {data.diagnostics.fillFailed} 条
+                    </span>
+                  ) : null}
+                  <span>引擎 {DIAGNOSTIC_ENGINE_LABELS[data.diagnostics.effectiveEngine]}</span>
+                </p>
+                {data.diagnostics.fallbackReason ? (
+                  <p className="weq-int-profile-fallback">{data.diagnostics.fallbackReason}</p>
+                ) : null}
+              </>
+            ) : null}
           </div>
         )}
       </div>

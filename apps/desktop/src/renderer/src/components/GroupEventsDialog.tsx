@@ -56,6 +56,7 @@ import type { GroupMemberWire, UserProfileWire } from '../views/workspace/types'
 import { EmptyState } from './EmptyState';
 import { OverlayLayer } from './OverlayLayer';
 import { cn } from '../im-template/template/classNames';
+import { requestOpenSettings } from '../lib/callSettingsBridge';
 import '../styles/group-events.css';
 
 type RangePreset = '24h' | '3d' | '7d' | 'custom';
@@ -210,6 +211,7 @@ export function GroupEventsDialog({
 
   const invalidateState = useCallback(() => {
     void utils.account.groupEvents.getGroupState.invalidate({ groupId });
+    void utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId });
   }, [utils, groupId]);
 
   trpc.account.groupEvents.onJob.useSubscription(
@@ -230,6 +232,29 @@ export function GroupEventsDialog({
   const generateComic = trpc.account.groupEvents.generateComic.useMutation();
   const retryComic = trpc.account.groupEvents.retryComic.useMutation();
   const deleteComic = trpc.account.groupEvents.deleteComic.useMutation();
+  const setGroupSettings = trpc.account.groupEvents.setGroupSettings?.useMutation?.();
+  const [enablingAuto, setEnablingAuto] = useState(false);
+
+  async function enableAutoAnalyze(): Promise<void> {
+    if (!setGroupSettings || enablingAuto) return;
+    setEnablingAuto(true);
+    try {
+      await setGroupSettings.mutateAsync({
+        groupId,
+        patch: { enabled: true, autoAnalyze: true },
+      });
+      await Promise.all([
+        utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId }),
+        invalidateState(),
+      ]);
+    } catch (error) {
+      showError('开启自动整理失败', error instanceof Error ? error.message : String(error));
+      void utils.account.groupEvents.getGroupSettings?.invalidate?.({ groupId });
+      void invalidateState();
+    } finally {
+      setEnablingAuto(false);
+    }
+  }
 
   const events = useMemo(() => state?.events ?? [], [state?.events]);
   const comics = state?.comics ?? [];
@@ -587,6 +612,31 @@ export function GroupEventsDialog({
             <div className="weq-group-events-banner is-warn" role="status">
               <AlertTriangle size={15} aria-hidden />
               <span>未配置文本模型，请先在 设置 → AI → 群聊事件 中选择文本模型。</span>
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-soft"
+                onClick={() => {
+                  onClose();
+                  requestOpenSettings('groupEvents');
+                }}
+              >
+                去配置模型
+              </button>
+            </div>
+          ) : null}
+          {state && !state.settings.enabled && setGroupSettings ? (
+            <div className="weq-group-events-banner" role="status">
+              <Sparkles size={15} aria-hidden />
+              <span>未开启自动整理，可手动整理或直接开启</span>
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-primary"
+                disabled={enablingAuto}
+                onClick={() => void enableAutoAnalyze()}
+              >
+                {enablingAuto ? <Loader2 size={14} className="is-spin" /> : null}
+                开启自动整理
+              </button>
             </div>
           ) : null}
           {tab === 'comics' && !imageConfigured ? (
@@ -596,6 +646,16 @@ export function GroupEventsDialog({
                 生图模型未配置，请先在 设置 → AI → API 供应商 的「生图模型」中添加，并在 设置 → AI →
                 群聊事件 中选择。
               </span>
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-soft"
+                onClick={() => {
+                  onClose();
+                  requestOpenSettings('apiProviders');
+                }}
+              >
+                去配置生图模型
+              </button>
             </div>
           ) : null}
 

@@ -1976,6 +1976,14 @@ function MainWorkspace(): ReactElement {
           setSettingsOpen(true);
           return;
         }
+        if (section === 'groupEvents' || section === 'apiProviders') {
+          settingsNavigation.navigate(() => {
+            setSettingsSearchTarget(null);
+            setSettingsSection(section === 'groupEvents' ? 'group-events' : 'api-providers');
+            setSettingsOpen(true);
+          });
+          return;
+        }
         if (section !== 'callRecording') return;
         setSettingsSection('call-recording');
         setSettingsOpen(true);
