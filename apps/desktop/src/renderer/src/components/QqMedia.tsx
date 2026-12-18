@@ -1,4 +1,6 @@
 import { useTaskMessageSource } from '../lib/notificationNavigation.shared';
+import { isChatImageFileCandidate } from '@weq/service/message-filter';
+import { cleanNtPath } from './mergeForward/model';
 import * as timeFormat from '@weq/time';
 /**
  * Renderers for QQ rich-media message elements: image, video, file, voice
@@ -892,6 +894,90 @@ function FileDownloadRing({
           <X size={12} aria-hidden />
         </button>
       ) : null}
+    </span>
+  );
+}
+
+/** QQ 文件元素只在已有本地缩略图时复用图片预览；失败仍回原文件卡。 */
+export function QqFileImage({
+  data,
+  sendTimeMs,
+  msgId,
+  conv = '',
+  fwd,
+}: {
+  data: Data;
+  sendTimeMs: number;
+  msgId: string;
+  conv?: string;
+  fwd?: ForwardRef;
+}) {
+  const rawPath = str(data, 'fileThumbLocalPath');
+  const path = cleanNtPath(rawPath);
+  const [failedPath, setFailedPath] = useState('');
+  const [readyPath, setReadyPath] = useState('');
+  const previewSize = useMediaPreviewSize('pic', data, path);
+  const messageSource = useTaskMessageSource();
+  const name = str(data, 'fileName');
+  const token = str(data, 'fileToken');
+  if (!path || !isChatImageFileCandidate({ type: 'file', data }) || failedPath === path)
+    return <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />;
+  const src = localFileUrl(path);
+  const saveSource =
+    /^\d+$/.test(msgId) || (fwd?.fwdResId && token)
+      ? chatFileSaveSource({ msgId, name, token, conv, ...fwd })
+      : undefined;
+  return (
+    <span
+      className="qq-media-image-preview-wrap"
+      data-file-image-ready={readyPath === path || undefined}
+    >
+      <button
+        type="button"
+        className="qq-media-wrap qq-media-action"
+        aria-label={`查看图片：${name || '[图片]'}`}
+        title={name || '[图片]'}
+        onKeyDown={mediaKeyDown}
+        onClick={(event) => {
+          if (readyPath !== path) return;
+          openMediaPreview({
+            items: [
+              {
+                key: src,
+                kind: 'image',
+                src,
+                title: name || '[图片]',
+                saveSource,
+                ...(saveSource ? { saveLabel: '保存原文件' } : {}),
+                messageSource,
+              },
+            ],
+            ownerDocument: event.currentTarget.ownerDocument,
+          });
+        }}
+      >
+        <ShimmerImage
+          suspendOffscreen
+          className="qq-media-image"
+          style={previewSize.size}
+          width={previewSize.size.width}
+          height={previewSize.size.height}
+          src={src}
+          alt={name || '[图片]'}
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          onLoad={(event) => {
+            setReadyPath(path);
+            if (!num(data, 'imgWidth') || !num(data, 'imgHeight'))
+              previewSize.remember(
+                event.currentTarget.naturalWidth,
+                event.currentTarget.naturalHeight,
+              );
+          }}
+          onError={() => setFailedPath(path)}
+        />
+      </button>
     </span>
   );
 }

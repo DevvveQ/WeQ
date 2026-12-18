@@ -7,7 +7,7 @@ import { MediaSourceSave } from '../src/renderer/src/components/MediaSaveControl
 import { useMediaSave } from '../src/renderer/src/components/MediaSaveControls.shared';
 import { TransferActivityProvider } from '../src/renderer/src/components/TransferActivityProvider';
 import { mediaTransferTarget, type ActiveTransfer } from '../src/shared/transfer_progress';
-import { QqFile, QqVoice } from '../src/renderer/src/components/QqMedia';
+import { QqFile, QqFileImage, QqVoice } from '../src/renderer/src/components/QqMedia';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
 import { GroupFileDialog } from '../src/renderer/src/components/GroupFileDialog';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
@@ -1254,3 +1254,61 @@ it.each([false, true])(
     expect(confirmed.host.querySelector('.qq-file-action')).not.toBeNull();
   },
 );
+
+it('文件消息图片复用本地缩略图预览并提供原文件保存', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const data = {
+    fileName: 'sample.png',
+    fileToken: 'fixture-token',
+    fileSize: 42,
+    imgWidth: 1900,
+    imgHeight: 2600,
+    fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  };
+  const view = await mount(
+    h(
+      'div',
+      null,
+      h(MediaPreviewHost),
+      h(QqMessageContent, { elements: [{ type: 'file', data }], sendTimeMs: 1, msgId: '41' }),
+    ),
+  );
+  const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+  expect(new URL(img.src).searchParams.get('path')).toBe(
+    '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  );
+  expect(view.host.querySelector('.qq-media-file')).toBeNull();
+  await act(async () => img.dispatchEvent(new Event('load')));
+  await act(async () => {
+    view.host.querySelector<HTMLButtonElement>('.qq-media-wrap')!.click();
+    await vi.dynamicImportSettled();
+  });
+  expect(document.querySelector('[aria-label="保存原文件"]')).not.toBeNull();
+  expect(document.querySelector<HTMLImageElement>('.weq-lightbox-image')?.src).toContain(
+    'sample_750.jpg',
+  );
+  expect(document.querySelector('[aria-label="识别图片文字"]')).toBeNull();
+  act(() => document.querySelector<HTMLButtonElement>('.weq-lightbox-close')?.click());
+});
+it('文件消息图片缺少或加载失败的缩略图回到原文件卡，不请求 pic 路径', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const data = {
+    fileName: 'sample.png',
+    fileToken: 'fixture-token',
+    fileSize: 42,
+    fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  };
+  const view = await mount(h(QqFileImage, { data, sendTimeMs: 1, msgId: '41' }));
+  const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+  expect(new URL(img.src).searchParams.get('path')).toContain('sample_750.jpg');
+  await act(async () => img.dispatchEvent(new Event('error')));
+  expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
+  expect(view.host.querySelector('.qq-media-image')).toBeNull();
+  expect(view.host.querySelector('[aria-label="保存文件"]')).not.toBeNull();
+  await view.render(
+    h(QqFileImage, { data: { ...data, fileThumbLocalPath: '' }, sendTimeMs: 1, msgId: '41' }),
+  );
+  expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
+});

@@ -29,7 +29,7 @@ import type { MessageFontSizeEffect } from '@weq/codec';
 import { isChatVideoAttachment } from '@weq/service/message-filter';
 import { FaceEmoji } from './FaceEmoji';
 import { usePreferenceValue } from '../lib/clientPreferences';
-import { QqImage, QqVideo, QqFile, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
+import { QqImage, QqVideo, QqFileImage, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
 import {
   MediaItemKeyContext,
   MediaItemIndexContext,
@@ -326,7 +326,7 @@ function MediaBody({
           attachment={attachment}
         />
       ) : (
-        <QqFile data={data} sendTimeMs={sendTimeMs} msgId={ownerMsgId} conv={conv} fwd={fwd} />
+        <QqFileImage data={data} sendTimeMs={sendTimeMs} msgId={ownerMsgId} conv={conv} fwd={fwd} />
       );
     }
     case 'ptt':
