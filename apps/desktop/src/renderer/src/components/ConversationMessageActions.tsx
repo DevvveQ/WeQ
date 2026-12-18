@@ -18,7 +18,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../im-template/template/types';
 import {
   conversationAnalysisTarget,
@@ -28,6 +28,7 @@ import {
 } from '../lib/conversationActions';
 import { ConversationDirectoryContext } from '../lib/conversationDirectory';
 import { ContactWorkspaceNavigationContext, contactPortraitTarget } from '../lib/profileNavigation';
+import { GroupResourceNavigationContext } from '../lib/conversationSettingsNavigation';
 import { displayUserName } from '../im-template/template/user';
 import { useRequestContentExport } from '../state/contentSelection.shared';
 import { useTabActive } from './RetainedTabs.shared';
@@ -37,7 +38,6 @@ import '../styles/conversation-actions.css';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { trpc } from '../trpc/client';
 
-const FriendLuckyWordDialog = lazy(() => import('./FriendLuckyWordDialog'));
 const ExportIcon = FEATURE_ICONS.export;
 const BackfillIcon = FEATURE_ICONS.backfill;
 
@@ -80,6 +80,7 @@ export function ConversationMessageActions({
 }) {
   const directory = useContext(ConversationDirectoryContext);
   const openWorkspace = useContext(ContactWorkspaceNavigationContext);
+  const openResource = useContext(GroupResourceNavigationContext);
   const requestExport = useRequestContentExport();
   const sourceLabel = conversationSourceLabel(conversation);
   const generated = Boolean(sourceLabel);
@@ -154,8 +155,6 @@ export function ConversationMessageActions({
     peer && !(peer.friendshipKnown && !peer.isFriend) && /^[1-9]\d{4,11}$/.test(peer.identityValue)
       ? peer
       : null;
-  const [luckyOpen, setLuckyOpen] = useState(false);
-  useEffect(() => setLuckyOpen(false), [conversation.id, active]);
   const tools: ConversationMenuAction[] = [
     ...(target && onRoaming && !generated
       ? [
@@ -167,7 +166,19 @@ export function ConversationMessageActions({
         ]
       : []),
     ...(luckyPeer
-      ? [{ label: '幸运词', icon: <Sparkles size={16} />, action: () => setLuckyOpen(true) }]
+      ? [
+          {
+            label: '幸运词',
+            icon: <Sparkles size={16} />,
+            action: () => {
+              openResource?.({
+                kind: 'friend-lucky-word',
+                groupCode: luckyPeer.identityValue,
+                groupName: displayUserName(luckyPeer),
+              });
+            },
+          },
+        ]
       : []),
     ...(!generated && directory?.onAnalyze && conversationAnalysisTarget(conversation)
       ? [
@@ -296,16 +307,6 @@ export function ConversationMessageActions({
   };
   return (
     <>
-      {active && luckyOpen && luckyPeer ? (
-        <Suspense fallback={null}>
-          <FriendLuckyWordDialog
-            key={luckyPeer.identityValue}
-            friendUin={luckyPeer.identityValue}
-            name={displayUserName(luckyPeer)}
-            onClose={() => setLuckyOpen(false)}
-          />
-        </Suspense>
-      ) : null}
       {compact ? (
         <button
           type="button"

@@ -614,7 +614,10 @@
 }
 
 /* 独立窗口：铺满，不要圆角和阴影。 */
-.weq-group-resource-surface[data-resource-kind='lucky-word'] > .weq-profile-detail-embedded
+.weq-group-resource-surface:is(
+    [data-resource-kind='lucky-word'],
+    [data-resource-kind='friend-lucky-word']
+  ) > .weq-profile-detail-embedded
   > .weq-lucky-word-page {
   width: 100%;
   height: 100%;
@@ -623,7 +626,11 @@
   box-shadow: none;
 }
 
-.weq-group-resource-surface[data-resource-kind='lucky-word'] .weq-lucky-word-body {
+.weq-group-resource-surface:is(
+    [data-resource-kind='lucky-word'],
+    [data-resource-kind='friend-lucky-word']
+  )
+  .weq-lucky-word-body {
   overflow: auto;
   padding: 18px 22px 26px;
 }

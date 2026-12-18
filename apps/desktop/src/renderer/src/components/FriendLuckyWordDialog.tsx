@@ -9,6 +9,7 @@ import '../styles/lucky-word.css';
 interface Props {
   friendUin: string;
   name: string;
+  embedded?: boolean;
   onClose: () => void;
 }
 
@@ -18,6 +19,7 @@ export default function FriendLuckyWordDialog(props: Props) {
   );
   return (
     <ProfileDetailSurface
+      embedded={props.embedded}
       title="私聊幸运词"
       presentation="sidecar"
       className="modal-scrim weq-lucky-word-scrim"
