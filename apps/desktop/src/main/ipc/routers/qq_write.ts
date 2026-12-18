@@ -40,6 +40,9 @@ const statusDetails = z.discriminatedUnion('kind', [
     }),
   }),
 ]);
+const customDeviceNameInput = binding.extend({
+  deviceName: z.string().trim().min(1).max(32),
+});
 const onlineStatusWriteInput = onlineStatusInput
   .extend({ details: statusDetails.optional() })
   .refine(
@@ -107,6 +110,7 @@ export interface QQWriteServices {
     AccountServices['onlineStatus'],
     'getOnlineStatus' | 'editableStatuses' | 'confirmSelfStatus'
   >;
+  webQuery: Pick<AccountServices['webQuery'], 'setCustomDeviceName'>;
 }
 
 function cachedGroupRole(
@@ -564,6 +568,14 @@ export function createQQWriteRouter(
         assertWritable?.(input);
         if (resolve(input) !== services) throw new Error('账号已切换，请重新操作');
       });
+    }),
+    customDeviceName: procedure.input(customDeviceNameInput).mutation(async ({ input }) => {
+      const services = resolve(input);
+      await services.webQuery.setCustomDeviceName(input.deviceName, () => {
+        assertWritable?.(input);
+        if (resolve(input) !== services) throw new Error('账号已切换，请重新操作');
+      });
+      return { state: 'accepted' as const };
     }),
     statusWeather: procedure
       .input(

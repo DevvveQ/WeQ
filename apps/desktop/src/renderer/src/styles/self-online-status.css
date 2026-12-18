@@ -234,6 +234,66 @@ html[data-density='compact'] .weq-contact-self-status-row {
   padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
 }
+.weq-status-device {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 9px;
+  background: var(--weq-bg-elevated);
+}
+.weq-status-device-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.weq-status-device-icon {
+  display: grid;
+  flex: 0 0 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-surface));
+}
+.weq-status-device-title > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.weq-status-device-title strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+}
+.weq-status-device-title small {
+  font-size: 11px;
+  color: var(--weq-fg-secondary);
+  overflow-wrap: anywhere;
+}
+.weq-status-device-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.weq-status-device-line .weq-qq-write-input {
+  flex: 1;
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: inherit;
+}
+.weq-status-device-line > button {
+  flex-shrink: 0;
+  min-height: 30px;
+}
+.weq-status-device-error {
+  margin: 0;
+  color: var(--weq-danger-ink, var(--weq-fg-secondary));
+  overflow-wrap: anywhere;
+}
 .weq-self-status-error {
   display: flex;
   gap: 8px;
@@ -251,7 +311,8 @@ html[data-density='compact'] .weq-contact-self-status-row {
   .weq-self-status-form .weq-qq-write-custom-line > :is(input, button) {
     min-height: 40px;
   }
-  .weq-status-details :is(.weq-qq-write-input, .weq-status-weather-fetch) {
+  .weq-status-details :is(.weq-qq-write-input, .weq-status-weather-fetch),
+  .weq-status-device-line :is(.weq-qq-write-input, button) {
     min-height: 40px;
   }
 }

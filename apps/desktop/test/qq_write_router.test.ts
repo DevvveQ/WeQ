@@ -155,6 +155,9 @@ function fixture() {
       editableStatuses: () => [{ value: 10, label: '在线' }],
       confirmSelfStatus: vi.fn(async () => true),
     },
+    webQuery: {
+      setCustomDeviceName: vi.fn(async () => {}),
+    },
   };
   function read(input: QQWriteBinding) {
     if (
@@ -268,6 +271,18 @@ describe('QQ 写 IPC 边界', () => {
         operation: { type: 'move', uids: ['u_peer', 'u_peer'], categoryId: 0 },
       }),
     ).rejects.toThrow();
+  });
+  it('自定义设备名称在校验在线与账号绑定后提交，去空白并拒绝切号', async () => {
+    const f = fixture();
+    await expect(
+      f.caller.customDeviceName({ ...binding, deviceName: '  iPhone 15 Pro  ' }),
+    ).resolves.toEqual({ state: 'accepted' });
+    expect(f.services.webQuery.setCustomDeviceName).toHaveBeenCalledOnce();
+    const [name, beforeSend] = vi.mocked(f.services.webQuery.setCustomDeviceName).mock.calls[0]!;
+    expect(name).toBe('iPhone 15 Pro');
+    expect(() => beforeSend?.()).not.toThrow();
+    f.switchAccount();
+    expect(() => beforeSend?.()).toThrow('切换');
   });
   it('撤掉展示头衔的查询与设置路由，保留专属头衔文本编辑', () => {
     const f = fixture();

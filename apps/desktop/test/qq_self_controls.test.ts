@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
   queryOptions: { refetchInterval: false as number | false },
   invalidate: vi.fn(async () => undefined),
   mutate: vi.fn(async (_input: unknown) => ({ state: 'accepted' as const })),
+  deviceMutate: vi.fn(async (_input: unknown) => ({ state: 'accepted' as const })),
   confirmStatus: vi.fn(async (_input: unknown) => true),
   statusWeather:
     vi.fn<
@@ -144,6 +145,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         selfProfile: { useMutation: () => ({ mutateAsync: state.mutate }) },
         selfAvatar: { useMutation: () => ({ mutateAsync: state.mutate }) },
         onlineStatus: { useMutation: () => ({ mutateAsync: state.mutate }) },
+        customDeviceName: { useMutation: () => ({ mutateAsync: state.deviceMutate }) },
       },
       getSystemFaces: {
         useQuery: () => ({
@@ -227,6 +229,7 @@ beforeEach(() => {
   state.status = { type: 10, subType: 0, customStatus: undefined };
   state.invalidate.mockClear();
   state.mutate.mockClear();
+  state.deviceMutate.mockClear();
   state.confirmStatus.mockReset().mockResolvedValue(true);
   state.statusWeather.mockReset();
   state.pick.mockReset().mockResolvedValue(null);
@@ -914,5 +917,22 @@ describe('个人资料编辑入口', () => {
       patch: { signature: '新的签名' },
     });
     expect(f.host.querySelector<HTMLInputElement>('[aria-label="个性签名"]')!.value).toBe('');
+  });
+
+  it('自定义设备名称独立提交，空值禁用保存且不触发在线状态写入', async () => {
+    const f = fixture();
+    const save = () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="保存自定义设备名称"]')!;
+    expect(save().disabled).toBe(true);
+    input(f.host, '自定义设备名称', '  iPhone 15 Pro  ');
+    expect(save().disabled).toBe(false);
+    await act(async () => save().click());
+    expect(state.deviceMutate).toHaveBeenCalledOnce();
+    expect(state.deviceMutate).toHaveBeenCalledWith({
+      expectedAccountUin: '10001',
+      expectedAccountConfigId: 'source-a',
+      deviceName: 'iPhone 15 Pro',
+    });
+    expect(state.mutate).not.toHaveBeenCalled();
   });
 });

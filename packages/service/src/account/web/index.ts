@@ -157,6 +157,7 @@ import {
 } from './qzone_detail';
 import { fetchQzoneRelated, fetchQzoneMemories } from './qzone_recall';
 import { getSpecialCare } from './special_care';
+import { setCustomDeviceName as requestSetCustomDeviceName } from '@weqbot/protocol';
 import { fetchVipInfo } from './vip_info';
 import type { VipInfo } from '../vip';
 import { QzoneMediaTypesService } from '../qzone_media_types';
@@ -204,6 +205,7 @@ const TI_DOMAIN = 'ti.qq.com';
 
 export class WebQueryService {
   private readonly creds: WebCredentialProvider;
+  private readonly uin: string;
   private readonly mediaTypes?: QzoneMediaTypesService;
   private readonly qzoneNameCache = new Map<string, { name: string; at: number }>();
   private archiveCapabilities?: {
@@ -225,6 +227,7 @@ export class WebQueryService {
     onSeedInvalidated?: (domain: string) => void,
     credentialOptions?: WebCredentialProviderOptions,
   ) {
+    this.uin = session.context.uin;
     this.creds = new WebCredentialProvider(
       nt,
       session.context.uin,
@@ -384,6 +387,13 @@ export class WebQueryService {
   /** 查**本账号**正在用的全部装扮 —— 含查他人拿不到的气泡/字体。 */
   async getSelfDress(): Promise<SelfDress> {
     return withRetry(this.creds, VIP_DOMAIN, (c) => getSelfDress(c));
+  }
+
+  /** 设置自定义在线设备名称；写入不走换票重放，beforeSend 在 HTTP 发出前执行。 */
+  async setCustomDeviceName(deviceName: string, beforeSend?: () => void): Promise<void> {
+    const cred = await this.creds.forDomain(VIP_DOMAIN);
+    beforeSend?.();
+    await requestSetCustomDeviceName(cred, { uin: this.uin, deviceName });
   }
 
   /**
