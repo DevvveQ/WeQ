@@ -162,6 +162,7 @@ export class RecentContactDb {
   private previewBytes = 0;
   private canPackWatermarks = true;
   private watermarkRanges?: string;
+  private watermarkBlockSize = WATERMARK_BLOCK_SIZE;
   private watermarkBlocks = new Map<string, WatermarkBlock>();
   private watermarks: readonly RecentContactSeq[] = [];
   private uidMappingTable?: Promise<boolean>;
@@ -264,7 +265,7 @@ export class RecentContactDb {
           const rows = await this.qq.query(sql, [ranges]);
           if (rows.every((row) => Number(row[2]) === 0)) {
             // 穿过旧边界的新会话仍立即可见；某个范围变大时，下一轮重新划分。
-            this.watermarkRanges = rows.some((row) => Number(row[3]) > WATERMARK_BLOCK_SIZE * 4)
+            this.watermarkRanges = rows.some((row) => Number(row[3]) > this.watermarkBlockSize * 4)
               ? undefined
               : ranges;
             return this.unpackWatermarks(rows);
@@ -274,7 +275,9 @@ export class RecentContactDb {
         // 旧 SQLite 或不支持 rowid 的备份表仍走逐行读取。
         if (
           !(error instanceof Error) ||
-          !/no such column: rowid|near "ORDER": syntax error/i.test(error.message)
+          !/no such column: rowid|near "ORDER": syntax error|no such function: row_number|near "\(": syntax error|near "OVER": syntax error/i.test(
+            error.message,
+          )
         )
           throw error;
       }
@@ -296,15 +299,30 @@ export class RecentContactDb {
       'SELECT rowid FROM recent_contact_v3_table ORDER BY rowid LIMIT ?',
       [limit + 1],
     );
-    if (
-      keys.length > limit ||
-      keys.some(([key]) => typeof key !== 'bigint' && typeof key !== 'number')
-    )
-      return undefined;
+    if (keys.some(([key]) => typeof key !== 'bigint' && typeof key !== 'number')) return undefined;
     const ranges: Array<[string, string]> = [];
     let first = MIN_SQLITE_ROWID;
-    for (let i = WATERMARK_BLOCK_SIZE; i < keys.length; i += WATERMARK_BLOCK_SIZE) {
-      const next = toBigint(keys[i]?.[0]);
+    let stride = WATERMARK_BLOCK_SIZE;
+    let boundaries = keys.slice(stride).filter((_, index) => index % stride === 0);
+    if (keys.length > limit) {
+      const count = toBigint(
+        (await this.qq.query('SELECT COUNT(*) FROM recent_contact_v3_table'))[0]?.[0],
+      );
+      stride = Math.max(
+        stride,
+        Number((count + BigInt(WATERMARK_BLOCK_LIMIT) - 1n) / BigInt(WATERMARK_BLOCK_LIMIT)),
+      );
+      boundaries = await this.qq.query(
+        `SELECT rowid FROM (
+           SELECT rowid, row_number() OVER (ORDER BY rowid) AS n FROM recent_contact_v3_table
+         ) WHERE n>1 AND (n-1)%?=0 ORDER BY n`,
+        [stride],
+      );
+    }
+    this.watermarkBlockSize = stride;
+    for (const [key] of boundaries) {
+      if (typeof key !== 'bigint' && typeof key !== 'number') return undefined;
+      const next = toBigint(key);
       ranges.push([String(first), String(next - 1n)]);
       first = next;
     }
