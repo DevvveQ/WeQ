@@ -1037,11 +1037,15 @@ export function ContactGroupContent({
       fields
       title={context.groupName ? `群内资料 · ${context.groupName}` : '群内资料'}
     >
-      {visibleOrder.map((key) => (
-        <div className="weq-profile-row-slot" key={key}>
-          {rows[key]}
-        </div>
-      ))}
+      {visibleOrder.map((key) =>
+        key === 'senderNameHistory' ? (
+          <Fragment key={key}>{rows[key]}</Fragment>
+        ) : (
+          <div className="weq-profile-row-slot" key={key}>
+            {rows[key]}
+          </div>
+        ),
+      )}
     </ContactSection>
   );
 }
@@ -1429,11 +1433,6 @@ export function ContactContent({
   const sectioned = titled.length > 1;
   return (
     <>
-      {!visibleBlocks.length ? (
-        <ContactEmptyState>
-          {person.clone ? '这个本地会话还没有可显示的资料。' : '没有可显示的公开资料。'}
-        </ContactEmptyState>
-      ) : null}
       {titled.length || leading ? (
         <div className="weq-profile-data weq-contact-sections">
           {leading}
@@ -1454,6 +1453,11 @@ export function ContactContent({
             <ContactTechnicalDetails>{techBlock.rows}</ContactTechnicalDetails>
           ) : null}
         </div>
+      ) : null}
+      {!visibleBlocks.length ? (
+        <ContactEmptyState>
+          {person.clone ? '这个本地会话还没有可显示的资料。' : '没有可显示的公开资料。'}
+        </ContactEmptyState>
       ) : null}
       {detail && personal ? (
         <ProfileExtraDialog

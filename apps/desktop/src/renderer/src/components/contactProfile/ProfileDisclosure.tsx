@@ -4,6 +4,7 @@ import { LoadingSpinner } from '../LoadingIndicator';
 import { TabActivity } from '../RetainedTabs';
 import { useTabActive } from '../RetainedTabs.shared';
 import { ContactFieldHistoryButton } from './ContactFieldHistory';
+import '../../styles/profile-workspace.css';
 
 /** 展开后才挂载，收起保留分页和草稿，同时暂停读取。 */
 export function ProfileDisclosure({
