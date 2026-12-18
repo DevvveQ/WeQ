@@ -57,12 +57,15 @@ export class ProcessLockBusy extends Error {
   }
 }
 
-export function processIsAlive(pid) {
+export function processIsAlive(pid, platform = process.platform, kill = process.kill) {
   try {
-    process.kill(pid, 0);
+    kill(pid, 0);
     return true;
   } catch (error) {
     if (error.code === 'ESRCH') return false;
+    // POSIX 的 EPERM 说明进程存在但无权发信号；Windows 的 EPERM 通常是 PID 被系统保护进程复用，
+    // 开发进程与启动器权限一致，不能据此让陈旧锁永久阻塞后续启动。
+    if (error.code === 'EPERM') return platform !== 'win32';
     throw error;
   }
 }
