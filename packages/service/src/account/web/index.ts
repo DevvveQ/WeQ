@@ -168,6 +168,12 @@ import {
   type QzoneFriendPermission,
 } from './qzone_friend_permissions';
 import { getSelfDress, type SelfDress } from './self_dress';
+import {
+  fetchFriendLuckyWords,
+  fetchFriendLuckyWordCatalog,
+  equipFriendLuckyWord,
+  drawFriendLuckyWord,
+} from '@weqbot/protocol';
 import { getFriendMutualMark, type FriendMutualMark } from './friend_mutualmark';
 import { getDressRank, searchDress, type DressAppId, type DressMallItem } from './dress_mall';
 import {
@@ -450,6 +456,26 @@ export class WebQueryService {
   /** 查 `targetUin` 与你之间的互动标识(任务进度/关系标识),按 ti.qq.com 域取 skey/pskey。 */
   async getFriendMutualMark(targetUin: string): Promise<FriendMutualMark> {
     return withRetry(this.creds, TI_DOMAIN, (c) => getFriendMutualMark(c, targetUin));
+  }
+
+  getFriendLuckyWords(friendUin: string) {
+    return withRetry(this.creds, TI_DOMAIN, (c) => fetchFriendLuckyWords(c, friendUin));
+  }
+
+  getFriendLuckyWordCatalog(friendUin: string) {
+    return withRetry(this.creds, TI_DOMAIN, (c) => fetchFriendLuckyWordCatalog(c, friendUin));
+  }
+
+  async equipFriendLuckyWord(friendUin: string, wordId: string, beforeSend: () => void) {
+    const cred = await this.creds.forDomain(TI_DOMAIN);
+    beforeSend();
+    await equipFriendLuckyWord(cred, friendUin, wordId);
+  }
+
+  async drawFriendLuckyWord(friendUin: string, beforeSend: () => void) {
+    const cred = await this.creds.forDomain(TI_DOMAIN);
+    beforeSend();
+    return drawFriendLuckyWord(cred, friendUin);
   }
 
   /** 装扮商城排行榜。 */

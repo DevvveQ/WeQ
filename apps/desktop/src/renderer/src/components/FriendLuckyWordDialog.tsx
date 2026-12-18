@@ -1,0 +1,238 @@
+import { useState } from 'react';
+import { RefreshCw, Shuffle, X } from 'lucide-react';
+import { trpc } from '../trpc/client';
+import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
+import { LuckyWordCard } from './LuckyWordCard';
+import { ProfileDetailSurface } from './ProfileDetailSurface';
+import '../styles/lucky-word.css';
+
+interface Props {
+  friendUin: string;
+  name: string;
+  onClose: () => void;
+}
+
+export default function FriendLuckyWordDialog(props: Props) {
+  const { binding, available, availabilityPending } = useQQWriteSession(
+    `friend-lucky-word:${props.friendUin}`,
+  );
+  return (
+    <ProfileDetailSurface
+      title="私聊幸运词"
+      presentation="sidecar"
+      className="modal-scrim weq-lucky-word-scrim"
+      onClose={props.onClose}
+    >
+      <section className="weq-lucky-word-page" aria-label={`${props.name}的私聊幸运词`}>
+        {binding && available ? (
+          <Library key={JSON.stringify(binding)} {...props} binding={binding} />
+        ) : (
+          <div className="weq-lucky-word-status" role="status">
+            {availabilityPending ? '正在读取账号状态…' : 'QQ 在线能力未就绪，请检查登录状态。'}
+            <button type="button" onClick={props.onClose}>
+              关闭
+            </button>
+          </div>
+        )}
+      </section>
+    </ProfileDetailSurface>
+  );
+}
+
+function Library({ friendUin, name, onClose, binding }: Props & { binding: QQWriteBinding }) {
+  const input = { ...binding, friendUin };
+  const [catalog, setCatalog] = useState(false);
+  const [rare, setRare] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [notice, setNotice] = useState('');
+  const api = trpc.account.qqActions;
+  const options = { retry: false, refetchOnWindowFocus: false, refetchOnMount: 'always' as const };
+  const list = api.friendLuckyWordList.useQuery(input, options);
+  const modules = api.friendLuckyWordCatalog.useQuery(input, { ...options, enabled: catalog });
+  const draw = api.friendLuckyWordDraw.useMutation({ retry: false });
+  const equip = api.friendLuckyWordEquip.useMutation({ retry: false });
+  const data = list.data;
+  const card =
+    data?.cards.find((c) => c.id === selected) ??
+    data?.cards.find((c) => c.id === data.currentId) ??
+    data?.cards[0];
+  const current = card && card.id === data?.currentId;
+  const query = catalog ? modules : list;
+  const busy = draw.isLoading || equip.isLoading || list.isFetching;
+  const series = modules.data
+    ?.map((m) => ({ ...m, items: m.items.filter((item) => !rare || item.rare) }))
+    .filter((m) => m.items.length);
+  async function change(id?: string) {
+    if (busy) return;
+    setNotice('');
+    try {
+      if (id) {
+        await equip.mutateAsync({ ...input, wordId: id });
+      } else {
+        const result = await draw.mutateAsync(input);
+        setSelected(result.card?.id ?? '');
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      const updated = await list.refetch();
+      if (id && !updated.error && updated.data?.currentId !== id)
+        setNotice((old) => old || '暂未确认切换结果，请稍后刷新。');
+    }
+  }
+  return (
+    <>
+      <header className="weq-lucky-word-header">
+        <div>
+          <strong>私聊幸运词</strong>
+          <span>{name}</span>
+        </div>
+        <div className="weq-lucky-word-header-actions">
+          <button
+            type="button"
+            className="icon-button"
+            title="刷新"
+            disabled={busy || query.isFetching}
+            onClick={() => {
+              setNotice('');
+              void query.refetch();
+            }}
+          >
+            <RefreshCw size={16} />
+          </button>
+          {!catalog && (
+            <button
+              type="button"
+              className="weq-lucky-word-draw"
+              disabled={busy || !data || list.isError || data.remaining === 0}
+              onClick={() => void change()}
+            >
+              <Shuffle size={15} />
+              {draw.isLoading ? '抽取中…' : '抽取'}
+            </button>
+          )}
+          <button type="button" className="icon-button" aria-label="关闭幸运词" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+      </header>
+      <nav className="weq-lucky-word-tabs" aria-label="幸运词视图">
+        <button type="button" aria-pressed={!catalog} onClick={() => setCatalog(false)}>
+          共同字符库
+        </button>
+        <button type="button" aria-pressed={catalog} onClick={() => setCatalog(true)}>
+          活动图鉴
+        </button>
+      </nav>
+      <div className="weq-lucky-word-body" key={String(catalog)}>
+        {query.isError ? (
+          <div role="alert" className="weq-lucky-word-status">
+            {query.error.message}
+            <button type="button" onClick={() => void query.refetch()}>
+              重试
+            </button>
+          </div>
+        ) : query.isLoading ? (
+          <p role="status" className="weq-lucky-word-status">
+            正在读取…
+          </p>
+        ) : catalog ? (
+          <>
+            <label className="weq-lucky-word-section-title">
+              <input type="checkbox" checked={rare} onChange={(e) => setRare(e.target.checked)} />
+              只看 SSR
+            </label>
+            {!series?.length && <p className="weq-lucky-word-status">暂无对应活动款式</p>}
+            {series?.map((m) => (
+              <section key={m.id}>
+                <h3 className="weq-lucky-word-section-title">
+                  {m.title}
+                  <span>{m.items.length}</span>
+                </h3>
+                <ul className="weq-lucky-word-list">
+                  {m.items.map((item) => (
+                    <li key={item.id} className="weq-lucky-word-row">
+                      {item.image && (
+                        <img loading="lazy" alt="" src={item.image} referrerPolicy="no-referrer" />
+                      )}
+                      <span className="weq-lucky-word-row-text">
+                        <strong>{item.name}</strong>
+                        <small>{item.description}</small>
+                      </span>
+                      {item.rare && <em className="weq-lucky-word-badge">SSR</em>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </>
+        ) : (
+          data && (
+            <>
+              {notice && <p role="alert">{notice}</p>}
+              <LuckyWordCard
+                imageSrc={card?.image ?? ''}
+                title={card?.name ?? '还没有幸运词'}
+                desc={current ? '正在展示' : ''}
+                emptyHint={card ? '暂无图片' : '点击「抽取」获取幸运词'}
+                meta={[
+                  `我的剩余次数 · ${data.remaining ?? '未知'}`,
+                  `对方剩余次数 · ${data.friendRemaining ?? '未知'}`,
+                ]}
+              />
+              {card && !current && (
+                <div className="weq-lucky-word-equip">
+                  <button
+                    type="button"
+                    className="weq-lucky-word-primary"
+                    disabled={busy}
+                    onClick={() => void change(card.id)}
+                  >
+                    {equip.isLoading ? '切换中…' : '设为展示'}
+                  </button>
+                </div>
+              )}
+              <h3 className="weq-lucky-word-section-title">
+                已获得<span>{data.cards.length}</span>
+              </h3>
+              <ul className="weq-lucky-word-list">
+                {data.cards.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className={`weq-lucky-word-row${card?.id === c.id ? ' is-selected' : ''}`}
+                      aria-pressed={card?.id === c.id}
+                      onClick={() => setSelected(c.id)}
+                    >
+                      {c.image && (
+                        <img loading="lazy" alt="" src={c.image} referrerPolicy="no-referrer" />
+                      )}
+                      <span className="weq-lucky-word-row-text">
+                        <strong>{c.name}</strong>
+                      </span>
+                      {data.currentId === c.id && <em className="weq-lucky-word-badge">使用中</em>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )
+        )}
+      </div>
+      {draw.data && (
+        <div className="weq-lucky-word-draw-overlay" role="dialog" aria-label="抽取结果">
+          <div className="weq-lucky-word-draw-card is-result">
+            {draw.data.card?.image && (
+              <img src={draw.data.card.image} alt="" referrerPolicy="no-referrer" />
+            )}
+            <strong>{draw.data.card ? `抽中了 ${draw.data.card.name}` : '这次没抽中'}</strong>
+            <p>{draw.data.description}</p>
+            <button type="button" className="weq-lucky-word-primary" onClick={() => draw.reset()}>
+              知道了
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

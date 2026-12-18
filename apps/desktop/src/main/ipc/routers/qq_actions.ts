@@ -57,6 +57,7 @@ const binding = z.object({
 const text = z.string().trim().min(1).max(4096);
 const id = z.string().min(1).max(1024);
 const groupId = z.number().int().positive().max(0xffffffff);
+const luckyFriend = binding.extend({ friendUin: z.string().regex(/^[1-9]\d{4,11}$/) });
 const group = binding.extend({ groupId });
 const qzoneTextPost = binding.extend({ tid: z.string().regex(/^[\da-f]{24}$/i) });
 const qzoneVisibility = z.union([z.literal(1), z.literal(4), z.literal(64)]);
@@ -2076,6 +2077,22 @@ export function createQQActionsRouter(
           if (result.result !== 0)
             throw new Error(result.errMsg || result.promptText || '机器人拒绝该回调');
         }),
+      ),
+    friendLuckyWordList: procedure
+      .input(luckyFriend)
+      .query(({ input: i }) => read(i, (s) => s.webQuery.getFriendLuckyWords(i.friendUin))),
+    friendLuckyWordCatalog: procedure
+      .input(luckyFriend)
+      .query(({ input: i }) => read(i, (s) => s.webQuery.getFriendLuckyWordCatalog(i.friendUin))),
+    friendLuckyWordDraw: procedure
+      .input(luckyFriend)
+      .mutation(({ input: i }) =>
+        writeResult(i, (s, current) => s.webQuery.drawFriendLuckyWord(i.friendUin, current)),
+      ),
+    friendLuckyWordEquip: procedure
+      .input(luckyFriend.extend({ wordId: z.string().regex(/^\d{1,12}$/) }))
+      .mutation(({ input: i }) =>
+        write(i, (s, current) => s.webQuery.equipFriendLuckyWord(i.friendUin, i.wordId, current)),
       ),
     /**
      * 群幸运词：词表、切换默认、抽取、启用。

@@ -18,7 +18,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../im-template/template/types';
 import {
   conversationAnalysisTarget,
@@ -37,6 +37,7 @@ import '../styles/conversation-actions.css';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { trpc } from '../trpc/client';
 
+const FriendLuckyWordDialog = lazy(() => import('./FriendLuckyWordDialog'));
 const ExportIcon = FEATURE_ICONS.export;
 const BackfillIcon = FEATURE_ICONS.backfill;
 
@@ -145,6 +146,16 @@ export function ConversationMessageActions({
         ]
       : []),
   ];
+  const peer =
+    conversation.type === 'direct' && !generated && conversation.id.startsWith('u_')
+      ? conversation.otherUser
+      : null;
+  const luckyPeer =
+    peer && !(peer.friendshipKnown && !peer.isFriend) && /^[1-9]\d{4,11}$/.test(peer.identityValue)
+      ? peer
+      : null;
+  const [luckyOpen, setLuckyOpen] = useState(false);
+  useEffect(() => setLuckyOpen(false), [conversation.id, active]);
   const tools: ConversationMenuAction[] = [
     ...(target && onRoaming && !generated
       ? [
@@ -154,6 +165,9 @@ export function ConversationMessageActions({
             action: () => onRoaming(conversation),
           },
         ]
+      : []),
+    ...(luckyPeer
+      ? [{ label: '幸运词', icon: <Sparkles size={16} />, action: () => setLuckyOpen(true) }]
       : []),
     ...(!generated && directory?.onAnalyze && conversationAnalysisTarget(conversation)
       ? [
@@ -282,6 +296,16 @@ export function ConversationMessageActions({
   };
   return (
     <>
+      {active && luckyOpen && luckyPeer ? (
+        <Suspense fallback={null}>
+          <FriendLuckyWordDialog
+            key={luckyPeer.identityValue}
+            friendUin={luckyPeer.identityValue}
+            name={displayUserName(luckyPeer)}
+            onClose={() => setLuckyOpen(false)}
+          />
+        </Suspense>
+      ) : null}
       {compact ? (
         <button
           type="button"
