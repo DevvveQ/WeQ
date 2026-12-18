@@ -369,6 +369,11 @@ export function ConversationList({
   );
   const avatarScope = useContext(WebAvatarScope);
   const virtualRows = directory?.virtual;
+  const virtualById = useMemo(() => {
+    const index = new Map<string, NonNullable<typeof virtualRows>[number]>();
+    for (const row of virtualRows ?? []) if (!index.has(row.id)) index.set(row.id, row);
+    return index;
+  }, [virtualRows]);
   const preloadFirstAvatars = useCallback(
     (rows: readonly Conversation[]) => {
       if (!avatarScope || document.visibilityState === 'hidden') return;
@@ -382,7 +387,7 @@ export function ConversationList({
       };
       for (const row of rows) {
         if (row.type === 'merged' || row.generated?.kind === 'assistant') continue;
-        const virtual = virtualRows?.find((item) => item.id === row.id);
+        const virtual = virtualById.get(row.id);
         if (virtual) {
           const members =
             virtual.kind === 'group' && virtual.memberUins?.length
@@ -397,7 +402,7 @@ export function ConversationList({
         for (const cancel of release) cancel();
       };
     },
-    [avatarScope, virtualRows],
+    [avatarScope, virtualById],
   );
   const directoryError = directory?.loadingError;
   const retryDirectory = directory?.onRetry ?? onLoadMore;
@@ -491,7 +496,7 @@ export function ConversationList({
       directory?.onAssistant?.(row.generated.sessionId);
       return;
     }
-    const virtual = directory?.virtual.find((item) => item.id === id);
+    const virtual = virtualById.get(id);
     if (virtual) directory.onVirtual(virtual);
     else onSelect(id, event);
   };
@@ -505,6 +510,7 @@ export function ConversationList({
     () => orderedRows.filter((row) => row.type !== 'merged').map((row) => row.id),
     [orderedRows],
   );
+  const filteredIdSet = useMemo(() => new Set(filteredIds), [filteredIds]);
   const rowSelectedIds = new Set(selectedIds);
   const menuIds = (conversation: Conversation) =>
     conversation.type === 'merged'
@@ -567,7 +573,7 @@ export function ConversationList({
         return;
       }
       setSelectingAll(false);
-      setSelectedIds(new Set([...ids].filter((id) => filteredIds.includes(id))));
+      setSelectedIds(new Set([...ids].filter((id) => filteredIdSet.has(id))));
     },
     enabled: selectionMode,
     onStart: () => setSelectionMode(true),
@@ -992,7 +998,7 @@ export function ConversationList({
             const endsPinGroup =
               pinned &&
               (index === orderedRows.length - 1 || !isPinned(orderedRows[index + 1]!, preferences));
-            const virtualRow = directory?.virtual.find((item) => item.id === conversation.id);
+            const virtualRow = virtualById.get(conversation.id);
             const canOpenContextMenu = conversation.type !== 'merged' || Boolean(directory?.onPin);
 
             return (
