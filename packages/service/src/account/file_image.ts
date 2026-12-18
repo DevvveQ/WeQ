@@ -23,3 +23,20 @@ export function chatImageFileThumbnail(
       : undefined;
   return { ...(localPath ? { localPath } : {}), ...(cacheKey ? { cacheKey } : {}) };
 }
+
+const THUMBNAIL_SIZES = new Set([64, 128, 256, 320, 384, 512, 750, 1024]);
+
+/** 私聊与群文件的缩略图参数不同；保留已签名查询串的原始编码。 */
+export function chatFileThumbnailUrl(original: string, scene: 'c2c' | 'group', size = 750): string {
+  if (!THUMBNAIL_SIZES.has(size)) throw new Error('文件缩略图尺寸档位不支持');
+  const hash = original.indexOf('#');
+  const fragment = hash < 0 ? '' : original.slice(hash);
+  const base = hash < 0 ? original : original.slice(0, hash);
+  const question = base.indexOf('?');
+  const path = question < 0 ? base : base.slice(0, question);
+  const query = question < 0 ? '' : base.slice(question + 1);
+  const parts = query.split('&').filter((part) => part && !/^(?:isthumb|size)=/i.test(part));
+  if (scene === 'c2c') parts.push('isthumb=1');
+  parts.push(`size=${size}*${size}`);
+  return `${path}?${parts.join('&')}${fragment}`;
+}

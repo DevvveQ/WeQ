@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { managedMediaDownload, mediaElementFromRenderElement } from '@weq/service';
 import { getAppContext } from '../context/app_context';
 import { resolveOcrChatImageFile } from '../media_protocol';
 import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
@@ -9,7 +13,7 @@ export async function chatImageFileForTool(target: {
   imageIndex: number;
 }) {
   const { kind, conv, msgId, imageIndex } = target;
-  const { services, account } = getAppContext();
+  const { services, account, bootstrap } = getAppContext();
   if (!services) throw new Error('账号尚未打开');
   const check = () => {
     const current = getAppContext();
@@ -32,9 +36,55 @@ export async function chatImageFileForTool(target: {
     if (!path) return { ...target, found: false };
     const localPath = await services.fileResource.resolveLocalFile(path).catch(() => null);
     check();
-    return localPath
-      ? { ...target, found: true, localPath, variant: 'thumbnail', sourceKind: 'file' }
-      : { ...target, found: false };
+    if (localPath)
+      return { ...target, found: true, localPath, variant: 'thumbnail', sourceKind: 'file' };
+    if (!bootstrap || !services.mediaUrl || !pic.data.fileToken) return { ...target, found: false };
+    const identity = JSON.stringify([
+      account?.context?.uin,
+      kind,
+      conv,
+      msgId,
+      pic.data.fileToken,
+      pic.data.fileName,
+    ]);
+    const key = createHash('sha256').update(identity).digest('hex');
+    const cachePath = join(bootstrap.userConfig.cacheDir('media'), 'file-thumb', `${key}.jpg`);
+    let cached = false;
+    try {
+      const stat = lstatSync(cachePath);
+      cached = stat.isFile() && !stat.isSymbolicLink();
+    } catch {
+      /* cache miss */
+    }
+    if (!cached) {
+      const signal = AbortSignal.timeout(12_000);
+      const url = await services.mediaUrl
+        .resolveFileThumbnailUrl(
+          kind,
+          Number(conv) || 0,
+          mediaElementFromRenderElement(pic),
+          pic.data.fileName,
+        )
+        .catch(() => '');
+      check();
+      if (!url) return { ...target, found: false };
+      const result = await managedMediaDownload(url, cachePath, {
+        signal,
+        expectedKind: 'image',
+        maxBytes: 8 * 1024 * 1024,
+        attempts: 1,
+        reportActivity: false,
+      });
+      check();
+      if (!result.ok) return { ...target, found: false };
+    }
+    return {
+      ...target,
+      found: true,
+      localPath: cachePath,
+      variant: 'thumbnail',
+      sourceKind: 'file',
+    };
   }
   if (pic.type !== 'pic') return { ...target, found: false };
   const { data } = pic;

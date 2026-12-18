@@ -5310,7 +5310,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_chat_image_file',
     description:
-      '按消息 ID 和图片序号取当前账号聊天图片的本机文件路径。普通图片先用本地原图，缺图时走 WeQ 原图下载链路（含已配置的 rkey），失败可返回本地缩略图。文件消息图片只返回已有且可读的本机缩略图，标为 sourceKind=file，不走图片 CDN 或调用视觉模型。',
+      '按消息 ID 和图片序号取当前账号聊天图片的本机文件路径。普通图片先用本地原图，缺图时走 WeQ 原图下载链路（含已配置的 rkey），失败可返回本地缩略图。文件消息图片优先返回已有本机缩略图，声明路径失效时按原文件场景补取缩略图，标为 sourceKind=file，不走图片 CDN 或调用视觉模型。',
     input: z.object({
       kind: z.enum(['c2c', 'group']),
       conv: z.string().min(1).max(128),
