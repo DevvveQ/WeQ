@@ -1,4 +1,5 @@
 import { networkFetch } from '@weq/network';
+import { chatFileThumbnailUrl } from './file_image';
 /**
  * MediaUrlService — resolve download URLs for group/private voice, video, and
  * file elements via the OIDB/NTV2 protocol.
@@ -415,6 +416,48 @@ export class MediaUrlService {
       return `${base}${encodeURIComponent(fileName)}`;
     }
     return this.getPrivateFileUrlFromElement(element);
+  }
+
+  /** 已签原文件 URL → 同一场景的缩略图 URL，不修改原文件下载入口。 */
+  async resolveFileThumbnailUrl(
+    kind: 'group' | 'c2c',
+    groupId: number,
+    element: MediaElement,
+    fileName: string,
+    size = 750,
+  ): Promise<string> {
+    return chatFileThumbnailUrl(
+      await this.resolveFileUrl(kind, groupId, element, fileName),
+      kind,
+      size,
+    );
+  }
+
+  /** 合并转发场景未知时分别尝试群、私聊，不能把私聊参数套到群 URL。 */
+  async resolveFileThumbnailUrlUnknownScene(
+    groupId: number,
+    element: MediaElement,
+    fileName: string,
+    size = 750,
+  ): Promise<string> {
+    return firstResolved([
+      ...(groupId > 0
+        ? [
+            async () =>
+              chatFileThumbnailUrl(
+                await this.resolveFileUrl('group', groupId, element, fileName),
+                'group',
+                size,
+              ),
+          ]
+        : []),
+      async () =>
+        chatFileThumbnailUrl(
+          await this.resolveFileUrl('c2c', groupId, element, fileName),
+          'c2c',
+          size,
+        ),
+    ]);
   }
 
   // ─── unknown-scene resolvers (合并转发) ───

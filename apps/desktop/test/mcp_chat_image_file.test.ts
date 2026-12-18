@@ -1,28 +1,39 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const { app, findFile, getGroupMessageById, resolve, resolveLocalFile } = vi.hoisted(() => {
-  const findFile = vi.fn();
-  const getGroupMessageById = vi.fn();
-  const resolveLocalFile = vi.fn();
-  return {
-    app: {
-      account: {},
-      services: {
-        msgs: { getGroupMessageById },
-        fileSearch: { findFile },
-        fileResource: { resolveLocalFile },
+const { app, findFile, getGroupMessageById, resolve, resolveLocalFile, resolveThumbnail, managed } =
+  vi.hoisted(() => {
+    const findFile = vi.fn();
+    const getGroupMessageById = vi.fn();
+    const resolveLocalFile = vi.fn();
+    const resolveThumbnail = vi.fn();
+    const managed = vi.fn();
+    return {
+      app: {
+        account: {},
+        bootstrap: { userConfig: { cacheDir: () => '/synthetic/cache' } },
+        services: {
+          msgs: { getGroupMessageById },
+          fileSearch: { findFile },
+          fileResource: { resolveLocalFile },
+          mediaUrl: { resolveFileThumbnailUrl: resolveThumbnail },
+        },
       },
-    },
-    findFile,
-    getGroupMessageById,
-    resolve: vi.fn(),
-    resolveLocalFile,
-  };
-});
+      findFile,
+      getGroupMessageById,
+      resolve: vi.fn(),
+      resolveLocalFile,
+      resolveThumbnail,
+      managed,
+    };
+  });
 
 vi.mock('../src/main/context/app_context', () => ({ getAppContext: () => app }));
 vi.mock('../src/main/media_protocol', () => ({ resolveOcrChatImageFile: resolve }));
+vi.mock('@weq/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@weq/service')>()),
+  managedMediaDownload: managed,
+}));
 
 import { chatImageFileForTool } from '../src/main/mcp/chat_image_file';
 
@@ -41,6 +52,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   getGroupMessageById.mockResolvedValue(row);
   resolveLocalFile.mockReset();
+  resolveThumbnail.mockReset().mockResolvedValue('');
+  managed.mockReset();
 });
 
 it('uses the existing original downloader for the requested image index without returning its token', async () => {
@@ -107,5 +120,39 @@ it('没有 QQ 缩略图路径的文件不占图片序号或走图片 CDN', async
     found: false,
   });
   expect(resolveLocalFile).not.toHaveBeenCalled();
+  expect(resolve).not.toHaveBeenCalled();
+});
+
+it('声明缩略图已失效时按原消息场景补取并校验图片', async () => {
+  const file = {
+    type: 'file',
+    data: {
+      fileName: 'sample.png',
+      fileToken: 'file-token',
+      transferFlag45504: 'fixture-hash',
+      fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    },
+  };
+  getGroupMessageById.mockResolvedValue({ ...row, elements: [...row.elements, file] });
+  resolveLocalFile.mockResolvedValue(null);
+  resolveThumbnail.mockResolvedValue(
+    'https://fixture.test/ftn_handler/ABC/?fname=sample.png&size=750*750',
+  );
+  managed.mockResolvedValue({ ok: true });
+  const result = await chatImageFileForTool({ ...target, imageIndex: 2 });
+  expect(result).toMatchObject({ found: true, variant: 'thumbnail', sourceKind: 'file' });
+  expect(result.localPath).toContain('/synthetic/cache/file-thumb/');
+  expect(String(result.localPath).split('/').at(-1)).toMatch(/^[a-f0-9]{64}[.]jpg$/);
+  expect(resolveThumbnail).toHaveBeenCalledWith(
+    'group',
+    123,
+    expect.objectContaining({ fileToken: 'file-token', transferFlag45504: 'fixture-hash' }),
+    'sample.png',
+  );
+  expect(managed).toHaveBeenCalledWith(
+    'https://fixture.test/ftn_handler/ABC/?fname=sample.png&size=750*750',
+    result.localPath,
+    expect.objectContaining({ expectedKind: 'image', attempts: 1, reportActivity: false }),
+  );
   expect(resolve).not.toHaveBeenCalled();
 });

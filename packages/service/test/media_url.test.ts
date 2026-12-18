@@ -3,6 +3,7 @@ import type { AccountSession } from '@weq/account';
 import { ChatType } from '@weq/codec';
 import { decode, encode, message } from '@weqbot/protocol';
 import { MediaUrlService, mediaNodeFromElement } from '../src/account/media_url';
+import { chatFileThumbnailUrl } from '../src/account/file_image';
 
 describe('mediaNodeFromElement', () => {
   it('ptt 缺省 storeId 为 1，显式值优先', () => {
@@ -143,4 +144,41 @@ describe('MediaUrlService 群临时会话 NTV2 下载', () => {
     };
     expect(parsed.reqHead?.scene?.c2c?.c2cRoutingHead).toBeUndefined();
   });
+});
+
+it('私聊和群文件缩略图保留签名查询串并分别使用已实测参数', () => {
+  const privateUrl =
+    'http://fixture.test:80/qqdownloadftnv5?openid=a%2Fb&rkey=abc%2B123&isthumb=0#part';
+  expect(chatFileThumbnailUrl(privateUrl, 'c2c')).toBe(
+    'http://fixture.test:80/qqdownloadftnv5?openid=a%2Fb&rkey=abc%2B123&isthumb=1&size=750*750#part',
+  );
+  const groupUrl = 'https://fixture.test/ftn_handler/ABC/?fname=a%20b.png&size=64*64&isthumb=1';
+  expect(chatFileThumbnailUrl(groupUrl, 'group', 320)).toBe(
+    'https://fixture.test/ftn_handler/ABC/?fname=a%20b.png&size=320*320',
+  );
+  expect(() => chatFileThumbnailUrl(privateUrl, 'c2c', 123)).toThrow('尺寸档位');
+});
+it('缩略图服务按已知场景改签名 URL，未知场景先试群再试私聊且保留各自参数', async () => {
+  const { service } = makeMediaUrlService([]);
+  const element = { kind: 'file', fileToken: 'fixture' };
+  const resolve = vi
+    .spyOn(service, 'resolveFileUrl')
+    .mockImplementation(async (kind) =>
+      kind === 'group'
+        ? 'https://fixture.test/ftn_handler/ABC/?fname=sample.png'
+        : 'http://fixture.test:80/file?isthumb=0',
+    );
+  expect(await service.resolveFileThumbnailUrl('c2c', 0, element, 'sample.png')).toBe(
+    'http://fixture.test:80/file?isthumb=1&size=750*750',
+  );
+  expect(await service.resolveFileThumbnailUrlUnknownScene(123, element, 'sample.png')).toBe(
+    'https://fixture.test/ftn_handler/ABC/?fname=sample.png&size=750*750',
+  );
+  resolve.mockImplementation(async (kind) => {
+    if (kind === 'group') throw new Error('group unavailable');
+    return 'http://fixture.test:80/file?isthumb=0';
+  });
+  expect(await service.resolveFileThumbnailUrlUnknownScene(123, element, 'sample.png')).toBe(
+    'http://fixture.test:80/file?isthumb=1&size=750*750',
+  );
 });

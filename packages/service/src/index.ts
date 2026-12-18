@@ -1044,6 +1044,7 @@ export type {
 export {
   MediaUrlService,
   mediaNodeFromElement,
+  mediaElementFromRenderElement,
   downloadUrlToFile,
   mediaSignature,
 } from './account/media_url';
