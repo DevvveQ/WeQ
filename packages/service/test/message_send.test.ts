@@ -964,7 +964,10 @@ describe('MessageSendService.sendText（离线集成）', () => {
       );
       const target = { peerType, targetId: peerType === 'group' ? '12345' : 'u_friend' };
       const preview = await svc.prepareChatDecoration({ ...target, hasText: true });
-      expect(preview).toEqual({ bubbleId: 2116371, font: { fontId: 31001, fontId2Raw: 72057 } });
+      expect(preview).toEqual({
+        bubbleId: 2116371,
+        font: peerType === 'group' ? { fontId: 31001, fontId2Raw: 72057 } : null,
+      });
       await svc.sendElements({
         ...target,
         elements: [{ kind: 'text', textContent: '账号气泡' }],
@@ -975,7 +978,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       ]);
       expect(saved[0]).toMatchObject({
         localSent: true,
-        decoration: { bubbleId: 2116371, fontId: 31001 },
+        decoration: { bubbleId: 2116371, fontId: peerType === 'group' ? 31001 : 0 },
       });
       expect(await svc.prepareChatDecoration({ ...target, hasText: false })).toEqual({
         bubbleId: 2116371,
@@ -1107,7 +1110,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       undefined,
       () => 31001,
     );
-    expect(await svc.prepareChatFont({ peerType: 'c2c', targetId: 'u_friend' })).toBeNull();
+    expect(await svc.prepareChatFont({ peerType: 'group', targetId: '12345' })).toBeNull();
     const other = new MessageSendService(
       fakeNative() as never,
       session,
@@ -1116,7 +1119,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       undefined,
       () => 31001,
     );
-    await expect(other.prepareChatFont({ peerType: 'c2c', targetId: 'u_friend' })).rejects.toThrow(
+    await expect(other.prepareChatFont({ peerType: 'group', targetId: '12345' })).rejects.toThrow(
       'QQ 会话已变化',
     );
   });
@@ -1141,7 +1144,9 @@ describe('MessageSendService.sendText（离线集成）', () => {
       await svc.sendText({ peerType, targetId, text: '第一条' });
       currentFont = 32002;
       await svc.sendText({ peerType, targetId, text: '第二条' });
-      expect(saved.map((row) => row.decoration?.fontId)).toEqual([31001, 32002]);
+      expect(saved.map((row) => row.decoration?.fontId)).toEqual(
+        peerType === 'group' ? [31001, 32002] : [undefined, undefined],
+      );
       expect(native.calls).toHaveLength(2);
       for (const [index, call] of native.calls.entries()) {
         expect(call.cmd).toBe('MessageSvc.PbSendMsg');
@@ -1154,7 +1159,10 @@ describe('MessageSendService.sendText（离线集成）', () => {
               bubbleDiyTextId: 0,
               flag16: 0,
               widgetId: 0,
-              font: { ...fontWireFields, fontId2: [72057, 66173][index] },
+              font: {
+                ...fontWireFields,
+                fontId2: peerType === 'group' ? [72057, 66173][index] : 0x10000,
+              },
             },
           },
           { bubble: { id: 0 } },
@@ -1222,8 +1230,8 @@ describe('MessageSendService.sendText（离线集成）', () => {
       () => 31001,
     );
     await svc.sendText({
-      peerType: 'c2c',
-      targetId: 'u_friend',
+      peerType: 'group',
+      targetId: '12345',
       text: '保留其他装扮',
       dress: { bubbleId: 11, widgetId: 22 },
     });
@@ -1270,8 +1278,17 @@ describe('MessageSendService.sendText（离线集成）', () => {
       undefined,
       undefined,
       () => 33910,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => 'mixed',
     );
-    await svc.sendText({ peerType: 'c2c', targetId: 'u_friend', text: '带原始字体' });
+    await svc.sendText({ peerType: 'group', targetId: '12345', text: '带原始字体' });
     const request = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
       messageBody: { richText: { elems: Record<string, unknown>[] } };
     };
@@ -1304,8 +1321,8 @@ describe('MessageSendService.sendText（离线集成）', () => {
       () => 31001,
     );
     const outcome = await svc.sendText({
-      peerType: 'c2c',
-      targetId: 'u_friend',
+      peerType: 'group',
+      targetId: '12345',
       text: '缺少当前原值',
     });
     expect(outcome.ok).toBe(true);
@@ -1323,8 +1340,8 @@ describe('MessageSendService.sendText（离线集成）', () => {
   it('同款并发发送合并历史原值查询', async () => {
     const session = fakeSession();
     let reads = 0;
-    const latest = session.c2cMsgs.listLatest.bind(session.c2cMsgs);
-    session.c2cMsgs.listLatest = async (...args) => {
+    const latest = session.groupMsgs.listLatest.bind(session.groupMsgs);
+    session.groupMsgs.listLatest = async (...args) => {
       reads++;
       return latest(...args);
     };
@@ -1338,8 +1355,8 @@ describe('MessageSendService.sendText（离线集成）', () => {
       () => 31001,
     );
     await Promise.all([
-      svc.sendText({ peerType: 'c2c', targetId: 'u_friend', text: '并发一' }),
-      svc.sendText({ peerType: 'c2c', targetId: 'u_friend', text: '并发二' }),
+      svc.sendText({ peerType: 'group', targetId: '12345', text: '并发一' }),
+      svc.sendText({ peerType: 'group', targetId: '12345', text: '并发二' }),
     ]);
     expect(reads).toBe(1);
     expect(native.calls).toHaveLength(2);
@@ -1357,10 +1374,66 @@ describe('MessageSendService.sendText（离线集成）', () => {
       () => 31001,
     );
     await expect(
-      svc.sendText({ peerType: 'c2c', targetId: 'u_friend', text: '不应发送' }),
+      svc.sendText({ peerType: 'group', targetId: '12345', text: '不应发送' }),
     ).rejects.toThrow('QQ 会话已变化');
     expect(native.calls).toHaveLength(0);
   });
+
+  it.each([undefined, '12345'])(
+    '私聊与群临时会话不读取账号字体或私聊字体原值：%s',
+    async (tempGroupCode) => {
+      const native = fakeNative();
+      const session = fakeSession();
+      let historyReads = 0;
+      let snapshotReads = 0;
+      const latest = session.c2cMsgs.listLatest.bind(session.c2cMsgs);
+      session.c2cMsgs.listLatest = async (...args) => {
+        historyReads++;
+        return latest(...args);
+      };
+      const recent = session.c2cMsgs.listRecent.bind(session.c2cMsgs);
+      session.c2cMsgs.listRecent = async (...args) => {
+        historyReads++;
+        return recent(...args);
+      };
+      const saved: import('../src/account/gap_history').GapFetchedMessage[] = [];
+      const svc = new MessageSendService(
+        native as never,
+        session,
+        () => 1,
+        undefined,
+        async (row) => {
+          saved.push(row);
+        },
+        () => {
+          snapshotReads++;
+          return 31001;
+        },
+        () => true,
+      );
+      const target = { peerType: 'c2c' as const, targetId: 'u_friend', tempGroupCode };
+      expect(await svc.prepareChatDecoration({ ...target, hasText: true })).toEqual({
+        bubbleId: 0,
+        font: null,
+      });
+      expect(historyReads).toBe(0);
+      const result = await svc.sendElements({
+        ...target,
+        elements: [{ kind: 'text', textContent: '普通字体' }],
+        preparedChatFont: { fontId: 31001, fontId2Raw: 72057 },
+        dress: { fontId2Raw: 72057 },
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect(result.hint).toBeUndefined();
+      expect(historyReads).toBe(1); // 私聊发送水位查询，不是字体历史。
+      expect(snapshotReads).toBe(0);
+      expect(elemsOf(native.calls[0]!.body)).toEqual([
+        ...(tempGroupCode ? [] : defaultDress),
+        { text: { str: '普通字体' } },
+      ]);
+      expect(saved[0]!.decoration).toBeUndefined();
+    },
+  );
 
   describe('装扮字体发送', () => {
     const group = { peerType: 'group' as const, targetId: '12345' };
@@ -1565,10 +1638,10 @@ describe('MessageSendService.sendText（离线集成）', () => {
     it.each([
       ['私聊', undefined],
       ['群临时会话', '12345'],
-    ])('%s 使用 QQ 同款原值，群聊选款和旧客户端提交的字体都不能覆盖', async (_, tempGroupCode) => {
+    ])('%s 忽略账号和群聊字体，保留其他装扮且不读取字体历史', async (_, tempGroupCode) => {
       const { native, svc } = withDressFont({ activeFontId: 22045 });
       const target = { ...direct, tempGroupCode };
-      expect(await svc.prepareChatFont(target)).toEqual({ fontId: 31001, fontId2Raw: 72057 });
+      expect(await svc.prepareChatFont(target)).toBeNull();
       await svc.sendElements({
         ...target,
         elements: [{ kind: 'text', textContent: '账号字体' }],
@@ -1576,7 +1649,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
         dress: { fontId: 22045, fontId2Raw: 0x11d56, widgetId: 22 },
       });
       expect(elemsOf(native.calls[0]!.body)[0]).toMatchObject({
-        generalFlags: { widgetId: 22, font: { fontId1: 0, fontId2: 72057 } },
+        generalFlags: { widgetId: 22, font: { fontId2: 0x10000 } },
       });
     });
 

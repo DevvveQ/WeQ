@@ -1318,8 +1318,8 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   {
     id: 'default-message-font',
     section: 'chat-interaction',
-    label: '默认使用的字体',
-    aliases: ['消息字体', '发送字体', '账号使用的字体', 'QQ 同款'],
+    label: '群聊默认使用的字体',
+    aliases: ['消息字体', '发送字体', '账号使用的字体', 'QQ 同款', '默认使用的字体'],
     from: ['chat-interaction'],
   },
   {

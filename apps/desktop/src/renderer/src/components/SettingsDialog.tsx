@@ -750,9 +750,10 @@ function AppearanceSection({
             <Card resetId="message-send-font" icon={<Type size={15} />}>
               <Row
                 settingId="default-message-font"
+                desc="仅群聊使用。私聊不支持发送个性字体。"
                 control={
                   <SegmentedControl<'plain' | 'account'>
-                    label="默认使用的字体"
+                    label="群聊默认使用的字体"
                     value={settings.data?.defaultMessageFont ?? null}
                     disabled={!settings.data || setDefaultMessageFont.isLoading}
                     onChange={(font) => setDefaultMessageFont.mutate({ font })}

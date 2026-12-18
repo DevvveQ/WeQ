@@ -1141,6 +1141,7 @@ export interface AppSettings {
   chatMessagePrewarmMiB: number;
   /** 输入框发送与预览共用的全局字体选择。 */
   composerFont: ComposerFontSettings;
+  /** 群聊默认字体；私聊服务端不接收个性字体。 */
   defaultMessageFont: 'plain' | 'account';
   /** 群助手入口显示汇总未读消息数，而不是仅显示圆点。 */
   showGroupAssistantMessageCount: boolean;

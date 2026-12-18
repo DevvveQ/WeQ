@@ -276,7 +276,7 @@ export interface SendElementsParams {
   voiceTranscript?: string;
   /** 随这条消息一起带出的装扮；⚠️ 服务端不收，见 SendDress。缺省不带。 */
   dress?: SendDress;
-  /** 群聊的发送快照；null 表示本次按普通字体发送。私聊由服务端解析默认字体。 */
+  /** 群聊的发送快照；null 表示本次按普通字体发送。私聊不发送个性字体。 */
   preparedChatFont?: PreparedChatFont | null;
 }
 
@@ -1094,7 +1094,8 @@ export class MessageSendService {
         fontId: selected,
         fontId2Raw: encodeSelectedDressFont(selected, size && size !== 'none' ? 2 : 1),
       };
-    const fontId = this.sendWithQqFont() ? this.readCurrentFontId() : undefined;
+    const fontId =
+      scene === 'group' && this.sendWithQqFont() ? this.readCurrentFontId() : undefined;
     return fontId === undefined ? undefined : { fontId };
   }
 
@@ -2045,7 +2046,9 @@ export class MessageSendService {
     const dressFontControlsFont = this.sendWithDressFontEnabled(target.scene);
     const useFont =
       !device &&
-      (prepared !== undefined ? prepared !== null : this.sendWithQqFont() || dressFontControlsFont);
+      (prepared !== undefined
+        ? prepared !== null
+        : groupFont && (this.sendWithQqFont() || dressFontControlsFont));
     const hasText = elements.some((element) => element.kind === 'text' || element.kind === 'at');
     const size =
       groupFont && prepared === undefined && hasText ? this.composerFontSize() : undefined;
@@ -2160,7 +2163,7 @@ export class MessageSendService {
       );
     }
     const outcome = toOutcome(receipt, target, uploads);
-    if (outcome.ok && currentFontId !== undefined && fontRaw === undefined) {
+    if (outcome.ok && groupFont && currentFontId !== undefined && fontRaw === undefined) {
       outcome.hint = '消息已发送；尚未同步到当前字体的可靠原值，本次按普通字体发送。';
     }
     const sequence = target.peerType === 'group' ? receipt.groupSequence : receipt.privateSequence;

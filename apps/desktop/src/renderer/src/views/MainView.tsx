@@ -8981,7 +8981,8 @@ function MainWorkspace(): ReactElement {
       }
       if (choice === 'legacy-dress') return 'configured';
     }
-    if (settings?.defaultMessageFont !== 'plain') return 'configured';
+    if (target.peerType === 'group' && settings?.defaultMessageFont !== 'plain')
+      return 'configured';
   }
 
   function outgoingFontDecoration(font: PreparedChatFont): Message['decoration'] {
