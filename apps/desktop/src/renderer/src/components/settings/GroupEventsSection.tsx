@@ -112,12 +112,16 @@ export function GroupEventsSection() {
         <Row
           settingId="group-events-style"
           label="默认漫画风格"
-          desc="自动生成漫画时使用；手动生成时可在窗口内切换。"
+          desc={
+            s
+              ? `${COMIC_STYLES[s.comicStyle].description || '用一句话描述画风、线条与配色。'} 自动生成漫画时使用；手动生成时可在窗口内切换。`
+              : '自动生成漫画时使用；手动生成时可在窗口内切换。'
+          }
           control={
             <FormSelect
               className="weq-set-input"
               aria-label="默认漫画风格"
-              value={s?.comicStyle ?? 'japanese'}
+              value={s?.comicStyle ?? 'classic'}
               disabled={disabled}
               onChange={(event) => void patch({ comicStyle: event.target.value as ComicStyleId })}
             >

@@ -43,6 +43,7 @@ const groupSettingsSchema = z.object({
   enabled: z.boolean().optional(),
   autoAnalyze: z.boolean().optional(),
   autoComic: z.boolean().optional(),
+  collectQuotes: z.boolean().optional(),
 });
 
 const comicRequestSchema = z.object({
@@ -173,6 +174,12 @@ export const groupEventsFeatureProcedures = {
     .input(z.object({ groupId: groupIdSchema, eventId: z.string().min(1).max(128) }))
     .mutation(({ input }) =>
       requireServices().groupEvents.deleteEvent(input.groupId, input.eventId),
+    ),
+
+  deleteQuote: procedure
+    .input(z.object({ groupId: groupIdSchema, quoteId: z.string().min(1).max(128) }))
+    .mutation(({ input }) =>
+      requireServices().groupEvents.deleteQuote(input.groupId, input.quoteId),
     ),
 
   /** 生成前准备角色表与选中事件片段（不请求模型）。 */

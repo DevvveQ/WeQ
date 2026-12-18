@@ -543,6 +543,8 @@ export type {
   GroupEventEvidence,
   GroupEventParticipant,
   GroupEventSegment,
+  GroupQuote,
+  GroupQuoteEvidence,
   GroupComic,
   GroupComicCharacter,
   GroupComicPanel,

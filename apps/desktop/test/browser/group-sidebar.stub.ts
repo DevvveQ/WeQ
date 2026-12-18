@@ -199,7 +199,7 @@ async function reply(path: string, input: Record<string, unknown>) {
     const geMode = (window as unknown as { __groupEventsQaMode?: string }).__groupEventsQaMode;
     if (geMode === 'unconfigured')
       return {
-        settings: { enabled: false, autoAnalyze: false, autoComic: false },
+        settings: { enabled: false, autoAnalyze: false, autoComic: false, collectQuotes: true },
         textConfigured: false,
         imageConfigured: false,
         summary: {
@@ -212,7 +212,7 @@ async function reply(path: string, input: Record<string, unknown>) {
       };
     if (geMode === 'disabled')
       return {
-        settings: { enabled: false, autoAnalyze: false, autoComic: false },
+        settings: { enabled: false, autoAnalyze: false, autoComic: false, collectQuotes: true },
         textConfigured: true,
         imageConfigured: true,
         summary: {
@@ -224,7 +224,7 @@ async function reply(path: string, input: Record<string, unknown>) {
         },
       };
     return {
-      settings: { enabled: true, autoAnalyze: true, autoComic: false },
+      settings: { enabled: true, autoAnalyze: true, autoComic: false, collectQuotes: true },
       textConfigured: true,
       imageConfigured: true,
       summary: {

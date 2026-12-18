@@ -9,7 +9,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
-import { GroupEventsService, GROUP_EVENTS_MAX_COMIC_EVENTS } from '../src/account/group_events';
+import {
+  GroupEventsService,
+  GROUP_EVENTS_MAX_COMIC_EVENTS,
+  normalizeGroupEventsConfig,
+} from '../src/account/group_events';
 
 const PNG_BASE64 = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -212,16 +216,16 @@ async function configureModels(service: GroupEventsService) {
   await service.setConfig({
     textProviderRef: { useDefault: true },
     imageProviderId: 'image-provider',
-    comicStyle: 'japanese',
+    comicStyle: 'classic',
   });
 }
 
 describe('配置与群隔离', () => {
-  it('默认风格为日系、生图模型为空、群设置默认关闭且自动整理开、自动生图关', async () => {
+  it('默认风格为原版漫画、生图模型为空、群设置默认关闭且自动整理开、自动生图关、提炼发言开', async () => {
     const harness = makeHarness();
     const service = makeService(harness);
     const status = service.getStatus();
-    expect(status.comicStyle).toBe('japanese');
+    expect(status.comicStyle).toBe('classic');
     expect(status.imageProviderId).toBeNull();
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);
@@ -229,6 +233,7 @@ describe('配置与群隔离', () => {
       enabled: false,
       autoAnalyze: true,
       autoComic: false,
+      collectQuotes: true,
     });
   });
 
@@ -241,6 +246,30 @@ describe('配置与群隔离', () => {
     const status = await service.setConfig({ comicStyle: 'custom', customStylePrompt: '水彩绘本' });
     expect(status.comicStyle).toBe('custom');
     expect(status.customStylePrompt).toBe('水彩绘本');
+    const themed = await service.setConfig({ comicStyle: 'scp_dossier' });
+    expect(themed.comicStyle).toBe('scp_dossier');
+  });
+
+  it('旧版内置风格自动迁移到新版主题风格，未知风格回退原版漫画', () => {
+    expect(normalizeGroupEventsConfig({ comicStyle: 'japanese' }).comicStyle).toBe('classic');
+    expect(normalizeGroupEventsConfig({ comicStyle: 'chibi' }).comicStyle).toBe('pixel_rpg');
+    expect(normalizeGroupEventsConfig({ comicStyle: 'monochrome' }).comicStyle).toBe(
+      'noir_detective',
+    );
+    expect(normalizeGroupEventsConfig({ comicStyle: 'american' }).comicStyle).toBe(
+      'golden_age_comic',
+    );
+    expect(normalizeGroupEventsConfig({ comicStyle: 'pixel' }).comicStyle).toBe('pixel_rpg');
+    expect(normalizeGroupEventsConfig({ comicStyle: 'handdrawn' }).comicStyle).toBe(
+      'scrapbook_diary',
+    );
+    expect(normalizeGroupEventsConfig({ comicStyle: 'removed-style' }).comicStyle).toBe('classic');
+    // 旧配置没有 collectQuotes 字段时默认开启。
+    expect(
+      normalizeGroupEventsConfig({ groupOverrides: { 10001: { enabled: true } } }).groupOverrides[
+        '10001'
+      ],
+    ).toEqual({ enabled: true, autoAnalyze: true, autoComic: false, collectQuotes: true });
   });
 });
 
@@ -674,6 +703,130 @@ describe('事件校验与合并规则', () => {
   });
 });
 
+describe('群友经典 / 逆天发言', () => {
+  function quoteAnalysisHandler() {
+    return (payload: Record<string, unknown>) => ({
+      events: [
+        {
+          existingEventId: null,
+          title: '卷王讨论',
+          progress: '小艾锐评群友',
+          conclusion: '',
+          messageCodes: (payload.messages as Array<{ code: string }>).map((m) => m.code),
+          participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+        },
+      ],
+      quotes: [
+        {
+          content: '在座的各位都是卷王',
+          reason: '一句话地图炮全场，群友集体破防',
+          messageCode: 'm1',
+        },
+        {
+          content: '今天天气不错',
+          reason: '普通寒暄但莫名好笑',
+          messageCode: 'm2',
+        },
+        { content: '引用不存在的消息', reason: '无效', messageCode: 'm99' },
+        { content: '', reason: '空内容', messageCode: 'm1' },
+      ],
+    });
+  }
+
+  it('整理事件时一并提炼发言原话与点评，保留来源与展示名，丢弃无效引用并支持删除', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '我不是针对谁，我是说在座的各位都是卷王', nowSec - 7200),
+        msg(GROUP_A, 2, 'u_bob', '今天天气不错', nowSec - 3600),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    harness.setAnalysisHandler(quoteAnalysisHandler());
+    await service.reanalyze(GROUP_A, { from: nowSec - 7200, to: nowSec - 3000 });
+    const analysisCall = harness.calls.find((c) => c.url.endsWith('/chat/completions'))!;
+    const body = analysisCall.body as { messages: Array<{ role: string; content: string }> };
+    expect(body.messages[0]!.content).toContain('经典/逆天发言');
+    const payload = JSON.parse(body.messages[1]!.content) as { collectQuotes: boolean };
+    expect(payload.collectQuotes).toBe(true);
+
+    const state = service.getGroupState(GROUP_A);
+    expect(state.quotes).toHaveLength(2);
+    const [newest, oldest] = state.quotes;
+    expect(newest).toMatchObject({
+      content: '今天天气不错',
+      reason: '普通寒暄但莫名好笑',
+      senderUid: 'u_bob',
+      senderName: '阿博',
+      time: nowSec - 3600,
+      evidence: { id: '2', seq: '2', msgId: '2', time: nowSec - 3600, senderUid: 'u_bob' },
+    });
+    expect(oldest).toMatchObject({
+      content: '在座的各位都是卷王',
+      reason: '一句话地图炮全场，群友集体破防',
+      senderUid: 'u_alice',
+      senderName: '小艾',
+      evidence: { id: '1', seq: '1' },
+    });
+    expect(await service.locateSource(GROUP_A, oldest!.evidence.id)).toEqual({
+      found: true,
+      seq: '1',
+      msgId: '1',
+    });
+    expect(service.deleteQuote(GROUP_A, oldest!.id)).toBe(true);
+    expect(service.deleteQuote(GROUP_A, oldest!.id)).toBe(false);
+    expect(service.getGroupState(GROUP_A).quotes.map((q) => q.id)).toEqual([newest!.id]);
+  });
+
+  it('合集保留多个时间范围的历史发言；关闭开关后保留旧发言且不再新增，重复整理不重复保存', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '旧时间段发言', nowSec - 7200),
+        msg(GROUP_A, 2, 'u_bob', '新时间段发言', nowSec - 600),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const handler = (payload: Record<string, unknown>) => {
+      const first = (payload.messages as Array<{ code: string }>)[0]!;
+      return {
+        events: [
+          {
+            existingEventId: null,
+            title: '话题',
+            progress: '进展',
+            conclusion: '',
+            messageCodes: [first.code],
+            participantCodes: (payload.participants as Array<{ code: string }>).map((p) => p.code),
+          },
+        ],
+        quotes: [{ content: `引用${first.code}`, reason: '点评', messageCode: first.code }],
+      };
+    };
+    harness.setAnalysisHandler(handler);
+    await service.reanalyze(GROUP_A, { from: nowSec - 7200, to: nowSec - 3000 });
+    expect(service.getGroupState(GROUP_A).quotes).toHaveLength(1);
+
+    await service.setGroupSettings(GROUP_A, { collectQuotes: false });
+    harness.calls.length = 0;
+    await service.reanalyze(GROUP_A, { from: nowSec - 1000, to: nowSec });
+    const disabledCall = harness.calls.find((c) => c.url.endsWith('/chat/completions'))!;
+    expect(JSON.stringify(disabledCall.body.messages)).toContain('本次不提炼经典发言');
+    expect(service.getGroupState(GROUP_A).quotes).toHaveLength(1);
+
+    await service.setGroupSettings(GROUP_A, { collectQuotes: true });
+    await service.reanalyze(GROUP_A, { from: nowSec - 1000, to: nowSec });
+    let quotes = service.getGroupState(GROUP_A).quotes;
+    expect(quotes).toHaveLength(2);
+    await service.reanalyze(GROUP_A, { from: nowSec - 1000, to: nowSec });
+    quotes = service.getGroupState(GROUP_A).quotes;
+    expect(quotes).toHaveLength(2);
+    expect(quotes[0]!.time).toBe(nowSec - 600);
+  });
+});
+
 describe('群友漫画：选角、匿名、两阶段与重试', () => {
   async function seedEvent(harness: ReturnType<typeof makeHarness>, service: GroupEventsService) {
     const nowSec = Math.floor(nowMs / 1000);
@@ -815,7 +968,7 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
       from: nowSec - 7200,
       to: nowSec,
       eventIds: [event.id],
-      style: 'chibi',
+      style: 'pixel_rpg',
       anonymous: true,
       extraPrompt: '让小艾和阿博在 123456789 群里搞笑出场',
       characterDescriptions: { A: '小艾的虚构形象：戴圆框眼镜' },
@@ -852,6 +1005,52 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
     expect(imageCalls[0]!.body.prompt).toContain('caption strip');
     expect(imageCalls[0]!.body.prompt).toContain('speech bubble');
     expect(imageCalls[0]!.body.size).toBe('1024x1536');
+  });
+
+  it('内置主题风格把完整风格规范传给分镜模型，并优先使用返回的 scene 作为生图提示词', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '小艾发现服务器异常', nowSec - 3600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const event = await seedEvent(harness, service);
+    const scenePrompt = 'SCP dossier page with exact Chinese text "服务器异常" and no watermark.';
+    harness.setStoryboardHandler((payload) => ({
+      characters: (payload.characters as Array<{ code: string; description: string }>).map((c) => ({
+        code: c.code,
+        description: c.description,
+      })),
+      panels: (payload.events as Array<{ code: string; participants: string[] }>).map((e) => ({
+        eventCode: e.code,
+        characters: e.participants.slice(0, 1),
+        scene: 'archive room',
+        action: 'checking evidence',
+        expression: 'focused',
+        caption: '异常档案',
+        dialogue: '发现异常',
+      })),
+      scene: scenePrompt,
+    }));
+    harness.calls.length = 0;
+    const comic = await service.generateComic(GROUP_A, {
+      from: nowSec - 7200,
+      to: nowSec,
+      eventIds: [event.id],
+      style: 'scp_dossier',
+    });
+    expect(comic.status).toBe('ready');
+    expect(comic.style).toBe('scp_dossier');
+    expect(comic.styleLabel).toBe('SCP 异常调查档案风');
+    const chatCall = harness.calls.find((c) => c.url.endsWith('/chat/completions'))!;
+    const system = JSON.stringify(chatCall.body.messages);
+    expect(system).toContain('SCP FOUNDATION');
+    expect(system).toContain('Panel 1 至 Panel 1');
+    expect(system).not.toContain('$' + '{chat_content}');
+    expect(system).toContain('WeQ 结构化输出契约');
+    const imageCall = harness.calls.find((c) => c.url.endsWith('/images/generations'))!;
+    expect(imageCall.body.prompt).toBe(scenePrompt);
+    expect(comic.drawingPrompt).toBe(scenePrompt);
   });
 
   it('非匿名漫画保留群昵称；重试只重绘复用绘图提示词，不重新请求文本模型', async () => {

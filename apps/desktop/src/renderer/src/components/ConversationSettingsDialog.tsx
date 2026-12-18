@@ -154,6 +154,7 @@ export function ConversationSettingsDialog({
     enabled?: boolean;
     autoAnalyze?: boolean;
     autoComic?: boolean;
+    collectQuotes?: boolean;
   }): Promise<void> {
     if (!setGroupEventsSettings) return;
     setSavingGroupEvents(true);
@@ -288,7 +289,7 @@ export function ConversationSettingsDialog({
               : section === 'intentsense'
                 ? '本会话的消息意图与互动画像'
                 : section === 'groupevents'
-                  ? '本群的事件整理与群友漫画'
+                  ? '本群的事件整理、经典发言与群友漫画'
                   : section === 'keyword'
                     ? '命中即提醒；每个词可单独限定发言人'
                     : '保留对方撤回的消息'
@@ -450,6 +451,18 @@ export function ConversationSettingsDialog({
                       checked={groupEventsData.settings.autoAnalyze}
                       disabled={savingGroupEvents || !setGroupEventsSettings}
                       onChange={(autoAnalyze) => void patchGroupEvents({ autoAnalyze })}
+                    />
+                  }
+                />
+                <Row
+                  label="提炼经典/逆天发言"
+                  desc="整理事件时顺带提炼群友的经典、逆天原话与点评，在事件时间线可选择展示，并可在发言合集中回看历史。关闭后保留已保存的发言。"
+                  control={
+                    <Toggle
+                      label="提炼群友经典/逆天发言"
+                      checked={groupEventsData.settings.collectQuotes}
+                      disabled={savingGroupEvents || !setGroupEventsSettings}
+                      onChange={(collectQuotes) => void patchGroupEvents({ collectQuotes })}
                     />
                   }
                 />
