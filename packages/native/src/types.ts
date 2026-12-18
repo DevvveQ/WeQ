@@ -851,7 +851,7 @@ export interface NtHelperBinding {
   ptFetchSkey(port: number, uin: string): Promise<PtFetchSkeyResult>;
   /**
    * 通过 ptlogin2 本地快速登录获取指定域 p_skey，无需注入 hook。
-   * 仅支持已验证的四域：qun.qq.com / qzone.qq.com / pd.qq.com / vip.qq.com。
+   * 仅支持已验证的五域：qun.qq.com / qzone.qq.com / pd.qq.com / vip.qq.com / ti.qq.com。
    */
   ptFetchPskey(port: number, uin: string, domain: string): Promise<PtFetchPskeyResult>;
   /** 仅通过 OIDB `0x102a_0` 获取指定域的 p_skey。 */

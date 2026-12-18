@@ -6822,7 +6822,7 @@ export const AI_TOOLS: AiTool[] = [
     name: 'get_web_tokens',
     description:
       '获取当前账号在指定域的 web 凭据（skey / p_skey + bkn）。domain 可选 qzone.qq.com / qun.qq.com / ti.qq.com / vip.qq.com / pd.qq.com。' +
-      'skey 在 QQ 在线会话就绪时预取一次；在线档位的 p_skey 只走 OIDB，低档位只有开启设置后才尝试本地 pt_login。' +
+      'skey 在 QQ 在线会话就绪时预取一次；在线档位的 p_skey 默认只走 OIDB，ti.qq.com 直接走本地 pt_login；低档位只有开启设置后才尝试本地 pt_login。' +
       'skey 与域无关；p_skey 按域缓存。⚠️ 返回的是登录凭据，不要泄露、不要写入日志。需要在线 QQ。',
     input: z.object({
       domain: z

@@ -2,9 +2,10 @@
  * QQ Web 凭据按作用域和来源分开管理。
  *
  * skey 在账号会话内共享，由启动时的 OIDB ClientKey → 一次 Web 跳转预取。
- * p_skey 按域读取，在线档位只走 OIDB `0x102a_0`。低于在线档位时，只有用户开启
- * `ptLoginCredentialsEnabled` 才会探测本地端口并走独立 pt_login 流程。
- * CookieJar 也按域缓存，QZone CookieJar 不会用于其它域。
+ * p_skey 按域读取：在线档位默认只走 OIDB `0x102a_0`，显式声明为 pt_login 来源
+ * 的域（当前为 `ti.qq.com`）直接走 pt_login，不先发 OIDB。低于在线档位时，只有
+ * 用户开启 `ptLoginCredentialsEnabled` 才会探测本地端口并走独立 pt_login 流程。
+ * 两个来源之间不做失败回退。CookieJar 也按域缓存，QZone CookieJar 不会用于其它域。
  */
 
 import type { NtHelperBinding } from '@weq/native';
@@ -13,6 +14,7 @@ import { getLogger, logErrorContext } from '../../common/logger';
 import { createNativeSingleFlight } from '../../common/native_single_flight';
 import { OperationError } from '../../common/operation_error';
 import { fetchClientKey } from '../online_ticket';
+import { resolvePskeySource } from './pskey_policy';
 
 export { computeBkn, cookieHeader, WebAuthError, withRetry } from '@weqbot/protocol';
 export type { WebCredential, WebCredentialSource } from '@weqbot/protocol';
@@ -313,12 +315,15 @@ export class WebCredentialProvider {
 
   private async readPskey(pid: number, domain: string) {
     const mode = this.trackCapabilityMode();
-    const result = qqCapabilityAllowsOnline(mode)
-      ? await pskeyFromOidb(this.nt, pid, this.uin, domain)
-      : this.options.isPtLoginEnabled?.()
-        ? await pskeyFromPtLogin(this.nt, pid, this.uin, domain)
-        : null;
-    if (!result) throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
+    const source = resolvePskeySource(domain, {
+      mode,
+      ptLoginEnabled: this.options.isPtLoginEnabled?.() === true,
+    });
+    if (!source) throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
+    const result =
+      source === 'oidb'
+        ? await pskeyFromOidb(this.nt, pid, this.uin, domain)
+        : await pskeyFromPtLogin(this.nt, pid, this.uin, domain);
     if (this.trackCapabilityMode() !== mode)
       throw new OperationError('QQ 能力档位已变化，已丢弃旧 p_skey。', 'expected');
     if (!result.success || !result.pskey)
@@ -346,7 +351,7 @@ export class WebCredentialProvider {
   ): Promise<WebCredential> {
     const pid = this.resolvePid();
     this.trackPid(pid);
-    this.trackCapabilityMode();
+    const mode = this.trackCapabilityMode();
     const generation = this.generations.get(domain) ?? 0;
     this.generations.set(domain, generation);
     this.logger.info('resolving Web domain credential', {
@@ -372,7 +377,9 @@ export class WebCredentialProvider {
         this.pskeyByDomain.set(domain, pskey);
         this.seededDomains.delete(domain);
         if (result.cookie) this.cookieByDomain.set(domain, result.cookie);
-        if (result.skey) {
+        // 在线档位的全局 skey 来自 OIDB Web 跳转；单域 pt_login 返回的 skey
+        // 只作为该域 CookieJar 的回落，不覆盖在线账号全局 skey。
+        if (result.skey && !qqCapabilityAllowsOnline(mode)) {
           this.skey = result.skey;
           this.skeyPid = pid;
           this.skeySource = 'pt-login';
