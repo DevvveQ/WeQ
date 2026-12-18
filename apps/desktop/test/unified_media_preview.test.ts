@@ -1261,3 +1261,32 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
     popup.close();
   }
 });
+
+it('缺少 QQ 缩略图声明的文件只开独立补图，不占下一张普通图片的画廊位置', async () => {
+  const pic = { type: 'pic', data: { fileToken: 'pic', fileName: 'ordinary.png' } };
+  const file = { type: 'file', data: { fileToken: 'file-token', fileName: 'sample.png' } };
+  const messages = [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }];
+  await act(async () =>
+    root.render(
+      h(
+        ChatMediaGallery,
+        { messages, conv: '42', kind: 'group' },
+        h(
+          MessageImageContext.Provider,
+          { value: true },
+          h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+        ),
+      ),
+    ),
+  );
+  const button = host.querySelector<HTMLButtonElement>('[aria-label="查看图片：sample.png"]')!;
+  const image = button.querySelector('img')!;
+  expect(new URL(image.src).hostname).toBe('filethumb');
+  act(() => image.dispatchEvent(new Event('load')));
+  act(() => button.click());
+  const preview = usePreviews.getState().sessions.get(document);
+  expect(preview?.items).toHaveLength(1);
+  expect(preview?.items[0]?.src).toContain('filethumb');
+  expect(preview?.items[0]?.saveSource).toMatchObject({ kind: 'chat-file', token: 'file-token' });
+  act(() => closeMediaPreview(document));
+});

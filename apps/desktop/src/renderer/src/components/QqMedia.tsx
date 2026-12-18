@@ -1,5 +1,5 @@
 import { useTaskMessageSource } from '../lib/notificationNavigation.shared';
-import { chatImageFileLocalPath } from '@weq/service/message-filter';
+import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
 import * as timeFormat from '@weq/time';
 /**
  * Renderers for QQ rich-media message elements: image, video, file, voice
@@ -897,7 +897,7 @@ function FileDownloadRing({
   );
 }
 
-/** QQ 文件元素只在已有本地缩略图时复用图片预览；失败仍回原文件卡。 */
+/** QQ 文件图片优先复用本机缩略图，缺失时按原消息场景补取；失败回原文件卡。 */
 export function QqFileImage({
   data,
   sendTimeMs,
@@ -914,17 +914,44 @@ export function QqFileImage({
   gridTile?: boolean;
 }) {
   const path = chatImageFileLocalPath({ type: 'file', data });
-  const [failedPath, setFailedPath] = useState('');
-  const [readyPath, setReadyPath] = useState('');
-  const previewSize = useMediaPreviewSize('pic', data, path ?? '');
+  const [failedIdentity, setFailedIdentity] = useState('');
+  const [fallbackIdentity, setFallbackIdentity] = useState('');
+  const [readySource, setReadySource] = useState('');
   const messageSource = useTaskMessageSource();
   const galleryOpen = useChatMediaOpen();
   const previewKey = useContext(MediaItemKeyContext);
   const name = str(data, 'fileName');
   const token = str(data, 'fileToken');
-  if (!path || failedPath === path)
+  const limited = useDataSaver((state) => state.enabled);
+  const imageLoading = useDataSaver((state) => state.behavior.dataSaverImageLoading);
+  const identity = JSON.stringify([
+    path,
+    msgId,
+    token,
+    name,
+    fwd?.fwdMsgId,
+    fwd?.fwdKind,
+    fwd?.fwdResId,
+  ]);
+  const canFetch = Boolean(
+    token && (!limited || imageLoading !== 'none') && (/^\d+$/.test(msgId) || fwd?.fwdResId),
+  );
+  const auto = canFetch
+    ? mediaUrl('filethumb', {
+        msgId,
+        token,
+        name,
+        ...(conv ? { conv } : {}),
+        ...(fwd?.fwdMsgId ? { fwdMsgId: fwd.fwdMsgId } : {}),
+        ...(fwd?.fwdKind ? { fwdKind: fwd.fwdKind } : {}),
+        ...(fwd?.fwdResId ? { fwdResId: fwd.fwdResId } : {}),
+      })
+    : '';
+  const local = path ? localFileUrl(path) : '';
+  const src = local && fallbackIdentity !== identity ? local : auto;
+  const previewSize = useMediaPreviewSize('pic', data, src || identity);
+  if (!isChatImageFileCandidate({ type: 'file', data }) || !src || failedIdentity === identity)
     return <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />;
-  const src = localFileUrl(path);
   const saveSource =
     /^\d+$/.test(msgId) || (fwd?.fwdResId && token)
       ? chatFileSaveSource({ msgId, name, token, conv, ...fwd })
@@ -932,7 +959,7 @@ export function QqFileImage({
   return (
     <span
       className="qq-media-image-preview-wrap"
-      data-file-image-ready={readyPath === path || undefined}
+      data-file-image-ready={readySource === src || undefined}
     >
       <button
         type="button"
@@ -941,8 +968,8 @@ export function QqFileImage({
         title={name || '[图片]'}
         onKeyDown={mediaKeyDown}
         onClick={(event) => {
-          if (readyPath !== path) return;
-          if (galleryOpen?.(previewKey, event.currentTarget.ownerDocument, { src })) return;
+          if (readySource !== src) return;
+          if (path && galleryOpen?.(previewKey, event.currentTarget.ownerDocument, { src })) return;
           openMediaPreview({
             items: [
               {
@@ -971,14 +998,17 @@ export function QqFileImage({
           loading="lazy"
           decoding="async"
           onLoad={(event) => {
-            setReadyPath(path);
+            setReadySource(src);
             if (!num(data, 'imgWidth') || !num(data, 'imgHeight'))
               previewSize.remember(
                 event.currentTarget.naturalWidth,
                 event.currentTarget.naturalHeight,
               );
           }}
-          onError={() => setFailedPath(path)}
+          onError={() => {
+            if (src === local && auto) setFallbackIdentity(identity);
+            else setFailedIdentity(identity);
+          }}
         />
       </button>
     </span>
