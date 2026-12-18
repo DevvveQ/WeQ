@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { GroupConversation, GroupMember } from '../../im-template/template/types';
+import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import type { GroupWorkspaceTab } from '../../lib/profileNavigation';
 import { GroupRosterPanel } from './GroupRosterPanel';
 import { GroupLeftMembersDialog } from '../GroupLeftMembersDialog';
@@ -32,8 +33,10 @@ export function GroupWorkspace({
 }) {
   const memberPanel = useRef<HTMLDivElement>(null);
   const stopMemberAnchor = useRef<(() => void) | null>(null);
+  const [relationship, setRelationship] = useState<GroupMemberRelationshipFilter>('all');
   useEffect(() => () => stopMemberAnchor.current?.(), []);
-  const openMembers = useCallback(() => {
+  const openMembers = useCallback((next?: GroupMemberRelationshipFilter) => {
+    if (next !== undefined) setRelationship(next);
     stopMemberAnchor.current?.();
     stopMemberAnchor.current = keepElementAnchored({
       getTarget: () => memberPanel.current,
@@ -58,7 +61,13 @@ export function GroupWorkspace({
         <GroupProfileData data={data} onOpenMembers={openMembers} onOpenMember={onOpenMember} />
       </div>
       <div ref={memberPanel} className="weq-group-profile-members">
-        <GroupMembers conversation={conversation} ownerUid={ownerUid} onOpenMember={onOpenMember} />
+        <GroupMembers
+          conversation={conversation}
+          ownerUid={ownerUid}
+          relationship={relationship}
+          onRelationshipChange={setRelationship}
+          onOpenMember={onOpenMember}
+        />
       </div>
     </div>
   );
@@ -66,10 +75,14 @@ export function GroupWorkspace({
 function GroupMembers({
   conversation,
   ownerUid,
+  relationship,
+  onRelationshipChange,
   onOpenMember,
 }: {
   conversation: GroupConversation;
   ownerUid?: string;
+  relationship: GroupMemberRelationshipFilter;
+  onRelationshipChange: (relationship: GroupMemberRelationshipFilter) => void;
   onOpenMember: (member: GroupMember, anchor: { x: number; y: number }) => void;
 }) {
   const { active, binding } = useGroupReadScope(!conversation.generated);
@@ -93,6 +106,8 @@ function GroupMembers({
         layout="profile"
         conversation={conversation}
         mapMember={map}
+        relationship={relationship}
+        onRelationshipChange={onRelationshipChange}
         onOpenMember={onOpenMember}
         onOpenLeftMembers={conversation.generated ? undefined : () => setLeftOpen(true)}
       />

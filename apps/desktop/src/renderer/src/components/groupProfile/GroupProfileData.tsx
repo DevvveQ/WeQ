@@ -1,4 +1,5 @@
 import type { useGroupProfile } from '../../hooks/useGroupProfile';
+import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { ContactInlineError, ContactRow, ContactSection } from '../contactProfile/ContactRow';
 import { GroupCardContent } from './GroupCardContent';
 import type { GroupMember } from '../../im-template/template/types';
@@ -10,7 +11,7 @@ export function GroupProfileData({
   onOpenMember,
 }: {
   data: ReturnType<typeof useGroupProfile>;
-  onOpenMembers: () => void;
+  onOpenMembers: (relationship?: GroupMemberRelationshipFilter) => void;
   onOpenMember: (member: GroupMember, anchor: { x: number; y: number }) => void;
 }) {
   const profile = data.extended?.profile;

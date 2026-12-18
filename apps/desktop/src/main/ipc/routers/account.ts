@@ -147,6 +147,7 @@ import {
 import {
   GROUP_MEMBER_ONLINE_SORTS,
   GROUP_MEMBER_PRIORITIZE_ADMINS_DEFAULT,
+  GROUP_MEMBER_RELATIONSHIPS,
   GROUP_MEMBER_SORTS,
   groupMemberDefaultDescending,
   type GroupMemberSort,
@@ -5563,6 +5564,7 @@ export const accountRouter = router({
       exportAccountBindingInput.required().extend({
         groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
         keyword: z.string().trim().max(512).default(''),
+        relationship: z.enum(GROUP_MEMBER_RELATIONSHIPS).default('all'),
         sort: z
           .custom<GroupMemberSort>(
             (value) => typeof value === 'string' && Object.hasOwn(GROUP_MEMBER_SORTS, value),
@@ -5578,6 +5580,7 @@ export const accountRouter = router({
       scopedGroupRead(input, async (services) => {
         const page = await listOrderedGroupMembers(services, {
           ...input,
+          selfUin: input.expectedAccountUin,
           descending: input.descending ?? groupMemberDefaultDescending(input.sort),
         });
         if (

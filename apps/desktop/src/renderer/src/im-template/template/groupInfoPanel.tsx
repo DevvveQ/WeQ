@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   ChevronRight,
   Clapperboard,
+  ListFilter,
   MoreHorizontal,
   Search,
   Sparkles,
@@ -43,11 +44,13 @@ import { GroupMessageBadge } from '../../components/GroupMessageBadge';
 import { GroupProfileMetrics } from '../../components/GroupProfileMetrics';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
 import { useTabActive } from '../../components/RetainedTabs.shared';
-import { DirectorySortMenu } from '../../components/DirectorySortMenu';
+import { DirectoryMenu, DirectorySortMenu } from '../../components/DirectorySortMenu';
+import { SegmentedControl } from '../../components/SegmentedControl';
 import { Toggle } from '../../components/settings/controls';
 import { trpc } from '../../trpc/client';
 import {
   GROUP_MEMBER_PRIORITIZE_ADMINS_DEFAULT,
+  type GroupMemberRelationshipFilter,
   type GroupMemberSort,
   type GroupMemberSortDetail,
 } from '../../../../shared/group_member_order';
@@ -233,6 +236,7 @@ export function GroupInfoPanel({
   loadingError,
   onRetryMembers,
   memberSearch,
+  memberFilter,
   memberOrder,
   onMemberSearchChange,
   onLoadMoreSearch,
@@ -272,6 +276,13 @@ export function GroupInfoPanel({
    * 只在已加载的成员分页里过滤。
    */
   memberSearch?: GroupMemberSearchView | null;
+  memberFilter?: {
+    relationship: GroupMemberRelationshipFilter;
+    onChange: (relationship: GroupMemberRelationshipFilter) => void;
+    friendsReady: boolean;
+    total?: number;
+    rosterComplete?: boolean;
+  };
   memberOrder?: {
     options: Partial<Record<GroupMemberSort, string>>;
     sort: GroupMemberSort;
@@ -362,9 +373,19 @@ export function GroupInfoPanel({
   const sortField = memberOrder?.sort;
   const descending = memberOrder?.descending;
   const prioritizeAdmins = memberOrder?.prioritizeAdmins;
+  const relationship = memberFilter?.relationship ?? 'all';
+  const relationshipFiltered = relationship !== 'all';
+  const friendsReady = !relationshipFiltered || memberFilter?.friendsReady !== false;
   useEffect(() => {
     if (memberListRef.current) memberListRef.current.scrollTop = 0;
-  }, [conversation.id, sortField, descending, prioritizeAdmins, memberSearch?.keyword]);
+  }, [
+    conversation.id,
+    relationship,
+    sortField,
+    descending,
+    prioritizeAdmins,
+    memberSearch?.keyword,
+  ]);
   const group = conversation.group;
   const readEntranceQuestion = active && !suspended && !membersOnly && !conversation.generated;
   const { binding } = useGroupReadScope(readEntranceQuestion);
@@ -744,16 +765,39 @@ export function GroupInfoPanel({
         ) : null}
       </nav>
     ) : null;
+  const memberHeading =
+    relationship === 'friend'
+      ? '群内好友'
+      : relationship === 'nonfriend'
+        ? '非好友成员'
+        : '群聊成员';
+  const memberCountText = searching
+    ? `${rows.length}/${memberSearch?.total ?? 0}`
+    : relationshipFiltered
+      ? friendsReady && memberFilter?.total !== undefined
+        ? `${memberFilter.total}${memberFilter.rosterComplete === false ? '+' : ''}`
+        : null
+      : null;
+  const emptyRosterTitle =
+    relationship === 'friend'
+      ? memberFilter?.rosterComplete
+        ? '当前群内没有好友'
+        : '已读取的成员中没有好友'
+      : relationship === 'nonfriend'
+        ? memberFilter?.rosterComplete
+          ? '当前群内没有非好友'
+          : '已读取的成员中没有非好友'
+        : '暂无本地群成员记录';
   const memberList = (
     <section className={cn('group-info-section', 'member-list-section')}>
       <header className={cn('group-info-heading group-info-title-row')}>
         <strong id={memberHeadingId}>
-          群聊成员{' '}
-          {searching ? (
-            <NumericText>{`${rows.length}/${memberSearch?.total ?? 0}`}</NumericText>
-          ) : (
+          {memberHeading}{' '}
+          {memberCountText !== null ? (
+            <NumericText>{memberCountText}</NumericText>
+          ) : !relationshipFiltered ? (
             <span className="weq-number weq-number-inherit">{conversation.group.memberCount}</span>
-          )}
+          ) : null}
         </strong>
         {onAddMember ? (
           <button
@@ -767,6 +811,36 @@ export function GroupInfoPanel({
           </button>
         ) : null}
         <div className="group-info-member-actions">
+          {memberFilter ? (
+            <DirectoryMenu
+              label="筛选"
+              active={active && !suspended}
+              className="icon-button group-info-filter-button"
+              title={
+                relationship === 'friend'
+                  ? '筛选 · 仅好友'
+                  : relationship === 'nonfriend'
+                    ? '筛选 · 仅非好友'
+                    : '筛选'
+              }
+              triggerIcon={<ListFilter size={16} aria-hidden />}
+              highlighted={relationshipFiltered}
+            >
+              <div className="weq-directory-filter-row">
+                <span>好友关系</span>
+                <SegmentedControl
+                  label="好友关系"
+                  value={relationship}
+                  onChange={memberFilter.onChange}
+                  options={[
+                    { value: 'all', label: '全部' },
+                    { value: 'friend', label: '好友' },
+                    { value: 'nonfriend', label: '非好友' },
+                  ]}
+                />
+              </div>
+            </DirectoryMenu>
+          ) : null}
           {memberOrder ? (
             <DirectorySortMenu
               active={active && !suspended}
@@ -877,10 +951,15 @@ export function GroupInfoPanel({
         ref={memberListRef}
         onScroll={requestMoreNearBottom}
       >
-        {searching && rows.length === 0 && !fetching ? (
+        {!friendsReady ? (
+          <p className={cn('group-info-member-hint')} role="status">
+            好友名单尚未就绪
+          </p>
+        ) : searching && rows.length === 0 && !fetching ? (
           <EmptyState compact icon={<SearchX />} title="没有匹配的成员" />
+        ) : rosterEmpty && !fetching ? (
+          <EmptyState compact title={emptyRosterTitle} />
         ) : null}
-        {rosterEmpty && !fetching ? <EmptyState compact title="暂无本地群成员记录" /> : null}
         <GroupMemberRows
           members={rows}
           onOpenMember={onOpenMember}
@@ -968,6 +1047,7 @@ export function GroupInfoPanel({
             actions={memberActions}
             onClose={() => setMemberMenu(null)}
             onOpenMember={onOpenMember}
+            onSelectRelationship={memberFilter?.onChange}
           />
         )
       ) : null}

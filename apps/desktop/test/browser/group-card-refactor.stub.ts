@@ -28,6 +28,7 @@ async function reply(path: string, input) {
   if (path === 'account.contactMetrics.groupFriendSources')
     return {
       friendUids: ['u_member108', 'u_member109'],
+      nonFriendCount: 0,
       addedUids: ['u_member108'],
       pendingUids: clueRead ? [] : ['u_member109'],
       rosterComplete: true,

@@ -899,14 +899,40 @@ export class ContactDirectoryRuntime {
       this.services.groupInfo.listExportMembers(BigInt(code)),
     ]);
     this.assertCurrent();
-    const memberUids = new Set(members.map(({ uid }) => uid).filter(validContactUid));
+    const memberByUid = new Map<string, { uid: string; uin?: string }>();
+    for (const row of members) {
+      if (
+        validContactUid(row.uid) &&
+        (row.uin === undefined || row.uin !== '0') &&
+        !memberByUid.has(row.uid)
+      ) {
+        memberByUid.set(row.uid, row);
+      }
+    }
+    const memberUids = new Set(memberByUid.keys());
+    const memberUins = new Set(
+      [...memberByUid.values()].map((row) => row.uin).filter((uin): uin is string => Boolean(uin)),
+    );
+    const buddyUids = new Set(buddies.map((row) => row.uid));
+    const buddyUins = new Set(buddies.map((row) => String(row.uin)));
     const expected = groups.find((group) => group.groupCode === code)?.memberCount;
     const rosterComplete = Boolean(expected && expected === memberUids.size);
     const friends = [
       ...new Map(
-        buddies.filter(({ uid }) => memberUids.has(uid)).map((row) => [row.uid, row]),
+        buddies
+          .filter(({ uid, uin }) => memberUids.has(uid) || memberUins.has(String(uin)))
+          .map((row) => [row.uid, row]),
       ).values(),
     ];
+    let nonFriendCount = 0;
+    for (const member of memberByUid.values()) {
+      const isSelf =
+        (this.selfUid && member.uid === this.selfUid) ||
+        Boolean(member.uin && member.uin === this.scope.uin);
+      const isFriend =
+        buddyUids.has(member.uid) || Boolean(member.uin && buddyUins.has(member.uin));
+      if (!isSelf && !isFriend) nonFriendCount++;
+    }
     const addedUids: string[] = [];
     const pendingUids: string[] = [];
     let unknown = 0;
@@ -936,6 +962,7 @@ export class ContactDirectoryRuntime {
     }
     return {
       friendUids: friends.map(({ uid }) => uid),
+      nonFriendCount,
       rosterComplete,
       addedUids,
       pendingUids,

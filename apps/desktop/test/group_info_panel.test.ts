@@ -53,6 +53,7 @@ vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
           useQuery: () => ({
             data: {
               friendUids: [],
+              nonFriendCount: 0,
               addedUids: [],
               pendingUids: [],
               rosterComplete: true,
@@ -336,11 +337,33 @@ describe('群资料面板', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['更多成员操作']);
     expect(buttons.every((button) => !button.textContent?.trim())).toBe(true);
     act(() => buttons[0].click());
-    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
+    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(4);
+    expect(document.querySelector('[role="menuitem"][title="非好友成员"]')).not.toBeNull();
     act(() =>
       document.querySelector<HTMLButtonElement>('[role="menuitem"][title="已退群的成员"]')!.click(),
     );
     expect(open).toHaveBeenCalledOnce();
+  });
+  it('筛选菜单可按好友关系切换全部、好友与非好友', () => {
+    const onChange = vi.fn();
+    mountPanel(undefined, undefined, {
+      memberFilter: {
+        relationship: 'nonfriend',
+        onChange,
+        friendsReady: true,
+        total: 3,
+        rosterComplete: true,
+      },
+    });
+    expect(document.querySelector('header strong')?.textContent).toBe('非好友成员 3');
+    const trigger = document.querySelector<HTMLButtonElement>('.group-info-filter-button')!;
+    expect(trigger.hasAttribute('data-active')).toBe(true);
+    act(() => trigger.click());
+    const friendTab = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((btn) => btn.textContent === '好友')!;
+    act(() => friendTab.click());
+    expect(onChange).toHaveBeenCalledWith('friend');
   });
   it('群内字段排在联系人字段之前，排序菜单可关闭群主和管理员置顶', () => {
     const onSort = vi.fn();

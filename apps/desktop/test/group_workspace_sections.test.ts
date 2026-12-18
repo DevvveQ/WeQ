@@ -8,7 +8,7 @@ import type { GroupWorkspaceTab } from '../src/renderer/src/lib/profileNavigatio
 
 vi.mock('../src/renderer/src/components/groupProfile/GroupProfileData', () => ({
   GroupProfileData: ({ onOpenMembers }: { onOpenMembers: () => void }) =>
-    h('button', { onClick: onOpenMembers }, '查看群成员'),
+    h('button', { onClick: () => onOpenMembers() }, '查看群成员'),
 }));
 vi.mock('../src/renderer/src/im-template/template/groupInfoPanel', () => ({
   GroupInfoPanel: () => h('input', { 'aria-label': '搜索群成员' }),

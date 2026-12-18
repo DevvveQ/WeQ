@@ -208,6 +208,7 @@ try {
   assert.ok(!initialCalls.includes('account.qqActions.groupReadTools'), 'sidebar preloaded sign');
   await page.getByRole('button', { name: '更多成员操作', exact: true }).click();
   await page.getByRole('menuitem', { name: /群内好友 · 2/ }).waitFor();
+  await page.getByRole('menuitem', { name: /非好友成员 · 1/ }).waitFor();
   const collect = page.getByRole('menuitem', { name: /在本群添加的好友 · 1\+（点击统计）/ });
   await collect.waitFor();
   assert.ok(
