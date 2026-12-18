@@ -15,13 +15,58 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  formatAffectedSummary,
+  hasVitestScript,
+  resolveAffectedPackageDirs,
+  resolvePackageVitestEntry,
+  selectAffectedTests,
+} from './affected-tests.mjs';
 import { checkDressManifest } from './dress-artifacts.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function resolveNodeScript(root, relPath) {
+  const full = resolve(root, relPath);
+  return existsSync(full) ? full : null;
+}
+
+function resolveBiomeInvocation(root, args) {
+  const bin = resolveNodeScript(root, 'node_modules/@biomejs/biome/bin/biome');
+  if (bin) return { command: process.execPath, args: [bin, ...args] };
+  return { command: 'pnpm', args: ['exec', 'biome', ...args] };
+}
+
+function resolveTsxInvocation(root, args, fallbackPnpmArgs) {
+  const cli = resolveNodeScript(root, 'node_modules/tsx/dist/cli.mjs');
+  if (cli) return { command: process.execPath, args: [cli, ...args] };
+  return { command: 'pnpm', args: fallbackPnpmArgs };
+}
+
+function resolveTscArgs(root, projectPath, { fastDesktopBuildInfo = '', maxOldSpaceMb = 0 } = {}) {
+  const tscBin = resolveNodeScript(root, 'node_modules/typescript/bin/tsc');
+  if (!tscBin) return null;
+  const args = [];
+  if (maxOldSpaceMb > 0) args.push(`--max-old-space-size=${maxOldSpaceMb}`);
+  args.push(tscBin, '--noEmit', '-p', projectPath);
+  if (fastDesktopBuildInfo) {
+    // 桌面端仅作 Vite/Rollup 打包输入，不产出 .d.ts；ci:fast 关闭 composite/declaration
+    // 并使用独立 tsbuildinfo，跳过声明转换（实测 desktop-web 省去 14–24s transformTime）且不影响 CI 缓存。
+    args.push(
+      '--composite',
+      'false',
+      '--declaration',
+      'false',
+      '--tsBuildInfoFile',
+      fastDesktopBuildInfo,
+    );
+  }
+  return { command: process.execPath, args };
+}
 
 const BIOME_EXTENSIONS = new Set([
   '.ts',
@@ -182,16 +227,8 @@ export function planFastChecks(
     steps.push({
       id: 'biome',
       name: `Biome 增量检查（${biomeFiles.length} 个文件）`,
-      kind: 'exec',
-      command: 'pnpm',
-      args: [
-        'exec',
-        'biome',
-        'check',
-        '--error-on-warnings',
-        '--no-errors-on-unmatched',
-        ...biomeFiles,
-      ],
+      kind: 'biome',
+      args: ['check', '--error-on-warnings', '--no-errors-on-unmatched', ...biomeFiles],
       fixHint: `pnpm exec biome check --write ${biomeFiles.slice(0, 5).join(' ')}${biomeFiles.length > 5 ? ' ...' : ''}（或 pnpm format）`,
       biomeFiles,
     });
@@ -228,9 +265,7 @@ export function planFastChecks(
     steps.push({
       id: 'settings-docs',
       name: '设置参考页同步校验',
-      kind: 'exec',
-      command: 'pnpm',
-      args: ['settings:docs:check'],
+      kind: 'settings-docs',
       fixHint: 'pnpm settings:docs（或 pnpm docs:sync），然后同步提交 docs 子模块',
     });
   }
@@ -240,9 +275,7 @@ export function planFastChecks(
     steps.push({
       id: 'feature-docs',
       name: '功能目录参考页校验',
-      kind: 'exec',
-      command: 'pnpm',
-      args: ['features:docs:check'],
+      kind: 'feature-docs',
       fixHint: 'pnpm features:docs（或 pnpm docs:sync），然后同步提交 docs 子模块',
     });
   }
@@ -316,9 +349,9 @@ export function planFastChecks(
       steps.push({
         id: 'typecheck-packages',
         name: 'TypeScript 类型检查（packages）',
-        kind: 'exec',
-        command: 'pnpm',
-        args: ['-r', '--filter', './packages/*', '--no-bail', 'typecheck'],
+        kind: 'typecheck-packages',
+        touchedPackages: [...touchedPackages].sort(),
+        fullPackagesTypecheck: touchedSharedConfig || touchedWeqbot,
         fixHint: '修复 packages/* 的类型报错后重试',
       });
       touchedDesktopNode = true;
@@ -329,9 +362,11 @@ export function planFastChecks(
       steps.push({
         id: 'typecheck-desktop-node',
         name: 'TypeScript 类型检查（desktop-node）',
-        kind: 'exec',
-        command: 'pnpm',
-        args: ['--filter', '@weq/desktop', 'typecheck:node'],
+        kind: 'typecheck-tsc',
+        project: 'apps/desktop/tsconfig.node.json',
+        fastDesktopBuildInfo: 'apps/desktop/out/types-node/tsconfig.node.fast.tsbuildinfo',
+        fallbackCommand: 'pnpm',
+        fallbackArgs: ['--filter', '@weq/desktop', 'typecheck:node'],
         fixHint: '修复 apps/desktop 主进程/预加载类型报错',
       });
     }
@@ -339,9 +374,12 @@ export function planFastChecks(
       steps.push({
         id: 'typecheck-desktop-web',
         name: 'TypeScript 类型检查（desktop-web）',
-        kind: 'exec',
-        command: 'pnpm',
-        args: ['--filter', '@weq/desktop', 'typecheck:web'],
+        kind: 'typecheck-tsc',
+        project: 'apps/desktop/tsconfig.web.json',
+        fastDesktopBuildInfo: 'apps/desktop/out/types-web/tsconfig.web.fast.tsbuildinfo',
+        maxOldSpaceMb: 4096,
+        fallbackCommand: 'pnpm',
+        fallbackArgs: ['--filter', '@weq/desktop', 'typecheck:web'],
         fixHint: '修复 apps/desktop 渲染层类型报错',
       });
     }
@@ -349,9 +387,10 @@ export function planFastChecks(
       steps.push({
         id: 'typecheck-web',
         name: 'TypeScript 类型检查（web）',
-        kind: 'exec',
-        command: 'pnpm',
-        args: ['--filter', '@weq/web', 'typecheck'],
+        kind: 'typecheck-tsc',
+        project: 'apps/web/tsconfig.server.json',
+        fallbackCommand: 'pnpm',
+        fallbackArgs: ['--filter', '@weq/web', 'typecheck'],
         fixHint: '修复 apps/web 服务端类型报错',
       });
     }
@@ -625,12 +664,36 @@ export function parseCliArgs(argv) {
   };
 }
 
-function runCommandAsync(command, args, cwd, { quiet = false, buffered = false, signal } = {}) {
+function resolveNpmExecPath() {
+  if (process.env.npm_execpath && !/\.cmd$/i.test(process.env.npm_execpath)) {
+    return process.env.npm_execpath;
+  }
+  try {
+    const found = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['pnpm'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line && !/\.cmd$/i.test(line));
+    return found || '';
+  } catch {
+    return '';
+  }
+}
+
+function runCommandAsync(
+  command,
+  args,
+  cwd,
+  { quiet = false, buffered = false, signal, env } = {},
+) {
   const started = Date.now();
   const capture = quiet || buffered;
   return new Promise((resolvePromise) => {
     const child = spawn(command, args, {
       cwd,
+      env: env ?? process.env,
       stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
       shell: process.platform === 'win32' && command === 'pnpm',
     });
@@ -668,6 +731,9 @@ function runCommandAsync(command, args, cwd, { quiet = false, buffered = false, 
 }
 
 async function runStep(step, cwd, { quiet = false, buffered = false, signal } = {}) {
+  if (step.kind === 'noop') {
+    return { ok: true, seconds: '0.0', aborted: false, output: '' };
+  }
   if (step.kind === 'dress-manifest') {
     const started = Date.now();
     try {
@@ -688,7 +754,208 @@ async function runStep(step, cwd, { quiet = false, buffered = false, signal } = 
       };
     }
   }
-  return runCommandAsync(step.command, step.args, cwd, { quiet, buffered, signal });
+  if (step.kind === 'biome') {
+    const inv = resolveBiomeInvocation(cwd, step.args);
+    return runCommandAsync(inv.command, inv.args, cwd, { quiet, buffered, signal });
+  }
+  if (step.kind === 'settings-docs') {
+    const inv = resolveTsxInvocation(
+      cwd,
+      ['scripts/sync-settings-docs.ts', '--check'],
+      ['settings:docs:check'],
+    );
+    return runCommandAsync(inv.command, inv.args, cwd, { quiet, buffered, signal });
+  }
+  if (step.kind === 'feature-docs') {
+    const cli = resolveNodeScript(cwd, 'node_modules/tsx/dist/cli.mjs');
+    if (!cli) {
+      return runCommandAsync('pnpm', ['features:docs:check'], cwd, { quiet, buffered, signal });
+    }
+    const started = Date.now();
+    const results = await Promise.all([
+      runCommandAsync(process.execPath, [cli, 'scripts/sync-feature-docs.ts', '--check'], cwd, {
+        quiet: true,
+        buffered: true,
+        signal,
+      }),
+      runCommandAsync(process.execPath, [cli, '--test', 'scripts/sync-feature-docs.test.ts'], cwd, {
+        quiet: true,
+        buffered: true,
+        signal,
+      }),
+    ]);
+    const ok = results.every((r) => r.ok);
+    const aborted = results.some((r) => r.aborted);
+    const output = results
+      .map((r) => r.output)
+      .filter(Boolean)
+      .join('\n');
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    if (ok && !quiet && !buffered && output) console.log(output);
+    return { ok, seconds, status: ok ? 0 : 1, signal: null, aborted, output };
+  }
+  if (step.kind === 'typecheck-tsc') {
+    const inv = resolveTscArgs(cwd, step.project, {
+      fastDesktopBuildInfo: step.fastDesktopBuildInfo,
+      maxOldSpaceMb: step.maxOldSpaceMb,
+    });
+    if (!inv) {
+      return runCommandAsync(step.fallbackCommand, step.fallbackArgs, cwd, {
+        quiet,
+        buffered,
+        signal,
+      });
+    }
+    if (step.fastDesktopBuildInfo) {
+      mkdirSync(dirname(resolve(cwd, step.fastDesktopBuildInfo)), { recursive: true });
+    }
+    return runCommandAsync(inv.command, inv.args, cwd, { quiet, buffered, signal });
+  }
+  if (step.kind === 'typecheck-packages') {
+    const tscBin = resolveNodeScript(cwd, 'node_modules/typescript/bin/tsc');
+    if (step.fullPackagesTypecheck || !tscBin) {
+      return runCommandAsync(
+        'pnpm',
+        ['-r', '--filter', './packages/*', '--no-bail', 'typecheck'],
+        cwd,
+        { quiet, buffered, signal },
+      );
+    }
+    const pkgDirs = resolveAffectedPackageDirs(cwd, step.touchedPackages ?? []);
+    if (pkgDirs.length === 0) {
+      return { ok: true, seconds: '0.0', aborted: false, output: '' };
+    }
+    const started = Date.now();
+    const limit = Math.min(4, pkgDirs.length);
+    const pkgResults = new Array(pkgDirs.length);
+    let nextIndex = 0;
+    const worker = async () => {
+      while (true) {
+        if (signal?.aborted) return;
+        const idx = nextIndex++;
+        if (idx >= pkgDirs.length) return;
+        const pkgDir = pkgDirs[idx];
+        pkgResults[idx] = {
+          pkgDir,
+          res: await runCommandAsync(
+            process.execPath,
+            [tscBin, '--noEmit', '-p', `${pkgDir}/tsconfig.json`],
+            cwd,
+            { quiet: true, buffered: true, signal },
+          ),
+        };
+      }
+    };
+    await Promise.all(Array.from({ length: limit }, () => worker()));
+    const done = pkgResults.filter(Boolean);
+    const failed = done.filter(({ res }) => !res.ok);
+    const aborted = done.some(({ res }) => res.aborted);
+    const output = failed
+      .map(({ pkgDir, res }) => `[${pkgDir}]\n${res.output}`.trim())
+      .filter(Boolean)
+      .join('\n\n');
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    return {
+      ok: failed.length === 0 && !aborted,
+      seconds,
+      status: failed.length ? 1 : 0,
+      signal: null,
+      aborted,
+      output,
+    };
+  }
+  return runCommandAsync(step.command, step.args, step.cwd ?? cwd, {
+    quiet,
+    buffered,
+    signal,
+    env: step.env,
+  });
+}
+
+function optimizeTestSteps(steps, root, changedFiles, { baseRef, quiet = false } = {}) {
+  const vitestTargets = [];
+  for (const step of steps) {
+    if (step.id === 'test-desktop-changed') {
+      vitestTargets.push({ step, pkgDir: 'apps/desktop', pkgName: 'desktop' });
+    } else if (step.id.startsWith('test-pkg-')) {
+      const pkgName = step.id.slice('test-pkg-'.length);
+      const pkgDir = `packages/${pkgName}`;
+      if (hasVitestScript(root, pkgDir)) {
+        vitestTargets.push({ step, pkgDir, pkgName });
+      }
+    }
+  }
+
+  let selections = null;
+  if (vitestTargets.length > 0) {
+    const started = Date.now();
+    selections = selectAffectedTests(
+      root,
+      changedFiles,
+      vitestTargets.map((item) => item.pkgDir),
+      { baseRef },
+    );
+    if (!quiet) {
+      const summary = vitestTargets
+        .map((item) => formatAffectedSummary(item.pkgDir, selections.get(item.pkgDir)))
+        .join('，');
+      console.log(`  依赖筛选耗时 ${((Date.now() - started) / 1000).toFixed(2)}s（${summary}）`);
+    }
+  }
+
+  const npmExecPath = vitestTargets.length > 0 ? resolveNpmExecPath() : '';
+  const vitestEnv =
+    npmExecPath && !process.env.npm_execpath
+      ? { ...process.env, npm_execpath: npmExecPath }
+      : undefined;
+
+  return steps.map((step) => {
+    if (step.id.startsWith('test-pkg-')) {
+      const pkgName = step.id.slice('test-pkg-'.length);
+      const pkgDir = `packages/${pkgName}`;
+      if (!hasVitestScript(root, pkgDir)) {
+        return {
+          ...step,
+          command: 'pnpm',
+          args: ['--filter', `@weq/${pkgName}`, 'test'],
+        };
+      }
+    }
+    const target = vitestTargets.find((item) => item.step === step);
+    if (!target || !selections) return step;
+    const selection = selections.get(target.pkgDir);
+    if (!selection) return step;
+    if (selection.mode === 'files' && selection.files.length === 0) {
+      return {
+        ...step,
+        kind: 'noop',
+        name: `${step.name}（无受影响用例）`,
+      };
+    }
+    const vitestEntry = resolvePackageVitestEntry(root, target.pkgDir);
+    if (!vitestEntry) return step;
+    const workers = resolveVitestWorkers(target.pkgName);
+    const vitestArgs = [
+      vitestEntry,
+      'run',
+      ...(selection.mode === 'files' ? selection.files : []),
+      `--maxWorkers=${workers}`,
+      '--minWorkers=1',
+      '--bail=1',
+    ];
+    return {
+      ...step,
+      name:
+        selection.mode === 'files'
+          ? `${step.name}（${selection.files.length}/${selection.totalCount}）`
+          : `${step.name}（全包）`,
+      kind: 'exec',
+      command: process.execPath,
+      args: vitestArgs,
+      cwd: resolve(root, target.pkgDir),
+      env: vitestEnv,
+    };
+  });
 }
 
 function printStepResult(step, result, { quiet = false, buffered = false } = {}) {
@@ -835,12 +1102,13 @@ async function main() {
       if (!options.quiet) {
         console.log(`\n▶ 自动修复 Biome（${biomeStep.biomeFiles.length} 个文件）`);
       }
-      await runCommandAsync(
-        'pnpm',
-        ['exec', 'biome', 'check', '--write', '--no-errors-on-unmatched', ...biomeStep.biomeFiles],
-        repoRoot,
-        { quiet: options.quiet },
-      );
+      const inv = resolveBiomeInvocation(repoRoot, [
+        'check',
+        '--write',
+        '--no-errors-on-unmatched',
+        ...biomeStep.biomeFiles,
+      ]);
+      await runCommandAsync(inv.command, inv.args, repoRoot, { quiet: options.quiet });
     }
   }
 
@@ -892,8 +1160,12 @@ async function main() {
           );
         }
       } else {
-        // Phase 3：高核数机器并发运行工作区单测（上限 2 个包并发）
-        const phase3 = await runBatch(phases.tests, repoRoot, {
+        // Phase 3：先用静态依赖图精准筛选受影响 Vitest 文件（跳过 vitest --changed 的慢速全图转换），再按核数并发跑包
+        const testQueue = optimizeTestSteps(phases.tests, repoRoot, changedFiles, {
+          baseRef,
+          quiet: options.quiet,
+        });
+        const phase3 = await runBatch(testQueue, repoRoot, {
           quiet: options.quiet,
           concurrency: resolveTestConcurrency(),
           failFast: options.failFast,
