@@ -11,6 +11,7 @@
  */
 
 import { POKE_DETAILED_ID, parsePokeParties } from '@weq/codec';
+import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
 import {
   elementToText,
   elementsToText,
@@ -42,6 +43,7 @@ export interface OcrCacheReader {
 /** The surface of FileSearchService the helpers need (avoids service import
  *  cycles and keeps this module usable in tests with a stub). */
 export interface MediaLocator {
+  resolveLocalFile?(path: string): Promise<string | null>;
   findFile(
     timestamp: number,
     filename: string,
@@ -274,6 +276,9 @@ export function elementAiPayload(el: RenderElement): Record<string, unknown> {
   const d = el.data as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   switch (el.type) {
+    case 'file':
+      if (isChatImageFilePreview(el)) out.thumbnailDeclared = true;
+      break;
     case 'text':
     case 'at':
       out.text = str(d.textContent);
@@ -464,11 +469,20 @@ export async function mediaForElement(
   if (el.type === 'file' || el.type === 'onlineFile' || el.type === 'grayTipFileRecv') {
     out.fileName = fileName || undefined;
     out.fileSize = num(d.fileSize);
+    const imagePath = chatImageFileLocalPath(el);
+    if (imagePath) {
+      out.width = num(d.imgWidth);
+      out.height = num(d.imgHeight);
+      out.widthHeightLabel = out.width && out.height ? `${out.width}×${out.height}` : undefined;
+      if (locator.resolveLocalFile)
+        out.thumbnailPath =
+          (await locator.resolveLocalFile(imagePath).catch(() => null)) ?? undefined;
+    }
     if (fileName) {
       const hit = await locator.findFile(sendTimeSec, fileName, 'file');
       out.localPath = hit.source ?? undefined;
-      out.foundLocally = Boolean(out.localPath);
     }
+    out.foundLocally = Boolean(out.localPath || out.thumbnailPath);
     return out;
   }
   return null;

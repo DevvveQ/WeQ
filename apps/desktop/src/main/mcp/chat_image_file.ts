@@ -1,5 +1,6 @@
 import { getAppContext } from '../context/app_context';
 import { resolveOcrChatImageFile } from '../media_protocol';
+import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
 
 export async function chatImageFileForTool(target: {
   kind: 'c2c' | 'group';
@@ -21,8 +22,21 @@ export async function chatImageFileForTool(target: {
   check();
   if (!row || ('targetGroupCode' in row ? row.targetGroupCode : row.targetUid) !== conv)
     return { ...target, found: false };
-  const pic = row.elements.filter((element) => element.type === 'pic')[imageIndex];
-  if (!pic || Number(pic.data.subType) === 1) return { ...target, found: false };
+  const pic = row.elements.filter(
+    (element) => element.type === 'pic' || isChatImageFilePreview(element),
+  )[imageIndex];
+  if (!pic || (pic.type === 'pic' && Number(pic.data.subType) === 1))
+    return { ...target, found: false };
+  if (pic.type === 'file') {
+    const path = chatImageFileLocalPath(pic);
+    if (!path) return { ...target, found: false };
+    const localPath = await services.fileResource.resolveLocalFile(path).catch(() => null);
+    check();
+    return localPath
+      ? { ...target, found: true, localPath, variant: 'thumbnail', sourceKind: 'file' }
+      : { ...target, found: false };
+  }
+  if (pic.type !== 'pic') return { ...target, found: false };
   const { data } = pic;
   const query = new URLSearchParams({
     name: String(data.fileName ?? ''),
