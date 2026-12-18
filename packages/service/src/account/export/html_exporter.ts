@@ -635,15 +635,16 @@ function buildDressCss(manifest: DressExportManifest): string {
   }
 
   if (manifest.widgets.length > 0) {
-    // 挂件几何与聊天页保持一致（chat.css 的 .weq-avatar-pendant-img）：60×60，中心对齐
-    // 36px 头像中心再上移 4px。头像位于 .msg 内容盒左上角（me 时右上角），换算成绝对定位：
-    //   垂直 top = 18 - 4 - 30 = -16px
-    //   水平 left(right) = 18 - 30 = -12px
+    // 导出素材来自 aio_50.png（100×118）或首帧（250×295），均为 50:59。
+    // 对照 Android QQ 9.3.90 (VasPendantResourceFetcher.d + QQProAvatarLayerImageView$onDraw$1)：
+    // 头像槽 Rect(5, 14, 45, 54)（40×40）相对 36px .ava 换算：
+    //   width = 36 × 50/40 = 45px，height = 36 × 59/40 = 53.1px
+    //   left(right) = -36 × 5/40 = -4.5px，top = -36 × 14/40 = -12.6px
     rules.push(
       `.msg{position:relative}`,
-      `.msg .widget{position:absolute;z-index:2;width:60px;height:60px;left:-12px;top:-16px;` +
+      `.msg .widget{position:absolute;z-index:2;width:45px;height:53.1px;left:-4.5px;top:-12.6px;` +
         `pointer-events:none;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.25))}`,
-      `.msg.me .widget{left:auto;right:-12px}`,
+      `.msg.me .widget{left:auto;right:-4.5px}`,
     );
   }
 

@@ -9598,7 +9598,8 @@ html[data-theme='dark'] .weq-decoration-card-preview {
   max-width: 100%;
 }
 
-/* 转发头像挂件：叠加层是绝对定位，需要祖先可见 + 可定位；挂件略大于 32px 头像。 */
+/* 转发头像挂件：叠加层是绝对定位，需要祖先可见 + 可定位；尺寸由 chat.css 的百分比规则
+ * 随宿主头像（转发 32px / 编辑预览 40px）自动换算，不再硬编码 px。 */
 .weq-forward-avatar {
   position: relative;
 }
@@ -9607,13 +9608,8 @@ html[data-theme='dark'] .weq-decoration-card-preview {
   overflow: visible;
 }
 
-.weq-forward-avatar img {
+.weq-forward-avatar img:not(.weq-avatar-pendant-img) {
   border-radius: 50%;
-}
-
-.weq-forward-avatar .weq-avatar-pendant-img {
-  width: 48px;
-  height: 48px;
 }
 
 /* ---- 合并转发深色模式 ---- inline multiMsg preview bubble + the floating
@@ -11788,18 +11784,17 @@ html[data-theme='dark'] .weq-provider-modal {
 }
 
 /*
- * 挂件层。素材（faceAddon newPreview2.png，430×430，APNG）是一条绕圈跳跃的鲸鱼——
- * 头像该落在**图片正中**、被鱼的运动轨迹包裹，所以挂件与头像同心即可，不要去对齐某一
- * 帧里鱼的位置（那是动的，对了也只对一帧）。挂件比头像大一圈，留出轨迹的空间。
+ * 挂件层。素材为 newPreview1/2.png（210×210 / 430×430 正方形 APNG），
+ * 对照 QQ 装扮页 aioDressPage 的 scale(.6)：头像居于画布正中 60%。
+ * 头像占舞台 60%、挂件占 100%，两者同心且不超出舞台挤压外侧标签环。
  */
 .weq-orb.has-widget {
-  --weq-widget-scale: 1.52;
+  --weq-widget-scale: 1;
 }
 
-/* 有挂件时头像缩小，正好嵌在鲸鱼绕行的圈内。 */
 .weq-orb.has-widget .weq-orb-img {
-  width: 58%;
-  height: 58%;
+  width: 60%;
+  height: 60%;
 }
 
 .weq-orb-widget {
@@ -13403,9 +13398,8 @@ html[data-theme='dark'] .weq-provider-modal {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  /* 与下方消息拉开距离：头像挂件是 60px 的舞台、以头像中心对齐且再上移 4px，比
-     36px 的头像顶部高出 16px（见 chat.css 的 .weq-avatar-pendant）。间距小于这
-     个数，挂件就会盖到上面这行撤回 / 删除信息上。1.4rem 留出 ~6px 安全余量。 */
+  /* 与下方消息拉开距离：36px 头像的 AIO 挂件上沿高出 12.6px（预览图高出 12px，
+     见 chat.css 的 .weq-avatar-pendant）。1.4rem 留出充足余量，避免挂件盖到撤回 / 删除提示。 */
   margin-bottom: 1.4rem;
 }
 .weq-msglist-badge {
