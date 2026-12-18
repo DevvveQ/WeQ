@@ -7,6 +7,7 @@ import {
   CircleHelp,
   CircleMinus,
   RefreshCw,
+  Smartphone,
   Smile,
   SmilePlus,
   Sparkles,
@@ -146,6 +147,9 @@ function StatusForm({
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [deviceName, setDeviceName] = useState('');
+  const [devicePending, setDevicePending] = useState(false);
+  const [deviceError, setDeviceError] = useState('');
   const mounted = useRef(true);
   const running = useRef(false);
   const first = useRef<HTMLButtonElement>(null);
@@ -188,6 +192,7 @@ function StatusForm({
   );
   const selectedFace = statusFaces.find((face) => face.id === faceId);
   const mutation = trpc.account.qqWrite.onlineStatus.useMutation();
+  const deviceMutation = trpc.account.qqWrite.customDeviceName.useMutation();
   const effectiveExtended = base === 10 ? extended : 0;
   const isCustom = base === 10 && extended === 2000;
   const isBattery = effectiveExtended === BATTERY_STATUS;
@@ -244,192 +249,267 @@ function StatusForm({
       if (mounted.current) setPending(false);
     }
   }
+  const trimmedDeviceName = deviceName.trim();
+  const deviceNameLength = Array.from(trimmedDeviceName).length;
+  const deviceValid = deviceNameLength > 0 && deviceNameLength <= 32;
+  async function saveDeviceName() {
+    if (disabled || devicePending || !deviceValid || running.current) return;
+    running.current = true;
+    setDevicePending(true);
+    setDeviceError('');
+    try {
+      const binding = session.binding;
+      if (!binding) return;
+      await session.run(
+        (current) => deviceMutation.mutateAsync({ ...current, deviceName: trimmedDeviceName }),
+        refresh,
+        {
+          backgroundRefresh: true,
+          readback: async () => true,
+          readbackSuccessText: '设备名称已保存',
+        },
+      );
+    } catch (cause) {
+      if (mounted.current) setDeviceError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      running.current = false;
+      if (mounted.current) setDevicePending(false);
+    }
+  }
   return (
-    <form
-      className="weq-self-status-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-    >
-      <fieldset disabled={disabled}>
-        <label>
-          <span>在线状态</span>
-          <FormSelect
-            ref={first}
-            aria-label="在线状态"
-            className="weq-qq-write-input"
-            value={base ?? ''}
-            renderOptionIcon={baseStatusIcon}
-            onChange={(event) => {
-              updateDraft({ base: Number(event.target.value) });
-              setWeatherLoading(false);
-            }}
-          >
-            <option value="" data-placeholder disabled>
-              选择在线状态
-            </option>
-            {base !== null && !initial.statusOptions.some((option) => option.value === base) ? (
-              <option value={base} disabled>
-                未识别（{base}）
-              </option>
-            ) : null}
-            {initial.statusOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </FormSelect>
-        </label>
-        <button
-          type="button"
-          className="weq-self-status-custom-toggle"
-          aria-pressed={isCustom}
-          onClick={() => {
-            updateDraft({ base: 10, extended: isCustom ? 0 : 2000 });
-            setChoosingFace(false);
-            setWeatherLoading(false);
-          }}
-        >
-          <SmilePlus size={15} className="weq-self-status-custom-icon" aria-hidden="true" />
-          <span>自定义状态</span>
-          {isCustom ? (
-            <Check size={14} aria-hidden="true" />
-          ) : (
-            <ChevronRight size={14} aria-hidden="true" />
-          )}
-        </button>
-        {isCustom ? (
-          <div className="weq-qq-write-custom">
-            <label htmlFor={wordingId}>状态文字</label>
-            <div className="weq-qq-write-custom-line">
-              <button
-                ref={faceTrigger}
-                type="button"
-                className="weq-qq-write-face-trigger"
-                aria-label="状态表情"
-                aria-expanded={choosingFace}
-                title={selectedFace?.desc || '选择状态表情'}
-                disabled={disabled || statusFaces.length === 0}
-                onClick={() => setChoosingFace((value) => !value)}
-              >
-                {selectedFace ? (
-                  <FaceEmoji
-                    element={{ faceId: selectedFace.id, faceText: selectedFace.desc }}
-                    size={18}
-                  />
-                ) : (
-                  <Smile size={18} aria-hidden="true" />
-                )}
-                <ChevronDown size={12} aria-hidden="true" />
-              </button>
-              <input
-                id={wordingId}
-                aria-label="自定义状态文字"
-                className="weq-qq-write-input"
-                maxLength={1024}
-                value={wording}
-                onChange={(event) => updateDraft({ wording: event.target.value })}
-              />
-            </div>
-            {choosingFace ? (
-              <div
-                ref={facePicker}
-                data-weq-escape-surface
-                className="weq-qq-write-face-picker"
-                role="group"
-                aria-label="状态表情选择"
-              >
-                <FacePicker
-                  purpose="status"
-                  selectedFaceId={selectedFace?.id}
-                  onPick={(face) => {
-                    updateDraft({ faceId: face.faceId });
-                    setChoosingFace(false);
-                    faceTrigger.current?.focus();
-                  }}
-                />
-              </div>
-            ) : null}
-            {faces.error ? <p role="alert">表情读取失败：{faces.error.message}</p> : null}
-          </div>
-        ) : null}
-        {base === 10 ? (
+    <>
+      <form
+        className="weq-self-status-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <fieldset disabled={disabled}>
           <label>
-            <span>扩展在线状态</span>
+            <span>在线状态</span>
             <FormSelect
-              aria-label="扩展在线状态"
+              ref={first}
+              aria-label="在线状态"
               className="weq-qq-write-input"
-              value={extended}
-              renderOptionIcon={(value) => extendedStatusIcon(value, presetIcons)}
+              value={base ?? ''}
+              renderOptionIcon={baseStatusIcon}
               onChange={(event) => {
-                updateDraft({ extended: Number(event.target.value) });
-                setChoosingFace(false);
+                updateDraft({ base: Number(event.target.value) });
                 setWeatherLoading(false);
               }}
             >
-              <option value={0}>无扩展状态</option>
-              <option value={2000}>自定义状态</option>
-              {!presets.data?.some(({ value }) => value === BATTERY_STATUS) ? (
-                <option value={BATTERY_STATUS}>我的电量</option>
+              <option value="" data-placeholder disabled>
+                选择在线状态
+              </option>
+              {base !== null && !initial.statusOptions.some((option) => option.value === base) ? (
+                <option value={base} disabled>
+                  未识别（{base}）
+                </option>
               ) : null}
-              {!presets.data?.some(({ value }) => value === WEATHER_STATUS) ? (
-                <option value={WEATHER_STATUS}>今日天气</option>
-              ) : null}
-              {(presets.data ?? [])
-                .filter((option) => option.value !== 0 && option.value !== 2000)
-                .map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              {extended !== 0 &&
-              extended !== 2000 &&
-              extended !== BATTERY_STATUS &&
-              extended !== WEATHER_STATUS &&
-              !presets.data?.some((option) => option.value === extended) ? (
-                <option value={extended}>未识别（{extended}）</option>
-              ) : null}
+              {initial.statusOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </FormSelect>
           </label>
-        ) : null}
-        {isBattery ? (
-          <BatteryStatusFields
-            value={battery.percent}
-            charging={battery.charging}
-            onChange={(percent, charging) => {
-              dirty.current = true;
-              setBattery({ percent, charging });
+          <button
+            type="button"
+            className="weq-self-status-custom-toggle"
+            aria-pressed={isCustom}
+            onClick={() => {
+              updateDraft({ base: 10, extended: isCustom ? 0 : 2000 });
+              setChoosingFace(false);
+              setWeatherLoading(false);
+            }}
+          >
+            <SmilePlus size={15} className="weq-self-status-custom-icon" aria-hidden="true" />
+            <span>自定义状态</span>
+            {isCustom ? (
+              <Check size={14} aria-hidden="true" />
+            ) : (
+              <ChevronRight size={14} aria-hidden="true" />
+            )}
+          </button>
+          {isCustom ? (
+            <div className="weq-qq-write-custom">
+              <label htmlFor={wordingId}>状态文字</label>
+              <div className="weq-qq-write-custom-line">
+                <button
+                  ref={faceTrigger}
+                  type="button"
+                  className="weq-qq-write-face-trigger"
+                  aria-label="状态表情"
+                  aria-expanded={choosingFace}
+                  title={selectedFace?.desc || '选择状态表情'}
+                  disabled={disabled || statusFaces.length === 0}
+                  onClick={() => setChoosingFace((value) => !value)}
+                >
+                  {selectedFace ? (
+                    <FaceEmoji
+                      element={{ faceId: selectedFace.id, faceText: selectedFace.desc }}
+                      size={18}
+                    />
+                  ) : (
+                    <Smile size={18} aria-hidden="true" />
+                  )}
+                  <ChevronDown size={12} aria-hidden="true" />
+                </button>
+                <input
+                  id={wordingId}
+                  aria-label="自定义状态文字"
+                  className="weq-qq-write-input"
+                  maxLength={1024}
+                  value={wording}
+                  onChange={(event) => updateDraft({ wording: event.target.value })}
+                />
+              </div>
+              {choosingFace ? (
+                <div
+                  ref={facePicker}
+                  data-weq-escape-surface
+                  className="weq-qq-write-face-picker"
+                  role="group"
+                  aria-label="状态表情选择"
+                >
+                  <FacePicker
+                    purpose="status"
+                    selectedFaceId={selectedFace?.id}
+                    onPick={(face) => {
+                      updateDraft({ faceId: face.faceId });
+                      setChoosingFace(false);
+                      faceTrigger.current?.focus();
+                    }}
+                  />
+                </div>
+              ) : null}
+              {faces.error ? <p role="alert">表情读取失败：{faces.error.message}</p> : null}
+            </div>
+          ) : null}
+          {base === 10 ? (
+            <label>
+              <span>扩展在线状态</span>
+              <FormSelect
+                aria-label="扩展在线状态"
+                className="weq-qq-write-input"
+                value={extended}
+                renderOptionIcon={(value) => extendedStatusIcon(value, presetIcons)}
+                onChange={(event) => {
+                  updateDraft({ extended: Number(event.target.value) });
+                  setChoosingFace(false);
+                  setWeatherLoading(false);
+                }}
+              >
+                <option value={0}>无扩展状态</option>
+                <option value={2000}>自定义状态</option>
+                {!presets.data?.some(({ value }) => value === BATTERY_STATUS) ? (
+                  <option value={BATTERY_STATUS}>我的电量</option>
+                ) : null}
+                {!presets.data?.some(({ value }) => value === WEATHER_STATUS) ? (
+                  <option value={WEATHER_STATUS}>今日天气</option>
+                ) : null}
+                {(presets.data ?? [])
+                  .filter((option) => option.value !== 0 && option.value !== 2000)
+                  .map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                {extended !== 0 &&
+                extended !== 2000 &&
+                extended !== BATTERY_STATUS &&
+                extended !== WEATHER_STATUS &&
+                !presets.data?.some((option) => option.value === extended) ? (
+                  <option value={extended}>未识别（{extended}）</option>
+                ) : null}
+              </FormSelect>
+            </label>
+          ) : null}
+          {isBattery ? (
+            <BatteryStatusFields
+              value={battery.percent}
+              charging={battery.charging}
+              onChange={(percent, charging) => {
+                dirty.current = true;
+                setBattery({ percent, charging });
+              }}
+            />
+          ) : null}
+          {isWeather ? (
+            <WeatherStatusFields
+              binding={binding}
+              draft={weather}
+              onChange={(patch) => {
+                dirty.current = true;
+                setWeather((current) => ({ ...current, ...patch }));
+              }}
+              loading={weatherLoading}
+              onLoading={setWeatherLoading}
+            />
+          ) : null}
+        </fieldset>
+        {presets.error ? <p role="alert">扩展状态读取失败：{presets.error.message}</p> : null}
+        {error ? <p role="alert">{error}</p> : null}
+        <footer>
+          <button
+            type="submit"
+            className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
+            aria-label="保存在线状态"
+            title="保存在线状态"
+            disabled={disabled || !valid}
+          >
+            <Check size={14} aria-hidden="true" />
+            <span>保存</span>
+          </button>
+        </footer>
+      </form>
+      <section className="weq-status-device" aria-label="设备名称设置">
+        <div className="weq-status-device-title">
+          <span className="weq-status-device-icon" aria-hidden="true">
+            <Smartphone size={15} />
+          </span>
+          <div>
+            <strong>自定义设备名称</strong>
+            <small>显示在 QQ 在线状态中的设备名</small>
+          </div>
+        </div>
+        <div className="weq-status-device-line">
+          <input
+            aria-label="自定义设备名称"
+            className="weq-qq-write-input"
+            maxLength={32}
+            placeholder="例如：iPhone 15 Pro"
+            value={deviceName}
+            disabled={disabled || devicePending}
+            onChange={(event) => {
+              setDeviceName(event.target.value);
+              setDeviceError('');
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void saveDeviceName();
             }}
           />
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
+            aria-label="保存自定义设备名称"
+            title="保存设备名称"
+            disabled={disabled || devicePending || !deviceValid}
+            onClick={() => void saveDeviceName()}
+          >
+            <Check size={14} aria-hidden="true" />
+            <span>保存</span>
+          </button>
+        </div>
+        {deviceError ? (
+          <p role="alert" className="weq-status-device-error">
+            {deviceError}
+          </p>
         ) : null}
-        {isWeather ? (
-          <WeatherStatusFields
-            binding={binding}
-            draft={weather}
-            onChange={(patch) => {
-              dirty.current = true;
-              setWeather((current) => ({ ...current, ...patch }));
-            }}
-            loading={weatherLoading}
-            onLoading={setWeatherLoading}
-          />
-        ) : null}
-      </fieldset>
-      {presets.error ? <p role="alert">扩展状态读取失败：{presets.error.message}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
-      <footer>
-        <button
-          type="submit"
-          className="weq-set-btn weq-set-btn-primary weq-set-btn-sm"
-          aria-label="保存在线状态"
-          title="保存在线状态"
-          disabled={disabled || !valid}
-        >
-          <Check size={14} aria-hidden="true" />
-          <span>保存</span>
-        </button>
-      </footer>
-    </form>
+      </section>
+    </>
   );
 }
