@@ -3045,9 +3045,12 @@ function conversationPreviewNodes(conversation: Conversation): PreviewNode[] {
   if (recalled && !hasRichNodes) return [{ t: 'text', text: conversation.lastMessage.body }];
 
   // 富节点（文本 + 表情）优先；没有就把纯文本包成单个文本节点，渲染路径统一。
-  const body: PreviewNode[] = hasRichNodes
+  const rawBody: PreviewNode[] = hasRichNodes
     ? conversation.lastMessage.previewNodes!
     : [{ t: 'text', text: conversation.lastMessage.body }];
+  const body: PreviewNode[] = recalled
+    ? [{ t: 'text' as const, text: '[已撤回] ' }, ...rawBody]
+    : rawBody;
 
   // 群聊前缀「昵称：」只用于普通成员消息；系统灰条（入群 / 退群 / 禁言 / 戳一戳
   // …）只显示内容本身，前面不加发送者昵称。
@@ -3058,8 +3061,7 @@ function conversationPreviewNodes(conversation: Conversation): PreviewNode[] {
       ? `${conversation.lastMessage.senderDisplayName}：`
       : '';
 
-  const content = prefix ? [{ t: 'text' as const, text: prefix }, ...body] : body;
-  return recalled ? [{ t: 'text' as const, text: '[已撤回] ' }, ...content] : content;
+  return prefix ? [{ t: 'text' as const, text: prefix }, ...body] : body;
 }
 
 /** 预览节点 → React：文本原样输出，表情画成图（与聊天区同一个 FaceEmoji）。 */
