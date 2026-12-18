@@ -378,14 +378,14 @@ export function normalizeGroupEventsConfig(raw: unknown): GroupEventsConfig {
     p.textProviderRef == null
       ? { useDefault: true }
       : (normalizeModelSelection(p.textProviderRef) ?? { useDefault: true });
-  const raw = p as Partial<GroupEventsConfig> & { imageProviderRef?: unknown };
+  const legacyConfig = p as Partial<GroupEventsConfig> & { imageProviderRef?: unknown };
   let imageProviderId =
     typeof p.imageProviderId === 'string' && p.imageProviderId.trim()
       ? p.imageProviderId.trim()
       : null;
   // 兼容旧版保存的 agentLab 生图模型引用，按迁移时生成的稳定 ID 对应。
-  if (!imageProviderId && raw.imageProviderRef != null) {
-    const legacy = normalizeModelSelection(raw.imageProviderRef);
+  if (!imageProviderId && legacyConfig.imageProviderRef != null) {
+    const legacy = normalizeModelSelection(legacyConfig.imageProviderRef);
     if (legacy && !isDefaultModelSelection(legacy))
       imageProviderId = legacyImageProviderId(legacy.providerId, legacy.model);
   }
