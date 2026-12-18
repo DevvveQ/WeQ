@@ -16,6 +16,7 @@ import {
 } from '../src/renderer/src/components/ChatMediaGallery.shared';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
 import { chatImageGridAt } from '../src/renderer/src/lib/chatMediaSize';
+import { MessageImageContext } from '../src/renderer/src/lib/messageImageContext';
 import { MarketFaceLightbox } from '../src/renderer/src/components/MarketFaceLightbox';
 import { openMarketFaceLightbox } from '../src/renderer/src/state/marketFaceLightbox';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
@@ -723,8 +724,7 @@ it('聊天预览按需生成，打开后跟随消息更新，关闭后停止计�
   expect(host.textContent).toBe('3:0');
 });
 
-it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文件', () => {
-  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文件', async () => {
   const pic = { type: 'pic', data: { fileToken: 'pic', fileName: 'ordinary.png' } };
   const file = {
     type: 'file',
@@ -759,7 +759,7 @@ it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文�
   });
   expect(items[1]!.saveLabel).toBe('保存原文件');
   expect(items[1]!.ocr).toBeNull();
-  act(() =>
+  await act(async () =>
     root.render(
       h(
         ChatMediaGallery,
@@ -768,7 +768,11 @@ it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文�
           conv: '42',
           kind: 'group',
         },
-        h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+        h(
+          MessageImageContext.Provider,
+          { value: true },
+          h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+        ),
       ),
     ),
   );
