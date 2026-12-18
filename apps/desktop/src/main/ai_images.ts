@@ -15,6 +15,10 @@ import { getAppContext } from './context/app_context';
 import { resolveChatImageFile, resolveOcrChatImageFile } from './media_protocol';
 import { prefilterAutomaticOcr } from './ocr/prefilter';
 import { resolveLocalOcrModel, runLocalOcr } from './ocr/local';
+import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
+import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
+import { mediaElementFromRenderElement } from '@weq/service';
+import { cachedChatFileThumbnail } from './chat_file_thumbnail';
 import { imageMetadata } from './image_processor';
 
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -180,9 +184,42 @@ function processor(): AiImageProcessor {
         ? await svc.msgs.getGroupMessageById(ref.conv, BigInt(ref.msgId))
         : await svc.msgs.getC2cMessageById(ref.conv, BigInt(ref.msgId));
     check(signal);
-    const pic = row?.elements.filter((el) => el.type === 'pic')[ref.index];
-    if (!image.media && (!row || !pic || pic.type !== 'pic'))
+    const pic = row?.elements.filter((el) => el.type === 'pic' || isChatImageFilePreview(el))[
+      ref.index
+    ];
+    if (!image.media && (!row || !pic || (pic.type !== 'pic' && pic.type !== 'file')))
       throw new Error('消息中未找到这张图片');
+    if (pic?.type === 'file') {
+      const data = pic.data;
+      const declared = chatImageFileLocalPath(pic);
+      const key = chatFileThumbnailCacheKey(
+        String(getAppContext().account?.context?.uin ?? ''),
+        data.fileToken,
+        data.fileName,
+        declared,
+      );
+      const local = declared
+        ? await svc.fileResource.resolveLocalFile(declared).catch(() => null)
+        : null;
+      check(signal);
+      if (local) return { path: local, online: undefined, key, variant: 'thumb' as const };
+      if (offlineOnly || !data.fileToken)
+        return { path: null, online: undefined, key, variant: 'thumb' as const };
+      const path = await cachedChatFileThumbnail({
+        cacheDir: boot.userConfig.cacheDir('media'),
+        identity: [getAppContext().account?.context?.uin, ref.msgId, data.fileToken, data.fileName],
+        signal: signal ?? AbortSignal.timeout(12_000),
+        check: () => check(signal),
+        resolveUrl: () =>
+          svc.mediaUrl.resolveFileThumbnailUrl(
+            ref.kind,
+            Number(ref.conv) || 0,
+            mediaElementFromRenderElement(pic),
+            data.fileName,
+          ),
+      });
+      return { path, online: undefined, key, variant: 'thumb' as const };
+    }
     const d: Record<string, unknown> = image.media
       ? {
           ...image.media,

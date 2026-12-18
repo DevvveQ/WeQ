@@ -26,6 +26,8 @@ import {
 } from '@weq/db';
 import { listSettings } from '@weq/service/settings-catalog';
 import { assertMessageRegexPattern } from '@weq/service/regex-search-pattern';
+import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
+import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { dressKind } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../context/app_context';
@@ -5503,7 +5505,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'analyze_chat_image',
     description:
-      '读取指定聊天消息的真实图片并分析内容。遵循 WeQ 助手的图片处理偏好及默认视觉模型；视觉不可用时回退 OCR，最终失败会明确返回未能读取。imageIndex 从 0 开始；question 可指定需要查看的细节。同图同问题复用结果；仅在用户明确要求重新分析时设置 refresh。',
+      '读取指定聊天消息的真实图片并分析内容。文件图片可用已验证的本机缩略图，遵循 WeQ 助手的图片处理偏好及默认视觉模型；视觉不可用时回退本地 OCR，最终失败会明确返回未能读取。imageIndex 从 0 开始；question 可指定需要查看的细节。同图同问题复用结果；仅在用户明确要求重新分析时设置 refresh。',
     input: z.object({
       kind: z.enum(['c2c', 'group']),
       conv: z.string().min(1),
@@ -5583,10 +5585,10 @@ export const AI_TOOLS: AiTool[] = [
     name: 'ocr_image_text',
     description:
       '识别聊天图片或本机图片文件（path，仅限本地模型）中的文字；只读，优先复用缓存并遵循全局预筛图设置（refresh=true 时强制重识）。' +
-      'engine 默认 auto（在线优先、本地兜底），也可指定 online/local；返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
+      '普通图片 engine 默认 auto（在线优先、本地兜底）；文件图片仅用已验证的本机缩略图走本地 OCR。返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
     externalDescription:
       '识别聊天消息图片中的文字（按 kind + conv + msgId + 可选 imageIndex 定位）；只读，优先复用缓存并遵循全局预筛图设置（refresh=true 时强制重识）。' +
-      'engine 默认 auto（在线优先、本地兜底），也可指定 online/local；返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
+      '普通图片 engine 默认 auto（在线优先、本地兜底）；文件图片仅用已验证的本机缩略图走本地 OCR。返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).optional().describe('会话类型（数据线设备 uid 也按 c2c）'),
       conv: z.string().optional().describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
@@ -5658,6 +5660,7 @@ export const AI_TOOLS: AiTool[] = [
       let fileName = '';
       let picMd5 = '';
       let downloadQuery: URLSearchParams | undefined;
+      let fileImage = false;
 
       if (!path) {
         if (!kind || !conv || !msgId) {
@@ -5682,9 +5685,7 @@ export const AI_TOOLS: AiTool[] = [
             hint: '本地消息表里没有这条消息（msgId 不在该会话/库中）。',
           };
         }
-        const pics = row.elements.filter(
-          (el): el is Extract<RenderElement, { type: 'pic' }> => el.type === 'pic',
-        );
+        const pics = row.elements.filter((el) => el.type === 'pic' || isChatImageFilePreview(el));
         if (pics.length === 0) {
           return {
             ok: false,
@@ -5707,31 +5708,50 @@ export const AI_TOOLS: AiTool[] = [
             error: `这条消息只有 ${pics.length} 张图，imageIndex=${index} 超出范围。`,
           };
         }
-        const isEmoji = Number(pic.data.subType) === 1;
-        fileName = String(pic.data.fileName ?? '');
-        picMd5 = String(pic.data.md5 ?? '');
-        // 本地那条腿：本机媒体缓存里找原图，找不到退而求其次用缩略图（尺寸小一档，
-        // 精度差些但总比没有强）；发送时间用来定位月份目录。
-        const hit = fileName
-          ? await svc.fileSearch.findFile(Number(row.sendTime), fileName, isEmoji ? 'emoji' : 'pic')
-          : { source: null, thumb: null };
-        localPath = hit.source ?? hit.thumb ?? null;
-        localVariant = hit.source ? 'original' : hit.thumb ? 'thumb' : 'unknown';
-        target = `消息 ${msgId} 里的第 ${index + 1} 张图${fileName ? `（${fileName}）` : ''}`;
-        online = {
-          peerType: kind,
-          fileToken: String(pic.data.fileToken ?? ''),
-          width: Number(pic.data.imgWidth ?? 0),
-          height: Number(pic.data.imgHeight ?? 0),
-        };
-        downloadQuery = new URLSearchParams({
-          name: fileName,
-          t: String(Number(row.sendTime)),
-          token: online.fileToken,
-          md5: picMd5,
-          orig: String(pic.data.originalUrl ?? ''),
-          recv: isEmoji ? '1' : '0',
-        });
+        const indexLabel = index + 1;
+        fileName = String((pic.data as Record<string, unknown>).fileName ?? '');
+        target = `消息 ${msgId} 里的第 ${indexLabel} 张图${fileName ? `（${fileName}）` : ''}`;
+        if (pic.type === 'file') {
+          fileImage = true;
+          const path = chatImageFileLocalPath(pic);
+          picMd5 = chatFileThumbnailCacheKey(
+            String(getAppContext().account?.context?.uin ?? ''),
+            String(pic.data.fileToken ?? ''),
+            fileName,
+            path,
+          );
+          localPath =
+            path && svc.fileResource
+              ? await svc.fileResource.resolveLocalFile(path).catch(() => null)
+              : null;
+          localVariant = 'thumb';
+        } else if (pic.type === 'pic') {
+          const isEmoji = Number(pic.data.subType) === 1;
+          picMd5 = String(pic.data.md5 ?? '');
+          const hit = fileName
+            ? await svc.fileSearch.findFile(
+                Number(row.sendTime),
+                fileName,
+                isEmoji ? 'emoji' : 'pic',
+              )
+            : { source: null, thumb: null };
+          localPath = hit.source ?? hit.thumb ?? null;
+          localVariant = hit.source ? 'original' : hit.thumb ? 'thumb' : 'unknown';
+          online = {
+            peerType: kind,
+            fileToken: String(pic.data.fileToken ?? ''),
+            width: Number(pic.data.imgWidth ?? 0),
+            height: Number(pic.data.imgHeight ?? 0),
+          };
+          downloadQuery = new URLSearchParams({
+            name: fileName,
+            t: String(Number(row.sendTime)),
+            token: online.fileToken,
+            md5: picMd5,
+            orig: String(pic.data.originalUrl ?? ''),
+            recv: isEmoji ? '1' : '0',
+          });
+        }
       }
 
       // ── 2) 排腿：auto = 在线优先 + 本地兜底；显式指定就只走那一条 ────────
@@ -5800,6 +5820,8 @@ export const AI_TOOLS: AiTool[] = [
       const legs: Array<'online' | 'local'> = [];
       if (engine === 'online') {
         if (!online) {
+          if (fileImage)
+            throw new Error('文件图片只支持本地 OCR：请把 engine 改成 local 或 auto。');
           throw new Error(
             '在线接口只能识别聊天记录里的图片（要有图片的 fileToken）：请改用 kind/conv/msgId 定位，或把 engine 改成 local。',
           );
@@ -5817,7 +5839,13 @@ export const AI_TOOLS: AiTool[] = [
         legs.push('local');
       } else {
         if (online && !blocker) legs.push('online');
-        else notes.push(blocker ?? '这张图来自本机文件，没有在线接口需要的 fileToken');
+        else
+          notes.push(
+            blocker ??
+              (fileImage
+                ? '文件图片只走本地 OCR，不把文件 token 当作图片 token。'
+                : '这张图来自本机文件，没有在线接口需要的 fileToken'),
+          );
         legs.push('local');
       }
 

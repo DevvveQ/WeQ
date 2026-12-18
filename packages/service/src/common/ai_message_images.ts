@@ -1,4 +1,5 @@
 import type { AiImageRef, AiImageOutcome } from '@weq/agentlab';
+import { isChatImageFilePreview } from '../account/message_filter';
 
 export function trainingImageText(text: string, outcomes: AiImageOutcome[]): string {
   return [
@@ -25,6 +26,7 @@ export function messageImageRefs(
     emojiPackId?: unknown;
     marketEmoticonId?: unknown;
     marketEmoticonIdHex?: unknown;
+    fileThumbLocalPath?: unknown;
   }[],
   kind: 'c2c' | 'group',
   conv: string,
@@ -33,7 +35,12 @@ export function messageImageRefs(
 ): AiImageRef[] {
   let picIndex = 0;
   return elements
-    .filter((element) => element.kind === 'pic' || element.kind === 'mface')
+    .filter(
+      (element) =>
+        element.kind === 'pic' ||
+        element.kind === 'mface' ||
+        isChatImageFilePreview({ type: element.kind, data: element }),
+    )
     .map((element, index): AiImageRef => {
       if (element.kind === 'mface') {
         const hash =
@@ -45,6 +52,8 @@ export function messageImageRefs(
           market: { pack: String(element.emojiPackId ?? ''), hash },
         };
       }
+      if (element.kind === 'file')
+        return { id: `${msgId}:${index}`, chat: { kind, conv, msgId, index: picIndex++ } };
       return {
         id: `${msgId}:${index}`,
         chat: { kind, conv, msgId, index: picIndex++ },

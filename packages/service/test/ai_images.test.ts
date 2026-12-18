@@ -704,3 +704,29 @@ it('停止图片 OCR 后，迟到结果不再推进字符进度或覆盖已停�
   expect(details?.trace?.logs?.at(-1)?.stage).toBe('已停止');
   expect(details?.trace?.logs?.some((line) => line.text.includes('[##########]'))).toBe(false);
 });
+
+it('文件图片引用与普通图片共用序号，文件不伪造图片内容 MD5', () => {
+  const refs = messageImageRefs(
+    [
+      { kind: 'pic', fileName: 'ordinary.png' },
+      {
+        kind: 'file',
+        fileName: 'sample.png',
+        fileThumbLocalPath: '::NTOSFull::/fixture/thumb.jpg',
+      },
+      { kind: 'file', fileName: 'missing.png' },
+    ],
+    'group',
+    '123',
+    '41',
+    1700000000000,
+  );
+  expect(refs).toEqual([
+    {
+      id: '41:0',
+      chat: { kind: 'group', conv: '123', msgId: '41', index: 0 },
+      media: expect.anything(),
+    },
+    { id: '41:1', chat: { kind: 'group', conv: '123', msgId: '41', index: 1 } },
+  ]);
+});

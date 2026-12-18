@@ -249,3 +249,36 @@ it('视觉调用计入当前功能，不误记为连接测试', async () => {
   );
   expect(state.globalUsage).not.toHaveBeenCalled();
 });
+
+it('文件图片助手识别只用已验证缩略图与本地 OCR，不走图片 CDN', async () => {
+  const path = join(state.root, 'file-thumb.png');
+  writeFileSync(path, png);
+  const services = state.context.services as {
+    msgs: { getC2cMessageById: () => Promise<unknown> };
+  };
+  services.msgs.getC2cMessageById = async () => ({
+    sendTime: 1700000000000,
+    elements: [
+      {
+        type: 'file',
+        data: {
+          fileName: 'sample.png',
+          fileToken: 'file-token',
+          fileThumbLocalPath: '::NTOSFull::' + path,
+          imgWidth: 32,
+          imgHeight: 32,
+        },
+      },
+    ],
+  });
+  const result = await createAccountImagePort(account).prepare({
+    feature: 'assistant',
+    text: '',
+    images: [chatImage],
+  });
+  expect(result.outcomes[0]?.status).toBe('read');
+  expect(result.text).toContain('local-a');
+  expect(state.local).toHaveBeenCalledWith(path, expect.anything(), undefined, undefined);
+  expect(state.retrieve).not.toHaveBeenCalled();
+  expect(state.online).not.toHaveBeenCalled();
+});

@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   filterModel: null as { modelId: string } | null,
   runFilter: vi.fn(),
   retrieveImage: vi.fn(),
+  resolveLocalFile: vi.fn(),
 }));
 
 // 只换掉平台能力判定：真模块里的注册表 / 缓存照旧（下面还直接 import 了 OcrResultCache）。
@@ -60,6 +61,7 @@ vi.mock('../src/main/context/app_context', () => ({
           uin === 123456n ? { uid: 'u_peer', uin: 123456n, nick: 'Peer' } : null,
       },
       fileSearch: { findFile: mocks.findFile },
+      fileResource: { resolveLocalFile: mocks.resolveLocalFile },
       chatImageOcr: { recognize: mocks.recognize },
     },
     bootstrap: {
@@ -131,6 +133,7 @@ beforeEach(() => {
   mocks.filterModel = null;
   mocks.runFilter.mockResolvedValue({ ok: true, hasText: false, modelId: 'filter' });
   mocks.retrieveImage.mockResolvedValue({ path: null, variant: 'unknown' });
+  mocks.resolveLocalFile.mockReset();
   mocks.pic = {
     type: 'pic',
     data: {
@@ -423,4 +426,34 @@ describe('ocr_image_text + 结果缓存', () => {
     expect(out.cached).toBeUndefined();
     expect(mocks.recognize).toHaveBeenCalledTimes(1);
   });
+});
+
+it('文件图片 OCR 仅使用已验证缩略图和本地模型，显式在线返回清楚原因', async () => {
+  mocks.localModel = { modelId: 'ppocr-v5-mobile', paths: {} };
+  mocks.prefilterEnabled = false;
+  mocks.resolveLocalFile.mockResolvedValue('/synthetic/thumb.jpg');
+  mocks.getGroupMessageById.mockResolvedValue({
+    sendTime: 1700000000n,
+    elements: [
+      {
+        type: 'file',
+        data: {
+          fileName: 'sample.png',
+          fileToken: 'file-token',
+          fileThumbLocalPath: '::NTOSFull::/synthetic/thumb.jpg',
+          imgWidth: 800,
+          imgHeight: 600,
+        },
+      },
+    ],
+  });
+  const result = await ocr({ kind: 'group', conv: '123', msgId: '1', engine: 'auto' });
+  expect(result).toMatchObject({ ok: true, source: 'local', text: '本地结果' });
+  expect(mocks.resolveLocalFile).toHaveBeenCalledWith('/synthetic/thumb.jpg');
+  expect(mocks.runLocalOcr).toHaveBeenCalledWith('/synthetic/thumb.jpg', mocks.localModel);
+  expect(mocks.recognize).not.toHaveBeenCalled();
+  expect(mocks.retrieveImage).not.toHaveBeenCalled();
+  await expect(ocr({ kind: 'group', conv: '123', msgId: '1', engine: 'online' })).rejects.toThrow(
+    '文件图片只支持本地 OCR',
+  );
 });

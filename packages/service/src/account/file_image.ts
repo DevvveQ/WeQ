@@ -24,6 +24,18 @@ export function chatImageFileThumbnail(
   return { ...(localPath ? { localPath } : {}), ...(cacheKey ? { cacheKey } : {}) };
 }
 
+/** 文件缩略图使用独立 64 位缓存身份，不冒充普通图片内容 MD5。 */
+export function chatFileThumbnailCacheKey(
+  accountUin: string,
+  token: string,
+  name: string,
+  path = '',
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify(['weq-file-thumb', accountUin, token, name, token ? '' : path]))
+    .digest('hex');
+}
+
 const THUMBNAIL_SIZES = new Set([64, 128, 256, 320, 384, 512, 750, 1024]);
 
 /** 私聊与群文件的缩略图参数不同；保留已签名查询串的原始编码。 */
