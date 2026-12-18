@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveSubmoduleUrl } from './check-submodules.mjs';
+import { repositoryFreeGitEnv, resolveSubmoduleUrl } from './check-submodules.mjs';
 
 const root = process.cwd();
 function git(directory, ...args) {
@@ -10,7 +10,7 @@ function git(directory, ...args) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 120_000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: repositoryFreeGitEnv(),
   }).trim();
 }
 

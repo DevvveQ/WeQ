@@ -339,7 +339,7 @@ function StatusForm({
               <div>
                 <small>展示预览</small>
                 <strong>
-                  某某某的{display.description}
+                  {display.description}
                   {display.modelShow}
                 </strong>
               </div>
