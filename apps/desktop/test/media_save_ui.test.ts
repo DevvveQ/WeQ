@@ -9,6 +9,7 @@ import { TransferActivityProvider } from '../src/renderer/src/components/Transfe
 import { mediaTransferTarget, type ActiveTransfer } from '../src/shared/transfer_progress';
 import { QqFile, QqFileImage, QqVoice } from '../src/renderer/src/components/QqMedia';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
+import { useDataSaver } from '../src/renderer/src/lib/dataSaver';
 import { GroupFileDialog } from '../src/renderer/src/components/GroupFileDialog';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import { openMediaPreview } from '../src/renderer/src/components/mediaPreviewStore.shared';
@@ -1304,11 +1305,39 @@ it('文件消息图片缺少或加载失败的缩略图回到原文件卡，不�
   const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
   expect(new URL(img.src).searchParams.get('path')).toContain('sample_750.jpg');
   await act(async () => img.dispatchEvent(new Event('error')));
+  const fallback = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+  expect(new URL(fallback.src).hostname).toBe('filethumb');
+  await act(async () => fallback.dispatchEvent(new Event('error')));
   expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
   expect(view.host.querySelector('.qq-media-image')).toBeNull();
   expect(view.host.querySelector('[aria-label="保存文件"]')).not.toBeNull();
   await view.render(
     h(QqFileImage, { data: { ...data, fileThumbLocalPath: '' }, sendTimeMs: 1, msgId: '41' }),
   );
-  expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
+  expect(new URL(view.host.querySelector<HTMLImageElement>('.qq-media-image')!.src).hostname).toBe(
+    'filethumb',
+  );
+});
+
+it('省流量不自动加载图片时，缺少本机缩略图的文件直接保留文件卡', async () => {
+  const prior = useDataSaver.getState();
+  useDataSaver.setState({
+    enabled: true,
+    behavior: { ...prior.behavior, dataSaverImageLoading: 'none' },
+  });
+  let view: Awaited<ReturnType<typeof mount>> | undefined;
+  try {
+    view = await mount(
+      h(QqFileImage, {
+        data: { fileName: 'sample.png', fileToken: 'fixture-token', fileSize: 42 },
+        sendTimeMs: 1,
+        msgId: '41',
+      }),
+    );
+    expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
+    expect(view.host.querySelector('.qq-media-image')).toBeNull();
+  } finally {
+    view?.close();
+    act(() => useDataSaver.setState(prior));
+  }
 });

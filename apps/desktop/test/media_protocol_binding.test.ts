@@ -9,7 +9,12 @@ import { handleMediaRequest } from '../src/main/media_protocol';
 import { setupImageWorker } from './support/image-worker';
 
 setupImageWorker();
-const state = vi.hoisted(() => ({ services: {} as object, root: '', chatpicRoot: '' }));
+const state = vi.hoisted(() => ({
+  services: {} as object,
+  root: '',
+  chatpicRoot: '',
+  managed: vi.fn(),
+}));
 vi.mock('../src/main/context/app_context', () => ({
   getAppContext: () => ({
     services: state.services,
@@ -25,10 +30,12 @@ vi.mock('../src/main/context/app_context', () => ({
 vi.mock('@weq/service', async (original) => ({
   ...(await original<typeof import('@weq/service')>()),
   downloadUrlToFile: async () => ({ ok: false, reason: 'synthetic' }),
+  managedMediaDownload: state.managed,
 }));
 afterEach(() => {
   if (state.root) rmSync(state.root, { recursive: true, force: true });
   state.chatpicRoot = '';
+  state.managed.mockReset();
   if (vi.isMockFunction(console.error)) console.error.mockRestore();
 });
 it('保存读取缓存期间切换来源，后续元素查找不能进入新来源', async () => {
@@ -164,4 +171,43 @@ it('灯箱先查已下载原图，只有缩略图时等到明确请求再下载�
   expect(download).not.toHaveBeenCalled();
   expect(await (await request('v=original')).text()).toBe('synthetic original');
   expect(download).toHaveBeenCalledOnce();
+});
+
+it('文件图片缺失缩略图按原消息场景补取、校验图片并复用本机缓存', async () => {
+  state.root = mkdtempSync(join(tmpdir(), 'weq-file-thumb-'));
+  const bytes = await sharp({ create: { width: 8, height: 6, channels: 3, background: '#336699' } })
+    .jpeg()
+    .toBuffer();
+  const sign = vi.fn(async () => 'https://fixture.invalid/thumb?size=750*750');
+  state.services = {
+    msgs: {
+      getRawElements: async () => ({
+        kind: 'group',
+        elements: [{ kind: 'file', fileName: 'sample.png', fileToken: 'file-token' }],
+      }),
+    },
+    mediaUrl: { resolveFileThumbnailUrl: sign },
+  };
+  state.managed.mockImplementation(async (_url: string, dest: string) => {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+    return { ok: true };
+  });
+  const url = 'weq-media://filethumb?msgId=41&name=sample.png&token=file-token&conv=123';
+  const response = await handleMediaRequest(new Request(url));
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  expect(sign).toHaveBeenCalledWith(
+    'group',
+    123,
+    expect.objectContaining({ fileToken: 'file-token' }),
+    'sample.png',
+  );
+  expect(state.managed).toHaveBeenCalledOnce();
+  expect((await handleMediaRequest(new Request(url))).status).toBe(200);
+  expect(state.managed).toHaveBeenCalledOnce();
+  expect((await handleMediaRequest(new Request(url.replace('file-token', 'wrong')))).status).toBe(
+    404,
+  );
+  expect(state.managed).toHaveBeenCalledOnce();
 });

@@ -85,7 +85,8 @@ import {
   resolveRecordedChatFile,
   resolveSavedMediaFile,
 } from './message_media_local';
-import { isMovFileName } from '@weq/service/message-filter';
+import { isMovFileName, isChatImageFileCandidate } from '@weq/service/message-filter';
+import { cachedChatFileThumbnail } from './chat_file_thumbnail';
 import { taskMessageSourceInput } from './task_message_source';
 import { observeDownload, transferIdInput } from './ipc/routers/transfer_progress';
 
@@ -882,7 +883,8 @@ export async function handleMediaRequest(
         ? 'interactive'
         : (kind === 'avatar' && query.get('v') === 'small') ||
             (kind === 'pic' && query.get('v') === 'thumb') ||
-            (kind === 'video' && query.get('v') === 'thumb')
+            (kind === 'video' && query.get('v') === 'thumb') ||
+            kind === 'filethumb'
           ? 'thumbnail'
           : 'prefetch';
     const serve = () =>
@@ -898,7 +900,7 @@ export async function handleMediaRequest(
                 ? 'video-cover'
                 : kind === 'mface' || (kind === 'pic' && query.get('recv') === '1')
                   ? 'emoji'
-                  : kind === 'pic'
+                  : kind === 'pic' || kind === 'filethumb'
                     ? 'image'
                     : kind.startsWith('dress') || kind === 'qqshow' || kind === 'redbag'
                       ? 'dress'
@@ -1392,6 +1394,70 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
           checkPlayback();
           signed.invalidate();
           return await play(videoPreviewSource(accountServices, key, sign).url);
+        }
+        case 'filethumb': {
+          const msgId = q.get('msgId') ?? '';
+          const token = q.get('token') ?? '';
+          const name = q.get('name') ?? '';
+          const conv = q.get('conv') ?? '';
+          const fwdMsgId = q.get('fwdMsgId') ?? '';
+          const fwdKind = forwardCacheKindInput.safeParse(q.get('fwdKind')).data;
+          const fwdResId = q.get('fwdResId') ?? undefined;
+          if (!msgId || !token || !name)
+            return notFound('file thumbnail needs message, token and name');
+          const accountServices = services;
+          const bootstrap = getAppContext().bootstrap;
+          if (!bootstrap) return notFound('file thumbnail cache unavailable');
+          const check = () => {
+            mediaBinding.getStore()?.();
+            if (getAppContext().services !== accountServices) throw new Error('账号数据源已切换');
+          };
+          const found = await findMediaElement(
+            msgId,
+            'file',
+            token,
+            fwdMsgId,
+            fwdKind,
+            fwdResId,
+            name,
+          );
+          check();
+          if (
+            !found ||
+            found.element.fileToken !== token ||
+            found.element.fileName !== name ||
+            !isChatImageFileCandidate({ type: 'file', data: { fileName: name } })
+          )
+            return notFound('file image not found');
+          const groupId = Number(conv) || 0;
+          const path = await cachedChatFileThumbnail({
+            cacheDir: bootstrap.userConfig.cacheDir('media'),
+            identity: [
+              getAppContext().account?.context.uin,
+              msgId,
+              token,
+              name,
+              fwdMsgId,
+              fwdKind,
+              fwdResId,
+            ],
+            signal: request.signal,
+            check,
+            resolveUrl: () =>
+              found.conv === null
+                ? accountServices.mediaUrl.resolveFileThumbnailUrlUnknownScene(
+                    groupId,
+                    found.element,
+                    name,
+                  )
+                : accountServices.mediaUrl.resolveFileThumbnailUrl(
+                    found.conv,
+                    groupId,
+                    found.element,
+                    name,
+                  ),
+          });
+          return path ? fileResponse(path) : notFound('file thumbnail not found');
         }
         case 'ptt': {
           const silk = await resolveVoiceSilk(services, {
