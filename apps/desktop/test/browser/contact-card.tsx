@@ -130,6 +130,7 @@ function Fixture() {
   );
   const [person, setPerson] = useState(sample);
   const [tab, setTab] = useState<ContactWorkspaceTab>('profile');
+  const [scrollRequest, setScrollRequest] = useState(0);
   const [preview, setPreview] = useState<{
     conversation: Conversation;
     messages: Message[];
@@ -348,6 +349,7 @@ function Fixture() {
                           type="button"
                           onClick={() => {
                             setTab('portrait');
+                            setScrollRequest((value) => value + 1);
                             setView('page');
                           }}
                         >
@@ -371,6 +373,7 @@ function Fixture() {
                             contact={target}
                             embedded
                             tab={tab}
+                            scrollRequest={scrollRequest}
                             onTabChange={setTab}
                             onClose={() => setView('closed')}
                             onPreviewChat={(person) => void openPreview(person)}

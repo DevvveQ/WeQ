@@ -1,5 +1,6 @@
 import type { SettingsTarget } from './navigation';
 import type { NotificationConversation } from '../../lib/notificationSettingsNavigation';
+import { keepElementAnchored } from '../../lib/anchorScroll';
 
 // 与 app-search.css 的淡出动画时长保持一致。
 export const SETTINGS_SEARCH_HIGHLIGHT_MS = 2000;
@@ -58,9 +59,11 @@ export function revealSetting(
   let focused: HTMLElement | null = null;
   let addedTabIndex = false;
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopAnchor: (() => void) | undefined;
   const locate = () => {
     const element = findSettingElement(root, target);
     if (!element) return;
+    observer.disconnect();
     for (
       let parent = element.parentElement;
       navigate && parent && parent !== root;
@@ -103,12 +106,15 @@ export function revealSetting(
       addedTabIndex = true;
     }
     if (navigate) {
-      element.scrollIntoView?.({ block: 'center', behavior: 'instant' });
       focused?.focus({ preventScroll: true });
       element.dispatchEvent(new Event(REVEAL_SETTING_EVENT));
+      stopAnchor = keepElementAnchored({
+        observeRoot: root,
+        getTarget: () => (element.isConnected ? element : findSettingElement(root, target)),
+        block: 'center',
+      });
     }
     onLocated?.();
-    observer.disconnect();
   };
   const observer = new MutationObserver(locate);
   observer.observe(root, {
@@ -126,6 +132,7 @@ export function revealSetting(
   locate();
   return () => {
     observer.disconnect();
+    stopAnchor?.();
     clearTimeout(highlightTimer);
     if (!highlighted) return;
     highlighted.removeAttribute('data-search-highlight');

@@ -20,6 +20,7 @@ export function ContactProfileSurface({
   onClose,
   embedded = false,
   tab,
+  scrollRequest = 0,
   onTabChange,
   onPreviewChat,
   previewContent,
@@ -28,6 +29,7 @@ export function ContactProfileSurface({
   onClose: () => void;
   embedded?: boolean;
   tab?: ContactWorkspaceTab;
+  scrollRequest?: number;
   onTabChange?: (tab: ContactWorkspaceTab) => void;
   onPreviewChat?: (contact: Contact) => void;
   previewContent?: ReactNode;
@@ -48,7 +50,7 @@ export function ContactProfileSurface({
   return (
     <ContactProfilePage
       key={contact.id}
-      {...{ contact, onClose, tab, onTabChange, onPreviewChat, previewContent }}
+      {...{ contact, onClose, tab, scrollRequest, onTabChange, onPreviewChat, previewContent }}
     />
   );
 }
@@ -56,6 +58,7 @@ function ContactProfilePage({
   contact,
   onClose,
   tab,
+  scrollRequest = 0,
   onTabChange,
   onPreviewChat,
   previewContent,
@@ -151,6 +154,7 @@ function ContactProfilePage({
                   />
                 }
                 tab={tab}
+                scrollRequest={scrollRequest}
                 onTabChange={onTabChange}
                 onNavigateAway={onClose}
                 personalityProfile={toPersonalityProfile(

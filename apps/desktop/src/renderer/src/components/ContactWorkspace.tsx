@@ -32,6 +32,7 @@ export function ContactWorkspace({
   contact,
   identityBody,
   tab,
+  scrollRequest = 0,
   onTabChange,
   onNavigateAway,
 }: {
@@ -39,6 +40,7 @@ export function ContactWorkspace({
   identityBody?: ReactNode;
   personalityProfile: PersonalityHomeProfile;
   tab?: ContactWorkspaceTab;
+  scrollRequest?: number;
   onTabChange?: (tab: ContactWorkspaceTab) => void;
   onNavigateAway: () => void;
   children?: ReactNode;
@@ -146,8 +148,9 @@ export function ContactWorkspace({
           <ProfileDisplayEntry field="anonymousQuestions" unframed>
             <ProfileDisclosure
               title="匿问我答"
+              anchor="questions"
               initiallyOpen={opened === 'questions'}
-              openRequest={openRequest}
+              openRequest={openRequest + scrollRequest}
             >
               {self ? <ProfileDisplaySettingField field="anonymousQuestions" /> : null}
               <ProfileExtrasContent uin={contact.identityValue} view="questions" />
@@ -163,7 +166,8 @@ export function ContactWorkspace({
       label={isSelf ? '我的资料分区' : '联系人详情分区'}
       sections={options}
       selected={selected}
-      scrollTarget={requested === 'portrait' ? 'portrait' : undefined}
+      scrollTarget={requested === 'portrait' || requested === 'questions' ? requested : undefined}
+      scrollRequest={scrollRequest}
       onSelect={select}
       render={panel}
     />

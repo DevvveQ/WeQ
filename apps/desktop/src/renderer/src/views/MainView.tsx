@@ -13402,6 +13402,7 @@ function MainWorkspace(): ReactElement {
                                 : null
                             }
                             contactWorkspaceTab={shell.contactWorkspaceTab}
+                            contactWorkspaceRequest={shell.contactWorkspaceRequest}
                             onContactWorkspaceTabChange={shell.setContactWorkspaceTab}
                             selectedGroupConversation={selectedGroupConversationForDetail}
                             groupWorkspaceLocation={groupWorkspaceLocation ?? undefined}

@@ -31,6 +31,7 @@ export function ChatMainContent({
   onPreviewContactChat,
   contactPreviewContent,
   contactWorkspaceTab,
+  contactWorkspaceRequest,
   onContactWorkspaceTabChange,
   selectedGroupConversation,
   contactGroupDetails,
@@ -267,6 +268,7 @@ export function ChatMainContent({
   onPreviewContactChat?: (contact: Contact) => void;
   contactPreviewContent?: React.ReactNode;
   contactWorkspaceTab?: ContactWorkspaceTab;
+  contactWorkspaceRequest?: number;
   groupWorkspaceLocation?: {
     code: string;
     section?: GroupWorkspaceTab;
@@ -333,6 +335,7 @@ export function ChatMainContent({
             contact={selectedContact}
             onClose={onBackContact}
             tab={contactWorkspaceTab}
+            scrollRequest={contactWorkspaceRequest}
             onTabChange={onContactWorkspaceTabChange}
             onPreviewChat={onPreviewContactChat}
             previewContent={contactPreviewContent}

@@ -12,6 +12,7 @@ import {
   type useGroupProfile,
 } from '../../hooks/useGroupProfile';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
+import { keepElementAnchored } from '../../lib/anchorScroll';
 import { useTabActive } from '../RetainedTabs.shared';
 import { projectGroupEssence } from '../../lib/groupEssenceProjection';
 import { GroupProfileData } from './GroupProfileData';
@@ -30,14 +31,25 @@ export function GroupWorkspace({
   fileId?: string;
 }) {
   const memberPanel = useRef<HTMLDivElement>(null);
+  const stopMemberAnchor = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopMemberAnchor.current?.(), []);
   const openMembers = useCallback(() => {
-    memberPanel.current?.scrollIntoView?.({ block: 'nearest' });
+    stopMemberAnchor.current?.();
+    stopMemberAnchor.current = keepElementAnchored({
+      getTarget: () => memberPanel.current,
+      block: 'nearest',
+    });
     memberPanel.current
       ?.querySelector<HTMLInputElement>('[aria-label="搜索群成员"]')
       ?.focus({ preventScroll: true });
   }, []);
   useEffect(() => {
-    if (section === 'members') openMembers();
+    if (section === 'members') {
+      openMembers();
+      return;
+    }
+    stopMemberAnchor.current?.();
+    stopMemberAnchor.current = null;
   }, [section, openMembers]);
   const { conversation, ownerUid } = data;
   return (

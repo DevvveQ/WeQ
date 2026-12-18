@@ -8,12 +8,14 @@ import { ContactFieldHistoryButton } from './ContactFieldHistory';
 /** 展开后才挂载，收起保留分页和草稿，同时暂停读取。 */
 export function ProfileDisclosure({
   title,
+  anchor,
   initiallyOpen = false,
   openRequest = 0,
   loading = false,
   children,
 }: {
   title: string;
+  anchor?: string;
   initiallyOpen?: boolean;
   openRequest?: number;
   loading?: boolean;
@@ -30,7 +32,7 @@ export function ProfileDisclosure({
     }
   }, [initiallyOpen, openRequest]);
   return (
-    <section className="weq-profile-disclosure">
+    <section className="weq-profile-disclosure" data-profile-anchor={anchor}>
       <div className="weq-profile-disclosure-head">
         <button
           type="button"
