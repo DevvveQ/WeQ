@@ -715,6 +715,7 @@ it('文件图片引用与普通图片共用序号，文件不伪造图片内容 
         fileThumbLocalPath: '::NTOSFull::/fixture/thumb.jpg',
       },
       { kind: 'file', fileName: 'missing.png' },
+      { kind: 'file', fileName: 'fetch.png', fileToken: 'file-token' },
     ],
     'group',
     '123',
@@ -728,5 +729,6 @@ it('文件图片引用与普通图片共用序号，文件不伪造图片内容 
       media: expect.anything(),
     },
     { id: '41:1', chat: { kind: 'group', conv: '123', msgId: '41', index: 1 } },
+    { id: '41:2', chat: { kind: 'group', conv: '123', msgId: '41', index: 2 } },
   ]);
 });

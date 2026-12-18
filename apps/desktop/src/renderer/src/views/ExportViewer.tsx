@@ -72,9 +72,12 @@ function Part({
   const path = part.path;
   if (!path) return unavailable;
   const src = mediaUrl('exportviewer', { id, path });
-  const preview = failed ? (
+  const fileImage = part.type === 'file' && part.fileImage === true;
+  const image = part.type === 'image' || (fileImage && !failed);
+  const hide = failed && !fileImage;
+  const preview = hide ? (
     unavailable
-  ) : part.type === 'image' ? (
+  ) : image ? (
     <button
       type="button"
       className="weq-ev-image"

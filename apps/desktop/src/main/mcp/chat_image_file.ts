@@ -1,8 +1,7 @@
-import { mediaElementFromRenderElement } from '@weq/service';
-import { cachedChatFileThumbnail } from '../chat_file_thumbnail';
+import { resolveChatFileThumbnail } from '../chat_file_thumbnail';
 import { getAppContext } from '../context/app_context';
 import { resolveOcrChatImageFile } from '../media_protocol';
-import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
+import { isChatImageFileTarget } from '@weq/service/message-filter';
 
 export async function chatImageFileForTool(target: {
   kind: 'c2c' | 'group';
@@ -25,39 +24,23 @@ export async function chatImageFileForTool(target: {
   if (!row || ('targetGroupCode' in row ? row.targetGroupCode : row.targetUid) !== conv)
     return { ...target, found: false };
   const pic = row.elements.filter(
-    (element) => element.type === 'pic' || isChatImageFilePreview(element),
+    (element) => element.type === 'pic' || isChatImageFileTarget(element),
   )[imageIndex];
   if (!pic || (pic.type === 'pic' && Number(pic.data.subType) === 1))
     return { ...target, found: false };
   if (pic.type === 'file') {
-    const path = chatImageFileLocalPath(pic);
-    if (!path) return { ...target, found: false };
-    const localPath = await services.fileResource.resolveLocalFile(path).catch(() => null);
-    check();
-    if (localPath)
-      return { ...target, found: true, localPath, variant: 'thumbnail', sourceKind: 'file' };
-    if (!bootstrap || !services.mediaUrl || !pic.data.fileToken) return { ...target, found: false };
-    const pathFromCache = await cachedChatFileThumbnail({
-      cacheDir: bootstrap.userConfig.cacheDir('media'),
-      identity: [account?.context?.uin, msgId, pic.data.fileToken, pic.data.fileName],
-      signal: AbortSignal.timeout(12_000),
+    const localPath = await resolveChatFileThumbnail({
+      services,
+      cacheDir: bootstrap?.userConfig.cacheDir('media'),
+      accountUin: account?.context?.uin,
+      kind,
+      conv,
+      msgId,
+      element: pic,
       check,
-      resolveUrl: () =>
-        services.mediaUrl.resolveFileThumbnailUrl(
-          kind,
-          Number(conv) || 0,
-          mediaElementFromRenderElement(pic),
-          pic.data.fileName,
-        ),
     });
-    return pathFromCache
-      ? {
-          ...target,
-          found: true,
-          localPath: pathFromCache,
-          variant: 'thumbnail',
-          sourceKind: 'file',
-        }
+    return localPath
+      ? { ...target, found: true, localPath, variant: 'thumbnail', sourceKind: 'file' }
       : { ...target, found: false };
   }
   if (pic.type !== 'pic') return { ...target, found: false };

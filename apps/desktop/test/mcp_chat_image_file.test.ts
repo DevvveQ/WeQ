@@ -106,7 +106,7 @@ it('文件图片占用同一图片序号，只返回已验证的本机缩略图'
   resolveLocalFile.mockResolvedValue(null);
   expect(await chatImageFileForTool(target)).toEqual({ ...target, found: false });
 });
-it('没有 QQ 缩略图路径的文件不占图片序号或走图片 CDN', async () => {
+it('没有 QQ 缩略图路径的文件可按原文件场景取图，不走图片 CDN', async () => {
   getGroupMessageById.mockResolvedValue({
     ...row,
     elements: [
@@ -114,6 +114,17 @@ it('没有 QQ 缩略图路径的文件不占图片序号或走图片 CDN', async
       { type: 'file', data: { fileName: 'sample.png', fileToken: 'file-token' } },
     ],
   });
+  resolveThumbnail.mockResolvedValue('https://fixture.test/thumb');
+  managed.mockResolvedValue({ ok: true });
+  const result = await chatImageFileForTool({ ...target, imageIndex: 2 });
+  expect(result).toMatchObject({ found: true, variant: 'thumbnail', sourceKind: 'file' });
+  expect(resolveThumbnail).toHaveBeenCalledWith(
+    'group',
+    123,
+    expect.objectContaining({ fileToken: 'file-token' }),
+    'sample.png',
+  );
+  expect(managed).toHaveBeenCalledOnce();
   expect(await chatImageFileForTool({ ...target, imageIndex: 3 })).toEqual({
     ...target,
     imageIndex: 3,

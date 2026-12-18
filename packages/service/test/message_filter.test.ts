@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   isChatImageFileCandidate,
   isChatImageFilePreview,
+  isChatImageFileTarget,
   chatImageFileLocalPath,
   matchesMessageFilter,
   messageCategory,
@@ -166,6 +167,9 @@ it('文件图片只生成展示候选，文件类型及原有文件分类保持�
   expect(matchesMessageFilter({ ...message, elements: [row] }, { recordType: 'media' })).toBe(true);
   expect(matchesMessageFilter({ ...message, elements: [row] }, { recordType: 'file' })).toBe(true);
   expect(isChatImageFilePreview(file('sample.png', { fileToken: 'fixture-token' }))).toBe(false);
+  expect(isChatImageFileTarget(file('sample.png', { fileToken: 'fixture-token' }))).toBe(true);
+  expect(isChatImageFileTarget(file('sample.png', { fileToken: '  ' }))).toBe(false);
+  expect(isChatImageFileTarget(file('sample.pdf', { fileToken: 'fixture-token' }))).toBe(false);
   expect(
     matchesMessageFilter({ ...message, elements: [file('sample.png')] }, { category: 'image' }),
   ).toBe(false);

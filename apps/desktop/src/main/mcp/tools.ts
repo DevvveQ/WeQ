@@ -26,8 +26,9 @@ import {
 } from '@weq/db';
 import { listSettings } from '@weq/service/settings-catalog';
 import { assertMessageRegexPattern } from '@weq/service/regex-search-pattern';
-import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
+import { chatImageFileLocalPath, isChatImageFileTarget } from '@weq/service/message-filter';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
+import { resolveChatFileThumbnail } from '../chat_file_thumbnail';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { dressKind } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../context/app_context';
@@ -5505,7 +5506,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'analyze_chat_image',
     description:
-      '读取指定聊天消息的真实图片并分析内容。文件图片可用已验证的本机缩略图，遵循 WeQ 助手的图片处理偏好及默认视觉模型；视觉不可用时回退本地 OCR，最终失败会明确返回未能读取。imageIndex 从 0 开始；question 可指定需要查看的细节。同图同问题复用结果；仅在用户明确要求重新分析时设置 refresh。',
+      '读取指定聊天消息的真实图片并分析内容。文件图片可用已验证的本机缩略图，缺失时按原文件场景补取，遵循 WeQ 助手的图片处理偏好及默认视觉模型；视觉不可用时回退本地 OCR，最终失败会明确返回未能读取。imageIndex 从 0 开始；question 可指定需要查看的细节。同图同问题复用结果；仅在用户明确要求重新分析时设置 refresh。',
     input: z.object({
       kind: z.enum(['c2c', 'group']),
       conv: z.string().min(1),
@@ -5585,10 +5586,10 @@ export const AI_TOOLS: AiTool[] = [
     name: 'ocr_image_text',
     description:
       '识别聊天图片或本机图片文件（path，仅限本地模型）中的文字；只读，优先复用缓存并遵循全局预筛图设置（refresh=true 时强制重识）。' +
-      '普通图片 engine 默认 auto（在线优先、本地兜底）；文件图片仅用已验证的本机缩略图走本地 OCR。返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
+      '普通图片 engine 默认 auto（在线优先、本地兜底）；文件图片仅用已验证的本机缩略图走本地 OCR，缺失时可按原文件场景补取。返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
     externalDescription:
       '识别聊天消息图片中的文字（按 kind + conv + msgId + 可选 imageIndex 定位）；只读，优先复用缓存并遵循全局预筛图设置（refresh=true 时强制重识）。' +
-      '普通图片 engine 默认 auto（在线优先、本地兜底）；文件图片仅用已验证的本机缩略图走本地 OCR。返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
+      '普通图片 engine 默认 auto（在线优先、本地兜底）；文件图片仅用已验证的本机缩略图走本地 OCR，缺失时可按原文件场景补取。返回 source、engine、offline、notes、text、lineCount 及可选 boxes。',
     input: z.object({
       kind: z.enum(['c2c', 'group']).optional().describe('会话类型（数据线设备 uid 也按 c2c）'),
       conv: z.string().optional().describe('私聊为对方 uid 或 QQ 号，群聊为群号'),
@@ -5685,7 +5686,7 @@ export const AI_TOOLS: AiTool[] = [
             hint: '本地消息表里没有这条消息（msgId 不在该会话/库中）。',
           };
         }
-        const pics = row.elements.filter((el) => el.type === 'pic' || isChatImageFilePreview(el));
+        const pics = row.elements.filter((el) => el.type === 'pic' || isChatImageFileTarget(el));
         if (pics.length === 0) {
           return {
             ok: false,
@@ -5720,10 +5721,16 @@ export const AI_TOOLS: AiTool[] = [
             fileName,
             path,
           );
-          localPath =
-            path && svc.fileResource
-              ? await svc.fileResource.resolveLocalFile(path).catch(() => null)
-              : null;
+          localPath = await resolveChatFileThumbnail({
+            services: svc,
+            cacheDir: toolContext().bootstrap?.userConfig.cacheDir('media'),
+            accountUin: getAppContext().account?.context?.uin,
+            kind,
+            conv: resolvedConv,
+            msgId,
+            element: pic,
+            offlineOnly: engine === 'online',
+          });
           localVariant = 'thumb';
         } else if (pic.type === 'pic') {
           const isEmoji = Number(pic.data.subType) === 1;

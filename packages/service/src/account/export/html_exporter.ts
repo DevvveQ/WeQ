@@ -27,6 +27,7 @@ import { systemFaceLabel } from '../../common/system_face_text';
  */
 
 import { statSync } from 'node:fs';
+import { isChatImageFileCandidate } from '../message_filter';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import type { MsgService } from '../msg';
@@ -464,8 +465,11 @@ function renderElement(
       const p = bundlePath(el);
       const name = escapeHtml(el.data.fileName || '文件');
       const size = el.data.fileSize ? `<small>${fmtBytes(el.data.fileSize)}</small>` : '';
-      if (p) return `<a class="file" href="${escapeHtml(p)}" download>📎 ${name} ${size}</a>`;
-      return `<span class="file ph">📎 ${name} ${size}</span>`;
+      if (!p) return `<span class="file ph">📎 ${name} ${size}</span>`;
+      const link = `<a class="file" href="${escapeHtml(p)}" download>📎 ${name} ${size}</a>`;
+      if (el.type !== 'file' || !isChatImageFileCandidate(el)) return link;
+      const img = `<img class="media"${mediaBoxStyle(el.data.imgWidth ?? 0, el.data.imgHeight ?? 0, 240, 280)} loading="lazy" src="${escapeHtml(p)}" alt="${name}" onerror="this.remove()">`;
+      return `<span class="pic-wrap">${img}${link}</span>`;
     }
     case 'reply': {
       const summary = truncate(elementsToText(el.data.origElements ?? []).trim(), 120);

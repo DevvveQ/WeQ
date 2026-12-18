@@ -15,9 +15,15 @@ const state = vi.hoisted(() => ({
   local: vi.fn(),
   find: vi.fn(),
   online: vi.fn(),
+  thumbnail: vi.fn(),
+  managed: vi.fn(),
   usage: vi.fn(),
   globalUsage: vi.fn(),
   market: vi.fn(),
+}));
+vi.mock('@weq/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@weq/service')>()),
+  managedMediaDownload: state.managed,
 }));
 vi.mock('../src/main/context/app_context', () => ({ getAppContext: () => state.context }));
 vi.mock('../src/main/media_protocol', () => ({
@@ -51,6 +57,12 @@ beforeEach(() => {
   state.find.mockResolvedValue({ source: null, thumb: null });
   state.metadata.mockResolvedValue({ width: 32, height: 32 });
   state.online.mockRejectedValue(new Error('QQ 离线'));
+  state.thumbnail.mockReset().mockResolvedValue('');
+  state.managed.mockReset().mockImplementation(async (_url: string, path: string) => {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, png);
+    return { ok: true };
+  });
   state.local.mockImplementation(async () => ({
     modelId: state.model,
     imageWidth: 32,
@@ -87,6 +99,7 @@ beforeEach(() => {
       accountConfig: { getRecord: () => ({ configId: 'fixture', qqOnline: false }) },
       fileResource: { resolveLocalFile: async (path: string) => path },
       fileSearch: { findFile: state.find },
+      mediaUrl: { resolveFileThumbnailUrl: state.thumbnail },
       emoji: { getMarketFace: state.market },
       msgs: { getC2cMessageById: async () => message },
       chatImageOcr: { recognize: state.online },
@@ -281,4 +294,32 @@ it('文件图片助手识别只用已验证缩略图与本地 OCR，不走图片
   expect(state.local).toHaveBeenCalledWith(path, expect.anything(), undefined, undefined);
   expect(state.retrieve).not.toHaveBeenCalled();
   expect(state.online).not.toHaveBeenCalled();
+});
+
+it('文件图片缺少 QQ 路径时按原消息补取，再用本地 OCR', async () => {
+  const services = state.context.services as {
+    msgs: { getC2cMessageById: () => Promise<unknown> };
+  };
+  services.msgs.getC2cMessageById = async () => ({
+    sendTime: 1700000000000,
+    elements: [{ type: 'file', data: { fileName: 'sample.png', fileToken: 'file-token' } }],
+  });
+  state.thumbnail.mockResolvedValue('https://fixture.test/thumb');
+  const port = createAccountImagePort(account);
+  const result = await port.prepare({ feature: 'assistant', text: '', images: [chatImage] });
+  expect(result.outcomes[0]?.status).toBe('read');
+  expect(result.text).toContain('local-a');
+  expect(state.thumbnail).toHaveBeenCalledWith(
+    'c2c',
+    0,
+    expect.objectContaining({ fileToken: 'file-token' }),
+    'sample.png',
+  );
+  expect(state.retrieve).not.toHaveBeenCalled();
+  expect(state.online).not.toHaveBeenCalled();
+  expect(state.local.mock.calls[0]?.[0]).toContain('/file-thumb/');
+  expect(
+    (await port.prepare({ feature: 'assistant', text: '', images: [chatImage] })).text,
+  ).toContain('local-a');
+  expect(state.thumbnail).toHaveBeenCalledOnce();
 });

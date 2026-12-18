@@ -1,5 +1,5 @@
 import type { AiImageRef, AiImageOutcome } from '@weq/agentlab';
-import { isChatImageFilePreview } from '../account/message_filter';
+import { isChatImageFileTarget } from '../account/message_filter';
 
 export function trainingImageText(text: string, outcomes: AiImageOutcome[]): string {
   return [
@@ -39,7 +39,7 @@ export function messageImageRefs(
       (element) =>
         element.kind === 'pic' ||
         element.kind === 'mface' ||
-        isChatImageFilePreview({ type: element.kind, data: element }),
+        isChatImageFileTarget({ type: element.kind, data: element }),
     )
     .map((element, index): AiImageRef => {
       if (element.kind === 'mface') {

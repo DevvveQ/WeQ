@@ -119,6 +119,16 @@ export function isChatImageFilePreview(element: ClassifiedElement): boolean {
   return Boolean(chatImageFileLocalPath(element));
 }
 
+/** 定向取图可按文件 token 补取；不让未验证的候选进入媒体网格或分页。 */
+export function isChatImageFileTarget(element: ClassifiedElement): boolean {
+  if (!isChatImageFileCandidate(element)) return false;
+  const data = element.data as Record<string, unknown> | undefined;
+  return Boolean(
+    chatImageFileLocalPath(element) ||
+      (typeof data?.fileToken === 'string' && data.fileToken.trim()),
+  );
+}
+
 function categoryOf(element: ClassifiedElement): MessageCategory {
   if (element.type === 'text' || element.type === 'at') return 'text';
   if (element.type === 'pic') return Number(element.data?.subType) === 1 ? 'emoji' : 'image';

@@ -469,3 +469,30 @@ it('嵌套过深明确提示显示限制，不丢失整份导出的可读性', a
   expect(result.total).toBe(1);
   expect(JSON.stringify(result)).toContain('嵌套层数超过查看上限');
 });
+
+it('文件图片原件可按图片展示，保留文件类型及普通文件动作', async () => {
+  const root = fixture();
+  const source = await describeViewerFile(
+    file(root, 'file-images.json', [
+      {
+        ...row(),
+        elements: [
+          { type: 'file', data: { fileName: 'sample.png', exportPath: 'media/file/sample.png' } },
+          { type: 'file', data: { fileName: 'sample.pdf', exportPath: 'media/file/sample.pdf' } },
+          {
+            type: 'onlineFile',
+            data: { fileName: 'online.png', exportPath: 'media/file/online.png' },
+          },
+        ],
+      },
+    ]),
+  );
+  const page = await readViewerPage(source, { offset: 0 });
+  expect(page.messages[0]?.parts).toMatchObject([
+    { type: 'file', text: 'sample.png', path: 'media/file/sample.png', fileImage: true },
+    { type: 'file', text: 'sample.pdf', path: 'media/file/sample.pdf' },
+    { type: 'file', text: 'online.png', path: 'media/file/online.png' },
+  ]);
+  expect(page.messages[0]?.parts[1]?.fileImage).toBeUndefined();
+  expect(page.messages[0]?.parts[2]?.fileImage).toBeUndefined();
+});
