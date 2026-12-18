@@ -96,6 +96,16 @@ export function isChatVideoAttachment(element: ClassifiedElement): boolean {
   return element.type === 'file' && isMovFileName(element.data?.fileName);
 }
 
+/** 文件名只用来识别候选；没有可读缩略图时仍按普通文件展示。 */
+export function isChatImageFileCandidate(element: ClassifiedElement): boolean {
+  const name = (element.data as Record<string, unknown> | undefined)?.fileName;
+  return (
+    element.type === 'file' &&
+    typeof name === 'string' &&
+    /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i.test(name)
+  );
+}
+
 function categoryOf(element: ClassifiedElement): MessageCategory {
   if (element.type === 'text' || element.type === 'at') return 'text';
   if (element.type === 'pic') return Number(element.data?.subType) === 1 ? 'emoji' : 'image';
