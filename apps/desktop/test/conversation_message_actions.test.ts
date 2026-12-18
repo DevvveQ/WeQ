@@ -112,7 +112,7 @@ describe('会话消息与工具菜单', () => {
       f.open();
       expect(
         [...f.host.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
-      ).toEqual(['拉取漫游消息', '会话分析', '导出聊天记录']);
+      ).toEqual(['拉取漫游消息', '幸运词', '会话分析', '导出聊天记录']);
       f.click('导出聊天记录');
       expect(f.selection().owner).toEqual({ kind: 'messages', container: 'direct:u_friend' });
     } finally {
