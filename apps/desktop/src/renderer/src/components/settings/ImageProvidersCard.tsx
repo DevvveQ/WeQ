@@ -106,8 +106,7 @@ export function ImageProvidersCard(): ReactElement {
   }
 
   function toggleCreate(): void {
-    const preferred =
-      catalog.data?.find((item) => item.recommended) ?? catalog.data?.[0];
+    const preferred = catalog.data?.find((item) => item.recommended) ?? catalog.data?.[0];
     const vendor: ImageProviderVendor = preferred?.vendor ?? 'siliconflow';
     const next: ImageProviderForm = {
       id: crypto.randomUUID(),
@@ -143,13 +142,11 @@ export function ImageProvidersCard(): ReactElement {
           ? (entry?.baseUrl ?? current.baseUrl)
           : current.baseUrl,
       name:
-        !current.name.trim() ||
-        current.name.trim() === templateDisplayName(previousEntry?.label)
+        !current.name.trim() || current.name.trim() === templateDisplayName(previousEntry?.label)
           ? templateDisplayName(entry?.label) || current.name
           : current.name,
       model:
-        !current.model.trim() ||
-        current.model.trim() === (previousEntry?.defaultModel ?? '')
+        !current.model.trim() || current.model.trim() === (previousEntry?.defaultModel ?? '')
           ? (entry?.defaultModel ?? current.model)
           : current.model,
     }));
@@ -262,7 +259,8 @@ export function ImageProvidersCard(): ReactElement {
         }
       >
         <p className="weq-set-desc">
-          用于群聊事件漫画等生图任务；仅支持 OpenAI 兼容的图片生成接口（/images/generations）。只发送提示词与尺寸。
+          用于群聊事件漫画等生图任务；仅支持 OpenAI
+          兼容的图片生成接口（/images/generations）。只发送提示词与尺寸。
         </p>
         {providers.error ? (
           <QueryError

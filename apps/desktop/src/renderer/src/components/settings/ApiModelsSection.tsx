@@ -600,9 +600,7 @@ export function ApiModelsSection(): ReactElement {
       const now = Date.now();
       const candidates: AgentLabModelConfig[] = list
         .filter(
-          (m) =>
-            !existing.has(m.id) &&
-            m.capabilities.some((capability) => capability !== 'image'),
+          (m) => !existing.has(m.id) && m.capabilities.some((capability) => capability !== 'image'),
         )
         .map((m) => ({
           ...m,

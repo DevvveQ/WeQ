@@ -3067,14 +3067,14 @@ export const bootstrapRouter = router({
     }),
 
   /** 删除一个生图服务商。 */
-  deleteImageProvider: procedure.input(z.object({ id: z.string().min(1) })).mutation(({ input }) => {
-    const cfg = requireBootstrap().userConfig;
-    const next = cfg
-      .getSettings()
-      .imageProviders.filter((provider) => provider.id !== input.id);
-    cfg.setSettings({ imageProviders: next });
-    return true;
-  }),
+  deleteImageProvider: procedure
+    .input(z.object({ id: z.string().min(1) }))
+    .mutation(({ input }) => {
+      const cfg = requireBootstrap().userConfig;
+      const next = cfg.getSettings().imageProviders.filter((provider) => provider.id !== input.id);
+      cfg.setSettings({ imageProviders: next });
+      return true;
+    }),
 
   /** 「测试」：用该配置请求一张小测试图，校验连通性与返回格式。 */
   testImageProvider: procedure

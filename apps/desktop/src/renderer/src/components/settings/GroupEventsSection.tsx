@@ -94,13 +94,10 @@ export function GroupEventsSection() {
               aria-label="群聊事件生图模型"
               value={savedImageId ?? ''}
               disabled={disabled || imageProviders.isLoading}
-              onChange={(event) =>
-                void patch({ imageProviderId: event.target.value || null })
-              }
+              onChange={(event) => void patch({ imageProviderId: event.target.value || null })}
             >
               <option value="">未选择</option>
-              {savedImageId &&
-              !imageProviderOptions.some((item) => item.id === savedImageId) ? (
+              {savedImageId && !imageProviderOptions.some((item) => item.id === savedImageId) ? (
                 <option value={savedImageId}>已保存但不可用：{savedImageId}</option>
               ) : null}
               {imageProviderOptions.map((item) => (

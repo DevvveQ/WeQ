@@ -1006,11 +1006,16 @@ export function validateWeqApiSettings(
   }
   if (api.imageProviders !== undefined)
     list(api.imageProviders, 'api.imageProviders', (row, path) => {
-      fields(
-        row,
-        path,
-        ['id', 'name', 'vendor', 'baseUrl', 'apiKey', 'model', 'createdAt', 'updatedAt'],
-      );
+      fields(row, path, [
+        'id',
+        'name',
+        'vendor',
+        'baseUrl',
+        'apiKey',
+        'model',
+        'createdAt',
+        'updatedAt',
+      ]);
       strings(row, path, ['name', 'baseUrl', 'apiKey', 'model']);
       if (!['siliconflow', 'openai', 'openai-compatible'].includes(String(row.vendor)))
         fail(`${path}.vendor`);

@@ -2343,11 +2343,11 @@ export class UserConfigService {
     // 旧版把生图模型混在 agentLab.models 里（capability 含 image）：迁移为独立生图服务商配置。
     if (s && !Object.hasOwn(s, 'imageProviders')) {
       const normalized = normalizeAgentLabSettings(s.agentLab);
-      const imageModels = normalized.models.filter((model) =>
-        model.capabilities.includes('image'),
-      );
+      const imageModels = normalized.models.filter((model) => model.capabilities.includes('image'));
       if (imageModels.length > 0) {
-        const providersById = new Map(normalized.providers.map((provider) => [provider.id, provider]));
+        const providersById = new Map(
+          normalized.providers.map((provider) => [provider.id, provider]),
+        );
         const imageProviders: ImageProviderConfig[] = [];
         for (const model of imageModels) {
           const provider = providersById.get(model.providerId);
