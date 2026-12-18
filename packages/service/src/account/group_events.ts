@@ -215,11 +215,31 @@ export interface GroupEventsJobSnapshot {
   to: number;
   /** 自动整理因超过 7 天而截断。 */
   truncated: boolean;
+  /** 正在排队等待并发槽位。 */
+  queued?: boolean;
+  /** 本次读取到的消息条数（0 表示空区间未请求模型）。 */
+  messageCount?: number;
+  /** 本次新增的事件数。 */
+  createdCount?: number;
+  /** 本次合并更新的事件数。 */
+  updatedCount?: number;
+  /** 开启自动生图且有新事件时，未能自动生成漫画的原因。 */
+  comicSkippedReason?: 'unconfigured' | 'too-many-events' | 'failed';
   startedAt: number;
   updatedAt: number;
   error?: string;
   /** 本次新增或更新的自动漫画 ID。 */
   comicId?: string;
+}
+
+export interface GroupEventsLastFailed {
+  kind: 'auto' | 'manual';
+  from: number;
+  to: number;
+  error: string;
+  gapFrom?: number | null;
+  /** 失败发生时间（unix 毫秒，旧记录可能缺失）。 */
+  at?: number;
 }
 
 export interface GroupEventsState {
@@ -229,22 +249,22 @@ export interface GroupEventsState {
   pendingGap: GroupEventsPendingGap | null;
   events: GroupEvent[];
   comics: GroupComic[];
-  lastFailed: {
-    kind: 'auto' | 'manual';
-    from: number;
-    to: number;
-    error: string;
-    gapFrom?: number | null;
-  } | null;
+  lastFailed: GroupEventsLastFailed | null;
   updatedAt: number;
 }
 
 export interface GroupEventsSummary {
   eventCount: number;
+  /** 已就绪（status === 'ready'）的漫画数量，不包含失败或未完成记录。 */
   comicCount: number;
   lastSuccessfulCheckAt: number | null;
   runningPhase: GroupEventsJobSnapshot['phase'] | null;
   failed: boolean;
+  queued: boolean;
+  hasPendingGap: boolean;
+  failedKind: 'auto' | 'manual' | null;
+  failedComicCount: number;
+  pendingComicCount: number;
 }
 
 export interface GroupEventsStateView {
@@ -257,13 +277,7 @@ export interface GroupEventsStateView {
   pendingGap: GroupEventsPendingGap | null;
   nextAutoCheckAt: number | null;
   job: GroupEventsJobSnapshot | null;
-  lastFailed: {
-    kind: 'auto' | 'manual';
-    from: number;
-    to: number;
-    error: string;
-    gapFrom?: number | null;
-  } | null;
+  lastFailed: GroupEventsLastFailed | null;
   textConfigured: boolean;
   imageConfigured: boolean;
 }
@@ -457,8 +471,33 @@ function normalizeState(raw: unknown): GroupEventsState {
         : null,
     events,
     comics,
-    lastFailed: p.lastFailed ?? null,
+    lastFailed: normalizeLastFailed(p.lastFailed),
     updatedAt: typeof p.updatedAt === 'number' ? p.updatedAt : Date.now(),
+  };
+}
+
+function normalizeLastFailed(raw: unknown): GroupEventsLastFailed | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const f = raw as Partial<GroupEventsLastFailed>;
+  if (
+    (f.kind !== 'auto' && f.kind !== 'manual') ||
+    typeof f.from !== 'number' ||
+    !Number.isFinite(f.from) ||
+    typeof f.to !== 'number' ||
+    !Number.isFinite(f.to) ||
+    typeof f.error !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    kind: f.kind,
+    from: f.from,
+    to: f.to,
+    error: f.error,
+    ...(f.gapFrom === null || (typeof f.gapFrom === 'number' && Number.isFinite(f.gapFrom))
+      ? { gapFrom: f.gapFrom }
+      : {}),
+    ...(typeof f.at === 'number' && Number.isFinite(f.at) ? { at: f.at } : {}),
   };
 }
 
@@ -862,6 +901,7 @@ export class GroupEventsService {
   getGroupSummary(groupId: string): GroupEventsSummary {
     const active = this.activeJobs.get(groupId)?.snapshot;
     const runningPhase = active?.status === 'running' ? active.phase : null;
+    const queued = Boolean(active?.status === 'running' && active.queued);
     const existing = this.stateStores.get(groupId);
     let data: GroupEventsState | null = existing?.data ?? null;
     if (!data) {
@@ -869,12 +909,25 @@ export class GroupEventsService {
       if (existsSync(path)) data = this.store(groupId).data;
     }
     const events = this.previews.get(groupId) ?? data?.events ?? [];
+    let comicCount = 0;
+    let failedComicCount = 0;
+    let pendingComicCount = 0;
+    for (const comic of data?.comics ?? []) {
+      if (comic.status === 'ready') comicCount += 1;
+      else if (comic.status === 'failed') failedComicCount += 1;
+      else if (comic.status === 'pending') pendingComicCount += 1;
+    }
     return {
       eventCount: events.length,
-      comicCount: data?.comics.length ?? 0,
+      comicCount,
       lastSuccessfulCheckAt: data?.lastSuccessfulCheckAt ?? null,
       runningPhase,
       failed: Boolean(data?.lastFailed),
+      queued,
+      hasPendingGap: Boolean(data?.pendingGap),
+      failedKind: data?.lastFailed?.kind ?? null,
+      failedComicCount,
+      pendingComicCount,
     };
   }
 
@@ -882,6 +935,8 @@ export class GroupEventsService {
     const state = this.store(groupId).data;
     const settings = this.getGroupSettings(groupId);
     const job = this.activeJobs.get(groupId)?.snapshot ?? this.lastJobs.get(groupId) ?? null;
+    const textConfigured = Boolean(this.textEndpoint());
+    const imageConfigured = Boolean(this.imageEndpoint());
     return {
       groupId,
       settings,
@@ -893,13 +948,16 @@ export class GroupEventsService {
       coverageEnd: state.coverageEnd,
       pendingGap: state.pendingGap,
       nextAutoCheckAt:
-        settings.enabled && state.lastSuccessfulCheckAt != null
+        settings.enabled &&
+        settings.autoAnalyze &&
+        textConfigured &&
+        state.lastSuccessfulCheckAt != null
           ? state.lastSuccessfulCheckAt + GROUP_EVENTS_DAY_MS
           : null,
       job,
       lastFailed: state.lastFailed,
-      textConfigured: Boolean(this.textEndpoint()),
-      imageConfigured: Boolean(this.imageEndpoint()),
+      textConfigured,
+      imageConfigured,
     };
   }
 
@@ -921,10 +979,24 @@ export class GroupEventsService {
 
   // ── 调度与并发 ────────────────────────────────────────────────────────
 
-  private async withSlot<T>(run: () => Promise<T>): Promise<T> {
+  private async withSlot<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
     while (this.runningJobs >= MAX_CONCURRENT_JOBS) {
-      await new Promise<void>((resolve) => this.slotWaiters.push(resolve));
+      signal.throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const waiter = () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        const onAbort = () => {
+          const index = this.slotWaiters.indexOf(waiter);
+          if (index >= 0) this.slotWaiters.splice(index, 1);
+          reject(signal.reason ?? new DOMException('已取消', 'AbortError'));
+        };
+        this.slotWaiters.push(waiter);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
     }
+    signal.throwIfAborted();
     this.runningJobs += 1;
     try {
       return await run();
@@ -1014,6 +1086,7 @@ export class GroupEventsService {
   private startAuto(groupId: string): Promise<GroupEventsJobSnapshot> | null {
     const settings = this.getGroupSettings(groupId);
     if (!settings.enabled || !settings.autoAnalyze) return null;
+    if (!this.textEndpoint()) return null;
     const state = this.store(groupId).data;
     const pending = this.pending.get(`auto:${groupId}`);
     if (pending) return pending;
@@ -1136,6 +1209,18 @@ export class GroupEventsService {
     return { found: false };
   }
 
+  dismissLastFailed(groupId: string): boolean {
+    const store = this.store(groupId);
+    const hadFailed = Boolean(store.data.lastFailed);
+    if (hadFailed) {
+      store.replace({ ...store.data, lastFailed: null, updatedAt: this.now() }, true);
+    }
+    if (this.lastJobs.get(groupId)?.status === 'failed') {
+      this.lastJobs.delete(groupId);
+    }
+    return hadFailed;
+  }
+
   deleteEvent(groupId: string, eventId: string): boolean {
     if (this.activeJobs.has(groupId)) throw new Error('请先等待整理完成或取消任务');
     const store = this.store(groupId);
@@ -1160,6 +1245,7 @@ export class GroupEventsService {
   ): Promise<GroupEventsJobSnapshot> {
     const startedAt = this.now();
     const signal = new AbortController();
+    const queued = this.runningJobs >= MAX_CONCURRENT_JOBS;
     const snapshot: GroupEventsJobSnapshot = {
       groupId,
       kind: spec.kind,
@@ -1171,13 +1257,31 @@ export class GroupEventsService {
       from: spec.from,
       to: spec.to,
       truncated: spec.truncated,
+      ...(queued ? { queued: true } : {}),
       startedAt,
       updatedAt: startedAt,
     };
     this.activeJobs.set(groupId, { controller: signal, snapshot });
     this.emit({ ...snapshot });
     try {
-      return await this.withSlot(() => this.analyze(groupId, spec, snapshot, signal));
+      return await this.withSlot(signal.signal, () => {
+        if (snapshot.queued) {
+          this.updateSnapshot(snapshot, { queued: false, phase: 'reading' });
+        }
+        return this.analyze(groupId, spec, snapshot, signal);
+      });
+    } catch (error) {
+      // 仅在排队阶段被取消时落到这里；不写入 lastFailed，不推进覆盖位置。
+      if (signal.signal.aborted) {
+        this.updateSnapshot(snapshot, {
+          queued: false,
+          status: 'cancelled',
+          error: '已取消',
+          partial: false,
+        });
+        return { ...snapshot };
+      }
+      throw error;
     } finally {
       if (this.activeJobs.get(groupId)?.controller === signal) this.activeJobs.delete(groupId);
     }
@@ -1215,7 +1319,14 @@ export class GroupEventsService {
       if (!hasMessages) {
         // 空区间不请求模型，仍记录成功检查与覆盖位置。
         this.completeWithoutMessages(groupId, spec);
-        this.updateSnapshot(snapshot, { status: 'completed', phase: 'saving', partial: false });
+        this.updateSnapshot(snapshot, {
+          status: 'completed',
+          phase: 'saving',
+          partial: false,
+          messageCount: 0,
+          createdCount: 0,
+          updatedCount: 0,
+        });
         return { ...snapshot };
       }
 
@@ -1225,7 +1336,11 @@ export class GroupEventsService {
       }
 
       const batches = this.splitBatches(messages);
-      this.updateSnapshot(snapshot, { phase: 'analyzing', totalBatches: batches.length });
+      this.updateSnapshot(snapshot, {
+        phase: 'analyzing',
+        totalBatches: batches.length,
+        messageCount: messages.length,
+      });
 
       const state = store.data;
       let working = state.events.map((event) => ({
@@ -1295,16 +1410,27 @@ export class GroupEventsService {
 
       // 自动生图：仅在自动整理成功且出现新事件时生成一张，手动重整不触发。
       let comicId: string | undefined;
+      let comicSkippedReason: GroupEventsJobSnapshot['comicSkippedReason'];
       if (spec.kind === 'auto') {
-        comicId = await this.maybeAutoComic(groupId, snapshot, createdIds);
+        const comicOutcome = await this.maybeAutoComic(groupId, snapshot, createdIds);
+        comicId = comicOutcome.comicId;
+        comicSkippedReason = comicOutcome.skippedReason;
       }
       this.updateSnapshot(snapshot, {
         status: 'completed',
         phase: 'saving',
         partial: false,
+        messageCount: messages.length,
+        createdCount: createdIds.size,
+        updatedCount: updatedIds.size,
         ...(comicId ? { comicId } : {}),
+        ...(comicSkippedReason ? { comicSkippedReason } : {}),
       });
-      return { ...snapshot, ...(comicId ? { comicId } : {}) };
+      return {
+        ...snapshot,
+        ...(comicId ? { comicId } : {}),
+        ...(comicSkippedReason ? { comicSkippedReason } : {}),
+      };
     } catch (error) {
       const cancelled = signal.aborted;
       const message =
@@ -1314,19 +1440,23 @@ export class GroupEventsService {
             ? error.message
             : String(error);
       this.previews.delete(groupId);
-      const current = store.data;
-      store.data = {
-        ...current,
-        lastFailed: {
-          kind: spec.kind,
-          from: spec.from,
-          to: spec.to,
-          gapFrom: spec.gapFrom,
-          error: message,
-        },
-        updatedAt: this.now(),
-      };
-      this.saveState(groupId);
+      if (!cancelled) {
+        const current = store.data;
+        const failedAt = this.now();
+        store.data = {
+          ...current,
+          lastFailed: {
+            kind: spec.kind,
+            from: spec.from,
+            to: spec.to,
+            gapFrom: spec.gapFrom,
+            error: message,
+            at: failedAt,
+          },
+          updatedAt: failedAt,
+        };
+        this.saveState(groupId);
+      }
       this.updateSnapshot(snapshot, {
         status: cancelled ? 'cancelled' : 'failed',
         error: cancelled ? '已取消' : message,
@@ -1980,12 +2110,37 @@ export class GroupEventsService {
       if (!event) throw new Error('所选事件已不存在，请重新选择');
       selected.push(event);
     }
-    const messages = await this.readGroupMessages(groupId, from, to);
-    const messagesByKey = new Map(messages.map((m) => [m.key, m]));
-    const identities = await this.resolveMemberIdentities(
-      groupId,
-      messages.map((m) => m.senderUid),
-    );
+    // 仅读取选中事件在 [from, to) 内的紧凑证据窗口，避免活跃群长区间误触 5,000 条上限。
+    const evidenceWindows: Array<{ from: number; to: number }> = [];
+    for (const event of selected) {
+      for (const ev of event.evidence) {
+        if (ev.time < from || ev.time >= to) continue;
+        const sec = Math.floor(ev.time);
+        evidenceWindows.push({ from: sec, to: Math.min(to, sec + 1) });
+      }
+    }
+    evidenceWindows.sort((a, b) => a.from - b.from || a.to - b.to);
+    const mergedWindows: Array<{ from: number; to: number }> = [];
+    for (const win of evidenceWindows) {
+      const last = mergedWindows[mergedWindows.length - 1];
+      if (last && win.from <= last.to + 300) {
+        last.to = Math.max(last.to, win.to);
+      } else {
+        mergedWindows.push({ ...win });
+      }
+    }
+    const messagesByKey = new Map<string, GroupEventMessage>();
+    const senderUids: string[] = [];
+    for (const win of mergedWindows) {
+      const batch = await this.readGroupMessages(groupId, win.from, win.to);
+      for (const m of batch) {
+        if (!messagesByKey.has(m.key)) {
+          messagesByKey.set(m.key, m);
+          senderUids.push(m.senderUid);
+        }
+      }
+    }
+    const identities = await this.resolveMemberIdentities(groupId, senderUids);
     const clippedEvents: PreparedComic['events'] = [];
     const castOrder: string[] = [];
     const codeByUid = new Map<string, string>();
@@ -2486,28 +2641,30 @@ export class GroupEventsService {
     groupId: string,
     snapshot: GroupEventsJobSnapshot,
     changedEventIds: Set<string>,
-  ): Promise<string | undefined> {
+  ): Promise<{ comicId?: string; skippedReason?: GroupEventsJobSnapshot['comicSkippedReason'] }> {
     const settings = this.getGroupSettings(groupId);
-    if (!settings.enabled || !settings.autoComic) return undefined;
-    if (!changedEventIds.size) return undefined;
-    if (!this.imageEndpoint()) return undefined;
+    if (!settings.enabled || !settings.autoComic) return {};
+    if (!changedEventIds.size) return {};
     const state = this.store(groupId).data;
     const windowStart = snapshot.from;
-    const stateEvents = this.store(groupId).data.events;
+    const stateEvents = state.events;
     const newEvents = stateEvents
       .filter((e) => changedEventIds.has(e.id))
       .filter((e) => e.evidence.some((ev) => ev.time >= windowStart))
       .sort((a, b) => a.startTime - b.startTime);
-    if (!newEvents.length) return undefined;
+    if (!newEvents.length) return {};
     const autoKey = sha1(
       newEvents
         .map((e) => e.id)
         .sort()
         .join('|'),
     );
-    if (state.comics.some((c) => c.autoKey === autoKey)) return undefined;
+    if (state.comics.some((c) => c.autoKey === autoKey)) return {};
+    if (!this.imageEndpoint()) return { skippedReason: 'unconfigured' };
     // 事件过多时不默默遗漏，留给手动选择缩减或拆页。
-    if (newEvents.length > GROUP_EVENTS_MAX_COMIC_EVENTS) return undefined;
+    if (newEvents.length > GROUP_EVENTS_MAX_COMIC_EVENTS) {
+      return { skippedReason: 'too-many-events' };
+    }
     const eventIds = newEvents.map((e) => e.id);
     try {
       this.updateSnapshot(snapshot, { phase: 'storyboard' });
@@ -2523,14 +2680,17 @@ export class GroupEventsService {
         },
         this.activeJobs.get(groupId)?.controller.signal,
       );
-      return comic.id;
+      return { comicId: comic.id };
     } catch (error) {
+      if (this.activeJobs.get(groupId)?.controller.signal.aborted) {
+        return {};
+      }
       // 生图失败不影响事件结果；记录失败漫画以便只重试生图。
       logger.warn('group-events auto comic failed', {
         event: 'group-events-auto-comic-failed',
         ...logErrorContext(error),
       });
-      return undefined;
+      return { skippedReason: 'failed' };
     }
   }
 }

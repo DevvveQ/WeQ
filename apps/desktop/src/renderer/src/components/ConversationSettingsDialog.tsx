@@ -471,17 +471,39 @@ export function ConversationSettingsDialog({
               label="实际生效状态"
               control={
                 <span className="weq-set-row-status" role="status">
-                  {groupEventsQuery?.error
-                    ? '读取失败，重新打开此窗格可重试。'
-                    : !groupEventsData
-                      ? '正在读取…'
-                      : !groupEventsData.settings.enabled
-                        ? '未启用'
-                        : !groupEventsData.textConfigured
-                          ? '已启用：未配置文本模型，暂不能整理'
-                          : groupEventsData.settings.autoComic && !groupEventsData.imageConfigured
-                            ? '已启用：未配置生图模型，仅限制生成漫画'
-                            : '已启用'}
+                  {(() => {
+                    if (groupEventsQuery?.error) return '读取失败，重新打开此窗格可重试。';
+                    if (!groupEventsData) return '正在读取…';
+                    const summary = groupEventsData.summary;
+                    const eventCount = summary?.eventCount ?? 0;
+                    if (!groupEventsData.settings.enabled) {
+                      return eventCount > 0
+                        ? `未启用（已保留 ${eventCount} 条历史事件）`
+                        : '未启用';
+                    }
+                    if (!groupEventsData.textConfigured) {
+                      return '已启用：未配置文本模型，暂不能整理';
+                    }
+                    if (summary?.runningPhase) {
+                      if (summary.queued) return '已启用：正在排队等待整理…';
+                      if (summary.runningPhase === 'storyboard') return '已启用：正在生成分镜…';
+                      if (summary.runningPhase === 'drawing') return '已启用：正在绘制漫画…';
+                      if (summary.runningPhase === 'saving') return '已启用：正在保存结果…';
+                      return '已启用：正在整理事件…';
+                    }
+                    const notes: string[] = [];
+                    if (!groupEventsData.settings.autoAnalyze) notes.push('仅手动整理');
+                    if (summary?.failed) {
+                      notes.push(
+                        summary.failedKind === 'manual' ? '上次手动整理失败' : '上次整理失败',
+                      );
+                    }
+                    if (summary?.hasPendingGap) notes.push('有待补整理区间');
+                    if (groupEventsData.settings.autoComic && !groupEventsData.imageConfigured) {
+                      notes.push('未配置生图模型，仅限制生成漫画');
+                    }
+                    return notes.length ? `已启用：${notes.join('；')}` : '已启用';
+                  })()}
                 </span>
               }
             />

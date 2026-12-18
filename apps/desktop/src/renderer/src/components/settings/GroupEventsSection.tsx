@@ -85,7 +85,9 @@ export function GroupEventsSection() {
           label="生图模型"
           desc={
             s && !s.imageConfigured
-              ? '尚未选择可用的生图模型。请先在「API 供应商」页的「生图模型」卡片中添加，缺少生图模型时只限制生成漫画，事件整理仍可使用。'
+              ? savedImageId && imageProviderOptions.some((item) => item.id === savedImageId)
+                ? '当前所选生图模型配置不完整或不可用，请在「API 供应商」页检查；仅限制生成漫画，事件整理仍可使用。'
+                : '尚未选择可用的生图模型。请先在「API 供应商」页的「生图模型」卡片中添加，缺少生图模型时只限制生成漫画，事件整理仍可使用。'
               : '仅支持 OpenAI 兼容的图片生成接口（/images/generations）。只发送角色设定、画风和分镜。'
           }
           control={

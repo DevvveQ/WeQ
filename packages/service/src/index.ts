@@ -547,6 +547,7 @@ export type {
   GroupComicCharacter,
   GroupComicPanel,
   GroupEventsState,
+  GroupEventsLastFailed,
   GroupEventsStateView,
   GroupEventsSummary,
   GroupEventsJobSnapshot,

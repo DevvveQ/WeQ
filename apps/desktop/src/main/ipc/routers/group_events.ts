@@ -169,6 +169,10 @@ export const groupEventsFeatureProcedures = {
     .input(z.object({ groupId: groupIdSchema }))
     .mutation(({ input }) => requireServices().groupEvents.retry(input.groupId)),
 
+  dismissLastFailed: procedure
+    .input(z.object({ groupId: groupIdSchema }))
+    .mutation(({ input }) => requireServices().groupEvents.dismissLastFailed(input.groupId)),
+
   deleteEvent: procedure
     .input(z.object({ groupId: groupIdSchema, eventId: z.string().min(1).max(128) }))
     .mutation(({ input }) =>
