@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -60,8 +60,14 @@ function createMultiSubmoduleFixture(t) {
 
   const runCheck = (...args) =>
     spawnSync(process.execPath, [script, ...args], { cwd: parent, encoding: 'utf8', env });
+  const runCheckWithEnv = (extraEnv, ...args) =>
+    spawnSync(process.execPath, [script, ...args], {
+      cwd: parent,
+      encoding: 'utf8',
+      env: { ...env, ...extraEnv },
+    });
 
-  return { docs, bot, parent, git, commitPointers, runCheck };
+  return { docs, bot, parent, git, commitPointers, runCheck, runCheckWithEnv };
 }
 
 test('全部子模块均已推送时校验通过', (t) => {
@@ -90,4 +96,13 @@ test('--only 只校验指定子模块，忽略其他未推送子模块', (t) => 
   assert.equal(docsOnly.status, 0, docsOnly.stderr);
   assert.match(docsOnly.stdout, /docs @/);
   assert.doesNotMatch(docsOnly.stdout, /vendor\/weqbot/);
+});
+
+test('继承 Git hook 的 GIT_DIR 时不会改写主仓裸状态或浅表', (t) => {
+  const repo = createMultiSubmoduleFixture(t);
+  repo.commitPointers(repo.docs.published, repo.bot.published);
+  const res = repo.runCheckWithEnv({ GIT_DIR: join(repo.parent, '.git') });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(repo.git(repo.parent, 'config', '--get', 'core.bare'), 'false');
+  assert.ok(!existsSync(join(repo.parent, '.git', 'shallow')));
 });
