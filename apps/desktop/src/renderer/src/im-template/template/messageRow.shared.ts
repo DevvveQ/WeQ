@@ -79,20 +79,13 @@ const ANTI_RECALL_INTERCEPT_TIP_TEXTS = new Set([
   '对方尝试撤回以上消息，已拦截。',
 ]);
 
-/**
- * 防撤回「拦截后显示灰条」由数据库触发器写入的那条提示。
- *
- * 它只给本机 QQ 在原消息下方显示；WeQ 已在原消息气泡上显示撤回标记，不能把同一条
- * 提示再当普通灰条渲染一遍。触发器写入的 `tipJson` 固定为居中单个 `nor`，文案只有
- * 「你／对方」两种；按指纹识别，老记录无需改库也能隐藏。
- */
-export function isAntiRecallInterceptTip(message: unknown): boolean {
-  const elements = messageElements(message);
-  if (elements.length !== 1) return false;
-  const element = elements[0];
-  if (element?.type !== 'grayTipPoke') return false;
-  const data = element.data as { tipJson?: unknown; tipType?: unknown } | undefined;
-  if (data?.tipType !== 14 || typeof data.tipJson !== 'string') return false;
+/** 判断单个灰条元素是否命中防撤回触发器补写的「已拦截」灰条指纹。 */
+export function isAntiRecallInterceptTipData(
+  kind: unknown,
+  data: { tipJson?: unknown; tipType?: unknown } | undefined,
+): boolean {
+  if (kind !== 'grayTipPoke' || data?.tipType !== 14 || typeof data.tipJson !== 'string')
+    return false;
   try {
     const payload = JSON.parse(data.tipJson) as {
       align?: unknown;
@@ -108,4 +101,21 @@ export function isAntiRecallInterceptTip(message: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * 防撤回「拦截后显示灰条」由数据库触发器写入的那条提示。
+ *
+ * 它只给本机 QQ 在原消息下方显示；WeQ 已在原消息气泡上显示撤回标记，不能把同一条
+ * 提示再当普通灰条渲染一遍。触发器写入的 `tipJson` 固定为居中单个 `nor`，文案只有
+ * 「你／对方」两种；按指纹识别，老记录无需改库也能隐藏。
+ */
+export function isAntiRecallInterceptTip(message: unknown): boolean {
+  const elements = messageElements(message);
+  if (elements.length !== 1) return false;
+  const element = elements[0];
+  return isAntiRecallInterceptTipData(
+    element?.type,
+    element?.data as { tipJson?: unknown; tipType?: unknown } | undefined,
+  );
 }
