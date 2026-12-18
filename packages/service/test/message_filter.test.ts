@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   isChatImageFileCandidate,
+  isChatImageFilePreview,
+  chatImageFileLocalPath,
   matchesMessageFilter,
   messageCategory,
 } from '../src/account/message_filter';
@@ -157,6 +159,16 @@ it('文件图片只生成展示候选，文件类型及原有文件分类保持�
     md5Bytes: 'ABCDEF0123456789ABCDEF0123456789',
   });
   expect(isChatImageFileCandidate(row)).toBe(true);
+  expect(isChatImageFilePreview(row)).toBe(true);
+  expect(chatImageFileLocalPath(row)).toBe('/fixture/thumb.jpg');
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { category: 'image' })).toBe(true);
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { category: 'file' })).toBe(true);
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { recordType: 'media' })).toBe(true);
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { recordType: 'file' })).toBe(true);
+  expect(isChatImageFilePreview(file('sample.png', { fileToken: 'fixture-token' }))).toBe(false);
+  expect(
+    matchesMessageFilter({ ...message, elements: [file('sample.png')] }, { category: 'image' }),
+  ).toBe(false);
   expect(chatImageFileThumbnail(row)).toEqual({
     localPath: '/fixture/thumb.jpg',
     cacheKey: 'abcdef0123456789abcdef0123456789',
@@ -173,7 +185,7 @@ it('文件图片只生成展示候选，文件类型及原有文件分类保持�
   expect(
     chatImageFileThumbnail(file('sample.pdf', { fileThumbLocalPath: '/fixture/file' })),
   ).toBeUndefined();
-  expect(messageCategory([row])).toEqual(['file']);
+  expect(messageCategory([row])).toEqual(['file', 'image']);
 });
 
 it('文件消息投影保留 QQ 缩略图原值、宽高与内容哈希，不改文件身份', () => {

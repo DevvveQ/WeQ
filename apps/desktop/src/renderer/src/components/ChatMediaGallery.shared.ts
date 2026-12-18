@@ -3,7 +3,12 @@ import { localFileUrl, mediaUrl, videoCoverUrl } from '../lib/resourceUrl';
 import { timelineRowKey } from '../../../shared/roaming_timeline';
 import type { PreviewMedia } from './mediaPreviewTypes';
 import { mediaTransferTarget, messageTransferTarget } from '../../../shared/transfer_progress';
-import { isChatVideoAttachment, isMovFileName } from '@weq/service/message-filter';
+import {
+  isChatVideoAttachment,
+  isMovFileName,
+  chatImageFileLocalPath,
+  isChatImageFilePreview,
+} from '@weq/service/message-filter';
 import type { MediaSaveSource } from '../../../shared/media_save';
 import { isChatGalleryImage } from '../lib/chatMediaSize';
 import { cleanNtPath } from './mergeForward/model';
@@ -158,7 +163,13 @@ export function galleryMedia(
       if (!raw || typeof raw !== 'object') return [];
       const element = raw as { type?: string; data?: Record<string, unknown> };
       const attachment = isChatVideoAttachment(element);
-      if (element.type !== 'pic' && element.type !== 'video' && !attachment) return [];
+      if (
+        element.type !== 'pic' &&
+        element.type !== 'video' &&
+        !attachment &&
+        !isChatImageFilePreview(element)
+      )
+        return [];
       const key = `${identity}:${mediaIndex++}`;
       const data = element.data ?? {};
       const order = {
@@ -181,6 +192,38 @@ export function galleryMedia(
           : [];
       }
       const token = String(data.fileToken ?? '');
+      if (isChatImageFilePreview(element)) {
+        const path = chatImageFileLocalPath(element)!;
+        const name = String(data.fileName ?? '');
+        const ownerMsgId = carrier?.msgId ?? message.msgId;
+        const saveSource =
+          /^\d+$/.test(ownerMsgId) || (carrier?.resId && token)
+            ? chatFileSaveSource({
+                msgId: ownerMsgId,
+                name,
+                token,
+                conv: carrier || kind === 'group' ? conv : '',
+                ...(carrier
+                  ? { fwdMsgId: message.msgId, fwdKind: carrier.kind, fwdResId: carrier.resId }
+                  : {}),
+              })
+            : undefined;
+        return [
+          {
+            key,
+            order,
+            messageSource,
+            kind: 'image',
+            src: localFileUrl(path),
+            title: name || '[图片]',
+            saveSource,
+            ...(saveSource
+              ? { saveLabel: '保存原文件', progressTarget: mediaTransferTarget(saveSource) }
+              : {}),
+            ocr: null,
+          },
+        ];
+      }
       if (element.type === 'pic' && !isChatGalleryImage(data)) return [];
       const image = element.type === 'pic';
       const t = Number(message.sendTime) * 1000;

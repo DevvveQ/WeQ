@@ -26,7 +26,7 @@ import { ArrowUp } from 'lucide-react';
 import { formatChatTime, formatDateTime, timeDate } from '@weq/time';
 import type { UrlVerifyInfo } from '@weq/service';
 import type { MessageFontSizeEffect } from '@weq/codec';
-import { isChatVideoAttachment } from '@weq/service/message-filter';
+import { isChatVideoAttachment, isChatImageFilePreview } from '@weq/service/message-filter';
 import { FaceEmoji } from './FaceEmoji';
 import { usePreferenceValue } from '../lib/clientPreferences';
 import { QqImage, QqVideo, QqFileImage, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
@@ -37,7 +37,12 @@ import {
   chatVideoAttachment,
   useChatMediaOpen,
 } from './ChatMediaGallery.shared';
-import { chatImageGridAt, CHAT_IMAGE_GRID_WIDTH, CHAT_IMAGE_GRID_GAP } from '../lib/chatMediaSize';
+import {
+  chatImageGridAt,
+  isChatGridImage,
+  CHAT_IMAGE_GRID_WIDTH,
+  CHAT_IMAGE_GRID_GAP,
+} from '../lib/chatMediaSize';
 import { messageMediaKey } from '../lib/messageMediaTarget';
 import { QqMarkdown } from './QqMarkdown';
 import {
@@ -326,7 +331,14 @@ function MediaBody({
           attachment={attachment}
         />
       ) : (
-        <QqFileImage data={data} sendTimeMs={sendTimeMs} msgId={ownerMsgId} conv={conv} fwd={fwd} />
+        <QqFileImage
+          data={data}
+          sendTimeMs={sendTimeMs}
+          msgId={ownerMsgId}
+          conv={conv}
+          fwd={fwd}
+          gridTile={gridTile}
+        />
       );
     }
     case 'ptt':
@@ -645,7 +657,7 @@ function renderElementNodes(
       const tiles: ReactNode[] = [];
       for (; index < grid.end; index++) {
         const picture = elements[index]!;
-        if (picture.type !== 'pic') continue;
+        if (!isChatGridImage(picture)) continue;
         const mediaPosition = mediaIndex++;
         tiles.push(
           <MediaItemIndexContext.Provider key={mediaPosition} value={mediaPosition}>
@@ -675,7 +687,12 @@ function renderElementNodes(
       continue;
     }
     const mediaPosition = mediaIndex;
-    if (element.type === 'pic' || element.type === 'video' || isChatVideoAttachment(element))
+    if (
+      element.type === 'pic' ||
+      element.type === 'video' ||
+      isChatVideoAttachment(element) ||
+      isChatImageFilePreview(element)
+    )
       mediaIndex++;
     if (isTextLike(element)) {
       if (runStart === -1) runStart = index;

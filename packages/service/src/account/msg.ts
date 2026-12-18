@@ -65,6 +65,7 @@ import type { ExportSkippedRanges } from './export/message_source';
 import {
   compileMessageFilter,
   isChatVideoAttachment,
+  isChatImageFilePreview,
   matchesMessageFilter,
   messageSearchText,
   messageSelectionKey,
@@ -817,6 +818,7 @@ export class MsgService {
           (element) =>
             element.type === 'video' ||
             isChatVideoAttachment(element) ||
+            isChatImageFilePreview(element) ||
             (element.type === 'pic' && element.data?.subType !== 1 && !element.data?.isFlash),
         ),
     );

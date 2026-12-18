@@ -15,6 +15,7 @@ import {
   useChatMediaOpen,
 } from '../src/renderer/src/components/ChatMediaGallery.shared';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
+import { chatImageGridAt } from '../src/renderer/src/lib/chatMediaSize';
 import { MarketFaceLightbox } from '../src/renderer/src/components/MarketFaceLightbox';
 import { openMarketFaceLightbox } from '../src/renderer/src/state/marketFaceLightbox';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
@@ -722,6 +723,73 @@ it('聊天预览按需生成，打开后跟随消息更新，关闭后停止计�
   expect(host.textContent).toBe('3:0');
 });
 
+it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文件', () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const pic = { type: 'pic', data: { fileToken: 'pic', fileName: 'ordinary.png' } };
+  const file = {
+    type: 'file',
+    data: {
+      fileToken: 'file-token',
+      fileName: 'sample.png',
+      fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    },
+  };
+  const missing = { type: 'file', data: { fileToken: 'missing', fileName: 'missing.png' } };
+  expect(chatImageGridAt([pic, file, missing], 0)).toEqual({ end: 2, count: 2, columns: 2 });
+  expect(chatImageGridAt([missing, file], 0)).toBeUndefined();
+  const items = galleryMedia(
+    [{ msgId: '4', sendTime: 1, elements: [pic, file, missing, pic] }],
+    '42',
+    'group',
+  );
+  expect(items.map(({ key, kind }) => [key, kind])).toEqual([
+    ['4:0', 'image'],
+    ['4:1', 'image'],
+    ['4:2', 'image'],
+  ]);
+  expect(new URL(items[1]!.src).searchParams.get('path')).toBe(
+    '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  );
+  expect(items[1]!.saveSource).toMatchObject({
+    kind: 'chat-file',
+    msgId: '4',
+    name: 'sample.png',
+    token: 'file-token',
+    conv: '42',
+  });
+  expect(items[1]!.saveLabel).toBe('保存原文件');
+  expect(items[1]!.ocr).toBeNull();
+  act(() =>
+    root.render(
+      h(
+        ChatMediaGallery,
+        {
+          messages: [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }],
+          conv: '42',
+          kind: 'group',
+        },
+        h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+      ),
+    ),
+  );
+  expect(host.querySelectorAll('.qq-image-grid-tile')).toHaveLength(3);
+  expect(
+    host.querySelector('[aria-label="查看图片：sample.png"] img')?.getAttribute('src'),
+  ).toContain('sample_750.jpg');
+  expect(host.querySelectorAll('.qq-media-image')).toHaveLength(3);
+  const fileButton = host.querySelector<HTMLButtonElement>('[aria-label="查看图片：sample.png"]')!;
+  act(() => fileButton.querySelector('img')!.dispatchEvent(new Event('load')));
+  act(() => fileButton.click());
+  const preview = usePreviews.getState().sessions.get(document);
+  expect(preview?.initialKey).toBe('4:1');
+  expect(preview?.items).toHaveLength(3);
+  expect(preview?.items[1]?.saveSource).toMatchObject({
+    kind: 'chat-file',
+    msgId: '4',
+    token: 'file-token',
+  });
+  act(() => closeMediaPreview(document));
+});
 it('MOV 附件沿用行内视频和同一组预览，保存仍使用原始聊天文件', async () => {
   const mov = { type: 'file', data: { fileToken: 'movie', fileName: 'clip.MOV' } };
   const pic = { type: 'pic', data: { fileToken: 'picture', fileName: 'same.png' } };

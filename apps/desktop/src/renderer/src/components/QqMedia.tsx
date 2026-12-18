@@ -1,6 +1,5 @@
 import { useTaskMessageSource } from '../lib/notificationNavigation.shared';
-import { isChatImageFileCandidate } from '@weq/service/message-filter';
-import { cleanNtPath } from './mergeForward/model';
+import { chatImageFileLocalPath } from '@weq/service/message-filter';
 import * as timeFormat from '@weq/time';
 /**
  * Renderers for QQ rich-media message elements: image, video, file, voice
@@ -905,22 +904,25 @@ export function QqFileImage({
   msgId,
   conv = '',
   fwd,
+  gridTile = false,
 }: {
   data: Data;
   sendTimeMs: number;
   msgId: string;
   conv?: string;
   fwd?: ForwardRef;
+  gridTile?: boolean;
 }) {
-  const rawPath = str(data, 'fileThumbLocalPath');
-  const path = cleanNtPath(rawPath);
+  const path = chatImageFileLocalPath({ type: 'file', data });
   const [failedPath, setFailedPath] = useState('');
   const [readyPath, setReadyPath] = useState('');
-  const previewSize = useMediaPreviewSize('pic', data, path);
+  const previewSize = useMediaPreviewSize('pic', data, path ?? '');
   const messageSource = useTaskMessageSource();
+  const galleryOpen = useChatMediaOpen();
+  const previewKey = useContext(MediaItemKeyContext);
   const name = str(data, 'fileName');
   const token = str(data, 'fileToken');
-  if (!path || !isChatImageFileCandidate({ type: 'file', data }) || failedPath === path)
+  if (!path || failedPath === path)
     return <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />;
   const src = localFileUrl(path);
   const saveSource =
@@ -940,6 +942,7 @@ export function QqFileImage({
         onKeyDown={mediaKeyDown}
         onClick={(event) => {
           if (readyPath !== path) return;
+          if (galleryOpen?.(previewKey, event.currentTarget.ownerDocument, { src })) return;
           openMediaPreview({
             items: [
               {
@@ -959,7 +962,7 @@ export function QqFileImage({
         <ShimmerImage
           suspendOffscreen
           className="qq-media-image"
-          style={previewSize.size}
+          style={gridTile ? undefined : previewSize.size}
           width={previewSize.size.width}
           height={previewSize.size.height}
           src={src}
