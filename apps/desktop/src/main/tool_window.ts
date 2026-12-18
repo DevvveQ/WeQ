@@ -135,8 +135,14 @@ export function applicationToolPopupOptions(
   const resource = url === 'about:blank' ? readGroupResourceWindowName(frameName) : null;
   if (resource)
     return {
-      title: `WeQ · 群${
-        resource.kind === 'albums' ? '相册' : resource.kind === 'files' ? '文件' : '幸运词'
+      title: `WeQ · ${
+        resource.kind === 'albums'
+          ? '群相册'
+          : resource.kind === 'files'
+            ? '群文件'
+            : resource.kind === 'lucky-word'
+              ? '群幸运词'
+              : '私聊幸运词'
       }`,
       width: 1060,
       height: 780,
