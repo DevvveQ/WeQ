@@ -3040,9 +3040,13 @@ function conversationPreviewNodes(conversation: Conversation): PreviewNode[] {
   // and unread-count next to it already convey "there is activity".
   if (!conversation.lastMessage?.body) return [];
 
+  const recalled = Boolean(conversation.lastMessage.recalled);
+  const hasRichNodes = Boolean(conversation.lastMessage.previewNodes?.length);
+  if (recalled && !hasRichNodes) return [{ t: 'text', text: conversation.lastMessage.body }];
+
   // 富节点（文本 + 表情）优先；没有就把纯文本包成单个文本节点，渲染路径统一。
-  const body: PreviewNode[] = conversation.lastMessage.previewNodes?.length
-    ? conversation.lastMessage.previewNodes
+  const body: PreviewNode[] = hasRichNodes
+    ? conversation.lastMessage.previewNodes!
     : [{ t: 'text', text: conversation.lastMessage.body }];
 
   // 群聊前缀「昵称：」只用于普通成员消息；系统灰条（入群 / 退群 / 禁言 / 戳一戳
@@ -3054,7 +3058,8 @@ function conversationPreviewNodes(conversation: Conversation): PreviewNode[] {
       ? `${conversation.lastMessage.senderDisplayName}：`
       : '';
 
-  return prefix ? [{ t: 'text', text: prefix }, ...body] : body;
+  const content = prefix ? [{ t: 'text' as const, text: prefix }, ...body] : body;
+  return recalled ? [{ t: 'text' as const, text: '[已撤回] ' }, ...content] : content;
 }
 
 /** 预览节点 → React：文本原样输出，表情画成图（与聊天区同一个 FaceEmoji）。 */

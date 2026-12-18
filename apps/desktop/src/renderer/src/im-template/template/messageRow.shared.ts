@@ -16,7 +16,10 @@
  * 决定「画成灰条还是画成气泡」。
  */
 
+import { isAntiRecallInterceptTipData } from '@weq/codec';
 import { GROUP_CALL_ENDED_SUBTYPES } from '../../components/GroupCallEndedMessage.shared';
+
+export { isAntiRecallInterceptTipData };
 
 /**
  * 画成**居中灰条**（不套气泡、不显示头像昵称）的元素 kind。
@@ -72,35 +75,6 @@ export function grayTipOf(message: unknown): GrayTipMatch | null {
   );
   if (callEnded) return { kind: 'groupCallEnded', el: callEnded };
   return null;
-}
-
-const ANTI_RECALL_INTERCEPT_TIP_TEXTS = new Set([
-  '你尝试撤回以上消息，已拦截。',
-  '对方尝试撤回以上消息，已拦截。',
-]);
-
-/** 判断单个灰条元素是否命中防撤回触发器补写的「已拦截」灰条指纹。 */
-export function isAntiRecallInterceptTipData(
-  kind: unknown,
-  data: { tipJson?: unknown; tipType?: unknown } | undefined,
-): boolean {
-  if (kind !== 'grayTipPoke' || data?.tipType !== 14 || typeof data.tipJson !== 'string')
-    return false;
-  try {
-    const payload = JSON.parse(data.tipJson) as {
-      align?: unknown;
-      items?: Array<{ txt?: unknown; type?: unknown }>;
-    };
-    if (payload.align !== 'center' || payload.items?.length !== 1) return false;
-    const item = payload.items[0];
-    return (
-      item?.type === 'nor' &&
-      typeof item.txt === 'string' &&
-      ANTI_RECALL_INTERCEPT_TIP_TEXTS.has(item.txt)
-    );
-  } catch {
-    return false;
-  }
 }
 
 /**

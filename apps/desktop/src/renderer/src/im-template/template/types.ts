@@ -232,6 +232,8 @@ type ConversationBase = {
      * `body` 是同一份内容的纯文本，搜索 / @我 检测仍走它。
      */
     previewNodes?: PreviewNode[] | null;
+    /** 预览内容由防撤回拦截记录恢复，渲染时在消息前标注 `[已撤回]`。 */
+    recalled?: true;
     /** 桌面端深页只取目录，靠近视口时再补全摘要。 */
     previewDeferred?: true;
     createdAt: string | undefined;

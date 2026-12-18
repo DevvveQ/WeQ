@@ -494,10 +494,14 @@ export function contactToConversation(
     names.set(c.targetUid, title);
     if (c.targetUin && c.targetUin !== '0') names.set(c.targetUin, title);
   }
+  const recalled = Boolean(
+    c.preview && typeof c.preview === 'object' && (c.preview as { recalled?: unknown }).recalled,
+  );
   const nodes = previewNodes(c.preview, new Set(selfIdentityValues(user)), {
     get: (id) => names.get(id) || memberNames?.get(id) || displayNames.get(id),
   });
-  const preview = previewNodesToText(nodes) || null;
+  const contentText = previewNodesToText(nodes) || null;
+  const preview = recalled ? (contentText ? `[已撤回] ${contentText}` : '[已撤回]') : contentText;
   const updatedAt = toIsoTime(c.sendTime);
   const preference: ConversationPreference = {
     ...fallbackPreference,
@@ -511,6 +515,7 @@ export function contactToConversation(
     kind: previewElementKind(c.preview),
     body: preview,
     previewNodes: nodes.length ? nodes : null,
+    ...(recalled ? { recalled: true as const } : {}),
     previewDeferred: c.previewDeferred,
     createdAt: updatedAt,
   };
