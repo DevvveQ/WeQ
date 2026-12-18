@@ -31,6 +31,7 @@ import { RETIRED_ASSISTANT_PARAMETERS } from '../account/assistant_config';
 export type WeqAppBackupSettings = Omit<
   AppSettings,
   | 'agentLab'
+  | 'imageProviders'
   | 'mcp'
   | 'oneBotByUin'
   | 'externalRkey'
@@ -49,6 +50,7 @@ export type WeqAppBackupPatch = PartialSettings<Omit<WeqAppBackupSettings, 'comp
   Pick<AppSettingsPatch, 'composerFont' | 'sendWithQqFont' | 'sendWithDressFont'>;
 export interface WeqApiBackupSettings {
   agentLab: AppSettings['agentLab'];
+  imageProviders: AppSettings['imageProviders'];
   ttsProviders: AppSettings['voiceTranscribe']['ttsProviders'];
   mcp: AppSettings['mcp'];
   oneBotByUin: AppSettings['oneBotByUin'];
@@ -61,6 +63,7 @@ export interface WeqApiBackupSettings {
 export function snapshotWeqSettings(settings: AppSettings): WeqAppBackupSettings {
   const {
     agentLab: _agent,
+    imageProviders: _imageProviders,
     mcp: _mcp,
     oneBotByUin: _oneBot,
     externalRkey: _rkey,
@@ -96,6 +99,7 @@ function isLegacyOneBotBackup(value: Record<string, unknown>): boolean {
 export function snapshotWeqApiSettings(settings: AppSettings): WeqApiBackupSettings {
   return structuredClone({
     agentLab: settings.agentLab,
+    imageProviders: settings.imageProviders,
     ttsProviders: settings.voiceTranscribe.ttsProviders,
     mcp: settings.mcp,
     oneBotByUin: settings.oneBotByUin,
@@ -919,6 +923,7 @@ export function validateWeqApiSettings(
     [],
     [
       'agentLab',
+      'imageProviders',
       'ttsProviders',
       'mcp',
       'oneBot',
@@ -999,6 +1004,18 @@ export function validateWeqApiSettings(
       });
     }
   }
+  if (api.imageProviders !== undefined)
+    list(api.imageProviders, 'api.imageProviders', (row, path) => {
+      fields(
+        row,
+        path,
+        ['id', 'name', 'vendor', 'baseUrl', 'apiKey', 'model', 'createdAt', 'updatedAt'],
+      );
+      strings(row, path, ['name', 'baseUrl', 'apiKey', 'model']);
+      if (!['siliconflow', 'openai', 'openai-compatible'].includes(String(row.vendor)))
+        fail(`${path}.vendor`);
+      providerTimes(row, path);
+    });
   if (api.ttsProviders !== undefined)
     list(api.ttsProviders, 'api.ttsProviders', (row, path) => {
       fields(

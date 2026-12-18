@@ -592,7 +592,10 @@ export function GroupEventsDialog({
           {tab === 'comics' && !imageConfigured ? (
             <div className="weq-group-events-banner is-warn" role="status">
               <ImageIcon size={15} aria-hidden />
-              <span>生图模型未配置，请先在 设置 → AI → 群聊事件 中选择生图模型。</span>
+              <span>
+                生图模型未配置，请先在 设置 → AI → API 供应商 的「生图模型」中添加，并在 设置 → AI →
+                群聊事件 中选择。
+              </span>
             </div>
           ) : null}
 

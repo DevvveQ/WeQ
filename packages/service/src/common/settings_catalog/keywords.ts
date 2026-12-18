@@ -53,6 +53,15 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   'backup-export': ['备份配置', '保存备份'],
   'backup-import': ['恢复备份', '选择备份文件'],
   'weq-config-management': ['重置设置', '恢复出厂'],
+  'image-providers': [
+    '生图',
+    '生图模型',
+    '图片生成',
+    '绘图模型',
+    '漫画模型',
+    'images/generations',
+    '服务地址 (Base URL)',
+  ],
   'tts-providers': [
     '语音合成',
     '朗读',

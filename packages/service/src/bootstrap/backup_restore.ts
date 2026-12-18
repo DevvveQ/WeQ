@@ -998,6 +998,15 @@ function configPlan(
       if (value.agentLab.defaultEmbeddingModel !== undefined && preserveEmbedding)
         skipped.push('api:llm-default-embedding');
     }
+    if (value.imageProviders !== undefined) {
+      settings.imageProviders = mergeRows(
+        Array.isArray(base.imageProviders) ? base.imageProviders : [],
+        value.imageProviders,
+        choice.conflict,
+        skipped,
+        'api:image',
+      );
+    }
     if (value.ttsProviders !== undefined) {
       settings.voiceTranscribe = merge(base.voiceTranscribe, {
         ttsProviders: mergeRows(

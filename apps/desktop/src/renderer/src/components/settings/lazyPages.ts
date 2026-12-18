@@ -74,6 +74,9 @@ const apiModels = createLazySection(() =>
 const ttsProviders = createLazySection(() =>
   import('./VoiceTranscribeSection').then((m) => m.TtsProvidersCard),
 );
+const imageProviders = createLazySection(() =>
+  import('./ImageProvidersCard').then((m) => m.ImageProvidersCard),
+);
 const intentSense = createLazySection(() =>
   import('./IntentSenseSection').then((m) => m.IntentSenseSection),
 );
@@ -167,6 +170,7 @@ export const LazyLongTermAuthorizationSection = longTermAuthorization.Component;
 export const LazyApiProvidersSection = apiProviders.Component;
 export const LazyApiModelsSection = apiModels.Component;
 export const LazyTtsProvidersCard = ttsProviders.Component;
+export const LazyImageProvidersCard = imageProviders.Component;
 export const LazyIntentSenseSection = intentSense.Component;
 export const LazyGroupEventsSection = groupEvents.Component;
 export const LazyInteractionProfileSection = interactionProfile.Component;
@@ -213,7 +217,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   'intent-sense': [intentSense.preload],
   'group-events': [groupEvents.preload],
   'interaction-profile': [interactionProfile.preload],
-  'api-providers': [apiProviders.preload, ttsProviders.preload],
+  'api-providers': [apiProviders.preload, ttsProviders.preload, imageProviders.preload],
   'api-models': [apiModels.preload],
   'model-usage': [usagePanel.preload],
   account: [accountBasics.preload],

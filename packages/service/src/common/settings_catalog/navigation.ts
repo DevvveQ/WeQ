@@ -731,6 +731,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['credentials', 'diagnostics'],
   },
   {
+    id: 'image-providers',
+    section: 'api-providers',
+    label: '生图模型',
+    aliases: ['生图服务', '图片生成', '生图模型服务', 'images/generations'],
+    from: ['api-providers', 'agentlab'],
+  },
+  {
     id: 'tts-providers',
     section: 'api-providers',
     label: 'TTS 语音合成',

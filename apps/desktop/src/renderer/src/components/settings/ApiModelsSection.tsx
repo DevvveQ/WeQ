@@ -53,9 +53,13 @@ type Capability = AgentLabModelCapability;
 const CAPABILITIES: { value: Capability; label: string; Icon: LucideIcon }[] = [
   { value: 'chat', label: '聊天', Icon: MessageSquare },
   { value: 'vision', label: '视觉', Icon: Image },
-  { value: 'image', label: '生图', Icon: Image },
   { value: 'embedding', label: '向量', Icon: Layers },
 ];
+
+/** 生图模型已迁到独立的「生图模型」配置；旧数据里的 image 能力不再在 LLM 模型页展示。 */
+function llmCapabilities(capabilities: readonly Capability[]): Capability[] {
+  return capabilities.filter((capability) => capability !== 'image');
+}
 
 const TOKEN_FIELDS = [
   ['contextWindowTokens', '上下文窗口（Token）'],
@@ -425,7 +429,7 @@ export function ApiModelsSection(): ReactElement {
       providerId: item.providerId,
       id: item.id,
       label: item.label ?? '',
-      capabilities: item.capabilities as Capability[],
+      capabilities: llmCapabilities(item.capabilities as Capability[]),
       thinking: item.thinking,
       metadata: item.metadata,
       overrides: item.overrides,
@@ -595,9 +599,14 @@ export function ApiModelsSection(): ReactElement {
       );
       const now = Date.now();
       const candidates: AgentLabModelConfig[] = list
-        .filter((m) => !existing.has(m.id))
+        .filter(
+          (m) =>
+            !existing.has(m.id) &&
+            m.capabilities.some((capability) => capability !== 'image'),
+        )
         .map((m) => ({
           ...m,
+          capabilities: llmCapabilities(m.capabilities),
           providerId: provider.id,
           createdAt: now,
           updatedAt: now,
@@ -638,7 +647,7 @@ export function ApiModelsSection(): ReactElement {
           providerId: item.providerId,
           id: item.id,
           label: item.label,
-          capabilities: item.capabilities,
+          capabilities: llmCapabilities(item.capabilities),
           metadata: item.metadata,
           thinking: derived ? thinkingForMode(item.metadata, derived.mode) : undefined,
         });
@@ -659,11 +668,15 @@ export function ApiModelsSection(): ReactElement {
   }
 
   const grouped = useMemo(() => {
-    const list = models.data ?? [];
+    const list = (models.data ?? []).filter((model) =>
+      model.capabilities.some((capability) => capability !== 'image'),
+    );
     return (providers.data ?? [])
       .map((provider) => ({
         provider,
-        items: list.filter((model) => model.providerId === provider.id),
+        items: list
+          .filter((model) => model.providerId === provider.id)
+          .map((model) => ({ ...model, capabilities: llmCapabilities(model.capabilities) })),
       }))
       .filter((group) => group.items.length > 0);
   }, [models.data, providers.data]);

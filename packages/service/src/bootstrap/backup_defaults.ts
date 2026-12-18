@@ -1,3 +1,4 @@
+import { normalizeImageProviders } from '@weq/agentlab';
 import { DEFAULT_APP_SETTINGS, normalizeTtsProviders, type UserConfig } from './user_config';
 import { normalizeDressConfig } from '../account/dress_config';
 import { mergeAssistantConfig } from '../account/assistant';
@@ -81,6 +82,10 @@ export function weqDefaultsConfig(current: UserConfig, choice: WeqDefaultsChoice
     settings.voiceTranscribe.ttsProviders = grouped
       ? providers.map(({ model, cloneModel, voice, format, speed, ...api }) => api)
       : providers;
+    const imageProviders = structuredClone(normalizeImageProviders(previous?.imageProviders));
+    settings.imageProviders = grouped
+      ? imageProviders.map((provider) => ({ ...provider, model: '' }))
+      : imageProviders;
   }
   const settingsRevision = Math.max(Date.now(), (current.settingsRevision ?? 0) + 1);
   const result: UserConfig = {

@@ -143,7 +143,13 @@ import {
   type VoiceDownloadProgress,
   type OcrDownloadProgress,
   type TtsProviderConfig,
+  type ImageProviderConfig,
   type DirSizeProgress,
+  IMAGE_PROVIDER_CATALOG,
+  imageGenerationBaseUrl,
+  resolveImageProviderEndpoint,
+  validateImageProviderConfig,
+  requestImageGeneration,
   validateChatpicRoot,
   normalizeNapcatBaseUrl,
   normalizeSsePushUrl,
@@ -3015,6 +3021,105 @@ export const bootstrapRouter = router({
       }),
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.detectCapabilities(input)),
+
+  // ---- 生图模型服务商（设置 → API 供应商；与 TTS 放在一起）----
+
+  /** 生图服务商模板（新建一键带入 Base URL 与默认模型）。 */
+  getImageProviderCatalog: procedure.query(() => IMAGE_PROVIDER_CATALOG),
+
+  /** 已保存的生图服务商/模型列表。 */
+  listImageProviders: procedure.query(() => {
+    return requireBootstrap().userConfig.getSettings().imageProviders;
+  }),
+
+  /** 新增/更新一个生图服务商（按 id upsert，保留 createdAt）。 */
+  saveImageProvider: procedure
+    .input(
+      z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        vendor: z.enum(['siliconflow', 'openai', 'openai-compatible']),
+        baseUrl: z.string().min(1),
+        apiKey: z.string().default(''),
+        model: z.string().min(1),
+      }),
+    )
+    .mutation(({ input }) => {
+      const cfg = requireBootstrap().userConfig;
+      const now = Date.now();
+      const existing = cfg.getSettings().imageProviders;
+      const prior = existing.find((provider) => provider.id === input.id);
+      const saved: ImageProviderConfig = {
+        ...input,
+        name: input.name.trim(),
+        baseUrl: imageGenerationBaseUrl(input.baseUrl),
+        apiKey: input.apiKey.trim(),
+        model: input.model.trim(),
+        createdAt: prior?.createdAt ?? now,
+        updatedAt: now,
+      };
+      validateImageProviderConfig(saved);
+      const next = [...existing.filter((provider) => provider.id !== input.id), saved].sort(
+        (a, b) => b.updatedAt - a.updatedAt,
+      );
+      cfg.setSettings({ imageProviders: next });
+      return saved;
+    }),
+
+  /** 删除一个生图服务商。 */
+  deleteImageProvider: procedure.input(z.object({ id: z.string().min(1) })).mutation(({ input }) => {
+    const cfg = requireBootstrap().userConfig;
+    const next = cfg
+      .getSettings()
+      .imageProviders.filter((provider) => provider.id !== input.id);
+    cfg.setSettings({ imageProviders: next });
+    return true;
+  }),
+
+  /** 「测试」：用该配置请求一张小测试图，校验连通性与返回格式。 */
+  testImageProvider: procedure
+    .input(
+      z.object({
+        id: z.string().default('test'),
+        name: z.string().default('test'),
+        vendor: z.enum(['siliconflow', 'openai', 'openai-compatible']),
+        baseUrl: z.string().min(1),
+        apiKey: z.string().default(''),
+        model: z.string().min(1),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const bootstrap = requireBootstrap();
+      const now = Date.now();
+      const cfg: ImageProviderConfig = {
+        ...input,
+        name: input.name.trim() || 'test',
+        baseUrl: imageGenerationBaseUrl(input.baseUrl),
+        apiKey: input.apiKey.trim(),
+        model: input.model.trim(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      try {
+        const endpoint = {
+          ...resolveImageProviderEndpoint(cfg),
+          timeoutMs: 60_000,
+          onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
+            bootstrap.apiUsage.record({
+              ...u,
+              ts: u.startedAt ?? Date.now(),
+              scope: 'connection-test',
+            }),
+        };
+        await requestImageGeneration(endpoint, {
+          prompt: '生成一张简单的测试图片：白色背景，中间一个蓝色圆形。不要包含文字。',
+          size: '1024x1024',
+        });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }),
 
   // ---- TTS 服务商（设置 → 语音配置；克隆体发语音/语音克隆用）----
 

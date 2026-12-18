@@ -193,27 +193,25 @@ function makeService(
   return new GroupEventsService(harness.session, storeDir, {
     gapHistory,
     now: () => nowMs,
-    resolveEndpoint: (_ref, capability) =>
-      capability === 'image'
-        ? {
-            baseUrl: 'https://image.invalid/v1',
-            apiKey: 'synthetic',
-            model: 'image-model',
-            feature: 'group-comic-image',
-          }
-        : {
-            baseUrl: 'https://text.invalid/v1',
-            apiKey: 'synthetic',
-            model: 'text-model',
-            feature: 'group-events-analysis',
-          },
+    resolveEndpoint: () => ({
+      baseUrl: 'https://text.invalid/v1',
+      apiKey: 'synthetic',
+      model: 'text-model',
+      feature: 'group-events-analysis',
+    }),
+    resolveImageEndpoint: () => ({
+      baseUrl: 'https://image.invalid/v1',
+      apiKey: 'synthetic',
+      model: 'image-model',
+      feature: 'group-comic-image',
+    }),
   });
 }
 
 async function configureModels(service: GroupEventsService) {
   await service.setConfig({
     textProviderRef: { useDefault: true },
-    imageProviderRef: { providerId: 'p', model: 'image-model' },
+    imageProviderId: 'image-provider',
     comicStyle: 'japanese',
   });
 }
@@ -224,7 +222,7 @@ describe('配置与群隔离', () => {
     const service = makeService(harness);
     const status = service.getStatus();
     expect(status.comicStyle).toBe('japanese');
-    expect(status.imageProviderRef).toBeNull();
+    expect(status.imageProviderId).toBeNull();
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);
     expect(service.getGroupSettings(GROUP_A)).toEqual({
@@ -760,7 +758,7 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
       messages: [msg(GROUP_A, 1, 'u_alice', '消息', nowSec - 600)],
     });
     const service = makeService(harness);
-    await service.setConfig({ textProviderRef: { useDefault: true }, imageProviderRef: null });
+    await service.setConfig({ textProviderRef: { useDefault: true }, imageProviderId: null });
     const event = await seedEvent(harness, service);
     await expect(
       service.generateComic(GROUP_A, {

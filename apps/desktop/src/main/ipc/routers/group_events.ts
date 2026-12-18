@@ -10,6 +10,7 @@ import { OperationError } from '@weq/service';
 import {
   COMIC_STYLE_IDS,
   normalizeGroupEventsConfig,
+  resolveImageProviderEndpoint,
   type GroupEventsStatus,
   type GroupEventsJobSnapshot,
 } from '@weq/service';
@@ -33,7 +34,7 @@ const groupIdSchema = z.string().regex(/^\d{1,20}$/, '群号无效');
 
 const configPatchSchema = z.object({
   textProviderRef: agentLabModelSelectionSchema.nullable().optional(),
-  imageProviderRef: agentLabModelSelectionSchema.nullable().optional(),
+  imageProviderId: z.string().min(1).nullable().optional(),
   comicStyle: z.enum(COMIC_STYLE_IDS).optional(),
   customStylePrompt: z.string().max(300).optional(),
 });
@@ -62,10 +63,23 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
   const config = normalizeSharedGroupEventsPreferences(
     boot.userConfig.getSharedPreference('groupEvents'),
   );
-  const available = (ref: typeof config.textProviderRef | null, capability: 'chat' | 'image') => {
+  const available = (ref: typeof config.textProviderRef | null) => {
     try {
       if (!ref) return false;
-      boot.agentLabConfig.resolveEndpoint(ref, capability);
+      boot.agentLabConfig.resolveEndpoint(ref, 'chat');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const imageAvailable = (providerId: string | null) => {
+    if (!providerId) return false;
+    const provider = boot.userConfig
+      .getSettings()
+      .imageProviders.find((item) => item.id === providerId);
+    if (!provider) return false;
+    try {
+      resolveImageProviderEndpoint(provider);
       return true;
     } catch {
       return false;
@@ -73,12 +87,12 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
   };
   return {
     textProviderRef: config.textProviderRef,
-    imageProviderRef: config.imageProviderRef,
+    imageProviderId: config.imageProviderId,
     comicStyle: config.comicStyle,
     customStylePrompt: config.customStylePrompt,
     groupOverrides: {},
-    textConfigured: available(config.textProviderRef, 'chat'),
-    imageConfigured: available(config.imageProviderRef, 'image'),
+    textConfigured: available(config.textProviderRef),
+    imageConfigured: imageAvailable(config.imageProviderId),
   };
 }
 

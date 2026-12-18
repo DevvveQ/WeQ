@@ -1458,6 +1458,22 @@ export type {
   TtsCapabilities,
   TtsVendorCatalogEntry,
 } from '@weq/agentlab';
+export {
+  IMAGE_PROVIDER_CATALOG,
+  getImageProviderCatalogEntry,
+  imageGenerationBaseUrl,
+  legacyImageProviderId,
+  normalizeImageProviderVendor,
+  normalizeImageProviders,
+  resolveImageProviderEndpoint,
+  validateImageProviderConfig,
+  requestImageGeneration,
+} from '@weq/agentlab';
+export type {
+  ImageProviderVendor,
+  ImageProviderConfig,
+  ImageProviderCatalogEntry,
+} from '@weq/agentlab';
 export { buildBotExport, probeBotWebUi } from './account/agentlab_export';
 export type {
   BotExportInput,

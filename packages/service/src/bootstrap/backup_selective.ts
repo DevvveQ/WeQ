@@ -175,6 +175,7 @@ export function snapshotSelectiveSettings(settings: AppSettings, selection: WeqS
         ? row
         : { ...row, apiKey: '', baseUrl: withoutUrlCredentials(row.baseUrl) };
     outApi.agentLab = { ...api.agentLab, providers: api.agentLab.providers.map(provider) };
+    outApi.imageProviders = api.imageProviders.map(provider);
     outApi.ttsProviders = api.ttsProviders.map(provider);
   }
   if (sections.includes('services')) {

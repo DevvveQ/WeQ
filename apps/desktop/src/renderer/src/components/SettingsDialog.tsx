@@ -114,6 +114,7 @@ import {
   LazySignerStatusCard,
   LazySsePushSection,
   LazyStartupSection,
+  LazyImageProvidersCard,
   LazyTtsProvidersCard,
   LazyUsagePanel,
   LazyVersionSection,
@@ -173,6 +174,7 @@ const SETTINGS_PAGE_RENDERERS: Record<
       <LazyApiProvidersSection />
       <div className="weq-set">
         <LazyTtsProvidersCard />
+        <LazyImageProvidersCard />
       </div>
     </>
   ),

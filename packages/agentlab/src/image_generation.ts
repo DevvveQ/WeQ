@@ -3,6 +3,9 @@
  *
  * 与图片理解（视觉模型 chat 多模态输入）区分：这里只发送文本提示词，不发送任何图片。
  * 首批仅支持返回 `b64_json` 或 `url` 的 OpenAI 兼容接口；生成图片按 MIME 限制为 png / jpeg / webp。
+ *
+ * 生图模型与 LLM 服务商分开配置（类似 TTS 服务商）：存在全局
+ * AppSettings.imageProviders，设置页与 TTS 语音合成放在同一区域。
  */
 import { networkFetch } from '@weq/network';
 import { requestApiJson } from './api_usage';
@@ -14,8 +17,148 @@ export interface GeneratedImage {
   base64: string;
 }
 
+/** 支持的生图服务商模板。 */
+export type ImageProviderVendor = 'siliconflow' | 'openai' | 'openai-compatible';
+
+/** 一个生图服务商/模型配置（存在全局 AppSettings.imageProviders）。 */
+export interface ImageProviderConfig {
+  id: string;
+  /** 用户可改的显示名。 */
+  name: string;
+  vendor: ImageProviderVendor;
+  /** OpenAI 兼容接口根路径，如 https://api.siliconflow.cn/v1。 */
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 生图服务商模板（设置页新建 provider 一键带入 + 前端表单提示）。 */
+export interface ImageProviderCatalogEntry {
+  vendor: ImageProviderVendor;
+  label: string;
+  baseUrl: string;
+  apiKeyHint?: string;
+  defaultModel?: string;
+  recommended?: boolean;
+  note?: string;
+}
+
+export const IMAGE_PROVIDER_CATALOG: ImageProviderCatalogEntry[] = [
+  {
+    vendor: 'siliconflow',
+    label: '硅基流动 SiliconFlow',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    apiKeyHint: 'sk-...（在 siliconflow.cn 控制台获取）',
+    defaultModel: 'Kwai-Kolors/Kolors',
+    recommended: true,
+    note: '使用硅基流动的 /images/generations 接口，模型可用 Kwai-Kolors/Kolors 等。',
+  },
+  {
+    vendor: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKeyHint: 'sk-...',
+    defaultModel: 'gpt-image-1',
+    note: 'OpenAI 官方图片生成接口，模型可用 gpt-image-1、dall-e-3 等。',
+  },
+  {
+    vendor: 'openai-compatible',
+    label: '通用 OpenAI 兼容（/images/generations）',
+    baseUrl: '',
+    apiKeyHint: 'API Key（Bearer）',
+    note: '任意兼容 /images/generations 的服务；Base URL 填接口根路径（如 https://example.com/v1）。',
+  },
+];
+
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+
+export function getImageProviderCatalogEntry(
+  vendor: ImageProviderVendor,
+): ImageProviderCatalogEntry | undefined {
+  return IMAGE_PROVIDER_CATALOG.find((entry) => entry.vendor === vendor);
+}
+
+export function normalizeImageProviderVendor(value: unknown): ImageProviderVendor {
+  return IMAGE_PROVIDER_CATALOG.some((entry) => entry.vendor === value)
+    ? (value as ImageProviderVendor)
+    : 'openai-compatible';
+}
+
+/** 接口根路径：去掉末尾斜杠和误填的 /images/generations，避免重复拼接。 */
+export function imageGenerationBaseUrl(baseUrl: string): string {
+  return baseUrl
+    .trim()
+    .replace(/\/+$/g, '')
+    .replace(/\/images\/generations$/i, '')
+    .replace(/\/+$/g, '');
+}
+
+/** 旧版生图模型（agentLab.models 里 capability=image）迁移到独立配置时的稳定 ID。 */
+export function legacyImageProviderId(providerId: string, model: string): string {
+  return `legacy-image:${providerId}:${model}`;
+}
+
+function isImageProviderConfig(value: unknown): value is ImageProviderConfig {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<ImageProviderConfig>;
+  return (
+    typeof item.id === 'string' &&
+    typeof item.name === 'string' &&
+    IMAGE_PROVIDER_CATALOG.some((entry) => entry.vendor === item.vendor) &&
+    typeof item.baseUrl === 'string' &&
+    typeof item.apiKey === 'string' &&
+    typeof item.model === 'string' &&
+    typeof item.createdAt === 'number' &&
+    typeof item.updatedAt === 'number'
+  );
+}
+
+export function normalizeImageProviders(value: unknown): ImageProviderConfig[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isImageProviderConfig).map((item) => ({
+    ...item,
+    id: item.id.trim(),
+    name: item.name.trim(),
+    baseUrl: imageGenerationBaseUrl(item.baseUrl),
+    apiKey: item.apiKey.trim(),
+    model: item.model.trim(),
+  }));
+}
+
+export function validateImageProviderConfig(
+  input: Pick<ImageProviderConfig, 'name' | 'vendor' | 'baseUrl' | 'apiKey' | 'model'>,
+): void {
+  if (!input.name.trim()) throw new Error('请先填写显示名称。');
+  if (!IMAGE_PROVIDER_CATALOG.some((entry) => entry.vendor === input.vendor))
+    throw new Error('不支持的生图服务商模板。');
+  const baseUrl = imageGenerationBaseUrl(input.baseUrl);
+  if (!/^https?:\/\//i.test(baseUrl)) throw new Error('Base URL 必须是 http/https 地址');
+  try {
+    new URL(baseUrl);
+  } catch {
+    throw new Error('Base URL 无效，请填写完整的 http/https 地址');
+  }
+  if (!input.model.trim()) throw new Error('请填写模型 ID。');
+  if (!input.apiKey.trim() && /api\.openai\.com/i.test(baseUrl))
+    throw new Error('OpenAI 官方接口需要填写 API Key。');
+}
+
+/** 把生图服务商配置解析成可直接调用的端点。 */
+export function resolveImageProviderEndpoint(provider: ImageProviderConfig): AgentLabEndpoint {
+  validateImageProviderConfig(provider);
+  return {
+    baseUrl: imageGenerationBaseUrl(provider.baseUrl),
+    apiKey: provider.apiKey.trim(),
+    model: provider.model.trim(),
+    providerId: provider.id,
+    providerName: provider.name,
+    providerVendor: provider.vendor,
+    kind: 'image',
+  };
+}
 
 function sniffMime(buffer: Buffer): string | null {
   if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e)
