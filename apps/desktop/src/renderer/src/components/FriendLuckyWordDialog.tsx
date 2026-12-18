@@ -6,7 +6,7 @@ import { LuckyWordCard } from './LuckyWordCard';
 import { ProfileDetailSurface } from './ProfileDetailSurface';
 import '../styles/lucky-word.css';
 
-interface Props {
+export interface Props {
   friendUin: string;
   name: string;
   embedded?: boolean;
