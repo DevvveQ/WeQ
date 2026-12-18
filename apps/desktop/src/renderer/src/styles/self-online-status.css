@@ -234,63 +234,85 @@ html[data-density='compact'] .weq-contact-self-status-row {
   padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
 }
-.weq-status-device {
-  display: grid;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px;
-  border: 1px solid var(--weq-border-subtle);
-  border-radius: 9px;
+.weq-status-pages {
+  display: flex;
+  padding: 3px;
+  gap: 4px;
+  margin-bottom: 12px;
   background: var(--weq-bg-elevated);
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
 }
-.weq-status-device-title {
+.weq-status-pages button {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  cursor: pointer;
 }
-.weq-status-device-icon {
-  display: grid;
-  flex: 0 0 28px;
-  height: 28px;
-  place-items: center;
-  border-radius: 8px;
-  color: var(--weq-accent-ink, var(--weq-accent-effective));
-  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-surface));
-}
-.weq-status-device-title > div {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-.weq-status-device-title strong {
-  font-size: 12px;
-  font-weight: 600;
+.weq-status-pages button:hover {
   color: var(--weq-fg-primary);
 }
-.weq-status-device-title small {
-  font-size: 11px;
-  color: var(--weq-fg-secondary);
+.weq-status-pages button[aria-pressed='true'] {
+  background: var(--weq-bg-surface);
+  border-color: var(--weq-border-subtle);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-weight: 600;
+}
+.weq-status-pages button:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+}
+.weq-status-device .weq-status-details-preview {
+  padding: 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 7%, var(--weq-bg-surface));
   overflow-wrap: anywhere;
 }
-.weq-status-device-line {
+.weq-status-device small {
+  display: block;
+  font-size: 11px;
+  color: var(--weq-fg-secondary);
+}
+.weq-status-device strong {
+  font-size: 14px;
+}
+.weq-modal.weq-status-window {
+  padding: 16px;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  font-size: 13px;
+  color: var(--weq-fg-primary);
+  background: var(--weq-bg-surface);
+  border-radius: 16px;
+}
+.weq-status-window header,
+.weq-status-window h2 {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  gap: 8px;
 }
-.weq-status-device-line .weq-qq-write-input {
-  flex: 1;
-  min-height: 30px;
-  padding: 4px 8px;
-  font-size: inherit;
+.weq-status-window header {
+  justify-content: space-between;
+  margin-bottom: 12px;
 }
-.weq-status-device-line > button {
-  flex-shrink: 0;
-  min-height: 30px;
-}
-.weq-status-device-error {
+.weq-status-window h2 {
   margin: 0;
+  font-size: 15px;
+}
+.weq-status-window h2 svg {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+.weq-status-window footer {
+  gap: 8px;
+}
+.weq-self-status-form [role='alert'] {
   color: var(--weq-danger-ink, var(--weq-fg-secondary));
   overflow-wrap: anywhere;
 }
@@ -312,7 +334,8 @@ html[data-density='compact'] .weq-contact-self-status-row {
     min-height: 40px;
   }
   .weq-status-details :is(.weq-qq-write-input, .weq-status-weather-fetch),
-  .weq-status-device-line :is(.weq-qq-write-input, button) {
+  .weq-status-pages button,
+  .weq-status-device input.weq-qq-write-input {
     min-height: 40px;
   }
 }

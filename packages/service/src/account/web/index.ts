@@ -396,10 +396,13 @@ export class WebQueryService {
   }
 
   /** 设置自定义在线设备名称；写入不走换票重放，beforeSend 在 HTTP 发出前执行。 */
-  async setCustomDeviceName(deviceName: string, beforeSend?: () => void): Promise<void> {
+  async setCustomDeviceName(
+    display: { description: string; modelShow: string },
+    beforeSend?: () => void,
+  ): Promise<void> {
     const cred = await this.creds.forDomain(VIP_DOMAIN);
     beforeSend?.();
-    await requestSetCustomDeviceName(cred, { uin: this.uin, deviceName });
+    await requestSetCustomDeviceName(cred, { ...display, uin: this.uin });
   }
 
   /**

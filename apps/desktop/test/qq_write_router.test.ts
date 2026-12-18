@@ -275,11 +275,15 @@ describe('QQ 写 IPC 边界', () => {
   it('自定义设备名称在校验在线与账号绑定后提交，去空白并拒绝切号', async () => {
     const f = fixture();
     await expect(
-      f.caller.customDeviceName({ ...binding, deviceName: '  iPhone 15 Pro  ' }),
+      f.caller.customDeviceName({
+        ...binding,
+        description: ' 喵喵喵 ',
+        modelShow: '  iPhone 15 Pro  ',
+      }),
     ).resolves.toEqual({ state: 'accepted' });
     expect(f.services.webQuery.setCustomDeviceName).toHaveBeenCalledOnce();
     const [name, beforeSend] = vi.mocked(f.services.webQuery.setCustomDeviceName).mock.calls[0]!;
-    expect(name).toBe('iPhone 15 Pro');
+    expect(name).toEqual({ description: '喵喵喵', modelShow: 'iPhone 15 Pro' });
     expect(() => beforeSend?.()).not.toThrow();
     f.switchAccount();
     expect(() => beforeSend?.()).toThrow('切换');

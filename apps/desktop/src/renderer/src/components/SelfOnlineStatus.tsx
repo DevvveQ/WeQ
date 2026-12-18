@@ -84,7 +84,7 @@ export function SelfOnlineStatus({
             <header>
               <h2>
                 <Activity size={15} aria-hidden="true" />
-                在线状态
+                状态设置
               </h2>
               <button
                 type="button"

@@ -41,7 +41,8 @@ const statusDetails = z.discriminatedUnion('kind', [
   }),
 ]);
 const customDeviceNameInput = binding.extend({
-  deviceName: z.string().trim().min(1).max(32),
+  description: z.string().trim().min(1).max(32),
+  modelShow: z.string().trim().min(1).max(32),
 });
 const onlineStatusWriteInput = onlineStatusInput
   .extend({ details: statusDetails.optional() })
@@ -571,10 +572,13 @@ export function createQQWriteRouter(
     }),
     customDeviceName: procedure.input(customDeviceNameInput).mutation(async ({ input }) => {
       const services = resolve(input);
-      await services.webQuery.setCustomDeviceName(input.deviceName, () => {
-        assertWritable?.(input);
-        if (resolve(input) !== services) throw new Error('账号已切换，请重新操作');
-      });
+      await services.webQuery.setCustomDeviceName(
+        { description: input.description, modelShow: input.modelShow },
+        () => {
+          assertWritable?.(input);
+          if (resolve(input) !== services) throw new Error('账号已切换，请重新操作');
+        },
+      );
       return { state: 'accepted' as const };
     }),
     statusWeather: procedure
