@@ -13,6 +13,7 @@ vi.mock('../src/renderer/src/components/qq-actions/shared', () => ({
 }));
 vi.mock('../src/renderer/src/components/qq-actions/shared.shared', () => ({
   withQQAccountScope: <P extends object>(Component: ComponentType<P>) => Component,
+  useQQAction: () => ({}),
 }));
 vi.mock('../src/renderer/src/components/qq-actions/RequestActions', () => ({
   useNoticeOperations: () => ({

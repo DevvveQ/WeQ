@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, X } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
@@ -13,17 +13,78 @@ import {
 import { useQQAction } from './shared.shared';
 
 const QZONE_PERMISSION_OPTIONS: readonly BuddyApprovalQzonePermission[] = ['blocked', 'hidden'];
+type QQRequestAction = ReturnType<typeof useQQAction>;
+
+export type RequestActionsProps = {
+  operation: NoticeOperation;
+  /** 由通知面板持有写操作会话，避免卡片从待处理变成已同意后卸载时误报切换并吞掉真实错误。 */
+  action?: QQRequestAction;
+  followupError?: string;
+  onFollowupError?: (message: string) => void;
+};
 
 /** 处理后的回执沿用审核区容器，避免在通知网格中落入头像列。 */
-export function RequestActions({ operation }: { operation: NoticeOperation }) {
-  const a = useQQAction(`request:${operation.kind}:${operation.token}`);
+export function RequestActions({
+  operation,
+  action,
+  followupError,
+  onFollowupError,
+}: RequestActionsProps) {
+  if (action)
+    return (
+      <RequestActionsBody
+        operation={operation}
+        action={action}
+        followupError={followupError}
+        onFollowupError={onFollowupError}
+      />
+    );
+  return (
+    <StandaloneRequestActions
+      operation={operation}
+      followupError={followupError}
+      onFollowupError={onFollowupError}
+    />
+  );
+}
+
+function StandaloneRequestActions({
+  operation,
+  followupError,
+  onFollowupError,
+}: Omit<RequestActionsProps, 'action'>) {
+  const action = useQQAction(`request:${operation.kind}:${operation.token}`);
+  return (
+    <RequestActionsBody
+      operation={operation}
+      action={action}
+      followupError={followupError}
+      onFollowupError={onFollowupError}
+    />
+  );
+}
+
+function RequestActionsBody({
+  operation,
+  action: a,
+  followupError,
+  onFollowupError,
+}: RequestActionsProps & { action: QQRequestAction }) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [handled, setHandled] = useState(false);
   const [reason, setReason] = useState('');
   const [category, setCategory] = useState('');
   const [qzonePermissions, setQzonePermissions] = useState<BuddyApprovalQzonePermission[]>([]);
-  const [followupError, setFollowupError] = useState('');
+  const [localFollowupError, setLocalFollowupError] = useState('');
+  const shownFollowupError = onFollowupError ? (followupError ?? '') : localFollowupError;
   const isFriend = !operation.groupId;
   const categories = trpc.account.listCategories.useQuery(undefined, {
     enabled: isFriend && a.available,
@@ -47,14 +108,15 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
       previous.includes(kind) ? previous.filter((item) => item !== kind) : [...previous, kind],
     );
   const refreshAfterApproval = async (
+    capturedBinding: NonNullable<typeof a.binding> | null,
     approve: boolean,
     submittedPermissions: readonly BuddyApprovalQzonePermission[],
   ) => {
     await (operation.groupId
       ? utils.account.listGroupNotifies.invalidate()
       : utils.account.listBuddyRequests.invalidate());
-    if (!a.binding) return;
-    const binding = { ...a.binding, kind: operation.kind };
+    if (!capturedBinding) return;
+    const binding = { ...capturedBinding, kind: operation.kind };
     await Promise.all([
       utils.account.qqActions.requests.invalidate(binding),
       utils.account.qqActions.requestInbox.invalidate(binding),
@@ -65,7 +127,7 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
             ...(submittedPermissions.length
               ? submittedPermissions.map((kind) =>
                   utils.account.qqActions.qzoneFriendPermissionList.invalidate({
-                    ...a.binding!,
+                    ...capturedBinding,
                     kind,
                   }),
                 )
@@ -99,7 +161,7 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
         : []),
     ]);
   };
-  const active = !handled && !followupError;
+  const active = !handled && !shownFollowupError;
   return (
     <div className="notice-request-actions">
       {active && operation.groupId && (
@@ -164,7 +226,8 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
                 aria-label={approve ? '同意申请' : '拒绝申请'}
                 data-danger={approve ? undefined : 'outline'}
                 disabled={a.disabled}
-                onClick={() =>
+                onClick={() => {
+                  const capturedBinding = a.binding;
                   void a.perform(
                     async (b) => {
                       try {
@@ -184,15 +247,16 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
                       } catch (error) {
                         const message = error instanceof Error ? error.message : String(error);
                         if (isFriend && approve && isBuddyApprovalFollowupUnconfirmed(message)) {
-                          setFollowupError(message);
-                          void refreshAfterApproval(true, submittedPermissions).catch(() => {});
+                          if (onFollowupError) onFollowupError(message);
+                          else if (mounted.current) setLocalFollowupError(message);
+                          void refreshAfterApproval(b, true, submittedPermissions).catch(() => {});
                         }
                         throw error;
                       }
                     },
                     async () => {
-                      setHandled(true);
-                      await refreshAfterApproval(approve, submittedPermissions);
+                      if (mounted.current) setHandled(true);
+                      await refreshAfterApproval(capturedBinding, approve, submittedPermissions);
                     },
                     `${approve ? '同意' : '拒绝'} ${operation.name}${operation.groupId ? ` 加入 ${operation.groupName}` : ' 的好友申请'}${permSummary}？`,
                     {
@@ -200,8 +264,9 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
                       profileUid:
                         !operation.groupId && approve ? operation.uid || undefined : undefined,
                       readback: async () => {
+                        if (!capturedBinding) return false;
                         const rows = await client.account.qqActions.requests.query({
-                          ...a.binding!,
+                          ...capturedBinding,
                           kind: operation.kind,
                           ...(operation.inboxCursor ? { cursor: operation.inboxCursor } : {}),
                         });
@@ -212,8 +277,8 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
                         );
                       },
                     },
-                  )
-                }
+                  );
+                }}
               >
                 {approve ? <Check size={14} /> : <X size={14} />}
                 {approve ? '同意' : '拒绝'}
@@ -222,9 +287,9 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
           })}
         </div>
       )}
-      {followupError && (
+      {shownFollowupError && (
         <p className="weq-qq-write-result" role="alert">
-          {followupError}
+          {shownFollowupError}
         </p>
       )}
       <ActionFeedback action={a} />
