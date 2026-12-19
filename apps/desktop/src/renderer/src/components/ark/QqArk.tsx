@@ -13,6 +13,7 @@ import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
  *   - 群公告 com.tencent.mannounce：title/text 为 base64、无图片素材。
  *   - 群活动 com.tencent.activity.md：带状态标签 + 按钮。
  *   - 群 PK com.tencent.votepk.pk.md：只读显示选项，不新增投票或跳转。
+ *   - 群管家自助问答 com.tencent.autoreply：只读显示按钮名称，不发送通知。
  *   - 公众号订阅消息 com.tencent.public.subscribe.standard (message)：appIcon+appName + infoItem 字段对 + operation 按钮。
  *   - QQ邮箱 com.tencent.template.public (mail)：title/subTitle/content 三段式显示。
  *   - plainText 通知 com.tencent.template.public (plainText)：头像昵称 + 标题摘要 + details 纯值列表 + operations 按钮。
@@ -835,6 +836,21 @@ function ArkActivity({ p }: { p: ArkPayload }): ReactElement {
   );
 }
 
+type ArkTextOption = { text: string; key: string };
+
+function ArkTextOptions({ options, label }: { options: ArkTextOption[]; label: string }) {
+  if (!options.length) return null;
+  return (
+    <div role="list" aria-label={label}>
+      {options.map(({ text, key }) => (
+        <div key={key} className="weq-ark-desc" role="listitem">
+          {text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ---- 群 PK 卡片 (com.tencent.votepk.pk.md) --------------------------------
 
 /** 只展示真实卡片选项；QQ 的 mqqapi 投票入口不在此处新增。 */
@@ -857,15 +873,50 @@ function ArkVotePk({ p, prompt }: { p: ArkPayload; prompt: string }): ReactEleme
   return (
     <ArkShell footer={<ArkFooter source={s(p, 'tag')} />}>
       {title ? <div className="weq-ark-title">{title}</div> : null}
-      {options.length ? (
-        <div role="list" aria-label="PK 选项">
-          {options.map(({ text, key }) => (
-            <div key={key} className="weq-ark-desc" role="listitem">
-              {text}
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <ArkTextOptions options={options} label="PK 选项" />
+    </ArkShell>
+  );
+}
+
+// ---- 群管家自助问答 (com.tencent.autoreply) -------------------------------
+
+/** 只展示按钮名称；notify 动作与 token 不触发 QQ 请求。 */
+function ArkAutoReply({ p, prompt }: { p: ArkPayload; prompt: string }): ReactElement {
+  const title = s(p, 'title') || prompt;
+  const buttons = Array.isArray(p.buttons) ? p.buttons : [];
+  const rows = buttons.flatMap((button: unknown, index: number) => {
+    if (!button || typeof button !== 'object' || Array.isArray(button)) return [];
+    const row = button as ArkPayload;
+    const text = s(row, 'name').trim();
+    if (!text) return [];
+    const rawSlot = row.slot;
+    const slot =
+      typeof rawSlot === 'number' && Number.isSafeInteger(rawSlot) && rawSlot >= 0
+        ? rawSlot
+        : typeof rawSlot === 'string' &&
+            /^\d+$/.test(rawSlot) &&
+            Number.isSafeInteger(Number(rawSlot))
+          ? Number(rawSlot)
+          : null;
+    return [{ text, slot, index }];
+  });
+  rows.sort((a, b) => {
+    if (a.slot !== null && b.slot !== null) return a.slot - b.slot || a.index - b.index;
+    if (a.slot !== null) return -1;
+    if (b.slot !== null) return 1;
+    return a.index - b.index;
+  });
+  const seen = new Map<string, number>();
+  const options = rows.map(({ text, slot }) => {
+    const base = slot !== null ? 'slot:' + slot : 'text:' + text;
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return { text, key: base + ':' + occurrence };
+  });
+  return (
+    <ArkShell>
+      {title ? <div className="weq-ark-title">{title}</div> : null}
+      <ArkTextOptions options={options} label="自助问答选项" />
     </ArkShell>
   );
 }
@@ -1095,6 +1146,7 @@ function ArkCardBody({ data }: { data: ArkData | null }): ReactElement | null {
   // 特例2：群报名/活动。
   if (app === 'com.tencent.activity.md') return <ArkActivity p={p} />;
   if (app === 'com.tencent.votepk.pk.md') return <ArkVotePk p={p} prompt={prompt} />;
+  if (app === 'com.tencent.autoreply') return <ArkAutoReply p={p} prompt={prompt} />;
 
   // 特例2.5：公众号订阅消息 (com.tencent.public.subscribe.standard / view: message)。
   if (app === 'com.tencent.public.subscribe.standard' && firstKey === 'message') {
