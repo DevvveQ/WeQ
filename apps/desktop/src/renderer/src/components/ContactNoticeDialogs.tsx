@@ -26,7 +26,9 @@ import { withQQAccountScope } from './qq-actions/shared.shared';
 import {
   bindNoticeOperations,
   formatNoticeTimestamp,
+  friendNoticeSourceText,
   latestNormalNoticeSequence,
+  visibleFriendNoticeMessage,
   type GroupNoticeInbox,
   type NoticeInbox,
   type NoticeOperation,
@@ -70,12 +72,14 @@ function ContactNoticeDialogBody({
   onlineInbox,
   onClose,
   onOpenProfile,
+  onOpenGroupProfile,
 }: {
   open: boolean;
   requests: ContactRequest[];
   onlineInbox?: NoticeInbox;
   onClose: () => void;
   onOpenProfile?: NoticeProfileHandler;
+  onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
   const fallbackInbox = useNoticeOperations(false, open && !onlineInbox);
   const inbox = onlineInbox ?? fallbackInbox;
@@ -114,7 +118,11 @@ function ContactNoticeDialogBody({
           ) : (
             cards.map(({ notice: request, operation }) => {
               const badge = FRIEND_STATE_LABEL[request.status];
-              const fields = splitNoticeMessage(request.message || '请求添加对方为好友');
+              const message = visibleFriendNoticeMessage(request);
+              const fields = message ? splitNoticeMessage(message) : [];
+              const source = request.source?.trim() ?? '';
+              const sourceGroup = request.sourceGroup?.id ? request.sourceGroup : null;
+              const sourceText = friendNoticeSourceText(request);
               return (
                 <article
                   className={cn('notice-card', 'notice-card-request', badge?.tone)}
@@ -131,14 +139,35 @@ function ContactNoticeDialogBody({
                             : '正在验证你的邀请'}
                       </span>
                     </p>
-                    <dl className="notice-fields">
-                      {fields.map((field) => (
-                        <div className="notice-field" key={`${field.label ?? ''}${field.value}`}>
-                          <dt>{field.label || '留言'}</dt>
-                          <dd title={field.value}>{field.value}</dd>
-                        </div>
-                      ))}
-                    </dl>
+                    {fields.length > 0 || sourceText ? (
+                      <dl className="notice-fields">
+                        {fields.map((field) => (
+                          <div className="notice-field" key={`${field.label ?? ''}${field.value}`}>
+                            <dt>{field.label || '留言'}</dt>
+                            <dd title={field.value}>{field.value}</dd>
+                          </div>
+                        ))}
+                        {sourceText ? (
+                          <div className="notice-field">
+                            <dt>来源</dt>
+                            <dd title={sourceText}>
+                              {sourceGroup ? (
+                                <>
+                                  {source ? `${source} · ` : null}
+                                  <NoticeGroupName
+                                    code={sourceGroup.id}
+                                    name={sourceGroup.name || sourceGroup.id}
+                                    onOpenGroupProfile={onOpenGroupProfile}
+                                  />
+                                </>
+                              ) : (
+                                source
+                              )}
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    ) : null}
                   </div>
                   <div className="notice-meta">
                     {badge ? (

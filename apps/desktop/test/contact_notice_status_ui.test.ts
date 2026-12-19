@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { buddyRequestDirection, buddyRequestState } from '@weq/service/buddy-request';
 import { ContactNoticeDialog } from '../src/renderer/src/components/ContactNoticeDialogs';
+import { friendNoticeCopy } from '../src/renderer/src/lib/contactNotice';
 
 vi.mock('../src/renderer/src/components/OverlayLayer', () => ({
   OverlayLayer: ({ children }: { children: ReactNode }) => children,
@@ -112,5 +113,118 @@ it.each([
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
+  }
+});
+
+function renderFriendCard(
+  request: Partial<{
+    id: string;
+    direction: 'incoming' | 'outgoing';
+    status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'unknown';
+    message: string | null;
+    source: string | null;
+    sourceGroup: { id: string; name: string } | null;
+  }>,
+  onOpenGroupProfile?: (group: { code: string; name: string }, anchor: HTMLButtonElement) => void,
+) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const full = {
+    id: request.id ?? 'request-source',
+    direction: request.direction ?? ('outgoing' as const),
+    status: request.status ?? ('pending' as const),
+    message: request.message ?? null,
+    source: request.source ?? null,
+    sourceGroup: request.sourceGroup ?? null,
+    createdAt: '2026-10-19T01:00:00Z',
+    respondedAt: null,
+    user: {
+      id: 'u_other',
+      username: 'u_other',
+      displayName: '目标用户',
+      identityLabel: 'QQ',
+      identityValue: '10003',
+      avatarUrl: null,
+    },
+  };
+  act(() =>
+    root.render(
+      createElement(ContactNoticeDialog, {
+        open: true,
+        onClose: vi.fn(),
+        requests: [full],
+        onOpenGroupProfile,
+      }),
+    ),
+  );
+  const cleanup = () => {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  };
+  return { host, full, cleanup };
+}
+
+it('自己发起的占位留言被隐藏，并展示来源与可点击来源群', () => {
+  const onOpenGroupProfile = vi.fn();
+  const rendered = renderFriendCard(
+    {
+      direction: 'outgoing',
+      message: '请求添加对方为好友',
+      source: 'QQ群',
+      sourceGroup: { id: '123456', name: '示例群' },
+    },
+    onOpenGroupProfile,
+  );
+  try {
+    const card = rendered.host.querySelector('article');
+    const rows = [...(card?.querySelectorAll('.notice-field') ?? [])].map((row) => [
+      row.querySelector('dt')?.textContent,
+      row.querySelector('dd')?.textContent,
+    ]);
+    expect(rows).toEqual([['来源', 'QQ群 · 示例群']]);
+    const groupBtn = card?.querySelector('button.notice-group-name') as HTMLButtonElement | null;
+    expect(groupBtn?.textContent).toBe('示例群');
+    act(() => {
+      groupBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onOpenGroupProfile).toHaveBeenCalledWith({ code: '123456', name: '示例群' }, groupBtn);
+    expect(friendNoticeCopy(rendered.full).summary).toBe('QQ群 · 示例群');
+  } finally {
+    rendered.cleanup();
+  }
+});
+
+it('空留言在双向均不补默认占位，无来源时不渲染空信息框', () => {
+  for (const direction of ['incoming', 'outgoing'] as const) {
+    const rendered = renderFriendCard({ direction, message: '   ' });
+    try {
+      const card = rendered.host.querySelector('article');
+      expect(card?.querySelector('.notice-fields')).toBeNull();
+      expect(friendNoticeCopy(rendered.full).summary).toBe('');
+    } finally {
+      rendered.cleanup();
+    }
+  }
+});
+
+it('对方发起的留言原样保留，并同时显示来源', () => {
+  const rendered = renderFriendCard({
+    direction: 'incoming',
+    message: '请求添加对方为好友',
+    source: 'QQ号查找',
+  });
+  try {
+    const rows = [...(rendered.host.querySelectorAll('.notice-field') ?? [])].map((row) => [
+      row.querySelector('dt')?.textContent,
+      row.querySelector('dd')?.textContent,
+    ]);
+    expect(rows).toEqual([
+      ['留言', '请求添加对方为好友'],
+      ['来源', 'QQ号查找'],
+    ]);
+    expect(friendNoticeCopy(rendered.full).summary).toBe('请求添加对方为好友');
+  } finally {
+    rendered.cleanup();
   }
 });

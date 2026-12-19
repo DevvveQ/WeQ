@@ -3,6 +3,26 @@ import type { ContactRequest, GroupJoinRequest, User } from '../im-template/temp
 import { notificationInlineText } from '../../../shared/notification_copy';
 import { groupNoticeSequenceId, type NoticeOperationWire } from '../../../shared/contact_notices';
 
+/** QQ 会把自己发起的好友申请验证语固定写成该占位文案，展示层按空留言处理。 */
+const DEFAULT_OUTGOING_FRIEND_MESSAGE = '请求添加对方为好友';
+
+export function visibleFriendNoticeMessage(
+  notice: Pick<ContactRequest, 'direction' | 'message'>,
+): string {
+  const trimmed = notice.message?.trim() ?? '';
+  if (!trimmed) return '';
+  if (notice.direction === 'outgoing' && trimmed === DEFAULT_OUTGOING_FRIEND_MESSAGE) return '';
+  return trimmed;
+}
+
+export function friendNoticeSourceText(
+  notice: Pick<ContactRequest, 'source' | 'sourceGroup'>,
+): string {
+  const source = notice.source?.trim() ?? '';
+  const groupName = notice.sourceGroup?.id ? notice.sourceGroup.name || notice.sourceGroup.id : '';
+  return [source, groupName].filter(Boolean).join(' · ');
+}
+
 export function friendNoticeCopy(notice: ContactRequest) {
   const name = notificationInlineText(notice.user.displayName, 24);
   const person = !name || name === notice.user.id ? '对方' : name;
@@ -20,7 +40,13 @@ export function friendNoticeCopy(notice: ContactRequest) {
         : notice.status === 'rejected'
           ? `${person}未同意你的好友申请`
           : `发给 ${person} 的好友申请`;
-  return { title, summary: notificationInlineText(notice.message ?? '', 100) };
+  return {
+    title,
+    summary: notificationInlineText(
+      visibleFriendNoticeMessage(notice) || friendNoticeSourceText(notice),
+      100,
+    ),
+  };
 }
 
 export function groupNoticeCopy(notice: GroupJoinRequest) {

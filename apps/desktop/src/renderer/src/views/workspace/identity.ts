@@ -211,9 +211,18 @@ export function groupDetailToConversation(
 export function buddyRequestToContactRequest(
   request: BuddyRequestWire,
   profileByUid: Map<string, UserProfileWire>,
+  groupNameByCode?: Map<string, string>,
 ) {
   const profile = profileByUid.get(request.peerUid);
   const uin = profile?.uin ?? '';
+  const source = request.source.trim();
+  const sourceGroupCode = request.sourceGroupCode.trim();
+  const sourceGroup = /^[1-9]\d*$/.test(sourceGroupCode)
+    ? {
+        id: sourceGroupCode,
+        name: groupNameByCode?.get(sourceGroupCode) || sourceGroupCode,
+      }
+    : null;
   const contact: Contact = {
     id: request.peerUid,
     identityLabel: uin && uin !== '0' ? 'QQ' : 'UID',
@@ -230,6 +239,8 @@ export function buddyRequestToContactRequest(
     direction: buddyRequestDirection(request),
     status: buddyRequestState(request),
     message: request.verifyMsg || null,
+    source: source || null,
+    sourceGroup,
     createdAt: contact.createdAt,
     respondedAt: null,
     user: contact,
