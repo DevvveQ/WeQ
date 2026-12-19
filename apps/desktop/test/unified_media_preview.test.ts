@@ -38,6 +38,7 @@ import { QzoneVideoGrid } from '../src/renderer/src/views/QzoneVideoGrid';
 
 const mocks = vi.hoisted(() => ({
   ocr: vi.fn(),
+  cancelOcr: vi.fn(),
   page: vi.fn(),
   bound: false,
   configId: 'fixture-a',
@@ -67,6 +68,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     },
     account: {
       mediaPreviewPage: { query: mocks.page },
+      cancelOcr: { mutate: mocks.cancelOcr },
       qzone: { exportVideos: { mutate: mocks.exportVideos } },
       transfers: { continuePreviewDownload: { mutate: mocks.continueOriginal } },
     },
@@ -98,6 +100,8 @@ beforeEach(() => {
   mocks.bound = false;
   mocks.configId = 'fixture-a';
   mocks.page.mockReset();
+  mocks.ocr.mockReset();
+  mocks.cancelOcr.mockReset().mockResolvedValue({ cancelled: true });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('IntersectionObserver', undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
@@ -715,7 +719,11 @@ it('迟到OCR不能覆盖下一张图片', async () => {
   await act(async () =>
     [...document.querySelectorAll('button')].find((item) => item.textContent === 'OCR')!.click(),
   );
+  const { requestId } = mocks.ocr.mock.lastCall![0];
+  expect(requestId).toEqual(expect.any(String));
+  expect(mocks.cancelOcr).not.toHaveBeenCalled();
   key('ArrowRight');
+  expect(mocks.cancelOcr.mock.calls).toEqual([[{ requestId }]]);
   await act(async () =>
     finish({
       blocks: [{ text: '不该出现', rect: { x: 0, y: 0, width: 10, height: 10 } }],
