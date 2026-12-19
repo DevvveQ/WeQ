@@ -75,12 +75,14 @@ import {
   type MediaElement,
 } from '@weq/service';
 import { getAppContext, type AccountServices } from './context/app_context';
+import { onAccountClosing } from './context/account_runtime';
 import { autoOcrController } from './ocr/auto_ocr';
 import { fullModeAllowed } from './context/full_mode';
 import { resolveResource } from './resource';
 import { redPackSkinField, resourceSkinCover } from './redpack_catalog';
 import { CallRecordingStore, recordingsRootFor } from './call_recording_store';
 import { videoPreviewResponse } from './video_preview_response';
+import { discardVideoAssemblies } from './video_preview_assembly';
 import { videoPreviewSource } from './video_preview_source';
 import {
   elementFileMeta,
@@ -98,6 +100,9 @@ import { observeDownload, transferIdInput } from './ipc/routers/transfer_progres
 const VIDEO_RKEY_TYPES = [PRIVATE_VIDEO_RKEY_TYPE, GROUP_VIDEO_RKEY_TYPE];
 const PTT_RKEY_TYPES = [PRIVATE_PTT_RKEY_TYPE, GROUP_PTT_RKEY_TYPE];
 const mediaBinding = new AsyncLocalStorage<() => void>();
+onAccountClosing(() => {
+  void discardVideoAssemblies();
+});
 
 /** Stable cache path for an OIDB-downloaded original by its fileToken. */
 function oidbCachePath(cacheDir: string, token: string, ext: string): string {

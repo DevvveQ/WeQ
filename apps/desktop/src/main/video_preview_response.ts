@@ -14,8 +14,9 @@ import {
   resumeVideoRangeHeaders,
   reusableVideoRange,
 } from './video_preview_range';
+import { attachVideoAssembly, discardVideoAssembly } from './video_preview_assembly';
 
-/** 原片边读边播；仅完整响应可以原子发布为缓存，取消或分段读取不留下半片。 */
+/** 原片边读边播；支持整片及跨 Range 分片合并校验后原子落盘，切换账号或出错即清半片。 */
 export async function videoPreviewResponse(
   url: string,
   cachePath: string,
@@ -68,7 +69,10 @@ export async function videoPreviewResponse(
     controller.signal.throwIfAborted();
     armTimeout(15_000);
     const fetchRange = (headers: Headers) =>
-      bounded(networkFetch(url, { headers, signal: controller.signal }), controller.signal);
+      bounded(
+        networkFetch(url, { headers, signal: controller.signal, cache: 'no-store' }),
+        controller.signal,
+      );
     if (reused && rangeKey) {
       const tail = await fetchRange(resumeVideoRangeHeaders(headers, reused));
       const combined = resumeVideoRange(tail, reused);
@@ -119,21 +123,52 @@ export async function videoPreviewResponse(
   if (!type) responseHeaders.set('Content-Type', 'video/mp4');
 
   // 206 也可能覆盖整片（bytes=0-）；只有范围、长度均一致时才写完整缓存。
-  const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get('content-range') ?? '');
+  const rawRange = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get('content-range') ?? '');
+  const rangeStart = rawRange ? Number(rawRange[1]) : 0;
+  const rangeEnd = rawRange ? Number(rawRange[2]) : 0;
+  const rangeTotal = rawRange ? Number(rawRange[3]) : 0;
+  const range =
+    rawRange &&
+    Number.isSafeInteger(rangeStart) &&
+    Number.isSafeInteger(rangeEnd) &&
+    Number.isSafeInteger(rangeTotal) &&
+    rangeTotal > 0 &&
+    rangeStart <= rangeEnd &&
+    rangeEnd < rangeTotal
+      ? rawRange
+      : null;
   const length = Number(upstream.headers.get('content-length'));
   const full =
     upstream.status === 200
       ? !upstream.headers.has('content-range')
-      : Boolean(range && Number(range[1]) === 0 && Number(range[2]) + 1 === Number(range[3]));
+      : Boolean(range && rangeStart === 0 && rangeEnd + 1 === rangeTotal);
   const encoded = !['', 'identity'].includes(upstream.headers.get('content-encoding') ?? '');
   if (encoded) responseHeaders.delete('Content-Length');
+  const assembly =
+    cacheVideo &&
+    !encoded &&
+    upstream.status === 206 &&
+    range &&
+    Number.isSafeInteger(length) &&
+    length === rangeEnd - rangeStart + 1
+      ? await attachVideoAssembly({
+          cachePath,
+          url,
+          headers: upstream.headers,
+          start: rangeStart,
+          end: rangeEnd,
+          total: rangeTotal,
+          scope,
+        })
+      : undefined;
   let cacheable =
     cacheVideo &&
+    !assembly &&
     !encoded &&
     full &&
     Number.isSafeInteger(length) &&
     length > 0 &&
-    (!range || Number(range[3]) === length);
+    (!range || rangeTotal === length);
   const temporary = `${cachePath}.${randomUUID()}.preview.part`;
   const reader = upstream.body.getReader();
   const capture =
@@ -150,7 +185,11 @@ export async function videoPreviewResponse(
   }
   let file: FileHandle | undefined;
   let received = 0;
+  let writeOffset = rangeStart;
   let prefix = Buffer.alloc(0);
+  let cancelled = false;
+  let accountFailed = false;
+  let streamFailed = false;
   let writing: Promise<void> = Promise.resolve();
   const discard = async () => {
     const opened = file;
@@ -159,6 +198,22 @@ export async function videoPreviewResponse(
     await unlink(temporary).catch(() => {});
   };
   const cache = async (chunk: Uint8Array) => {
+    if (assembly) {
+      if (writeOffset + chunk.byteLength > rangeEnd + 1) {
+        throw new Error('视频内容不完整或格式不符');
+      }
+      const offset = writeOffset;
+      writeOffset += chunk.byteLength;
+      await assembly.write(offset, chunk, () => {
+        try {
+          check();
+        } catch (error) {
+          accountFailed = true;
+          throw error;
+        }
+      });
+      return;
+    }
     if (!cacheable) return;
     try {
       if (!file) {
@@ -177,12 +232,22 @@ export async function videoPreviewResponse(
       pull(stream) {
         writing = (async () => {
           try {
-            check();
+            try {
+              check();
+            } catch (error) {
+              accountFailed = true;
+              throw error;
+            }
             controller.signal.throwIfAborted();
             armTimeout(30_000);
             const chunk = await bounded(reader.read(), controller.signal);
             clearTimeout(timer);
-            check();
+            try {
+              check();
+            } catch (error) {
+              accountFailed = true;
+              throw error;
+            }
             controller.signal.throwIfAborted();
             if (chunk.done) {
               if (
@@ -193,11 +258,17 @@ export async function videoPreviewResponse(
               if (cacheable && file) {
                 await file.close();
                 file = undefined;
-                check();
+                try {
+                  check();
+                } catch (error) {
+                  accountFailed = true;
+                  throw error;
+                }
                 controller.signal.throwIfAborted();
                 await link(temporary, cachePath).catch((error: NodeJS.ErrnoException) => {
                   if (error.code !== 'EEXIST') cacheable = false;
                 });
+                await discardVideoAssembly(cachePath, scope);
               }
               capture?.close(true);
               await discard();
@@ -213,6 +284,12 @@ export async function videoPreviewResponse(
             capture?.append(chunk.value);
             stream.enqueue(chunk.value);
           } catch (error) {
+            if (!cancelled || accountFailed) {
+              streamFailed = true;
+              await assembly?.discard();
+            } else {
+              assembly?.touch();
+            }
             capture?.close(false);
             controller.abort(error);
             await reader.cancel(error).catch(() => {});
@@ -224,10 +301,21 @@ export async function videoPreviewResponse(
         return writing;
       },
       async cancel(reason) {
+        cancelled = true;
         keepCancelledRange?.();
         controller.abort(reason);
         await reader.cancel(reason).catch(() => {});
         await writing;
+        try {
+          check();
+        } catch {
+          accountFailed = true;
+        }
+        if (assembly && (accountFailed || streamFailed)) {
+          await assembly.discard();
+        } else {
+          assembly?.touch();
+        }
         await discard();
         release();
       },
