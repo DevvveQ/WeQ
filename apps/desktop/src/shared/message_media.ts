@@ -9,6 +9,8 @@ export type MessageMediaTarget = {
   sha1?: string;
   fileSize?: number;
   fileThumbLocalPath?: string;
+  /** 文件图片实际已加载的缩略图；只用于复制当前显示内容。 */
+  copyImageUrl?: string;
   msgId: string;
   conv: string;
   fwdMsgId?: string;

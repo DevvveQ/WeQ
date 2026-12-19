@@ -49,12 +49,29 @@ export function messageMediaTarget(
   const name = String(data.fileName ?? '');
   const token = String(data.fileToken ?? '');
   const fileThumbLocalPath = chatImageFileLocalPath(element);
-  const loadedFileImage =
-    target instanceof Element && isChatImageFileCandidate(element)
-      ? target
-          .closest('[data-file-image-ready]')
-          ?.querySelector<HTMLImageElement>('img.qq-media-image')
-      : null;
+  let loadedFileImage: HTMLImageElement | null = null;
+  if (target instanceof Element && isChatImageFileCandidate(element)) {
+    const direct = target.closest('[data-file-image-ready]');
+    if (direct) loadedFileImage = direct.querySelector<HTMLImageElement>('img.qq-media-image');
+    if (!loadedFileImage) {
+      const scope = target.closest('[data-message-id]') ?? target;
+      const key = messageMediaKey(element);
+      if (target instanceof HTMLElement && target.dataset.messageMediaKey === key) {
+        loadedFileImage = target.querySelector<HTMLImageElement>(
+          '[data-file-image-ready] img.qq-media-image',
+        );
+      }
+      if (!loadedFileImage) {
+        for (const wrapper of scope.querySelectorAll<HTMLElement>('[data-message-media-key]')) {
+          if (wrapper.dataset.messageMediaKey !== key) continue;
+          loadedFileImage = wrapper.querySelector<HTMLImageElement>(
+            '[data-file-image-ready] img.qq-media-image',
+          );
+          if (loadedFileImage) break;
+        }
+      }
+    }
+  }
   const t = Date.parse(message.createdAt) || 0;
   const kind =
     element.type === 'bubbleVideo'
@@ -123,6 +140,9 @@ export function messageMediaTarget(
     ...(sha1 ? { sha1 } : {}),
     ...(fileSize !== undefined ? { fileSize } : {}),
     ...(fileThumbLocalPath ? { fileThumbLocalPath } : {}),
+    ...(loadedFileImage?.currentSrc || loadedFileImage?.src
+      ? { copyImageUrl: loadedFileImage.currentSrc || loadedFileImage.src }
+      : {}),
     msgId,
     conv,
     ...locator,

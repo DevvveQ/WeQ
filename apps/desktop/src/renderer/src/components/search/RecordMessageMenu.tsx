@@ -89,7 +89,7 @@ export function RecordMessageMenu({
   const mediaSource = mediaTarget && messageMediaSaveSource(mediaTarget);
   const image = ['pic', 'emoji', 'mface'].includes(mediaTarget?.kind ?? '')
     ? mediaTarget?.url
-    : undefined;
+    : mediaTarget?.copyImageUrl;
   const translationText =
     binding && ordinaryQqConversation(conversation) && !grayTipOf(message) && hasBody
       ? messageTranslationText(message)

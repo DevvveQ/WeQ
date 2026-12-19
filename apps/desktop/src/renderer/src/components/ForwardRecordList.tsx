@@ -318,7 +318,7 @@ export function ForwardRecordList({
       target instanceof HTMLImageElement &&
       (quote || ['pic', 'emoji', 'mface'].includes(mediaTarget?.kind ?? ''))
         ? target.currentSrc || target.src
-        : undefined;
+        : mediaTarget?.copyImageUrl;
     selection?.removeAllRanges();
     setMenu({
       entry,

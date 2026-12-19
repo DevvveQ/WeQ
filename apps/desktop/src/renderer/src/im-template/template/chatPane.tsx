@@ -5671,18 +5671,17 @@ function ChatPaneContent({
       '[data-message-id]',
     ) as HTMLElement | null;
     const anchorRect = anchorEl?.getBoundingClientRect();
+    const mediaTarget = messageMediaTarget(message, event.target);
     const imageUrl =
       event.target instanceof HTMLImageElement
         ? event.target.currentSrc || event.target.src
-        : pureImageUrl(message);
+        : pureImageUrl(message) || mediaTarget?.copyImageUrl;
     setContextMenu({
       message,
       forwardTarget: messageForwardTarget(message, event.target),
-      mediaTarget: messageMediaTarget(message, event.target),
+      mediaTarget,
       imageUrl,
-      favoriteEmojiUrl:
-        messageFavoriteEmojiUrl(message, event.target) ||
-        messageMediaTarget(message, event.target)?.favoriteUrl,
+      favoriteEmojiUrl: messageFavoriteEmojiUrl(message, event.target) || mediaTarget?.favoriteUrl,
       clipboard,
       downloadUrl:
         (event.target instanceof HTMLImageElement
@@ -5710,12 +5709,13 @@ function ChatPaneContent({
         : [
             ...(messageScrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? []),
           ].find((element) => element.dataset.messageId === message.id);
+    const mediaTarget = messageMediaTarget(message, target);
     setContextMenu({
       message,
       forwardTarget: messageForwardTarget(message, target),
-      imageUrl: pureImageUrl(message),
-      mediaTarget: messageMediaTarget(message, target),
-      favoriteEmojiUrl: favoriteEmojiUrl || messageMediaTarget(message, target)?.favoriteUrl,
+      imageUrl: pureImageUrl(message) || mediaTarget?.copyImageUrl,
+      mediaTarget,
+      favoriteEmojiUrl: favoriteEmojiUrl || mediaTarget?.favoriteUrl,
       clipboard,
       downloadUrl: getMessageDownloadUrl(message),
       x: point.x,
