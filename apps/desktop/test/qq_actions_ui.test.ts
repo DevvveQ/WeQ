@@ -307,14 +307,15 @@ function fixture(render: () => ReactNode) {
   const update = () =>
     act(() => root.render(h(QueryClientProvider, { client: queryClient }, render())));
   update();
-  cleanups.push(() => {
+  const unmount = () => {
     act(() => root.unmount());
     queryClient.clear();
     host.remove();
-  });
+  };
+  cleanups.push(unmount);
   const button = (label: string) =>
     host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-  return { host, update, button };
+  return { host, update, button, unmount };
 }
 function value(host: HTMLElement, label: string, next: string) {
   const node = host.querySelector<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>(
@@ -2204,6 +2205,22 @@ describe('QQ 主动操作的实际界面', () => {
     state.data.groupJoinSettings = { groupId: 123, categoryId: 37 };
     f.update();
     expect(textButton(f.host, '同名目录项')).toBeUndefined();
+    // 关闭重开面板时，旧缓存未刷新仍保持隐藏；切到其他数据源不误藏，确认消失后恢复。
+    f.unmount();
+    const reopened = fixture(() => h(GroupActions, { groupId: 123 }));
+    expect(textButton(reopened.host, '同名目录项')).toBeUndefined();
+    const prevConfigId = state.configId;
+    state.configId = 'other-source';
+    reopened.update();
+    expect(textButton(reopened.host, '同名目录项')).not.toBeNull();
+    state.configId = prevConfigId;
+    reopened.update();
+    expect(textButton(reopened.host, '同名目录项')).toBeUndefined();
+    state.data.tags = [];
+    reopened.update();
+    state.data.tags = [{ name: '同名目录项' }];
+    reopened.update();
+    expect(textButton(reopened.host, '同名目录项')).not.toBeNull();
   });
   it('群分类从真实群资料选择，未返回分类不默认为 0 或允许写入', async () => {
     const f = fixture(() => h(GroupActions, { groupId: 123 }));

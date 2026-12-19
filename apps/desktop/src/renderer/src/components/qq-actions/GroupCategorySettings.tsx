@@ -34,6 +34,16 @@ const groupCategoryNames: Partial<Record<number, string>> = {
   30003: '交友扩列',
 };
 
+// 按账号、数据源与分类隔离已删标签，避免关闭重开面板后旧目录缓存短暂回闪。
+const removedTagsByScope = new Map<string, Set<string>>();
+function removedScopeKey(
+  binding: { expectedAccountUin: string; expectedAccountConfigId: string } | null,
+  category: number | null,
+): string | null {
+  if (!binding || category === null) return null;
+  return `${binding.expectedAccountUin}:${binding.expectedAccountConfigId}:${category}`;
+}
+
 export function GroupCategorySettings({
   groupId,
   canManage,
@@ -46,7 +56,7 @@ export function GroupCategorySettings({
   const [tag, setTag] = useState('');
   const [draft, setDraft] = useState<{ before: string[]; tags: string[] } | null>(null);
   const [created, setCreated] = useState<{ category: number; names: string[] } | null>(null);
-  const [removed, setRemoved] = useState<Record<number, string[]>>({});
+  const [, setRemovedVersion] = useState(0);
   const groupRefresh = useQQAutoRefresh(action.available);
   const info = trpc.account.qqActions.groupJoinSettings.useQuery(
     { ...action.binding!, groupId },
@@ -70,22 +80,27 @@ export function GroupCategorySettings({
   const changed = draft !== null && !sameGroupTags(draft.before, draft.tags);
   const full = selected.length >= GROUP_SELECTED_TAG_LIMIT;
   const tagCounts = new Map<string, number>();
-  const removedNames = new Set(category === null ? [] : (removed[category] ?? []));
+  const scopeKey = removedScopeKey(action.binding, category);
+  const removedNames = scopeKey ? (removedTagsByScope.get(scopeKey) ?? null) : null;
   for (const item of tags.data ?? []) {
-    if (!removedNames.has(item.name)) tagCounts.set(item.name, (tagCounts.get(item.name) ?? 0) + 1);
+    if (!removedNames?.has(item.name))
+      tagCounts.set(item.name, (tagCounts.get(item.name) ?? 0) + 1);
   }
   useEffect(() => {
-    if (category === null || !removed[category] || !tags.data || tags.error) return;
+    if (!scopeKey || !tags.data || tags.error) return;
+    const current = removedTagsByScope.get(scopeKey);
+    if (!current?.size) return;
     const listed = new Set(tags.data.map((item) => item.name));
-    const names = removed[category].filter((name) => listed.has(name));
-    if (names.length === removed[category].length) return;
-    setRemoved((previous) => {
-      const next = { ...previous };
-      if (names.length) next[category] = names;
-      else delete next[category];
-      return next;
-    });
-  }, [category, removed, tags.data, tags.error]);
+    let changed = false;
+    for (const name of [...current]) {
+      if (!listed.has(name)) {
+        current.delete(name);
+        changed = true;
+      }
+    }
+    if (!current.size) removedTagsByScope.delete(scopeKey);
+    if (changed) setRemovedVersion((version) => version + 1);
+  }, [scopeKey, tags.data, tags.error]);
   if (created && created.category === category) {
     for (const name of created.names) if (!tagCounts.has(name)) tagCounts.set(name, 1);
   }
@@ -133,17 +148,18 @@ export function GroupCategorySettings({
     );
     if (!updated) return;
     select(name, kind === 'addTag');
-    setRemoved((previous) => {
-      const names = previous[category] ?? [];
-      const next =
-        kind === 'deleteTag'
-          ? [...new Set([...names, name])]
-          : names.filter((item) => item !== name);
-      const result = { ...previous };
-      if (next.length) result[category] = next;
-      else delete result[category];
-      return result;
-    });
+    const targetKey = removedScopeKey(action.binding, category);
+    if (targetKey) {
+      const current = removedTagsByScope.get(targetKey) ?? new Set<string>();
+      if (kind === 'deleteTag') {
+        current.add(name);
+        removedTagsByScope.set(targetKey, current);
+      } else {
+        current.delete(name);
+        if (!current.size) removedTagsByScope.delete(targetKey);
+      }
+      setRemovedVersion((version) => version + 1);
+    }
     setCreated((previous) => {
       const current = previous?.category === category ? previous.names : [];
       return {
