@@ -30,6 +30,7 @@ export const contactHistoryFieldForLabel: Record<string, string> = {
   共同好友: 'commonFriends',
   共同群: 'commonGroups',
   密友值: 'intimacy',
+  亲密度: 'intimacyScore',
   关系标签: 'relations',
   互动标识: 'marks',
   个性标签: 'labels',

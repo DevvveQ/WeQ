@@ -142,6 +142,7 @@ export function buddyToContact(
     birthMonth: profile?.birthMonth,
     birthDay: profile?.birthDay,
     intimacy: profile?.intimacy,
+    intimacyScore: profile?.intimacyScore,
     extRelation: profile?.extRelation ?? null,
     extInfo: profile?.extInfo ?? null,
     customStatus,

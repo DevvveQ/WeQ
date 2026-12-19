@@ -2978,9 +2978,9 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'list_friends_by_intimacy',
     description:
-      '按【亲密度】从高到低列出我的 QQ 好友排行榜。亲密度来自 QQ 本地资料（profile_info），0 表示未知/无数据，会排到最后。' +
-      '用来回答「我和谁最亲密」「亲密度最高的好友」「好友亲密度排行」。' +
-      '返回每位：rank 名次、nick 昵称、remark 备注、uin QQ号、uid、intimacy 亲密度分值。',
+      '按【密友值】（profile_info 20070 列，旧称好友亲密度）从高到低列出我的 QQ 好友排行榜。0 表示未知/无数据，会排到最后。' +
+      '用来回答「我和谁密友值最高」「我和谁最亲密」「好友密友值/亲密度排行」。' +
+      '返回每位：rank 名次、nick 昵称、remark 备注、uin QQ号、uid、intimacy 密友值。',
     input: z.object({
       limit: z
         .number()
@@ -2988,7 +2988,7 @@ export const AI_TOOLS: AiTool[] = [
         .min(1)
         .max(MCP_DIRECTORY_LIMIT_MAX)
         .default(30)
-        .describe('返回条数上限（取亲密度最高的若干位）'),
+        .describe('返回条数上限（取密友值最高的若干位）'),
       offset: z.number().int().min(0).default(0).describe('分页偏移（翻看排行后段）'),
     }),
     run: async ({ limit, offset }) => {
@@ -3007,7 +3007,7 @@ export const AI_TOOLS: AiTool[] = [
   tool({
     name: 'get_user_profile',
     description:
-      '查看某个用户的详细资料卡（昵称、备注、QQ号、性别、年龄、生日、个性签名、亲密度、是否我的好友）。' +
+      '查看某个用户的详细资料卡（昵称、备注、QQ号、性别、年龄、生日、个性签名、密友值、亲密度、是否我的好友）。' +
       '传入对方 uid（可用 find_contact 解析人名、或 list_group_members 从群里拿到 uid）。' +
       '用来回答「XX 的生日/签名/性别是什么」「TA 是不是我好友」等。资料取自本地缓存，未缓存的字段可能为空。',
     input: z.object({
@@ -3042,6 +3042,7 @@ export const AI_TOOLS: AiTool[] = [
           : {}),
         ...(w.signature ? { signature: w.signature } : {}),
         intimacy: w.intimacy,
+        ...(w.intimacyScore !== undefined ? { intimacyScore: w.intimacyScore } : {}),
         isFriend: w.isFriend,
       };
     },

@@ -1291,6 +1291,12 @@ export function ContactContent({
         value={person.intimacy ? <NumericText>{person.intimacy}</NumericText> : null}
       />
     ),
+    intimacyScore: (
+      <ContactRow
+        label="亲密度"
+        value={person.intimacyScore ? <NumericText>{person.intimacyScore}</NumericText> : null}
+      />
+    ),
     relations: relationIds.length ? (
       <ContactRow label="关系标签">
         <div className="weq-profile-tags">

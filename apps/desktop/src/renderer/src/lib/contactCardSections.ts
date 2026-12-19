@@ -43,6 +43,7 @@ const FIELD_GROUPS: Record<ContactCardField, ContactCardGroup> = {
   email: 'basic',
   common: 'social',
   intimacy: 'social',
+  intimacyScore: 'social',
   relations: 'social',
   marks: 'social',
   friendClue: 'social',

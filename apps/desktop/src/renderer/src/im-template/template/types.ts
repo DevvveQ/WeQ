@@ -91,6 +91,7 @@ export type Contact = User & {
   birthDay?: number;
   signature?: string | null;
   intimacy?: number;
+  intimacyScore?: number;
   customStatus?: string | null;
   onlineStatus?: string | null;
   onlineStatusObj?: OnlineStatusInfo;

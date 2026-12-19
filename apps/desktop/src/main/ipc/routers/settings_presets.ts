@@ -82,6 +82,7 @@ const contactFields = [
   'photos',
   'common',
   'intimacy',
+  'intimacyScore',
   'relations',
   'marks',
   'energy',

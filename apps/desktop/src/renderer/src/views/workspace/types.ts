@@ -190,6 +190,7 @@ export type UserProfileWire = {
   signature: string;
   remark: string;
   intimacy: number;
+  intimacyScore?: number;
   sigUpdateTime: number;
   isFriend: boolean;
   friendshipKnown?: boolean;

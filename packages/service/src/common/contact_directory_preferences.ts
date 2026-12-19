@@ -19,7 +19,7 @@ export const FRIEND_SORTS = {
   uin: 'QQ 号',
   age: '年龄',
   birthday: '生日',
-  intimacy: '亲密度',
+  intimacy: '密友值',
   likeCount: '获赞数',
   level: 'QQ 等级',
   addedAt: '添加时间',

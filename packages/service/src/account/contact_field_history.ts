@@ -47,6 +47,7 @@ export function projectContactHistoryFields(
     qid: 'qid',
     avatarUrl: 'avatar',
     intimacy: 'intimacy',
+    intimacyScore: 'intimacyScore',
     isFriend: 'relationship',
     categoryId: 'category',
   };

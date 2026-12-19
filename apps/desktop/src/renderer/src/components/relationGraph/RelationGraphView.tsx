@@ -771,7 +771,7 @@ export function RelationGraphView({
               />
               {mode === 'people' ? (
                 <Toggle
-                  label="亲密度决定大小"
+                  label="密友值决定大小"
                   checked={settings.intimacySize}
                   onChange={(value) => patch({ intimacySize: value })}
                 />

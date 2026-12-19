@@ -702,7 +702,7 @@ export class ContactDirectoryRuntime {
           出生年份: profile.birthYear,
           生日: `${profile.birthMonth}-${profile.birthDay}`,
           性别: profile.gender,
-          亲密度: profile.intimacy,
+          密友值: profile.intimacy,
           国家: profile.extInfo?.country,
           省份: profile.extInfo?.province,
           亲密关系: profile.extRelation?.displayId,

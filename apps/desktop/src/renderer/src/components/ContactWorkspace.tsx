@@ -117,7 +117,7 @@ export function ContactWorkspace({
     if (key === 'marks')
       return (
         <>
-          {content(['common', 'intimacy', 'relations', 'friendClue'])}
+          {content(['common', 'intimacy', 'intimacyScore', 'relations', 'friendClue'])}
           {hasQQ && !isSelf ? (
             <ProfileCommonPoints key={contact.identityValue} uin={contact.identityValue} />
           ) : null}

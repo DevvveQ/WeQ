@@ -45,7 +45,7 @@ export function OverlapPairCard({
     const list = data.nodes.filter(
       (node) => node.groupCodes.includes(selection.a) && node.groupCodes.includes(selection.b),
     );
-    // 好友在前，其次按亲密度，最后按名字，保证列表读起来有顺序。
+    // 好友在前，其次按密友值，最后按名字，保证列表读起来有顺序。
     return list.sort((left, right) => {
       if (left.isFriend !== right.isFriend) return left.isFriend ? -1 : 1;
       if ((right.intimacy || 0) !== (left.intimacy || 0)) {

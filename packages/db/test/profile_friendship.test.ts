@@ -20,26 +20,37 @@ function fixture(withDirectory = true) {
     "1000" TEXT, "1001" TEXT, "1002" INTEGER, "20002" TEXT, "20004" TEXT,
     "20006" INTEGER, "20007" INTEGER, "20008" INTEGER, "20009" TEXT, "20011" TEXT,
     "20014" INTEGER, "20057" BLOB, "20070" INTEGER, "20072" BLOB,
-    "24103" INTEGER, "24104" INTEGER, "21000" BLOB)`);
+    "24103" INTEGER, "24104" INTEGER, "21000" BLOB, "20083" INTEGER)`);
   if (withDirectory) {
     sql.exec('CREATE TABLE buddy_list ("1000" TEXT PRIMARY KEY, "1002" INTEGER)');
     sql.prepare('INSERT INTO buddy_list VALUES (?, ?)').run('u_friend', 10001);
   }
   sql
-    .prepare('INSERT INTO profile_info_v6 ("1000", "1002", "20072") VALUES (?, ?, ?)')
-    .run('u_friend', 10001, null);
+    .prepare(
+      'INSERT INTO profile_info_v6 ("1000", "1002", "20070", "20072", "20083") VALUES (?, ?, ?, ?, ?)',
+    )
+    .run('u_friend', 10001, 1234, null, 567);
   sql
-    .prepare('INSERT INTO profile_info_v6 ("1000", "1002", "20072") VALUES (?, ?, ?)')
-    .run('u_stranger', 10002, Buffer.from('0a00', 'hex'));
+    .prepare(
+      'INSERT INTO profile_info_v6 ("1000", "1002", "20070", "20072", "20083") VALUES (?, ?, ?, ?, ?)',
+    )
+    .run('u_stranger', 10002, 0, Buffer.from('0a00', 'hex'), null);
   return { sql, db: new ProfileInfoDb(createSqliteStub(), { dbPath }) };
 }
 
 it('好友关系以名册为准：有关系缓存的非好友、没有关系缓存的好友均正确识别', async () => {
   const { db, sql } = fixture();
-  expect(await db.getProfile('u_friend')).toMatchObject({ isFriend: true, friendshipKnown: true });
+  expect(await db.getProfile('u_friend')).toMatchObject({
+    isFriend: true,
+    friendshipKnown: true,
+    intimacy: 1234,
+    intimacyScore: 567,
+  });
   expect(await db.getProfileByUin(10002n)).toMatchObject({
     isFriend: false,
     friendshipKnown: true,
+    intimacy: 0,
+    intimacyScore: 0,
   });
   for (const profiles of [
     await db.profilesByUids(['u_friend', 'u_stranger']),

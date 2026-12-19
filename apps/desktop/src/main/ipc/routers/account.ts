@@ -5290,7 +5290,7 @@ export const accountRouter = router({
   }),
 
   /**
-   * List ALL friends ordered by intimacy (高→低), paginated. Backs the "好友亲密度
+   * List ALL friends ordered by intimacy (高→低), paginated. Backs the "好友密友值
    * 排行" lightbox — the payload is already IPC-safe (uin is a string). Includes
    * every friend, not just those sharing groups with me.
    */

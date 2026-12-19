@@ -15,6 +15,7 @@ const trends = new Set([
   'likes',
   'energy',
   'intimacy',
+  'intimacyScore',
   'commonFriends',
   'memberCount',
   'maxMemberCount',

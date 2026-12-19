@@ -47,10 +47,10 @@ export const CONTACT_GROUP_FEATURES = [
   defineFeature(
     'contacts.intimacy-ranking',
     'contacts',
-    '好友亲密度排行',
-    ['密友值', 'QQ 亲密度'],
+    '好友密友值排行',
+    ['好友亲密度排行', 'QQ 亲密度'],
     {
-      summary: '查看 QQ 资料中的好友亲密度排行；未知分值排在最后。',
+      summary: '查看 QQ 资料中的好友密友值排行；未知分值排在最后。',
       context: ['account'],
       navigation: 'context',
       tools: ['list_friends_by_intimacy'],
