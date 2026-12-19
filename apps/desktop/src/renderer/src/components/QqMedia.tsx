@@ -149,7 +149,7 @@ function QqFlashCover({
 
 const decodedPreviewSizes = new Map<string, MediaSize>();
 
-function useMediaPreviewSize(kind: 'pic' | 'video', data: Data, key: string) {
+function useMediaPreviewSize(kind: 'pic' | 'video' | 'file', data: Data, key: string) {
   const cacheKey = `${kind}:${key}`;
   const measure = () => ({
     key: cacheKey,
@@ -926,6 +926,8 @@ export function QqFileImage({
   const previewKey = useContext(MediaItemKeyContext);
   const name = str(data, 'fileName');
   const token = str(data, 'fileToken');
+  const w = num(data, 'imgWidth');
+  const h = num(data, 'imgHeight');
   const limited = useDataSaver((state) => state.enabled);
   const imageLoading = useDataSaver((state) => state.behavior.dataSaverImageLoading);
   const localOnly = limited && imageLoading === 'none';
@@ -954,7 +956,7 @@ export function QqFileImage({
       : '';
   const local = path ? localFileUrl(path) : '';
   const src = local && fallbackIdentity !== identity ? local : auto;
-  const previewSize = useMediaPreviewSize('pic', data, src || identity);
+  const previewSize = useMediaPreviewSize('file', data, src || identity);
   if (!isChatImageFileCandidate({ type: 'file', data }) || !src || failedIdentity === identity)
     return (
       fallback ?? <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />
@@ -1003,7 +1005,13 @@ export function QqFileImage({
           reuseRemoteCache
           mediaLoading
           className="qq-media-image"
-          style={gridTile ? undefined : previewSize.size}
+          style={
+            gridTile
+              ? undefined
+              : w && h
+                ? previewSize.size
+                : { ...previewSize.size, objectFit: 'contain' }
+          }
           width={previewSize.size.width}
           height={previewSize.size.height}
           src={src}
@@ -1013,7 +1021,7 @@ export function QqFileImage({
           decoding="async"
           onLoad={(event) => {
             setReadySource(src);
-            if (!num(data, 'imgWidth') || !num(data, 'imgHeight'))
+            if (!w || !h)
               previewSize.remember(
                 event.currentTarget.naturalWidth,
                 event.currentTarget.naturalHeight,

@@ -1,6 +1,6 @@
 import { isChatImageFilePreview } from '@weq/service/message-filter';
 
-type MediaKind = 'pic' | 'video' | 'mface';
+type MediaKind = 'pic' | 'video' | 'mface' | 'file';
 type MediaData = Record<string, unknown>;
 export type MediaSize = { width: number; height: number };
 
@@ -46,10 +46,11 @@ export function intrinsicMediaSize(width: number, height: number): MediaSize | u
 }
 
 export function messageMediaSize(kind: MediaKind, data: MediaData, decoded?: MediaSize): MediaSize {
-  const image = kind === 'pic';
+  const image = kind === 'pic' || kind === 'file';
   const marketFace = kind === 'mface';
-  const emoji = marketFace || (image && Number(data.subType) === 1);
-  const flash = image && !data.localPreviewUrl && data.isFlash === true;
+  // 文件元素的 subType=1 不代表动画表情，只有普通 pic 才按表情上限缩放。
+  const emoji = marketFace || (kind === 'pic' && Number(data.subType) === 1);
+  const flash = kind === 'pic' && !data.localPreviewUrl && data.isFlash === true;
   const intrinsic = marketFace
     ? intrinsicMediaSize(Number(data.previewWidth), Number(data.previewHeight))
     : (intrinsicMediaSize(

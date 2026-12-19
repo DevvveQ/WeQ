@@ -1275,6 +1275,7 @@ it('文件消息图片复用本地缩略图预览并提供原文件保存', asyn
     fileName: 'sample.png',
     fileToken: 'fixture-token',
     fileSize: 42,
+    subType: 1,
     imgWidth: 1900,
     imgHeight: 2600,
     fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
@@ -1288,6 +1289,9 @@ it('文件消息图片复用本地缩略图预览并提供原文件保存', asyn
     ),
   );
   const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+  expect(img.style.width).toBe('200px');
+  expect(img.style.height).toBe('274px');
+  expect(img.style.objectFit).toBe('');
   expect(new URL(img.src).searchParams.get('path')).toBe(
     '/synthetic/nt_data/File/Thumb/sample_750.jpg',
   );
@@ -1318,10 +1322,14 @@ it('文件消息图片缺少或加载失败的缩略图回到原文件卡，不�
     fileName: 'sample.png',
     fileToken: 'fixture-token',
     fileSize: 42,
+    subType: 1,
     fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
   };
   const view = await mount(h(QqFileImage, { data, sendTimeMs: 1, msgId: '41' }));
   const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+  expect(img.style.width).toBe('120px');
+  expect(img.style.height).toBe('96px');
+  expect(img.style.objectFit).toBe('contain');
   expect(new URL(img.src).searchParams.get('path')).toContain('sample_750.jpg');
   await act(async () => img.dispatchEvent(new Event('error')));
   const fallback = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
