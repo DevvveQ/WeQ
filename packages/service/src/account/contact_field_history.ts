@@ -7,15 +7,15 @@ export function projectContactHistoryFields(
 ): Array<[string, unknown]> {
   const name = category.split('.').at(-1) ?? category;
   const memberCategory =
-    /^(members|listUserGroups|listMembersInGroup|listLeftMembersInGroup|listMembersByLevel|searchMembersInGroup|getMemberInfo|getMembersByUids|getMembersByUins|listAnalysisMembers|listExportMembers)$/.test(
+    /^(member|members|listUserGroups|listMembersInGroup|listLeftMembersInGroup|listMembersByLevel|searchMembersInGroup|getMemberInfo|getMembersByUids|getMembersByUins|listAnalysisMembers|listExportMembers)$/.test(
       name,
     );
   const personCategory =
-    /^(getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile|details|getFriendRemark|commonRelationships|friendClue|personalityLabels|educationHistory|getQqLevel|getLikeCount|getPeerStats|energy|getFriendMutualMark|getQqShow|fetchShow|getFriendDress|getSelfDress|anonymousQuestions|getOnlineStatus|fetchOnlineStatus)$/.test(
+    /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile|details|getFriendRemark|commonRelationships|friendClue|personalityLabels|educationHistory|getQqLevel|getLikeCount|getPeerStats|energy|getFriendMutualMark|getQqShow|fetchShow|getFriendDress|getSelfDress|anonymousQuestions|getOnlineStatus|fetchOnlineStatus)$/.test(
       name,
     );
   const groupCategory =
-    /^(getGroupDetail|listAllGroups|listGroupDirectory|listExportGroups|listAnalysisGroups|getJoinInfo|joinValidation|joinProfile|extendedProfile|getGroupExt|listAllGroupsExt)$/.test(
+    /^(groupDetail|groupExt|getGroupDetail|listAllGroups|listGroupDirectory|listExportGroups|listAnalysisGroups|getJoinInfo|joinValidation|joinProfile|extendedProfile|getGroupExt|listAllGroupsExt)$/.test(
       name,
     );
   if (
@@ -149,7 +149,7 @@ export function projectContactHistoryFields(
     return entries;
   }
   if (
-    /^(getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile)$/.test(
+    /^(profile|getProfile|getBuddy|getBotProfile|exactProfile|nickname|profilesByUids|listProfiles|listBuddies|listFriendsByIntimacy|listExportFriends|editableSelfProfile)$/.test(
       name,
     )
   ) {

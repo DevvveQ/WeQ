@@ -212,7 +212,8 @@ const BUSINESS_DETAILS: Readonly<Record<string, Detail>> = {
   contacts: {
     label: '联系人信息缓存',
     category: 'account-data',
-    confirmation: '将删除已记录的昵称、备注和群资料变更历史。当前联系人和群仍可继续查看。',
+    confirmation:
+      '将删除已记录的联系人与群资料变更历史，以及退群成员名片回读和离线回退数据。当前联系人和群仍可继续查看。',
     exitOnly: true,
   },
   'conversation-calendar': {

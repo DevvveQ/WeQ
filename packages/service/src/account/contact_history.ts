@@ -27,6 +27,8 @@ export interface ContactObservation {
   value: unknown;
   at?: number;
   avatarContentHash?: string;
+  /** 仅原地保留最新一份快照供离线回退，不追加 versions 或 content 历史链。 */
+  latestOnly?: boolean;
 }
 export interface ContactHistoryRow {
   id: number;
@@ -131,7 +133,7 @@ export class ContactHistoryService {
     }
   }
   private async fingerprint(input: ContactObservation): Promise<ContactObservation> {
-    if (!this.avatarReader) return input;
+    if (input.latestOnly || !this.avatarReader) return input;
     const avatar = projectContactHistoryFields(input.category, input.value).find(
       ([field]) => field === 'avatar',
     )?.[1];
@@ -140,7 +142,7 @@ export class ContactHistoryService {
           ...input,
           avatarContentHash: await this.avatarHash(
             avatar,
-            !/^(getProfile|getBuddy|getBotProfile|exactProfile)$/.test(input.category),
+            !/^(profile|getProfile|getBuddy|getBotProfile|exactProfile)$/.test(input.category),
           ),
         }
       : input;
@@ -292,7 +294,11 @@ export class ContactHistoryService {
     const previous = await this.request<ContactHistoryVersion | null>('previous', { entity, id });
     return { current, previous };
   }
-  async latest(input: Omit<ContactObservation, 'value' | 'at'>) {
+  async latest(
+    input: Omit<ContactObservation, 'value' | 'at' | 'latestOnly'> & {
+      categories?: readonly string[];
+    },
+  ) {
     await this.migration;
     await this.drain();
     const row = await this.request<ContactHistoryVersion | null>('latest', input);
