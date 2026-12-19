@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookImage,
-  BookOpenCheck,
   Brush,
   Check,
   ChevronDown,
@@ -18,13 +17,11 @@ import {
   Cog,
   Copy,
   Cpu,
-  Download,
   Eye,
   EyeOff,
   FileWarning,
   Fish,
   FlaskConical,
-  Frame,
   Gamepad2,
   Image as ImageIcon,
   Images,
@@ -78,6 +75,7 @@ import { EmptyState } from './EmptyState';
 import { OverlayLayer } from './OverlayLayer';
 import { cn } from '../im-template/template/classNames';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
+import { useComicPreviewWindow } from '../state/comicPreviewWindow';
 import {
   DAY_SEC,
   enclosingMinuteInputs,
@@ -320,8 +318,9 @@ export function GroupEventsDialog({
   const [localJob, setLocalJob] = useState<GroupEventsJobSnapshot | null>(null);
   const [dismissedJobKey, setDismissedJobKey] = useState<string | null>(null);
   const [sourceFeedback, setSourceFeedback] = useState<string | null>(null);
-  const [previewComicId, setPreviewComicId] = useState<string | null>(null);
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const previewComicId = useComicPreviewWindow((state) =>
+    state.request?.groupId === groupId ? state.request.comic.id : null,
+  );
   const [hoveredEventId, setHoveredEventId] = useState<string | null>(null);
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
   const [styleInitialized, setStyleInitialized] = useState(false);
@@ -717,7 +716,7 @@ export function GroupEventsDialog({
         },
       });
       setPrepared(null);
-      setPreviewComicId(comic.id);
+      openComicPreview(comic);
       invalidateState();
     } catch (error) {
       invalidateState();
@@ -732,7 +731,7 @@ export function GroupEventsDialog({
     setBusy(`retry:${comicId}`);
     try {
       const comic = await retryComic.mutateAsync({ groupId, comicId });
-      setPreviewComicId(comic.id);
+      openComicPreview(comic);
       void utils.account.groupEvents.getComicImage.invalidate({ groupId, comicId: comic.id });
       invalidateState();
     } catch (error) {
@@ -746,10 +745,7 @@ export function GroupEventsDialog({
   async function runDeleteComic(comicId: string): Promise<void> {
     try {
       await deleteComic.mutateAsync({ groupId, comicId });
-      if (previewComicId === comicId) {
-        setPreviewComicId(null);
-        setPreviewImage(null);
-      }
+      useComicPreviewWindow.getState().closeForComic(groupId, comicId);
       invalidateState();
     } catch (error) {
       showError('删除漫画失败', error instanceof Error ? error.message : String(error));
@@ -775,55 +771,8 @@ export function GroupEventsDialog({
     }
   }
 
-  const previewComic = comics.find((c) => c.id === previewComicId) ?? null;
-  const previewQuery = trpc.account.groupEvents.getComicImage.useQuery(
-    { groupId, comicId: previewComicId ?? '' },
-    { enabled: Boolean(previewComicId && previewComic?.imageFile), refetchOnWindowFocus: false },
-  );
-  useEffect(() => {
-    setPreviewImage(previewQuery.data ?? null);
-  }, [previewQuery.data]);
-
-  async function copyComicImage(): Promise<void> {
-    if (!previewImage) return;
-    try {
-      let blob = await (await fetch(previewImage)).blob();
-      if (blob.type !== 'image/png') {
-        const bitmap = await createImageBitmap(blob);
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-          canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-          blob = await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob((v) => (v ? resolve(v) : reject(new Error('图片转换失败'))), 'image/png'),
-          );
-        } finally {
-          bitmap.close();
-        }
-      }
-      const ClipboardItemCtor = (globalThis as unknown as { ClipboardItem?: typeof ClipboardItem })
-        .ClipboardItem;
-      if (!navigator.clipboard?.write || !ClipboardItemCtor) {
-        throw new Error('当前环境不支持复制图片到剪贴板。');
-      }
-      await navigator.clipboard.write([
-        new ClipboardItemCtor({ [blob.type || 'image/png']: blob }),
-      ]);
-      setSourceFeedback('漫画已复制到剪贴板。');
-    } catch (error) {
-      showError('复制漫画失败', error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  function saveComicImage(comic: GroupComic): void {
-    if (!previewImage) return;
-    const ext =
-      comic.mimeType === 'image/jpeg' ? 'jpg' : comic.mimeType === 'image/webp' ? 'webp' : 'png';
-    const link = document.createElement('a');
-    link.href = previewImage;
-    link.download = `group-${groupId}-comic-${comic.id}.${ext}`;
-    link.click();
+  function openComicPreview(comic: GroupComic): void {
+    useComicPreviewWindow.getState().open({ groupId, groupName, comic });
   }
 
   const textConfigured = state?.textConfigured ?? statusQuery.data?.textConfigured ?? false;
@@ -2132,10 +2081,7 @@ export function GroupEventsDialog({
                                   <button
                                     type="button"
                                     className="weq-set-btn"
-                                    onClick={() => {
-                                      setPreviewComicId(comic.id);
-                                      setPreviewImage(null);
-                                    }}
+                                    onClick={() => openComicPreview(comic)}
                                   >
                                     <Eye size={14} />
                                     预览
@@ -2166,73 +2112,6 @@ export function GroupEventsDialog({
                     )}
                     {comics.length > 0 && retryingComicId ? (
                       <ComicSkeleton label="正在重新生成漫画，请稍候…" />
-                    ) : null}
-                    {previewComic ? (
-                      <div className="weq-group-events-preview">
-                        <div className="weq-group-events-section-head">
-                          <h4 className="weq-ge-section-title">
-                            <BookOpenCheck size={14} aria-hidden />
-                            漫画预览
-                          </h4>
-                          <div className="weq-group-events-comic-buttons">
-                            <button
-                              type="button"
-                              className="weq-set-btn"
-                              disabled={!previewImage}
-                              onClick={() => void copyComicImage()}
-                            >
-                              <Copy size={14} />
-                              复制
-                            </button>
-                            <button
-                              type="button"
-                              className="weq-set-btn"
-                              disabled={!previewImage}
-                              onClick={() => saveComicImage(previewComic)}
-                            >
-                              <Download size={14} />
-                              保存
-                            </button>
-                          </div>
-                        </div>
-                        {previewQuery.isLoading ? (
-                          <ComicSkeleton label="正在读取漫画图片…" />
-                        ) : previewImage ? (
-                          <img
-                            className="weq-group-events-preview-image"
-                            src={previewImage}
-                            alt={`群友漫画：${previewComic.styleLabel}`}
-                          />
-                        ) : (
-                          <div className="weq-group-events-banner is-warn" role="status">
-                            <AlertTriangle size={15} aria-hidden />
-                            <span>图片文件不存在或已被移除，可点击「重新生成」重绘。</span>
-                          </div>
-                        )}
-                        {previewComic.panels.length > 0 ? (
-                          <ol className="weq-group-events-panels">
-                            {previewComic.panels.map((panel, index) => (
-                              // biome-ignore lint/suspicious/noArrayIndexKey: 保存的分镜按固定格序展示，不可排序，允许重复画面。
-                              <li key={`${previewComic.id}-${index}`}>
-                                <strong className="weq-ge-panel-title">
-                                  <Clapperboard size={13} aria-hidden />第 {index + 1} 格 ·{' '}
-                                  {panel.eventCode}
-                                  {panel.caption ? ` · ${panel.caption}` : ''}
-                                </strong>
-                                <span className="weq-ge-panel-text">
-                                  <Frame size={12} aria-hidden />
-                                  {panel.scene} · {panel.action}
-                                </span>
-                                {panel.dialogue ? (
-                                  <em className="weq-ge-panel-dialogue">
-                                    <MessageSquare size={12} aria-hidden />「{panel.dialogue}」
-                                  </em>
-                                ) : null}
-                              </li>
-                            ))}
-                          </ol>
-                        ) : null}
-                      </div>
                     ) : null}
                   </section>
                 </>

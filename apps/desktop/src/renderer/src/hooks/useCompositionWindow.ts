@@ -26,6 +26,7 @@ export type ToolWindowName =
   | 'weq-performance-monitor'
   | 'weq-log-viewer'
   | 'weq-database-browser'
+  | 'weq-comic-preview'
   | GroupResourceWindowName;
 
 export function focusToolPopup(name: ToolWindowName, popup: Window | null): void {
