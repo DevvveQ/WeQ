@@ -7883,6 +7883,179 @@ html[data-theme='dark'] .chat-empty-logo {
   padding: 12px;
 }
 
+/* 群投票 */
+.weq-ark-container.weq-ark-vote,
+html[data-theme='dark'] .weq-ark-container.weq-ark-vote:hover {
+  cursor: default;
+  background: var(--weq-bg-surface);
+  border-color: var(--weq-border-subtle);
+  color: var(--weq-fg-primary);
+  overflow-wrap: anywhere;
+}
+.weq-ark-vote .weq-ark-content {
+  position: relative;
+  isolation: isolate;
+  padding: 14px;
+}
+.weq-ark-vote:not(.weq-ark-pk) .weq-ark-content::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: 35px;
+  top: -8px;
+  width: 28px;
+  height: 100px;
+  border-radius: 10px;
+  color: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  background: currentColor;
+  box-shadow:
+    -36px 27px currentColor,
+    36px 43px currentColor;
+  mask-image: linear-gradient(black 55%, transparent 90%);
+}
+.weq-vote-sponsor,
+.weq-ark-container.weq-ark-vote .weq-ark-footer {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--weq-fg-muted);
+  background: transparent;
+}
+.weq-ark-vote .weq-ark-footer {
+  padding: 5px 14px;
+  gap: 6px;
+}
+.weq-ark-vote .weq-ark-title {
+  display: block;
+  margin: 10px 0 0;
+  font-size: 18px;
+  color: inherit;
+}
+.weq-vote-labels,
+.weq-ark-vote [role='list'] {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.weq-vote-labels span,
+.weq-ark-vote [role='listitem'] {
+  background: color-mix(in srgb, var(--weq-fg-primary) 5%, var(--weq-bg-surface));
+}
+.weq-vote-labels span {
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 5px;
+  color: var(--weq-fg-secondary);
+}
+.weq-ark-vote [role='list'] {
+  flex-direction: column;
+  margin-top: 14px;
+  gap: 10px;
+}
+.weq-ark-vote [role='listitem'] {
+  display: flex;
+  align-items: center;
+  padding: 11px 12px;
+  gap: 6px;
+  border-radius: 22px;
+  font-size: 15px;
+  line-height: 22px;
+}
+.weq-ark-vote [role='listitem'] svg {
+  flex: none;
+  color: var(--weq-border-strong);
+}
+.weq-ark-vote [role='listitem'] svg[role='img'] {
+  color: var(--weq-accent-effective);
+}
+
+/* 群 PK 的两条色带仅区分阵营，不表示票数。 */
+.weq-ark-pk {
+  --pk-red: #f15d60;
+  --pk-blue: #3986e9;
+}
+.weq-pk-divider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 22px 0 16px;
+}
+.weq-pk-divider::before,
+.weq-pk-divider::after {
+  content: '';
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  opacity: 0.3;
+  background: var(--pk-red);
+}
+.weq-pk-divider::after {
+  background: var(--pk-blue);
+}
+.weq-pk-mark {
+  position: relative;
+  width: 1.25em;
+  height: 1.35em;
+  font:
+    italic 1000 19px / 1 Arial,
+    sans-serif;
+}
+.weq-pk-mark::before,
+.weq-ark-pk .weq-ark-content::before {
+  content: 'P';
+  position: absolute;
+  color: var(--pk-red);
+  top: 0;
+  left: 0;
+}
+.weq-pk-mark::after,
+.weq-ark-pk .weq-ark-content::after {
+  content: 'K';
+  position: absolute;
+  color: var(--pk-blue);
+  right: 0;
+  bottom: 0;
+}
+.weq-ark-pk .weq-ark-content::before,
+.weq-ark-pk .weq-ark-content::after {
+  z-index: -1;
+  font:
+    italic 1000 96px / 1 Arial,
+    sans-serif;
+  opacity: 0.08;
+  inset: -29px 38px auto auto;
+}
+.weq-ark-pk .weq-ark-content::after {
+  inset: 12px 0 auto auto;
+  mask-image: linear-gradient(black 45%, transparent);
+}
+.weq-ark-vote.weq-ark-pk [role='list'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.weq-ark-vote.weq-ark-pk [role='listitem'] {
+  --side: var(--pk-blue);
+  padding: 8px 10px;
+  gap: 10px;
+  font-size: 13px;
+  color: color-mix(in srgb, var(--side) 72%, var(--weq-fg-primary));
+  background: color-mix(in srgb, var(--side) 8%, var(--weq-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--side) 20%, transparent);
+  border-radius: 10px;
+}
+.weq-ark-pk [role='listitem'][data-positive='true'] {
+  --side: var(--pk-red);
+}
+.weq-ark-pk [role='listitem'] svg[aria-hidden] {
+  color: currentColor;
+  opacity: 0.4;
+}
+.weq-ark-vote.weq-ark-pk [role='listitem'] svg[role='img'] {
+  color: currentColor;
+}
+
 /* 顶部应用头 (如小程序) */
 .weq-ark-header {
   display: flex;

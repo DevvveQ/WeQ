@@ -39,7 +39,7 @@ describe('群 PK Ark 卡片', () => {
       ['合成选项甲', '合成选项乙'],
     );
     expect(host.querySelector('[role="list"]')?.getAttribute('aria-label')).toBe('PK 选项');
-    expect(host.querySelector('.weq-ark-footer')?.textContent).toBe('PK');
+    expect(host.querySelector('.weq-ark-footer')?.textContent).toBe('投票PK');
     expect(host.querySelector('[role="link"], [role="button"], button, a')).toBeNull();
   });
 

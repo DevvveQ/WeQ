@@ -1065,6 +1065,7 @@ export function QqMessageContent({
 }
 
 function QqMessageContentBody({
+  sender,
   elements,
   sendTimeMs,
   msgId,
@@ -1076,6 +1077,7 @@ function QqMessageContentBody({
   forwardRecord,
   preserveOrder,
 }: {
+  sender?: import('../im-template/template/types').User | null;
   elements: RenderElement[];
   preserveOrder?: boolean;
   sendTimeMs: number;
@@ -1146,7 +1148,7 @@ function QqMessageContentBody({
   if (arkElement) {
     return (
       <div className={cn('message-content', 'qq-card-only', 'qq-has-ark')}>
-        <QqArk arkData={arkElement.data?.arkData} />
+        <QqArk arkData={arkElement.data?.arkData} sender={sender} />
       </div>
     );
   }

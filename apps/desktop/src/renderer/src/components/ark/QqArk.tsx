@@ -12,7 +12,7 @@ import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
  * 以下特例保留独立分支（不走通用槽位）：
  *   - 群公告 com.tencent.mannounce：title/text 为 base64、无图片素材。
  *   - 群活动 com.tencent.activity.md：带状态标签 + 按钮。
- *   - 群 PK com.tencent.votepk.pk.md：只读显示选项，不新增投票或跳转。
+ *   - 群投票与群 PK：只读显示卡片中的选项。
  *   - 群管家自助问答 com.tencent.autoreply：只读显示按钮名称，不发送通知。
  *   - 公众号订阅消息 com.tencent.public.subscribe.standard (message)：appIcon+appName + infoItem 字段对 + operation 按钮。
  *   - QQ邮箱 com.tencent.template.public (mail)：title/subTitle/content 三段式显示。
@@ -41,7 +41,17 @@ import {
   inspectGroupAlbumLink,
   type GroupAlbumCardTarget,
 } from '../../lib/groupAlbumNavigation';
-import { MapPin, Megaphone, ShieldAlert } from 'lucide-react';
+import {
+  ChartNoAxesColumn,
+  CircleCheck,
+  Circle,
+  MapPin,
+  Megaphone,
+  ShieldAlert,
+} from 'lucide-react';
+import type { User } from '../../im-template/template/types';
+import { GrayTipNamesContext } from '../../lib/grayTipProfile';
+import { selfIdentityValues } from '../../lib/selfIdentity';
 import { cachedAvatarUrl } from '../../lib/avatarCache';
 import { CardPreviewImage } from '../CardPreviewImage';
 import {
@@ -851,13 +861,12 @@ function ArkTextOptions({ options, label }: { options: ArkTextOption[]; label: s
   );
 }
 
-// ---- 群 PK 卡片 (com.tencent.votepk.pk.md) --------------------------------
+// ---- 群投票与群 PK ---------------------------------------------------------
 
 /** 只展示真实卡片选项；QQ 的 mqqapi 投票入口不在此处新增。 */
-function ArkVotePk({ p, prompt }: { p: ArkPayload; prompt: string }): ReactElement {
-  const title = s(p, 'title') || prompt;
+function voteOptions(p: ArkPayload) {
   const seen = new Map<string, number>();
-  const options = Array.isArray(p.options)
+  return Array.isArray(p.options)
     ? p.options.flatMap((option: unknown) => {
         if (!option || typeof option !== 'object' || Array.isArray(option)) return [];
         const row = option as ArkPayload;
@@ -867,13 +876,87 @@ function ArkVotePk({ p, prompt }: { p: ArkPayload; prompt: string }): ReactEleme
         const base = id ? 'id:' + id : 'text:' + text;
         const occurrence = seen.get(base) ?? 0;
         seen.set(base, occurrence + 1);
-        return [{ text, key: base + ':' + occurrence }];
+        return [
+          {
+            text,
+            key: base + ':' + occurrence,
+            checked: row.isChecked === true,
+            positive: typeof row.isPositive === 'boolean' ? row.isPositive : undefined,
+          },
+        ];
       })
     : [];
+}
+
+type ArkSender = { sender?: User | null };
+
+function ArkVote({
+  p,
+  prompt,
+  sender,
+  pk = false,
+}: ArkSender & { p: ArkPayload; prompt: string; pk?: boolean }) {
+  const names = useContext(GrayTipNamesContext);
+  const uin = s(p, 'sponsorUin');
+  const name =
+    s(p, 'sponsorName').trim() ||
+    (uin && sender && selfIdentityValues(sender).includes(uin) && sender.displayName) ||
+    names?.get(uin) ||
+    '';
+  const sponsor = (
+    s(p, 'sponsorText') || (pk ? '{sponsorName} 发起了PK' : '{sponsorName} 发起了投票')
+  )
+    .replaceAll('{sponsorName}', () => name)
+    .trim();
+  const title = s(p, 'title').trim() || (pk ? prompt : prompt.replace(/^\[投票\]/, '').trim());
+  const labels = Array.isArray(p.labels)
+    ? [...new Set(p.labels.filter((v): v is string => typeof v === 'string' && !!v.trim()))]
+    : [];
+  const options = voteOptions(p);
   return (
-    <ArkShell footer={<ArkFooter source={s(p, 'tag')} />}>
-      {title ? <div className="weq-ark-title">{title}</div> : null}
-      <ArkTextOptions options={options} label="PK 选项" />
+    <ArkShell
+      className={pk ? 'weq-ark-vote weq-ark-pk' : 'weq-ark-vote'}
+      footer={
+        <div className="weq-ark-footer">
+          <ChartNoAxesColumn size={14} aria-hidden="true" />
+          投票PK
+        </div>
+      }
+    >
+      <div className="weq-vote-sponsor" data-privacy-sensitive>
+        {sponsor}
+      </div>
+      {title && <div className="weq-ark-title">{title}</div>}
+      {labels.length > 0 && (
+        <div className="weq-vote-labels" data-privacy-sensitive>
+          {labels.map((label) => (
+            <span key={label}>{label}</span>
+          ))}
+        </div>
+      )}
+      {pk && options.length > 0 && (
+        <div className="weq-pk-divider" aria-hidden="true">
+          <span className="weq-pk-mark" />
+        </div>
+      )}
+      {options.length > 0 && (
+        <div role="list" aria-label={pk ? 'PK 选项' : '投票选项'} data-privacy-sensitive>
+          {options.map(({ key, text, checked, positive }, index) => (
+            <div
+              key={key}
+              role="listitem"
+              data-positive={pk ? (positive ?? index % 2 === 0) : undefined}
+            >
+              {checked ? (
+                <CircleCheck size={20} aria-label="已选" role="img" />
+              ) : (
+                <Circle size={20} aria-hidden="true" />
+              )}
+              {text}
+            </div>
+          ))}
+        </div>
+      )}
     </ArkShell>
   );
 }
@@ -1106,7 +1189,7 @@ function HeuristicCard({ p, prompt }: { p: ArkPayload; prompt: string }): ReactE
 
 // ---- entry ---------------------------------------------------------------
 
-export function QqArk({ arkData }: { arkData: unknown }): ReactElement | null {
+export function QqArk({ arkData, sender }: ArkSender & { arkData: unknown }): ReactElement | null {
   const data = useMemo(() => parseArkData(arkData), [arkData]);
   const target = useMemo(() => {
     const parsed = inspectGroupAlbumArk(data?.app ?? '', data?.meta);
@@ -1118,12 +1201,12 @@ export function QqArk({ arkData }: { arkData: unknown }): ReactElement | null {
   }, [data]);
   return (
     <ArkGroupAlbumTarget.Provider value={target}>
-      <ArkCardBody data={data} />
+      <ArkCardBody data={data} sender={sender} />
     </ArkGroupAlbumTarget.Provider>
   );
 }
 
-function ArkCardBody({ data }: { data: ArkData | null }): ReactElement | null {
+function ArkCardBody({ data, sender }: ArkSender & { data: ArkData | null }): ReactElement | null {
   const gift = useMemo(() => resolveGiftArk(data), [data]);
   if (gift) {
     return (
@@ -1145,7 +1228,11 @@ function ArkCardBody({ data }: { data: ArkData | null }): ReactElement | null {
 
   // 特例2：群报名/活动。
   if (app === 'com.tencent.activity.md') return <ArkActivity p={p} />;
-  if (app === 'com.tencent.votepk.pk.md') return <ArkVotePk p={p} prompt={prompt} />;
+  if (app === 'com.tencent.votepk.md')
+    return <ArkVote p={data.meta?.vote ?? p} prompt={prompt} sender={sender} />;
+  if (app === 'com.tencent.votepk.pk.md') {
+    return <ArkVote pk p={data.meta?.pk ?? p} prompt={prompt} sender={sender} />;
+  }
   if (app === 'com.tencent.autoreply') return <ArkAutoReply p={p} prompt={prompt} />;
 
   // 特例2.5：公众号订阅消息 (com.tencent.public.subscribe.standard / view: message)。
