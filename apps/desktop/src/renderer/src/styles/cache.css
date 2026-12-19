@@ -3749,7 +3749,8 @@ html[data-theme='dark'] .weq-mpack-emoji {
   transition: opacity 120ms ease;
 }
 
-.weq-filecard:hover .weq-filecard-actions {
+.weq-filecard:hover .weq-filecard-actions,
+.weq-filecard:focus-within .weq-filecard-actions {
   opacity: 1;
 }
 
@@ -3765,7 +3766,10 @@ html[data-theme='dark'] .weq-mpack-emoji {
   background: rgba(20, 26, 34, 0.62);
   color: #ffffff;
   cursor: pointer;
-  backdrop-filter: blur(4px);
+}
+
+.weq-filecard-actions button {
+  background: rgba(20, 26, 34, 0.82);
 }
 
 .weq-filecard-actions button:hover,

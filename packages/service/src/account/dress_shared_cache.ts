@@ -44,9 +44,8 @@ import {
   readdirSync,
   statSync,
   writeFileSync,
-  rmSync,
 } from 'node:fs';
-import { basename, join, posix } from 'node:path';
+import { basename, join, posix, resolve } from 'node:path';
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { TrpcNative } from '@weqbot/protocol';
 import { getBubbleResources, getFontResource, getPendantResources } from '@weqbot/protocol';
@@ -54,10 +53,13 @@ import { convertNativeFont, type NtHelperBinding } from '@weq/native';
 import { getHost } from '../common/host';
 import { writeFileAtomic } from '../common/atomic_write';
 import { getLogger, logErrorContext } from '../common/logger';
+import { registerDressSharedCache } from '../bootstrap/storage_cleanup';
 import {
   extractAllFromZip,
   extractFirstTtf,
   extractFromZip,
+  extractZipEntry,
+  listZipEntries,
   isRenderableSfnt,
   pngSize,
   readSfntFileLineHeightEm,
@@ -179,7 +181,13 @@ export interface BubbleSidecar extends BubbleGeometry {
 }
 
 const MAX_CACHED_BUBBLE_ARCHIVE_BYTES = 16 * 1024 * 1024;
-const MAX_BUBBLE_CONFIG_BYTES = 256 * 1024;
+// 宽松的防 OOM / zip 炸弹安全阀，避免误杀合法的大动画气泡。
+const MAX_BUBBLE_CONFIG_BYTES = 2 * 1024 * 1024;
+const MAX_BUBBLE_STATIC_ZIP_BYTES = 32 * 1024 * 1024;
+const MAX_BUBBLE_OTHER_ZIP_BYTES = 128 * 1024 * 1024;
+const MAX_BUBBLE_FRAME_BYTES = 16 * 1024 * 1024;
+const MAX_BUBBLE_EXTRACTED_BYTES = 256 * 1024 * 1024;
+const MAX_BUBBLE_ANIMATION_FRAMES = 2000;
 // Android 9.3.85 普通 bubbleframe 由 PngsFileDecoder 供帧，不采用配置的 time。
 const BUBBLE_FRAME_TIME_MS = 100;
 
@@ -191,6 +199,7 @@ export interface PendantSidecar {
   repeat: number;
 }
 
+const bubbleInstalls = new Map<string, Promise<BubbleSkin | null>>();
 const fontInstalls = new Map<string, Promise<FontDerived>>();
 const fontLineHeightCache = new Map<string, number | null>();
 
@@ -207,6 +216,7 @@ export class DressSharedCache {
   private readonly messageBubbles = new Map<number, MessageBubbleSkin>();
   private readonly messageBubblesReady: Promise<void>;
   private messageBubbleBytes = 0;
+  private clearGeneration = 0;
   private readonly index: DressIndexStore | null;
 
   constructor(
@@ -225,22 +235,39 @@ export class DressSharedCache {
     mkdirSync(this.bubblesDir, { recursive: true });
     mkdirSync(this.fontsDir, { recursive: true });
     mkdirSync(this.pendantsDir, { recursive: true });
+    registerDressSharedCache(sharedDir, this);
     this.messageBubblesReady = this.prepareMessageBubbles();
   }
 
-  private async cacheMessageBubble(itemId: number): Promise<void> {
+  /** 应用内清理共享装扮目录时同步作废内存气泡缓存与在途安装。 */
+  clearMemoryCache(): void {
+    this.clearGeneration += 1;
+    this.messageBubbles.clear();
+    this.messageBubbleBytes = 0;
+    const prefix = `${resolve(this.bubblesDir)}\u0000`;
+    for (const key of bubbleInstalls.keys()) {
+      if (key.startsWith(prefix)) bubbleInstalls.delete(key);
+    }
+  }
+
+  private async cacheMessageBubble(
+    itemId: number,
+    expectedGeneration = this.clearGeneration,
+  ): Promise<void> {
     try {
       const path = join(this.bubblesDir, `${itemId}.png`);
       const sidecarPath = join(this.bubblesDir, `${itemId}.json`);
       const [json, info] = await Promise.all([readFile(sidecarPath, 'utf8'), stat(path)]);
-      if (!info.isFile()) return;
+      if (this.clearGeneration !== expectedGeneration || !info.isFile()) return;
       const png = await readFile(path);
+      if (this.clearGeneration !== expectedGeneration) return;
       const saved = JSON.parse(json) as BubbleSidecar;
       let meta = saved;
       let persistGeometry = false;
       if (!meta.slice || !meta.imageSize || !meta.textColor || !pngSize(png)) return;
       if (meta.geometryVersion !== BUBBLE_GEOMETRY_VERSION) {
         const config = await this.readCachedBubbleConfig(itemId);
+        if (this.clearGeneration !== expectedGeneration) return;
         const refreshed = refreshBubbleSidecar(meta, png, config);
         if (!refreshed) return;
         meta = refreshed;
@@ -269,6 +296,7 @@ export class DressSharedCache {
         };
       }
       if (persistGeometry || saved.transparentInsets === undefined || needsFrameInsets) {
+        if (this.clearGeneration !== expectedGeneration) return;
         const updated = persistGeometry
           ? meta
           : {
@@ -278,6 +306,7 @@ export class DressSharedCache {
             };
         await writeFileAtomic(sidecarPath, JSON.stringify(updated, null, 2)).catch(() => {});
       }
+      if (this.clearGeneration !== expectedGeneration) return;
       const skin: MessageBubbleSkin = {
         itemId,
         slice: meta.slice,
@@ -308,14 +337,17 @@ export class DressSharedCache {
   }
 
   private async prepareMessageBubbles(): Promise<void> {
+    const generation = this.clearGeneration;
     const files = await readdir(this.bubblesDir).catch(() => []);
+    if (this.clearGeneration !== generation) return;
     const ids = files.flatMap((name) =>
       /^\d+\.json$/.test(name) ? [Number(name.slice(0, -5))] : [],
     );
     let cursor = 0;
     await Promise.all(
       Array.from({ length: 4 }, async () => {
-        while (cursor < ids.length) await this.cacheMessageBubble(ids[cursor++]!);
+        while (cursor < ids.length && this.clearGeneration === generation)
+          await this.cacheMessageBubble(ids[cursor++]!, generation);
       }),
     );
   }
@@ -363,15 +395,28 @@ export class DressSharedCache {
    * 走下载链自愈重下。
    */
   async installBubble(itemId: number): Promise<BubbleSkin | null> {
+    const key = `${resolve(this.bubblesDir)}\u0000${itemId}`;
+    const pending = bubbleInstalls.get(key);
+    if (pending) return pending;
+
     const cached = this.loadBubbleSkin(itemId);
     if (cached) return cached;
 
-    const urls = await this.resolveBubbleZipUrls(itemId);
-    if (!urls || !scopedNetworkAllowed('dress')) return null;
+    const generation = this.clearGeneration;
+    const install = (async (): Promise<BubbleSkin | null> => {
+      const urls = await this.resolveBubbleZipUrls(itemId);
+      if (!urls || !scopedNetworkAllowed('dress') || this.clearGeneration !== generation)
+        return null;
 
-    const skin = await this.installBubbleFromUrls(itemId, urls);
-    if (skin) await this.cacheMessageBubble(itemId);
-    return skin;
+      const skin = await this.installBubbleFromUrls(itemId, urls, generation);
+      if (skin && this.clearGeneration === generation)
+        await this.cacheMessageBubble(itemId, generation);
+      return this.clearGeneration === generation ? skin : null;
+    })().finally(() => {
+      if (bubbleInstalls.get(key) === install) bubbleInstalls.delete(key);
+    });
+    bubbleInstalls.set(key, install);
+    return install;
   }
 
   /**
@@ -520,36 +565,71 @@ export class DressSharedCache {
   private async installBubbleFromUrls(
     itemId: number,
     urls: { staticZipUrl: string; configUrl?: string; otherZipUrl?: string },
+    expectedGeneration: number,
   ): Promise<BubbleSkin | null> {
+    const isFresh = () => this.clearGeneration === expectedGeneration;
     const zipPath = join(this.bubblesDir, `${itemId}.zip`);
-    const dl = await downloadUrlToFile(urls.staticZipUrl, zipPath);
-    if (!dl.ok) return null;
+    const dl = await downloadUrlToFile(urls.staticZipUrl, zipPath, {
+      maxBytes: MAX_BUBBLE_STATIC_ZIP_BYTES,
+    });
+    if (!dl.ok) {
+      if (dl.reason.includes('大小上限'))
+        this.logger.warn('bubble archive exceeded safety limit', {
+          event: 'dress-bubble-size-limit',
+          itemId,
+          part: 'static.zip',
+          limitBytes: MAX_BUBBLE_STATIC_ZIP_BYTES,
+          reason: dl.reason,
+        });
+      return null;
+    }
+    if (!isFresh()) return null;
 
-    const png = extractFromZip(readFileSync(zipPath), (n) => /aio_user_bg_nor\.9\.png$/i.test(n));
-    if (!png) return null;
+    const png = extractFromZip(
+      await readFile(zipPath),
+      (n) => /aio_user_bg_nor\.9\.png$/i.test(n),
+      MAX_BUBBLE_FRAME_BYTES,
+    );
+    if (!png || !isFresh()) return null;
 
     const pngPath = join(this.bubblesDir, `${itemId}.png`);
-    writeFileSync(pngPath, png);
+    await writeFile(pngPath, png);
 
     // 优先手机的独立配置；缺失时再看动画包中的配置。
     let config = await fetchBubbleConfig(
       urls.configUrl,
       join(this.bubblesDir, `${itemId}-config.json`),
+      isFresh,
+      itemId,
     );
-    let animation: ReturnType<DressSharedCache['extractBubbleFrames']>;
+    if (!isFresh()) return null;
+    let animation: Awaited<ReturnType<DressSharedCache['extractBubbleFrames']>>;
     if (urls.otherZipUrl && (!config || config.animation)) {
       try {
         const otherZipPath = join(this.bubblesDir, `${itemId}-other.zip`);
-        const other = await downloadUrlToFile(
-          urls.otherZipUrl,
-          otherZipPath,
-          config ? undefined : { maxBytes: MAX_CACHED_BUBBLE_ARCHIVE_BYTES },
-        );
-        if (other.ok) {
-          const archive = readFileSync(otherZipPath);
+        const other = await downloadUrlToFile(urls.otherZipUrl, otherZipPath, {
+          maxBytes: MAX_BUBBLE_OTHER_ZIP_BYTES,
+        });
+        if (!other.ok) {
+          if (other.reason.includes('大小上限'))
+            this.logger.warn('bubble archive exceeded safety limit', {
+              event: 'dress-bubble-size-limit',
+              itemId,
+              part: 'other.zip',
+              limitBytes: MAX_BUBBLE_OTHER_ZIP_BYTES,
+              reason: other.reason,
+            });
+        } else if (isFresh()) {
+          const archive = await readFile(otherZipPath);
+          if (!isFresh()) return null;
           config ??= bubbleConfigFromZip(archive);
           if (config?.animation)
-            animation = this.extractBubbleFrames(itemId, archive, config.animation);
+            animation = await this.extractBubbleFrames(
+              itemId,
+              archive,
+              config.animation,
+              expectedGeneration,
+            );
         }
       } catch (e) {
         this.logger.warn('could not load bubble animation archive', {
@@ -558,6 +638,7 @@ export class DressSharedCache {
         });
       }
     }
+    if (!isFresh()) return null;
 
     const skin = buildLocalBubbleSkin({
       itemId,
@@ -570,7 +651,7 @@ export class DressSharedCache {
     });
     if (!skin) {
       // 不支持或破损的几何不进入渲染缓存。
-      rmSync(pngPath, { force: true });
+      await rm(pngPath, { force: true });
       return null;
     }
 
@@ -593,7 +674,11 @@ export class DressSharedCache {
           }
         : {}),
     };
-    writeFileSync(join(this.bubblesDir, `${itemId}.json`), JSON.stringify(sidecar, null, 2));
+    if (!isFresh()) return null;
+    await writeFileAtomic(
+      join(this.bubblesDir, `${itemId}.json`),
+      JSON.stringify(sidecar, null, 2),
+    );
 
     this.logger.info('installed bubble to shared cache', {
       event: 'dress-install-bubble-shared',
@@ -605,16 +690,22 @@ export class DressSharedCache {
   }
 
   /**
-   * 从同一个动画 ZIP 解包，避免再下载一次原件。
+   * 从同一个动画 ZIP 逐帧解包落盘，避免再下载一次原件或同时持有全部帧内存。
    */
-  private extractBubbleFrames(
+  private async extractBubbleFrames(
     itemId: number,
     archive: Buffer,
     anim: { zipName: string; repeat: number },
-  ): { frameCount: number; frameTimeMs: number; repeat: number } | undefined {
+    expectedGeneration: number,
+  ): Promise<{ frameCount: number; frameTimeMs: number; repeat: number } | undefined> {
+    const written: string[] = [];
+    const cleanupWritten = async () => {
+      if (this.clearGeneration !== expectedGeneration) return;
+      await Promise.all(written.map((file) => rm(file, { force: true }).catch(() => {})));
+    };
     try {
       const frameIndex = (name: string) => Number(posix.basename(name).split('.', 1)[0]);
-      const frames = extractAllFromZip(
+      const refs = listZipEntries(
         archive,
         (name) =>
           posix.dirname(name) === anim.zipName &&
@@ -623,19 +714,62 @@ export class DressSharedCache {
           frameIndex(name) >= -0x80000000 &&
           frameIndex(name) <= 0x7fffffff,
       ).sort((a, b) => frameIndex(a.name) - frameIndex(b.name));
-      if (frames.length === 0) return undefined;
+      if (refs.length === 0) return undefined;
+      if (refs.length > MAX_BUBBLE_ANIMATION_FRAMES) {
+        this.logger.warn('bubble animation frame count exceeded safety limit', {
+          event: 'dress-bubble-frame-limit',
+          itemId,
+          frameCount: refs.length,
+          limitFrames: MAX_BUBBLE_ANIMATION_FRAMES,
+        });
+        return undefined;
+      }
 
-      frames.forEach((frame, i) => {
-        writeFileSync(join(this.bubblesDir, `${itemId}-frame-${i + 1}.png`), frame.data);
-      });
+      let totalBytes = 0;
+      for (const ref of refs) {
+        if (this.clearGeneration !== expectedGeneration) return undefined;
+        if (
+          ref.uncompressedSize > MAX_BUBBLE_FRAME_BYTES ||
+          totalBytes + ref.uncompressedSize > MAX_BUBBLE_EXTRACTED_BYTES
+        ) {
+          this.logger.warn('bubble animation extracted bytes exceeded safety limit', {
+            event: 'dress-bubble-frame-limit',
+            itemId,
+            entryName: ref.name,
+            entryBytes: ref.uncompressedSize,
+            totalBytes,
+            limitEntryBytes: MAX_BUBBLE_FRAME_BYTES,
+            limitTotalBytes: MAX_BUBBLE_EXTRACTED_BYTES,
+          });
+          await cleanupWritten();
+          return undefined;
+        }
+        const remainingBytes = MAX_BUBBLE_EXTRACTED_BYTES - totalBytes;
+        const maxEntryBytes = Math.min(MAX_BUBBLE_FRAME_BYTES, remainingBytes);
+        const data = extractZipEntry(archive, ref, maxEntryBytes);
+        if (!data) {
+          if (ref.uncompressedSize > maxEntryBytes) {
+            await cleanupWritten();
+            return undefined;
+          }
+          continue;
+        }
+        totalBytes += data.length;
+        if (this.clearGeneration !== expectedGeneration) return undefined;
+        const framePath = join(this.bubblesDir, `${itemId}-frame-${written.length + 1}.png`);
+        await writeFile(framePath, data);
+        written.push(framePath);
+      }
+      if (written.length === 0) return undefined;
 
       this.logger.info('extracted bubble frame animation', {
         event: 'dress-bubble-frames',
         itemId,
-        frameCount: frames.length,
+        frameCount: written.length,
       });
-      return { frameCount: frames.length, frameTimeMs: BUBBLE_FRAME_TIME_MS, repeat: anim.repeat };
+      return { frameCount: written.length, frameTimeMs: BUBBLE_FRAME_TIME_MS, repeat: anim.repeat };
     } catch (e) {
+      await cleanupWritten();
       this.logger.warn('bubble frame animation extract failed', {
         event: 'dress-bubble-frames-failed',
         itemId,
@@ -1409,16 +1543,72 @@ function refreshBubbleSidecar(
   };
 }
 
-async function fetchBubbleConfig(url: string | undefined, cachePath: string) {
+async function readBoundedText(
+  res: Response,
+  maxBytes: number,
+  onLimit: (bytes: number) => void,
+): Promise<string | null> {
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel();
+    onLimit(declared);
+    return null;
+  }
+  if (!res.body) {
+    const text = await res.text();
+    const bytes = Buffer.byteLength(text, 'utf8');
+    if (bytes > maxBytes) {
+      onLimit(bytes);
+      return null;
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        onLimit(total);
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+async function fetchBubbleConfig(
+  url: string | undefined,
+  cachePath: string,
+  shouldPersist: () => boolean,
+  itemId: number,
+) {
   if (!url) return undefined;
   try {
     const res = await networkFetch(url);
     if (!res.ok) return undefined;
-    const text = await res.text();
+    const text = await readBoundedText(res, MAX_BUBBLE_CONFIG_BYTES, (bytes) => {
+      getLogger().warn('bubble config exceeded safety limit', {
+        event: 'dress-bubble-size-limit',
+        itemId,
+        part: 'config.json',
+        bytes,
+        limitBytes: MAX_BUBBLE_CONFIG_BYTES,
+      });
+    });
+    if (text === null) return undefined;
     const config = parseBubbleConfig(text);
-    if (config) {
+    if (config && shouldPersist()) {
       try {
-        writeFileSync(cachePath, text);
+        await writeFile(cachePath, text);
       } catch (error) {
         getLogger().warn('could not cache bubble config', {
           event: 'dress-bubble-config-cache',

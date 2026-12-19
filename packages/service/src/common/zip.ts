@@ -476,6 +476,80 @@ export function extractAllFromZip(zip: Buffer, match: (name: string) => boolean)
   return decodeZipEntries(zip, undefined, { match });
 }
 
+/** 中央目录里的轻量条目索引，便于调用方先排序和限额再逐条解压。 */
+export interface ZipEntryRef {
+  name: string;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localOffset: number;
+}
+
+/** 仅扫描 ZIP 中央目录返回匹配条目索引，不做任何解压分配。 */
+export function listZipEntries(zip: Buffer, match: (name: string) => boolean): ZipEntryRef[] {
+  const eocd = findEocd(zip);
+  if (eocd < 0) return [];
+  const count = zip.readUInt16LE(eocd + 10);
+  let offset = zip.readUInt32LE(eocd + 16);
+  const refs: ZipEntryRef[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    if (offset + 46 > zip.length || zip.readUInt32LE(offset) !== SIG_CENTRAL) break;
+    const method = zip.readUInt16LE(offset + 10);
+    const compressedSize = zip.readUInt32LE(offset + 20);
+    const uncompressedSize = zip.readUInt32LE(offset + 24);
+    const nameLen = zip.readUInt16LE(offset + 28);
+    const extraLen = zip.readUInt16LE(offset + 30);
+    const commentLen = zip.readUInt16LE(offset + 32);
+    const localOffset = zip.readUInt32LE(offset + 42);
+    const name = zip.toString('utf-8', offset + 46, offset + 46 + nameLen);
+    offset += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith('/')) continue;
+    const normalizedName = name.replace(/\\/g, '/');
+    if (!match(normalizedName)) continue;
+    refs.push({ name: normalizedName, method, compressedSize, uncompressedSize, localOffset });
+  }
+  return refs;
+}
+
+/** 按 {@link listZipEntries} 返回的索引解压单个条目；超限或损坏返回 null。 */
+export function extractZipEntry(
+  zip: Buffer,
+  ref: ZipEntryRef,
+  maxEntryBytes?: number,
+): Buffer | null {
+  if (
+    maxEntryBytes !== undefined &&
+    (ref.uncompressedSize > maxEntryBytes ||
+      (ref.method === METHOD_STORE && ref.compressedSize > maxEntryBytes))
+  )
+    return null;
+  if (ref.localOffset + 30 > zip.length) return null;
+  const localNameLen = zip.readUInt16LE(ref.localOffset + 26);
+  const localExtraLen = zip.readUInt16LE(ref.localOffset + 28);
+  const dataStart = ref.localOffset + 30 + localNameLen + localExtraLen;
+  const dataEnd = dataStart + ref.compressedSize;
+  if (dataEnd > zip.length) return null;
+
+  const raw = zip.subarray(dataStart, dataEnd);
+  let data: Buffer;
+  if (ref.method === METHOD_STORE) {
+    data = Buffer.from(raw);
+  } else if (ref.method === METHOD_DEFLATE) {
+    try {
+      data = inflateRawSync(
+        raw,
+        maxEntryBytes === undefined ? undefined : { maxOutputLength: maxEntryBytes },
+      );
+    } catch {
+      return null;
+    }
+  } else {
+    return null;
+  }
+  return data.length === ref.uncompressedSize ? data : null;
+}
+
 /**
  * PNG 的 IHDR 宽高。非 PNG / 过短时返回 null。
  *

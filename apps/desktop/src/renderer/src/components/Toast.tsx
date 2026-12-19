@@ -112,6 +112,162 @@ function sameActionValue(left: unknown, right: unknown): boolean {
   return [...keys].every((key) => sameActionValue(a[key], b[key]));
 }
 
+function ToastCountdown({
+  toastId,
+  ttl,
+  timerRevision,
+  paused,
+  leaving,
+  ownerDocument,
+  dismiss,
+}: {
+  toastId: number;
+  ttl: number;
+  timerRevision: number;
+  paused: boolean;
+  leaving: boolean;
+  ownerDocument: Document;
+  dismiss: (id: number) => void;
+}): ReactElement {
+  const [secondsLeft, setSecondsLeft] = useState(() => Math.ceil(ttl / 1000));
+  const phaseRef = useRef(`${ttl}:${timerRevision}`);
+  const remainingRef = useRef(ttl);
+  const startedAtRef = useRef<number | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const animRef = useRef<Animation | null>(null);
+
+  useEffect(() => {
+    const view = ownerDocument.defaultView ?? window;
+    const readNow = () => performance.now();
+    const stopAnimation = () => {
+      animRef.current?.cancel();
+      animRef.current = null;
+    };
+    const syncBarTransform = (remaining: number) => {
+      const bar = barRef.current;
+      if (!bar) return;
+      const ratio = ttl > 0 ? Math.max(0, Math.min(1, remaining / ttl)) : 0;
+      bar.style.transform = `scaleX(${ratio})`;
+    };
+
+    const phase = `${ttl}:${timerRevision}`;
+    if (phaseRef.current !== phase) {
+      phaseRef.current = phase;
+      remainingRef.current = ttl;
+      startedAtRef.current = null;
+      stopAnimation();
+      setSecondsLeft(Math.ceil(ttl / 1000));
+    }
+
+    if (leaving) {
+      animRef.current?.pause();
+      syncBarTransform(remainingRef.current);
+      return;
+    }
+
+    if (paused) {
+      animRef.current?.pause();
+      syncBarTransform(remainingRef.current);
+      setSecondsLeft(Math.ceil(remainingRef.current / 1000));
+      return;
+    }
+
+    const remaining = remainingRef.current;
+    if (remaining <= 0) {
+      stopAnimation();
+      setSecondsLeft(0);
+      dismiss(toastId);
+      return;
+    }
+
+    const elapsed = Math.max(0, ttl - remaining);
+    setSecondsLeft(Math.ceil(remaining / 1000));
+    const bar = barRef.current;
+    if (bar) {
+      syncBarTransform(remaining);
+      if (typeof bar.animate === 'function' && !prefersReducedMotion(bar)) {
+        if (!animRef.current) {
+          const anim = bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], {
+            duration: ttl,
+            easing: 'linear',
+            fill: 'forwards',
+          });
+          void anim.finished?.catch(() => {});
+          animRef.current = anim;
+        }
+        animRef.current.currentTime = elapsed;
+        animRef.current.play();
+      } else {
+        stopAnimation();
+      }
+    }
+
+    startedAtRef.current = readNow();
+    const dismissTimer = view.setTimeout(() => {
+      remainingRef.current = 0;
+      startedAtRef.current = null;
+      setSecondsLeft(0);
+      dismiss(toastId);
+    }, remaining);
+
+    let secondTimer: number | undefined;
+    const scheduleSecondTick = (left: number) => {
+      if (left <= 0) return;
+      const delay = left % 1000 || 1000;
+      secondTimer = view.setTimeout(() => {
+        const nextLeft =
+          startedAtRef.current === null
+            ? 0
+            : Math.max(0, remaining - Math.max(0, readNow() - startedAtRef.current));
+        setSecondsLeft(Math.ceil(nextLeft / 1000));
+        if (typeof barRef.current?.animate !== 'function' || prefersReducedMotion(barRef.current))
+          syncBarTransform(nextLeft);
+        scheduleSecondTick(nextLeft);
+      }, delay);
+    };
+    scheduleSecondTick(remaining);
+
+    return () => {
+      view.clearTimeout(dismissTimer);
+      if (secondTimer !== undefined) view.clearTimeout(secondTimer);
+      if (startedAtRef.current !== null) {
+        remainingRef.current = Math.max(
+          0,
+          remainingRef.current - Math.max(0, readNow() - startedAtRef.current),
+        );
+        startedAtRef.current = null;
+      }
+      if (animRef.current) animRef.current.pause();
+    };
+  }, [toastId, ttl, timerRevision, paused, leaving, ownerDocument, dismiss]);
+
+  useEffect(
+    () => () => {
+      animRef.current?.cancel();
+      animRef.current = null;
+    },
+    [],
+  );
+
+  return (
+    <>
+      <div className="weq-toast-footer">
+        <span className="weq-toast-timer-text">
+          {paused ? '已暂停自动关闭' : <NumericText>{`将在 ${secondsLeft} 秒后关闭`}</NumericText>}
+        </span>
+      </div>
+      <div className="weq-toast-progress-container">
+        <div
+          ref={barRef}
+          className="weq-toast-progress-bar"
+          style={{ opacity: paused ? 0.45 : undefined }}
+          aria-hidden
+        />
+      </div>
+    </>
+  );
+}
+
 function ToastRow({
   toast,
   hidePreview,
@@ -134,11 +290,11 @@ function ToastRow({
 
   const [shown, setShown] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(toast.ttl);
+  const [hoverPaused, setHoverPaused] = useState(false);
+  const [focusPaused, setFocusPaused] = useState(false);
   const [copied, setCopied] = useState(false);
-  const timeLeftRef = useRef(toast.ttl);
   const copiedTimerRef = useRef<number | undefined>(undefined);
+  const paused = hoverPaused || focusPaused;
 
   const card = useRef<HTMLDivElement>(null);
   const previousRevision = useRef(toast.timerRevision);
@@ -158,39 +314,26 @@ function ToastRow({
 
   // 进场动画：挂载后下一帧加上 show
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setShown(true));
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    const view = ownerDocument.defaultView ?? window;
+    const raf = view.requestAnimationFrame(() => setShown(true));
+    return () => view.cancelAnimationFrame(raf);
+  }, [ownerDocument]);
 
   // 退场动画结束后真正移除
   useEffect(() => {
     if (!leaving) return;
-    const timer = setTimeout(
+    const view = ownerDocument.defaultView ?? window;
+    const timer = view.setTimeout(
       () => remove(toast.id),
       prefersReducedMotion(card.current) ? 0 : LEAVE_MS,
     );
-    return () => clearTimeout(timer);
-  }, [leaving, toast.id, remove]);
+    return () => view.clearTimeout(timer);
+  }, [leaving, toast.id, remove, ownerDocument]);
 
-  // 阶段更新即重新计时，即使前后恰好使用相同的时长。
   useEffect(() => {
-    timeLeftRef.current = toast.ttl;
-    setTimeLeft(toast.ttl);
-  }, [toast.ttl, toast.timerRevision]);
-
-  // 倒计时引擎：每 50ms 更新一次，暂停时跳过
-  useEffect(() => {
-    if (leaving || toast.ttl === 0) return;
-    const id = window.setInterval(() => {
-      if (paused) return;
-      timeLeftRef.current = Math.max(0, timeLeftRef.current - 50);
-      setTimeLeft(timeLeftRef.current);
-      if (timeLeftRef.current <= 0) dismiss(toast.id);
-    }, 50);
-    return () => window.clearInterval(id);
-  }, [paused, leaving, toast.id, toast.ttl, dismiss]);
-
-  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
+    const view = ownerDocument.defaultView ?? window;
+    return () => view.clearTimeout(copiedTimerRef.current);
+  }, [ownerDocument]);
 
   const privateCopy = hidePreview ? privateToastCopy(toast.event) : undefined;
   const title = privateCopy?.title ?? toast.title;
@@ -226,15 +369,14 @@ function ToastRow({
       ownerDocument,
     );
     if (ok) {
+      const view = ownerDocument.defaultView ?? window;
       setCopied(true);
-      window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1200);
+      view.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = view.setTimeout(() => setCopied(false), 1200);
     }
   };
 
   const config = TONE_CONFIG[toast.tone];
-  const progress = toast.ttl > 0 ? Math.max(0, Math.min(100, (timeLeft / toast.ttl) * 100)) : 0;
-  const secondsLeft = Math.ceil(timeLeft / 1000);
   const runAction = async (run: () => unknown, keepOpen = false) => {
     try {
       await run();
@@ -279,8 +421,8 @@ function ToastRow({
         data-toast-key={toast.key}
         className={`weq-toast weq-toast-${toast.tone}${shown ? ' show' : ''}${leaving ? ' fade-out' : ''}${expanded ? ' expanded' : ''}`}
         role="status"
-        onMouseEnter={() => setPaused(true)}
-        onMouseLeave={() => setPaused(false)}
+        onMouseEnter={() => setHoverPaused(true)}
+        onMouseLeave={() => setHoverPaused(false)}
         onClick={(event) => {
           if (
             !action ||
@@ -298,9 +440,9 @@ function ToastRow({
             return;
           action.run();
         }}
-        onFocus={() => setPaused(true)}
+        onFocus={() => setFocusPaused(true)}
         onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setPaused(false);
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusPaused(false);
         }}
       >
         {/* 第一行：标题栏 */}
@@ -395,28 +537,17 @@ function ToastRow({
           </div>
         ) : null}
 
-        {/* 第二行：倒计时信息区（悬停整张卡片即可暂停） */}
+        {/* 倒计时信息区与底部进度条（悬停或聚焦整张卡片即可暂停） */}
         {toast.ttl > 0 ? (
-          <div className="weq-toast-footer">
-            <span className="weq-toast-timer-text">
-              {paused ? (
-                '已暂停自动关闭'
-              ) : (
-                <NumericText>{`将在 ${secondsLeft} 秒后关闭`}</NumericText>
-              )}
-            </span>
-
-            {/*<span className={`weq-toast-timer-action${paused ? ' paused' : ''}`}>*/}
-            {/*  {paused ? '移开继续' : '悬停暂停'}*/}
-            {/*</span>*/}
-          </div>
-        ) : null}
-
-        {/* 底部倒计时进度条 */}
-        {toast.ttl > 0 ? (
-          <div className="weq-toast-progress-container">
-            <div className="weq-toast-progress-bar" style={{ width: `${progress}%` }} aria-hidden />
-          </div>
+          <ToastCountdown
+            toastId={toast.id}
+            ttl={toast.ttl}
+            timerRevision={toast.timerRevision}
+            paused={paused}
+            leaving={leaving}
+            ownerDocument={ownerDocument}
+            dismiss={dismiss}
+          />
         ) : null}
       </div>
     </div>
