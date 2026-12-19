@@ -184,6 +184,78 @@ describe('账号写操作编排', () => {
     expect(f.calls.filter((call) => call.command === MoveFriendCategory.command)).toHaveLength(1);
   });
 
+  it('审批后置设分组不卡在本地 buddy_list，并按云端名册短时重读后移组', async () => {
+    const calls: number[] = [];
+    let rosterReads = 0;
+    let movedCategory = 0;
+    const service = new AccountWriteService(
+      {
+        sendOidbPacket: async (_pid, command, _sub, body) => {
+          calls.push(command);
+          if (command === GetFriendSnsPage.command) {
+            rosterReads += 1;
+            const friends =
+              rosterReads === 1 ? [] : [{ uid: 'u_new', uin: 10099n, categoryId: movedCategory }];
+            return Buffer.from(
+              encode(GetFriendSnsPage.respSchema, {
+                selfUin: 10001n,
+                friends,
+                categories: [
+                  { id: 0, name: '默认' },
+                  { id: 5, name: '同学' },
+                ],
+              }),
+            );
+          }
+          if (command === MoveFriendCategory.command) {
+            movedCategory = Number(decode(MoveFriendCategory.reqSchema, body).categoryId);
+          }
+          return Buffer.alloc(0);
+        },
+        sendSsoPacket: async () => Buffer.alloc(0),
+      },
+      {
+        uin: '10001',
+        selfUid: 'u_self',
+        getBuddy: async () => null,
+        listCategories: async () => [{ id: 5, name: '同学', buddyCount: 0 }],
+      },
+      () => 1,
+    );
+
+    expect(await service.friendCategoryFromCloud('u_new', 5, { retryDelaysMs: [0] })).toEqual({
+      state: 'confirmed',
+    });
+    expect(rosterReads).toBe(3);
+    expect(calls.filter((cmd) => cmd === MoveFriendCategory.command)).toHaveLength(1);
+    expect(movedCategory).toBe(5);
+
+    await expect(
+      service.friendCategoryFromCloud('u_missing', 5, { retryDelaysMs: [0] }),
+    ).rejects.toThrow('云端好友名册暂未同步到该好友');
+    expect(calls.filter((cmd) => cmd === MoveFriendCategory.command)).toHaveLength(1);
+
+    const beforeBadCategory = calls.filter((cmd) => cmd === GetFriendSnsPage.command).length;
+    await expect(
+      service.friendCategoryFromCloud('u_new', 99, { retryDelaysMs: [0] }),
+    ).rejects.toThrow(/不存在/);
+    expect(calls.filter((cmd) => cmd === GetFriendSnsPage.command).length).toBe(
+      beforeBadCategory + 1,
+    );
+
+    let checks = 0;
+    await expect(
+      service.friendCategoryFromCloud('u_missing', 5, {
+        retryDelaysMs: [0],
+        beforeAttempt: () => {
+          checks += 1;
+          if (checks >= 2) throw new Error('账号已切换');
+        },
+      }),
+    ).rejects.toThrow('账号已切换');
+    expect(calls.filter((cmd) => cmd === MoveFriendCategory.command)).toHaveLength(1);
+  });
+
   it('等待本地好友身份期间切号，发包前重新核对绑定', async () => {
     const f = fixture();
     const get = f.identity.getBuddy;

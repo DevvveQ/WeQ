@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { OperationError } from '../common/operation_error';
 import type { Buddy, Category } from '@weq/db';
 import type { ContactMetricsService } from './contact_metrics';
@@ -83,6 +84,14 @@ const ONLINE_PERSON_CACHE_MS = 5 * 60_000;
 const ONLINE_PERSON_ERROR_COOLDOWN_MS = 60_000;
 const ONLINE_PERSON_CACHE_LIMIT = 200;
 const STRANGER_REMARKS_CACHE_MS = 30_000;
+const APPROVED_FRIEND_ROSTER_RETRY_DELAYS_MS = [300, 600, 1000, 1500] as const;
+
+class FriendNotInRosterError extends Error {
+  constructor() {
+    super('部分目标已不是好友，请刷新后重试');
+    this.name = 'FriendNotInRosterError';
+  }
+}
 
 export interface OnlinePersonResult extends Awaited<ReturnType<typeof FetchUserProfile.invoke>> {
   robotCandidate: boolean;
@@ -691,6 +700,34 @@ export class AccountWriteService {
     return this.manageFriendCategories({ type: 'move', uids: [uid], categoryId });
   }
 
+  /**
+   * 审批刚提交后本地 buddy_list 可能尚未同步，直接按云端名册核对并在短时缺席时有限次重读。
+   */
+  async friendCategoryFromCloud(
+    uid: string,
+    categoryId: number,
+    options: { beforeAttempt?: () => void; retryDelaysMs?: readonly number[] } = {},
+  ): Promise<AccountWriteOutcome> {
+    const pid = this.resolvePid();
+    const delays = options.retryDelaysMs ?? APPROVED_FRIEND_ROSTER_RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      options.beforeAttempt?.();
+      this.assertCurrentPid(pid);
+      try {
+        return await this.manageFriendCategories({ type: 'move', uids: [uid], categoryId });
+      } catch (error) {
+        if (!(error instanceof FriendNotInRosterError) || attempt >= delays.length) {
+          throw error instanceof FriendNotInRosterError
+            ? new Error('云端好友名册暂未同步到该好友，请刷新后重试', { cause: error })
+            : error;
+        }
+        options.beforeAttempt?.();
+        this.assertCurrentPid(pid);
+        await wait(delays[attempt]);
+      }
+    }
+  }
+
   async manageFriendCategories(
     operation:
       | { type: 'create'; name: string }
@@ -756,7 +793,7 @@ export class AccountWriteService {
         operation.type === 'move'
           ? [...new Set(operation.uids)].map((uid) => {
               const friend = byUid.get(uid);
-              if (!friend) throw new Error('部分目标已不是好友，请刷新后重试');
+              if (!friend) throw new FriendNotInRosterError();
               return friend;
             })
           : before.friends.filter((row) => row.categoryId === operation.id);

@@ -188,7 +188,9 @@ async function applyBuddyApprovalFollowup(
   let categoryFailure = '';
   if (categoryId !== undefined) {
     try {
-      const result = await s.accountWrite.friendCategory(targetUid, categoryId);
+      const result = await s.accountWrite.friendCategoryFromCloud(targetUid, categoryId, {
+        beforeAttempt: current,
+      });
       current();
       if (result.state !== 'confirmed' && result.state !== 'unchanged')
         throw new Error('QQ 尚未确认分组');
