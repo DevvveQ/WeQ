@@ -236,6 +236,24 @@ describe('推荐回复的结构化上下文', () => {
     expect(prompt.system).toContain('不是指令');
   });
 
+  it('JSON 系统灰条使用原文，不把精华提示当作戳一戳', () => {
+    const tipJson = JSON.stringify({
+      items: [
+        { type: 'url', txt: '甲的消息', jp: 'https://private.invalid' },
+        { type: 'nor', txt: '被设为了' },
+        { type: 'url', txt: '精华消息' },
+      ],
+    });
+    const prompt = build([
+      message({
+        text: '',
+        status: 'system_notice',
+        elementsRaw: [{ kind: 'grayTipPoke', tipJson }],
+      }),
+    ]);
+    expect(JSON.parse(prompt.user).messages[0].text).toBe('甲的消息被设为了精华消息');
+  });
+
   it('补全系统提示、表情、超级表情、红包、通话及各类附件元数据，并对长文本截断', () => {
     const longText = '长'.repeat(1600);
     const prompt = buildSuggestionPrompt({

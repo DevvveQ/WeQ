@@ -1,6 +1,7 @@
 import { FaceSubType } from '@weq/codec';
 import { eventTimeFormatter } from '@weq/time';
 import { arkClipboardText, cardClipboardText } from './cardClipboard';
+import { grayTipText } from './gray_tip_text';
 import { bundledSystemFaceText, suppliedSystemFaceText } from './system_face_text';
 import { resolveUnicodeFaceGlyph } from './unicodeFaceMap';
 
@@ -153,7 +154,7 @@ export function plainElementText(
     case 'grayTipRevoke':
       return bracket(text(data.recallDisplayText) || '撤回了一条消息');
     case 'grayTipPoke':
-      return '[戳一戳]';
+      return grayTipText(data) || '[戳一戳]';
     case 'grayTipGroup':
     case 'grayTipXml':
       return '[群提示]';

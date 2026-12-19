@@ -331,6 +331,7 @@ export interface RenderGrayTipPokeElement {
     businessId: number;
     actionUniqueId: number;
     tipJson: string;
+    grayTipPlainText?: string;
     tipType: number;
     actionInitiator?: { uid?: string; nickname?: string };
     actionTarget?: { uid?: string; nickname?: string };
@@ -1018,6 +1019,7 @@ function mapGrayTipPoke(el: GrayTipPokeElement): RenderGrayTipPokeElement {
       businessId: el.businessId,
       actionUniqueId: el.actionUniqueId,
       tipJson: el.tipJson,
+      grayTipPlainText: el.grayTipPlainText,
       tipType: el.tipType,
       actionInitiator: el.actionInitiator,
       actionTarget: el.actionTarget,

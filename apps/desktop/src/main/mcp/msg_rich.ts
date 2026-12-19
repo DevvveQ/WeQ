@@ -15,6 +15,7 @@ import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/mes
 import {
   elementToText,
   elementsToText,
+  grayTipText,
   ocrCacheKey,
   type OcrCacheFrameVariant,
   type OcrCacheTextHit,
@@ -110,9 +111,13 @@ export async function elementToAiTextWithOcr(
 function isPokeElement(
   el: RenderElement,
 ): el is Extract<RenderElement, { type: 'grayTipPoke' | 'grayTipXml' }> {
-  return (
-    el.type === 'grayTipPoke' || (el.type === 'grayTipXml' && el.data.detailId === POKE_DETAILED_ID)
-  );
+  if (el.type === 'grayTipXml') return el.data.detailId === POKE_DETAILED_ID;
+  if (el.type !== 'grayTipPoke') return false;
+  const data = el.data;
+  if (data.detailedId) return data.detailedId === POKE_DETAILED_ID;
+  if (data.actionId) return data.actionId === 12;
+  const content = grayTipText(data);
+  return !content || /拍了拍|戳了戳|戳一戳/.test(content);
 }
 
 interface ArkSummary {

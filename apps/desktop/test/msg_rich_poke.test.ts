@@ -99,6 +99,34 @@ describe('WeQ AI poke event text uses the ONE shared codec parser', () => {
     expect(elementToAiText(poke({ tipJson: '{invalid' }))).toBe('[戳一戳]');
     expect(elementToAiText(poke({}))).toBe('[戳一戳]');
   });
+  it('does not classify a generic gray tip with text as a poke', () => {
+    const tipJson = JSON.stringify({
+      align: 'center',
+      items: [
+        { type: 'url', txt: '甲的消息', jp: 'mqqapi://private?token=hidden' },
+        { type: 'nor', txt: '被设为了' },
+        { type: 'url', txt: '精华消息', jp: 'https://private.invalid' },
+      ],
+    });
+    const el = poke({ tipJson });
+    expect(elementToAiText(el)).toBe('甲的消息被设为了精华消息');
+    expect(elementAiPayload(el)).toEqual({ tipJson });
+    expect(
+      elementToAiText(poke({ detailedId: 1, actionInitiator: { uid: 'u_actor' }, tipJson })),
+    ).toBe('甲的消息被设为了精华消息');
+    expect(elementToAiText(poke({ grayTipPlainText: '群内系统提示' }))).toBe('群内系统提示');
+    expect(elementToAiText(poke({ actionInitiator: { uid: 'u_actor' }, tipJson }))).toBe(
+      '甲的消息被设为了精华消息',
+    );
+    expect(
+      elementToAiText(
+        poke({
+          detailedId: 1061,
+          tipJson: JSON.stringify({ items: [{ type: 'nor', txt: '戳了戳' }] }),
+        }),
+      ),
+    ).toBe('[戳一戳]');
+  });
   it('preserves other AI message text around a poke', () => {
     const elements = [
       { type: 'text', data: { textContent: '系统记录' } },

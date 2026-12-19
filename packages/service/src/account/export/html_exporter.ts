@@ -28,6 +28,7 @@ import { systemFaceLabel } from '../../common/system_face_text';
 
 import { statSync } from 'node:fs';
 import { isChatImageFileCandidate } from '../message_filter';
+import { grayTipText, grayTipXmlToText } from '../../common/gray_tip_text';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import type { MsgService } from '../msg';
@@ -135,64 +136,6 @@ function truncate(s: string, max: number): string {
 
 // ─── Gray-tip XML / JSON content extraction ─────────────────────────────
 
-/** Simple XML node attributes extractor (avoids pulling in a full XML parser). */
-function xmlAttr(tag: string, attr: string): string {
-  const m = tag.match(new RegExp(`${attr}="([^"]*)"`));
-  return m?.[1] ?? '';
-}
-
-/** Extract plain-text content from a `<gtip>` XML string. */
-function grayTipXmlToText(xml: string): string {
-  const gtipMatch = xml.match(/<gtip[\s>][\s\S]*?<\/gtip>/i);
-  if (!gtipMatch) return '';
-  const gtip = gtipMatch[0];
-  // Collect all child nodes: <qq>, <nor>, <url>, <img>, <face>
-  const parts: string[] = [];
-  const nodeRe = /<(qq|nor|url|img|face)([^>]*?)(?:\/?)>/gi;
-  let match = nodeRe.exec(gtip);
-  while (match) {
-    const m = match;
-    const tag = m[0];
-    const kind = m[1];
-    if (kind === 'qq') {
-      const nm = xmlAttr(tag, 'nm');
-      const uin = xmlAttr(tag, 'uin');
-      parts.push(nm || uin || '某人');
-    } else if (kind === 'nor') {
-      const txt = xmlAttr(tag, 'txt');
-      parts.push(txt || '');
-    } else if (kind === 'url') {
-      const txt = xmlAttr(tag, 'txt');
-      parts.push(txt || '');
-    } else if (kind === 'face') {
-      parts.push('[表情]');
-    }
-    // <img> → no text
-    match = nodeRe.exec(gtip);
-  }
-  return parts.join('');
-}
-
-/** Extract plain-text from a grayTipPoke `tipJson` string. */
-function grayTipPokeJsonToText(json: string): string {
-  try {
-    const data = JSON.parse(json) as {
-      items?: Array<{ type?: string; txt?: string; uid?: string; uin?: string; nm?: string }>;
-    };
-    if (!data.items) return '';
-    return data.items
-      .map((item) => {
-        if (item.type === 'qq' || item.type === 'url') {
-          return item.nm || item.txt || item.uin || '';
-        }
-        return item.txt || '';
-      })
-      .join('');
-  } catch {
-    return '';
-  }
-}
-
 /** Format a grayTipGroup element into a human-readable system line. */
 function renderGrayTipGroupText(el: RenderElement): string {
   const d = el.data as Record<string, unknown>;
@@ -265,17 +208,7 @@ function renderGrayTipContent(el: RenderElement): string {
       return text;
     }
     case 'grayTipPoke': {
-      const xml = (d.grayTipXmlContent as string) || '';
-      const json = (d.tipJson as string) || '';
-      if (xml) {
-        const text = grayTipXmlToText(xml);
-        if (text) return text;
-      }
-      if (json) {
-        const text = grayTipPokeJsonToText(json);
-        if (text) return text;
-      }
-      return '戳一戳';
+      return grayTipText(d) || '戳一戳';
     }
     case 'grayTipGroup':
       return renderGrayTipGroupText(el) || '群提示';

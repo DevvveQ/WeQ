@@ -628,6 +628,7 @@ export {
   contentSearchKey,
 } from './account/content_search';
 export { htmlPlainText } from './common/html_text';
+export { grayTipText } from './common/gray_tip_text';
 export { qzoneFeedSearchRecord } from './account/content_search_projection';
 export type {
   ContentSearchHit,

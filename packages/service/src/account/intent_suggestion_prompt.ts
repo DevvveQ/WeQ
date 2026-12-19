@@ -3,6 +3,7 @@ import { FaceSubType, TipGroupElementType } from '@weq/codec';
 import { formatUnixTime } from '@weq/time';
 import { parseArkData, resolveArkCard } from '../common/arkCards';
 import { bundledSystemFaceText, suppliedSystemFaceText } from '../common/system_face_text';
+import { decodeGrayTipXmlEntities, grayTipText, grayTipXmlToText } from '../common/gray_tip_text';
 import { resolveUnicodeFaceGlyph } from '../common/unicodeFaceMap';
 import type { HydratedForwardMessage, RowAiHydration } from './ai_message_hydration';
 
@@ -39,6 +40,7 @@ export interface SuggestionElement {
   recallDisplayText?: unknown;
   grayTipXmlContent?: unknown;
   tipJson?: unknown;
+  grayTipPlainText?: unknown;
   groupTipType?: unknown;
   user1Nick?: unknown;
   user1GroupNick?: unknown;
@@ -107,60 +109,6 @@ const uinText = (value: unknown): string => {
     typeof value === 'bigint' || typeof value === 'number' ? String(value) : nonempty(value);
   return /^[1-9]\d*$/.test(text) ? text : '';
 };
-
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, code) => {
-      const num = Number(code);
-      return Number.isInteger(num) && num > 0 && num <= 0x10ffff ? String.fromCodePoint(num) : '';
-    })
-    .replace(/&amp;/g, '&');
-}
-
-function xmlAttr(tag: string, attr: string): string {
-  const match = tag.match(new RegExp(`${attr}="([^"]*)"`));
-  return match?.[1] ? decodeXmlEntities(match[1]) : '';
-}
-
-function grayTipXmlToText(xml: string): string {
-  const gtipMatch = xml.match(/<gtip[\s>][\s\S]*?<\/gtip>/i);
-  if (!gtipMatch) return '';
-  const parts: string[] = [];
-  const nodeRe = /<(qq|nor|url|img|face)([^>]*?)(?:\/?)>/gi;
-  let match = nodeRe.exec(gtipMatch[0]);
-  while (match) {
-    const tag = match[0];
-    const kind = match[1]?.toLowerCase();
-    if (kind === 'qq') parts.push(xmlAttr(tag, 'nm') || xmlAttr(tag, 'uin') || '某人');
-    else if (kind === 'nor' || kind === 'url') parts.push(xmlAttr(tag, 'txt'));
-    else if (kind === 'face') parts.push('[表情]');
-    match = nodeRe.exec(gtipMatch[0]);
-  }
-  return parts.join('').trim();
-}
-
-function grayTipPokeJsonToText(json: string): string {
-  try {
-    const data = JSON.parse(json) as {
-      items?: Array<{ type?: string; txt?: string; uin?: string; nm?: string }>;
-    };
-    if (!Array.isArray(data.items)) return '';
-    return data.items
-      .map((item) =>
-        item.type === 'qq' || item.type === 'url'
-          ? item.nm || item.txt || item.uin || ''
-          : item.txt || '',
-      )
-      .join('')
-      .trim();
-  } catch {
-    return '';
-  }
-}
 
 function grayTipGroupText(el: SuggestionElement): string {
   const u1 = nonempty(el.user1GroupNick) || nonempty(el.user1Nick);
@@ -246,10 +194,7 @@ export function suggestionElementsToText(elements: readonly SuggestionElement[])
       const t = nonempty(el.recallDisplayText);
       if (t) parts.push(t);
     } else if (el.kind === 'grayTipPoke') {
-      const t =
-        grayTipXmlToText(nonempty(el.grayTipXmlContent)) ||
-        grayTipPokeJsonToText(nonempty(el.tipJson)) ||
-        '戳一戳';
+      const t = grayTipText(el) || '戳一戳';
       parts.push(t);
     } else if (el.kind === 'grayTipGroup') {
       parts.push(grayTipGroupText(el) || '群提示');
@@ -333,7 +278,7 @@ function extractForwardTitle(xml: string): string {
   const parts: string[] = [];
   const seen = new Set<string>();
   const add = (raw: string) => {
-    const cleaned = decodeXmlEntities(raw.replace(/<[^>]+>/g, ''))
+    const cleaned = decodeGrayTipXmlEntities(raw.replace(/<[^>]+>/g, ''))
       .replace(/\s+/g, ' ')
       .trim();
     if (cleaned && !seen.has(cleaned)) {
