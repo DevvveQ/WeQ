@@ -28,6 +28,13 @@ export const LEGACY_ENHANCEMENT_RUNTIME = {
 } as const;
 export const ENHANCEMENT_PACK_IDS = ['text', 'voice', 'intent', 'dress', 'market-emoji'] as const;
 export type EnhancementPackId = (typeof ENHANCEMENT_PACK_IDS)[number];
+export const ENHANCEMENT_PACK_LABELS: Record<EnhancementPackId, string> = {
+  text: '本地文字识别',
+  voice: '本地语音转写',
+  intent: '本地意图与画像',
+  dress: '装扮离线索引',
+  'market-emoji': '商城表情目录',
+};
 export const MARKET_EMOJI_MANIFEST = 'enhancement-market-emoji.json';
 export const MARKET_EMOJI_ASSET = 'market.csv';
 

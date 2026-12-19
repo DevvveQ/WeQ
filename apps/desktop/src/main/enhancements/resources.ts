@@ -36,7 +36,10 @@ import { createMarketEmojiComponent } from './market_emoji_component';
 import { EnhancementUpdateController } from './updates';
 import { configureReleaseFeeds } from '../update/release_feed';
 import { restoreEnhancementTasks, trackEnhancementPreparation } from './tasks';
-import type { EnhancementEngineKind } from '../../shared/enhancement_manifest';
+import {
+  ENHANCEMENT_PACK_LABELS,
+  type EnhancementEngineKind,
+} from '../../shared/enhancement_manifest';
 
 function fileIdentity(paths: string[]): string {
   return paths
@@ -202,7 +205,7 @@ export function createEnhancementResources(
     [
       {
         id: 'text',
-        name: '本地文字识别',
+        name: ENHANCEMENT_PACK_LABELS.text,
         description: '在本机识别图片文字，可选先筛除无文字图片。',
         components: ['engine:onnx', ...OCR_MODELS.map((model) => `model:${model.id}`)],
         validate: async () => {
@@ -222,7 +225,7 @@ export function createEnhancementResources(
       },
       {
         id: 'voice',
-        name: '本地语音转写',
+        name: ENHANCEMENT_PACK_LABELS.voice,
         description: '在本机将语音转为文字，支持中、英、日、韩、粤语。',
         components: ['engine:sherpa', 'model:sensevoice'],
         validate: async () => {
@@ -239,7 +242,7 @@ export function createEnhancementResources(
       },
       {
         id: 'intent',
-        name: '本地意图与画像',
+        name: ENHANCEMENT_PACK_LABELS.intent,
         description: '在本机分析消息意图、情绪与互动画像。',
         components: ['engine:onnx', 'model:laya-multilingual'],
         validate: async () => {
@@ -258,7 +261,7 @@ export function createEnhancementResources(
       },
       {
         id: 'dress',
-        name: '装扮离线索引',
+        name: ENHANCEMENT_PACK_LABELS.dress,
         description: 'QQ 不在线时也能查询装扮地址；下载具体素材仍需网络。',
         components: ['dress:index'],
         validate: async () => {
@@ -271,7 +274,7 @@ export function createEnhancementResources(
       },
       {
         id: 'market-emoji',
-        name: '商城表情目录',
+        name: ENHANCEMENT_PACK_LABELS['market-emoji'],
         description: '下载后可离线搜索商城表情包。',
         enabled: true,
         components: [marketEmoji.component.id],

@@ -33,6 +33,7 @@ import { acceptPreferences, settlePreferenceWrites } from '../../lib/clientPrefe
 import {
   describeLogPruneImpact,
   describeSettingsReset,
+  formatResetModalTitle,
   formatResetValue,
 } from '../../lib/settingsResetPreview';
 import { IS_WEB } from '../../lib/target.shared';
@@ -411,7 +412,9 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
               </span>
               <div className="weq-settings-reset-heading">
                 <h3 id="weq-settings-reset-title" className="weq-dialog-title">
-                  {preset ? `应用「${preset.label}」设置预设？` : `恢复${label}默认设置？`}
+                  {preset
+                    ? `应用「${preset.label}」设置预设？`
+                    : formatResetModalTitle(label ?? '本页')}
                 </h3>
                 {preset ? (
                   <p className="weq-settings-reset-desc">
