@@ -43,7 +43,17 @@ function fixture(confirmGroupRead?: Parameters<typeof createQQActionsRouter>[4])
   const record = { qqPid: 101 };
   const s = {
     accountConfig: { getRecord: () => record },
-    accountWrite: { selfIdentity: () => ({ uin: '10001', uid: 'u_self' }) },
+    accountWrite: {
+      selfIdentity: () => ({ uin: '10001', uid: 'u_self' }),
+      friendCategory: vi.fn(
+        async (
+          _uid: string,
+          _categoryId: number,
+        ): Promise<{ state: 'confirmed' | 'unconfirmed' }> => ({
+          state: 'confirmed',
+        }),
+      ),
+    },
     groupFile: {
       count: vi.fn(async () => ({ fileCount: 2, maxCount: 10, isFull: false })),
       space: vi.fn(async () => ({ usedSpace: 100, totalSpace: 1000 })),
@@ -1111,6 +1121,59 @@ describe('主动操作的账号与参数边界', () => {
     expect(f.s.profile.handleFriendRequest).not.toHaveBeenCalled();
     await f.caller.request({ ...binding, kind: 'friend', token: 'u_friend', approve: true });
     expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_friend', true);
+  });
+  it('普通好友申请同意后可单独设置分组，未确认时不误报整项成功', async () => {
+    const f = fixture();
+    await f.caller.request({
+      ...binding,
+      kind: 'friend',
+      token: 'u_friend',
+      approve: true,
+      categoryId: 5,
+    });
+    expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_friend', true);
+    expect(f.s.accountWrite.friendCategory).toHaveBeenCalledWith('u_friend', 5);
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: false,
+        categoryId: 5,
+      }),
+    ).rejects.toThrow('只有同意普通好友申请');
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'doubtFriend',
+        token: 'u_doubt',
+        approve: true,
+        categoryId: 5,
+      }),
+    ).rejects.toThrow('只有同意普通好友申请');
+    expect(f.s.accountWrite.friendCategory).toHaveBeenCalledTimes(1);
+    f.s.accountWrite.friendCategory.mockResolvedValueOnce({ state: 'unconfirmed' });
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        categoryId: 5,
+      }),
+    ).rejects.toThrow('好友申请已提交，分组未确认');
+    expect(f.s.profile.handleFriendRequest).toHaveBeenCalledTimes(2);
+    f.s.accountWrite.friendCategory.mockRejectedValueOnce(new Error('目标不是当前账号的好友'));
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        categoryId: 5,
+      }),
+    ).rejects.toThrow('请刷新好友后在资料中设置分组');
+    expect(f.s.profile.handleFriendRequest).toHaveBeenCalledTimes(3);
   });
   it('未知输入事件不会发包，内联按钮保留原始定位', async () => {
     const f = fixture();

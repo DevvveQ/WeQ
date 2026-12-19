@@ -1713,12 +1713,18 @@ export function createQQActionsRouter(
       }),
     request: procedure
       .input(
-        binding.extend({
-          kind: z.enum(['friend', 'doubtFriend', 'group', 'filteredGroup']),
-          token: id,
-          approve: z.boolean(),
-          reason: z.string().max(256).default(''),
-        }),
+        binding
+          .extend({
+            kind: z.enum(['friend', 'doubtFriend', 'group', 'filteredGroup']),
+            token: id,
+            approve: z.boolean(),
+            reason: z.string().max(256).default(''),
+            categoryId: z.number().int().min(0).max(0xffffffff).optional(),
+          })
+          .refine(
+            (input) => input.categoryId === undefined || (input.kind === 'friend' && input.approve),
+            { message: '只有同意普通好友申请时可指定分组', path: ['categoryId'] },
+          ),
       )
       .mutation(({ input: i }) =>
         write(i, async (s, current) => {
@@ -1729,7 +1735,22 @@ export function createQQActionsRouter(
               current();
               if (!rows.some((r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r)))
                 throw new Error('申请已变化，请刷新');
-              return s.profile.handleFriendRequest(i.token, i.approve);
+              await s.profile.handleFriendRequest(i.token, i.approve);
+              current();
+              if (i.categoryId === undefined) return;
+              try {
+                const result = await s.accountWrite.friendCategory(i.token, i.categoryId);
+                current();
+                if (result.state !== 'confirmed' && result.state !== 'unchanged')
+                  throw new Error('QQ 尚未确认分组');
+              } catch (error) {
+                current();
+                const reason = error instanceof Error ? error.message : String(error);
+                throw new Error(
+                  `好友申请已提交，分组未确认：${reason}。请刷新好友后在资料中设置分组，不要重复同意申请。`,
+                );
+              }
+              return;
             }
             const rows = await s.profile.listDoubtFriendRequests();
             current();
