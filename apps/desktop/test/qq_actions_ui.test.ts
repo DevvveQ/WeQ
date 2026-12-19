@@ -66,6 +66,7 @@ const state = vi.hoisted(() => ({
   lookupNotice: vi.fn(),
   locateBulletin: vi.fn(),
   refreshCategories: vi.fn(async () => {}),
+  refreshPermissions: vi.fn(async () => {}),
   data: {} as Record<string, unknown>,
 }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
@@ -230,6 +231,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           qqActions: {
             requests: { invalidate: async () => {} },
             requestInbox: { invalidate: async () => {} },
+            qzoneFriendPermissionList: { invalidate: state.refreshPermissions },
             groupReadTools: { invalidate: state.refreshSigns },
             todoList: { invalidate: state.refreshTodos },
           },
@@ -1882,7 +1884,7 @@ describe('QQ 主动操作的实际界面', () => {
     expect(feedback).not.toBeNull();
     expect(feedback!.closest('.notice-request-actions')).not.toBeNull();
   });
-  it('普通好友审批复用分组选择，拒绝和可疑申请不传分组', async () => {
+  it('普通与可疑好友审批复用分组选择和空间权限开关，拒绝不传后置选项', async () => {
     const operation = {
       kind: 'friend' as const,
       token: 'u_peer',
@@ -1896,30 +1898,50 @@ describe('QQ 主动操作的实际界面', () => {
     const f = fixture(() => h(RequestActions, { operation }));
     expect(f.button('审批后好友分组').textContent).toContain('不指定分组');
     value(f.host, '审批后好友分组', '7');
+    await act(async () => textButton(f.host, '不让 ta 看我的空间').click());
     await act(async () => f.button('同意申请').click());
     expect(state.mutate).toHaveBeenCalledWith(
       'request',
-      expect.objectContaining({ kind: 'friend', approve: true, categoryId: 7 }),
+      expect.objectContaining({
+        kind: 'friend',
+        approve: true,
+        categoryId: 7,
+        qzonePermissions: ['blocked'],
+      }),
     );
     expect(state.refreshCategories).toHaveBeenCalled();
+    expect(state.refreshPermissions).toHaveBeenCalled();
+
     const reject = fixture(() => h(RequestActions, { operation }));
     value(reject.host, '审批后好友分组', '7');
+    await act(async () => textButton(reject.host, '不看 ta 的空间').click());
     await act(async () => reject.button('拒绝申请').click());
     expect(state.mutate).toHaveBeenLastCalledWith(
       'request',
       expect.not.objectContaining({ categoryId: 7 }),
     );
+    expect(state.mutate).toHaveBeenLastCalledWith(
+      'request',
+      expect.not.objectContaining({ qzonePermissions: ['hidden'] }),
+    );
+
     const doubt = fixture(() =>
       h(RequestActions, { operation: { ...operation, kind: 'doubtFriend' } }),
     );
-    expect(doubt.host.querySelector('[aria-label="审批后好友分组"]')).toBeNull();
+    value(doubt.host, '审批后好友分组', '7');
+    await act(async () => textButton(doubt.host, '不看 ta 的空间').click());
     await act(async () => doubt.button('同意申请').click());
     expect(state.mutate).toHaveBeenLastCalledWith(
       'request',
-      expect.not.objectContaining({ categoryId: 7 }),
+      expect.objectContaining({
+        kind: 'doubtFriend',
+        approve: true,
+        categoryId: 7,
+        qzonePermissions: ['hidden'],
+      }),
     );
   });
-  it('审批分组失败保留明确提示且不再显示重复同意入口', async () => {
+  it('审批后分组或空间权限未确认时保留明确提示、刷新列表且隐藏重复同意入口', async () => {
     const operation = {
       kind: 'friend' as const,
       token: 'u_peer',
@@ -1945,6 +1967,22 @@ describe('QQ 主动操作的实际界面', () => {
     expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('不要重复同意申请');
     expect(f.button('同意申请')).toBeNull();
     expect(f.button('拒绝申请')).toBeNull();
+
+    state.refreshPermissions.mockClear();
+    state.mutate.mockRejectedValueOnce(
+      new Error(
+        '好友申请已提交，空间权限未确认：不让 ta 看我的空间：暂未获取对方 QQ 号。请刷新好友后在资料或好友权限中单独设置，不要重复同意申请。',
+      ),
+    );
+    const permFail = fixture(() => h(RequestActions, { operation }));
+    await act(async () => textButton(permFail.host, '不让 ta 看我的空间').click());
+    await act(async () => permFail.button('同意申请').click());
+    expect(permFail.host.querySelector('[role="alert"]')?.textContent).toContain(
+      '好友申请已提交，空间权限未确认',
+    );
+    expect(permFail.button('同意申请')).toBeNull();
+    expect(permFail.button('拒绝申请')).toBeNull();
+    expect(state.refreshPermissions).toHaveBeenCalled();
   });
   it('好友操作位于对应卡片内，自己发出的申请只读', () => {
     const user = {

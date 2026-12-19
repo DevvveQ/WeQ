@@ -140,7 +140,10 @@ function fixture(confirmGroupRead?: Parameters<typeof createQQActionsRouter>[4])
       })),
     },
     webQuery: {
-      getQzoneFriendPermissionList: vi.fn(async (_kind: 'blocked' | 'hidden') => []),
+      getQzoneFriendPermissionList: vi.fn(
+        async (_kind: 'blocked' | 'hidden') => [] as Array<{ uin: string; name: string }>,
+      ),
+      setQzoneFriendPermission: empty(),
       getDaySignedList: vi.fn(async () => []),
       uploadQzoneImage: vi.fn(async () => ({
         richval: ',album-a,location-a,location-a,1000,480,640,,480,640',
@@ -187,6 +190,16 @@ function fixture(confirmGroupRead?: Parameters<typeof createQQActionsRouter>[4])
       handleFriendRequest: empty(),
       approveDoubtFriendRequest: empty(),
       rejectDoubtFriendRequest: empty(),
+      getBuddy: vi.fn(async (_uid: string) => null as { uid: string; uin: bigint } | null),
+      getIdentity: vi.fn(async (uid: string, _options?: { online: boolean }) => ({
+        uid,
+        uin: '',
+        nick: '',
+        card: '',
+        remark: '',
+        avatarUrl: '',
+        error: null as string | null,
+      })),
     },
     groupNotify: {
       fetchOnlineInbox: vi.fn(async () => ({
@@ -1122,7 +1135,7 @@ describe('主动操作的账号与参数边界', () => {
     await f.caller.request({ ...binding, kind: 'friend', token: 'u_friend', approve: true });
     expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_friend', true);
   });
-  it('普通好友申请同意后可单独设置分组，未确认时不误报整项成功', async () => {
+  it('普通与可疑好友申请同意后可设置分组和空间权限，未确认时分开报错不误报整项成功', async () => {
     const f = fixture();
     await f.caller.request({
       ...binding,
@@ -1133,6 +1146,43 @@ describe('主动操作的账号与参数边界', () => {
     });
     expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_friend', true);
     expect(f.s.accountWrite.friendCategory).toHaveBeenCalledWith('u_friend', 5);
+
+    f.s.profile.getIdentity.mockResolvedValueOnce({
+      uid: 'u_doubt',
+      uin: '10008',
+      nick: '可疑申请',
+      card: '',
+      remark: '',
+      avatarUrl: '',
+      error: null,
+    });
+    f.s.webQuery.getQzoneFriendPermissionList
+      .mockResolvedValueOnce([{ uin: '10008', name: '可疑申请' }])
+      .mockResolvedValueOnce([{ uin: '10008', name: '可疑申请' }]);
+    await f.caller.request({
+      ...binding,
+      kind: 'doubtFriend',
+      token: 'u_doubt',
+      approve: true,
+      categoryId: 9,
+      qzonePermissions: ['blocked', 'hidden', 'blocked'].slice(0, 2) as Array<'blocked' | 'hidden'>,
+    });
+    expect(f.s.profile.approveDoubtFriendRequest).toHaveBeenCalledWith('u_doubt');
+    expect(f.s.accountWrite.friendCategory).toHaveBeenCalledWith('u_doubt', 9);
+    expect(f.s.profile.getIdentity).toHaveBeenCalledWith('u_doubt', { online: true });
+    expect(f.s.webQuery.setQzoneFriendPermission).toHaveBeenCalledWith(
+      'blocked',
+      '10008',
+      true,
+      expect.any(Function),
+    );
+    expect(f.s.webQuery.setQzoneFriendPermission).toHaveBeenCalledWith(
+      'hidden',
+      '10008',
+      true,
+      expect.any(Function),
+    );
+
     await expect(
       f.caller.request({
         ...binding,
@@ -1141,17 +1191,27 @@ describe('主动操作的账号与参数边界', () => {
         approve: false,
         categoryId: 5,
       }),
-    ).rejects.toThrow('只有同意普通好友申请');
+    ).rejects.toThrow('只有同意好友申请');
     await expect(
       f.caller.request({
         ...binding,
         kind: 'doubtFriend',
         token: 'u_doubt',
-        approve: true,
-        categoryId: 5,
+        approve: false,
+        qzonePermissions: ['blocked'],
       }),
-    ).rejects.toThrow('只有同意普通好友申请');
-    expect(f.s.accountWrite.friendCategory).toHaveBeenCalledTimes(1);
+    ).rejects.toThrow('只有同意好友申请');
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'group',
+        token: '123:55',
+        approve: true,
+        qzonePermissions: ['hidden'],
+      }),
+    ).rejects.toThrow('只有同意好友申请');
+    expect(f.s.accountWrite.friendCategory).toHaveBeenCalledTimes(2);
+
     f.s.accountWrite.friendCategory.mockResolvedValueOnce({ state: 'unconfirmed' });
     await expect(
       f.caller.request({
@@ -1163,6 +1223,7 @@ describe('主动操作的账号与参数边界', () => {
       }),
     ).rejects.toThrow('好友申请已提交，分组未确认');
     expect(f.s.profile.handleFriendRequest).toHaveBeenCalledTimes(2);
+
     f.s.accountWrite.friendCategory.mockRejectedValueOnce(new Error('目标不是当前账号的好友'));
     await expect(
       f.caller.request({
@@ -1174,6 +1235,47 @@ describe('主动操作的账号与参数边界', () => {
       }),
     ).rejects.toThrow('请刷新好友后在资料中设置分组');
     expect(f.s.profile.handleFriendRequest).toHaveBeenCalledTimes(3);
+
+    // 空间权限名单读回缺失时单独报未确认，不误报申请失败。
+    f.s.profile.getBuddy.mockResolvedValueOnce({ uid: 'u_friend', uin: 10009n });
+    f.s.webQuery.getQzoneFriendPermissionList.mockResolvedValueOnce([]);
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        qzonePermissions: ['blocked'],
+      }),
+    ).rejects.toThrow('好友申请已提交，空间权限未确认');
+
+    // 本人 QQ 号或无法解析 QQ 号时不写入空间权限，并汇总分组与空间权限失败。
+    f.s.accountWrite.friendCategory.mockResolvedValueOnce({ state: 'unconfirmed' });
+    f.s.profile.getBuddy.mockResolvedValueOnce({
+      uid: 'u_friend',
+      uin: BigInt(binding.expectedAccountUin),
+    });
+    f.s.profile.getIdentity.mockResolvedValueOnce({
+      uid: 'u_friend',
+      uin: binding.expectedAccountUin,
+      nick: '',
+      card: '',
+      remark: '',
+      avatarUrl: '',
+      error: null,
+    });
+    const prevSetCount = f.s.webQuery.setQzoneFriendPermission.mock.calls.length;
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        categoryId: 5,
+        qzonePermissions: ['hidden'],
+      }),
+    ).rejects.toThrow('好友申请已提交，分组与空间权限未确认');
+    expect(f.s.webQuery.setQzoneFriendPermission).toHaveBeenCalledTimes(prevSetCount);
   });
   it('未知输入事件不会发包，内联按钮保留原始定位', async () => {
     const f = fixture();

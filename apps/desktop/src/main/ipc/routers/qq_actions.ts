@@ -47,6 +47,10 @@ import { readFavoriteEmojiMedia } from './favorite_emoji_media';
 import { runResumableExport } from '../../resumable_exports';
 import {
   BUDDY_APPROVAL_CATEGORY_UNCONFIRMED,
+  BUDDY_APPROVAL_PERMISSION_UNCONFIRMED,
+  BUDDY_APPROVAL_SETTINGS_UNCONFIRMED,
+  QZONE_FRIEND_PERMISSION_LABELS,
+  type BuddyApprovalQzonePermission,
   groupNoticeSequenceId,
   type NoticeOperationWire,
 } from '../../../shared/contact_notices';
@@ -160,6 +164,92 @@ async function image(
   } finally {
     await handle.close();
   }
+}
+
+function validApprovalTargetUin(
+  value: string | bigint | null | undefined,
+  selfUin: string,
+): string {
+  const text = value === null || value === undefined ? '' : String(value).trim();
+  return /^[1-9]\d{4,11}$/.test(text) && text !== selfUin ? text : '';
+}
+
+async function applyBuddyApprovalFollowup(
+  s: QQActionServices,
+  current: () => void,
+  selfUin: string,
+  targetUid: string,
+  categoryId: number | undefined,
+  rawPermissions: readonly BuddyApprovalQzonePermission[] | undefined,
+): Promise<void> {
+  const permissions = [...new Set(rawPermissions ?? [])];
+  if (categoryId === undefined && permissions.length === 0) return;
+
+  let categoryFailure = '';
+  if (categoryId !== undefined) {
+    try {
+      const result = await s.accountWrite.friendCategory(targetUid, categoryId);
+      current();
+      if (result.state !== 'confirmed' && result.state !== 'unchanged')
+        throw new Error('QQ 尚未确认分组');
+    } catch (error) {
+      current();
+      categoryFailure = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  const permissionFailures: string[] = [];
+  if (permissions.length > 0) {
+    let targetUin = '';
+    let lookupError = '';
+    try {
+      const buddy = await s.profile.getBuddy(targetUid);
+      current();
+      targetUin = validApprovalTargetUin(buddy?.uin, selfUin);
+      if (!targetUin) {
+        const identity = await s.profile.getIdentity(targetUid, { online: true });
+        current();
+        targetUin = validApprovalTargetUin(identity.uin, selfUin);
+        if (!targetUin && identity.error) lookupError = identity.error;
+      }
+    } catch (error) {
+      current();
+      lookupError = error instanceof Error ? error.message : String(error);
+    }
+    if (!targetUin) {
+      const reason = lookupError ? `暂未获取对方 QQ 号（${lookupError}）` : '暂未获取对方 QQ 号';
+      for (const kind of permissions)
+        permissionFailures.push(`${QZONE_FRIEND_PERMISSION_LABELS[kind]}：${reason}`);
+    } else {
+      for (const kind of permissions) {
+        try {
+          await s.webQuery.setQzoneFriendPermission(kind, targetUin, true, current);
+          current();
+          const list = await s.webQuery.getQzoneFriendPermissionList(kind);
+          current();
+          if (!list.some((row) => row.uin === targetUin))
+            throw new Error('QQ 空间名单尚未确认写入');
+        } catch (error) {
+          current();
+          const reason = error instanceof Error ? error.message : String(error);
+          permissionFailures.push(`${QZONE_FRIEND_PERMISSION_LABELS[kind]}：${reason}`);
+        }
+      }
+    }
+  }
+
+  if (categoryFailure && permissionFailures.length > 0)
+    throw new Error(
+      `${BUDDY_APPROVAL_SETTINGS_UNCONFIRMED}：分组：${categoryFailure}；空间权限：${permissionFailures.join('；')}。请刷新好友后在资料或好友权限中单独设置，不要重复同意申请。`,
+    );
+  if (categoryFailure)
+    throw new Error(
+      `${BUDDY_APPROVAL_CATEGORY_UNCONFIRMED}：${categoryFailure}。请刷新好友后在资料中设置分组，不要重复同意申请。`,
+    );
+  if (permissionFailures.length > 0)
+    throw new Error(
+      `${BUDDY_APPROVAL_PERMISSION_UNCONFIRMED}：${permissionFailures.join('；')}。请刷新好友后在资料或好友权限中单独设置，不要重复同意申请。`,
+    );
 }
 
 export function createQQActionsRouter(
@@ -1724,10 +1814,22 @@ export function createQQActionsRouter(
             approve: z.boolean(),
             reason: z.string().max(256).default(''),
             categoryId: z.number().int().min(0).max(0xffffffff).optional(),
+            qzonePermissions: z
+              .array(z.enum(['blocked', 'hidden']))
+              .max(2)
+              .optional(),
           })
           .refine(
-            (input) => input.categoryId === undefined || (input.kind === 'friend' && input.approve),
-            { message: '只有同意普通好友申请时可指定分组', path: ['categoryId'] },
+            (input) =>
+              input.categoryId === undefined ||
+              ((input.kind === 'friend' || input.kind === 'doubtFriend') && input.approve),
+            { message: '只有同意好友申请时可指定分组', path: ['categoryId'] },
+          )
+          .refine(
+            (input) =>
+              !input.qzonePermissions?.length ||
+              ((input.kind === 'friend' || input.kind === 'doubtFriend') && input.approve),
+            { message: '只有同意好友申请时可设置空间权限', path: ['qzonePermissions'] },
           ),
       )
       .mutation(({ input: i }) =>
@@ -1740,28 +1842,25 @@ export function createQQActionsRouter(
               if (!rows.some((r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r)))
                 throw new Error('申请已变化，请刷新');
               await s.profile.handleFriendRequest(i.token, i.approve);
+            } else {
+              const rows = await s.profile.listDoubtFriendRequests();
               current();
-              if (i.categoryId === undefined) return;
-              try {
-                const result = await s.accountWrite.friendCategory(i.token, i.categoryId);
-                current();
-                if (result.state !== 'confirmed' && result.state !== 'unchanged')
-                  throw new Error('QQ 尚未确认分组');
-              } catch (error) {
-                current();
-                const reason = error instanceof Error ? error.message : String(error);
-                throw new Error(
-                  `${BUDDY_APPROVAL_CATEGORY_UNCONFIRMED}：${reason}。请刷新好友后在资料中设置分组，不要重复同意申请。`,
-                );
-              }
-              return;
+              if (!rows.some((r) => r.uid === i.token)) throw new Error('申请已变化，请刷新');
+              await (i.approve
+                ? s.profile.approveDoubtFriendRequest(i.token)
+                : s.profile.rejectDoubtFriendRequest(i.token));
             }
-            const rows = await s.profile.listDoubtFriendRequests();
             current();
-            if (!rows.some((r) => r.uid === i.token)) throw new Error('申请已变化，请刷新');
-            return i.approve
-              ? s.profile.approveDoubtFriendRequest(i.token)
-              : s.profile.rejectDoubtFriendRequest(i.token);
+            if (!i.approve) return;
+            await applyBuddyApprovalFollowup(
+              s,
+              current,
+              i.expectedAccountUin,
+              i.token,
+              i.categoryId,
+              i.qzonePermissions,
+            );
+            return;
           }
           const cache = pending.get(s),
             entry = cache?.get(i.token);
