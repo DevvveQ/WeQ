@@ -12,16 +12,36 @@ export function VoiceTypingStatus({ uid, recording }: { uid: string; recording: 
     !preferences.query.isError &&
     !preferences.disabled &&
     typingStatusEnabled(preferences.query.data, session.binding, uid);
-  const latest = useRef(session);
-  latest.current = session;
-  const state = useRef<{ uid: string; sent: boolean; pending: 2 | 3 | null }>({
-    uid: '',
+  const accountUin = session.binding?.expectedAccountUin;
+  const accountConfigId = session.binding?.expectedAccountConfigId;
+  const identity = `${accountUin}:${accountConfigId}:${uid}`;
+  const latest = useRef({ session, uid, identity });
+  latest.current = { session, uid, identity };
+  const state = useRef<{ identity: string; sent: boolean; pending: 2 | 3 | null }>({
+    identity: '',
     sent: false,
     pending: null,
   });
+  const flushStop = useCallback(() => {
+    const current = state.current;
+    const snap = latest.current;
+    if (
+      current.identity !== snap.identity ||
+      (!current.sent && current.pending !== QQ_INPUT_STATUS.stopped)
+    )
+      return;
+    current.sent = false;
+    current.pending = null;
+    const binding = snap.session.binding;
+    if (!snap.session.available || !binding) return;
+    void client.account.qqActions.inputStatus
+      .mutate({ ...binding, uid: snap.uid, eventType: QQ_INPUT_STATUS.stopped })
+      .catch(() => {});
+  }, []);
+  useEffect(() => () => flushStop(), [flushStop]);
   const send = useCallback(
     (eventType: 2 | 3) => {
-      const current = latest.current;
+      const current = latest.current.session;
       if (!current.available || current.busy) return false;
       void current.run(
         (binding) => client.account.qqActions.inputStatus.mutate({ ...binding, uid, eventType }),
@@ -34,8 +54,11 @@ export function VoiceTypingStatus({ uid, recording }: { uid: string; recording: 
   );
 
   useEffect(() => {
-    if (state.current.uid !== uid || !enabled) {
-      state.current = { uid, sent: false, pending: null };
+    if (state.current.identity !== identity) {
+      state.current = { identity, sent: false, pending: null };
+    } else if (!enabled) {
+      flushStop();
+      state.current = { identity, sent: false, pending: null };
     }
     if (!enabled) return;
     const current = state.current;
@@ -54,14 +77,21 @@ export function VoiceTypingStatus({ uid, recording }: { uid: string; recording: 
       else current.pending = QQ_INPUT_STATUS.speaking;
     }, 1000);
     return () => clearTimeout(timer);
-  }, [enabled, recording, send, uid]);
+  }, [enabled, identity, recording, send, flushStop]);
 
   useEffect(() => {
     const current = state.current;
-    if (!enabled || !session.available || session.busy || current.pending === null) return;
+    if (
+      !enabled ||
+      current.identity !== identity ||
+      !session.available ||
+      session.busy ||
+      current.pending === null
+    )
+      return;
     const pending = current.pending;
     current.pending = null;
     if (send(pending)) current.sent = pending === QQ_INPUT_STATUS.speaking;
-  }, [enabled, send, session.available, session.busy]);
+  }, [enabled, identity, send, session.available, session.busy]);
   return null;
 }

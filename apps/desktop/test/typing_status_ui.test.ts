@@ -11,7 +11,7 @@ const session = vi.hoisted(() => ({
   binding: { expectedAccountUin: '10000', expectedAccountConfigId: 'test' },
   result: null,
   run: vi.fn(),
-  send: vi.fn(),
+  send: vi.fn(async () => ({ ok: true })),
   preferences: { mode: 'off', allowed: [] } as TypingStatusSettings,
   error: false,
   listeners: new Set<() => void>(),
@@ -62,6 +62,7 @@ afterEach(() => {
   session.error = false;
   session.run.mockReset();
   session.send.mockReset();
+  session.send.mockResolvedValue({ ok: true });
   session.preferences = { mode: 'off', allowed: [] };
   session.listeners.clear();
   vi.useRealTimers();
@@ -118,7 +119,12 @@ describe('私聊正在输入状态广播', () => {
       expect(session.send).toHaveBeenCalledTimes(3);
       act(() => root.unmount());
       await input();
-      expect(session.send).toHaveBeenCalledTimes(3);
+      expect(session.send).toHaveBeenCalledTimes(4);
+      expect(session.send.mock.calls[3]?.[0]).toEqual({
+        ...session.binding,
+        uid: 'u_one',
+        eventType: 2,
+      });
     } finally {
       act(() => root.unmount());
       host.remove();
@@ -280,6 +286,65 @@ describe('私聊正在输入状态广播', () => {
       host.remove();
     }
   });
+
+  it('卸载或关闭开关时为已广播会话补发停止；切换账号不借用新绑定误发', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    session.preferences = { mode: 'all', allowed: [] };
+    session.run.mockImplementation(
+      async (task: (binding: typeof session.binding) => Promise<unknown>) => task(session.binding),
+    );
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const editors = [createRef<HTMLDivElement>()];
+    editors[0]!.current = document.createElement('div');
+    const render = () =>
+      act(async () => root.render(createElement(TypingStatus, { uid: 'u_one', editors })));
+    const typeText = () =>
+      act(async () => {
+        editors[0]!.current!.textContent = '正文';
+        editors[0]!.current!.dispatchEvent(new Event('input'));
+      });
+    try {
+      await render();
+      await typeText();
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1]);
+
+      // 关闭开关时补发一次停止
+      session.preferences = { mode: 'off', allowed: [] };
+      await render();
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1, 2]);
+      await render();
+      expect(session.send).toHaveBeenCalledTimes(2);
+
+      // 忙时清空挂起的停止，在卸载时也会补发
+      session.preferences = { mode: 'all', allowed: [] };
+      await render();
+      await typeText();
+      session.busy = true;
+      await render();
+      await act(async () => {
+        editors[0]!.current!.textContent = '';
+        editors[0]!.current!.dispatchEvent(new Event('input'));
+      });
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1, 2, 1]);
+      act(() => root.unmount());
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1, 2, 1, 2]);
+
+      // 切换账号/数据源后不借用新绑定发送停止
+      session.busy = false;
+      const root2 = createRoot(host);
+      await act(async () => root2.render(createElement(TypingStatus, { uid: 'u_one', editors })));
+      await typeText();
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1, 2, 1, 2, 1]);
+      session.binding = { expectedAccountUin: '10000', expectedAccountConfigId: 'other-source' };
+      await act(async () => root2.render(createElement(TypingStatus, { uid: 'u_one', editors })));
+      act(() => root2.unmount());
+      expect(session.send).toHaveBeenCalledTimes(5);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
 });
 
 it('语音输入仅在实际录音满一秒后广播，暂停发送停止且不重复', async () => {
@@ -364,6 +429,64 @@ it('语音输入遵循同一发送范围，忙时等待；录音结束前未发�
     session.busy = false;
     await render('u_peer', false);
     expect(session.send).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('语音输入在卸载或关闭开关时补发停止；切换数据源不借用新绑定误发', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  session.preferences = { mode: 'all', allowed: [] };
+  session.run.mockImplementation(
+    async (task: (binding: typeof session.binding) => Promise<unknown>) => task(session.binding),
+  );
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (target: ReturnType<typeof createRoot>, recording: boolean) =>
+    act(async () => target.render(createElement(VoiceTypingStatus, { uid: 'u_peer', recording })));
+  const advance = (ms: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(ms);
+    });
+  try {
+    await render(root, true);
+    await advance(1000);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3]);
+    session.preferences = { mode: 'off', allowed: [] };
+    await render(root, true);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3, 2]);
+    await render(root, false);
+    expect(session.send).toHaveBeenCalledTimes(2);
+
+    // 卸载时仍处录音状态则补发停止
+    session.preferences = { mode: 'all', allowed: [] };
+    await render(root, true);
+    await advance(1000);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3, 2, 3]);
+    act(() => root.unmount());
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3, 2, 3, 2]);
+
+    // 忙时停止挂起的 pending=2 在卸载时补发；切换数据源则不借新绑定发送
+    const root2 = createRoot(host);
+    await render(root2, true);
+    await advance(1000);
+    session.busy = true;
+    await render(root2, false);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3, 2, 3, 2, 3]);
+    act(() => root2.unmount());
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3, 2, 3, 2, 3, 2]);
+
+    session.busy = false;
+    const root3 = createRoot(host);
+    await render(root3, true);
+    await advance(1000);
+    expect(session.send).toHaveBeenCalledTimes(7);
+    session.binding = { expectedAccountUin: '10000', expectedAccountConfigId: 'other-source' };
+    await render(root3, true);
+    act(() => root3.unmount());
+    expect(session.send).toHaveBeenCalledTimes(7);
   } finally {
     act(() => root.unmount());
     host.remove();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { ListTodo } from 'lucide-react';
 import { MessageMenuButton } from '../MessageMenuButton';
 import { client, trpc } from '../../trpc/client';
@@ -105,21 +105,39 @@ export function TypingStatus({
     !preferences.query.isError &&
     !preferences.disabled &&
     typingStatusEnabled(settings, session.binding, uid);
-  const latest = useRef(session);
-  latest.current = session;
   const identity = `${accountUin}:${accountConfigId}:${uid}`;
+  const latest = useRef({ session, uid, identity });
+  latest.current = { session, uid, identity };
   const refs = useRef(editors);
   refs.current = editors;
   const state = useRef({ identity: '', last: Number.NEGATIVE_INFINITY, sent: false, stop: false });
+  const flushStop = useCallback(() => {
+    const current = state.current;
+    const snap = latest.current;
+    if (current.identity !== snap.identity || (!current.sent && !current.stop)) return;
+    current.sent = false;
+    current.stop = false;
+    current.last = Number.NEGATIVE_INFINITY;
+    const binding = snap.session.binding;
+    if (!snap.session.available || !binding) return;
+    void client.account.qqActions.inputStatus
+      .mutate({ ...binding, uid: snap.uid, eventType: QQ_INPUT_STATUS.stopped })
+      .catch(() => {});
+  }, []);
+  useEffect(() => () => flushStop(), [flushStop]);
   useEffect(() => {
-    if (state.current.identity !== identity || !enabled)
+    if (state.current.identity !== identity) {
       state.current = { identity, last: Number.NEGATIVE_INFINITY, sent: false, stop: false };
+    } else if (!enabled) {
+      flushStop();
+      state.current = { identity, last: Number.NEGATIVE_INFINITY, sent: false, stop: false };
+    }
     if (!enabled) return;
     const current = state.current;
     const nodes = refs.current.map((r) => r.current).filter((n): n is HTMLDivElement => Boolean(n));
     const hasContent = () => nodes.some((node) => Boolean(serializeComposer(node).trim()));
     const send = (eventType: 1 | 2) => {
-      const s = latest.current;
+      const s = latest.current.session;
       if (!s.available || s.busy) return;
       void s.run(
         (b) => client.account.qqActions.inputStatus.mutate({ ...b, uid, eventType }),
@@ -132,7 +150,7 @@ export function TypingStatus({
       if (!hasContent()) send(QQ_INPUT_STATUS.stopped);
     }
     const input = () => {
-      const s = latest.current;
+      const s = latest.current.session;
       if (!s.available) return;
       if (!hasContent()) {
         if (!current.sent) return;
@@ -152,6 +170,6 @@ export function TypingStatus({
     return () => {
       for (const node of nodes) node.removeEventListener('input', input);
     };
-  }, [enabled, uid, identity, session.busy, session.available]);
+  }, [enabled, uid, identity, session.busy, session.available, flushStop]);
   return null;
 }
