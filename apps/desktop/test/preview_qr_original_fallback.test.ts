@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/renderer/src/lib/qrImageScan', () => ({
+  getCachedQrResult: () => null,
   scanImageQrCodes: mocks.scanImageQrCodes,
 }));
 
@@ -93,6 +94,7 @@ describe('图片预览二维码识别原图回退', () => {
       );
     });
 
+    await flushMicrotasks();
     await act(async () => {
       actions.querySelector('button')!.click();
     });
@@ -101,6 +103,10 @@ describe('图片预览二维码识别原图回退', () => {
     expect(useDialog.getState().current).toBeNull();
     expect(loadOriginal).toHaveBeenCalledOnce();
     expect(mocks.scanImageQrCodes).toHaveBeenCalledTimes(2);
+    expect(mocks.scanImageQrCodes.mock.calls[0]?.[0]).toMatchObject({
+      src: '/_media/pic?v=thumb',
+      localOnly: true,
+    });
     expect(mocks.scanImageQrCodes.mock.calls[1]?.[0]).toMatchObject({
       src: '/_media/pic?v=original',
     });
@@ -136,6 +142,7 @@ describe('图片预览二维码识别原图回退', () => {
       );
     });
 
+    await flushMicrotasks();
     await act(async () => {
       actions.querySelector('button')!.click();
     });
@@ -183,6 +190,7 @@ describe('图片预览二维码识别原图回退', () => {
       );
     });
 
+    await flushMicrotasks();
     await act(async () => {
       actions.querySelector('button')!.click();
     });
