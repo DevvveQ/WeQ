@@ -1,10 +1,10 @@
 /**
- * 群聊事件窗口：浏览筛选留在工具栏，AI 整理进入独立确认弹层。
+ * 群聊事件窗口：顶栏平级切换「时间线 / 发言合集 / 漫画」，整理聊天记录进入独立确认弹层。
  *
- * 时间线页默认展示全部已保存事件，按北京时间天分组；右上角「整理记录…」打开紧凑弹层确认范围并开始整理。
+ * 时间线页默认展示全部已保存事件，按北京时间天分组；右上角「整理聊天记录」打开紧凑弹层确认范围并开始整理。
  * 漫画页独立选择事件与生成，仅本地保存，不会自动发送。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -108,7 +108,7 @@ import {
 } from './GroupEventsDialog.shared';
 import '../styles/group-events.css';
 
-type EventsTab = 'events' | 'comics';
+type EventsTab = 'events' | 'quotes' | 'comics';
 
 function eventWeight(event: GroupEvent): number {
   return event.evidence.length * 10 + event.participants.length;
@@ -208,15 +208,21 @@ function QuietFilterSwitch<T extends string>({
 }
 
 function CustomTimeInputs({
+  mode,
   value,
   resolved,
   onChange,
 }: {
+  mode: 'filter' | 'organize';
   value: CustomInputs;
   resolved: ResolvedRange;
   onChange: (next: CustomInputs) => void;
 }) {
   const maxInput = secToInput(nowSec());
+  const organizeWarn =
+    mode === 'organize' &&
+    resolved.kind === 'bounded' &&
+    (resolved.clampedToNow || resolved.longSpan);
   return (
     <div className="weq-ge-custom-wrap">
       <div className="weq-group-events-custom-range">
@@ -256,7 +262,7 @@ function CustomTimeInputs({
           <AlertTriangle size={13} aria-hidden />
           <span>{resolved.error}</span>
         </p>
-      ) : resolved.kind === 'bounded' && (resolved.clampedToNow || resolved.longSpan) ? (
+      ) : organizeWarn ? (
         <p className="weq-ge-inline-note is-warn" role="status">
           <AlertTriangle size={13} aria-hidden />
           <span>
@@ -290,9 +296,9 @@ export function GroupEventsDialog({
 }) {
   const showError = useDialog((s) => s.showError);
   const confirmDialog = useDialog((s) => s.confirm);
+  const organizeTitleId = useId();
   const utils = trpc.useUtils();
   const [tab, setTab] = useState<EventsTab>('events');
-  const [collectionOpen, setCollectionOpen] = useState(false);
   const [collectionQuery, setCollectionQuery] = useState('');
   const [showQuotes, setShowQuotes] = useState(false);
   const [filter, setFilter] = useState<FilterPreset>('all');
@@ -839,6 +845,10 @@ export function GroupEventsDialog({
             : ''}
           {job.partial ? ' · 部分预览' : ''}
         </span>
+        <button type="button" className="weq-set-btn" onClick={() => void runCancel()}>
+          <X size={14} />
+          取消
+        </button>
       </div>
     );
   } else if (!textConfigured) {
@@ -980,6 +990,31 @@ export function GroupEventsDialog({
     [pendingGap],
   );
 
+  const autoStatusControl =
+    !running && autoStatus ? (
+      <span className="weq-ge-auto-status" title={autoStatus.title}>
+        <span>{autoStatus.text}</span>
+        {state && !state.settings.enabled && textConfigured && setGroupSettings ? (
+          <>
+            <span className="weq-ge-auto-sep" aria-hidden>
+              ·
+            </span>
+            <button
+              type="button"
+              className="weq-ge-inline-link"
+              title="开启本群事件分析并自动整理最近 24 小时（会调用已配置的文本模型）"
+              disabled={enablingAuto}
+              onClick={() => void enableAutoAnalyze()}
+            >
+              {enablingAuto ? '开启中…' : '开启'}
+            </button>
+          </>
+        ) : null}
+      </span>
+    ) : null;
+
+  const hasTimelineContent = events.length > 0 || quotes.length > 0 || filter !== 'all';
+
   const filterControls = (
     <div className="weq-ge-filter-block">
       <div className="weq-group-events-toolbar">
@@ -989,43 +1024,25 @@ export function GroupEventsDialog({
           options={FILTER_OPTIONS}
           onChange={pickFilter}
         />
-        {tab === 'events' ? (
+        {tab === 'events' && !running ? (
           <div className="weq-group-events-actions">
             <button
               type="button"
-              className="weq-set-btn weq-ge-collection-open"
-              onClick={() => {
-                setSourceFeedback(null);
-                setCollectionOpen(true);
-              }}
+              className="weq-set-btn"
+              disabled={Boolean(busy) || !textConfigured}
+              title={!textConfigured ? '请先配置文本模型' : '选择时间范围并整理群聊消息'}
+              onClick={() => openOrganizeDialog()}
             >
-              <Library size={14} />
-              发言合集
-              {quotes.length > 0 ? <span className="weq-ge-btn-badge">{quotes.length}</span> : null}
+              {busy === 'reanalyze' ? <Loader2 size={14} className="is-spin" /> : null}
+              整理聊天记录
             </button>
-            {running ? (
-              <button type="button" className="weq-set-btn" onClick={() => void runCancel()}>
-                <X size={14} />
-                取消
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="weq-set-btn"
-                disabled={Boolean(busy) || !textConfigured}
-                title={!textConfigured ? '请先配置文本模型' : '选择时间范围并整理群聊消息'}
-                onClick={() => openOrganizeDialog()}
-              >
-                {busy === 'reanalyze' ? <Loader2 size={14} className="is-spin" /> : null}
-                整理记录…
-              </button>
-            )}
           </div>
         ) : null}
       </div>
 
       {filter === 'custom' ? (
         <CustomTimeInputs
+          mode="filter"
           value={filterCustom}
           resolved={filterRange}
           onChange={(next) => {
@@ -1066,7 +1083,7 @@ export function GroupEventsDialog({
               className={cn('weq-ge-tab', tab === 'events' && 'is-active')}
               onClick={() => {
                 setTab('events');
-                setCollectionOpen(false);
+                setSourceFeedback(null);
               }}
             >
               <ListTree size={15} aria-hidden />
@@ -1075,11 +1092,25 @@ export function GroupEventsDialog({
             <button
               type="button"
               role="tab"
+              aria-selected={tab === 'quotes'}
+              className={cn('weq-ge-tab', tab === 'quotes' && 'is-active')}
+              onClick={() => {
+                setTab('quotes');
+                setSourceFeedback(null);
+              }}
+            >
+              <Library size={15} aria-hidden />
+              发言合集
+              {quotes.length > 0 ? <span className="weq-ge-tab-badge">{quotes.length}</span> : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === 'comics'}
               className={cn('weq-ge-tab', tab === 'comics' && 'is-active')}
               onClick={() => {
                 setTab('comics');
-                setCollectionOpen(false);
+                setSourceFeedback(null);
               }}
             >
               <BookImage size={15} aria-hidden />
@@ -1108,189 +1139,189 @@ export function GroupEventsDialog({
         </header>
 
         <div className="weq-group-events-body">
-          {tab === 'events' ? (
-            collectionOpen ? (
-              <div
-                className="weq-ge-page weq-ge-collection"
-                role="tabpanel"
-                aria-label="经典发言合集"
-              >
-                <div className="weq-ge-collection-head">
+          {statusBanner}
+          {tab === 'quotes' ? (
+            <div
+              className="weq-ge-page weq-ge-collection"
+              role="tabpanel"
+              aria-label="经典发言合集"
+            >
+              <div className="weq-ge-collection-head">
+                <div className="weq-ge-collection-title">
+                  <span className="weq-ge-collection-icon">
+                    <Library size={16} aria-hidden />
+                  </span>
+                  <div>
+                    <h3>经典 / 逆天发言合集</h3>
+                    <span className="weq-group-events-muted">
+                      历史以来共 {quotes.length} 条
+                      {collectionQuery.trim() ? `，当前匹配 ${filteredQuotes.length} 条` : ''}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              {sourceFeedback ? (
+                <div className="weq-group-events-banner" role="status">
+                  <MessageSquareQuote size={15} aria-hidden />
+                  <span>{sourceFeedback}</span>
+                  <button
+                    type="button"
+                    className="icon-button weq-ge-banner-close"
+                    aria-label="收起提示"
+                    onClick={() => setSourceFeedback(null)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : null}
+              <div className="weq-ge-collection-search">
+                <Search size={14} aria-hidden />
+                <input
+                  type="search"
+                  className="weq-set-input"
+                  placeholder="搜索发言原话、群友昵称或点评"
+                  aria-label="搜索经典发言"
+                  value={collectionQuery}
+                  onChange={(event) => setCollectionQuery(event.target.value)}
+                />
+                {collectionQuery ? (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    title="清空搜索"
+                    aria-label="清空搜索"
+                    onClick={() => setCollectionQuery('')}
+                  >
+                    <X size={14} />
+                  </button>
+                ) : null}
+              </div>
+              {stateQuery.isLoading ? (
+                <div className="weq-group-events-loading">
+                  <Loader2 size={16} className="is-spin" aria-hidden /> 正在读取发言合集…
+                </div>
+              ) : stateQuery.error ? (
+                <div className="weq-group-events-banner is-error" role="alert">
+                  <AlertTriangle size={15} aria-hidden />
+                  <span>读取失败：{stateQuery.error.message}</span>
                   <button
                     type="button"
                     className="weq-set-btn"
-                    onClick={() => setCollectionOpen(false)}
+                    onClick={() => void stateQuery.refetch()}
                   >
-                    <ArrowLeft size={14} />
-                    返回时间线
+                    重试读取
                   </button>
-                  <div className="weq-ge-collection-title">
-                    <span className="weq-ge-collection-icon">
-                      <Library size={16} aria-hidden />
-                    </span>
-                    <div>
-                      <h3>经典 / 逆天发言合集</h3>
-                      <span className="weq-group-events-muted">
-                        历史以来共 {quotes.length} 条
-                        {collectionQuery.trim() ? `，当前匹配 ${filteredQuotes.length} 条` : ''}
-                      </span>
-                    </div>
-                  </div>
                 </div>
-                {sourceFeedback ? (
-                  <div className="weq-group-events-banner" role="status">
-                    <MessageSquareQuote size={15} aria-hidden />
-                    <span>{sourceFeedback}</span>
-                  </div>
-                ) : null}
-                <div className="weq-ge-collection-search">
-                  <Search size={14} aria-hidden />
-                  <input
-                    type="search"
-                    className="weq-set-input"
-                    placeholder="搜索发言原话、群友昵称或点评"
-                    aria-label="搜索经典发言"
-                    value={collectionQuery}
-                    onChange={(event) => setCollectionQuery(event.target.value)}
-                  />
-                  {collectionQuery ? (
-                    <button
-                      type="button"
-                      className="icon-button"
-                      title="清空搜索"
-                      aria-label="清空搜索"
-                      onClick={() => setCollectionQuery('')}
-                    >
-                      <X size={14} />
-                    </button>
-                  ) : null}
-                </div>
-                {stateQuery.isLoading ? (
-                  <div className="weq-group-events-loading">
-                    <Loader2 size={16} className="is-spin" aria-hidden /> 正在读取发言合集…
-                  </div>
-                ) : stateQuery.error ? (
-                  <div className="weq-group-events-banner is-error" role="alert">
-                    <AlertTriangle size={15} aria-hidden />
-                    <span>读取失败：{stateQuery.error.message}</span>
+              ) : quotes.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={<MessageSquareQuote />}
+                  title="还没有保存经典发言"
+                  body="在会话设置 → 群聊事件中开启「提炼经典/逆天发言」后，整理事件时会顺带保存群友的经典、逆天原话和点评。"
+                />
+              ) : filteredQuotes.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={<Search />}
+                  title="没有匹配的发言"
+                  body="换一个关键词试试，或清空搜索条件查看全部历史发言。"
+                  action={
                     <button
                       type="button"
                       className="weq-set-btn"
-                      onClick={() => void stateQuery.refetch()}
-                    >
-                      重试读取
-                    </button>
-                  </div>
-                ) : quotes.length === 0 ? (
-                  <EmptyState
-                    compact
-                    icon={<MessageSquareQuote />}
-                    title="还没有保存经典发言"
-                    body="在会话设置 → 群聊事件中开启「提炼经典/逆天发言」后，整理事件时会顺带保存群友的经典、逆天原话和点评。"
-                  />
-                ) : filteredQuotes.length === 0 ? (
-                  <EmptyState
-                    compact
-                    icon={<Search />}
-                    title="没有匹配的发言"
-                    body="换一个关键词试试，或清空搜索条件查看全部历史发言。"
-                    action={
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        onClick={() => setCollectionQuery('')}
-                      >
-                        <X size={14} />
-                        清空搜索
-                      </button>
-                    }
-                  />
-                ) : (
-                  <ul className="weq-ge-quote-collection">
-                    {filteredQuotes.map((quote) => (
-                      <li key={quote.id} className="weq-ge-quote-item">
-                        <div className="weq-ge-quote-head">
-                          <span className="weq-ge-quote-avatar">
-                            <Avatar
-                              name={quote.senderName}
-                              avatarUrl={participantAvatar(quote.senderUid)}
-                              resolution="small"
-                              seed={quote.senderUid}
-                            />
-                          </span>
-                          <strong className="weq-ge-quote-sender" title={quote.senderName}>
-                            {quote.senderName}
-                          </strong>
-                          <time className="weq-ge-quote-time">
-                            <Clock size={11} aria-hidden />
-                            {formatSecFull(quote.time)}
-                          </time>
-                          <div className="weq-ge-quote-actions">
-                            <button
-                              type="button"
-                              className="icon-button"
-                              title="复制发言"
-                              aria-label={`复制 ${quote.senderName} 的经典发言`}
-                              onClick={() => void copyQuoteText(quote)}
-                            >
-                              <Copy size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-button"
-                              title="定位到原消息"
-                              aria-label={`定位 ${quote.senderName} 的经典发言原消息`}
-                              onClick={() => void locateSource(quote.evidence.id)}
-                            >
-                              <MapPin size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-button weq-ge-quote-delete"
-                              title="删除发言"
-                              aria-label={`删除 ${quote.senderName} 的经典发言`}
-                              disabled={Boolean(busy)}
-                              onClick={() => void runDeleteQuote(quote)}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </div>
-                        <blockquote className="weq-ge-quote-text">
-                          <MessageSquareQuote size={15} aria-hidden />
-                          <p>{quote.content}</p>
-                        </blockquote>
-                        {quote.reason ? (
-                          <p className="weq-ge-quote-reason">
-                            <Sparkles size={12} aria-hidden />
-                            <span>{quote.reason}</span>
-                          </p>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ) : (
-              <div className="weq-ge-page" role="tabpanel" aria-label="事件时间线">
-                {filterControls}
-                {statusBanner}
-                {sourceFeedback ? (
-                  <div className="weq-group-events-banner" role="status">
-                    <MapPin size={15} aria-hidden />
-                    <span>{sourceFeedback}</span>
-                    <button
-                      type="button"
-                      className="icon-button weq-ge-banner-close"
-                      aria-label="收起提示"
-                      onClick={() => setSourceFeedback(null)}
+                      onClick={() => setCollectionQuery('')}
                     >
                       <X size={14} />
+                      清空搜索
                     </button>
-                  </div>
-                ) : null}
+                  }
+                />
+              ) : (
+                <ul className="weq-ge-quote-collection">
+                  {filteredQuotes.map((quote) => (
+                    <li key={quote.id} className="weq-ge-quote-item">
+                      <div className="weq-ge-quote-head">
+                        <span className="weq-ge-quote-avatar">
+                          <Avatar
+                            name={quote.senderName}
+                            avatarUrl={participantAvatar(quote.senderUid)}
+                            resolution="small"
+                            seed={quote.senderUid}
+                          />
+                        </span>
+                        <strong className="weq-ge-quote-sender" title={quote.senderName}>
+                          {quote.senderName}
+                        </strong>
+                        <time className="weq-ge-quote-time">
+                          <Clock size={11} aria-hidden />
+                          {formatSecFull(quote.time)}
+                        </time>
+                        <div className="weq-ge-quote-actions">
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="复制发言"
+                            aria-label={`复制 ${quote.senderName} 的经典发言`}
+                            onClick={() => void copyQuoteText(quote)}
+                          >
+                            <Copy size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="定位到原消息"
+                            aria-label={`定位 ${quote.senderName} 的经典发言原消息`}
+                            onClick={() => void locateSource(quote.evidence.id)}
+                          >
+                            <MapPin size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button weq-ge-quote-delete"
+                            title="删除发言"
+                            aria-label={`删除 ${quote.senderName} 的经典发言`}
+                            disabled={Boolean(busy)}
+                            onClick={() => void runDeleteQuote(quote)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                      <blockquote className="weq-ge-quote-text">
+                        <MessageSquareQuote size={15} aria-hidden />
+                        <p>{quote.content}</p>
+                      </blockquote>
+                      {quote.reason ? (
+                        <p className="weq-ge-quote-reason">
+                          <Sparkles size={12} aria-hidden />
+                          <span>{quote.reason}</span>
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : tab === 'events' ? (
+            <div className="weq-ge-page" role="tabpanel" aria-label="事件时间线">
+              {hasTimelineContent ? filterControls : null}
+              {sourceFeedback ? (
+                <div className="weq-group-events-banner" role="status">
+                  <MapPin size={15} aria-hidden />
+                  <span>{sourceFeedback}</span>
+                  <button
+                    type="button"
+                    className="icon-button weq-ge-banner-close"
+                    aria-label="收起提示"
+                    onClick={() => setSourceFeedback(null)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : null}
 
-                <section className="weq-group-events-section" aria-label="事件时间线">
+              <section className="weq-group-events-section" aria-label="事件时间线">
+                {hasTimelineContent ? (
                   <div className="weq-ge-list-head">
                     <div className="weq-ge-list-head-left">
                       <h3>事件</h3>
@@ -1320,94 +1351,79 @@ export function GroupEventsDialog({
                       ) : null}
                     </div>
                     <div className="weq-ge-list-head-right">
-                      {filterRange.kind !== 'invalid' ? (
+                      {filterRange.kind !== 'invalid' && (quotes.length > 0 || showQuotes) ? (
                         <button
                           type="button"
                           role="switch"
                           aria-checked={showQuotes}
-                          aria-label={showQuotes ? '隐藏经典发言' : '展示经典发言'}
-                          title={showQuotes ? '隐藏经典发言' : '展示经典发言'}
+                          aria-label="在时间线中显示经典发言"
+                          title="在时间线中穿插显示已提炼的经典发言"
                           className={cn('weq-ge-quote-toggle', showQuotes && 'is-on')}
                           onClick={() => setShowQuotes((value) => !value)}
                         >
                           <MessageSquareQuote size={13} aria-hidden />
-                          <span>{showQuotes ? '隐藏经典发言' : '展示经典发言'}</span>
+                          <span>经典发言</span>
                           <span className="weq-ge-switch" aria-hidden>
                             <span />
                           </span>
                         </button>
                       ) : null}
-                      {!running && autoStatus ? (
-                        <span title={autoStatus.title}>
-                          {autoStatus.text}
-                          {state &&
-                          !state.settings.enabled &&
-                          textConfigured &&
-                          setGroupSettings ? (
-                            <button
-                              type="button"
-                              className="weq-ge-inline-link"
-                              disabled={enablingAuto}
-                              onClick={() => void enableAutoAnalyze()}
-                            >
-                              {enablingAuto ? '开启中…' : '开启'}
-                            </button>
-                          ) : null}
-                        </span>
-                      ) : null}
+                      {autoStatusControl}
                     </div>
                   </div>
-                  {stateQuery.isLoading ? (
-                    <div className="weq-group-events-loading">
-                      <Loader2 size={16} className="is-spin" aria-hidden /> 正在读取事件…
-                    </div>
-                  ) : stateQuery.error ? (
-                    <div className="weq-group-events-banner is-error" role="alert">
-                      <AlertTriangle size={15} aria-hidden />
-                      <span>读取失败：{stateQuery.error.message}</span>
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        onClick={() => void stateQuery.refetch()}
-                      >
-                        重试
-                      </button>
-                    </div>
-                  ) : filterRange.kind === 'invalid' ? (
+                ) : null}
+                {stateQuery.isLoading ? (
+                  <div className="weq-group-events-loading">
+                    <Loader2 size={16} className="is-spin" aria-hidden /> 正在读取事件…
+                  </div>
+                ) : stateQuery.error ? (
+                  <div className="weq-group-events-banner is-error" role="alert">
+                    <AlertTriangle size={15} aria-hidden />
+                    <span>读取失败：{stateQuery.error.message}</span>
+                    <button
+                      type="button"
+                      className="weq-set-btn"
+                      onClick={() => void stateQuery.refetch()}
+                    >
+                      重试
+                    </button>
+                  </div>
+                ) : filterRange.kind === 'invalid' ? (
+                  <EmptyState
+                    compact
+                    icon={<Clock />}
+                    title="时间范围无效"
+                    body={filterRange.error}
+                  />
+                ) : timelineEntries.length === 0 ? (
+                  filter !== 'all' && events.length > 0 ? (
                     <EmptyState
                       compact
-                      icon={<Clock />}
-                      title="时间范围无效"
-                      body={filterRange.error}
+                      icon={<Clapperboard />}
+                      title={showQuotes ? '所选时段暂无事件或经典发言' : '所选时段暂无事件'}
+                      body={`本地另有 ${events.length} 个其他时段的事件。`}
+                      action={
+                        <div className="weq-ge-empty-actions">
+                          <button
+                            type="button"
+                            className="weq-set-btn"
+                            onClick={() => pickFilter('all')}
+                          >
+                            查看全部
+                          </button>
+                          <button
+                            type="button"
+                            className="weq-set-btn"
+                            disabled={Boolean(busy) || running || !textConfigured}
+                            onClick={() => openOrganizeDialog()}
+                          >
+                            整理聊天记录
+                          </button>
+                        </div>
+                      }
                     />
-                  ) : timelineEntries.length === 0 ? (
-                    filter !== 'all' && events.length > 0 ? (
-                      <EmptyState
-                        compact
-                        icon={<Clapperboard />}
-                        title={showQuotes ? '所选时段暂无事件或经典发言' : '所选时段暂无事件'}
-                        body={`本地另有 ${events.length} 个其他时段的事件。`}
-                        action={
-                          <div className="weq-ge-empty-actions">
-                            <button
-                              type="button"
-                              className="weq-set-btn"
-                              onClick={() => pickFilter('all')}
-                            >
-                              查看全部
-                            </button>
-                            <button
-                              type="button"
-                              className="weq-set-btn"
-                              disabled={Boolean(busy) || running || !textConfigured}
-                              onClick={() => openOrganizeDialog()}
-                            >
-                              整理记录…
-                            </button>
-                          </div>
-                        }
-                      />
-                    ) : (
+                  ) : (
+                    <>
                       <EmptyState
                         compact
                         icon={<Clapperboard />}
@@ -1421,286 +1437,289 @@ export function GroupEventsDialog({
                         body={
                           !textConfigured
                             ? '配置文本模型后即可整理群聊事件。'
-                            : '点击右上角「整理记录…」选择时段开始整理。'
+                            : '选择一段时间范围，把群聊消息整理成事件时间线。'
                         }
                         action={
-                          !textConfigured ? undefined : (
+                          !textConfigured || running ? undefined : (
                             <button
                               type="button"
                               className="weq-set-btn weq-set-btn-primary"
-                              disabled={Boolean(busy) || running}
+                              disabled={Boolean(busy)}
                               onClick={() => openOrganizeDialog()}
                             >
-                              整理记录…
+                              整理聊天记录
                             </button>
                           )
                         }
                       />
-                    )
-                  ) : (
-                    <div className="weq-ge-timeline-groups">
-                      {timelineEntryGroups.map((group) => (
-                        <div key={group.dayKey} className="weq-ge-day-group">
-                          <div className="weq-ge-day-heading">
-                            <span>{group.label}</span>
-                            <small>{group.entries.length} 条</small>
-                          </div>
-                          <ol className="weq-ge-timeline">
-                            {group.entries.map((entry) => {
-                              if (entry.kind === 'quote') {
-                                const quote = entry.quote;
-                                return (
-                                  <li key={entry.key} className="weq-ge-tl-item is-quote">
-                                    <div className="weq-ge-tl-rail" aria-hidden>
-                                      <span className="weq-ge-tl-dot is-quote" />
-                                    </div>
-                                    <article className="weq-ge-quote-card">
-                                      <div className="weq-ge-quote-head">
-                                        <span className="weq-ge-quote-avatar">
-                                          <Avatar
-                                            name={quote.senderName}
-                                            avatarUrl={participantAvatar(quote.senderUid)}
-                                            resolution="small"
-                                            seed={quote.senderUid}
-                                          />
-                                        </span>
-                                        <strong
-                                          className="weq-ge-quote-sender"
-                                          title={quote.senderName}
-                                        >
-                                          {quote.senderName}
-                                        </strong>
-                                        <time
-                                          className="weq-ge-tl-time"
-                                          title={formatSecFull(quote.time)}
-                                        >
-                                          <Clock size={12} aria-hidden />
-                                          {formatSourceChipTime(quote.time, quote.time, clockMs)}
-                                        </time>
-                                        <span className="weq-ge-quote-tag">
-                                          <MessageSquareQuote size={11} aria-hidden />
-                                          经典发言
-                                        </span>
-                                        <button
-                                          type="button"
-                                          className="weq-group-events-source weq-ge-quote-source"
-                                          title="定位到原消息"
-                                          aria-label={`定位 ${quote.senderName} 的经典发言原消息`}
-                                          onClick={() => void locateSource(quote.evidence.id)}
-                                        >
-                                          <MapPin size={12} aria-hidden />
-                                          <span>#{quote.evidence.seq || quote.evidence.msgId}</span>
-                                        </button>
-                                      </div>
-                                      <blockquote className="weq-ge-quote-text">
-                                        <MessageSquareQuote size={15} aria-hidden />
-                                        <p>{quote.content}</p>
-                                      </blockquote>
-                                      {quote.reason ? (
-                                        <p className="weq-ge-quote-reason">
-                                          <Sparkles size={12} aria-hidden />
-                                          <span>{quote.reason}</span>
-                                        </p>
-                                      ) : null}
-                                    </article>
-                                  </li>
-                                );
-                              }
-                              const event = entry.event;
-                              const expanded =
-                                hoveredEventId === event.id || expandedEventId === event.id;
-                              const extraParticipants = Math.max(event.participants.length - 4, 0);
+                      {!hasTimelineContent && autoStatusControl ? (
+                        <div className="weq-ge-empty-auto">{autoStatusControl}</div>
+                      ) : null}
+                    </>
+                  )
+                ) : (
+                  <div className="weq-ge-timeline-groups">
+                    {timelineEntryGroups.map((group) => (
+                      <div key={group.dayKey} className="weq-ge-day-group">
+                        <div className="weq-ge-day-heading">
+                          <span>{group.label}</span>
+                          <small>{group.entries.length} 条</small>
+                        </div>
+                        <ol className="weq-ge-timeline">
+                          {group.entries.map((entry) => {
+                            if (entry.kind === 'quote') {
+                              const quote = entry.quote;
                               return (
-                                <li
-                                  key={entry.key}
-                                  className={cn('weq-ge-tl-item', expanded && 'is-open')}
-                                  onMouseEnter={() => setHoveredEventId(event.id)}
-                                  onMouseLeave={() =>
+                                <li key={entry.key} className="weq-ge-tl-item is-quote">
+                                  <div className="weq-ge-tl-rail" aria-hidden>
+                                    <span className="weq-ge-tl-dot is-quote" />
+                                  </div>
+                                  <article className="weq-ge-quote-card">
+                                    <div className="weq-ge-quote-head">
+                                      <span className="weq-ge-quote-avatar">
+                                        <Avatar
+                                          name={quote.senderName}
+                                          avatarUrl={participantAvatar(quote.senderUid)}
+                                          resolution="small"
+                                          seed={quote.senderUid}
+                                        />
+                                      </span>
+                                      <strong
+                                        className="weq-ge-quote-sender"
+                                        title={quote.senderName}
+                                      >
+                                        {quote.senderName}
+                                      </strong>
+                                      <time
+                                        className="weq-ge-tl-time"
+                                        title={formatSecFull(quote.time)}
+                                      >
+                                        <Clock size={12} aria-hidden />
+                                        {formatSourceChipTime(quote.time, quote.time, clockMs)}
+                                      </time>
+                                      <span className="weq-ge-quote-tag">
+                                        <MessageSquareQuote size={11} aria-hidden />
+                                        经典发言
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="weq-group-events-source weq-ge-quote-source"
+                                        title="定位到原消息"
+                                        aria-label={`定位 ${quote.senderName} 的经典发言原消息`}
+                                        onClick={() => void locateSource(quote.evidence.id)}
+                                      >
+                                        <MapPin size={12} aria-hidden />
+                                        <span>#{quote.evidence.seq || quote.evidence.msgId}</span>
+                                      </button>
+                                    </div>
+                                    <blockquote className="weq-ge-quote-text">
+                                      <MessageSquareQuote size={15} aria-hidden />
+                                      <p>{quote.content}</p>
+                                    </blockquote>
+                                    {quote.reason ? (
+                                      <p className="weq-ge-quote-reason">
+                                        <Sparkles size={12} aria-hidden />
+                                        <span>{quote.reason}</span>
+                                      </p>
+                                    ) : null}
+                                  </article>
+                                </li>
+                              );
+                            }
+                            const event = entry.event;
+                            const expanded =
+                              hoveredEventId === event.id || expandedEventId === event.id;
+                            const extraParticipants = Math.max(event.participants.length - 4, 0);
+                            return (
+                              <li
+                                key={entry.key}
+                                className={cn('weq-ge-tl-item', expanded && 'is-open')}
+                                onMouseEnter={() => setHoveredEventId(event.id)}
+                                onMouseLeave={() =>
+                                  setHoveredEventId((prev) => (prev === event.id ? null : prev))
+                                }
+                              >
+                                <div className="weq-ge-tl-rail" aria-hidden>
+                                  <span className="weq-ge-tl-dot" />
+                                </div>
+                                <article
+                                  className="weq-ge-tl-card"
+                                  tabIndex={0}
+                                  aria-expanded={expanded}
+                                  onClick={() =>
+                                    setExpandedEventId((prev) =>
+                                      prev === event.id ? null : event.id,
+                                    )
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      setExpandedEventId((prev) =>
+                                        prev === event.id ? null : event.id,
+                                      );
+                                    }
+                                  }}
+                                  onFocus={() => setHoveredEventId(event.id)}
+                                  onBlur={() =>
                                     setHoveredEventId((prev) => (prev === event.id ? null : prev))
                                   }
                                 >
-                                  <div className="weq-ge-tl-rail" aria-hidden>
-                                    <span className="weq-ge-tl-dot" />
+                                  <div className="weq-ge-tl-top">
+                                    <time
+                                      className="weq-ge-tl-time"
+                                      title={formatSecRange(
+                                        event.startTime,
+                                        event.endTime,
+                                        clockMs,
+                                      )}
+                                    >
+                                      <Clock size={12} aria-hidden />
+                                      {formatEventTimePill(event, clockMs)}
+                                    </time>
+                                    <h4 className="weq-ge-tl-title" title={event.title}>
+                                      {event.title}
+                                    </h4>
+                                    <ChevronDown
+                                      className="weq-ge-tl-chevron"
+                                      size={16}
+                                      aria-hidden
+                                    />
+                                    <button
+                                      type="button"
+                                      className="icon-button weq-ge-tl-delete"
+                                      disabled={Boolean(busy) || running}
+                                      title={running ? '整理完成后可删除' : '删除事件'}
+                                      aria-label={`删除事件：${event.title}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void runDeleteEvent(event.id);
+                                      }}
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
                                   </div>
-                                  <article
-                                    className="weq-ge-tl-card"
-                                    tabIndex={0}
-                                    aria-expanded={expanded}
-                                    onClick={() =>
-                                      setExpandedEventId((prev) =>
-                                        prev === event.id ? null : event.id,
-                                      )
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        setExpandedEventId((prev) =>
-                                          prev === event.id ? null : event.id,
-                                        );
-                                      }
-                                    }}
-                                    onFocus={() => setHoveredEventId(event.id)}
-                                    onBlur={() =>
-                                      setHoveredEventId((prev) => (prev === event.id ? null : prev))
-                                    }
-                                  >
-                                    <div className="weq-ge-tl-top">
-                                      <time
-                                        className="weq-ge-tl-time"
-                                        title={formatSecRange(
-                                          event.startTime,
-                                          event.endTime,
-                                          clockMs,
-                                        )}
-                                      >
-                                        <Clock size={12} aria-hidden />
-                                        {formatEventTimePill(event, clockMs)}
-                                      </time>
-                                      <h4 className="weq-ge-tl-title" title={event.title}>
-                                        {event.title}
-                                      </h4>
-                                      <ChevronDown
-                                        className="weq-ge-tl-chevron"
-                                        size={16}
-                                        aria-hidden
-                                      />
-                                      <button
-                                        type="button"
-                                        className="icon-button weq-ge-tl-delete"
-                                        disabled={Boolean(busy) || running}
-                                        title={running ? '整理完成后可删除' : '删除事件'}
-                                        aria-label={`删除事件：${event.title}`}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          void runDeleteEvent(event.id);
-                                        }}
-                                      >
-                                        <Trash2 size={15} />
-                                      </button>
+                                  <div className="weq-ge-tl-row">
+                                    <div className="weq-ge-avatars" aria-hidden>
+                                      {event.participants.slice(0, 4).map((p) => (
+                                        <span key={p.uid} className="weq-ge-avatar">
+                                          <Avatar
+                                            name={p.name}
+                                            avatarUrl={participantAvatar(p.uid)}
+                                            resolution="small"
+                                            seed={p.uid}
+                                          />
+                                        </span>
+                                      ))}
+                                      {extraParticipants > 0 ? (
+                                        <span className="weq-ge-avatar-more">
+                                          +{extraParticipants}
+                                        </span>
+                                      ) : null}
                                     </div>
-                                    <div className="weq-ge-tl-row">
-                                      <div className="weq-ge-avatars" aria-hidden>
-                                        {event.participants.slice(0, 4).map((p) => (
-                                          <span key={p.uid} className="weq-ge-avatar">
-                                            <Avatar
-                                              name={p.name}
-                                              avatarUrl={participantAvatar(p.uid)}
-                                              resolution="small"
-                                              seed={p.uid}
-                                            />
+                                    <p className="weq-ge-tl-summary">{event.progress}</p>
+                                  </div>
+                                  <div className="weq-ge-tl-collapse">
+                                    <div className="weq-ge-tl-collapse-inner">
+                                      <div className="weq-ge-tl-detail">
+                                        <div className="weq-ge-tl-detail-block">
+                                          <span className="weq-ge-detail-label">
+                                            <MessageSquare size={13} aria-hidden />
+                                            完整进展
                                           </span>
-                                        ))}
-                                        {extraParticipants > 0 ? (
-                                          <span className="weq-ge-avatar-more">
-                                            +{extraParticipants}
-                                          </span>
+                                          <p>{event.progress}</p>
+                                        </div>
+                                        {event.conclusion ? (
+                                          <div className="weq-ge-tl-detail-block">
+                                            <span className="weq-ge-detail-label">
+                                              <Check size={13} aria-hidden />
+                                              结论
+                                            </span>
+                                            <p>{event.conclusion}</p>
+                                          </div>
                                         ) : null}
-                                      </div>
-                                      <p className="weq-ge-tl-summary">{event.progress}</p>
-                                    </div>
-                                    <div className="weq-ge-tl-collapse">
-                                      <div className="weq-ge-tl-collapse-inner">
-                                        <div className="weq-ge-tl-detail">
-                                          <div className="weq-ge-tl-detail-block">
-                                            <span className="weq-ge-detail-label">
-                                              <MessageSquare size={13} aria-hidden />
-                                              完整进展
-                                            </span>
-                                            <p>{event.progress}</p>
-                                          </div>
-                                          {event.conclusion ? (
-                                            <div className="weq-ge-tl-detail-block">
-                                              <span className="weq-ge-detail-label">
-                                                <Check size={13} aria-hidden />
-                                                结论
+                                        <div className="weq-ge-tl-detail-block">
+                                          <span className="weq-ge-detail-label">
+                                            <Users size={13} aria-hidden />
+                                            参与者（{event.participants.length}）
+                                          </span>
+                                          <div className="weq-group-events-participants">
+                                            {event.participants.map((p) => (
+                                              <span
+                                                key={p.uid}
+                                                className="weq-group-events-participant"
+                                              >
+                                                <Avatar
+                                                  name={p.name}
+                                                  avatarUrl={participantAvatar(p.uid)}
+                                                  resolution="small"
+                                                  seed={p.uid}
+                                                />
+                                                <span title={p.name}>{p.name}</span>
                                               </span>
-                                              <p>{event.conclusion}</p>
-                                            </div>
-                                          ) : null}
-                                          <div className="weq-ge-tl-detail-block">
-                                            <span className="weq-ge-detail-label">
-                                              <Users size={13} aria-hidden />
-                                              参与者（{event.participants.length}）
+                                            ))}
+                                          </div>
+                                        </div>
+                                        <div className="weq-ge-tl-detail-block">
+                                          <span className="weq-ge-detail-label">
+                                            <Clock size={13} aria-hidden />
+                                            时间与来源
+                                          </span>
+                                          <div className="weq-group-events-meta">
+                                            <span>
+                                              {formatSecRange(
+                                                event.startTime,
+                                                event.endTime,
+                                                clockMs,
+                                              )}
                                             </span>
-                                            <div className="weq-group-events-participants">
-                                              {event.participants.map((p) => (
-                                                <span
-                                                  key={p.uid}
-                                                  className="weq-group-events-participant"
-                                                >
-                                                  <Avatar
-                                                    name={p.name}
-                                                    avatarUrl={participantAvatar(p.uid)}
-                                                    resolution="small"
-                                                    seed={p.uid}
-                                                  />
-                                                  <span title={p.name}>{p.name}</span>
+                                            <span>更新于 {formatMsFull(event.updatedAt)}</span>
+                                            <span>来源 {event.evidence.length} 条</span>
+                                          </div>
+                                          <div className="weq-group-events-evidence-list">
+                                            {event.evidence.map((item) => (
+                                              <button
+                                                key={item.id}
+                                                type="button"
+                                                className="weq-group-events-source"
+                                                title={`定位到原消息（${formatSecFull(item.time)}）`}
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  void locateSource(item.id);
+                                                }}
+                                              >
+                                                <MapPin size={12} aria-hidden />
+                                                <span>
+                                                  {formatSourceChipTime(
+                                                    item.time,
+                                                    event.endTime,
+                                                    clockMs,
+                                                  )}
                                                 </span>
-                                              ))}
-                                            </div>
-                                          </div>
-                                          <div className="weq-ge-tl-detail-block">
-                                            <span className="weq-ge-detail-label">
-                                              <Clock size={13} aria-hidden />
-                                              时间与来源
-                                            </span>
-                                            <div className="weq-group-events-meta">
-                                              <span>
-                                                {formatSecRange(
-                                                  event.startTime,
-                                                  event.endTime,
-                                                  clockMs,
-                                                )}
-                                              </span>
-                                              <span>更新于 {formatMsFull(event.updatedAt)}</span>
-                                              <span>来源 {event.evidence.length} 条</span>
-                                            </div>
-                                            <div className="weq-group-events-evidence-list">
-                                              {event.evidence.map((item) => (
-                                                <button
-                                                  key={item.id}
-                                                  type="button"
-                                                  className="weq-group-events-source"
-                                                  title={`定位到原消息（${formatSecFull(item.time)}）`}
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    void locateSource(item.id);
-                                                  }}
-                                                >
-                                                  <MapPin size={12} aria-hidden />
-                                                  <span>
-                                                    {formatSourceChipTime(
-                                                      item.time,
-                                                      event.endTime,
-                                                      clockMs,
-                                                    )}
-                                                  </span>
-                                                  <span>#{item.seq || item.msgId}</span>
-                                                </button>
-                                              ))}
-                                            </div>
+                                                <span>#{item.seq || item.msgId}</span>
+                                              </button>
+                                            ))}
                                           </div>
                                         </div>
                                       </div>
                                     </div>
-                                  </article>
-                                </li>
-                              );
-                            })}
-                          </ol>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              </div>
-            )
+                                  </div>
+                                </article>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
           ) : (
             <div className="weq-ge-page" role="tabpanel" aria-label="漫画">
               {!imageConfigured ? (
                 <div className="weq-group-events-banner is-warn" role="status">
                   <ImageIcon size={15} aria-hidden />
-                  <span>未配置生图模型，请先在设置中添置并选择后再生成漫画。</span>
+                  <span>未配置生图模型，请先在设置中添加并选择后再生成漫画。</span>
                   <button
                     type="button"
                     className="weq-set-btn weq-set-btn-soft"
@@ -1714,475 +1733,509 @@ export function GroupEventsDialog({
                 </div>
               ) : null}
 
-              {filterControls}
-
-              <section className="weq-group-events-section" aria-label="选择事件">
-                <div className="weq-group-events-section-head">
-                  <h3 className="weq-ge-section-title">
-                    <ListChecks size={15} aria-hidden />
-                    选择事件
-                  </h3>
-                  <span className="weq-group-events-muted">
-                    已选 {selectedEvents.length} / {GROUP_EVENTS_MAX_COMIC_EVENTS}
-                  </span>
-                </div>
-                {filterRange.kind === 'invalid' ? (
-                  <EmptyState
-                    compact
-                    icon={<Clock />}
-                    title="时间范围无效"
-                    body={filterRange.error}
-                  />
-                ) : rangeEvents.length === 0 ? (
-                  <EmptyState
-                    compact
-                    icon={<ListChecks />}
-                    title="暂无可选事件"
-                    body={
-                      filter !== 'all' && events.length > 0
-                        ? `本地另有 ${events.length} 个其他时段的事件。`
-                        : '可回到「时间线」页先整理群聊消息。'
-                    }
-                    action={
-                      filter !== 'all' && events.length > 0 ? (
-                        <button
-                          type="button"
-                          className="weq-set-btn"
-                          onClick={() => pickFilter('all')}
-                        >
-                          查看全部
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="weq-set-btn"
-                          onClick={() => setTab('events')}
-                        >
-                          <ListTree size={14} />
-                          去时间线
-                        </button>
-                      )
-                    }
-                  />
-                ) : (
-                  <ul className="weq-ge-pick-list">
-                    {rangeEvents.map((event) => {
-                      const checked = selectedIds.has(event.id);
-                      const matched =
-                        filterRange.kind === 'bounded'
-                          ? event.evidence.filter(
-                              (e) => e.time >= filterRange.from && e.time < filterRange.to,
-                            ).length
-                          : event.evidence.length;
-                      const clipped =
-                        filterRange.kind === 'bounded' && matched < event.evidence.length;
-                      return (
-                        <li key={event.id}>
-                          <label
-                            className={cn('weq-ge-pick', checked && 'is-selected')}
-                            title={event.title}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={busy === 'prepare' || running}
-                              aria-label={`选择事件：${event.title}`}
-                              onChange={(e) => {
-                                setSelectionTouched(true);
-                                setSelectedIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (e.target.checked) next.add(event.id);
-                                  else next.delete(event.id);
-                                  return next;
-                                });
-                              }}
-                            />
-                            <span className="weq-ge-pick-main">
-                              <strong>{event.title}</strong>
-                              <span className="weq-ge-pick-meta">
-                                <span className="weq-ge-pick-meta-item">
-                                  <Clock size={11} aria-hidden />
-                                  {formatEventTimePill(event, clockMs)}
-                                </span>
-                                <span aria-hidden>·</span>
-                                <span className="weq-ge-pick-meta-item">
-                                  <Users size={11} aria-hidden />
-                                  {event.participants.length} 人
-                                </span>
-                                {clipped ? (
-                                  <span className="weq-ge-clip-tag">
-                                    仅取 {matched}/{event.evidence.length} 条
-                                  </span>
-                                ) : null}
-                              </span>
-                            </span>
-                            <span className="weq-ge-avatars" aria-hidden>
-                              {event.participants.slice(0, 3).map((p) => (
-                                <span key={p.uid} className="weq-ge-avatar">
-                                  <Avatar
-                                    name={p.name}
-                                    avatarUrl={participantAvatar(p.uid)}
-                                    resolution="small"
-                                    seed={p.uid}
-                                  />
-                                </span>
-                              ))}
-                            </span>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                {tooManySelected ? (
-                  <div className="weq-group-events-banner is-warn" role="status">
-                    <AlertTriangle size={15} aria-hidden />
-                    <span>
-                      一次最多选择 {GROUP_EVENTS_MAX_COMIC_EVENTS} 个事件，当前已选{' '}
-                      {selectedEvents.length} 个，请减少后生成。
-                    </span>
-                  </div>
-                ) : null}
-              </section>
-
-              <section className="weq-group-events-section" aria-label="生成漫画">
-                <div className="weq-group-events-section-head">
-                  <h3 className="weq-ge-section-title">
-                    <WandSparkles size={15} aria-hidden />
-                    生成群友漫画
-                  </h3>
-                  <span className="weq-group-events-muted">将生成 1 张竖版漫画</span>
-                </div>
-                <div className="weq-group-events-comic-form">
-                  <div className="weq-group-events-field is-wide">
-                    <span className="weq-ge-field-label">
-                      <Palette size={13} aria-hidden />
-                      漫画风格
-                    </span>
-                    <div className="weq-ge-style-grid" role="group" aria-label="漫画风格">
-                      {COMIC_STYLE_IDS.map((id) => {
-                        const preset = COMIC_STYLES[id];
-                        const active = style === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            aria-pressed={active}
-                            className={cn('weq-ge-style-card', active && 'is-active')}
-                            title={preset.description}
-                            onClick={() => setStyle(id)}
-                          >
-                            <span className="weq-ge-style-icon">{comicStyleIcon(id)}</span>
-                            <span className="weq-ge-style-text">
-                              <strong>{preset.label}</strong>
-                              <span>{preset.description}</span>
-                            </span>
-                            {active ? (
-                              <Check className="weq-ge-style-check" size={14} aria-hidden />
-                            ) : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  {style === 'custom' ? (
-                    <label className="weq-group-events-field is-wide">
-                      <span className="weq-ge-field-label">
-                        <Brush size={13} aria-hidden />
-                        自定义风格
-                      </span>
-                      <input
-                        type="text"
-                        className="weq-set-input"
-                        maxLength={300}
-                        placeholder="描述画风、线条与配色，例如：暖色水彩绘本，柔和笔触"
-                        value={customStyle}
-                        onChange={(e) => setCustomStyle(e.target.value)}
-                      />
-                    </label>
-                  ) : null}
-                  <label className="weq-group-events-field is-wide">
-                    <span className="weq-ge-field-label">
-                      <PenLine size={13} aria-hidden />
-                      补充描述（可选）
-                    </span>
-                    <textarea
-                      className="weq-set-input"
-                      rows={2}
-                      maxLength={600}
-                      placeholder="例如：把事件画成搞笑日常，突出反转"
-                      value={extraPrompt}
-                      onChange={(e) => setExtraPrompt(e.target.value)}
-                    />
-                  </label>
-                  <label className="weq-group-events-anon">
-                    <input
-                      type="checkbox"
-                      checked={anonymous}
-                      onChange={(e) => setAnonymous(e.target.checked)}
-                    />
-                    <span className="weq-ge-field-label">
-                      {anonymous ? <EyeOff size={13} aria-hidden /> : <Eye size={13} aria-hidden />}
-                      匿名模式（替换已知昵称，使用中性造型）
-                    </span>
-                  </label>
-                </div>
-
-                {prepared ? (
-                  <div className="weq-group-events-characters">
-                    <div className="weq-group-events-section-head">
-                      <h4 className="weq-ge-section-title">
-                        <UserRound size={14} aria-hidden />
-                        本次人物描述（可修改）
-                      </h4>
-                      <span className="weq-group-events-muted">
-                        {prepared.anonymous
-                          ? '匿名模式：仅使用角色代号'
-                          : '按群昵称与事件动作设计的虚构造型'}
-                      </span>
-                    </div>
-                    <ul>
-                      {prepared.characters.map((c) => (
-                        <li key={c.code}>
-                          <label>
-                            <span>
-                              {c.code} · {c.name}
-                            </span>
-                            <textarea
-                              className="weq-set-input"
-                              rows={2}
-                              maxLength={400}
-                              value={characterDescriptions[c.code] ?? c.description}
-                              onChange={(e) =>
-                                setCharacterDescriptions((prev) => ({
-                                  ...prev,
-                                  [c.code]: e.target.value,
-                                }))
-                              }
-                            />
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="weq-group-events-characters-actions">
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        onClick={() => {
-                          setPrepared(null);
-                          setCharacterDescriptions({});
-                        }}
-                      >
-                        <ArrowLeft size={14} />
-                        返回修改选择
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="weq-group-events-comic-actions">
-                  <span className="weq-group-events-muted weq-ge-summary">
-                    <Palette size={13} aria-hidden />
-                    {COMIC_STYLES[style].label}，{anonymous ? '匿名' : '显示群昵称'}
-                    {selectedEvents.length > 0 ? `，${selectedEvents.length} 个事件` : ''}
-                  </span>
-                  <div>
-                    {!prepared ? (
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        disabled={Boolean(busy) || Boolean(comicActionDisabledReason)}
-                        title={comicActionDisabledReason ?? undefined}
-                        onClick={() => void runPrepareComic()}
-                      >
-                        {busy === 'prepare' ? (
-                          <Loader2 size={14} className="is-spin" />
-                        ) : (
-                          <Sparkles size={14} />
-                        )}
-                        预览人物描述
-                      </button>
-                    ) : null}
+              {events.length === 0 && comics.length === 0 && !retryingComicId ? (
+                <EmptyState
+                  compact
+                  icon={<BookImage />}
+                  title="还没有可用于画漫画的事件"
+                  body="先在「时间线」整理聊天记录，再回来生成漫画。"
+                  action={
                     <button
                       type="button"
                       className="weq-set-btn weq-set-btn-primary"
-                      disabled={Boolean(busy) || Boolean(comicActionDisabledReason)}
-                      title={comicActionDisabledReason ?? undefined}
-                      onClick={() => void runGenerateComic()}
+                      onClick={() => {
+                        setTab('events');
+                        setSourceFeedback(null);
+                      }}
                     >
-                      <Clapperboard size={14} />
-                      {busy === 'generate' ? '生成中…' : '生成漫画'}
+                      <ListTree size={14} />
+                      去时间线
                     </button>
-                  </div>
-                </div>
-                {comicActionDisabledReason && rangeEvents.length > 0 && !tooManySelected ? (
-                  <p className="weq-group-events-muted">{comicActionDisabledReason}。</p>
-                ) : null}
-                {busy === 'generate' ? (
-                  <ComicSkeleton label="正在生成漫画：模型正在分镜与绘制，通常需要数十秒，请稍候…" />
-                ) : null}
-              </section>
+                  }
+                />
+              ) : (
+                <>
+                  {events.length > 0 ? filterControls : null}
 
-              <section className="weq-group-events-section" aria-label="已保存漫画">
-                <div className="weq-group-events-section-head">
-                  <h3 className="weq-ge-section-title">
-                    <Images size={15} aria-hidden />
-                    已保存漫画
-                  </h3>
-                  <span className="weq-group-events-muted">{comicHeaderMeta}</span>
-                </div>
-                {comics.length === 0 && retryingComicId ? (
-                  <ComicSkeleton label="正在重新生成漫画，请稍候…" />
-                ) : comics.length === 0 ? (
-                  <EmptyState
-                    compact
-                    icon={<ImageIcon />}
-                    title="还没有漫画"
-                    body="生成后的漫画会保存在本机，可随时预览。"
-                  />
-                ) : (
-                  <ul className="weq-group-events-comics">
-                    {[...comics]
-                      .sort((a, b) => b.createdAt - a.createdAt)
-                      .map((comic) => (
-                        <li
-                          key={comic.id}
-                          className={cn(
-                            'weq-group-events-comic',
-                            previewComicId === comic.id && 'is-active',
-                          )}
-                        >
-                          <div className="weq-group-events-comic-info">
-                            <strong className="weq-ge-comic-title">
-                              <BookImage size={14} aria-hidden />
-                              {comic.styleLabel} · {comic.anonymous ? '匿名' : '群昵称'}
-                              {comic.auto ? ' · 自动' : ''}
-                            </strong>
-                            <span className="weq-group-events-muted">
-                              {formatMsFull(comic.createdAt)} · {comic.sourceEventIds.length} 个事件
-                              · {comic.panels.length} 格
-                            </span>
-                            {comic.to > comic.from ? (
-                              <span className="weq-group-events-muted">
-                                覆盖时段：{formatSecRange(comic.from, comic.to, clockMs)}
-                              </span>
-                            ) : null}
-                            {comic.status === 'failed' ? (
-                              <span className="weq-group-events-error">
-                                生成失败：{comic.error ?? '未知错误'}
-                              </span>
-                            ) : comic.status === 'pending' && retryingComicId !== comic.id ? (
-                              <span className="weq-ge-pending-note">
-                                上次生成中断，可点击「重新生成」重绘
-                              </span>
-                            ) : null}
-                          </div>
-                          <div className="weq-group-events-comic-buttons">
-                            {comic.status === 'ready' ? (
+                  {events.length > 0 ? (
+                    <section className="weq-group-events-section" aria-label="选择事件">
+                      <div className="weq-group-events-section-head">
+                        <h3 className="weq-ge-section-title">
+                          <ListChecks size={15} aria-hidden />
+                          选择事件
+                        </h3>
+                        <span className="weq-group-events-muted">
+                          已选 {selectedEvents.length} / {GROUP_EVENTS_MAX_COMIC_EVENTS}
+                        </span>
+                      </div>
+                      {filterRange.kind === 'invalid' ? (
+                        <EmptyState
+                          compact
+                          icon={<Clock />}
+                          title="时间范围无效"
+                          body={filterRange.error}
+                        />
+                      ) : rangeEvents.length === 0 ? (
+                        <EmptyState
+                          compact
+                          icon={<ListChecks />}
+                          title="暂无可选事件"
+                          body={
+                            filter !== 'all' && events.length > 0
+                              ? `本地另有 ${events.length} 个其他时段的事件。`
+                              : '可回到「时间线」页先整理群聊消息。'
+                          }
+                          action={
+                            filter !== 'all' && events.length > 0 ? (
                               <button
                                 type="button"
                                 className="weq-set-btn"
-                                onClick={() => {
-                                  setPreviewComicId(comic.id);
-                                  setPreviewImage(null);
-                                }}
+                                onClick={() => pickFilter('all')}
                               >
-                                <Eye size={14} />
-                                预览
+                                查看全部
                               </button>
-                            ) : null}
+                            ) : (
+                              <button
+                                type="button"
+                                className="weq-set-btn"
+                                onClick={() => setTab('events')}
+                              >
+                                <ListTree size={14} />
+                                去时间线
+                              </button>
+                            )
+                          }
+                        />
+                      ) : (
+                        <ul className="weq-ge-pick-list">
+                          {rangeEvents.map((event) => {
+                            const checked = selectedIds.has(event.id);
+                            const matched =
+                              filterRange.kind === 'bounded'
+                                ? event.evidence.filter(
+                                    (e) => e.time >= filterRange.from && e.time < filterRange.to,
+                                  ).length
+                                : event.evidence.length;
+                            const clipped =
+                              filterRange.kind === 'bounded' && matched < event.evidence.length;
+                            return (
+                              <li key={event.id}>
+                                <label
+                                  className={cn('weq-ge-pick', checked && 'is-selected')}
+                                  title={event.title}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={busy === 'prepare' || running}
+                                    aria-label={`选择事件：${event.title}`}
+                                    onChange={(e) => {
+                                      setSelectionTouched(true);
+                                      setSelectedIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (e.target.checked) next.add(event.id);
+                                        else next.delete(event.id);
+                                        return next;
+                                      });
+                                    }}
+                                  />
+                                  <span className="weq-ge-pick-main">
+                                    <strong>{event.title}</strong>
+                                    <span className="weq-ge-pick-meta">
+                                      <span className="weq-ge-pick-meta-item">
+                                        <Clock size={11} aria-hidden />
+                                        {formatEventTimePill(event, clockMs)}
+                                      </span>
+                                      <span aria-hidden>·</span>
+                                      <span className="weq-ge-pick-meta-item">
+                                        <Users size={11} aria-hidden />
+                                        {event.participants.length} 人
+                                      </span>
+                                      {clipped ? (
+                                        <span className="weq-ge-clip-tag">
+                                          仅取 {matched}/{event.evidence.length} 条
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                  </span>
+                                  <span className="weq-ge-avatars" aria-hidden>
+                                    {event.participants.slice(0, 3).map((p) => (
+                                      <span key={p.uid} className="weq-ge-avatar">
+                                        <Avatar
+                                          name={p.name}
+                                          avatarUrl={participantAvatar(p.uid)}
+                                          resolution="small"
+                                          seed={p.uid}
+                                        />
+                                      </span>
+                                    ))}
+                                  </span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                      {tooManySelected ? (
+                        <div className="weq-group-events-banner is-warn" role="status">
+                          <AlertTriangle size={15} aria-hidden />
+                          <span>
+                            一次最多选择 {GROUP_EVENTS_MAX_COMIC_EVENTS} 个事件，当前已选{' '}
+                            {selectedEvents.length} 个，请减少后生成。
+                          </span>
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  {events.length > 0 ? (
+                    <section className="weq-group-events-section" aria-label="生成漫画">
+                      <div className="weq-group-events-section-head">
+                        <h3 className="weq-ge-section-title">
+                          <WandSparkles size={15} aria-hidden />
+                          生成群友漫画
+                        </h3>
+                        <span className="weq-group-events-muted">将生成 1 张竖版漫画</span>
+                      </div>
+                      <div className="weq-group-events-comic-form">
+                        <div className="weq-group-events-field is-wide">
+                          <span className="weq-ge-field-label">
+                            <Palette size={13} aria-hidden />
+                            漫画风格
+                          </span>
+                          <div className="weq-ge-style-grid" role="group" aria-label="漫画风格">
+                            {COMIC_STYLE_IDS.map((id) => {
+                              const preset = COMIC_STYLES[id];
+                              const active = style === id;
+                              return (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  className={cn('weq-ge-style-card', active && 'is-active')}
+                                  title={preset.description}
+                                  onClick={() => setStyle(id)}
+                                >
+                                  <span className="weq-ge-style-icon">{comicStyleIcon(id)}</span>
+                                  <span className="weq-ge-style-text">
+                                    <strong>{preset.label}</strong>
+                                    <span>{preset.description}</span>
+                                  </span>
+                                  {active ? (
+                                    <Check className="weq-ge-style-check" size={14} aria-hidden />
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        {style === 'custom' ? (
+                          <label className="weq-group-events-field is-wide">
+                            <span className="weq-ge-field-label">
+                              <Brush size={13} aria-hidden />
+                              自定义风格
+                            </span>
+                            <input
+                              type="text"
+                              className="weq-set-input"
+                              maxLength={300}
+                              placeholder="描述画风、线条与配色，例如：暖色水彩绘本，柔和笔触"
+                              value={customStyle}
+                              onChange={(e) => setCustomStyle(e.target.value)}
+                            />
+                          </label>
+                        ) : null}
+                        <label className="weq-group-events-field is-wide">
+                          <span className="weq-ge-field-label">
+                            <PenLine size={13} aria-hidden />
+                            补充描述（可选）
+                          </span>
+                          <textarea
+                            className="weq-set-input"
+                            rows={2}
+                            maxLength={600}
+                            placeholder="例如：把事件画成搞笑日常，突出反转"
+                            value={extraPrompt}
+                            onChange={(e) => setExtraPrompt(e.target.value)}
+                          />
+                        </label>
+                        <label className="weq-group-events-anon">
+                          <input
+                            type="checkbox"
+                            checked={anonymous}
+                            onChange={(e) => setAnonymous(e.target.checked)}
+                          />
+                          <span className="weq-ge-field-label">
+                            {anonymous ? (
+                              <EyeOff size={13} aria-hidden />
+                            ) : (
+                              <Eye size={13} aria-hidden />
+                            )}
+                            匿名模式（替换已知昵称，使用中性造型）
+                          </span>
+                        </label>
+                      </div>
+
+                      {prepared ? (
+                        <div className="weq-group-events-characters">
+                          <div className="weq-group-events-section-head">
+                            <h4 className="weq-ge-section-title">
+                              <UserRound size={14} aria-hidden />
+                              本次人物描述（可修改）
+                            </h4>
+                            <span className="weq-group-events-muted">
+                              {prepared.anonymous
+                                ? '匿名模式：仅使用角色代号'
+                                : '按群昵称与事件动作设计的虚构造型'}
+                            </span>
+                          </div>
+                          <ul>
+                            {prepared.characters.map((c) => (
+                              <li key={c.code}>
+                                <label>
+                                  <span>
+                                    {c.code} · {c.name}
+                                  </span>
+                                  <textarea
+                                    className="weq-set-input"
+                                    rows={2}
+                                    maxLength={400}
+                                    value={characterDescriptions[c.code] ?? c.description}
+                                    onChange={(e) =>
+                                      setCharacterDescriptions((prev) => ({
+                                        ...prev,
+                                        [c.code]: e.target.value,
+                                      }))
+                                    }
+                                  />
+                                </label>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="weq-group-events-characters-actions">
                             <button
                               type="button"
                               className="weq-set-btn"
-                              disabled={Boolean(busy)}
-                              onClick={() => void runRetryComic(comic.id)}
+                              onClick={() => {
+                                setPrepared(null);
+                                setCharacterDescriptions({});
+                              }}
                             >
-                              <RotateCcw size={14} />
-                              {retryingComicId === comic.id ? '生成中…' : '重新生成'}
+                              <ArrowLeft size={14} />
+                              返回修改选择
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="weq-group-events-comic-actions">
+                        <span className="weq-group-events-muted weq-ge-summary">
+                          <Palette size={13} aria-hidden />
+                          {COMIC_STYLES[style].label}，{anonymous ? '匿名' : '显示群昵称'}
+                          {selectedEvents.length > 0 ? `，${selectedEvents.length} 个事件` : ''}
+                        </span>
+                        <div>
+                          {!prepared ? (
+                            <button
+                              type="button"
+                              className="weq-set-btn"
+                              disabled={Boolean(busy) || Boolean(comicActionDisabledReason)}
+                              title={comicActionDisabledReason ?? undefined}
+                              onClick={() => void runPrepareComic()}
+                            >
+                              {busy === 'prepare' ? (
+                                <Loader2 size={14} className="is-spin" />
+                              ) : (
+                                <Sparkles size={14} />
+                              )}
+                              预览人物描述
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="weq-set-btn weq-set-btn-primary"
+                            disabled={Boolean(busy) || Boolean(comicActionDisabledReason)}
+                            title={comicActionDisabledReason ?? undefined}
+                            onClick={() => void runGenerateComic()}
+                          >
+                            <Clapperboard size={14} />
+                            {busy === 'generate' ? '生成中…' : '生成漫画'}
+                          </button>
+                        </div>
+                      </div>
+                      {comicActionDisabledReason && rangeEvents.length > 0 && !tooManySelected ? (
+                        <p className="weq-group-events-muted">{comicActionDisabledReason}。</p>
+                      ) : null}
+                      {busy === 'generate' ? (
+                        <ComicSkeleton label="正在生成漫画：模型正在分镜与绘制，通常需要数十秒，请稍候…" />
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  <section className="weq-group-events-section" aria-label="已保存漫画">
+                    <div className="weq-group-events-section-head">
+                      <h3 className="weq-ge-section-title">
+                        <Images size={15} aria-hidden />
+                        已保存漫画
+                      </h3>
+                      <span className="weq-group-events-muted">{comicHeaderMeta}</span>
+                    </div>
+                    {comics.length === 0 && retryingComicId ? (
+                      <ComicSkeleton label="正在重新生成漫画，请稍候…" />
+                    ) : comics.length === 0 ? (
+                      <EmptyState
+                        compact
+                        icon={<ImageIcon />}
+                        title="还没有漫画"
+                        body="生成后的漫画会保存在本机，可随时预览。"
+                      />
+                    ) : (
+                      <ul className="weq-group-events-comics">
+                        {[...comics]
+                          .sort((a, b) => b.createdAt - a.createdAt)
+                          .map((comic) => (
+                            <li
+                              key={comic.id}
+                              className={cn(
+                                'weq-group-events-comic',
+                                previewComicId === comic.id && 'is-active',
+                              )}
+                            >
+                              <div className="weq-group-events-comic-info">
+                                <strong className="weq-ge-comic-title">
+                                  <BookImage size={14} aria-hidden />
+                                  {comic.styleLabel} · {comic.anonymous ? '匿名' : '群昵称'}
+                                  {comic.auto ? ' · 自动' : ''}
+                                </strong>
+                                <span className="weq-group-events-muted">
+                                  {formatMsFull(comic.createdAt)} · {comic.sourceEventIds.length}{' '}
+                                  个事件 · {comic.panels.length} 格
+                                </span>
+                                {comic.to > comic.from ? (
+                                  <span className="weq-group-events-muted">
+                                    覆盖时段：{formatSecRange(comic.from, comic.to, clockMs)}
+                                  </span>
+                                ) : null}
+                                {comic.status === 'failed' ? (
+                                  <span className="weq-group-events-error">
+                                    生成失败：{comic.error ?? '未知错误'}
+                                  </span>
+                                ) : comic.status === 'pending' && retryingComicId !== comic.id ? (
+                                  <span className="weq-ge-pending-note">
+                                    上次生成中断，可点击「重新生成」重绘
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="weq-group-events-comic-buttons">
+                                {comic.status === 'ready' ? (
+                                  <button
+                                    type="button"
+                                    className="weq-set-btn"
+                                    onClick={() => {
+                                      setPreviewComicId(comic.id);
+                                      setPreviewImage(null);
+                                    }}
+                                  >
+                                    <Eye size={14} />
+                                    预览
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="weq-set-btn"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => void runRetryComic(comic.id)}
+                                >
+                                  <RotateCcw size={14} />
+                                  {retryingComicId === comic.id ? '生成中…' : '重新生成'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="weq-set-btn weq-set-btn-danger"
+                                  disabled={retryingComicId === comic.id}
+                                  onClick={() => void runDeleteComic(comic.id)}
+                                >
+                                  <Trash2 size={14} />
+                                  删除
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
+                    {comics.length > 0 && retryingComicId ? (
+                      <ComicSkeleton label="正在重新生成漫画，请稍候…" />
+                    ) : null}
+                    {previewComic ? (
+                      <div className="weq-group-events-preview">
+                        <div className="weq-group-events-section-head">
+                          <h4 className="weq-ge-section-title">
+                            <BookOpenCheck size={14} aria-hidden />
+                            漫画预览
+                          </h4>
+                          <div className="weq-group-events-comic-buttons">
+                            <button
+                              type="button"
+                              className="weq-set-btn"
+                              disabled={!previewImage}
+                              onClick={() => void copyComicImage()}
+                            >
+                              <Copy size={14} />
+                              复制
                             </button>
                             <button
                               type="button"
-                              className="weq-set-btn weq-set-btn-danger"
-                              disabled={retryingComicId === comic.id}
-                              onClick={() => void runDeleteComic(comic.id)}
+                              className="weq-set-btn"
+                              disabled={!previewImage}
+                              onClick={() => saveComicImage(previewComic)}
                             >
-                              <Trash2 size={14} />
-                              删除
+                              <Download size={14} />
+                              保存
                             </button>
                           </div>
-                        </li>
-                      ))}
-                  </ul>
-                )}
-                {retryingComicId ? <ComicSkeleton label="正在重新生成漫画，请稍候…" /> : null}
-                {previewComic ? (
-                  <div className="weq-group-events-preview">
-                    <div className="weq-group-events-section-head">
-                      <h4 className="weq-ge-section-title">
-                        <BookOpenCheck size={14} aria-hidden />
-                        漫画预览
-                      </h4>
-                      <div className="weq-group-events-comic-buttons">
-                        <button
-                          type="button"
-                          className="weq-set-btn"
-                          disabled={!previewImage}
-                          onClick={() => void copyComicImage()}
-                        >
-                          <Copy size={14} />
-                          复制
-                        </button>
-                        <button
-                          type="button"
-                          className="weq-set-btn"
-                          disabled={!previewImage}
-                          onClick={() => saveComicImage(previewComic)}
-                        >
-                          <Download size={14} />
-                          保存
-                        </button>
+                        </div>
+                        {previewQuery.isLoading ? (
+                          <ComicSkeleton label="正在读取漫画图片…" />
+                        ) : previewImage ? (
+                          <img
+                            className="weq-group-events-preview-image"
+                            src={previewImage}
+                            alt={`群友漫画：${previewComic.styleLabel}`}
+                          />
+                        ) : (
+                          <div className="weq-group-events-banner is-warn" role="status">
+                            <AlertTriangle size={15} aria-hidden />
+                            <span>图片文件不存在或已被移除，可点击「重新生成」重绘。</span>
+                          </div>
+                        )}
+                        {previewComic.panels.length > 0 ? (
+                          <ol className="weq-group-events-panels">
+                            {previewComic.panels.map((panel, index) => (
+                              // biome-ignore lint/suspicious/noArrayIndexKey: 保存的分镜按固定格序展示，不可排序，允许重复画面。
+                              <li key={`${previewComic.id}-${index}`}>
+                                <strong className="weq-ge-panel-title">
+                                  <Clapperboard size={13} aria-hidden />第 {index + 1} 格 ·{' '}
+                                  {panel.eventCode}
+                                  {panel.caption ? ` · ${panel.caption}` : ''}
+                                </strong>
+                                <span className="weq-ge-panel-text">
+                                  <Frame size={12} aria-hidden />
+                                  {panel.scene} · {panel.action}
+                                </span>
+                                {panel.dialogue ? (
+                                  <em className="weq-ge-panel-dialogue">
+                                    <MessageSquare size={12} aria-hidden />「{panel.dialogue}」
+                                  </em>
+                                ) : null}
+                              </li>
+                            ))}
+                          </ol>
+                        ) : null}
                       </div>
-                    </div>
-                    {previewQuery.isLoading ? (
-                      <ComicSkeleton label="正在读取漫画图片…" />
-                    ) : previewImage ? (
-                      <img
-                        className="weq-group-events-preview-image"
-                        src={previewImage}
-                        alt={`群友漫画：${previewComic.styleLabel}`}
-                      />
-                    ) : (
-                      <div className="weq-group-events-banner is-warn" role="status">
-                        <AlertTriangle size={15} aria-hidden />
-                        <span>图片文件不存在或已被移除，可点击「重新生成」重绘。</span>
-                      </div>
-                    )}
-                    {previewComic.panels.length > 0 ? (
-                      <ol className="weq-group-events-panels">
-                        {previewComic.panels.map((panel, index) => (
-                          // biome-ignore lint/suspicious/noArrayIndexKey: 保存的分镜按固定格序展示，不可排序，允许重复画面。
-                          <li key={`${previewComic.id}-${index}`}>
-                            <strong className="weq-ge-panel-title">
-                              <Clapperboard size={13} aria-hidden />第 {index + 1} 格 ·{' '}
-                              {panel.eventCode}
-                              {panel.caption ? ` · ${panel.caption}` : ''}
-                            </strong>
-                            <span className="weq-ge-panel-text">
-                              <Frame size={12} aria-hidden />
-                              {panel.scene} · {panel.action}
-                            </span>
-                            {panel.dialogue ? (
-                              <em className="weq-ge-panel-dialogue">
-                                <MessageSquare size={12} aria-hidden />「{panel.dialogue}」
-                              </em>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ol>
                     ) : null}
-                  </div>
-                ) : null}
-              </section>
+                  </section>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -2190,14 +2243,14 @@ export function GroupEventsDialog({
       {organizeOpen ? (
         <Modal
           presentation="modal"
-          title="整理聊天记录"
-          width={480}
+          labelledBy={organizeTitleId}
+          width={520}
           className="weq-ge-organize-modal"
           onClose={() => setOrganizeOpen(false)}
         >
           <div className="weq-ge-organize-dialog">
             <header className="weq-ge-organize-head">
-              <h3>整理聊天记录</h3>
+              <h3 id={organizeTitleId}>整理聊天记录</h3>
               <button
                 type="button"
                 className="icon-button"
@@ -2215,17 +2268,25 @@ export function GroupEventsDialog({
                 const now = Date.now();
                 setClockMs(now);
                 if (next === 'custom' && organizePreset !== 'custom') {
-                  setOrganizeCustom(
-                    organizeRange.kind === 'bounded'
-                      ? enclosingMinuteInputs(organizeRange.from, organizeRange.to)
-                      : defaultCustomInputs(now),
-                  );
+                  if (organizeRange.kind === 'bounded') {
+                    const nextInputs =
+                      organizePreset === 'gap'
+                        ? enclosingMinuteInputs(organizeRange.from, organizeRange.to)
+                        : {
+                            fromText: secToInput(Math.floor(organizeRange.from / 60) * 60),
+                            toText: secToInput(Math.min(organizeRange.to, nowSec(now))),
+                          };
+                    setOrganizeCustom(nextInputs);
+                  } else {
+                    setOrganizeCustom(defaultCustomInputs(now));
+                  }
                 }
                 setOrganizePreset(next);
               }}
             />
             {organizePreset === 'custom' ? (
               <CustomTimeInputs
+                mode="organize"
                 value={organizeCustom}
                 resolved={organizeRange}
                 onChange={(next) => {

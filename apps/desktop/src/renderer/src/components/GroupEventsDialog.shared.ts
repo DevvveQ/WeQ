@@ -26,7 +26,7 @@ export const FILTER_OPTIONS: ReadonlyArray<{ value: FilterPreset; label: string 
   { value: 'all', label: '全部' },
   { value: 'today', label: '今天' },
   { value: '7d', label: '近 7 天' },
-  { value: 'custom', label: '选时段' },
+  { value: 'custom', label: '自定义' },
 ];
 
 /** 手动整理面板的快捷范围（存在待补缺口时额外提供 `gap`）。 */
