@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { expect, it } from 'vitest';
 import {
   SETTINGS_GROUPS,

@@ -22,8 +22,9 @@ import {
 } from './check-authorization-helper.mjs';
 
 const require = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
+const rootRequire = createRequire(new URL('../package.json', import.meta.url));
 const { Arch } = require('electron-builder');
-const ts = require('typescript');
+const ts = rootRequire('typescript-ast');
 const NODE_BUILTINS = new Set([
   ...builtinModules,
   ...builtinModules.map((name) => (name.startsWith('node:') ? name : `node:${name}`)),

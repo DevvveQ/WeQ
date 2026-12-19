@@ -15,7 +15,7 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,25 +47,10 @@ function resolveTsxInvocation(root, args, fallbackPnpmArgs) {
   return { command: 'pnpm', args: fallbackPnpmArgs };
 }
 
-function resolveTscArgs(root, projectPath, { fastDesktopBuildInfo = '', maxOldSpaceMb = 0 } = {}) {
+function resolveTscArgs(root, projectPath) {
   const tscBin = resolveNodeScript(root, 'node_modules/typescript/bin/tsc');
   if (!tscBin) return null;
-  const args = [];
-  if (maxOldSpaceMb > 0) args.push(`--max-old-space-size=${maxOldSpaceMb}`);
-  args.push(tscBin, '--noEmit', '-p', projectPath);
-  if (fastDesktopBuildInfo) {
-    // 桌面端仅作 Vite/Rollup 打包输入，不产出 .d.ts；ci:fast 关闭 composite/declaration
-    // 并使用独立 tsbuildinfo，跳过声明转换（实测 desktop-web 省去 14–24s transformTime）且不影响 CI 缓存。
-    args.push(
-      '--composite',
-      'false',
-      '--declaration',
-      'false',
-      '--tsBuildInfoFile',
-      fastDesktopBuildInfo,
-    );
-  }
-  return { command: process.execPath, args };
+  return { command: process.execPath, args: [tscBin, '--noEmit', '-p', projectPath] };
 }
 
 const BIOME_EXTENSIONS = new Set([
@@ -364,7 +349,6 @@ export function planFastChecks(
         name: 'TypeScript 类型检查（desktop-node）',
         kind: 'typecheck-tsc',
         project: 'apps/desktop/tsconfig.node.json',
-        fastDesktopBuildInfo: 'apps/desktop/out/types-node/tsconfig.node.fast.tsbuildinfo',
         fallbackCommand: 'pnpm',
         fallbackArgs: ['--filter', '@weq/desktop', 'typecheck:node'],
         fixHint: '修复 apps/desktop 主进程/预加载类型报错',
@@ -376,8 +360,6 @@ export function planFastChecks(
         name: 'TypeScript 类型检查（desktop-web）',
         kind: 'typecheck-tsc',
         project: 'apps/desktop/tsconfig.web.json',
-        fastDesktopBuildInfo: 'apps/desktop/out/types-web/tsconfig.web.fast.tsbuildinfo',
-        maxOldSpaceMb: 4096,
         fallbackCommand: 'pnpm',
         fallbackArgs: ['--filter', '@weq/desktop', 'typecheck:web'],
         fixHint: '修复 apps/desktop 渲染层类型报错',
@@ -795,19 +777,13 @@ async function runStep(step, cwd, { quiet = false, buffered = false, signal } = 
     return { ok, seconds, status: ok ? 0 : 1, signal: null, aborted, output };
   }
   if (step.kind === 'typecheck-tsc') {
-    const inv = resolveTscArgs(cwd, step.project, {
-      fastDesktopBuildInfo: step.fastDesktopBuildInfo,
-      maxOldSpaceMb: step.maxOldSpaceMb,
-    });
+    const inv = resolveTscArgs(cwd, step.project);
     if (!inv) {
       return runCommandAsync(step.fallbackCommand, step.fallbackArgs, cwd, {
         quiet,
         buffered,
         signal,
       });
-    }
-    if (step.fastDesktopBuildInfo) {
-      mkdirSync(dirname(resolve(cwd, step.fastDesktopBuildInfo)), { recursive: true });
     }
     return runCommandAsync(inv.command, inv.args, cwd, { quiet, buffered, signal });
   }

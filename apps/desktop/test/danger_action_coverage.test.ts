@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { expect, it } from 'vitest';
 
 const root = fileURLToPath(new URL('../src/renderer/src/', import.meta.url));

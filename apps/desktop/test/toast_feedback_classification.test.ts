@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { expect, it } from 'vitest';
 import { DEFAULT_TOAST_DURATIONS } from '@weq/service/toast-settings';
 import { useToast } from '../src/renderer/src/components/Toast.shared';

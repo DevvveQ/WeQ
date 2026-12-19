@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { normalizeNotificationEvents } from '@weq/service/notification-settings';
 import type { WebNoticeEvent } from '../src/main/web/notices';
 import { ToastHost } from '../src/renderer/src/components/Toast';

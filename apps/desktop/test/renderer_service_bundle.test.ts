@@ -4,7 +4,7 @@ import { buildSync } from 'esbuild';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 
 it('渲染层不从服务端总入口导入运行时值，助手默认参数可独立打入浏览器', () => {
   const root = fileURLToPath(new URL('../src/renderer/src', import.meta.url));
