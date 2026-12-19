@@ -124,7 +124,6 @@ export function ChatMainContent({
   onMergeForward,
   onAddToComposition,
   onForwardMessages,
-  onInputHistory,
   onViewDeleted,
   onViewRecalled,
   messageRecords,
@@ -229,7 +228,6 @@ export function ChatMainContent({
   | 'groupBugOnline'
   | 'onOpenGroupMember'
   | 'onAddMessage'
-  | 'onInputHistory'
   | 'onViewDeleted'
   | 'onViewRecalled'
   | 'messageRecords'
@@ -456,7 +454,6 @@ export function ChatMainContent({
       onMergeForward={onMergeForward}
       onAddToComposition={onAddToComposition}
       onForwardMessages={onForwardMessages}
-      onInputHistory={onInputHistory}
       onViewDeleted={onViewDeleted}
       onViewRecalled={onViewRecalled}
       messageRecords={messageRecords}

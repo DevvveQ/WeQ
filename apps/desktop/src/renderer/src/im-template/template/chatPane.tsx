@@ -767,7 +767,6 @@ export type ChatPaneProps = {
   groupBugOnline?: boolean;
   onOpenGroupMember?: (member: User, anchor: { x: number; y: number }) => void;
   onAddMessage?: (conversation: Conversation) => void;
-  onInputHistory?: () => void;
   onViewDeleted?: (conversation: Conversation) => void;
   onViewRecalled?: (conversation: Conversation) => void;
   messageRecords?: React.ReactNode;
@@ -917,7 +916,6 @@ function ChatPaneContent({
   groupBugOnline,
   onOpenGroupMember,
   onAddMessage,
-  onInputHistory,
   onViewDeleted,
   onViewRecalled,
   messageRecords,
@@ -6980,15 +6978,6 @@ function ChatPaneContent({
                 conversation={conversation}
                 onRoaming={onOpenRoamingBackfill}
                 onAdd={onAddMessage}
-                onInputHistory={
-                  onInputHistory
-                    ? () => {
-                        setImportantMessagesOpen(false);
-                        setMobileGroupInfoOpen(false);
-                        onInputHistory();
-                      }
-                    : undefined
-                }
                 onDeleted={
                   onViewDeleted
                     ? (target) => {

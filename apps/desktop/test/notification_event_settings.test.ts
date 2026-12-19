@@ -11,8 +11,6 @@ import { NotificationEventSettings } from '../src/renderer/src/components/settin
 const state = vi.hoisted(() => ({
   settings: {} as { notificationEvents: NotificationEvents },
   save: vi.fn(),
-  mode: 'contacts',
-  setMode: vi.fn(),
   error: null as Error | null,
 }));
 vi.mock('../src/renderer/src/lib/clientPreferences', async (original) => ({
@@ -24,14 +22,6 @@ vi.mock('../src/renderer/src/trpc/client', () => {
     new Proxy(() => {}, {
       apply: () => proxy(path),
       get: (_target, key) => {
-        if (key === 'useQuery' && path === 'account.inputStatus.mode')
-          return () => ({ data: state.mode });
-        if (key === 'useMutation' && path === 'account.inputStatus.setMode')
-          return () => ({ mutateAsync: state.setMode });
-        if (key === 'setData' && path.endsWith('inputStatus.mode'))
-          return (_input: unknown, value: string) => {
-            state.mode = value;
-          };
         if (key === 'useQuery')
           return () => ({
             data: path === 'bootstrap.getSettings' ? state.settings : undefined,
@@ -58,8 +48,6 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.settings = { notificationEvents: normalizeNotificationEvents(undefined) };
   state.error = null;
-  state.mode = 'contacts';
-  state.setMode.mockReset().mockImplementation(async ({ mode }) => mode);
   state.save
     .mockReset()
     .mockImplementation(

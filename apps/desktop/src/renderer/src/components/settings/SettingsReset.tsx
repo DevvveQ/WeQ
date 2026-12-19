@@ -258,8 +258,6 @@ export function SettingsResetProvider({ page, children }: { page: string; childr
           utils.bootstrap.getDefaultVisionModel.invalidate(),
           utils.bootstrap.getDefaultEmbeddingModel.invalidate(),
         );
-      if (cards.has('notification-events'))
-        refresh.push(utils.account.inputStatus.mode.invalidate());
       if (cards.has('typing')) refresh.push(utils.bootstrap.getTypingStatusSettings.invalidate());
       if (cards.has('intent-basic'))
         refresh.push(

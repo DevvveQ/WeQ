@@ -293,7 +293,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(86);
+    expect(items).toHaveLength(87);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -312,6 +312,7 @@ describe('设置预设', () => {
       showTypingBadge: true,
       showEmptyMessages: true,
       showReactionEvents: true,
+      showInputStatusEvents: 'unsent',
       animateInlineFaces: false,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
@@ -362,6 +363,7 @@ describe('设置预设', () => {
     expect(config.getSettings().contactCard.visible.sports).toBe(false);
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
       showReactionEvents: false,
+      showInputStatusEvents: 'off',
       stickerClickModeWide: 'insert',
       stickerClickModeNarrow: 'send',
     });

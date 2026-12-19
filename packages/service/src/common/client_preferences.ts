@@ -35,6 +35,8 @@ export const CHAT_JUMP_MODE_KEYS = [
 export const STICKER_CLICK_MODES = ['insert', 'smart', 'send'] as const;
 export type StickerClickMode = (typeof STICKER_CLICK_MODES)[number];
 export const STICKER_CLICK_MODE_KEYS = ['stickerClickModeWide', 'stickerClickModeNarrow'] as const;
+export const INPUT_STATUS_DISPLAY_MODES = ['off', 'unsent', 'all'] as const;
+export type InputStatusDisplayMode = (typeof INPUT_STATUS_DISPLAY_MODES)[number];
 const LEGACY_REACTION_EVENT_MODES = ['off', 'self', 'all'] as const;
 
 export const preferenceDefaults = {
@@ -86,6 +88,7 @@ export const preferenceDefaults = {
   showMessageSeq: false,
   showEmptyMessages: false,
   showReactionEvents: false,
+  showInputStatusEvents: 'off' as InputStatusDisplayMode,
   animateInlineFaces: true,
   groupConsecutiveMessages: false,
   showUnreadDivider: false,
@@ -263,6 +266,8 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = CHAT_JUMP_MODES.some((mode) => mode === entry);
     else if (STICKER_CLICK_MODE_KEYS.some((mode) => mode === key))
       valid = STICKER_CLICK_MODES.some((mode) => mode === entry);
+    else if (key === 'showInputStatusEvents')
+      valid = INPUT_STATUS_DISPLAY_MODES.some((mode) => mode === entry);
     else if (key === 'showReactionEvents') {
       if (typeof entry === 'boolean') valid = true;
       else if (LEGACY_REACTION_EVENT_MODES.some((mode) => mode === entry)) {

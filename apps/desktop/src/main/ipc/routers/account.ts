@@ -1496,21 +1496,29 @@ function inputStatusStore(input: z.infer<typeof inputStatusAccount>) {
 
 export const accountRouter = router({
   inputStatus: router({
-    mode: procedure
+    listInRange: procedure
+      .input(
+        inputStatusPeer.extend({
+          minTime: z.number().int().nonnegative().safe(),
+          maxTime: z.number().int().nonnegative().safe(),
+          limit: z.number().int().min(1).max(2000).optional(),
+        }),
+      )
+      .query(({ input }) =>
+        inputStatusStore(input).listInRange(input.uid, input.minTime, input.maxTime, input.limit),
+      ),
+    unseenBadges: procedure
       .input(inputStatusAccount)
-      .query(({ input }) => inputStatusStore(input).notificationMode()),
-    setMode: procedure
-      .input(inputStatusAccount.extend({ mode: z.enum(['off', 'contacts', 'all']) }))
-      .mutation(({ input }) => inputStatusStore(input).setNotificationMode(input.mode)),
-    settings: procedure
-      .input(inputStatusPeer)
-      .query(({ input }) => inputStatusStore(input).contactSettings(input.uid)),
-    set: procedure
-      .input(inputStatusPeer.extend({ key: z.enum(['record', 'system']), value: z.boolean() }))
-      .mutation(({ input }) => inputStatusStore(input).set(input.uid, input.key, input.value)),
-    history: procedure
-      .input(inputStatusPeer.extend({ cursor: z.number().int().positive().safe().optional() }))
-      .query(({ input }) => inputStatusStore(input).list(input.uid, input.cursor)),
+      .query(({ input }) => inputStatusStore(input).unseenBadges()),
+    markSeen: procedure
+      .input(
+        inputStatusPeer.extend({
+          at: z.number().int().positive().safe().optional(),
+        }),
+      )
+      .mutation(({ input }) => {
+        inputStatusStore(input).markSeen(input.uid, input.at ?? Date.now());
+      }),
     suppress: procedure.input(inputStatusPeer).mutation(({ input }) => {
       inputStatusStore(input).suppress(input.uid, Date.now());
       tryGetHost()?.dismissSystemNotification?.(
