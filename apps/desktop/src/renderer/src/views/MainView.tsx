@@ -124,11 +124,17 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
-import { InputStatusHistory } from '../components/InputStatus';
 import { RegexResults } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
+import type { InputStatusEventWire } from '../../../shared/input_status';
 import type { ReactionEventWire } from '../../../shared/reaction_events';
+import {
+  combineInputStatusEvents,
+  inputStatusTimeWindow,
+  mergeInputStatusEventsIntoTimeline,
+  nextPendingInputStatusExpiryMs,
+} from './workspace/inputStatusEvents';
 import {
   combineReactionEvents,
   mergeReactionEventsIntoTimeline,
@@ -2483,9 +2489,7 @@ function MainWorkspace(): ReactElement {
   );
   const { conversation: deletedConv, rows: deletedWires, loading: deletedLoading } = deletions;
   const { conversation: recalledConv, rows: recalledWires, loading: recalledLoading } = recalls;
-  const [inputHistoryUid, setInputHistoryUid] = useState('');
   const closeConversationRecords = useCallback(() => {
-    setInputHistoryUid('');
     recalls.close('conversation');
     deletions.close();
   }, [recalls.close, deletions.close]);
@@ -2748,7 +2752,6 @@ function MainWorkspace(): ReactElement {
   const handleViewDeleted = useCallback(
     (conversation: Conversation) => {
       recalls.close('conversation');
-      setInputHistoryUid('');
       void deletions.open(conversation);
     },
     [recalls.close, deletions.open],
@@ -2757,7 +2760,6 @@ function MainWorkspace(): ReactElement {
   const handleViewRecalled = useCallback(
     (conversation: Conversation) => {
       deletions.close();
-      setInputHistoryUid('');
       void recalls.open(conversation);
     },
     [deletions.close, recalls.open],
@@ -3588,9 +3590,6 @@ function MainWorkspace(): ReactElement {
       ? deletedConversationsById.get(shell.activeConversationId)
       : undefined);
   const selectedUid = selectedConversation?.id ?? '';
-  useEffect(() => {
-    if (inputHistoryUid && selectedUid !== inputHistoryUid) setInputHistoryUid('');
-  }, [selectedUid, inputHistoryUid]);
 
   // 进入已启用群时检查是否到期；服务端自行判断开关与 24 小时间隔。
   useEffect(() => {
@@ -5322,9 +5321,13 @@ function MainWorkspace(): ReactElement {
   );
   const showEmptyMessages = usePreferenceValue('showEmptyMessages');
   const showReactionEvents = usePreferenceValue('showReactionEvents');
+  const showInputStatusEvents = usePreferenceValue('showInputStatusEvents');
   const [liveReactionEvents, setLiveReactionEvents] = useState<ReactionEventWire[]>([]);
+  const [liveInputStatusEvents, setLiveInputStatusEvents] = useState<InputStatusEventWire[]>([]);
+  const [inputStatusNow, setInputStatusNow] = useState(() => Date.now());
   useEffect(() => {
     setLiveReactionEvents([]);
+    setLiveInputStatusEvents([]);
   }, [messageScope, selectedUid]);
   const prevShowEmptyMessagesRef = useRef(showEmptyMessages);
   useEffect(() => {
@@ -5835,6 +5838,53 @@ function MainWorkspace(): ReactElement {
       showReactionEvents && isGroup ? reactionTimeWindow(displayWires, anchoredToLatest) : null,
     [showReactionEvents, isGroup, displayWires, anchoredToLatest],
   );
+  const isDirectPeer = isDirect && selectedUid.startsWith('u_');
+  const inputStatusRange = useMemo(
+    () =>
+      showInputStatusEvents !== 'off' && isDirectPeer
+        ? inputStatusTimeWindow(displayWires, anchoredToLatest, inputStatusNow)
+        : null,
+    [showInputStatusEvents, isDirectPeer, displayWires, anchoredToLatest, inputStatusNow],
+  );
+  const inputStatusEventsQuery = trpc.account.inputStatus.listInRange.useQuery(
+    {
+      expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: pinSession.binding?.expectedAccountConfigId ?? '',
+      uid: selectedUid,
+      minTime: inputStatusRange?.minTime ?? 0,
+      maxTime: inputStatusRange?.maxTime ?? 0,
+    },
+    {
+      enabled: Boolean(
+        showInputStatusEvents !== 'off' &&
+          isDirectPeer &&
+          selectedUid &&
+          pinSession.binding &&
+          inputStatusRange,
+      ),
+      staleTime: 10_000,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const visibleInputStatusEvents = useMemo(
+    () =>
+      combineInputStatusEvents(
+        inputStatusEventsQuery.data,
+        liveInputStatusEvents,
+        selectedUid,
+        showInputStatusEvents,
+        inputStatusRange,
+        anchoredToLatest,
+      ),
+    [
+      inputStatusEventsQuery.data,
+      liveInputStatusEvents,
+      selectedUid,
+      showInputStatusEvents,
+      inputStatusRange,
+      anchoredToLatest,
+    ],
+  );
   const reactionEventsQuery = trpc.account.reactionEvents.listInRange.useQuery(
     {
       expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
@@ -6048,12 +6098,24 @@ function MainWorkspace(): ReactElement {
         return identities;
       },
     );
+    const withInputStatus = mergeInputStatusEventsIntoTimeline(
+      withReactions,
+      visibleInputStatusEvents,
+      selectedConversation.id,
+      showInputStatusEvents,
+      inputStatusNow,
+      anchoredToLatest,
+    );
     recordMessagePhase('mapping', performance.now() - mappingStarted);
-    return withReactions;
+    return withInputStatus;
   }, [
     showHistoricalNames,
     showEmptyMessages,
     visibleReactionEvents,
+    visibleInputStatusEvents,
+    showInputStatusEvents,
+    inputStatusNow,
+    anchoredToLatest,
     messageScope,
     displayWires,
     selectedConversation,
@@ -6073,6 +6135,37 @@ function MainWorkspace(): ReactElement {
     messageReplyIndex,
     profileByUid,
   ]);
+
+  const inputStatusExpiryMs = useMemo(
+    () =>
+      isDirectPeer && selectedConversation
+        ? nextPendingInputStatusExpiryMs(
+            visibleInputStatusEvents,
+            templateMessages,
+            selectedConversation.id,
+            showInputStatusEvents,
+            inputStatusNow,
+            anchoredToLatest,
+          )
+        : null,
+    [
+      isDirectPeer,
+      selectedConversation,
+      visibleInputStatusEvents,
+      templateMessages,
+      showInputStatusEvents,
+      inputStatusNow,
+      anchoredToLatest,
+    ],
+  );
+  useEffect(() => {
+    if (inputStatusExpiryMs === null) return;
+    const timer = window.setTimeout(
+      () => setInputStatusNow(Date.now()),
+      Math.max(50, inputStatusExpiryMs - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [inputStatusExpiryMs]);
 
   const knownEmptySeqs = useMemo(() => {
     if (showEmptyMessages) return undefined;
@@ -11081,18 +11174,45 @@ function MainWorkspace(): ReactElement {
     foregroundConversation:
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
+  const unseenInputBadgesQuery = trpc.account.inputStatus.unseenBadges.useQuery(
+    {
+      expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: pinSession.binding?.expectedAccountConfigId ?? '',
+    },
+    {
+      enabled: Boolean(showTypingBadge && pinSession.binding),
+      staleTime: 0,
+      cacheTime: 0,
+      refetchOnMount: 'always',
+      refetchOnWindowFocus: false,
+    },
+  );
+  const markInputStatusSeen = useStableCallback((uid: string, at: number) => {
+    const scope = pinSession.binding;
+    if (!scope || !uid.startsWith('u_')) return;
+    void client.account.inputStatus.markSeen.mutate({ ...scope, uid, at }).catch(() => undefined);
+  });
+  const viewedDirectUid =
+    messagesTabActive &&
+    isDirect &&
+    !interactionViewportLocked &&
+    !settingsOpen &&
+    !dressUpOpen &&
+    !(mobileLayout && mobileConversationList)
+      ? selectedUid
+      : '';
   const inputBadges = useInputBadges(
     showTypingBadge ? messageScope : '',
     recentContactsByUid,
-    messagesTabActive &&
-      isDirect &&
-      !interactionViewportLocked &&
-      !settingsOpen &&
-      !dressUpOpen &&
-      !(mobileLayout && mobileConversationList)
-      ? selectedUid
-      : '',
+    viewedDirectUid,
+    unseenInputBadgesQuery.data,
+    markInputStatusSeen,
   );
+  useEffect(() => {
+    if (!showTypingBadge && inputBadges.focused && viewedDirectUid.startsWith('u_')) {
+      markInputStatusSeen(viewedDirectUid, Date.now());
+    }
+  }, [showTypingBadge, inputBadges.focused, viewedDirectUid, markInputStatusSeen]);
   const viewedConversationKey =
     inputBadges.focused &&
     messagesTabActive &&
@@ -11133,6 +11253,25 @@ function MainWorkspace(): ReactElement {
       previous.some((item) => item.id === event.id) ? previous : [...previous, event].slice(-256),
     );
   });
+  const handleInputStatusRecord = useStableCallback((event: InputStatusEventWire) => {
+    if (inputBadges.focused && event.uid === viewedDirectUid) {
+      markInputStatusSeen(event.uid, Math.max(event.at, event.endedAt));
+    }
+    if (!isDirectPeer || event.uid !== selectedUid) return;
+    setInputStatusNow(Date.now());
+    setLiveInputStatusEvents((previous) => {
+      const idx = previous.findIndex((item) => item.id === event.id);
+      if (idx < 0) return [...previous, event].slice(-256);
+      const next = previous.slice();
+      next[idx] = {
+        ...event,
+        endedAt: Math.max(previous[idx]!.endedAt, event.endedAt),
+        sampleCount: Math.max(previous[idx]!.sampleCount, event.sampleCount),
+        stopped: previous[idx]!.stopped || event.stopped,
+      };
+      return next;
+    });
+  });
   const qqPeerTyping = useQqLiveBusiness(
     pinSession.binding,
     selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
@@ -11140,6 +11279,7 @@ function MainWorkspace(): ReactElement {
     notifyInput,
     inputBadges.record,
     handleLiveReaction,
+    handleInputStatusRecord,
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
@@ -12252,10 +12392,7 @@ function MainWorkspace(): ReactElement {
       }}
     />
   ) : null;
-  const conversationRecords = !messagesTabActive ? null : inputHistoryUid &&
-    inputHistoryUid === selectedUid ? (
-    <InputStatusHistory uid={inputHistoryUid} onClose={closeConversationRecords} />
-  ) : deletedConv?.id === selectedUid ? (
+  const conversationRecords = !messagesTabActive ? null : deletedConv?.id === selectedUid ? (
     <DeletedMessagesModal
       key={deletedConv.id}
       conversation={deletedConv}
@@ -13756,10 +13893,6 @@ function MainWorkspace(): ReactElement {
                             onForwardMessages={(messages) =>
                               openSequentialForward(messages, selectedConversation ?? undefined)
                             }
-                            onInputHistory={() => {
-                              closeConversationRecords();
-                              setInputHistoryUid(selectedUid);
-                            }}
                             onViewDeleted={handleViewDeleted}
                             onViewRecalled={handleViewRecalled}
                             messageRecords={conversationRecords}

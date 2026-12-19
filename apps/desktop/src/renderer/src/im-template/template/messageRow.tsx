@@ -21,6 +21,10 @@ import { GrayTipTempSessionMessage } from '../../components/GrayTipTempSessionMe
 import { GroupCallEndedMessage } from '../../components/GroupCallEndedMessage';
 import { EmptyMessageTip } from '../../components/EmptyMessageTip';
 import { ReactionEventTip, type ReactionEventTipData } from '../../components/ReactionEventTip';
+import {
+  InputStatusEventTip,
+  type InputStatusEventTipData,
+} from '../../components/InputStatusEventTip';
 import type { EmptyMessageKind } from '@weq/service';
 import { QqDynamic } from '../../components/QqDynamic';
 import { qqDynamicElementProps } from '../../components/QqDynamic.shared';
@@ -117,6 +121,8 @@ export function GrayTipLine({
           user={user}
         />
       );
+    case 'inputStatusEvent':
+      return <InputStatusEventTip data={gt.el.data as unknown as InputStatusEventTipData} />;
     case 'qqDynamic': {
       const d = (gt.el.data ?? {}) as Record<string, unknown>;
       return (

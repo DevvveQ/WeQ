@@ -1,4 +1,9 @@
 import {
+  DEFAULT_RECOGNITION_PRIORITIES,
+  type RecognitionPriority,
+} from '../common/recognition_priority';
+export type { RecognitionPriority } from '../common/recognition_priority';
+import {
   isQqCapabilityMode,
   legacyQqCapabilityMode,
   qqCapabilityAllowsOnline,
@@ -719,8 +724,6 @@ function hasOneBotNetworks(config: OneBotConfig): boolean {
   );
 }
 
-export type RecognitionPriority = 'local' | 'qq';
-
 export interface VoiceTranscribeConfig {
   priority: RecognitionPriority;
   /** 离线转录模型 id（空 = 关）。 */
@@ -1438,7 +1441,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   appLock: { enabled: false, method: 'totp' },
   modelResources: { ...DEFAULT_LOCAL_MODEL_RESOURCES },
   voiceTranscribe: {
-    priority: 'qq',
+    priority: DEFAULT_RECOGNITION_PRIORITIES.voice,
     modelId: DEFAULT_LOCAL_MODEL_RESOURCES.voice,
     autoTranscribe: false,
     onlineConcurrency: 5,
@@ -1446,7 +1449,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   },
   // 文字识别和筛图各自引用模型，增强包装好后即可使用。
   ocr: {
-    priority: 'qq',
+    priority: DEFAULT_RECOGNITION_PRIORITIES.ocr,
     modelId: DEFAULT_LOCAL_MODEL_RESOURCES.ocr,
     filterModelId: DEFAULT_LOCAL_MODEL_RESOURCES.filter,
     prefilterEnabled: false,

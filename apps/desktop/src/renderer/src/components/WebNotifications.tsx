@@ -15,6 +15,7 @@ import { useToast } from './Toast.shared';
 import { notificationSource } from '../lib/notificationNavigation.shared';
 import { IS_WEB } from '../lib/target.shared';
 import {
+  MAIL_NOTICE,
   mailNotificationKey,
   PRIVATE_MESSAGE_NOTICE,
   PRIVATE_RECALL_NOTICE,
@@ -63,12 +64,15 @@ export function WebNotifications() {
             return;
           const hide = useAppLock.getState().locked || preferenceValue('privacyMode');
           const { banner, ...baseNotice } = notice;
-          const systemCopy = !hide
-            ? baseNotice
-            : {
-                ...baseNotice,
-                ...(event === 'recall' ? PRIVATE_RECALL_NOTICE : PRIVATE_MESSAGE_NOTICE),
-              };
+          const systemCopy =
+            event === 'mail'
+              ? { ...baseNotice, ...MAIL_NOTICE }
+              : !hide
+                ? baseNotice
+                : {
+                    ...baseNotice,
+                    ...(event === 'recall' ? PRIVATE_RECALL_NOTICE : PRIVATE_MESSAGE_NOTICE),
+                  };
           const bannerCopy = !hide && banner ? banner : systemCopy;
           const recallKey =
             event === 'recall' && notice.target?.msgId
@@ -143,7 +147,7 @@ export function WebNotifications() {
                     seq: messageReadTarget.seq,
                   }
                 : undefined,
-              containsPrivateContent: !hide,
+              containsPrivateContent: !hide && event !== 'mail',
             });
         },
       },

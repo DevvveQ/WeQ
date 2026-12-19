@@ -255,6 +255,8 @@ export function formatResetValue(value: unknown, id = ''): string {
   }
   if (typeof value === 'number') {
     if (id === 'logs:logRetentionDays' && value === 0) return '不限时长';
+    if (id === 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB' && value === 0)
+      return '不限大小';
     if (id === 'logs:logCapacityMiB') return historyCapacityLabel(value);
     if (id === 'app-lock:autoLockMinutes' && value === 0) return '不自动锁定';
     if (id === 'update:interval' && value === -1) return '不自动检查';

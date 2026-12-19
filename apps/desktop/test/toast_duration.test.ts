@@ -7,7 +7,18 @@ import { useToast } from '../src/renderer/src/components/Toast.shared';
 
 let close: (() => void) | undefined;
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({
+    toFake: [
+      'setTimeout',
+      'clearTimeout',
+      'setInterval',
+      'clearInterval',
+      'requestAnimationFrame',
+      'cancelAnimationFrame',
+      'Date',
+      'performance',
+    ],
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useToast.setState({ toasts: [], leaving: [], durations: { ...DEFAULT_TOAST_DURATIONS } });
 });
@@ -163,5 +174,65 @@ describe('通知倒计时', () => {
     const revision = toast().timerRevision;
     store.setDurations({ successSeconds: -1, failureSeconds: 5 });
     expect(toast().timerRevision).toBe(revision);
+  });
+
+  it('不使用高频 setInterval，按整秒更新且精确结算暂停剩余毫秒', async () => {
+    const intervalSpy = vi.spyOn(window, 'setInterval');
+    const host = mount();
+    act(() => useToast.getState().push({ tone: 'success', title: '精确计时' }));
+    expect(intervalSpy).not.toHaveBeenCalled();
+    expect(host.querySelector('.weq-toast-timer-text')?.textContent).toBe('将在 3 秒后关闭');
+
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(host.querySelector('.weq-toast-timer-text')?.textContent).toBe('将在 2 秒后关闭');
+
+    // 在 1650ms 处暂停，剩余精确为 1350ms
+    await act(async () => vi.advanceTimersByTimeAsync(650));
+    act(() =>
+      host
+        .querySelector('.weq-toast')!
+        .dispatchEvent(new MouseEvent('mouseover', { bubbles: true })),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    expect(host.querySelector('.weq-toast-timer-text')?.textContent).toBe('已暂停自动关闭');
+
+    act(() =>
+      host
+        .querySelector('.weq-toast')!
+        .dispatchEvent(new MouseEvent('mouseout', { bubbles: true })),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(1300));
+    expect(useToast.getState().leaving).toHaveLength(0);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(useToast.getState().leaving).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(useToast.getState().toasts).toHaveLength(0);
+  });
+
+  it('悬停与键盘焦点同时存在时，仅两者都离开才恢复倒计时', async () => {
+    const host = mount();
+    act(() => useToast.getState().push({ tone: 'success', title: '双暂停' }));
+    const card = host.querySelector('.weq-toast')!;
+    const closeBtn = host.querySelector('button[aria-label="关闭"]')!;
+
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    act(() => {
+      card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      closeBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    // 鼠标离开但按钮仍聚焦 -> 继续暂停
+    act(() => card.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(useToast.getState().toasts).toHaveLength(1);
+    expect(host.querySelector('.weq-toast-timer-text')?.textContent).toBe('已暂停自动关闭');
+
+    // 焦点离开卡片 -> 恢复剩余约 2000ms
+    act(() => closeBtn.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    await act(async () => vi.advanceTimersByTimeAsync(1900));
+    expect(useToast.getState().leaving).toHaveLength(0);
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(useToast.getState().leaving).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(useToast.getState().toasts).toHaveLength(0);
   });
 });

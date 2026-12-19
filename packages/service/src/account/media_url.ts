@@ -753,6 +753,7 @@ export async function downloadUrlToFile(
           options.expectedSize ??
           ((!encoding || encoding === 'identity') && Number.isSafeInteger(length) ? length : 0);
         if (length > maxBytes) {
+          retry = false;
           await res.body.cancel();
           throw new Error('媒体超过大小上限。');
         }
@@ -766,6 +767,7 @@ export async function downloadUrlToFile(
             armTimeout(options.idleTimeoutMs ?? 30_000);
             bytes += chunk.length;
             if (bytes > maxBytes) {
+              retry = false;
               done(new Error('媒体超过大小上限。'));
               return;
             }

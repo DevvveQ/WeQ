@@ -20,6 +20,7 @@
     "./export-checkpoint": "./src/account/export/checkpoint.ts",
     "./assistant-config": "./src/account/assistant_config.ts",
     "./ai-privacy": "./src/common/ai_privacy.ts",
+    "./recognition-priority": "./src/common/recognition_priority.ts",
     "./ocr-models": "./src/common/ocr_models.ts",
     "./ocr-cache": "./src/common/ocr_cache.ts",
     "./group-event-styles": "./src/common/group_event_styles.ts",

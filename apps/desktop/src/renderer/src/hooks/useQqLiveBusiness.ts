@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { client, trpc } from '../trpc/client';
 import { essenceSource, useQQEssence } from '../state/qqEssence';
 import { useStableCallback } from './useStableCallback';
+import type { InputStatusEventWire } from '../../../shared/input_status';
 import type { ReactionEventWire } from '../../../shared/reaction_events';
 import { INPUT_STATUS_MS } from '../../../shared/qq_live_business';
 import type { QQWriteBinding } from './useQQWriteSession';
@@ -12,8 +13,9 @@ export function useQqLiveBusiness(
   peer: string,
   selfUid: string,
   notifyInput: (uid: string, expiresAt: number) => void,
-  recordInput?: (uid: string, expiresAt: number, recorded: boolean, stopped?: boolean) => void,
+  recordInput?: (uid: string, expiresAt: number, stopped?: boolean, recordAtMs?: number) => void,
   onReactionEvent?: (event: ReactionEventWire) => void,
+  onInputStatusRecord?: (event: InputStatusEventWire) => void,
 ) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
@@ -32,6 +34,7 @@ export function useQqLiveBusiness(
   const onInput = useStableCallback(notifyInput);
   const onRecord = useStableCallback(recordInput);
   const onReaction = useStableCallback(onReactionEvent);
+  const onInputRecord = useStableCallback(onInputStatusRecord);
   const queryUtils = useStableCallback(() => utils);
 
   useEffect(() => {
@@ -67,18 +70,20 @@ export function useQqLiveBusiness(
         for (const event of batch.events) {
           switch (event.kind) {
             case 'input-status': {
-              if (event.recorded)
-                void utils.account.inputStatus.history.invalidate({ ...binding, uid: event.uid });
+              if (event.record) onInputRecord?.(event.record);
               if (event.stopped) {
-                if (event.uid !== currentUser())
-                  onRecord?.(event.uid, event.expiresAt, false, true);
+                if (event.uid !== currentUser()) onRecord?.(event.uid, event.expiresAt, true);
                 if (event.uid === activePeer() && typingRef.current?.uid === event.uid)
                   clearTyping();
                 break;
               }
               if (event.expiresAt <= Date.now()) break;
-              if (!event.speaking && event.uid !== currentUser())
-                onRecord?.(event.uid, event.expiresAt, !!event.recorded);
+              if (!event.speaking && event.uid !== currentUser()) {
+                const recordAtMs = event.record
+                  ? Math.max(event.record.at, event.record.endedAt)
+                  : undefined;
+                onRecord?.(event.uid, event.expiresAt, false, recordAtMs);
+              }
               if (event.notify) onInput(event.uid, event.expiresAt);
               if (event.uid !== activePeer()) break;
               clearTimeout(typingExpiry);
@@ -217,6 +222,7 @@ export function useQqLiveBusiness(
     onInput,
     onRecord,
     onReaction,
+    onInputRecord,
   ]);
 
   useEffect(() => {

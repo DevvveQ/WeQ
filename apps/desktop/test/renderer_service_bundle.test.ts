@@ -55,6 +55,25 @@ it('渲染层不从服务端总入口导入运行时值，助手默认参数可�
   ]);
 });
 
+it('识别优先级默认值可独立打入浏览器，不引入服务端总入口', () => {
+  const root = fileURLToPath(new URL('../src/renderer/src', import.meta.url));
+  const result = buildSync({
+    stdin: {
+      contents:
+        "export { DEFAULT_RECOGNITION_PRIORITIES } from '@weq/service/recognition-priority';",
+      resolveDir: root,
+    },
+    bundle: true,
+    platform: 'browser',
+    format: 'esm',
+    write: false,
+    metafile: true,
+  });
+  expect(Object.keys(result.metafile!.inputs).filter((path) => path !== '<stdin>')).toEqual([
+    expect.stringContaining('common/recognition_priority.ts'),
+  ]);
+});
+
 it('AI 隐私策略可独立打入浏览器，不引入服务端总入口', () => {
   const root = fileURLToPath(new URL('../src/renderer/src', import.meta.url));
   const result = buildSync({

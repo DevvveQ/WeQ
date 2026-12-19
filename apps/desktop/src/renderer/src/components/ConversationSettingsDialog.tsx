@@ -35,7 +35,6 @@ import { Card, Row, Toggle } from './settings/controls';
 import { GroupKeywordEditor, type KeywordMember } from './GroupKeywordEditor';
 import { ConversationSettingsFrame } from './ConversationSettingsFrame';
 import { QQConversationControls } from './QQConversationControls';
-import { InputStatusSettings } from './InputStatus';
 import { ConversationNotificationSettings } from './ConversationNotificationSettings';
 import { ConversationDressSettings } from './ConversationDressSettings';
 import type {
@@ -376,9 +375,6 @@ export function ConversationSettingsDialog({
             title={title}
             section={section === 'group-management' ? 'group-management' : 'conversation'}
           />
-          {section === 'qq' && kind === 'c2c' && conv.startsWith('u_') ? (
-            <InputStatusSettings key={conv} uid={conv} />
-          ) : null}
         </div>
       ) : section === 'intentsense' ? (
         <div className="weq-cvs-body-scroll">

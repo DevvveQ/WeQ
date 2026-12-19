@@ -32,9 +32,7 @@ const binding = z.object({
 });
 const shown = new Set<string>();
 export function createMessageNotificationsRouter(
-  resolve: (
-    input: z.infer<typeof binding>,
-  ) => { inputStatus: { settings(uid: string): { system: boolean } } } | undefined,
+  resolve: (input: z.infer<typeof binding>) => unknown,
 ) {
   return router({
     badge: procedure

@@ -148,6 +148,12 @@ export const CLIENT_SETTING_FIELDS = (
       '预览时自动获取原图',
     ],
     [
+      'chat-image-preview',
+      'autoDownloadPreviewOriginalMaxMiB',
+      'auto-download-preview-original-max-mib',
+      '自动获取原图大小上限',
+    ],
+    [
       'conversation-order',
       'keepConversationPositionOnHover',
       'keep-conversation-position-on-hover',
@@ -174,6 +180,12 @@ export const CLIENT_SETTING_FIELDS = (
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
     ['message-content', 'showEmptyMessages', 'show-empty-messages', '显示无正文消息'],
     ['message-content', 'showReactionEvents', 'show-reaction-events', '显示他人表情回应动态'],
+    [
+      'message-content',
+      'showInputStatusEvents',
+      'show-input-status-events',
+      '显示私聊输入状态动态',
+    ],
     ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
     ['message-content', 'showGroupMemberName', 'group-message-name', '显示群消息发送者名称'],
     ['message-content', 'showGroupMemberLevel', 'group-message-level', '显示群成员等级'],
