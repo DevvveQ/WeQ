@@ -28,6 +28,8 @@ vi.mock('../src/renderer/src/components/Toast.shared', () => ({
     select({ push: state.toast }),
 }));
 import { MessageMediaRevealAction } from '../src/renderer/src/components/MessageMediaRevealAction';
+import { messageMediaTarget } from '../src/renderer/src/lib/messageMediaTarget';
+import type { Message } from '../src/renderer/src/im-template/template/types';
 
 const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
 const target: MessageMediaTarget = {
@@ -119,4 +121,77 @@ it('只有存在对应对象才显示按钮，缩略图与封面使用准确名�
   );
   const notReady = await mount(false);
   expect(notReady.host.querySelector('button')).toBeNull();
+});
+
+it('messageMediaTarget 保留图片缩略图地址与视频独立封面定位字段', () => {
+  const base: Message = {
+    id: 'm1',
+    msgId: '1',
+    conversationId: '2',
+    senderId: '3',
+    senderName: 'fixture',
+    createdAt: new Date(1000).toISOString(),
+    text: '',
+    qqElements: [],
+  };
+  const pic = messageMediaTarget({
+    ...base,
+    qqElements: [
+      {
+        type: 'pic',
+        data: {
+          fileName: 'a.jpg',
+          fileToken: 'tok',
+          originalUrl: '/download?spec=0',
+          thumbnailUrl: '/download?spec=198',
+        },
+      },
+    ],
+  });
+  expect(pic?.thumbnailUrl).toBe('/download?spec=198');
+  const picSame = messageMediaTarget({
+    ...base,
+    qqElements: [
+      {
+        type: 'pic',
+        data: {
+          fileName: 'a.jpg',
+          fileToken: 'tok',
+          originalUrl: '/download?spec=0',
+          thumbnailUrl: '/download?spec=0',
+        },
+      },
+    ],
+  });
+  expect(picSame?.thumbnailUrl).toBeUndefined();
+  const video = messageMediaTarget({
+    ...base,
+    qqElements: [
+      {
+        type: 'video',
+        data: {
+          fileName: 'v.mp4',
+          fileToken: 'file-tok',
+          videoToken: 'vid-tok',
+          coverFileName: 'v_0.png',
+        },
+      },
+    ],
+  });
+  expect(video?.coverName).toBe('v_0.png');
+  expect(video?.videoToken).toBe('vid-tok');
+  const legacyVideo = messageMediaTarget({
+    ...base,
+    qqElements: [
+      {
+        type: 'video',
+        data: {
+          fileName: 'v.mp4',
+          fileToken: 'file-tok',
+          channelParams: 'ab'.repeat(16),
+        },
+      },
+    ],
+  });
+  expect(legacyVideo?.coverName).toBe('ab'.repeat(16));
 });

@@ -741,10 +741,29 @@ export async function messageMediaLocations(
       path,
     );
   else if (target.kind === 'pic' || target.kind === 'video') {
-    const thumb = await firstFile([
-      found.thumb,
-      target.kind === 'video' ? services.mediaDownload.cachedFile(target.token, '.jpg') : null,
-    ]);
+    let thumb: string | null = null;
+    if (target.kind === 'pic') {
+      thumb = await firstFile([found.thumb]);
+      if (!thumb && target.thumbnailUrl) {
+        const cachedThumb = await services.mediaDownload
+          .thumbnail?.(target.thumbnailUrl, true)
+          .catch(() => null);
+        thumb = await firstFile([cachedThumb]);
+      }
+    } else {
+      const coverFound =
+        target.coverName && target.coverName !== target.name
+          ? await services.fileSearch
+              .findFile(target.t, target.coverName, 'video')
+              .catch(() => null)
+          : null;
+      thumb = await firstFile([
+        coverFound?.thumb,
+        found.thumb,
+        target.videoToken ? services.mediaDownload.cachedFile(target.videoToken, '.jpg') : null,
+        services.mediaDownload.cachedFile(target.token, '.jpg'),
+      ]);
+    }
     if (thumb) add(target.kind === 'pic' ? 'thumbnail' : 'cover', thumb);
   }
   return locations;

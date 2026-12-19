@@ -9,6 +9,12 @@ export type MessageMediaTarget = {
   sha1?: string;
   fileSize?: number;
   fileThumbLocalPath?: string;
+  /** 官方缩略图地址（如 spec=198/720），仅用于离线定位 WeQ 已缓存的 .thumb 文件。 */
+  thumbnailUrl?: string;
+  /** 视频独立封面文件名或旧版封面 MD5，仅用于离线定位 QQ Video/Thumb。 */
+  coverName?: string;
+  /** 视频封面下载凭据，仅用于离线定位 WeQ 已缓存的 .jpg 封面。 */
+  videoToken?: string;
   /** 文件图片实际已加载的缩略图；只用于复制当前显示内容。 */
   copyImageUrl?: string;
   msgId: string;

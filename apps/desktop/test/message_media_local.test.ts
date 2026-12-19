@@ -390,3 +390,66 @@ it('文件图片只定位已验证的本机缓存，缺失不下载；原消息 
   ).toEqual([expect.objectContaining({ kind: 'thumbnail', path: fwdPath, available: true })]);
   expect(deps.mediaDownload.download).not.toHaveBeenCalled();
 });
+
+it('图片缺少 QQ Thumb 时离线复用 WeQ .thumb 缓存；QQ Thumb 存在时不额外查询', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-pic-thumb-'));
+  const weqThumb = join(state.root, 'official.thumb');
+  const qqThumb = join(state.root, 'qq-thumb.jpg');
+  await writeFile(weqThumb, 'thumb-fixture');
+  await writeFile(qqThumb, 'qq-thumb-fixture');
+  const thumbnailUrl =
+    'https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=fixture&spec=198';
+  const deps = {
+    ...services(),
+    mediaDownload: {
+      ...services().mediaDownload,
+      thumbnail: vi.fn(async (raw: string, localOnly?: boolean) =>
+        raw === thumbnailUrl && localOnly === true ? weqThumb : null,
+      ),
+    },
+  };
+  const selected = { ...target('pic'), thumbnailUrl };
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path: weqThumb, available: true }),
+  ]);
+  expect(deps.mediaDownload.thumbnail).toHaveBeenCalledWith(thumbnailUrl, true);
+  expect(deps.mediaDownload.download).not.toHaveBeenCalled();
+
+  deps.mediaDownload.thumbnail.mockClear();
+  deps.fileSearch.findFile.mockResolvedValue({ source: null, thumb: qqThumb });
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path: qqThumb, available: true }),
+  ]);
+  expect(deps.mediaDownload.thumbnail).not.toHaveBeenCalled();
+});
+
+it('视频封面定位优先检查独立 coverName 与 videoToken 缓存', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-video-cover-'));
+  const coverFromName = join(state.root, 'separate-cover.png');
+  const coverFromToken = join(state.root, 'video-token.jpg');
+  await writeFile(coverFromName, 'cover-name-fixture');
+  await writeFile(coverFromToken, 'cover-token-fixture');
+
+  const deps = services();
+  deps.fileSearch.findFile.mockImplementation(async (_t: number, name: string) => ({
+    source: null,
+    thumb: name === 'cover_0.png' ? coverFromName : null,
+  }));
+  const byCoverName = {
+    ...target('video'),
+    name: 'video.mp4',
+    coverName: 'cover_0.png',
+    videoToken: 'video-token',
+  };
+  expect(await messageMediaLocations(deps as unknown as AccountServices, byCoverName)).toEqual([
+    expect.objectContaining({ kind: 'cover', path: coverFromName, available: true }),
+  ]);
+
+  deps.fileSearch.findFile.mockResolvedValue({ source: null, thumb: null });
+  deps.mediaDownload.cachedFile.mockImplementation((token?: string, ext?: string) =>
+    token === 'video-token' && ext === '.jpg' ? coverFromToken : null,
+  );
+  expect(await messageMediaLocations(deps as unknown as AccountServices, byCoverName)).toEqual([
+    expect.objectContaining({ kind: 'cover', path: coverFromToken, available: true }),
+  ]);
+});

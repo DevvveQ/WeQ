@@ -79,6 +79,21 @@ export function messageMediaTarget(
       : element.type === 'pic' && data.subType === 1
         ? 'emoji'
         : (element.type as MessageMediaTarget['kind']);
+  const originalUrl = typeof data.originalUrl === 'string' ? data.originalUrl : '';
+  const thumbnailUrl =
+    kind === 'pic' &&
+    typeof data.thumbnailUrl === 'string' &&
+    data.thumbnailUrl &&
+    data.thumbnailUrl !== originalUrl
+      ? data.thumbnailUrl
+      : '';
+  const rawCover = typeof data.coverFileName === 'string' ? data.coverFileName : '';
+  const coverHash =
+    typeof data.channelParams === 'string' && /^[a-f0-9]{32}$/i.test(data.channelParams)
+      ? data.channelParams
+      : '';
+  const coverName = kind === 'video' ? rawCover || coverHash : '';
+  const videoToken = kind === 'video' && typeof data.videoToken === 'string' ? data.videoToken : '';
   const contentHash = String(data.contentHash ?? '');
   const md5 =
     String(data.md5 ?? '') ||
@@ -140,6 +155,9 @@ export function messageMediaTarget(
     ...(sha1 ? { sha1 } : {}),
     ...(fileSize !== undefined ? { fileSize } : {}),
     ...(fileThumbLocalPath ? { fileThumbLocalPath } : {}),
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+    ...(coverName ? { coverName } : {}),
+    ...(videoToken ? { videoToken } : {}),
     ...(loadedFileImage?.currentSrc || loadedFileImage?.src
       ? { copyImageUrl: loadedFileImage.currentSrc || loadedFileImage.src }
       : {}),

@@ -132,3 +132,29 @@ it('打开文件不能把缩略图当成原文件，菜单仍可单独定位它'
   expect(state.reveal).toHaveBeenCalledWith('/synthetic/thumb.jpg');
   expect(state.open).not.toHaveBeenCalled();
 });
+
+it('透传图片缩略图地址与视频独立封面定位字段', async () => {
+  const picTarget = {
+    ...input.target,
+    kind: 'pic' as const,
+    thumbnailUrl: 'https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=fixture&spec=198',
+  };
+  await api().messageLocations({ ...input, target: picTarget });
+  expect(state.resolve).toHaveBeenLastCalledWith(
+    state.services,
+    expect.objectContaining({ thumbnailUrl: picTarget.thumbnailUrl }),
+    undefined,
+  );
+  const videoTarget = {
+    ...input.target,
+    kind: 'video' as const,
+    coverName: 'cover_0.png',
+    videoToken: 'video-token',
+  };
+  await api().messageLocations({ ...input, target: videoTarget });
+  expect(state.resolve).toHaveBeenLastCalledWith(
+    state.services,
+    expect.objectContaining({ coverName: 'cover_0.png', videoToken: 'video-token' }),
+    undefined,
+  );
+});
