@@ -1372,6 +1372,9 @@ html[data-theme='dark'] .weq-ge-pending-note {
 
 .weq-ge-collection-search:focus-within {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+}
+
+html[data-theme][data-weq-input-modality='keyboard'] .weq-ge-collection-search:focus-within {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
 }
 
