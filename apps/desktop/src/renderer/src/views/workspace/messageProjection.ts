@@ -9,6 +9,7 @@ import { flashPreviewLabel } from '../../lib/flashShare';
 import { isFlashPhotoPlaceholderText } from '../../lib/flashPhoto';
 import { TipGroupElementType } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
+import { grayTipText } from '@weq/service/gray-tip-text';
 import { seedMessageBubbles, messageBubble } from '../../lib/messageBubbles';
 import type { EmptyMessageKind } from '@weq/service';
 import { EMPTY_MESSAGE_LABELS } from '../../components/EmptyMessageTip.shared';
@@ -694,7 +695,7 @@ export function elementText(element: unknown): string {
     case 'grayTipRevoke':
       return stringField(data, 'recallDisplayText') || '[Message recalled]';
     case 'grayTipPoke':
-      return stringField(data, 'grayTipXmlContent') || stringField(data, 'tipJson') || '[Poke]';
+      return grayTipText(data) || '[Poke]';
     case 'grayTipGroup': {
       if (
         data.groupTipType === TipGroupElementType.KGROUPNAMEMODIFIED ||

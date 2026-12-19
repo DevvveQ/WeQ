@@ -37,6 +37,7 @@
     "./conversation-calendar": "./src/account/conversation_calendar.ts",
     "./conversation-calendar-store": "./src/account/conversation_calendar_store.ts",
     "./message-plain-text": "./src/common/message_plain_text.ts",
+    "./gray-tip-text": "./src/common/gray_tip_text.ts",
     "./message-filter": "./src/account/message_filter.ts",
     "./file-image": "./src/account/file_image.ts",
     "./text-links": "./src/common/text_links.ts",
