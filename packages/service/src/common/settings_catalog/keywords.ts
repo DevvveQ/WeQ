@@ -86,15 +86,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 };
 
 export const SETTINGS_PAGE_ALIASES: Partial<Record<SettingsPageId, readonly string[]>> = {
-  'enhancement-packs': [
-    'AI 功能',
-    '增强功能',
-    '本地模型',
-    '下载全部',
-    '模型下载',
-    '推理引擎',
-    '装扮索引',
-  ],
+  'enhancement-packs': ['增强功能', '本地模型', '下载全部', '模型下载', '推理引擎', '装扮索引'],
   recognition: ['图片识别', '语音识别', '语音转写', 'OCR', 'ASR'],
   appearance: ['外观与布局', '主题与背景', '主题', '窗口外观'],
   global: ['提醒与窗口', '通知', '应用内横幅提醒'],

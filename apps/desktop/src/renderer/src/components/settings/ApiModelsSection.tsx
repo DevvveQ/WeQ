@@ -353,7 +353,7 @@ function ModelThinkingEditor({
 }
 
 /**
- * 设置 → AI → API 模型：在已配置的服务商下添加模型、配置思考格式与档位、
+ * 设置 → AI 配置 → API 模型：在已配置的服务商下添加模型、配置思考格式与档位、
  * 设置默认模型。供应商连接配置在独立的「API 供应商」页。
  */
 export function ApiModelsSection(): ReactElement {

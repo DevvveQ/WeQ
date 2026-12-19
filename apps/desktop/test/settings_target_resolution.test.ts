@@ -36,7 +36,8 @@ describe('设置重构的规范目标与旧入口分流', () => {
       '外观',
       '聊天',
       'QQ',
-      'AI',
+      'AI 配置',
+      'AI 功能',
       '服务',
       '应用',
       '关于',
@@ -71,6 +72,19 @@ describe('设置重构的规范目标与旧入口分流', () => {
       'qq-storage',
       'database-management',
       'diagnostics',
+    ]);
+    expect(settingsGroupFor('api-providers').sections).toEqual([
+      'api-providers',
+      'api-models',
+      'model-usage',
+      'ai-privacy',
+    ]);
+    expect(settingsGroupFor('reply-suggestions').sections).toEqual([
+      'reply-suggestions',
+      'intent-sense',
+      'group-events',
+      'interaction-profile',
+      'weq-assistant',
     ]);
     expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.sections)).not.toContain('qzone');
     expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.sections)).not.toContain('mail');

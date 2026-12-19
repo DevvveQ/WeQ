@@ -48,7 +48,7 @@ function emptyForm(): ProviderForm {
 }
 
 /**
- * 设置 → AI → API 供应商：只管理连接配置（名称、Base URL、密钥、时限），
+ * 设置 → AI 配置 → API 供应商：只管理连接配置（名称、Base URL、密钥、时限），
  * 模型在独立的「API 模型」页配置。
  */
 export function ApiProvidersSection(): ReactElement {

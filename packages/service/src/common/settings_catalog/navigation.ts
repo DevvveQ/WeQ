@@ -139,13 +139,14 @@ export const SETTINGS_GROUPS: Array<{
     ],
   },
   {
-    id: 'ai',
-    label: 'AI',
+    id: 'ai-config',
+    label: 'AI 配置',
+    sections: ['api-providers', 'api-models', 'model-usage', 'ai-privacy'],
+  },
+  {
+    id: 'ai-features',
+    label: 'AI 功能',
     sections: [
-      'api-providers',
-      'api-models',
-      'model-usage',
-      'ai-privacy',
       'reply-suggestions',
       'intent-sense',
       'group-events',

@@ -1451,7 +1451,7 @@ export class GroupEventsService {
 
       const endpoint = this.textEndpoint();
       if (!endpoint) {
-        throw new Error('未配置文本模型，请先在设置 → AI → 群聊事件中选择文本模型。');
+        throw new Error('未配置文本模型，请先在设置 → AI 功能 → 群聊事件中选择文本模型。');
       }
 
       const batches = this.splitBatches(messages);
@@ -2671,7 +2671,7 @@ export class GroupEventsService {
     const imageEndpoint = this.imageEndpoint();
     if (!imageEndpoint) {
       throw new Error(
-        '未配置生图模型，请先在设置 → AI → API 供应商 → 生图模型 中配置，并在设置 → AI → 群聊事件 中选择。',
+        '未配置生图模型，请先在设置 → AI 配置 → API 供应商 → 生图模型 中配置，并在设置 → AI 功能 → 群聊事件 中选择。',
       );
     }
     const textEndpoint = this.textEndpoint();
@@ -2769,7 +2769,7 @@ export class GroupEventsService {
       panels = validated.panels;
       storyboardScene = validated.scene;
     } else if (prepared.events.length) {
-      throw new Error('未配置文本模型，请先在设置 → AI → 群聊事件中选择文本模型。');
+      throw new Error('未配置文本模型，请先在设置 → AI 功能 → 群聊事件中选择文本模型。');
     }
     if (!panels.length) throw new Error('分镜结果为空');
     panels = panels.map((panel) => ({
@@ -2846,7 +2846,7 @@ export class GroupEventsService {
     const imageEndpoint = this.imageEndpoint();
     if (!imageEndpoint) {
       throw new Error(
-        '未配置生图模型，请先在设置 → AI → API 供应商 → 生图模型 中配置，并在设置 → AI → 群聊事件 中选择。',
+        '未配置生图模型，请先在设置 → AI 配置 → API 供应商 → 生图模型 中配置，并在设置 → AI 功能 → 群聊事件 中选择。',
       );
     }
     const store = this.store(groupId);

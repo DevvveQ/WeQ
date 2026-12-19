@@ -9,7 +9,7 @@ import { ApiModelSelect } from './ApiModelSelect';
 import { Card, QueryError, Row, SectionHeader } from './controls';
 import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 
-/** 设置 → AI → 群聊事件：默认文本模型、生图模型与默认漫画风格。 */
+/** 设置 → AI 功能 → 群聊事件：默认文本模型、生图模型与默认漫画风格。 */
 export function GroupEventsSection() {
   const active = useTabActive();
   const status = trpc.settings.groupEvents.getStatus.useQuery(undefined, {

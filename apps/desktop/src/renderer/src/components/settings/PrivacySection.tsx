@@ -67,7 +67,7 @@ export function PrivacySection() {
       <div className="weq-set">
         <Card title="AI 隐私">
           <Row
-            desc="发给外部模型的称呼优先级、好友备注许可与匿名脱敏规则在「AI → AI 隐私」中统一设置。"
+            desc="发给外部模型的称呼优先级、好友备注许可与匿名脱敏规则在「AI 配置 → AI 隐私」中统一设置。"
             control={<AiPrivacySettingsLink />}
           />
         </Card>
