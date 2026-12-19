@@ -1287,7 +1287,7 @@ export function ContactContent({
     category: null,
     intimacy: (
       <ContactRow
-        label="QQ 亲密度"
+        label="密友值"
         value={person.intimacy ? <NumericText>{person.intimacy}</NumericText> : null}
       />
     ),

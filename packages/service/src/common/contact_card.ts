@@ -26,7 +26,7 @@ export const CONTACT_CARD_FIELDS = [
   ['photos', '精选图片', false],
   ['sports', '今日步数', false],
   ['common', '共同关系', false],
-  ['intimacy', 'QQ 亲密度', false],
+  ['intimacy', '密友值', false],
   ['relations', '关系标签', false],
   ['marks', '互动标识摘要', false],
   ['privileges', '已开通特权', true],

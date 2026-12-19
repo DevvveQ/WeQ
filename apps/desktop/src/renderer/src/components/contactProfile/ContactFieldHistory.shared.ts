@@ -29,7 +29,7 @@ export const contactHistoryFieldForLabel: Record<string, string> = {
   能量值: 'energy',
   共同好友: 'commonFriends',
   共同群: 'commonGroups',
-  'QQ 亲密度': 'intimacy',
+  密友值: 'intimacy',
   关系标签: 'relations',
   互动标识: 'marks',
   个性标签: 'labels',
