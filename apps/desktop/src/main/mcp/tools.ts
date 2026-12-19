@@ -28,7 +28,11 @@ import { listSettings } from '@weq/service/settings-catalog';
 import { assertMessageRegexPattern } from '@weq/service/regex-search-pattern';
 import { chatImageFileLocalPath, isChatImageFileTarget } from '@weq/service/message-filter';
 import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
-import { resolveChatFileThumbnail } from '../chat_file_thumbnail';
+import {
+  cachedChatFileThumbnail,
+  chatFileThumbnailCacheIdentity,
+  resolveChatFileThumbnail,
+} from '../chat_file_thumbnail';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { dressKind } from '@weqbot/protocol';
 import { getAppContext, type AccountServices } from '../context/app_context';
@@ -5238,6 +5242,26 @@ export const AI_TOOLS: AiTool[] = [
               ...(svc.fileResource
                 ? { resolveLocalFile: (path: string) => svc.fileResource.resolveLocalFile(path) }
                 : {}),
+              resolveFileThumbnailCache: async (element) => {
+                const cacheDir = toolContext().bootstrap?.userConfig.cacheDir('media');
+                const fileToken = element.data.fileToken;
+                if (!cacheDir || !fileToken) return null;
+                return cachedChatFileThumbnail({
+                  cacheDir,
+                  identity: chatFileThumbnailCacheIdentity({
+                    accountUin: getAppContext().account?.context?.uin,
+                    msgId: String(row.msgId),
+                    fileToken,
+                    fileName: element.data.fileName,
+                  }),
+                  offlineOnly: true,
+                  signal: AbortSignal.timeout(1000),
+                  check: () => {
+                    if (getAppContext().services !== svc) throw new Error('账号已切换');
+                  },
+                  resolveUrl: async () => '',
+                });
+              },
             },
             Number(row.sendTime),
             row.elements,

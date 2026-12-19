@@ -11,7 +11,11 @@
  */
 
 import { POKE_DETAILED_ID, parsePokeParties } from '@weq/codec';
-import { chatImageFileLocalPath, isChatImageFilePreview } from '@weq/service/message-filter';
+import {
+  chatImageFileLocalPath,
+  isChatImageFilePreview,
+  isChatImageFileTarget,
+} from '@weq/service/message-filter';
 import {
   elementToText,
   elementsToText,
@@ -45,6 +49,7 @@ export interface OcrCacheReader {
  *  cycles and keeps this module usable in tests with a stub). */
 export interface MediaLocator {
   resolveLocalFile?(path: string): Promise<string | null>;
+  resolveFileThumbnailCache?(el: Extract<RenderElement, { type: 'file' }>): Promise<string | null>;
   findFile(
     timestamp: number,
     filename: string,
@@ -283,6 +288,7 @@ export function elementAiPayload(el: RenderElement): Record<string, unknown> {
   switch (el.type) {
     case 'file':
       if (isChatImageFilePreview(el)) out.thumbnailDeclared = true;
+      else if (isChatImageFileTarget(el)) out.thumbnailFetchable = true;
       break;
     case 'text':
     case 'at':
@@ -475,13 +481,24 @@ export async function mediaForElement(
     out.fileName = fileName || undefined;
     out.fileSize = num(d.fileSize);
     const imagePath = chatImageFileLocalPath(el);
-    if (imagePath) {
+    const isImageTarget = el.type === 'file' && isChatImageFileTarget(el);
+    if (imagePath || isImageTarget) {
       out.width = num(d.imgWidth);
       out.height = num(d.imgHeight);
       out.widthHeightLabel = out.width && out.height ? `${out.width}×${out.height}` : undefined;
-      if (locator.resolveLocalFile)
-        out.thumbnailPath =
-          (await locator.resolveLocalFile(imagePath).catch(() => null)) ?? undefined;
+    }
+    if (imagePath && locator.resolveLocalFile) {
+      out.thumbnailPath =
+        (await locator.resolveLocalFile(imagePath).catch(() => null)) ?? undefined;
+    }
+    if (
+      !out.thumbnailPath &&
+      el.type === 'file' &&
+      isImageTarget &&
+      locator.resolveFileThumbnailCache
+    ) {
+      out.thumbnailPath =
+        (await locator.resolveFileThumbnailCache(el).catch(() => null)) ?? undefined;
     }
     if (fileName) {
       const hit = await locator.findFile(sendTimeSec, fileName, 'file');

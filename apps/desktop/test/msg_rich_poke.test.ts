@@ -200,4 +200,41 @@ it('文件图片结构化标记不泄露原始路径，媒体详情只返回已�
   expect(
     elementAiPayload({ type: 'file', data: { fileName: 'sample.pdf' } } as RenderElement),
   ).toEqual({});
+
+  // 无 QQ 声明路径但带 fileToken 的文件图片：标记为可补取，不冒充 thumbnailDeclared；
+  // 媒体详情仅读已有本机缩略图缓存，不把缩略图写进 localPath。
+  const tokenOnly = {
+    type: 'file',
+    data: {
+      fileName: 'token-only.png',
+      fileSize: 84,
+      fileToken: 'file-token-2',
+      imgWidth: 1200,
+      imgHeight: 800,
+    },
+  } as RenderElement;
+  expect(elementAiPayload(tokenOnly)).toEqual({ thumbnailFetchable: true });
+  const cacheChecked: string[] = [];
+  const tokenResult = await mediaForElement(
+    {
+      findFile: async () => ({ source: null, thumb: null }),
+      resolveFileThumbnailCache: async (element) => {
+        cacheChecked.push(String(element.data.fileToken ?? ''));
+        return '/synthetic/cache/file-thumb/cached.jpg';
+      },
+    },
+    1,
+    tokenOnly,
+  );
+  expect(cacheChecked).toEqual(['file-token-2']);
+  expect(tokenResult).toMatchObject({
+    kind: 'file',
+    fileName: 'token-only.png',
+    width: 1200,
+    height: 800,
+    widthHeightLabel: '1200×800',
+    thumbnailPath: '/synthetic/cache/file-thumb/cached.jpg',
+    foundLocally: true,
+  });
+  expect(tokenResult?.localPath).toBeUndefined();
 });
