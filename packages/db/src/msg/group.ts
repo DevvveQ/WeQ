@@ -836,16 +836,8 @@ export class GroupMsgDb {
     if (token.length < 8 || token.length > 128) return [];
     const needle = Buffer.from(token, 'utf8');
     const matches: GroupMsg[] = [];
-    let before: { msgSeq: bigint; sendTime: bigint; msgId: bigint } | undefined;
-    for (;;) {
-      const rows = await this.qq.query(
-        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
-          WHERE "40027" = ? AND instr("40800", ?) > 0
-          ${before ? 'AND (COALESCE("40003", 0), "40050", "40001") < (?, ?, ?)' : ''}
-          ORDER BY COALESCE("40003", 0) DESC, "40050" DESC, "40001" DESC LIMIT 50`,
-        [groupCode, needle, ...(before ? [before.msgSeq, before.sendTime, before.msgId] : [])],
-      );
-      if (!rows.length) break;
+    const maxPages = 20;
+    const collect = (rows: SqlRow[]) => {
       const candidates = rows.map(rowToGroupMsg);
       for (const candidate of candidates) {
         if (
@@ -855,6 +847,20 @@ export class GroupMsgDb {
         )
           matches.push(candidate);
       }
+      return candidates;
+    };
+    // 常规序号行沿 (40027, 40003) 复合索引倒序扫描，避免 COALESCE 破坏索引排序。
+    let before: { msgSeq: bigint; sendTime: bigint; msgId: bigint } | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const rows = await this.qq.query(
+        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+          WHERE "40027" = ? AND "40003" > 0 AND instr("40800", ?) > 0
+          ${before ? 'AND ("40003", "40050", "40001") < (?, ?, ?)' : ''}
+          ${ORDER_NEWEST_FIRST} LIMIT 50`,
+        [groupCode, needle, ...(before ? [before.msgSeq, before.sendTime, before.msgId] : [])],
+      );
+      if (!rows.length) break;
+      const candidates = collect(rows);
       if (rows.length < 50) break;
       const last = candidates.at(-1)!;
       const next = { msgSeq: last.msgSeq, sendTime: last.sendTime, msgId: last.msgId };
@@ -866,6 +872,25 @@ export class GroupMsgDb {
       )
         break;
       before = next;
+    }
+    // 补查无有效序号（0 或 NULL）的本地行，保留历史公告样本的命中能力。
+    let unseqBefore: { sendTime: bigint; msgId: bigint } | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const rows = await this.qq.query(
+        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+          WHERE "40027" = ? AND ("40003" = 0 OR "40003" IS NULL) AND instr("40800", ?) > 0
+          ${unseqBefore ? 'AND ("40050", "40001") < (?, ?)' : ''}
+          ORDER BY "40050" DESC, "40001" DESC LIMIT 50`,
+        [groupCode, needle, ...(unseqBefore ? [unseqBefore.sendTime, unseqBefore.msgId] : [])],
+      );
+      if (!rows.length) break;
+      const candidates = collect(rows);
+      if (rows.length < 50) break;
+      const last = candidates.at(-1)!;
+      const next = { sendTime: last.sendTime, msgId: last.msgId };
+      if (unseqBefore && unseqBefore.sendTime === next.sendTime && unseqBefore.msgId === next.msgId)
+        break;
+      unseqBefore = next;
     }
     return matches;
   }

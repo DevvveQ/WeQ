@@ -63,3 +63,9 @@ it('同群候选超过一页时继续查原始正文，不把前页普通文本�
   for (let id = 2; id <= 60; id++) add(id, '777', 1, fid);
   expect((await db.findArkMessages('777', fid)).map((row) => row.msgId)).toEqual([1n]);
 });
+it('有有效序号与无序号的公告原消息都能命中，且常规分页走序号倒序', async () => {
+  const fid = 'f260293a000000001e99d56a5d700600';
+  add(1, '777', 10, JSON.stringify({ meta: { mannounce: { fid } } }));
+  add(80, '777', 10, JSON.stringify({ meta: { mannounce: { fid } } }));
+  expect((await db.findArkMessages('777', fid)).map((row) => row.msgId)).toEqual([80n, 1n]);
+});
