@@ -653,7 +653,7 @@ describe('分级恢复默认', () => {
     expect(preview.items).toContainEqual(
       expect.objectContaining({
         id: 'notification-scopes:recall',
-        defaultValue: { mode: 'all', count: 0, overrides: 0 },
+        defaultValue: { mode: 'selected', count: 0, overrides: 0 },
       }),
     );
     await caller().restore({ ...input, source: preview.source });
@@ -859,6 +859,7 @@ describe('分级恢复默认', () => {
     expect(preview.items.map((item) => item.label)).toEqual([
       '默认聊天模型',
       '默认视觉模型',
+      '图片解读思考强度',
       '默认向量模型',
       '默认上下文窗口',
       '默认最大输出',

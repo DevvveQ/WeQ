@@ -35,15 +35,18 @@ function BooleanRow({
   name,
   label,
   desc,
+  indent,
 }: {
   name: Exclude<keyof DataSaverBehavior, 'dataSaverImageLoading' | 'dataSaverLargeMiB'>;
   label: string;
   desc?: string;
+  indent?: boolean;
 }) {
   return (
     <Row
       label={label}
       desc={desc}
+      indent={indent}
       control={
         <Toggle
           label={label}
@@ -63,6 +66,7 @@ function TransferThreshold() {
   return (
     <Row
       label="大文件暂停阈值"
+      indent
       control={
         <label className="weq-data-saver-limit">
           <input
@@ -138,13 +142,13 @@ export function DataSaverSettings() {
           }
         />
         {preferenceValue('dataSaverMode') === 'auto' ? (
-          <BooleanRow name="dataSaverOnMetered" label="使用流量时自动启用" />
+          <BooleanRow name="dataSaverOnMetered" label="使用流量时自动启用" indent />
         ) : null}
       </Card>
       <Card
         title="图片与媒体"
         icon={<Images size={15} strokeWidth={1.8} />}
-        desc="省流量时仍可读取缓存。"
+        desc="控制省流量开启期间是否仍自动联网获取（开启即允许消耗流量）；本地缓存始终可读。链接预览同时受「消息显示」页开关约束。"
       >
         <Row
           label="聊天图片自动加载"

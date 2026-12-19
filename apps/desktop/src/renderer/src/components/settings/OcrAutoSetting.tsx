@@ -220,14 +220,13 @@ export function OcrAutoSetting() {
         <Row
           settingId="ocr-auto-received-targets"
           label="指定会话收到时自动 OCR"
-          indent
           desc={
             !accountUin || !accountConfigId ? (
               '当前没有打开的账号，暂时无法编辑会话范围。'
             ) : savedIds.size > 0 ? (
-              <NumericText>{`已选择 ${savedIds.size} 个会话，这些会话收到新图片时会立即自动识别并缓存。`}</NumericText>
+              <NumericText>{`已选择 ${savedIds.size} 个会话，这些会话收到新图片时会立即自动识别并缓存（不受上方全局关闭影响）。`}</NumericText>
             ) : (
-              '为重要群聊或私聊单独开启收到图片时立即自动 OCR。'
+              '为重要群聊或私聊单独开启收到图片时立即自动 OCR（不受上方全局关闭影响）。'
             )
           }
           control={
@@ -249,7 +248,11 @@ export function OcrAutoSetting() {
       ) : null}
       <Row
         settingId="ocr-auto-include-stickers"
-        desc="自动 OCR 同时处理聊天中的图片表情；关闭时仅处理普通图片消息。"
+        desc={
+          autoMode === 'off' && savedIds.size === 0
+            ? '自动 OCR 同时处理聊天中的图片表情；当前全局与指定会话均未开启，暂不生效。'
+            : '自动 OCR 同时处理聊天中的图片表情；关闭时仅处理普通图片消息。'
+        }
         control={
           <Toggle
             label="包含图片表情"

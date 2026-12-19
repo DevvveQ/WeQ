@@ -571,3 +571,18 @@ it('恢复设置的移除确认绑定到原触发器，账号关闭后也只移�
     fixtureDb(path).prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all(),
   ).toContainEqual({ name: 'unrelated' });
 });
+
+it('防撤回关闭或不在保护范围时不触发撤回通知', async () => {
+  const f = fixture(() => true, false, false, false, {
+    mode: 'selected',
+    targets: [],
+    notifyTargets: ['group:123456'],
+  });
+  f.service.startMonitor();
+  await turn();
+  fixtureDb(f.path).exec(
+    "INSERT INTO weq_recall_log VALUES (10,'123456','group','u_sender','u_revoker',1,10,NULL)",
+  );
+  await poll();
+  expect(f.notify).not.toHaveBeenCalled();
+});

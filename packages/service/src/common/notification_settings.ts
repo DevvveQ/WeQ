@@ -297,7 +297,7 @@ export function resolveRecallNotificationScope(
   if (records?.recall != null) return normalizeNotificationScope(records.recall);
   if (legacyNotifyTargets?.length)
     return normalizeNotificationScope({ mode: 'selected', targets: legacyNotifyTargets });
-  return { mode: 'all', targets: [] };
+  return { mode: 'selected', targets: [] };
 }
 
 export function hasRecallNotificationCandidates(

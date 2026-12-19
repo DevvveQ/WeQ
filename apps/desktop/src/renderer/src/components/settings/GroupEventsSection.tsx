@@ -52,7 +52,7 @@ export function GroupEventsSection() {
 
   return (
     <div className="weq-set">
-      <SectionHeader title="群聊事件" page="group-events" />
+      <SectionHeader title="群聊事件" page="group-events" pageReset />
       {status.error ? (
         <QueryError
           message={status.error.message}
@@ -61,7 +61,11 @@ export function GroupEventsSection() {
           onRetry={() => void status.refetch()}
         />
       ) : null}
-      <Card title="模型与风格" icon={<Settings2 size={15} strokeWidth={1.8} />}>
+      <Card
+        title="模型与风格"
+        resetId="group-events-model"
+        icon={<Settings2 size={15} strokeWidth={1.8} />}
+      >
         <Row
           settingId="group-events-text-model"
           label="文本模型"

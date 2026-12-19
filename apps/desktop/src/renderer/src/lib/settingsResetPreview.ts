@@ -69,7 +69,6 @@ const selections = new Set([
   'typing:selection',
   'recall-scope:targets',
   'recall-scope:notify-targets',
-  'recall-notifications:notify-targets',
   'ocr-online:autoReceivedTargets',
 ]);
 
@@ -432,7 +431,7 @@ export function describeSettingsReset(
         ['allowRemarkInSuggestions', '推荐回复使用备注'],
         ['allowRemarkInGroupEvents', '群聊事件与漫画使用备注'],
         ['comicDefaultAnonymous', '生成漫画默认匿名'],
-        ['anonymizeGroupEvents', '整理群聊事件时也替换称呼'],
+        ['anonymizeGroupEvents', '整理群聊事件时替换称呼'],
       ],
       (key, value) =>
         key === 'groupNamePriority'

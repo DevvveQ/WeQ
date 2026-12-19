@@ -24,9 +24,9 @@ const groups = [
   {
     label: '群消息发送者',
     options: [
-      ['showGroupMemberName', 'group-message-name', '昵称或备注'],
+      ['showGroupMemberName', 'group-message-name', '发送者名称'],
       ['showGroupMemberLevel', 'group-message-level', '等级'],
-      ['showGroupMemberTitle', 'group-message-title', '头衔或身份'],
+      ['showGroupMemberTitle', 'group-message-title', '头衔与身份'],
     ],
   },
   {
@@ -88,12 +88,7 @@ export function MessageDisplayOptions() {
         {renderGroup(groups[1])}
         {renderGroup(groups[2])}
       </Card>
-      <Card
-        title="消息外观"
-        icon={<Monitor size={15} />}
-        settingId="custom-message-display"
-        resetId="message-content"
-      >
+      <Card title="消息外观" icon={<Monitor size={15} />} settingId="custom-message-display">
         {renderGroup(groups[0])}
         <Row
           settingId="animate-inline-faces"

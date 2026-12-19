@@ -100,11 +100,11 @@ export function AiPrivacySection() {
           }
         />
         <Row
-          label="整理群聊事件时也替换称呼"
+          label="整理群聊事件时替换称呼"
           desc="开启后，发给文本模型前先将参与者与已知称呼替换为代号，返回结果后再在本机还原展示名。"
           control={
             <Toggle
-              label="整理群聊事件时也替换称呼"
+              label="整理群聊事件时替换称呼"
               checked={policy?.anonymizeGroupEvents === true}
               disabled={disabled}
               onChange={(anonymizeGroupEvents) => patch({ anonymizeGroupEvents })}

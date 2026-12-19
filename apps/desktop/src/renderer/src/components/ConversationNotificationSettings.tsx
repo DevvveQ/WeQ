@@ -96,7 +96,9 @@ export function ConversationNotificationSettings({
     if (!policy.ready) return '全局：正在读取…';
     const value = notificationMethodOf(policy.events[event]);
     const option = NOTIFICATION_METHODS.find((item) => item.value === value);
-    return `全局：${(option ?? NOTIFICATION_METHODS[0]).label}`;
+    return value === 'off'
+      ? `全局：${(option ?? NOTIFICATION_METHODS[0]).label}（开启后暂不会弹出）`
+      : `全局：${(option ?? NOTIFICATION_METHODS[0]).label}`;
   }
 
   async function save(

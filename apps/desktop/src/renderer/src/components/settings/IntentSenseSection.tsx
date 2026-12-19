@@ -140,19 +140,21 @@ export function IntentSenseSection() {
             settingId="intent-advanced"
             icon={<Eye size={15} strokeWidth={1.8} />}
           >
-            <Row
-              settingId="intent-loading-animation"
-              desc="关闭后，自动分析有结果时才显示胶囊。"
-              control={
-                <Toggle
-                  label="自动分析时显示胶囊动画"
-                  checked={s?.loadingAnimation !== false}
-                  indeterminate={!s}
-                  disabled={disabled || inactive}
-                  onChange={(loadingAnimation) => void patch({ loadingAnimation })}
-                />
-              }
-            />
+            {s?.analysisMode !== 'manual' ? (
+              <Row
+                settingId="intent-loading-animation"
+                desc="关闭后，自动分析有结果时才显示胶囊。"
+                control={
+                  <Toggle
+                    label="自动分析时显示胶囊动画"
+                    checked={s?.loadingAnimation !== false}
+                    indeterminate={!s}
+                    disabled={disabled || inactive}
+                    onChange={(loadingAnimation) => void patch({ loadingAnimation })}
+                  />
+                }
+              />
+            ) : null}
             <Row
               settingId="intent-persistent-display"
               control={
@@ -206,7 +208,7 @@ export function IntentSenseSection() {
                   data-danger="outline"
                   type="button"
                   className="weq-set-btn"
-                  disabled={disabled || inactive || !hasAccount || clearCache.isLoading}
+                  disabled={disabled || !hasAccount || clearCache.isLoading}
                   onClick={() => void onClearCache()}
                 >
                   <RotateCcw size={14} />

@@ -4,6 +4,7 @@ import { z } from 'zod/v3';
 import {
   DEFAULT_ANTI_RECALL_CONFIG,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_GROUP_EVENTS_CONFIG,
   DEFAULT_INTENT_SENSE_CONFIG,
   mergeAssistantConfig,
 } from '@weq/service';
@@ -31,6 +32,7 @@ import {
 } from '../../log_retention';
 import { sharedSettingsRouter, sharedMailPreferences } from './shared_settings';
 import { isIntentModelDownloading, sharedIntentStatus } from './intent_sense';
+import { normalizeSharedGroupEventsPreferences } from '@weq/service/shared-preferences';
 import { sharedAntiRecallStatus } from './anti_recall';
 import { inspectRecallReset } from '../recall_reset';
 import { clientStateRouter } from './client_state';
@@ -305,6 +307,15 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     () => b.setDefaultVisionModel({ ref: defaults.agentLab.defaultVisionModel }),
   );
   bind(
+    'api-default:vision-effort',
+    current.agentLab.defaultVisionReasoningEffort,
+    defaults.agentLab.defaultVisionReasoningEffort,
+    () =>
+      b.setDefaultVisionReasoningEffort({
+        effort: defaults.agentLab.defaultVisionReasoningEffort,
+      }),
+  );
+  bind(
     'api-default:embedding-model',
     current.agentLab.defaultEmbeddingModel,
     defaults.agentLab.defaultEmbeddingModel,
@@ -328,6 +339,47 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         defaultMaxOutputTokens: defaults.agentLab.defaultMaxOutputTokens,
       }),
   );
+  if (selected.has('group-events-model')) {
+    const groupEvents = normalizeSharedGroupEventsPreferences(
+      config.getSharedPreference('groupEvents'),
+    );
+    bind(
+      'group-events-model:textProviderRef',
+      groupEvents.textProviderRef,
+      DEFAULT_GROUP_EVENTS_CONFIG.textProviderRef,
+      () =>
+        shared.groupEvents.setConfig({
+          textProviderRef: DEFAULT_GROUP_EVENTS_CONFIG.textProviderRef,
+        }),
+    );
+    bind(
+      'group-events-model:imageProviderId',
+      groupEvents.imageProviderId,
+      DEFAULT_GROUP_EVENTS_CONFIG.imageProviderId,
+      () =>
+        shared.groupEvents.setConfig({
+          imageProviderId: DEFAULT_GROUP_EVENTS_CONFIG.imageProviderId,
+        }),
+    );
+    bind(
+      'group-events-model:comicStyle',
+      groupEvents.comicStyle,
+      DEFAULT_GROUP_EVENTS_CONFIG.comicStyle,
+      () =>
+        shared.groupEvents.setConfig({
+          comicStyle: DEFAULT_GROUP_EVENTS_CONFIG.comicStyle,
+        }),
+    );
+    bind(
+      'group-events-model:customStylePrompt',
+      groupEvents.customStylePrompt,
+      DEFAULT_GROUP_EVENTS_CONFIG.customStylePrompt,
+      () =>
+        shared.groupEvents.setConfig({
+          customStylePrompt: DEFAULT_GROUP_EVENTS_CONFIG.customStylePrompt,
+        }),
+    );
+  }
   if (selected.has('assistant-config')) {
     const assistant = shared.assistant;
     const { mcpServers: _mcp, ...defaultConfig } = mergeAssistantConfig({}, {});
@@ -470,7 +522,10 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
 
   if (!ctx.authorize) {
     const u = updateRouter.createCaller(ctx);
-    bind('web:enabled', undefined, false, () => r.setWebEnabled({ enabled: false }));
+    if (selected.has('web')) {
+      const web = await r.webStatus();
+      bind('web:enabled', web.enabled, false, () => r.setWebEnabled({ enabled: false }));
+    }
 
     if (selected.has('remote')) {
       const remote = await r.status();
@@ -576,9 +631,6 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     bind('navigation-badges:unread', mail.showUnread, true, async () => {
       await shared.mail.patch({ showUnread: true });
     });
-    bind('mail:unread', mail.showUnread, true, async () => {
-      await shared.mail.patch({ showUnread: true });
-    });
     bind(
       'mail:poll-interval',
       mailPollIntervalMinutes(mail.pollIntervalMinutes),
@@ -587,7 +639,7 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         await shared.mail.patch({ pollIntervalMinutes: DEFAULT_MAIL_POLL_INTERVAL_MINUTES });
       },
     );
-    if (selected.has('recall-scope') || selected.has('recall-notifications')) {
+    if (selected.has('recall-scope')) {
       const recall = await sharedAntiRecallStatus();
       bind(
         'recall-scope:method',
@@ -602,10 +654,6 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
       if (services)
         bind('recall-scope:targets', recall.targets, [], async () =>
           services.antiRecall.setTargets([]),
-        );
-      if (services)
-        bind('recall-notifications:notify-targets', recall.notifyTargets, [], async () =>
-          services.antiRecall.setNotify({ targets: [] }),
         );
     }
   }
@@ -649,10 +697,8 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
 async function preview(ctx: RpcContext, input: SettingsResetTarget) {
   const accountCards = new Set([
     'recall-scope',
-    'recall-notifications',
     'typing',
     'notification-scopes',
-    'notification-events',
     'onebot',
     'ocr-online',
   ]);
@@ -674,12 +720,6 @@ async function preview(ctx: RpcContext, input: SettingsResetTarget) {
       selected.has(entry.card) &&
       (!ctx.host?.remoteClient || entry.id !== 'call-content:systemAudio'),
   );
-  // 运行开关以实际状态为准，不凭配置猜测。
-  if (!ctx.authorize)
-    for (const entry of all) {
-      if (entry.id === 'web:enabled')
-        entry.current = (await remoteRouter.createCaller(ctx).webStatus()).enabled;
-    }
   if (usesAccount && source !== identity())
     throw new Error('账号或数据源已切换，请重新读取恢复范围');
   const logPolicy = selected.has('logs')

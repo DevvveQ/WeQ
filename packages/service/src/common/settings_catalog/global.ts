@@ -171,21 +171,15 @@ export function globalSettingsDefaults(
         if (current?.[key] !== undefined)
           Object.assign(result, { [key]: structuredClone(current[key]) });
     };
-    if (!groups.has('startup'))
-      retain(['startupPage', 'windowCloseBehavior', 'windowsStyleControls', 'exportSaveMode']);
+    if (!groups.has('startup')) retain(['startupPage', 'windowCloseBehavior', 'exportSaveMode']);
     if (!groups.has('accountPreferences'))
-      retain([
-        'qqCapabilityMode',
-        'qqSigningMode',
-        'autoAttachQq',
-        'qqClientSyncEnabled',
-        'qqLiveMessagesEnabled',
-        'typingStatus',
-      ]);
+      retain(['qqCapabilityMode', 'ptLoginCredentialsEnabled', 'qqSigningMode', 'typingStatus']);
     for (const key of ['mcp', 'oneBotByUin', 'ssePush'] as const)
       if (groups.has('services')) Object.assign(result, { [key]: structuredClone(defaults[key]) });
       else retain([key]);
-    retain(['externalRkey']);
+    if (groups.has('services') || groups.has('api'))
+      Object.assign(result, { externalRkey: structuredClone(defaults.externalRkey) });
+    else retain(['externalRkey']);
     const providers = groups.has('api') ? undefined : result.agentLab?.providers;
     const models = groups.has('api') ? undefined : result.agentLab?.models;
     result.agentLab = {

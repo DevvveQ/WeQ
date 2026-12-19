@@ -1227,7 +1227,6 @@ export const bootstrapRouter = router({
     .input(z.object({ enabled: z.boolean() }).strict())
     .mutation(({ input }) => {
       requireBootstrap().userConfig.setSettings({
-        restrictedModeBannerEnabled: input.enabled,
         notificationEvents: { runtime: { banner: input.enabled } },
       });
       return true;
@@ -1355,15 +1354,9 @@ export const bootstrapRouter = router({
   resetNotificationEvents: procedure.mutation(() => {
     const config = requireBootstrap().userConfig;
     const next = normalizeNotificationEvents(undefined);
-    config.setSettings({
-      notificationEvents: next,
-      restrictedModeBannerEnabled: next.runtime.banner,
-      suppressDbDamageReminder: false,
-    });
+    config.setSettings({ notificationEvents: next });
     const mailEnabled = next.mail.banner || next.mail.system;
-    config.patchSharedPreference('mail', { mailNotifications: mailEnabled });
     const notifyEnabled = next.recall.banner || next.recall.system;
-    config.patchSharedPreference('antiRecall', { notifyEnabled });
     const services = getAppContext().services;
     void services?.mail.setNotifications(mailEnabled).catch(() => {});
     services?.antiRecall.setNotify({ enabled: notifyEnabled });
@@ -1378,20 +1371,12 @@ export const bootstrapRouter = router({
     const services = getAppContext().services;
     if (input.events.includes('mail')) {
       const enabled = next.mail.banner || next.mail.system;
-      config.patchSharedPreference('mail', { mailNotifications: enabled });
       void services?.mail.setNotifications(enabled).catch(() => {});
     }
     if (input.events.includes('recall')) {
       const enabled = next.recall.banner || next.recall.system;
-      if (services) services.antiRecall.setNotify({ enabled });
-      else config.patchSharedPreference('antiRecall', { notifyEnabled: enabled });
+      services?.antiRecall.setNotify({ enabled });
     }
-    if (input.events.includes('runtime'))
-      config.setSettings({ restrictedModeBannerEnabled: next.runtime.banner });
-    if (input.events.includes('databaseDamage'))
-      config.setSettings({
-        suppressDbDamageReminder: !next.databaseDamage.banner && !next.databaseDamage.system,
-      });
     return next;
   }),
 
@@ -1537,7 +1522,6 @@ export const bootstrapRouter = router({
     .input(z.object({ suppressed: z.boolean() }))
     .mutation(({ input }) => {
       requireBootstrap().userConfig.setSettings({
-        suppressDbDamageReminder: input.suppressed,
         notificationEvents: {
           databaseDamage: {
             banner: !input.suppressed,

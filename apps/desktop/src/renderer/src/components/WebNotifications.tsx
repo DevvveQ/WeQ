@@ -63,13 +63,12 @@ export function WebNotifications() {
             return;
           const hide = useAppLock.getState().locked || preferenceValue('privacyMode');
           const { banner, ...baseNotice } = notice;
-          const systemCopy =
-            !hide || event === 'mail'
-              ? baseNotice
-              : {
-                  ...baseNotice,
-                  ...(event === 'recall' ? PRIVATE_RECALL_NOTICE : PRIVATE_MESSAGE_NOTICE),
-                };
+          const systemCopy = !hide
+            ? baseNotice
+            : {
+                ...baseNotice,
+                ...(event === 'recall' ? PRIVATE_RECALL_NOTICE : PRIVATE_MESSAGE_NOTICE),
+              };
           const bannerCopy = !hide && banner ? banner : systemCopy;
           const recallKey =
             event === 'recall' && notice.target?.msgId
@@ -144,7 +143,7 @@ export function WebNotifications() {
                     seq: messageReadTarget.seq,
                   }
                 : undefined,
-              containsPrivateContent: !hide && event !== 'mail',
+              containsPrivateContent: !hide,
             });
         },
       },

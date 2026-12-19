@@ -50,7 +50,7 @@ export function QqStatusReminderSettings() {
       <Row
         settingId="qq-online-notification"
         label="在线能力受限时通知"
-        desc="QQ 在线能力就绪后再次受限时，通过选定的方式提醒。"
+        desc="QQ 在线能力就绪后再次受限时，通过选定的方式提醒（与「通知与提醒 → 功能受限或运行异常」共用）。"
         control={<NotificationMethodSelect event="runtime" />}
       />
     </Card>

@@ -717,7 +717,7 @@ export function ApiModelsSection(): ReactElement {
       <SectionHeader page="api-models" title="API 模型" />
 
       <Card
-        title="默认模型"
+        title="默认模型与容量"
         resetId="api-default"
         icon={<Sparkles size={15} strokeWidth={1.8} />}
         settingId="llm-default-model"

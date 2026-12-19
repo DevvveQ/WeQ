@@ -475,12 +475,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['ocr-recognition-priority', '图片文字识别优先使用'],
       ['voice-recognition-priority', '语音转写优先使用'],
       ['ocr-online-concurrency', '识别并发'],
-      ['voice-online-concurrency', '转录并发'],
+      ['voice-online-concurrency', '转写并发'],
     ] as const
   ).map(
     ([id, label]): ItemRedirect => ({
       id,
       label,
+      aliases: id === 'voice-online-concurrency' ? ['转录并发'] : undefined,
       section: 'recognition',
       from: ['recognition', 'voice', 'ocr'],
     }),
@@ -683,6 +684,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     section: 'api-models',
     label: '默认视觉模型',
     aliases: ['图片分析模型'],
+    from: ['api-models', 'agentlab'],
+  },
+  {
+    id: 'llm-default-vision-effort',
+    section: 'api-models',
+    label: '图片解读思考强度',
+    aliases: ['视觉思考强度', '图片思考强度'],
     from: ['api-models', 'agentlab'],
   },
   {
@@ -1212,6 +1220,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['message-time', '显示发送时间', '显示发送时间（精确到秒）'],
       [
         'group-message-name',
+        '发送者名称',
         '昵称或备注',
         '显示群消息发送者名称',
         '显示群成员昵称',

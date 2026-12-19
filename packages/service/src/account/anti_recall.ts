@@ -337,6 +337,9 @@ export class AntiRecallService {
       this.deliveredRecalls.delete(this.deliveredRecalls.values().next().value!);
     this.opts.onObservedRecall?.(event);
     if (!this.notificationsEnabled(this.config)) return;
+    // 撤回提醒要求保护范围与通知范围分别允许（dataline 按 c2c 保护规则核对）。
+    const protectedKind = event.kind === 'dataline' ? 'c2c' : event.kind;
+    if (!this.protects(protectedKind, event.conv)) return;
     const matched = this.opts.shouldNotify
       ? this.opts.shouldNotify(event, this.config)
       : this.config.notifyTargets.includes(notifyKey(event.kind, event.conv));
@@ -959,10 +962,7 @@ export class AntiRecallService {
   private async drainRecalls(reads: AbortController): Promise<void> {
     if (!this.monitorCurrent(reads)) return;
     const config = this.config;
-    const hasTargets = this.opts.hasNotificationTargets
-      ? this.opts.hasNotificationTargets(config)
-      : config.notifyTargets.length > 0;
-    if (!config.enabled && (!hasTargets || !this.notificationsEnabled(config))) return;
+    if (!config.enabled) return;
     if (this.recallBaseline) await this.recallBaseline;
     if (!this.monitorCurrent(reads)) return;
     // 只读包装复用账号连接；close 会关闭同库其他读者的 native 缓存。

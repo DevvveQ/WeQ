@@ -255,7 +255,6 @@ export function ApiProvidersSection(): ReactElement {
 
       <Card
         title="服务商"
-        resetId="api-default"
         icon={<Server size={15} strokeWidth={1.8} />}
         settingId="llm-providers"
         action={

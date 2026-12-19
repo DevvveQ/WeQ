@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react';
 import type { RecognitionPriority } from '@weq/service';
+import { DEFAULT_APP_SETTINGS } from '@weq/service';
 import { AudioLines, Package, ScanText } from 'lucide-react';
 import { Card, Row, SectionHeader } from './controls';
 import { SegmentedControl } from '../SegmentedControl';
@@ -53,7 +54,12 @@ function RecognitionPrioritySetting({ kind }: { kind: 'ocr' | 'voice' }) {
         control={
           <SegmentedControl<RecognitionPriority>
             label={label}
-            value={value ?? (kind === 'ocr' ? 'qq' : 'local')}
+            value={
+              value ??
+              (kind === 'ocr'
+                ? DEFAULT_APP_SETTINGS.ocr.priority
+                : DEFAULT_APP_SETTINGS.voiceTranscribe.priority)
+            }
             disabled={!settings.data || save.isLoading}
             options={[
               { value: 'local', label: '本地模型' },

@@ -27,6 +27,7 @@ import {
 import type { AssistantConfig } from '../account/assistant';
 import { DEFAULT_ASSISTANT_CONFIG } from '../account/assistant';
 import { RETIRED_ASSISTANT_PARAMETERS } from '../account/assistant_config';
+import { isComicStyleId } from '../common/group_event_styles';
 
 export type WeqAppBackupSettings = Omit<
   AppSettings,
@@ -242,6 +243,34 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
       fail(`sharedPreferences.${key}`);
     validateWeqAccountPreference(file, group);
   }
+  if (groups.groupEvents !== undefined) {
+    const groupEvents = fields(
+      groups.groupEvents,
+      'sharedPreferences.groupEvents',
+      [],
+      ['textProviderRef', 'imageProviderId', 'imageProviderRef', 'comicStyle', 'customStylePrompt'],
+    );
+    for (const refKey of ['textProviderRef', 'imageProviderRef'] as const) {
+      const rawRef = groupEvents[refKey];
+      if (rawRef === undefined || (refKey === 'imageProviderRef' && rawRef === null)) continue;
+      const where = `sharedPreferences.groupEvents.${refKey}`;
+      const ref = record(rawRef, where);
+      if (ref.useDefault === true) fields(ref, where, ['useDefault']);
+      else {
+        fields(ref, where, ['providerId', 'model']);
+        strings(ref, where, ['providerId', 'model']);
+      }
+    }
+    if (groupEvents.imageProviderId !== undefined && groupEvents.imageProviderId !== null)
+      string(groupEvents.imageProviderId, 'sharedPreferences.groupEvents.imageProviderId', true);
+    if (groupEvents.comicStyle !== undefined && !isComicStyleId(groupEvents.comicStyle))
+      fail('sharedPreferences.groupEvents.comicStyle');
+    if (groupEvents.customStylePrompt !== undefined) {
+      string(groupEvents.customStylePrompt, 'sharedPreferences.groupEvents.customStylePrompt');
+      if (groupEvents.customStylePrompt.length > 300)
+        fail('sharedPreferences.groupEvents.customStylePrompt');
+    }
+  }
   if (groups.mail !== undefined) {
     const mail = fields(
       groups.mail,
@@ -394,7 +423,25 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     )
       number(choice, `${path}.choice`, 1, 0xffff);
   }
-  const ocr = rawOcr === undefined ? undefined : record(rawOcr, 'settings.ocr');
+  const ocr =
+    rawOcr === undefined
+      ? undefined
+      : fields(
+          rawOcr,
+          'settings.ocr',
+          [],
+          [
+            'priority',
+            'modelId',
+            'filterModelId',
+            'prefilterEnabled',
+            'autoDownloadOriginal',
+            'onlineConcurrency',
+            'autoMode',
+            'autoIncludeStickers',
+            'autoReceivedTargets',
+          ],
+        );
   if (ocr !== undefined) {
     const { autoReceivedTargets: _targets, ...ocrScalars } = ocr;
     const { autoReceivedTargets: _defaultTargets, ...defaultOcrScalars } = DEFAULT_APP_SETTINGS.ocr;
@@ -591,18 +638,12 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     const path = 'settings.ocr.autoReceivedTargets';
     if (!Array.isArray(ocr.autoReceivedTargets)) fail(path);
     ocr.autoReceivedTargets.forEach((item, index) => {
-      const target = record(item, `${path}[${index}]`);
-      if (
-        typeof target.accountUin !== 'string' ||
-        !target.accountUin ||
-        typeof target.accountConfigId !== 'string' ||
-        !target.accountConfigId ||
-        (target.kind !== 'c2c' && target.kind !== 'group') ||
-        typeof target.id !== 'string' ||
-        !target.id ||
-        typeof target.name !== 'string'
-      )
-        fail(`${path}[${index}]`);
+      const where = `${path}[${index}]`;
+      const target = fields(item, where, ['accountUin', 'accountConfigId', 'kind', 'id', 'name']);
+      for (const key of ['accountUin', 'accountConfigId', 'id'])
+        string(target[key], `${where}.${key}`, true);
+      if (target.kind !== 'c2c' && target.kind !== 'group') fail(`${where}.kind`);
+      string(target.name, `${where}.name`);
     });
   }
   for (const [key, config] of [

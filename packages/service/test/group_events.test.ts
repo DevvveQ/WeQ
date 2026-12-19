@@ -14,6 +14,7 @@ import {
   GROUP_EVENTS_MAX_COMIC_EVENTS,
   normalizeGroupEventsConfig,
 } from '../src/account/group_events';
+import { updateTransferPolicy } from '../src/common/transfer_policy';
 
 const PNG_BASE64 = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -1545,5 +1546,50 @@ describe('AI 隐私策略接入群聊事件与漫画', () => {
     expect(JSON.stringify(storyboardCall?.body)).not.toContain('私密备注艾');
     expect(JSON.stringify(storyboardCall?.body)).not.toContain('小艾');
     expect(JSON.stringify(storyboardCall?.body)).not.toContain('Alice');
+  });
+
+  it('省流量模式暂停自动联网 AI 时跳过自动整理与自动漫画', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'weq-group-events-saver-'));
+    const nowSec = 1_800_000_000;
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '讨论一下方案', nowSec - 60)],
+    });
+    const service = new GroupEventsService(harness.session, dir, {
+      now: () => nowSec * 1000,
+      resolveEndpoint: () => ({
+        baseUrl: 'https://text.invalid/v1',
+        apiKey: 'synthetic',
+        model: 'text-model',
+        feature: 'group-events-analysis',
+      }),
+      resolveImageEndpoint: () => ({
+        baseUrl: 'https://image.invalid/v1',
+        apiKey: 'synthetic',
+        model: 'image-model',
+        feature: 'group-comic-image',
+      }),
+    });
+    await configureModels(service);
+    await service.setGroupSettings(GROUP_A, {
+      enabled: true,
+      autoAnalyze: true,
+      autoComic: true,
+    });
+    updateTransferPolicy(
+      'always',
+      { state: 'unrestricted', constrained: false, metered: false, source: 'test' },
+      { dataSaverPauseAi: true },
+    );
+    try {
+      expect(service.onEnterGroup(GROUP_A)).toEqual({ started: false });
+      expect(harness.calls).toHaveLength(0);
+    } finally {
+      updateTransferPolicy(
+        'auto',
+        { state: 'unrestricted', constrained: false, metered: false, source: 'test' },
+        { dataSaverPauseAi: true },
+      );
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

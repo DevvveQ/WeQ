@@ -10,7 +10,7 @@ export function RecognitionConcurrencySetting({ kind }: { kind: 'ocr' | 'voice' 
   const mutation = trpc.bootstrap.setRecognitionConcurrency.useMutation();
   const utils = trpc.useUtils();
   const [error, setError] = useState<string | null>(null);
-  const label = kind === 'ocr' ? '识别并发' : '转录并发';
+  const label = kind === 'ocr' ? '识别并发' : '转写并发';
   const value =
     (kind === 'ocr' ? settings.data?.ocr : settings.data?.voiceTranscribe)?.onlineConcurrency ?? 5;
 

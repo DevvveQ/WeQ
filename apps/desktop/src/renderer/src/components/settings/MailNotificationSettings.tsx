@@ -3,7 +3,7 @@ import { trpc } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { Row, Toggle, QueryError } from './controls';
 
-export function MailNotificationSettings({ kind }: { kind: 'notifications' | 'unread' }) {
+export function MailNotificationSettings({ kind: _kind }: { kind: 'unread' }) {
   const active = useTabActive();
   const query = trpc.settings.mail.get.useQuery(undefined, {
     enabled: active,
@@ -14,26 +14,22 @@ export function MailNotificationSettings({ kind }: { kind: 'notifications' | 'un
   const utils = trpc.useUtils();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const unread = kind === 'unread';
-  const label = unread ? '邮箱导航未读角标' : '新邮件提醒';
+  const label = '邮箱导航未读角标';
   return (
     <>
       <Row
-        settingId={unread ? 'mail-unread-badge' : 'mail-banner'}
+        settingId="mail-unread-badge"
         label={label}
-        desc={unread ? undefined : '控制新邮件横幅和系统通知；关闭后仍按查询间隔更新未读状态。'}
         control={
           <Toggle
             label={label}
-            checked={
-              unread ? (query.data?.showUnread ?? true) : (query.data?.notifications ?? false)
-            }
+            checked={query.data?.showUnread ?? true}
             disabled={!query.data || Boolean(query.error) || saving}
             onChange={(enabled) => {
               setError('');
               setSaving(true);
               void mutation
-                .mutateAsync(unread ? { showUnread: enabled } : { notifications: enabled })
+                .mutateAsync({ showUnread: enabled })
                 .then(() => utils.settings.mail.get.invalidate())
                 .catch((reason: unknown) =>
                   setError(reason instanceof Error ? reason.message : String(reason)),

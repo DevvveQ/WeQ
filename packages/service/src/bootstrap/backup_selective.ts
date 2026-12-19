@@ -143,7 +143,7 @@ export function snapshotSelectiveSettings(settings: AppSettings, selection: WeqS
     });
     Object.assign(
       outShared,
-      backupPick(shared, ['intent', 'antiRecall', 'mail', 'annualReport', 'order']),
+      backupPick(shared, ['intent', 'groupEvents', 'antiRecall', 'mail', 'annualReport', 'order']),
     );
     outShared.client = { ...(outShared.client as object), ...omit(client, APPEARANCE_PREFERENCES) };
     Object.assign(

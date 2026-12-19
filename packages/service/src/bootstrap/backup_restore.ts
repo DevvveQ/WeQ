@@ -829,6 +829,12 @@ function configPlan(
             ? local.externalChatpic.dir
             : '',
       });
+      settings.callRecording = merge(settings.callRecording, {
+        dir:
+          record(local.callRecording) && typeof local.callRecording.dir === 'string'
+            ? local.callRecording.dir
+            : null,
+      });
     }
   }
   if (api) {

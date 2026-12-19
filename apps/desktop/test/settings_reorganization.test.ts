@@ -500,7 +500,7 @@ describe('设置归位后的实际页面', () => {
         [...display.querySelectorAll('[aria-label="群消息发送者"] button')].map(
           (node) => node.textContent,
         ),
-      ).toEqual(['昵称或备注', '等级', '头衔或身份']);
+      ).toEqual(['发送者名称', '等级', '头衔与身份']);
       expect(
         [...display.querySelectorAll('[aria-label="消息元数据"] button')].map(
           (node) => node.textContent,

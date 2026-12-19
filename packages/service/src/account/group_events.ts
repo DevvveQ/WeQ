@@ -43,6 +43,7 @@ import {
 } from '../common/ai_privacy';
 import { mergeRoamingTimeline, timelineRowKey, type TimelineRow } from '../common/roaming_timeline';
 import type { PreferencePersistence } from '../common/shared_preferences';
+import { automaticAiRestricted } from '../common/transfer_policy';
 import type { GapFetchedMessage, GapHistoryService } from './gap_history';
 import { getLogger, logErrorContext } from '../common/logger';
 
@@ -1194,6 +1195,7 @@ export class GroupEventsService {
   private startAuto(groupId: string): Promise<GroupEventsJobSnapshot> | null {
     const settings = this.getGroupSettings(groupId);
     if (!settings.enabled || !settings.autoAnalyze) return null;
+    if (automaticAiRestricted()) return null;
     if (!this.textEndpoint()) return null;
     const state = this.store(groupId).data;
     const pending = this.pending.get(`auto:${groupId}`);
@@ -3064,6 +3066,7 @@ export class GroupEventsService {
   ): Promise<{ comicId?: string; skippedReason?: GroupEventsJobSnapshot['comicSkippedReason'] }> {
     const settings = this.getGroupSettings(groupId);
     if (!settings.enabled || !settings.autoComic) return {};
+    if (automaticAiRestricted()) return {};
     if (!changedEventIds.size) return {};
     const state = this.store(groupId).data;
     const windowStart = snapshot.from;

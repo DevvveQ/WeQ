@@ -267,17 +267,17 @@ it('仅定制一个事件不固化其他事件，随后迁入的旧提醒值仍�
   expect(f.open().getSettings().notificationEvents.recall.system).toBe(true);
   expect(f.open().getSettings().notificationEvents.mail).toEqual({ banner: true, system: true });
 });
-it('撤回提醒接入通用范围模型，默认全部适用会话并兼容旧 notifyTargets 与数据线覆盖，@自己仅群聊', () => {
+it('撤回提醒接入通用范围模型，默认指定会话空名单并兼容旧 notifyTargets 与数据线覆盖，@自己仅群聊', () => {
   expect(resolveRecallNotificationScope(undefined, undefined)).toEqual({
-    mode: 'all',
+    mode: 'selected',
     targets: [],
   });
   expect(resolveRecallNotificationScope({}, [])).toEqual({
-    mode: 'all',
+    mode: 'selected',
     targets: [],
   });
-  expect(hasRecallNotificationCandidates(undefined, undefined)).toBe(true);
-  expect(hasRecallNotificationCandidates({}, [])).toBe(true);
+  expect(hasRecallNotificationCandidates(undefined, undefined)).toBe(false);
+  expect(hasRecallNotificationCandidates({}, [])).toBe(false);
   expect(resolveRecallNotificationScope({}, ['group:20001', 'dataline:123'])).toEqual({
     mode: 'selected',
     targets: ['group:20001', 'dataline:123'],

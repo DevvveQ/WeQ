@@ -117,7 +117,7 @@ describe('恢复默认设置的可读预览', () => {
       ),
     ).toEqual([
       { label: '群聊称呼优先', text: 'QQ 昵称优先 → 群名片优先' },
-      { label: '整理群聊事件时也替换称呼', text: '开启 → 关闭' },
+      { label: '整理群聊事件时替换称呼', text: '开启 → 关闭' },
     ]);
     expect(
       describeSettingsReset(
