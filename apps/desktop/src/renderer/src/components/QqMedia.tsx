@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type MouseEvent as ReactMouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
@@ -905,6 +906,7 @@ export function QqFileImage({
   conv = '',
   fwd,
   gridTile = false,
+  fallback,
 }: {
   data: Data;
   sendTimeMs: number;
@@ -912,6 +914,7 @@ export function QqFileImage({
   conv?: string;
   fwd?: ForwardRef;
   gridTile?: boolean;
+  fallback?: ReactNode;
 }) {
   const path = chatImageFileLocalPath({ type: 'file', data });
   const [failedIdentity, setFailedIdentity] = useState('');
@@ -951,7 +954,9 @@ export function QqFileImage({
   const src = local && fallbackIdentity !== identity ? local : auto;
   const previewSize = useMediaPreviewSize('pic', data, src || identity);
   if (!isChatImageFileCandidate({ type: 'file', data }) || !src || failedIdentity === identity)
-    return <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />;
+    return (
+      fallback ?? <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />
+    );
   const saveSource =
     /^\d+$/.test(msgId) || (fwd?.fwdResId && token)
       ? chatFileSaveSource({ msgId, name, token, conv, ...fwd })

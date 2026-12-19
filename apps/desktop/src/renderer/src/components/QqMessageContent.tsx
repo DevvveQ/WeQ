@@ -26,7 +26,11 @@ import { ArrowUp } from 'lucide-react';
 import { formatChatTime, formatDateTime, timeDate } from '@weq/time';
 import type { UrlVerifyInfo } from '@weq/service';
 import type { MessageFontSizeEffect } from '@weq/codec';
-import { isChatVideoAttachment, isChatImageFilePreview } from '@weq/service/message-filter';
+import {
+  isChatVideoAttachment,
+  isChatImageFilePreview,
+  isChatImageFileTarget,
+} from '@weq/service/message-filter';
 import { FaceEmoji } from './FaceEmoji';
 import { usePreferenceValue } from '../lib/clientPreferences';
 import { QqImage, QqVideo, QqFileImage, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
@@ -772,12 +776,15 @@ function ReplyPreviewNode({
   element,
   sendTimeMs,
   interactive,
+  originalMsgId,
 }: {
   element: RenderElement;
   sendTimeMs: number;
   interactive: boolean;
+  originalMsgId?: string;
 }): ReactNode {
   const conv = useContext(ConvContext);
+  const carrier = useContext(ForwardCarrierContext);
   if (element.type === 'face') {
     return <FaceNode data={element.data ?? {}} size="1.4em" />;
   }
@@ -785,6 +792,24 @@ function ReplyPreviewNode({
     return (
       <span className="qq-reply-preview-media qq-reply-preview-image">
         <QqImage data={element.data ?? {}} sendTimeMs={sendTimeMs} conv={conv} />
+      </span>
+    );
+  }
+  if (
+    element.type === 'file' &&
+    isChatImageFileTarget(element) &&
+    (isChatImageFilePreview(element) || (originalMsgId && !carrier))
+  ) {
+    const name = inlineLabel(element);
+    return (
+      <span className="qq-reply-preview-media qq-reply-preview-image">
+        <QqFileImage
+          data={element.data ?? {}}
+          sendTimeMs={sendTimeMs}
+          msgId={originalMsgId ?? ''}
+          conv={conv}
+          fallback={<span>{name ? `[文件] ${name}` : '[文件]'}</span>}
+        />
       </span>
     );
   }
@@ -869,6 +894,11 @@ function ReplyQuote({
     ? (data.origElements as RenderElement[])
     : [];
   const previewEls = replyPreviewElements(origElements);
+  const originalMsgId =
+    typeof data.origMsgId === 'string' || typeof data.origMsgId === 'number'
+      ? String(data.origMsgId)
+      : '';
+  const quotedMsgId = /^[1-9]\d{0,19}$/.test(originalMsgId) ? originalMsgId : undefined;
   const summary = typeof data.replyTextSummary === 'string' ? data.replyTextSummary.trim() : '';
   const senderName = localReply?.senderName || origSenderDisplay(data);
   const quoteTimeMs = quoteSendTimeMs(data, sendTimeMs);
@@ -912,7 +942,10 @@ function ReplyQuote({
       tabIndex={canJump ? 0 : undefined}
       title={canJump ? '跳转到原消息' : undefined}
       onClick={(event) => {
-        if (event.target instanceof Element && event.target.closest('.qq-reply-preview-image')) {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('.qq-reply-preview-image button, .qq-reply-preview-image img')
+        ) {
           event.stopPropagation();
           return;
         }
@@ -945,6 +978,7 @@ function ReplyQuote({
                 element={element}
                 sendTimeMs={quoteTimeMs}
                 interactive={!canJump}
+                originalMsgId={quotedMsgId}
               />
             ))
           ) : (
