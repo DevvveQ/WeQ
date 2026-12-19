@@ -831,6 +831,45 @@ export class GroupMsgDb {
     }));
   }
 
+  /** 只在显式定位时扫描当前群的原始正文；返回含 token 的 ARK 候选，身份由上层校验。 */
+  async findArkMessages(groupCode: string, token: string): Promise<GroupMsg[]> {
+    if (token.length < 8 || token.length > 128) return [];
+    const needle = Buffer.from(token, 'utf8');
+    const matches: GroupMsg[] = [];
+    let before: { msgSeq: bigint; sendTime: bigint; msgId: bigint } | undefined;
+    for (;;) {
+      const rows = await this.qq.query(
+        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+          WHERE "40027" = ? AND instr("40800", ?) > 0
+          ${before ? 'AND (COALESCE("40003", 0), "40050", "40001") < (?, ?, ?)' : ''}
+          ORDER BY COALESCE("40003", 0) DESC, "40050" DESC, "40001" DESC LIMIT 50`,
+        [groupCode, needle, ...(before ? [before.msgSeq, before.sendTime, before.msgId] : [])],
+      );
+      if (!rows.length) break;
+      const candidates = rows.map(rowToGroupMsg);
+      for (const candidate of candidates) {
+        if (
+          candidate.elements.some(
+            (element) => element.kind === 'ark' && element.arkData.includes(token),
+          )
+        )
+          matches.push(candidate);
+      }
+      if (rows.length < 50) break;
+      const last = candidates.at(-1)!;
+      const next = { msgSeq: last.msgSeq, sendTime: last.sendTime, msgId: last.msgId };
+      if (
+        before &&
+        before.msgSeq === next.msgSeq &&
+        before.sendTime === next.sendTime &&
+        before.msgId === next.msgId
+      )
+        break;
+      before = next;
+    }
+    return matches;
+  }
+
   /** 按文件 ID 查原消息；先筛原始正文，再校验元素，避免同名文件和文本误命中。 */
   async findFileMessages(
     targetGroupCode: string,

@@ -13004,8 +13004,8 @@ function MainWorkspace(): ReactElement {
                           <SearchGroupContentResult
                             target={{ ...target, ...binding }}
                             onClose={onBack}
-                            onJump={(group, seq) =>
-                              jumpToSearchConversation('group', group, String(seq), undefined, true)
+                            onJump={(group, seq, msgId) =>
+                              jumpToSearchConversation('group', group, seq, msgId, true)
                             }
                           />
                         );
@@ -13858,6 +13858,9 @@ function MainWorkspace(): ReactElement {
               avatarMenuContext={announcementsInCurrentGroup ? openChatAvatarMenuFromHost : null}
               groupName={announcementsDialog.groupName}
               initialNoticeId={announcementsDialog.noticeId}
+              onLocate={(seq, msgId) =>
+                jumpToConvSeq('group', announcementsDialog.groupCode, seq, true, undefined, msgId)
+              }
               currentAnnouncement={
                 announcementsInCurrentGroup && selectedConversation?.type === 'group'
                   ? selectedConversation.group?.announcement

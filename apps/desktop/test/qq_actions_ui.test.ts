@@ -64,6 +64,7 @@ const state = vi.hoisted(() => ({
   refreshAdvanced: vi.fn(async () => {}),
   refreshPeerStats: vi.fn(async () => {}),
   lookupNotice: vi.fn(),
+  locateBulletin: vi.fn(),
   refreshCategories: vi.fn(async () => {}),
   data: {} as Record<string, unknown>,
 }));
@@ -155,7 +156,10 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         getGroupMembersByUins: { query: async () => [] },
         getProfilesByUids: { query: async () => [] },
         getProfileByUin: { query: async () => null },
-        searchTargets: { group: { query: state.lookupNotice } },
+        searchTargets: {
+          group: { query: state.lookupNotice },
+          groupBulletinMessage: { query: state.locateBulletin },
+        },
         listGroupAlbumMedia: { query: async () => [] },
         pickSendFile: { mutate: state.picker },
         sendFile: {
@@ -352,6 +356,7 @@ beforeEach(() => {
   state.refreshAdvanced.mockClear();
   state.refreshPeerStats.mockClear();
   state.lookupNotice.mockReset();
+  state.locateBulletin.mockReset();
   state.refreshCategories.mockClear();
   state.data = {
     categories: [
@@ -1581,6 +1586,38 @@ describe('QQ 主动操作的实际界面', () => {
     } finally {
       scroll.mockRestore();
     }
+  });
+  it('本地历史公告可定位原消息；普通成员也能打开，缺失不猜序号', async () => {
+    state.data.groupPermissions = { canManage: false };
+    state.available = false;
+    const fid = 'e260293a000000001e99d56a5d700600';
+    const bulletin = {
+      fid,
+      publisherUid: 'u_fixture',
+      textContent: '历史公告',
+      ctime: '',
+      msgTime: '',
+    };
+    const locate = vi.fn();
+    const f = fixture(() =>
+      h(GroupNoticeActions, { groupId: 123, bulletins: [bulletin], onLocate: locate }),
+    );
+    act(() => f.button('公告操作 ' + fid).click());
+    expect(menuButton('删除公告')).toBeUndefined();
+    const pending = Promise.withResolvers<{ msgId: string; msgSeq: string }>();
+    state.locateBulletin.mockReturnValueOnce(pending.promise);
+    act(() => menuButton('定位原消息').click());
+    expect(f.host.querySelector('[role="status"]')?.textContent).toContain('正在查找原消息');
+    await act(async () => pending.resolve({ msgId: '123456', msgSeq: '42' }));
+    expect(state.locateBulletin).toHaveBeenCalledWith(
+      expect.objectContaining({ groupCode: '123', noticeId: fid }),
+    );
+    expect(locate).toHaveBeenCalledWith('42', '123456');
+    act(() => f.button('公告操作 ' + fid).click());
+    state.locateBulletin.mockResolvedValueOnce(null);
+    await act(async () => menuButton('定位原消息').click());
+    expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('未找到原消息');
+    expect(locate).toHaveBeenCalledTimes(1);
   });
   it('公告按 ID 在正文旁提供菜单，不重复渲染管理清单，删除保持原目标', async () => {
     state.data.notices = [

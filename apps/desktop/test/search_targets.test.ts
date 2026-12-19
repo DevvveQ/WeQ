@@ -46,3 +46,32 @@ it('读取期间切号丢弃迟到结果', async () => {
     caller.group({ ...binding, kind: 'groupEssence', groupCode: '10002', id: '2' }),
   ).rejects.toThrow('账号已切换');
 });
+
+it('公告原消息使用准确群号和 fid，缺失与账号切换分别返回', async () => {
+  const fid = 'e260293a000000001e99d56a5d700600';
+  const find = vi
+    .fn()
+    .mockResolvedValueOnce({ msgId: '123', msgSeq: '4' })
+    .mockResolvedValueOnce(null);
+  const services = { groupInfo: { findBulletinMessage: find } } as unknown as AccountServices;
+  const caller = createSearchTargetsRouter(() => services).createCaller({});
+  expect(
+    await caller.groupBulletinMessage({ ...binding, groupCode: '777', noticeId: fid }),
+  ).toEqual({ msgId: '123', msgSeq: '4' });
+  expect(
+    await caller.groupBulletinMessage({ ...binding, groupCode: '777', noticeId: fid }),
+  ).toBeNull();
+  expect(find).toHaveBeenCalledWith('777', fid);
+  let active = true;
+  const switched = createSearchTargetsRouter(() => {
+    if (!active) throw new Error('账号已切换');
+    return services;
+  }).createCaller({});
+  find.mockImplementationOnce(async () => {
+    active = false;
+    return null;
+  });
+  await expect(
+    switched.groupBulletinMessage({ ...binding, groupCode: '777', noticeId: fid }),
+  ).rejects.toThrow('账号已切换');
+});
