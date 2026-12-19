@@ -9,6 +9,7 @@ import {
 import { clientReadTargets } from '@weqbot/protocol/qq-sync';
 import {
   INPUT_STATUS_MS,
+  QQ_INPUT_STATUS,
   type QqLiveBusinessEvent,
   type QqLivePeer,
 } from '../../shared/qq_live_business';
@@ -60,14 +61,21 @@ function businessEvent(
     case 'input-status': {
       if (event.toUid !== selfUid || event.fromUid === selfUid || !uidPattern.test(event.fromUid))
         return;
-      if (event.eventType !== 1 && event.eventType !== 3) return;
+      if (
+        event.eventType !== QQ_INPUT_STATUS.typing &&
+        event.eventType !== QQ_INPUT_STATUS.stopped &&
+        event.eventType !== QQ_INPUT_STATUS.speaking
+      )
+        return;
       const at = event.time * 1000;
       if (at && (at > now + 5000 || now - at >= INPUT_STATUS_MS)) return;
       return {
         kind: event.kind,
         uid: event.fromUid,
-        speaking: event.eventType === 3,
-        expiresAt: Math.min(at || now, now) + INPUT_STATUS_MS,
+        speaking: event.eventType === QQ_INPUT_STATUS.speaking,
+        ...(event.eventType === QQ_INPUT_STATUS.stopped
+          ? { stopped: true, expiresAt: Math.min(at || now, now) }
+          : { expiresAt: Math.min(at || now, now) + INPUT_STATUS_MS }),
       };
     }
     case 'group-request':

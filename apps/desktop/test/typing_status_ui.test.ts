@@ -83,6 +83,7 @@ describe('私聊正在输入状态广播', () => {
     for (const ref of editors) ref.current = document.createElement('div');
     const input = (index = 0) =>
       act(async () => {
+        editors[index]!.current!.textContent = `正文 ${index}`;
         editors[index]!.current!.dispatchEvent(new Event('input'));
       });
     const render = (uid = 'u_one') =>
@@ -123,13 +124,58 @@ describe('私聊正在输入状态广播', () => {
     }
   });
 
+  it('清空已广播的输入立即发送停止，重复空输入不重复发送；忙时等当前操作完成', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    session.preferences = { mode: 'all', allowed: [] };
+    session.run.mockImplementation(
+      async (task: (binding: typeof session.binding) => Promise<unknown>) => task(session.binding),
+    );
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const editors = [createRef<HTMLDivElement>()];
+    editors[0]!.current = document.createElement('div');
+    const editor = editors[0]!.current!;
+    const input = (text: string) =>
+      act(async () => {
+        editor.textContent = text;
+        editor.dispatchEvent(new Event('input'));
+      });
+    const render = () =>
+      act(async () => root.render(createElement(TypingStatus, { uid: 'u_one', editors })));
+    try {
+      await render();
+      await input('');
+      expect(session.send).not.toHaveBeenCalled();
+      await input('正文');
+      await input('');
+      await input('');
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1, 2]);
+      await input('再次输入');
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1, 2, 1]);
+      session.busy = true;
+      await render();
+      await input('');
+      expect(session.send).toHaveBeenCalledTimes(3);
+      session.busy = false;
+      await render();
+      expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([1, 2, 1, 2]);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
   it('默认关闭不广播，切到永久全选后开始广播', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     const root = createRoot(host);
     const editors = [createRef<HTMLDivElement>()];
     editors[0]!.current = document.createElement('div');
-    const input = () => act(async () => editors[0]!.current!.dispatchEvent(new Event('input')));
+    const input = () =>
+      act(async () => {
+        editors[0]!.current!.textContent = '正文';
+        editors[0]!.current!.dispatchEvent(new Event('input'));
+      });
     try {
       session.run.mockImplementation(
         async (task: (binding: typeof session.binding) => Promise<unknown>) =>
@@ -154,7 +200,11 @@ describe('私聊正在输入状态广播', () => {
     const root = createRoot(host);
     const editors = [createRef<HTMLDivElement>()];
     editors[0]!.current = document.createElement('div');
-    const input = () => act(async () => editors[0]!.current!.dispatchEvent(new Event('input')));
+    const input = () =>
+      act(async () => {
+        editors[0]!.current!.textContent = '正文';
+        editors[0]!.current!.dispatchEvent(new Event('input'));
+      });
     try {
       session.run.mockImplementation(
         async (task: (binding: typeof session.binding) => Promise<unknown>) =>
@@ -212,11 +262,17 @@ describe('私聊正在输入状态广播', () => {
       session.preferences = { mode: 'all', allowed: [] };
       session.error = true;
       await act(async () => root.render(createElement(TypingStatus, { uid: 'u_one', editors })));
-      await act(async () => editors[0]!.current!.dispatchEvent(new Event('input')));
+      await act(async () => {
+        editors[0]!.current!.textContent = '正文';
+        editors[0]!.current!.dispatchEvent(new Event('input'));
+      });
       expect(session.send).not.toHaveBeenCalled();
       session.error = false;
       await act(async () => root.render(createElement(TypingStatus, { uid: 'u_one', editors })));
-      await act(async () => editors[0]!.current!.dispatchEvent(new Event('input')));
+      await act(async () => {
+        editors[0]!.current!.textContent = '正文';
+        editors[0]!.current!.dispatchEvent(new Event('input'));
+      });
       expect(session.send).toHaveBeenCalledTimes(1);
     } finally {
       act(() => root.unmount());

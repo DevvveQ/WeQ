@@ -2052,7 +2052,7 @@ export function createQQActionsRouter(
         write(i, (s, current) => s.webQuery.forwardQzone(i.hostUin, i.tid, i.reason, current)),
       ),
     inputStatus: procedure
-      .input(binding.extend({ uid, eventType: z.literal(1) }))
+      .input(binding.extend({ uid, eventType: z.union([z.literal(1), z.literal(2)]) }))
       .mutation(({ input: i }) =>
         write(i, (s) => s.interaction.setInputStatus(i.uid, i.eventType)),
       ),

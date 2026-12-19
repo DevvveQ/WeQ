@@ -107,3 +107,36 @@ it('开启本地记录时通知并记录，翻页期间新增不影响游标', (
   observe(52 * step);
   expect(store.list(uid, page.next).items.map((row) => row.at)).toEqual([step]);
 });
+
+it('明确停止会结束当前输入段落，但不创建记录或绕过通知冷却', () => {
+  store.set(uid, 'record', true);
+  expect(observe(1_000)).toMatchObject({ notify: true, recorded: true });
+  const stop = {
+    kind: 'input-status',
+    uid,
+    speaking: false,
+    stopped: true,
+    expiresAt: 2_000,
+  } as const;
+  store.observe(stop, 2_000);
+  expect(stop).not.toHaveProperty('notify');
+  expect(stop).not.toHaveProperty('recorded');
+  expect(observe(3_000)).toMatchObject({ recorded: true });
+  expect(observe(3_000).notify).toBeFalsy();
+});
+
+it('较旧的停止推送不能撤销后续输入，顺序推送才结束当前段落', () => {
+  store.set(uid, 'record', true);
+  expect(observe(1_000)).toMatchObject({ notify: true, recorded: true });
+  expect(observe(5_000).recorded).toBeUndefined();
+  store.observe(
+    { kind: 'input-status', uid, speaking: false, stopped: true, expiresAt: 2_000 },
+    6_000,
+  );
+  expect(observe(7_000).recorded).toBeUndefined();
+  store.observe(
+    { kind: 'input-status', uid, speaking: false, stopped: true, expiresAt: 8_000 },
+    8_000,
+  );
+  expect(observe(9_000)).toMatchObject({ recorded: true });
+});

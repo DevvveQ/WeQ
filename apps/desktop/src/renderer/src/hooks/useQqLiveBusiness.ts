@@ -4,6 +4,7 @@ import { client, trpc } from '../trpc/client';
 import { essenceSource, useQQEssence } from '../state/qqEssence';
 import { useStableCallback } from './useStableCallback';
 import type { ReactionEventWire } from '../../../shared/reaction_events';
+import { INPUT_STATUS_MS } from '../../../shared/qq_live_business';
 import type { QQWriteBinding } from './useQQWriteSession';
 
 export function useQqLiveBusiness(
@@ -11,7 +12,7 @@ export function useQqLiveBusiness(
   peer: string,
   selfUid: string,
   notifyInput: (uid: string, expiresAt: number) => void,
-  recordInput?: (uid: string, expiresAt: number, recorded: boolean) => void,
+  recordInput?: (uid: string, expiresAt: number, recorded: boolean, stopped?: boolean) => void,
   onReactionEvent?: (event: ReactionEventWire) => void,
 ) {
   const utils = trpc.useUtils();
@@ -19,7 +20,12 @@ export function useQqLiveBusiness(
   const uin = binding?.expectedAccountUin;
   const configId = binding?.expectedAccountConfigId;
   const source = essenceSource(binding);
-  const [typing, setTyping] = useState<{ source: string; uid: string; speaking: boolean }>();
+  const [typing, setTyping] = useState<{
+    source: string;
+    uid: string;
+    speaking: boolean;
+    at: number;
+  }>();
   const typingRef = useRef(typing);
   const activePeer = useStableCallback(() => peer);
   const currentUser = useStableCallback(() => selfUid);
@@ -63,13 +69,25 @@ export function useQqLiveBusiness(
             case 'input-status': {
               if (event.recorded)
                 void utils.account.inputStatus.history.invalidate({ ...binding, uid: event.uid });
+              if (event.stopped) {
+                if (event.uid !== currentUser())
+                  onRecord?.(event.uid, event.expiresAt, false, true);
+                if (event.uid === activePeer() && typingRef.current?.uid === event.uid)
+                  clearTyping();
+                break;
+              }
               if (event.expiresAt <= Date.now()) break;
               if (!event.speaking && event.uid !== currentUser())
                 onRecord?.(event.uid, event.expiresAt, !!event.recorded);
               if (event.notify) onInput(event.uid, event.expiresAt);
               if (event.uid !== activePeer()) break;
               clearTimeout(typingExpiry);
-              const next = { source, uid: event.uid, speaking: event.speaking };
+              const next = {
+                source,
+                uid: event.uid,
+                speaking: event.speaking,
+                at: event.expiresAt - INPUT_STATUS_MS,
+              };
               typingRef.current = next;
               setTyping(next);
               typingExpiry = setTimeout(clearTyping, event.expiresAt - Date.now());

@@ -934,7 +934,10 @@ describe('QQ 主动操作的实际界面', () => {
       ),
     );
     expect(f.host.querySelector('button')).toBeNull();
-    await act(async () => editor.current!.dispatchEvent(new Event('input', { bubbles: true })));
+    await act(async () => {
+      editor.current!.textContent = '正文';
+      editor.current!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     expect(state.mutate).toHaveBeenCalledWith(
       'inputStatus',
       expect.objectContaining({ uid: 'u_friend', eventType: 1 }),

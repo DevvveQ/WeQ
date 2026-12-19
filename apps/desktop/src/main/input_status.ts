@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { QqLiveBusinessEvent } from '../shared/qq_live_business';
+import { INPUT_STATUS_MS, type QqLiveBusinessEvent } from '../shared/qq_live_business';
 
 const requireHere = createRequire(import.meta.url);
 type Options = { record: boolean; system: boolean };
@@ -19,6 +19,7 @@ export const INPUT_STATUS_AFTER_MESSAGE_COOLDOWN_MS = 30_000;
 
 interface PeerState {
   lastSeenAt: number;
+  lastEventAt: number;
   lastNotifiedAt: number;
   lastRecordSeenAt: number;
   lastMessageAt: number;
@@ -62,6 +63,7 @@ export class InputStatusStore {
     if (!state) {
       state = {
         lastSeenAt: Number.NEGATIVE_INFINITY,
+        lastEventAt: Number.NEGATIVE_INFINITY,
         lastNotifiedAt: Number.NEGATIVE_INFINITY,
         lastRecordSeenAt: Number.NEGATIVE_INFINITY,
         lastMessageAt: Number.NEGATIVE_INFINITY,
@@ -76,6 +78,7 @@ export class InputStatusStore {
     for (const [uid, state] of this.peers) {
       const latest = Math.max(
         state.lastSeenAt,
+        state.lastEventAt,
         state.lastNotifiedAt,
         state.lastRecordSeenAt,
         state.lastMessageAt,
@@ -130,6 +133,7 @@ export class InputStatusStore {
     const state = this.peerState(uid);
     state.lastMessageAt = Math.max(state.lastMessageAt, now);
     state.lastSeenAt = Number.NEGATIVE_INFINITY;
+    state.lastEventAt = Number.NEGATIVE_INFINITY;
     state.lastRecordSeenAt = Number.NEGATIVE_INFINITY;
     this.prune(now);
   }
@@ -144,6 +148,16 @@ export class InputStatusStore {
   }
 
   observe(event: InputEvent, now: number) {
+    if (event.stopped) {
+      const state = this.peers.get(event.uid);
+      if (state && event.expiresAt >= state.lastEventAt) {
+        state.lastEventAt = event.expiresAt;
+        state.lastSeenAt = Number.NEGATIVE_INFINITY;
+        state.lastRecordSeenAt = Number.NEGATIVE_INFINITY;
+      }
+      this.prune(now);
+      return;
+    }
     if (event.speaking || event.expiresAt <= now) return;
     const { uid } = event;
     this.prune(now);
@@ -153,6 +167,7 @@ export class InputStatusStore {
     const withinPostMessageCooldown =
       now - state.lastMessageAt < INPUT_STATUS_AFTER_MESSAGE_COOLDOWN_MS;
     state.lastSeenAt = now;
+    state.lastEventAt = Math.max(state.lastEventAt, event.expiresAt - INPUT_STATUS_MS);
 
     if (!continuousTyping && !withinNotifyCooldown && !withinPostMessageCooldown) {
       state.lastNotifiedAt = now;

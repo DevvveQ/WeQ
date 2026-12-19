@@ -40,11 +40,12 @@ it('会话内不亮输入红点，会话外实时亮点且超时清除，已记�
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   const root = createRoot(document.createElement('div'));
   let badges: ReturnType<typeof useInputBadges>;
+  let typing: string | undefined;
   let contacts = new Map([['u_peer', { senderUid: 'u_peer', sendTime: '1', msgSeq: '1' }]]);
   const binding = { expectedAccountUin: '123', expectedAccountConfigId: 'source' };
   function View({ scope }: { scope: string }) {
     badges = useInputBadges(scope, contacts, 'u_current');
-    useQqLiveBusiness(binding, 'u_current', 'u_me', () => {}, badges.record);
+    typing = useQqLiveBusiness(binding, 'u_current', 'u_me', () => {}, badges.record);
     return null;
   }
   const render = (scope: string) => act(async () => root.render(createElement(View, { scope })));
@@ -67,9 +68,53 @@ it('会话内不亮输入红点，会话外实时亮点且超时清除，已记�
     expect(badges!.conversations.size).toBe(0);
     fire('u_current');
     expect(label('u_current')).toBeUndefined();
+    expect(typing).toBe('对方正在输入…');
+    act(() =>
+      live.emit({
+        events: [
+          {
+            kind: 'input-status',
+            uid: 'u_current',
+            speaking: false,
+            stopped: true,
+            expiresAt: Date.now(),
+          },
+        ],
+      }),
+    );
+    expect(typing).toBeUndefined();
     expect(live.invalidate).not.toHaveBeenCalled();
     fire('u_peer');
     expect(label('u_peer')).toBe('对方正在输入');
+    act(() =>
+      live.emit({
+        events: [
+          {
+            kind: 'input-status',
+            uid: 'u_peer',
+            speaking: false,
+            stopped: true,
+            expiresAt: Date.now() - 1000,
+          },
+        ],
+      }),
+    );
+    expect(label('u_peer')).toBe('对方正在输入');
+    act(() =>
+      live.emit({
+        events: [
+          {
+            kind: 'input-status',
+            uid: 'u_peer',
+            speaking: false,
+            stopped: true,
+            expiresAt: Date.now(),
+          },
+        ],
+      }),
+    );
+    expect(label('u_peer')).toBeUndefined();
+    fire('u_peer');
     advance(4000);
     fire('u_peer');
     advance(2100);
@@ -82,6 +127,20 @@ it('会话内不亮输入红点，会话外实时亮点且超时清除，已记�
     });
     fire('u_current', true);
     fire('u_peer', true);
+    act(() =>
+      live.emit({
+        events: [
+          {
+            kind: 'input-status',
+            uid: 'u_peer',
+            speaking: false,
+            stopped: true,
+            expiresAt: Date.now(),
+          },
+        ],
+      }),
+    );
+    expect(label('u_peer')).toContain('曾输入');
     fire('u_temporary');
     expect(label('u_current')).toBe('对方正在输入');
     advance(6100);

@@ -586,3 +586,26 @@ it('保留邀请入群的成员、群号和时间，不把过期推送关联到�
     { groupCode: '70001', uid: 'u_member', at: now / 1000, method: 'invite' },
   ]);
 });
+
+it('输入停止明确清除当前状态，未知枚举与过期停止不透出', () => {
+  const input = (eventType: number, at = now) => ({
+    contentHead: { msgType: 528, subType: 277, timestamp: at / 1000 },
+    body: {
+      msgContent: encode(INPUT_STATUS_NOTIFY, {
+        fromUid: 'u_peer',
+        toUid: self,
+        notifyItem: { eventType },
+      }),
+    },
+  });
+  const result = decodeLivePush(
+    body(input(2), input(1), input(99), input(2, now - 7000)),
+    self,
+    account,
+    now,
+  );
+  expect(result.updates.business).toEqual([
+    { kind: 'input-status', uid: 'u_peer', speaking: false, stopped: true, expiresAt: now },
+    { kind: 'input-status', uid: 'u_peer', speaking: false, expiresAt: now + 6000 },
+  ]);
+});

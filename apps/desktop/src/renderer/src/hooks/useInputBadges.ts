@@ -80,12 +80,18 @@ export function useInputBadges(scope: string, contacts: Contacts, peer: string) 
     }
     return labels;
   }, [scope, pending, viewed]);
-  function record(uid: string, expiresAt: number, recorded: boolean) {
-    if (!scope || !uid || expiresAt <= Date.now()) return;
+  function record(uid: string, expiresAt: number, recorded: boolean, stopped = false) {
+    if (!scope || !uid || (!stopped && expiresAt <= Date.now())) return;
     const seq = contacts.get(uid)?.msgSeq;
     setPending((current) => {
       const entries: Pending = new Map(current?.scope === scope ? current.entries : []);
       const previous = entries.get(uid);
+      if (stopped) {
+        if (!previous?.until || expiresAt < previous.at * 1000) return current;
+        if (previous.unseen) entries.set(uid, { ...previous, until: 0 });
+        else entries.delete(uid);
+        return { scope, entries };
+      }
       if (previous && previous.until >= expiresAt && !recorded) return current;
       entries.delete(uid);
       entries.set(uid, {
