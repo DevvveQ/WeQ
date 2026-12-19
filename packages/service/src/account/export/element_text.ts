@@ -9,7 +9,7 @@ import type { RenderElement, ForwardMessage } from '../msg_view';
 import type { ExportedMessage } from './types';
 import { parseArkData } from '../../common/arkCards';
 import { giftArkDetail, giftArkSummary, resolveGiftArk } from '../../common/giftArk';
-import { grayTipText } from '../../common/gray_tip_text';
+import { grayTipGroupText, grayTipText, grayTipXmlToText } from '../../common/gray_tip_text';
 import {
   plainMessageText,
   type PlainSender,
@@ -95,8 +95,9 @@ export function elementToText(el: RenderElement, depth = 0): string {
     case 'grayTipPoke':
       return grayTipText(el.data) || '[戳一戳]';
     case 'grayTipGroup':
+      return grayTipGroupText(el.data) || '[群提示]';
     case 'grayTipXml':
-      return '[群提示]';
+      return grayTipXmlToText(el.data.grayTipXmlContent) || '[群提示]';
     case 'grayTipFileRecv':
       return el.data.fileName ? `[文件传输完成: ${el.data.fileName}]` : '[文件传输完成]';
     case 'grayTipTempSession': {

@@ -28,13 +28,12 @@ import { systemFaceLabel } from '../../common/system_face_text';
 
 import { statSync } from 'node:fs';
 import { isChatImageFileCandidate } from '../message_filter';
-import { grayTipText, grayTipXmlToText } from '../../common/gray_tip_text';
+import { grayTipGroupText, grayTipText, grayTipXmlToText } from '../../common/gray_tip_text';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import type { MsgService } from '../msg';
 import type { RenderElement, ForwardMessage } from '../msg_view';
 import type { MsgDecoration } from '@weq/codec';
-import { TipGroupElementType } from '@weq/codec';
 import { marked } from 'marked';
 import type {
   DressBubbleManifest,
@@ -136,69 +135,6 @@ function truncate(s: string, max: number): string {
 
 // ─── Gray-tip XML / JSON content extraction ─────────────────────────────
 
-/** Format a grayTipGroup element into a human-readable system line. */
-function renderGrayTipGroupText(el: RenderElement): string {
-  const d = el.data as Record<string, unknown>;
-  const groupTipType = d.groupTipType as number | undefined;
-  const u1 = (d.user1GroupNick || d.user1Nick || '') as string;
-  const u2 = (d.user2GroupNick || d.user2Nick || '') as string;
-  const groupName = (d.groupTipGroupName || '') as string;
-  const muteInfo = d.muteInfo as
-    | {
-        operator?: { uid?: string };
-        mutedUser?: { uid?: string; groupNick?: string };
-        duration?: number;
-      }
-    | undefined;
-
-  switch (groupTipType) {
-    case TipGroupElementType.KMEMBERADD: {
-      const memberUid = typeof d.user1Uid === 'string' ? d.user1Uid.trim() : '';
-      const operatorUid = typeof d.user2Uid === 'string' ? d.user2Uid.trim() : '';
-      const member = u1 || memberUid;
-      if (!member) return '';
-      return operatorUid && operatorUid !== memberUid
-        ? `${member} 加入了群聊（${u2 || operatorUid} 审核通过）`
-        : `${member} 加入了群聊`;
-    }
-    case TipGroupElementType.KDISBANDED:
-      return '该群已被群主解散';
-    case TipGroupElementType.KQUITTE:
-      return u1 ? `${u1} 已将你移出群聊` : '';
-    case TipGroupElementType.KCREATED:
-      return `${u1 || ''} 创建了群聊${groupName ? ` ${groupName}` : ''}`;
-    case TipGroupElementType.KGROUPNAMEMODIFIED:
-      return `${u1 || ''} 修改群名为 ${groupName || '新群名'}`;
-    case TipGroupElementType.KBLOCK:
-      return u1 ? `${u1} 将 ${u2 || '某成员'} 加入了黑名单` : '';
-    case TipGroupElementType.KUNBLOCK:
-      return u1 ? `${u1} 将 ${u2 || '某成员'} 移出了黑名单` : '';
-    case TipGroupElementType.KSHUTUP: {
-      if (!muteInfo) return '禁言';
-      const dur = muteInfo.duration || 0;
-      const op = u1 || '管理员';
-      const target = muteInfo.mutedUser?.groupNick || u2;
-      if (!target) {
-        return `${op} ${dur > 0 ? '开启' : '关闭'}了全员禁言`;
-      }
-      if (dur > 0) {
-        const days = Math.floor(dur / 86400);
-        const hours = Math.floor((dur % 86400) / 3600);
-        const minutes = Math.floor((dur % 3600) / 60);
-        const durStr = days > 0 ? `${days} 天` : hours > 0 ? `${hours} 小时` : `${minutes} 分钟`;
-        return `${target} 被 ${op} 禁言了 ${durStr}`;
-      }
-      return `${op} 结束了 ${target} 的禁言`;
-    }
-    case TipGroupElementType.KBERECYCLED:
-      return '该群因违规被回收';
-    case TipGroupElementType.KDISBANDORBERECYCLED:
-      return '该群已被解散或被回收';
-    default:
-      return '';
-  }
-}
-
 /** Render the text content of any gray-tip element as a system line. */
 function renderGrayTipContent(el: RenderElement): string {
   const d = el.data as Record<string, unknown>;
@@ -211,7 +147,7 @@ function renderGrayTipContent(el: RenderElement): string {
       return grayTipText(d) || '戳一戳';
     }
     case 'grayTipGroup':
-      return renderGrayTipGroupText(el) || '群提示';
+      return grayTipGroupText(d) || '群提示';
     case 'grayTipXml': {
       const xml = (d.grayTipXmlContent as string) || '';
       if (xml) {

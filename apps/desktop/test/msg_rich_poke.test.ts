@@ -127,6 +127,29 @@ describe('WeQ AI poke event text uses the ONE shared codec parser', () => {
       ),
     ).toBe('[戳一戳]');
   });
+  it('group tips keep known event text and XML text is only a poke when identified', () => {
+    expect(
+      elementToAiText({
+        type: 'grayTipGroup',
+        data: { groupTipType: 1, user1Nick: '甲' },
+      } as RenderElement),
+    ).toBe('甲 加入了群聊');
+    expect(
+      elementToAiText({
+        type: 'grayTipXml',
+        data: { grayTipXmlContent: '<gtip><nor txt="系统正文"/></gtip>' },
+      } as RenderElement),
+    ).toBe('系统正文');
+    expect(
+      elementToAiText({
+        type: 'grayTipXml',
+        data: {
+          detailId: 1061,
+          grayTipXmlContent: '<gtip><qq nm="甲"/><nor txt="拍了拍"/><qq nm="乙"/></gtip>',
+        },
+      } as RenderElement),
+    ).toBe('[戳一戳: 甲 戳了 乙]');
+  });
   it('preserves other AI message text around a poke', () => {
     const elements = [
       { type: 'text', data: { textContent: '系统记录' } },

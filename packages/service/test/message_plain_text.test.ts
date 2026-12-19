@@ -123,6 +123,24 @@ describe('统一消息纯文本', () => {
       '[戳一戳]',
     );
   });
+  it('群事件结构化正文用于 TXT 和复制，未知事件仍回退', () => {
+    expect(
+      plainContentText([
+        {
+          type: 'grayTipGroup',
+          data: { groupTipType: 5, user1Nick: '甲', groupTipGroupName: '新群名' },
+        },
+      ]),
+    ).toBe('甲 修改群名为 新群名');
+    expect(plainContentText([{ type: 'grayTipGroup', data: { groupTipType: 999 } }])).toBe(
+      '[群提示]',
+    );
+    expect(
+      plainContentText([
+        { type: 'grayTipXml', data: { grayTipXmlContent: '<gtip><nor>系统正文</nor></gtip>' } },
+      ]),
+    ).toBe('系统正文');
+  });
   it('将 QQ 文本里的裸 \\r 和 \\r\\n 归一化为 \\n', () => {
     expect(
       plainContentText([

@@ -14,7 +14,7 @@ import {
 } from '../src/account/export/element_text';
 import type { ExportedMessage } from '../src/account/export/types';
 import { toRenderElements, type ForwardMessage, type RenderElement } from '../src/account/msg_view';
-import { GrayTipSubType } from '@weq/codec';
+import { GrayTipSubType, TipGroupElementType } from '@weq/codec';
 
 describe('elementToText / elementsToText', () => {
   it('text / at 直接给正文', () => {
@@ -150,6 +150,42 @@ describe('elementToText / elementsToText', () => {
     ]);
     expect(rendered).toMatchObject({ type: 'grayTipPoke', data: { grayTipPlainText: '透传正文' } });
     expect(elementsToText([rendered!])).toBe('透传正文');
+  });
+
+  it('已知群事件保留正文，未知编号仍回退，XML 提示不丢文字', () => {
+    const group = (groupTipType: number, data: Record<string, unknown> = {}): RenderElement =>
+      ({ type: 'grayTipGroup', data: { groupTipType, ...data } }) as RenderElement;
+    expect(
+      elementsToText([
+        group(TipGroupElementType.KMEMBERADD, {
+          user1Nick: '甲',
+          user2Uid: 'u_operator',
+          user2Nick: '乙',
+        }),
+      ]),
+    ).toBe('甲 加入了群聊（乙 审核通过）');
+    expect(
+      elementsToText([
+        group(TipGroupElementType.KSHUTUP, {
+          user1Nick: '甲',
+          muteInfo: { duration: 3600, mutedUser: { groupNick: '乙' } },
+        }),
+      ]),
+    ).toBe('乙 被 甲 禁言了 1 小时');
+    expect(
+      elementsToText([
+        group(TipGroupElementType.KSHUTUP, { user1Nick: '甲', muteInfo: { duration: 0 } }),
+      ]),
+    ).toBe('甲 关闭了全员禁言');
+    expect(elementsToText([group(999)])).toBe('[群提示]');
+    expect(
+      elementsToText([
+        {
+          type: 'grayTipXml',
+          data: { grayTipXmlContent: '<gtip><nor txt="系统 &amp; 正文"/></gtip>' },
+        } as RenderElement,
+      ]),
+    ).toBe('系统 & 正文');
   });
 
   it('unknown 元素给空串（不产出垃圾）', () => {
