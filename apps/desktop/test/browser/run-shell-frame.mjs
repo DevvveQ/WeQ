@@ -146,6 +146,8 @@ try {
           searchInput: box('.weq-titlebar-search input'),
           restriction: box('.weq-titlebar-restriction'),
           rail: box('.app-rail'),
+          railNavGap: getComputedStyle(document.querySelector('.rail-nav')).rowGap,
+          railFooterGap: getComputedStyle(document.querySelector('.rail-footer')).rowGap,
           buttons,
           badges: [...document.querySelectorAll('.app-rail .rail-badge')].map((badge) => {
             const rect = badge.getBoundingClientRect();
@@ -180,7 +182,9 @@ try {
   assert.equal(sizes.size, 1, '左侧 rail 入口尺寸必须一致');
   const railIcons = new Set(report[0].buttons.map((button) => button.icon));
   assert.equal(railIcons.size, 1, '左侧 rail 图标尺寸必须一致');
-  assert.ok(railIcons.has('27x27'), '桌面主导航图标应为 27px');
+  assert.ok(railIcons.has('24x24'), '桌面主导航图标应为 24px');
+  assert.equal(report[0].railNavGap, '8px', '桌面主导航间距应与底栏一致为 8px');
+  assert.equal(report[0].railFooterGap, '8px', '桌面底栏间距应为 8px');
   for (const button of report[0].buttons) {
     if (button.weight) assert.equal(button.weight, button.active ? 'fill' : 'regular');
   }

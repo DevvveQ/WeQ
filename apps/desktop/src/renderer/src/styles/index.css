@@ -3896,10 +3896,7 @@ html:not([data-component-style='yunli']) {
   gap: 0;
 }
 
-.app-shell .rail-nav {
-  gap: 4px;
-}
-
+.app-shell .rail-nav,
 .app-shell .rail-footer {
   gap: 8px;
 }
