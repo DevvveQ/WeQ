@@ -1,3 +1,5 @@
+import { isChatImageFilePreview } from '@weq/service/message-filter';
+
 type MediaKind = 'pic' | 'video' | 'mface';
 type MediaData = Record<string, unknown>;
 export type MediaSize = { width: number; height: number };
@@ -11,21 +13,25 @@ export function isChatGalleryImage(data: MediaData): boolean {
   return Number(data.subType) !== 1 && data.isFlash !== true;
 }
 
-function isGridImage(element: MediaElement | undefined): boolean {
-  return element?.type === 'pic' && isChatGalleryImage(element.data ?? {});
+export function isChatGridImage(element: MediaElement | undefined): boolean {
+  return Boolean(
+    element &&
+      ((element.type === 'pic' && isChatGalleryImage(element.data ?? {})) ||
+        isChatImageFilePreview(element)),
+  );
 }
 
 /** 只合并相邻的普通图片，QQ 自动插入的单个换行随图片行折叠。 */
 export function chatImageGridAt(elements: readonly MediaElement[], start: number) {
-  if (!isGridImage(elements[start])) return undefined;
+  if (!isChatGridImage(elements[start])) return undefined;
   let end = start + 1;
   let count = 1;
   while (end < elements.length) {
-    if (isGridImage(elements[end])) end++;
+    if (isChatGridImage(elements[end])) end++;
     else if (
       elements[end]?.type === 'text' &&
       ['', '\n'].includes(String(elements[end]?.data?.textContent ?? '')) &&
-      isGridImage(elements[end + 1])
+      isChatGridImage(elements[end + 1])
     )
       end += 2;
     else break;

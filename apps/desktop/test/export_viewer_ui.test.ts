@@ -13,6 +13,7 @@ const f = vi.hoisted(() => ({
   close: vi.fn(async () => true),
   jump: vi.fn(async () => true),
   saveMedia: vi.fn(async () => undefined),
+  revealMedia: vi.fn(async () => undefined),
   local: { kind: 'group', conv: '777', uin: '10001', configId: 'source-a' } as object | null,
   page: {
     messages: [
@@ -80,6 +81,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       close: { mutate: f.close },
       jump: { mutate: f.jump },
       saveMedia: { mutate: f.saveMedia },
+      revealMedia: { mutate: f.revealMedia },
     },
   },
   trpc: {
@@ -115,6 +117,7 @@ beforeEach(() => {
   f.scan.mockReset().mockResolvedValue({ sources: [source], truncated: false });
   f.close.mockClear();
   f.jump.mockClear();
+  f.revealMedia.mockClear();
   f.local = { kind: 'group', conv: '777', uin: '10001', configId: 'source-a' };
   navigate.mockClear();
   increment.mockClear();
@@ -290,4 +293,25 @@ it('目录尚未扫完即显示来源和消息，继续显示扫描动画；追�
     f.event({ kind: 'done', truncated: false, unreadable: 0, scanToken: null }),
   );
   expect(host.querySelector('[role=status]')).toBeNull();
+});
+
+it('文件图片预览失败回文件动作，原件仍可另存', async () => {
+  const parts = f.page.messages[0]!.parts;
+  const path = 'media/file/sample.png';
+  parts.push({ key: 'file-image', type: 'file', text: 'sample.png', path, fileImage: true });
+  try {
+    await mount();
+    await click('打开归档');
+    const image = host.querySelector<HTMLImageElement>('img[alt="sample.png"]');
+    expect(image).not.toBeNull();
+    expect(host.querySelector('[aria-label="另存文件"]')).not.toBeNull();
+    await act(async () => image!.dispatchEvent(new Event('error')));
+    expect(host.querySelector('img[alt="sample.png"]')).toBeNull();
+    await click('sample.png');
+    expect(f.revealMedia).toHaveBeenCalledWith({ id: source.id, path });
+    await click('另存文件');
+    expect(f.saveMedia).toHaveBeenCalledWith({ id: source.id, path });
+  } finally {
+    parts.splice(-1);
+  }
 });

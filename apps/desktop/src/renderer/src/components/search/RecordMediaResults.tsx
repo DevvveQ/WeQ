@@ -10,7 +10,11 @@ import {
 } from '../ChatMediaGallery.shared';
 import type { PreviewMedia } from '../mediaPreviewTypes';
 import type { RenderElement } from '../QqMessageContent.shared';
-import { conversationRecordTypeOf, isChatVideoAttachment } from '@weq/service/message-filter';
+import {
+  matchesConversationRecordType,
+  isChatVideoAttachment,
+  isChatImageFilePreview,
+} from '@weq/service/message-filter';
 import type { ConversationRecordHit } from './types';
 import { RecordDayHeading } from './recordDays';
 import { MessageSelectionMark } from '../MessageSelectionMark';
@@ -51,10 +55,13 @@ export function RecordMediaResults({
           let mediaIndex = 0;
           return ((message.elements ?? []) as RenderElement[]).map((element, index) => {
             const order =
-              element.type === 'pic' || element.type === 'video' || isChatVideoAttachment(element)
+              element.type === 'pic' ||
+              element.type === 'video' ||
+              isChatVideoAttachment(element) ||
+              isChatImageFilePreview(element)
                 ? mediaIndex++
                 : -1;
-            if (conversationRecordTypeOf(element) !== type) return null;
+            if (!matchesConversationRecordType([element], type)) return null;
             const item = type === 'media' ? byMessage.get(message.msgId)?.get(order) : undefined;
             const key = `${message.msgId}:${index}`;
             const selected = selection?.has(message.msgId) ?? false;

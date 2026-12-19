@@ -97,6 +97,32 @@ it('不同数据库共享宿主总并发上限，释放后其他库继续执行'
   await Promise.all(reads);
 });
 
+it('大队列只读按原顺序完成，穿插写入与取消不阻断后续读', async () => {
+  const f = fixture();
+  configureDatabaseReadConcurrency(1);
+  const start = f.db.query('SELECT 0');
+  const reads = Array.from({ length: 2500 }, (_, index) => f.db.query(`SELECT ${index + 1}`));
+  const controller = new AbortController();
+  const cancelled = withDatabaseSignal(controller.signal, () =>
+    f.db.write('UPDATE fixture SET id=1'),
+  );
+  const rejection = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  const after = f.db.query('SELECT 2501');
+  controller.abort();
+  await rejection;
+  f.finish(0);
+  for (let index = 1; index <= 2501; index++) {
+    await tick();
+    await tick();
+    expect(f.pending[index]?.input.sql).toBe(`SELECT ${index}`);
+    f.finish(index);
+  }
+  expect(await start).toEqual([[1n]]);
+  expect(await Promise.all(reads)).toHaveLength(2500);
+  expect(await after).toEqual([[1n]]);
+  expect(f.nt.executeSqlWrite).not.toHaveBeenCalled();
+});
+
 it('写入等待读取完成且阻止后续读穿越；旧 native 保持单路', async () => {
   const f = fixture();
   const first = f.db.query('SELECT 1');

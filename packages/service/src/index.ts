@@ -549,6 +549,7 @@ export type {
   GroupComicCharacter,
   GroupComicPanel,
   GroupEventsState,
+  GroupEventsLastFailed,
   GroupEventsStateView,
   GroupEventsSummary,
   GroupEventsJobSnapshot,
@@ -1045,6 +1046,7 @@ export type {
 export {
   MediaUrlService,
   mediaNodeFromElement,
+  mediaElementFromRenderElement,
   downloadUrlToFile,
   mediaSignature,
 } from './account/media_url';

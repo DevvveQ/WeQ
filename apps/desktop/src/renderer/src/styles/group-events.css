@@ -119,6 +119,14 @@
   background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
 }
 
+.weq-ge-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--weq-warning, #d97706);
+  flex: none;
+}
+
 .weq-group-events-body {
   display: grid;
   gap: 12px;
@@ -150,6 +158,16 @@
   border-color: color-mix(in srgb, var(--weq-warning, #d97706) 35%, transparent);
 }
 
+.weq-group-events-banner.is-error {
+  background: color-mix(in srgb, var(--weq-danger, #dc2626) 10%, transparent);
+  border-color: color-mix(in srgb, var(--weq-danger, #dc2626) 32%, transparent);
+}
+
+.weq-ge-filter-block {
+  display: grid;
+  gap: 8px;
+}
+
 .weq-group-events-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -161,17 +179,42 @@
 .weq-group-events-presets,
 .weq-group-events-actions,
 .weq-group-events-comic-buttons,
-.weq-group-events-comic-actions > div {
+.weq-group-events-comic-actions > div,
+.weq-ge-empty-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
+.weq-ge-quiet-switch {
+  flex-wrap: wrap;
+}
+
+.weq-ge-quiet-switch .weq-ge-tab {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.weq-ge-quiet-switch .weq-ge-tab.is-active {
+  color: var(--weq-fg-primary);
+  font-weight: 600;
+}
+
+.weq-ge-custom-wrap {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--weq-bg-subtle, rgba(127, 127, 127, 0.06));
+  border: 1px solid var(--weq-border, rgba(127, 127, 127, 0.16));
+}
+
 .weq-group-events-custom-range {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  align-items: flex-end;
+  gap: 8px;
 }
 
 .weq-group-events-custom-range label {
@@ -181,13 +224,115 @@
   color: var(--weq-fg-muted);
 }
 
-.weq-group-events-range-note {
-  display: flex;
-  flex-wrap: wrap;
+.weq-ge-tz-tag {
+  align-self: flex-end;
+  padding: 5px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--weq-fg-muted);
+  background: var(--weq-bg, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--weq-border, rgba(127, 127, 127, 0.14));
+}
+
+.weq-ge-inline-note {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  margin: 0;
   font-size: 12px;
   color: var(--weq-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-ge-inline-note.is-error {
+  color: var(--weq-danger-ink, var(--weq-danger, #dc2626));
+}
+
+.weq-ge-inline-note.is-warn {
+  color: #b45309;
+}
+
+html[data-theme='dark'] .weq-ge-inline-note.is-warn {
+  color: #fbbf24;
+}
+
+.weq-ge-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weq-ge-list-head-left,
+.weq-ge-list-head-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.weq-ge-list-head-left h3 {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.weq-ge-list-head-right {
+  font-size: 12px;
+  color: var(--weq-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 独立整理确认弹层 */
+.weq-ge-organize-dialog {
+  display: grid;
+  gap: 14px;
+}
+
+.weq-ge-organize-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weq-ge-organize-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.weq-ge-organize-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--weq-fg-primary);
+  background: var(--weq-bg-subtle, rgba(127, 127, 127, 0.07));
+  border: 1px solid var(--weq-border, rgba(127, 127, 127, 0.16));
+}
+
+.weq-ge-organize-preview > svg {
+  flex: none;
+  color: var(--weq-fg-muted);
+}
+
+.weq-ge-organize-preview.is-error {
+  color: var(--weq-danger-ink, var(--weq-danger, #dc2626));
+  border-color: color-mix(in srgb, var(--weq-danger, #dc2626) 35%, transparent);
+}
+
+.weq-ge-organize-preview.is-error > svg {
+  color: inherit;
+}
+
+.weq-ge-organize-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .weq-group-events-muted {
@@ -205,12 +350,78 @@
   background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
 }
 
+.weq-group-events-job > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.weq-ge-banner-close {
+  flex: none;
+  margin-left: auto;
+}
+
 .weq-group-events-job.is-error {
   background: color-mix(in srgb, var(--weq-danger, #dc2626) 12%, transparent);
 }
 
 .weq-group-events-job.is-warn {
   background: color-mix(in srgb, var(--weq-warning, #d97706) 12%, transparent);
+}
+
+.weq-ge-inline-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--weq-accent-ink, var(--weq-accent-effective, #2563eb));
+  font: inherit;
+  cursor: pointer;
+}
+
+.weq-ge-inline-link:hover {
+  text-decoration: underline;
+}
+
+.weq-ge-timeline-groups {
+  display: grid;
+  gap: 14px;
+}
+
+.weq-ge-day-group {
+  display: grid;
+  gap: 8px;
+}
+
+.weq-ge-day-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-ge-day-heading small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--weq-fg-muted);
+}
+
+.weq-ge-clip-tag {
+  color: #b45309;
+  font-size: 10.5px;
+}
+
+html[data-theme='dark'] .weq-ge-clip-tag {
+  color: #fbbf24;
+}
+
+.weq-ge-pending-note {
+  font-size: 12px;
+  color: #b45309;
+}
+
+html[data-theme='dark'] .weq-ge-pending-note {
+  color: #fbbf24;
 }
 
 .weq-group-events-section {
@@ -648,10 +859,20 @@
 
 .weq-ge-pick-meta {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  column-gap: 4px;
+  row-gap: 2px;
   font-size: 11px;
   color: var(--weq-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-ge-pick-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 /* ── 漫画表单、列表与预览 ───────────────────────────────────────────── */
@@ -1372,19 +1593,23 @@
     padding: 8px;
   }
 
-  .weq-group-events {
-    width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
-  }
-
   .weq-group-events-head {
     flex-wrap: wrap;
   }
 
-  .weq-ge-tabs {
+  .weq-group-events-head .weq-ge-tabs {
     order: 3;
     width: 100%;
     justify-content: center;
+  }
+
+  .weq-group-events-scrim {
+    place-items: center stretch;
+  }
+
+  .weq-group-events {
+    width: 100%;
+    max-height: calc(100vh - 16px);
   }
 
   .weq-group-events-body {

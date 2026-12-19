@@ -40,6 +40,7 @@ import { cn } from './classNames';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { formatShortDate } from './format';
+import { resolveSidebarGroupEventsDisplay } from '../../components/GroupEventsDialog.shared';
 import { GroupMessageBadge } from '../../components/GroupMessageBadge';
 import { GroupProfileMetrics } from '../../components/GroupProfileMetrics';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
@@ -404,23 +405,33 @@ export function GroupInfoPanel({
     layout === 'sidebar' &&
     Boolean(onOpenGroupEvents);
   const groupEventsUtils = trpc.useUtils?.();
+  const [liveGroupEventJob, setLiveGroupEventJob] = useState<{
+    groupId: string;
+    phase: string | null;
+    queued: boolean;
+  } | null>(null);
   const groupEventsSettingsQuery = trpc.account?.groupEvents?.getGroupSettings?.useQuery?.(
     { groupId: conversation.id },
     {
       enabled: showGroupEventsCard,
       refetchOnWindowFocus: false,
+      refetchInterval: (data) =>
+        (liveGroupEventJob?.groupId === conversation.id && liveGroupEventJob.phase) ||
+        data?.summary?.runningPhase
+          ? 2000
+          : false,
     },
   );
-  const [liveGroupEventJob, setLiveGroupEventJob] = useState<{
-    groupId: string;
-    phase: string | null;
-  } | null>(null);
   const groupEventsSubInput = useMemo(() => ({ groupId: conversation.id }), [conversation.id]);
   trpc.account?.groupEvents?.onJob?.useSubscription?.(groupEventsSubInput, {
     enabled: showGroupEventsCard,
     onData: (next) => {
       if (next.status === 'running') {
-        setLiveGroupEventJob({ groupId: conversation.id, phase: next.phase });
+        setLiveGroupEventJob({
+          groupId: conversation.id,
+          phase: next.phase,
+          queued: Boolean(next.queued),
+        });
         return;
       }
       setLiveGroupEventJob((prev) => (prev?.groupId === conversation.id ? null : prev));
@@ -432,71 +443,22 @@ export function GroupInfoPanel({
   const groupEventsQueryData = groupEventsSettingsQuery?.data;
   const groupEventsSettings = groupEventsQueryData?.settings;
   const groupEventsSummary = groupEventsQueryData?.summary;
-  const groupEventsTextConfigured = groupEventsQueryData?.textConfigured ?? true;
-  const groupEventsEnabled = Boolean(groupEventsSettings?.enabled);
-  const groupEventsAutoOn = Boolean(groupEventsEnabled && groupEventsSettings?.autoAnalyze);
-  const groupEventsEventCount = groupEventsSummary?.eventCount ?? 0;
-  const groupEventsComicCount = groupEventsSummary?.comicCount ?? 0;
-  const groupEventsRunningPhase =
-    (liveGroupEventJob?.groupId === conversation.id ? liveGroupEventJob.phase : null) ??
-    groupEventsSummary?.runningPhase ??
-    null;
-  const groupEventsFailed = Boolean(groupEventsSummary?.failed);
-  const groupEventsLastCheck = groupEventsSummary?.lastSuccessfulCheckAt
-    ? formatShortDate(new Date(groupEventsSummary.lastSuccessfulCheckAt).toISOString())
-    : null;
-  let groupEventsStatusText = '';
-  let groupEventsStatusTone: 'default' | 'accent' | 'warn' | 'danger' = 'default';
-  if (groupEventsRunningPhase) {
-    groupEventsStatusText =
-      groupEventsRunningPhase === 'storyboard' || groupEventsRunningPhase === 'drawing'
-        ? '绘图中…'
-        : '整理中…';
-    groupEventsStatusTone = 'accent';
-  } else if (groupEventsQueryData) {
-    if (!groupEventsTextConfigured) {
-      groupEventsStatusText = '未配置';
-      groupEventsStatusTone = 'warn';
-    } else if (!groupEventsEnabled) {
-      groupEventsStatusText = '未开启';
-    } else if (!groupEventsSummary) {
-      // 主进程尚未返回摘要时（如旧版主进程未重启）不臆造「待整理」。
-      groupEventsStatusText = '已开启';
-    } else if (groupEventsFailed) {
-      groupEventsStatusText = '整理失败';
-      groupEventsStatusTone = 'danger';
-    } else if (groupEventsEventCount > 0 && groupEventsComicCount > 0) {
-      groupEventsStatusText = `${groupEventsEventCount} 条 · ${groupEventsComicCount} 漫画`;
-    } else if (groupEventsEventCount > 0) {
-      groupEventsStatusText = `${groupEventsEventCount} 条事件`;
-    } else if (groupEventsComicCount > 0) {
-      groupEventsStatusText = `${groupEventsComicCount} 张漫画`;
-    } else if (groupEventsSummary.lastSuccessfulCheckAt != null) {
-      groupEventsStatusText = '暂无事件';
-    } else {
-      groupEventsStatusText = groupEventsAutoOn ? '待整理' : '手动';
-    }
-  }
-  const groupEventsTitleParts = ['群聊事件'];
-  if (!groupEventsQueryData) {
-    groupEventsTitleParts.push('时间线与群友漫画');
-  } else if (!groupEventsTextConfigured) {
-    groupEventsTitleParts.push('未配置文本模型');
-  } else if (!groupEventsEnabled) {
-    groupEventsTitleParts.push(
-      groupEventsEventCount > 0 ? `未开启 · 已有 ${groupEventsEventCount} 条历史事件` : '未开启',
-    );
-  } else {
-    groupEventsTitleParts.push(groupEventsAutoOn ? '自动整理已开启' : '已开启（手动整理）');
-    if (groupEventsEventCount > 0 || groupEventsComicCount > 0) {
-      groupEventsTitleParts.push(
-        `已有 ${groupEventsEventCount} 条事件、${groupEventsComicCount} 张漫画`,
-      );
-    }
-    if (groupEventsLastCheck) groupEventsTitleParts.push(`上次检查 ${groupEventsLastCheck}`);
-    if (groupEventsFailed) groupEventsTitleParts.push('上次整理失败');
-  }
-  const groupEventsTitle = groupEventsTitleParts.join(' · ');
+  const {
+    text: groupEventsStatusText,
+    tone: groupEventsStatusTone,
+    title: groupEventsTitle,
+  } = resolveSidebarGroupEventsDisplay({
+    loaded: Boolean(groupEventsQueryData),
+    queryError: Boolean(groupEventsSettingsQuery?.error),
+    textConfigured: groupEventsQueryData?.textConfigured ?? true,
+    imageConfigured: groupEventsQueryData?.imageConfigured ?? true,
+    enabled: Boolean(groupEventsSettings?.enabled),
+    autoAnalyze: Boolean(groupEventsSettings?.autoAnalyze),
+    autoComic: Boolean(groupEventsSettings?.autoComic),
+    summary: groupEventsSummary,
+    livePhase: liveGroupEventJob?.groupId === conversation.id ? liveGroupEventJob.phase : null,
+    liveQueued: liveGroupEventJob?.groupId === conversation.id ? liveGroupEventJob.queued : false,
+  });
   const announcement =
     group.announcement?.trim() || group.bulletins?.find((item) => item.text?.trim())?.text || '';
   // 侧栏只留「日常扫一眼」能用的字段：长简介在资料页看，这里给明确的入口，

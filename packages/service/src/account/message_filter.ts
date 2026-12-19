@@ -106,6 +106,29 @@ export function isChatImageFileCandidate(element: ClassifiedElement): boolean {
   );
 }
 
+/** QQ 明确给出缩略图路径才加入图片展示；文件名或派生缓存键本身不代表可用。 */
+export function chatImageFileLocalPath(element: ClassifiedElement): string | undefined {
+  if (!isChatImageFileCandidate(element)) return undefined;
+  const raw = (element.data as Record<string, unknown> | undefined)?.fileThumbLocalPath;
+  if (typeof raw !== 'string') return undefined;
+  const path = raw.trim().replace(/^::NTOSFull::/, '');
+  return path || undefined;
+}
+
+export function isChatImageFilePreview(element: ClassifiedElement): boolean {
+  return Boolean(chatImageFileLocalPath(element));
+}
+
+/** 定向取图可按文件 token 补取；不让未验证的候选进入媒体网格或分页。 */
+export function isChatImageFileTarget(element: ClassifiedElement): boolean {
+  if (!isChatImageFileCandidate(element)) return false;
+  const data = element.data as Record<string, unknown> | undefined;
+  return Boolean(
+    chatImageFileLocalPath(element) ||
+      (typeof data?.fileToken === 'string' && data.fileToken.trim()),
+  );
+}
+
 function categoryOf(element: ClassifiedElement): MessageCategory {
   if (element.type === 'text' || element.type === 'at') return 'text';
   if (element.type === 'pic') return Number(element.data?.subType) === 1 ? 'emoji' : 'image';
@@ -130,6 +153,7 @@ function hasLink(element: ClassifiedElement): boolean {
 
 export function messageCategory(elements: readonly RenderElement[]): MessageCategory[] {
   const categories = new Set(elements.map(categoryOf));
+  if (elements.some(isChatImageFilePreview)) categories.add('image');
   if (elements.some(hasLink)) categories.add('link');
   if (!categories.size) categories.add('other');
   return [...categories];
@@ -154,7 +178,11 @@ export function matchesConversationRecordType(
 ): boolean {
   return type === 'other'
     ? elements.every((element) => conversationRecordTypeOf(element) === 'other')
-    : elements.some((element) => conversationRecordTypeOf(element) === type);
+    : elements.some(
+        (element) =>
+          conversationRecordTypeOf(element) === type ||
+          (type === 'media' && isChatImageFilePreview(element)),
+      );
 }
 
 export function matchesMessageFilter(
@@ -188,7 +216,11 @@ export function matchesMessageFilter(
         ? elements.some(hasLink)
         : elements.length === 0
           ? category === 'other'
-          : elements.some((element) => categoryOf(element) === category);
+          : elements.some(
+              (element) =>
+                categoryOf(element) === category ||
+                (category === 'image' && isChatImageFilePreview(element)),
+            );
     if (!matches) return false;
   }
   if (

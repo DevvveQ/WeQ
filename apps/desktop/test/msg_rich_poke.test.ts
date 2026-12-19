@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { GrayTipSubType } from '@weq/codec';
 import { toRenderElements, type RenderElement } from '@weq/service';
-import { elementToAiText, elementsToAiText, elementAiPayload } from '../src/main/mcp/msg_rich';
+import {
+  elementToAiText,
+  elementsToAiText,
+  elementAiPayload,
+  mediaForElement,
+} from '../src/main/mcp/msg_rich';
 
 function poke(data: Record<string, unknown>): RenderElement {
   return { type: 'grayTipPoke', data } as unknown as RenderElement;
@@ -104,4 +109,44 @@ describe('WeQ AI poke event text uses the ONE shared codec parser', () => {
     ] as unknown as RenderElement[];
     expect(elementsToAiText(elements)).toBe('系统记录 [戳一戳: 甲 戳了 乙]');
   });
+});
+
+it('文件图片结构化标记不泄露原始路径，媒体详情只返回已验证的本机缩略图', async () => {
+  const el = {
+    type: 'file',
+    data: {
+      fileName: 'sample.png',
+      fileSize: 42,
+      fileToken: 'file-token',
+      imgWidth: 1900,
+      imgHeight: 2600,
+      fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    },
+  } as RenderElement;
+  expect(elementAiPayload(el)).toEqual({ thumbnailDeclared: true });
+  const checked: string[] = [];
+  const result = await mediaForElement(
+    {
+      findFile: async () => ({ source: null, thumb: null }),
+      resolveLocalFile: async (path) => {
+        checked.push(path);
+        return '/synthetic/nt_data/File/Thumb/sample_750.jpg';
+      },
+    },
+    1,
+    el,
+  );
+  expect(checked).toEqual(['/synthetic/nt_data/File/Thumb/sample_750.jpg']);
+  expect(result).toMatchObject({
+    kind: 'file',
+    fileName: 'sample.png',
+    width: 1900,
+    height: 2600,
+    thumbnailPath: '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    foundLocally: true,
+  });
+  expect(result?.localPath).toBeUndefined();
+  expect(
+    elementAiPayload({ type: 'file', data: { fileName: 'sample.pdf' } } as RenderElement),
+  ).toEqual({});
 });

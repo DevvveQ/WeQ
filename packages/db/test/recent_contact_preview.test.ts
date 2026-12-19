@@ -60,6 +60,30 @@ it('稀疏行号仍分块复用，保留 64 位序号以及新增、删除与下
   ]);
 });
 
+it('超过旧打包上限时仍分块复用水位，只重建发生变化的块', async () => {
+  const { sql, db, nt } = createFixture();
+  const insert = sql.prepare(`INSERT INTO recent_contact_v3_table
+    (rowid,"40021","40010","40003","40050") VALUES (?,?,?,?,?)`);
+  for (let index = 0; index < 8500; index++) insert.run(index * 3 + 1, `u_${index}`, 1, index, 100);
+  const query = vi.spyOn(nt, 'executeSql');
+  const first = await db.listSeqWatermarks();
+  expect(first).toHaveLength(8500);
+  expect(query.mock.calls.some(([, text]) => text.includes('row_number()'))).toBe(true);
+  query.mockClear();
+  expect(await db.listSeqWatermarks()).toBe(first);
+  expect(query).toHaveBeenCalledOnce();
+  expect(query.mock.calls[0]?.[1]).toContain('json_group_array');
+  const old = first[1200];
+  sql.exec(`UPDATE recent_contact_v3_table SET "40003"=9000 WHERE rowid=3601`);
+  const updated = await db.listSeqWatermarks();
+  expect(updated[0]).toBe(first[0]);
+  expect(updated[8400]).toBe(first[8400]);
+  expect(updated[1200]).not.toBe(old);
+  expect(updated[1200]?.msgSeq).toBe(9000n);
+  insert.run(30_000, 'u_new', 2, 42, 200);
+  expect((await db.listSeqWatermarks()).at(-1)).toMatchObject({ targetUid: 'u_new', msgSeq: 42n });
+});
+
 it('只返回指定会话的水位并保留原始类型和 64 位序号', async () => {
   const { sql, db } = createFixture();
   const insert = sql.prepare(`INSERT INTO recent_contact_v3_table

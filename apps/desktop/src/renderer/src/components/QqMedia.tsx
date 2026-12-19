@@ -1,4 +1,5 @@
 import { useTaskMessageSource } from '../lib/notificationNavigation.shared';
+import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
 import * as timeFormat from '@weq/time';
 /**
  * Renderers for QQ rich-media message elements: image, video, file, voice
@@ -892,6 +893,124 @@ function FileDownloadRing({
           <X size={12} aria-hidden />
         </button>
       ) : null}
+    </span>
+  );
+}
+
+/** QQ 文件图片优先复用本机缩略图，缺失时按原消息场景补取；失败回原文件卡。 */
+export function QqFileImage({
+  data,
+  sendTimeMs,
+  msgId,
+  conv = '',
+  fwd,
+  gridTile = false,
+}: {
+  data: Data;
+  sendTimeMs: number;
+  msgId: string;
+  conv?: string;
+  fwd?: ForwardRef;
+  gridTile?: boolean;
+}) {
+  const path = chatImageFileLocalPath({ type: 'file', data });
+  const [failedIdentity, setFailedIdentity] = useState('');
+  const [fallbackIdentity, setFallbackIdentity] = useState('');
+  const [readySource, setReadySource] = useState('');
+  const messageSource = useTaskMessageSource();
+  const galleryOpen = useChatMediaOpen();
+  const previewKey = useContext(MediaItemKeyContext);
+  const name = str(data, 'fileName');
+  const token = str(data, 'fileToken');
+  const limited = useDataSaver((state) => state.enabled);
+  const imageLoading = useDataSaver((state) => state.behavior.dataSaverImageLoading);
+  const identity = JSON.stringify([
+    path,
+    msgId,
+    token,
+    name,
+    fwd?.fwdMsgId,
+    fwd?.fwdKind,
+    fwd?.fwdResId,
+  ]);
+  const canFetch = Boolean(
+    token && (!limited || imageLoading !== 'none') && (/^\d+$/.test(msgId) || fwd?.fwdResId),
+  );
+  const auto = canFetch
+    ? mediaUrl('filethumb', {
+        msgId,
+        token,
+        name,
+        ...(conv ? { conv } : {}),
+        ...(fwd?.fwdMsgId ? { fwdMsgId: fwd.fwdMsgId } : {}),
+        ...(fwd?.fwdKind ? { fwdKind: fwd.fwdKind } : {}),
+        ...(fwd?.fwdResId ? { fwdResId: fwd.fwdResId } : {}),
+      })
+    : '';
+  const local = path ? localFileUrl(path) : '';
+  const src = local && fallbackIdentity !== identity ? local : auto;
+  const previewSize = useMediaPreviewSize('pic', data, src || identity);
+  if (!isChatImageFileCandidate({ type: 'file', data }) || !src || failedIdentity === identity)
+    return <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />;
+  const saveSource =
+    /^\d+$/.test(msgId) || (fwd?.fwdResId && token)
+      ? chatFileSaveSource({ msgId, name, token, conv, ...fwd })
+      : undefined;
+  return (
+    <span
+      className="qq-media-image-preview-wrap"
+      data-file-image-ready={readySource === src || undefined}
+    >
+      <button
+        type="button"
+        className="qq-media-wrap qq-media-action"
+        aria-label={`查看图片：${name || '[图片]'}`}
+        title={name || '[图片]'}
+        onKeyDown={mediaKeyDown}
+        onClick={(event) => {
+          if (readySource !== src) return;
+          if (path && galleryOpen?.(previewKey, event.currentTarget.ownerDocument, { src })) return;
+          openMediaPreview({
+            items: [
+              {
+                key: src,
+                kind: 'image',
+                src,
+                title: name || '[图片]',
+                saveSource,
+                ...(saveSource ? { saveLabel: '保存原文件' } : {}),
+                messageSource,
+              },
+            ],
+            ownerDocument: event.currentTarget.ownerDocument,
+          });
+        }}
+      >
+        <ShimmerImage
+          suspendOffscreen
+          className="qq-media-image"
+          style={gridTile ? undefined : previewSize.size}
+          width={previewSize.size.width}
+          height={previewSize.size.height}
+          src={src}
+          alt={name || '[图片]'}
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          onLoad={(event) => {
+            setReadySource(src);
+            if (!num(data, 'imgWidth') || !num(data, 'imgHeight'))
+              previewSize.remember(
+                event.currentTarget.naturalWidth,
+                event.currentTarget.naturalHeight,
+              );
+          }}
+          onError={() => {
+            if (src === local && auto) setFallbackIdentity(identity);
+            else setFailedIdentity(identity);
+          }}
+        />
+      </button>
     </span>
   );
 }

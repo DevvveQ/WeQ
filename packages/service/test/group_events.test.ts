@@ -514,6 +514,182 @@ describe('手动重新整理、失败与取消', () => {
     const state = service.getGroupState(GROUP_A);
     expect(state.events).toHaveLength(0);
     expect(state.lastSuccessfulCheckAt).toBeNull();
+    expect(state.lastFailed).toBeNull();
+    expect(service.getGroupSummary(GROUP_A).failed).toBe(false);
+  });
+
+  it('取消正在排队的第 3 个任务会立即终止，不阻塞且不记为失败', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const GROUP_C = '10003';
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', 'A', nowSec - 600),
+        msg(GROUP_B, 1, 'u_alice', 'B', nowSec - 600),
+        msg(GROUP_C, 1, 'u_alice', 'C', nowSec - 600),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    const release: Array<() => void> = [];
+    let activeCalls = 0;
+    let twoStarted: () => void = () => {};
+    const twoStartedPromise = new Promise<void>((resolve) => {
+      twoStarted = resolve;
+    });
+    harness.setAnalysisDelay(
+      (signal) =>
+        new Promise<Response>((resolve, reject) => {
+          activeCalls += 1;
+          if (activeCalls === 2) twoStarted();
+          const done = () =>
+            resolve(Response.json({ choices: [{ message: { content: '{"events":[]}' } }] }));
+          release.push(done);
+          signal?.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          );
+        }),
+    );
+    const jobA = service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    const jobB = service.reanalyze(GROUP_B, { from: nowSec - 3600, to: nowSec });
+    await twoStartedPromise;
+
+    const jobC = service.reanalyze(GROUP_C, { from: nowSec - 3600, to: nowSec });
+    await vi.waitFor(() => expect(service.getGroupSummary(GROUP_C).queued).toBe(true));
+    expect(service.cancel(GROUP_C)).toBe(true);
+    const snapC = await jobC;
+    expect(snapC.status).toBe('cancelled');
+    expect(snapC.queued).toBe(false);
+    expect(service.getGroupState(GROUP_C).lastFailed).toBeNull();
+
+    for (const fn of release) fn();
+    await Promise.all([jobA, jobB]);
+  });
+
+  it('忽略失败状态会清空 lastFailed 与失败快照；未配置文本模型时不触发自动失败；关闭自动整理后 nextAutoCheckAt 为空', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '失败测试', nowSec - 600)],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    harness.setAnalysisHandler(() => {
+      throw new Error('上游超时');
+    });
+    await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    const failedState = service.getGroupState(GROUP_A);
+    expect(failedState.lastFailed?.at).toBe(nowMs);
+    expect(failedState.lastFailed?.kind).toBe('manual');
+    expect(service.getGroupSummary(GROUP_A).failed).toBe(true);
+    expect(service.getGroupSummary(GROUP_A).failedKind).toBe('manual');
+
+    expect(service.dismissLastFailed(GROUP_A)).toBe(true);
+    expect(service.getGroupState(GROUP_A).lastFailed).toBeNull();
+    expect(service.getGroupState(GROUP_A).job).toBeNull();
+    expect(service.getGroupSummary(GROUP_A).failed).toBe(false);
+
+    // 关闭自动整理后不应再提示 nextAutoCheckAt。
+    harness.setAnalysisHandler(() => ({ events: [] }));
+    await service.setGroupSettings(GROUP_A, { enabled: true, autoAnalyze: true });
+    await service.whenIdle(GROUP_A);
+    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBe(nowMs + 24 * 3600 * 1000);
+    await service.setGroupSettings(GROUP_A, { autoAnalyze: false });
+    expect(service.getGroupState(GROUP_A).nextAutoCheckAt).toBeNull();
+
+    // 未配置文本模型时自动检查静默跳过，不污染 lastFailed。
+    const unconfigured = new GroupEventsService(harness.session, dir, {
+      now: () => nowMs,
+    });
+    expect(unconfigured.onEnterGroup(GROUP_B)).toEqual({ started: false });
+    expect(unconfigured.getGroupState(GROUP_B).lastFailed).toBeNull();
+  });
+
+  it('空区间、成功统计、失败漫画计数与自动生图跳过原因如实返回', async () => {
+    const emptyHarness = makeHarness({ messages: [] });
+    const emptyService = makeService(emptyHarness);
+    await configureModels(emptyService);
+    const nowSec = Math.floor(nowMs / 1000);
+    const emptySnap = await emptyService.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
+    expect(emptySnap.messageCount).toBe(0);
+
+    const harness = makeHarness({
+      messages: [msg(GROUP_A, 1, 'u_alice', '新事件', nowSec - 600)],
+    });
+    const service = new GroupEventsService(harness.session, dir, {
+      now: () => nowMs,
+      resolveEndpoint: () => ({
+        baseUrl: 'https://text.invalid/v1',
+        apiKey: 'synthetic',
+        model: 'text-model',
+        feature: 'group-events-analysis',
+      }),
+    });
+    await service.setGroupSettings(GROUP_A, {
+      enabled: true,
+      autoAnalyze: true,
+      autoComic: true,
+    });
+    await service.whenIdle(GROUP_A);
+    const job = service.getGroupState(GROUP_A).job!;
+    expect(job.status).toBe('completed');
+    expect(job.messageCount).toBe(1);
+    expect(job.createdCount).toBe(1);
+    expect(job.updatedCount).toBe(0);
+    expect(job.comicSkippedReason).toBe('unconfigured');
+
+    // 失败漫画不计入就绪 comicCount，而是单独计入 failedComicCount。
+    const failDir = mkdtempSync(join(tmpdir(), 'weq-group-events-comic-'));
+    try {
+      const comicHarness = makeHarness({
+        messages: [msg(GROUP_A, 1, 'u_alice', '漫画失败测试', nowSec - 600)],
+      });
+      comicHarness.setImageFail(true);
+      const comicService = makeService(comicHarness, failDir);
+      await configureModels(comicService);
+      await comicService.setGroupSettings(GROUP_A, {
+        enabled: true,
+        autoAnalyze: true,
+        autoComic: true,
+      });
+      await comicService.whenIdle(GROUP_A);
+      const summary = comicService.getGroupSummary(GROUP_A);
+      expect(summary.comicCount).toBe(0);
+      expect(summary.failedComicCount).toBe(1);
+      expect(comicService.getGroupState(GROUP_A).job?.comicSkippedReason).toBe('failed');
+    } finally {
+      rmSync(failDir, { recursive: true, force: true });
+    }
+  });
+
+  it('漫画准备仅读取选中事件的紧凑窗口，不被跨天中间大量无关消息触发 5000 条限制', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const oldTime = nowSec - 5 * 86_400;
+    const recentTime = nowSec - 600;
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '五天前事件', oldTime),
+        msg(GROUP_A, 2, 'u_bob', '刚刚事件', recentTime),
+      ],
+    });
+    const service = makeService(harness);
+    await configureModels(service);
+    await service.reanalyze(GROUP_A, { from: oldTime - 60, to: oldTime + 60 });
+    await service.reanalyze(GROUP_A, { from: recentTime - 60, to: recentTime + 60 });
+    const eventIds = service.getGroupState(GROUP_A).events.map((e) => e.id);
+    expect(eventIds).toHaveLength(2);
+
+    const listBatch = vi.mocked(harness.session.groupMsgs.listBatch);
+    listBatch.mockClear();
+    const prepared = await service.prepareComic(GROUP_A, {
+      from: oldTime - 60,
+      to: nowSec,
+      eventIds,
+    });
+    expect(prepared.events).toHaveLength(2);
+    expect(listBatch).toHaveBeenCalledTimes(2);
+    expect(listBatch.mock.calls[0]?.[3]).toBe(oldTime);
+    expect(listBatch.mock.calls[0]?.[4]).toBe(oldTime);
+    expect(listBatch.mock.calls[1]?.[3]).toBe(recentTime);
+    expect(listBatch.mock.calls[1]?.[4]).toBe(recentTime);
   });
 
   it('同一范围重复手动整理去重，不重复请求模型', async () => {
@@ -692,6 +868,11 @@ describe('事件校验与合并规则', () => {
       lastSuccessfulCheckAt: null,
       runningPhase: null,
       failed: false,
+      queued: false,
+      hasPendingGap: false,
+      failedKind: null,
+      failedComicCount: 0,
+      pendingComicCount: 0,
     });
     await configureModels(service);
     await service.reanalyze(GROUP_A, { from: nowSec - 3600, to: nowSec });
@@ -700,6 +881,11 @@ describe('事件校验与合并规则', () => {
     expect(summary.comicCount).toBe(0);
     expect(summary.runningPhase).toBeNull();
     expect(summary.failed).toBe(false);
+    expect(summary.queued).toBe(false);
+    expect(summary.hasPendingGap).toBe(false);
+    expect(summary.failedKind).toBeNull();
+    expect(summary.failedComicCount).toBe(0);
+    expect(summary.pendingComicCount).toBe(0);
   });
 });
 

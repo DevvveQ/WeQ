@@ -252,3 +252,31 @@ test('parseCliArgs 支持 --fail-fast / --bail 与 --continue 参数', () => {
   assert.equal(parseCliArgs(['--continue']).continueOnError, true);
   assert.equal(parseCliArgs(['--no-bail']).continueOnError, true);
 });
+
+test('packages 类型检查仅在共享配置或 weqbot 变更时扩大至全包，桌面端使用独立 fast tsbuildinfo', () => {
+  const serviceSteps = planFastChecks(['packages/service/src/index.ts'], { skipTests: true });
+  const pkgStep = serviceSteps.find((s) => s.id === 'typecheck-packages');
+  assert.equal(pkgStep.kind, 'typecheck-packages');
+  assert.deepEqual(pkgStep.touchedPackages, ['service']);
+  assert.equal(pkgStep.fullPackagesTypecheck, false);
+
+  const webStep = serviceSteps.find((s) => s.id === 'typecheck-desktop-web');
+  assert.equal(webStep.kind, 'typecheck-tsc');
+  assert.equal(
+    webStep.fastDesktopBuildInfo,
+    'apps/desktop/out/types-web/tsconfig.web.fast.tsbuildinfo',
+  );
+
+  const nodeStep = serviceSteps.find((s) => s.id === 'typecheck-desktop-node');
+  assert.equal(nodeStep.kind, 'typecheck-tsc');
+  assert.equal(
+    nodeStep.fastDesktopBuildInfo,
+    'apps/desktop/out/types-node/tsconfig.node.fast.tsbuildinfo',
+  );
+
+  const sharedSteps = planFastChecks(['tsconfig.base.json'], { skipTests: true });
+  assert.equal(sharedSteps.find((s) => s.id === 'typecheck-packages').fullPackagesTypecheck, true);
+
+  const weqbotSteps = planFastChecks(['vendor/weqbot'], { skipTests: true });
+  assert.equal(weqbotSteps.find((s) => s.id === 'typecheck-packages').fullPackagesTypecheck, true);
+});
