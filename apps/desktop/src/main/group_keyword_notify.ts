@@ -20,7 +20,8 @@ import { getAppContext, type AccountServices } from './context/app_context';
 import { claimMessageSystemNotification } from './message_notification_dedupe';
 import { pushGroupKeywordJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
-import { globalClientState } from './ipc/routers/client_state';
+import { isNotificationPrivacyHidden } from './notification_state';
+import { isViewingConversationInFocusedMainWindow } from './notification_window_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
 import {
   conversationNotificationIcon,
@@ -91,10 +92,11 @@ async function showNotification(
   copy: { title: string; body: string },
 ): Promise<void> {
   if (getAppContext().services !== services || !systemNotifications.isSupported()) return;
+  if (isViewingConversationInFocusedMainWindow('group', hit.groupCode)) return;
   const configId = services.accountConfig.getRecord()?.configId ?? '';
   const uin = String(getAppContext().account?.context.uin ?? '');
   const seq = String(hit.msgSeq);
-  const isPrivate = () => globalClientState().snapshot().values.privacyMode === true;
+  const isPrivate = () => isNotificationPrivacyHidden();
   const pending = systemNotifications.reserve({
     account: { expectedAccountUin: uin, expectedAccountConfigId: configId },
     messageReadTarget: { chatType: 2, uid: hit.groupCode, seq },

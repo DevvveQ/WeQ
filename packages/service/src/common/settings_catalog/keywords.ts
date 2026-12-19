@@ -53,6 +53,29 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   'backup-export': ['备份配置', '保存备份'],
   'backup-import': ['恢复备份', '选择备份文件'],
   'weq-config-management': ['重置设置', '恢复出厂'],
+  'data-saver': [
+    '使用流量时自动启用',
+    '聊天图片自动加载',
+    '自动加载未缓存的头像',
+    '自动下载表情图片',
+    '自动下载个性装扮',
+    '自动加载视频封面',
+    '预加载屏幕外媒体',
+    '自动获取链接预览',
+    '暂停联网批量任务',
+    '暂停大文件下载',
+    '大文件暂停阈值',
+    '限制解除后自动继续任务',
+  ],
+  'image-providers': [
+    '生图',
+    '生图模型',
+    '图片生成',
+    '绘图模型',
+    '漫画模型',
+    'images/generations',
+    '服务地址 (Base URL)',
+  ],
   'tts-providers': [
     '语音合成',
     '朗读',
@@ -77,15 +100,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 };
 
 export const SETTINGS_PAGE_ALIASES: Partial<Record<SettingsPageId, readonly string[]>> = {
-  'enhancement-packs': [
-    'AI 功能',
-    '增强功能',
-    '本地模型',
-    '下载全部',
-    '模型下载',
-    '推理引擎',
-    '装扮索引',
-  ],
+  'enhancement-packs': ['增强功能', '本地模型', '下载全部', '模型下载', '推理引擎', '装扮索引'],
   recognition: ['图片识别', '语音识别', '语音转写', 'OCR', 'ASR'],
   appearance: ['外观与布局', '主题与背景', '主题', '窗口外观'],
   global: ['提醒与窗口', '通知', '应用内横幅提醒'],

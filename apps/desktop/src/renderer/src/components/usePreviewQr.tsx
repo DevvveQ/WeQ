@@ -23,7 +23,7 @@ export function PreviewQr({
   size: { width: number; height: number };
   ready: boolean;
 }) {
-  const qr = usePreviewQr(src, getImage, ownerDocument, { itemKey, originalFallback });
+  const qr = usePreviewQr(src, getImage, ownerDocument, { itemKey, originalFallback, ready });
   return (
     <>
       {createPortal(

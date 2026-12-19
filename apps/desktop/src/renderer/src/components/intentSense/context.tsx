@@ -16,7 +16,7 @@ import { trpc, client } from '../../trpc/client';
 import { modelSelectionKey } from '@weq/agentlab/model-selection';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import type { IntentAnalysisProgress } from '@weq/service';
 import {
   type IntentAnalysis,
@@ -55,12 +55,17 @@ export function IntentSenseProvider({
   const utils = trpc.useUtils();
   const analysesRef = useRef(new Map<string, IntentAnalysis>());
   const requestedRef = useRef(new Set<string>());
+  const requestIdsRef = useRef(new Map<string, string>());
   const unavailableRef = useRef(new Set<string>());
   const failedRef = useRef(new Map<string, string>());
   const batchPendingRef = useRef(new Set<string>());
+  const requestedStopRef = useRef<string | null>(null);
   const [version, setVersion] = useState(0);
   const [settled, setSettled] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [batchStopping, setBatchStopping] = useState(false);
+  const [batchDismissed, setBatchDismissed] = useState(false);
+  const [batchVisible, setBatchVisible] = useState(false);
   const [cacheRead, setCacheRead] = useState<{
     scope: string;
     state: 'ready' | 'error';
@@ -68,6 +73,7 @@ export function IntentSenseProvider({
   const [batch, setBatch] = useState<{
     scope: string;
     running: boolean;
+    stopped?: boolean;
     total?: number;
     completed?: number;
     succeeded?: number;
@@ -156,11 +162,17 @@ export function IntentSenseProvider({
       requestedRef.current.add(msgId);
       failedRef.current.delete(msgId);
       bump();
+      const requestId =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `intent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      requestIdsRef.current.set(msgId, requestId);
       return client.account.intentSense.analyzeMessage
-        .mutate({ kind, conv, msgId })
+        .mutate({ kind, conv, msgId, requestId })
         .then((result) => {
           if (prevConvKeyRef.current !== expected) return false;
           requestedRef.current.delete(msgId);
+          requestIdsRef.current.delete(msgId);
           if (result) {
             merge([result as IntentAnalysis]);
             return true;
@@ -172,12 +184,25 @@ export function IntentSenseProvider({
         .catch((error: unknown) => {
           if (prevConvKeyRef.current !== expected) return false;
           requestedRef.current.delete(msgId);
+          requestIdsRef.current.delete(msgId);
           failedRef.current.set(msgId, error instanceof Error ? error.message : String(error));
           bump();
           return false;
         });
     },
     [kind, conv, engineKey, merge, bump, statusData?.analysisMode, analysisPaused],
+  );
+
+  const cancelAnalysis = useCallback(
+    (msgId: string) => {
+      const requestId = requestIdsRef.current.get(msgId);
+      if (!requestId) return;
+      requestIdsRef.current.delete(msgId);
+      requestedRef.current.delete(msgId);
+      bump();
+      void client.account.intentSense.cancelAnalysisRequest.mutate({ requestId }).catch(() => {});
+    },
+    [bump],
   );
 
   // 会话或配置变化时拉齐缓存；增量分析由下方独立目标驱动。
@@ -222,6 +247,7 @@ export function IntentSenseProvider({
         setBatch({
           scope: expected,
           running: event.pendingIds.length > 0,
+          stopped: false,
           total: event.total,
           completed: event.completed,
           succeeded: event.completed - event.failed,
@@ -237,6 +263,16 @@ export function IntentSenseProvider({
     };
   }, [kind, conv, effective, engineKey, statusData?.analysisRevision, bump]);
 
+  // 自动补分析延迟显现，避免短会话闪出浮条；手动重试或继续立即可见。
+  useEffect(() => {
+    if (!batch?.running) {
+      setBatchVisible(false);
+      return;
+    }
+    const timer = setTimeout(() => setBatchVisible(true), retry > 0 ? 0 : 1500);
+    return () => clearTimeout(timer);
+  }, [batch?.running, batch?.scope, retry]);
+
   // 最新可分析文本包含自己；建议刷新独立遵循自己发言后的推荐开关。
   useEffect(() => {
     if (!effective || !conv) return;
@@ -247,6 +283,8 @@ export function IntentSenseProvider({
     let disposed = false;
     const expected = `${kind}:${conv}:${engineKey}`;
     setSettled(false);
+    setBatchStopping(false);
+    setBatchDismissed(false);
     setBatch({ scope: expected, running: true });
     void client.account.intentSense.ensureAnalysis
       .mutate({ kind, conv })
@@ -271,6 +309,21 @@ export function IntentSenseProvider({
               (stats.peerAnalyzed ?? stats.analyzed ?? 0) +
               (next.peerAnalyzed ?? next.analyzed ?? 0),
           };
+        }
+        if (stats?.skipped === 'cancelled' && requestedStopRef.current === expected) {
+          requestedStopRef.current = null;
+          setBatch({
+            scope: expected,
+            running: false,
+            stopped: true,
+            total: (stats.analyzed ?? 0) + (stats.failed ?? 0),
+            completed: (stats.analyzed ?? 0) + (stats.failed ?? 0),
+            succeeded: stats.analyzed ?? 0,
+            failed: stats.failed ?? 0,
+          });
+          setBatchStopping(false);
+          void utils.account.intentSense.getStatus.invalidate();
+          return;
         }
         if (stats?.skipped || stats?.error) {
           setBatch({
@@ -346,7 +399,7 @@ export function IntentSenseProvider({
   ]);
 
   useEffect(() => {
-    if (!batch || batch.running || batch.error || (batch.failed ?? 0) > 0) return;
+    if (!batch || batch.running || batch.stopped || batch.error || (batch.failed ?? 0) > 0) return;
     const timer = setTimeout(
       () => setBatch((current) => (current === batch ? null : current)),
       2000,
@@ -409,6 +462,7 @@ export function IntentSenseProvider({
       manualSingleMessageId,
       getFailure,
       requestAnalysis,
+      cancelAnalysis,
       latestPeerMsgId,
       latestMessageId: analysisMessageId,
       latestSelfMessageIds: new Set(latestSelfMessageIds),
@@ -432,6 +486,7 @@ export function IntentSenseProvider({
       manualSingleMessageId,
       getFailure,
       requestAnalysis,
+      cancelAnalysis,
       latestPeerMsgId,
       analysisMessageId,
       latestSelfMessageIds,
@@ -443,7 +498,11 @@ export function IntentSenseProvider({
 
   const visibleBatch = effective && batch?.scope === `${kind}:${conv}:${engineKey}` ? batch : null;
   const showBatchNotice = Boolean(
-    visibleBatch && !visibleBatch.running && (visibleBatch.error || (visibleBatch.failed ?? 0) > 0),
+    visibleBatch &&
+      !batchDismissed &&
+      ((visibleBatch.running && batchVisible) ||
+        visibleBatch.stopped ||
+        (!visibleBatch.running && (visibleBatch.error || (visibleBatch.failed ?? 0) > 0))),
   );
   const batchRef = useRef<HTMLDivElement>(null);
   useSurfaceRemovalFade(batchRef, { enabled: showBatchNotice });
@@ -453,7 +512,7 @@ export function IntentSenseProvider({
       {showBatchNotice && visibleBatch ? (
         <div
           ref={batchRef}
-          className="weq-int-batch"
+          className={`weq-int-batch${visibleBatch.stopped ? ' is-stopped' : ''}`}
           role="status"
           aria-live="polite"
           aria-atomic="true"
@@ -465,20 +524,69 @@ export function IntentSenseProvider({
                 : `已处理 ${visibleBatch.completed ?? 0}/${visibleBatch.total}，成功 ${visibleBatch.succeeded ?? 0}，失败 ${visibleBatch.failed ?? 0}`
             }
           >
-            {visibleBatch.error ? (
+            {visibleBatch.running ? (
+              batchStopping ? (
+                '正在停止…'
+              ) : visibleBatch.total ? (
+                <NumericText>{`正在分析 ${visibleBatch.completed ?? 0}/${visibleBatch.total}`}</NumericText>
+              ) : (
+                '正在分析…'
+              )
+            ) : visibleBatch.stopped ? (
+              visibleBatch.total ? (
+                <NumericText>{`已停止 · ${visibleBatch.completed ?? 0}/${visibleBatch.total}`}</NumericText>
+              ) : (
+                '已停止分析'
+              )
+            ) : visibleBatch.error ? (
               `分析未完成：${visibleBatch.error}`
             ) : (
               <NumericText>{`分析未完成：${visibleBatch.failed} 条消息失败`}</NumericText>
             )}
           </span>
-          <button
-            type="button"
-            title="重试分析"
-            aria-label="重试分析"
-            onClick={() => setRetry((v) => v + 1)}
-          >
-            <RefreshCw size={14} />
-          </button>
+          {visibleBatch.running ? (
+            <button
+              type="button"
+              title="停止本轮分析"
+              aria-label="停止本轮分析"
+              disabled={batchStopping}
+              aria-busy={batchStopping}
+              onClick={async () => {
+                requestedStopRef.current = `${kind}:${conv}:${engineKey}`;
+                setBatchStopping(true);
+                try {
+                  await client.account.intentSense.stopAnalysis.mutate({ kind, conv });
+                } catch {
+                  requestedStopRef.current = null;
+                  setBatchStopping(false);
+                }
+              }}
+            >
+              <X size={14} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              title={visibleBatch.stopped ? '继续分析' : '重试分析'}
+              aria-label={visibleBatch.stopped ? '继续分析' : '重试分析'}
+              onClick={() => {
+                setBatchDismissed(false);
+                setRetry((v) => v + 1);
+              }}
+            >
+              <RefreshCw size={14} />
+            </button>
+          )}
+          {!visibleBatch.running ? (
+            <button
+              type="button"
+              title="收起分析状态"
+              aria-label="收起分析状态"
+              onClick={() => setBatchDismissed(true)}
+            >
+              <X size={14} />
+            </button>
+          ) : null}
         </div>
       ) : null}
     </IntentSenseContext.Provider>

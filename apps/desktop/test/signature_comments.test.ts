@@ -2,13 +2,17 @@ import { act, createElement as h, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HistoricalSignature } from '@weqbot/protocol';
-import { SignatureInteractions } from '../src/renderer/src/components/ProfileInteractions';
+import {
+  QuestionInteractions,
+  SignatureInteractions,
+} from '../src/renderer/src/components/ProfileInteractions';
 
 const rpc = vi.hoisted(() => ({
   send: vi.fn(),
   remove: vi.fn(),
   refresh: vi.fn(),
   confirm: vi.fn(),
+  anonymousDetail: vi.fn(),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
@@ -20,7 +24,13 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     },
   },
   trpc: {
-    account: { profileExtras: { signatureLikes: { useInfiniteQuery: () => ({}) } } },
+    account: {
+      profileExtras: {
+        signatureLikes: { useInfiniteQuery: () => ({}) },
+        anonymousDetail: { useQuery: rpc.anonymousDetail },
+        anonymousComments: { useInfiniteQuery: () => ({}) },
+      },
+    },
   },
 }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
@@ -29,9 +39,26 @@ vi.mock('../src/renderer/src/components/Dialog', () => ({
 vi.mock('../src/renderer/src/components/Dialog.shared', () => ({
   useDialog: () => rpc.confirm,
 }));
-vi.mock('../src/renderer/src/components/QzoneLikesPopover', () => ({
-  QzoneLikesPopover: ({ trigger }: { trigger: ReactNode }) => trigger,
-}));
+vi.mock('../src/renderer/src/components/QzoneLikesPopover', async () => {
+  const { createElement, useState } = await import('react');
+  return {
+    QzoneLikesPopover: ({
+      trigger,
+      children,
+    }: {
+      trigger: ReactNode | ((open: boolean) => ReactNode);
+      children?: ReactNode | ((open: boolean) => ReactNode);
+    }) => {
+      const [open, setOpen] = useState(false);
+      return createElement(
+        'div',
+        { onClick: () => setOpen((value) => !value) },
+        typeof trigger === 'function' ? trigger(open) : trigger,
+        open ? (typeof children === 'function' ? children(open) : children) : null,
+      );
+    },
+  };
+});
 vi.mock('../src/renderer/src/components/ProfileAvatar', () => ({
   ProfileAvatar: ({ children }: { children: ReactNode }) => h('span', null, children),
 }));
@@ -96,6 +123,12 @@ beforeEach(() => {
   vi.resetAllMocks();
   rpc.send.mockResolvedValue({ commentId: 'new-comment' });
   rpc.confirm.mockResolvedValue(true);
+  rpc.anonymousDetail.mockReturnValue({
+    data: undefined,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -128,9 +161,9 @@ it('回复框跟随目标评论移动，取消回复回到顶部，共用同一�
   await click('评论');
   await fill('共同草稿');
   await click('回复评论');
-  expect(editor().closest('li')?.textContent).toContain('合成好友');
+  expect(host.querySelector('.weq-profile-reply-target')?.textContent).toContain('回复 合成好友');
   expect(editor()).toBe(document.activeElement);
-  expect(editor().placeholder).toBe('回复 合成好友');
+  expect(editor().placeholder).toBe('写回复');
   expect(editor().value).toBe('共同草稿');
   await act(async () =>
     host.querySelectorAll<HTMLButtonElement>('[aria-label="回复评论"]')[1]!.click(),
@@ -262,4 +295,40 @@ it('无评论可直接写入；离线仍可展开现有评论，但不出现发�
   expect(editor()).toBeNull();
   expect(host.querySelector('[aria-label="回复评论"]')).toBeNull();
   expect(host.querySelector('[aria-label="发送评论"]')).toBeNull();
+});
+
+it('匿名问答同时展开评论和点赞名单时只显示一份互动状态', async () => {
+  rpc.anonymousDetail.mockReturnValue({
+    data: undefined,
+    isFetching: false,
+    error: new Error('合成互动读取失败'),
+    refetch: vi.fn(),
+  });
+  await act(async () => {
+    root.render(
+      h(QuestionInteractions, {
+        input,
+        item: {
+          id: 'question-1',
+          question: '合成匿名问题',
+          answer: null,
+          askedAt: 1700000000,
+          answeredAt: null,
+          likes: '2',
+          comments: '1',
+        },
+        online: true,
+      }),
+    );
+  });
+  const statusButtons = () =>
+    [...host.querySelectorAll('button')].filter(
+      (button) => button.textContent?.trim() === '重试读取互动',
+    );
+  const likesButton = host.querySelector<HTMLButtonElement>('[title="查看点赞名单"]')!;
+  await act(async () => likesButton.click());
+  expect(statusButtons()).toHaveLength(1);
+  const commentButton = host.querySelector<HTMLButtonElement>('button[title="评论"]')!;
+  await act(async () => commentButton.click());
+  expect(statusButtons()).toHaveLength(1);
 });

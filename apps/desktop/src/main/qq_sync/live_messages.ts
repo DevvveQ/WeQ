@@ -9,6 +9,7 @@ import {
 import { clientReadTargets } from '@weqbot/protocol/qq-sync';
 import {
   INPUT_STATUS_MS,
+  QQ_INPUT_STATUS,
   type QqLiveBusinessEvent,
   type QqLivePeer,
 } from '../../shared/qq_live_business';
@@ -60,14 +61,21 @@ function businessEvent(
     case 'input-status': {
       if (event.toUid !== selfUid || event.fromUid === selfUid || !uidPattern.test(event.fromUid))
         return;
-      if (event.eventType !== 1 && event.eventType !== 3) return;
+      if (
+        event.eventType !== QQ_INPUT_STATUS.typing &&
+        event.eventType !== QQ_INPUT_STATUS.stopped &&
+        event.eventType !== QQ_INPUT_STATUS.speaking
+      )
+        return;
       const at = event.time * 1000;
       if (at && (at > now + 5000 || now - at >= INPUT_STATUS_MS)) return;
       return {
         kind: event.kind,
         uid: event.fromUid,
-        speaking: event.eventType === 3,
-        expiresAt: Math.min(at || now, now) + INPUT_STATUS_MS,
+        speaking: event.eventType === QQ_INPUT_STATUS.speaking,
+        ...(event.eventType === QQ_INPUT_STATUS.stopped
+          ? { stopped: true, expiresAt: Math.min(at || now, now) }
+          : { expiresAt: Math.min(at || now, now) + INPUT_STATUS_MS }),
       };
     }
     case 'group-request':
@@ -170,11 +178,21 @@ function hasRenderableLiveElements(elements: readonly Record<string, unknown>[])
   );
 }
 
+export interface LiveReactionUpdate {
+  groupCode: string;
+  sequence: number;
+  code: string;
+  count: number;
+  operatorUid: string;
+  added: boolean;
+  time: number;
+}
+
 export interface LivePushUpdates {
   joins?: Array<{ groupCode: string; uid: string; at: number; method: 'invite' | 'approve' }>;
   reads: Array<{ chatType: 1 | 2; uid: string; sequence: string }>;
   groups: Array<{ groupCode: string; directory: boolean }>;
-  reactions: Array<{ groupCode: string; sequence: number }>;
+  reactions: LiveReactionUpdate[];
   recalled: boolean;
   interactions: Array<{ kind: 'group' | 'c2c'; conv: string }>;
   business: QqLiveBusinessEvent[];
@@ -245,8 +263,19 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
         event.sequence > 0 &&
         event.sequence <= 0xffffffff
       ) {
-        // QQ 的数据库状态包含总数和自己是否已回应。推送仅提供精确的重读目标。
-        updates.reactions.push({ groupCode: String(event.groupUin), sequence: event.sequence });
+        // QQ 的数据库状态包含总数和自己是否已回应；推送还携带操作人、表情、增删与发生时间。
+        updates.reactions.push({
+          groupCode: String(event.groupUin),
+          sequence: event.sequence,
+          code: event.code || '',
+          count: event.count ?? 1,
+          operatorUid: event.operatorUid || '',
+          added: event.added,
+          time:
+            Number.isSafeInteger(event.time) && event.time > 0
+              ? event.time
+              : Math.floor(now / 1000),
+        });
       }
       if (event?.kind === 'group-recall') {
         updates.recalled = true;

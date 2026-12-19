@@ -140,8 +140,11 @@ const image = {
   url: 'weq-media://pic?t=1&name=original.jpg',
   name: '合成图片.jpg',
 };
-async function completed(id: string | null) {
-  await vi.waitFor(() => expect(manager.getTask(id!)?.status).toBe('completed'));
+async function completed(id: string | null, timeout?: number) {
+  await vi.waitFor(
+    () => expect(manager.getTask(id!)?.status, manager.getTask(id!)?.error).toBe('completed'),
+    { timeout },
+  );
   return manager.getTask(id!)!;
 }
 
@@ -160,6 +163,7 @@ it('空间多选只导出选中的媒体，保留重名视频和封面的原始�
       return new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } });
     return new Response(null, { status: 404 });
   };
+  // 多选还要归档并持久化产物，慢 CI 不适用默认一秒的轮询上限。
   const task = await completed(
     await qzoneRouter.createCaller({}).exportVideos({
       ...binding,
@@ -177,6 +181,7 @@ it('空间多选只导出选中的媒体，保留重名视频和封面的原始�
       ],
       savePolicy: { mode: 'before', directory: root },
     }),
+    10_000,
   );
   expect(task.total).toBe(4);
   expect(task.resource?.failed).toBe(1);
@@ -185,7 +190,7 @@ it('空间多选只导出选中的媒体，保留重名视频和封面的原始�
   expect(readFileSync(join(files, '合成视频.mp4'))).toEqual(mp4);
   expect(readFileSync(join(files, '合成视频-2.mp4'))).toEqual(mp4);
   expect(readFileSync(join(files, '合成视频.png'))).toEqual(Buffer.from(png));
-});
+}, 15_000);
 
 it('空间单项用真实封面后缀选择文件，取消保存或切换数据源时不下载', async () => {
   const exportCover = () =>

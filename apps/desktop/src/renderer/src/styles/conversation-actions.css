@@ -213,9 +213,6 @@ html[data-theme='dark'] .weq-conversation-actions-menu {
   gap: 6px;
   padding: 12px 14px 0;
 }
-.weq-group-content-actions:has(> button:nth-child(4)) {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
 .weq-group-content-actions button {
   display: flex;
   flex-direction: column;

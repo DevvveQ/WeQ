@@ -1,5 +1,5 @@
 export const PREVIEW_MAX_SIDE = 512;
-export const QR_DECODE_MAX_SIDE = 2048;
+export const QR_DECODE_MAX_SIDE = 2560;
 
 export type ImageRequest =
   | { operation: 'metadata'; input: Uint8Array | string; maxPixels: number }

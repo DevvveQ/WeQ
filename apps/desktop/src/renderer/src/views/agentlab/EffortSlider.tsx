@@ -1,21 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import { thinkingLevelLabel } from '@weq/agentlab/thinking';
 import { useEffortFire } from './useEffortFire';
 
-const OFF = 'off';
-
-function effortLabel(effort: string) {
-  return effort === OFF ? '不指定' : effort;
-}
-
+/**
+ * 思考档位滑条：levels 只包含模型真实支持的档位（从低到高）。
+ * 档位不足两个时禁用且不可拖动；当前值不在档位内时显示最接近的有效档位。
+ */
 export function EffortSlider({
   levels,
-  inherited,
   value,
   disabled,
   onChange,
 }: {
   levels: string[];
-  inherited: string;
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
@@ -26,18 +23,18 @@ export function EffortSlider({
   const wasFull = useRef(false);
   const draggingRef = useRef(false);
   const dragPosRef = useRef<number | null>(null);
+  const max = Math.max(levels.length - 1, 0);
+  const unavailable = levels.length < 2;
   const index = levels.indexOf(value);
-  const max = levels.length - 1;
-  const unavailable = max < 2;
-  const clampedIndex = Math.max(0, index);
+  const clampedIndex = index >= 0 ? index : 0;
   const displayPos = dragPos ?? clampedIndex;
-  const boundedPos = Math.min(Math.max(displayPos, 0), Math.max(max, 0));
-  const nearestIndex = Math.min(Math.max(Math.round(boundedPos), 0), Math.max(max, 0));
-  const current = levels[nearestIndex] ?? value;
+  const boundedPos = Math.min(Math.max(displayPos, 0), max);
+  const nearestIndex = Math.min(Math.max(Math.round(boundedPos), 0), max);
+  const current = levels[nearestIndex] ?? levels[0] ?? '';
   const full = !unavailable && nearestIndex === max;
   const progress = max > 0 ? Math.min(Math.max(boundedPos / max, 0), 1) : 0;
-  const label = current ? effortLabel(current) : `默认（${effortLabel(inherited)}）`;
-  const hint = unavailable ? '当前模型未声明思考档位' : label;
+  const label = current ? thinkingLevelLabel(current) : '不支持';
+  const hint = unavailable ? '当前模型不支持选择思考等级' : label;
   const disabledState = disabled || unavailable;
   const maskEdge = Math.min(progress * 100 + 2, 100);
   const canvasStyle = {

@@ -581,7 +581,7 @@ describe('offline roaming timeline cache pages', () => {
       const before = await reopened.query(kind, conv, 1, 20000, kind === 'c2c');
       expect(before).toHaveLength(1);
       expect(before[0]).toMatchObject({ localSent: true, msgRandom: String(outcome.random) });
-      expect(before[0]!.decoration?.fontId).toBe(31001);
+      expect(before[0]!.decoration?.fontId).toBe(kind === 'group' ? 31001 : 0);
       expect(before[0]!.decoration?.bubbleId).toBe(2116371);
       if (kind === 'c2c') {
         await reopened.store([

@@ -22,6 +22,7 @@ import {
   Bell,
   BellRing,
   BrainCircuit,
+  Clapperboard,
   MessageSquareText,
   Palette,
   Settings2,
@@ -34,7 +35,6 @@ import { Card, Row, Toggle } from './settings/controls';
 import { GroupKeywordEditor, type KeywordMember } from './GroupKeywordEditor';
 import { ConversationSettingsFrame } from './ConversationSettingsFrame';
 import { QQConversationControls } from './QQConversationControls';
-import { InputStatusSettings } from './InputStatus';
 import { ConversationNotificationSettings } from './ConversationNotificationSettings';
 import { ConversationDressSettings } from './ConversationDressSettings';
 import type {
@@ -136,6 +136,37 @@ export function ConversationSettingsDialog({
     refetchOnMount: 'always',
   });
   const setIntentOverride = trpc.account.intentSense.setConversationOverride.useMutation();
+  // 群聊事件：仅群聊展示；测试桩未提供该路由时静默隐藏。
+  const groupEventsQuery = trpc.account.groupEvents?.getGroupSettings?.useQuery(
+    { groupId: conv },
+    {
+      enabled: kind === 'group',
+      refetchOnWindowFocus: false,
+      staleTime: 0,
+      refetchOnMount: 'always',
+    },
+  );
+  const setGroupEventsSettings = trpc.account.groupEvents?.setGroupSettings?.useMutation();
+  const groupEventsData = kind === 'group' ? groupEventsQuery?.data : undefined;
+  const [savingGroupEvents, setSavingGroupEvents] = useState(false);
+  async function patchGroupEvents(patch: {
+    enabled?: boolean;
+    autoAnalyze?: boolean;
+    autoComic?: boolean;
+    collectQuotes?: boolean;
+  }): Promise<void> {
+    if (!setGroupEventsSettings) return;
+    setSavingGroupEvents(true);
+    try {
+      await setGroupEventsSettings.mutateAsync({ groupId: conv, patch });
+      await groupEventsQuery?.refetch?.();
+    } catch (e) {
+      showError('群聊事件设置失败', errMsg(e));
+      void groupEventsQuery?.refetch?.();
+    } finally {
+      setSavingGroupEvents(false);
+    }
+  }
   const intentKind = kind === 'group' ? 'group' : 'c2c';
   const intentData = intentStatus.data;
   const intentOverride = intentData?.conversationOverrides?.[`${intentKind}:${conv}`];
@@ -256,9 +287,11 @@ export function ConversationSettingsDialog({
                 : '置顶、免打扰与特别关心'
               : section === 'intentsense'
                 ? '本会话的消息意图与互动画像'
-                : section === 'keyword'
-                  ? '命中即提醒；每个词可单独限定发言人'
-                  : '保留对方撤回的消息'
+                : section === 'groupevents'
+                  ? '本群的事件整理、经典发言与群友漫画'
+                  : section === 'keyword'
+                    ? '命中即提醒；每个词可单独限定发言人'
+                    : '保留对方撤回的消息'
       }
       sections={[
         ...(kind !== 'dataline'
@@ -276,6 +309,15 @@ export function ConversationSettingsDialog({
           : []),
         ...(kind !== 'dataline'
           ? [{ id: 'intentsense' as const, label: '意图感知', icon: <BrainCircuit size={16} /> }]
+          : []),
+        ...(kind === 'group'
+          ? [
+              {
+                id: 'groupevents' as const,
+                label: '群聊事件',
+                icon: <Clapperboard size={16} />,
+              },
+            ]
           : []),
         ...(groupKeywords
           ? [{ id: 'keyword' as const, label: '群关键词', icon: <BellRing size={16} /> }]
@@ -333,9 +375,6 @@ export function ConversationSettingsDialog({
             title={title}
             section={section === 'group-management' ? 'group-management' : 'conversation'}
           />
-          {section === 'qq' && kind === 'c2c' && conv.startsWith('u_') ? (
-            <InputStatusSettings key={conv} uid={conv} />
-          ) : null}
         </div>
       ) : section === 'intentsense' ? (
         <div className="weq-cvs-body-scroll">
@@ -372,6 +411,108 @@ export function ConversationSettingsDialog({
                           : !intentEngineOk
                             ? '未生效：引擎未就绪'
                             : '已在此会话生效'}
+                </span>
+              }
+            />
+          </Card>
+        </div>
+      ) : section === 'groupevents' && kind === 'group' ? (
+        <div className="weq-cvs-body-scroll">
+          <Card title="群聊事件" icon={<Clapperboard size={15} strokeWidth={1.9} />}>
+            <Row
+              label="启用群聊事件分析"
+              desc="随时可在群聊侧栏的「群聊事件」卡片查看状态与入口；开启后可按群启用自动整理与自动生成漫画，外部模型会收到本群消息文本片段与参与者昵称，可能产生 API 费用。"
+              control={
+                <Toggle
+                  label="启用群聊事件分析"
+                  checked={groupEventsData?.settings.enabled ?? false}
+                  disabled={
+                    savingGroupEvents ||
+                    !groupEventsData ||
+                    Boolean(groupEventsQuery?.error) ||
+                    !setGroupEventsSettings
+                  }
+                  onChange={(enabled) => void patchGroupEvents({ enabled })}
+                />
+              }
+            />
+            {groupEventsData?.settings.enabled ? (
+              <>
+                <Row
+                  label="自动整理"
+                  desc="首次开启立即整理最近 24 小时；之后进入本群且距上次成功检查满 24 小时才整理。"
+                  control={
+                    <Toggle
+                      label="自动整理群聊事件"
+                      checked={groupEventsData.settings.autoAnalyze}
+                      disabled={savingGroupEvents || !setGroupEventsSettings}
+                      onChange={(autoAnalyze) => void patchGroupEvents({ autoAnalyze })}
+                    />
+                  }
+                />
+                <Row
+                  label="提炼经典/逆天发言"
+                  desc="整理事件时顺带提炼群友的经典、逆天原话与点评，在事件时间线可选择展示，并可在发言合集中回看历史。关闭后保留已保存的发言。"
+                  control={
+                    <Toggle
+                      label="提炼群友经典/逆天发言"
+                      checked={groupEventsData.settings.collectQuotes}
+                      disabled={savingGroupEvents || !setGroupEventsSettings}
+                      onChange={(collectQuotes) => void patchGroupEvents({ collectQuotes })}
+                    />
+                  }
+                />
+                <Row
+                  label="自动生成漫画"
+                  desc="自动整理成功且出现新事件时按默认配置生成一张，保存在本机，不会自动发送。"
+                  control={
+                    <Toggle
+                      label="自动生成群友漫画"
+                      checked={groupEventsData.settings.autoComic}
+                      disabled={savingGroupEvents || !setGroupEventsSettings}
+                      onChange={(autoComic) => void patchGroupEvents({ autoComic })}
+                    />
+                  }
+                />
+              </>
+            ) : null}
+            <Row
+              label="实际生效状态"
+              control={
+                <span className="weq-set-row-status" role="status">
+                  {(() => {
+                    if (groupEventsQuery?.error) return '读取失败，重新打开此窗格可重试。';
+                    if (!groupEventsData) return '正在读取…';
+                    const summary = groupEventsData.summary;
+                    const eventCount = summary?.eventCount ?? 0;
+                    if (!groupEventsData.settings.enabled) {
+                      return eventCount > 0
+                        ? `未启用（已保留 ${eventCount} 条历史事件）`
+                        : '未启用';
+                    }
+                    if (!groupEventsData.textConfigured) {
+                      return '已启用：未配置文本模型，暂不能整理';
+                    }
+                    if (summary?.runningPhase) {
+                      if (summary.queued) return '已启用：正在排队等待整理…';
+                      if (summary.runningPhase === 'storyboard') return '已启用：正在生成分镜…';
+                      if (summary.runningPhase === 'drawing') return '已启用：正在绘制漫画…';
+                      if (summary.runningPhase === 'saving') return '已启用：正在保存结果…';
+                      return '已启用：正在整理事件…';
+                    }
+                    const notes: string[] = [];
+                    if (!groupEventsData.settings.autoAnalyze) notes.push('仅手动整理');
+                    if (summary?.failed) {
+                      notes.push(
+                        summary.failedKind === 'manual' ? '上次手动整理失败' : '上次整理失败',
+                      );
+                    }
+                    if (summary?.hasPendingGap) notes.push('有待补整理区间');
+                    if (groupEventsData.settings.autoComic && !groupEventsData.imageConfigured) {
+                      notes.push('未配置生图模型，仅限制生成漫画');
+                    }
+                    return notes.length ? `已启用：${notes.join('；')}` : '已启用';
+                  })()}
                 </span>
               }
             />

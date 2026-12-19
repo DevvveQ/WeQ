@@ -25,11 +25,16 @@
  * Protocol()` MUST run after.
  */
 
+import { mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join, normalize, sep } from 'node:path';
 import { resolveResourceRoot } from './resource';
 import { fileResponse } from './file_response';
 import { withCors } from './protocol_response';
 import { getAppContext } from './context/app_context';
+import { networkFetch } from '@weq/network';
+import { writeFileAtomic } from '@weq/service/atomic-write';
+import { fallbackOnlineStatusIconUrl, isSafeIconFile } from '@weq/service';
 
 export const RESOURCE_SCHEME = 'weq-asset';
 
@@ -103,6 +108,7 @@ export async function handleResourceRequest(request: Request): Promise<Response>
 async function routeResourceRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname === 'emoji') return handleEmojiRequest(request, url);
+  if (url.hostname === 'onlinestatus') return handleOnlineStatusIconRequest(request, url);
 
   const root = resolveResourceRoot();
   if (!root) return new Response('resource root not found', { status: 404 });
@@ -168,4 +174,141 @@ async function handleEmojiRequest(request: Request, url: URL): Promise<Response>
     if (response.status !== 404) return response;
   }
   return new Response('not found', { status: 404 });
+}
+
+// ── Online status icons ──────────────────────────────────────────────────────
+
+/** 图标文件名允许的 CDN 来源：配置里只出现这两个官方域名。 */
+const ONLINE_STATUS_ICON_HOSTS = new Set(['static-res.qq.com', 'downv6.qq.com']);
+/** 单个图标最大字节数（图标为 3–14KB，留足余量）。 */
+const ONLINE_STATUS_ICON_MAX_BYTES = 1024 * 1024;
+
+function onlineStatusIconNames(relative: string): string[] {
+  const name = decodeURIComponent(relative).replace(/^\/+/, '');
+  const candidates = [name];
+  // 配置文件里的文件名可能带 query（像 `banzhuan-1` 这种无扩展名大图不是小图标），
+  // 小图标统一用直接文件名；找不到时再试去掉后缀的 key（与渲染侧 basename 约定一致）。
+  const base = name.replace(/[?#].*$/, '');
+  if (base !== name) candidates.push(base);
+  return candidates.filter(isSafeIconFile);
+}
+
+function onlineStatusIconAllowedUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && ONLINE_STATUS_ICON_HOSTS.has(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Serve one online-status icon.
+ *
+ * Lookup order:
+ *   1. the bundled `resources/onlinestatus/<file>`;
+ *   2. our on-disk download cache (`<cacheBase>/onlinestatus/<sha1>.<ext>`), keyed
+ *      by the icon's CDN URL — shared with `MediaCacheService` (`subdir = 'onlinestatus'`);
+ *   3. on a miss, resolve the icon URL from the account's online-status catalog
+ *      (local QQ UnitedConfig first, bundled catalog as fallback), fetch it from
+ *      the official CDN, cache it, and stream it back.
+ *
+ * Any failure returns 404 so the renderer keeps its text/icon fallback.
+ */
+async function handleOnlineStatusIconRequest(request: Request, url: URL): Promise<Response> {
+  const relative = decodeURIComponent(url.pathname);
+  const names = onlineStatusIconNames(relative);
+  if (names.length === 0) return new Response('forbidden', { status: 403 });
+
+  const root = resolveResourceRoot();
+  if (root) {
+    for (const name of names) {
+      const target = containedPath(root, join('onlinestatus', name));
+      if (!target) return new Response('forbidden', { status: 403 });
+      const response = await fileResponse(target, request, { maxAge: 86400 });
+      if (response.status !== 404) return response;
+    }
+  }
+
+  const ctx = getAppContext();
+  const cache = ctx.bootstrap?.avatarCache;
+  const services = ctx.services;
+  if (!cache) return new Response('not found', { status: 404 });
+
+  // URL 来自账号目录（本机 QQ 配置或随包回退）；找不到时再查随包回退的图标表。
+  let iconUrl = '';
+  try {
+    if (services?.onlineStatus) {
+      for (const name of names) {
+        iconUrl = await services.onlineStatus.iconUrlFor(name);
+        if (iconUrl) break;
+      }
+    }
+  } catch {
+    iconUrl = '';
+  }
+  if (!iconUrl) {
+    for (const name of names) {
+      iconUrl = fallbackOnlineStatusIconUrl(name);
+      if (iconUrl) break;
+    }
+  }
+  if (!iconUrl || !onlineStatusIconAllowedUrl(iconUrl)) {
+    return new Response('not found', { status: 404 });
+  }
+
+  try {
+    // 先只读缓存：省流量/离线时仍能返回之前下载过的图标。
+    const local = await cache.getLocal(iconUrl, 'onlinestatus');
+    if (local && local.data.length > 0) {
+      return new Response(new Uint8Array(local.data), {
+        status: 200,
+        headers: {
+          'Content-Type': local.contentType,
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
+  } catch {
+    /* 继续尝试下载 */
+  }
+
+  try {
+    const response = await networkFetch(iconUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) return new Response('not found', { status: 404 });
+    const declared = Number(response.headers.get('content-length') ?? 0);
+    if (declared > ONLINE_STATUS_ICON_MAX_BYTES) return new Response('not found', { status: 404 });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > ONLINE_STATUS_ICON_MAX_BYTES) {
+      return new Response('not found', { status: 404 });
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    const ext = contentType.includes('png')
+      ? 'png'
+      : contentType.includes('gif')
+        ? 'gif'
+        : contentType.includes('webp')
+          ? 'webp'
+          : 'jpg';
+    const cacheDir = cache.cacheDir('onlinestatus');
+    await mkdir(cacheDir, { recursive: true });
+    const cachePath = join(cacheDir, `${createHash('sha1').update(iconUrl).digest('hex')}.${ext}`);
+    try {
+      await writeFileAtomic(cachePath, bytes);
+    } catch {
+      /* 缓存写失败仍返回本次字节 */
+    }
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': contentType || 'image/png',
+        'Cache-Control': 'public, max-age=86400',
+      },
+    });
+  } catch {
+    return new Response('not found', { status: 404 });
+  }
 }

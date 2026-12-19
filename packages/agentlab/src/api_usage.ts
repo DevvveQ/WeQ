@@ -12,14 +12,17 @@ import {
   isUnsupportedResponseFormat,
   isUnsupportedTemperature,
   readParameterRejection,
-  withoutReasoningEffort,
   withoutTemperature,
 } from './temperature_fallback';
 import { record } from './model_metadata';
+import {
+  applyThinkingParameters,
+  stripThinkingParameters,
+  THINKING_PARAMETER_KEYS,
+} from './thinking';
 
 export const DEFAULT_API_TIMEOUT_MS = 3_600_000;
-const LOWEST_REASONING_EFFORTS = ['none', 'minimal', 'low'] as const;
-/** 进程内记住拒绝 reasoning_effort 的模型端点，避免后续请求反复触发 400。 */
+/** 进程内记住拒绝思考参数的模型端点，避免后续请求反复触发 400。 */
 const unsupportedReasoningModels = new Set<string>();
 /** 进程内记住降级后的 response_format 支持等级，避免后续请求反复触发 400。 */
 const downgradedResponseFormatModels = new Map<string, 'json_object' | 'none'>();
@@ -50,13 +53,16 @@ function endpointModelKey(endpoint: AgentLabEndpoint): string {
 }
 
 export function resolveReasoningEffort(endpoint: AgentLabEndpoint): string | null {
+  if (unsupportedReasoningModels.has(endpointModelKey(endpoint))) return null;
   const raw = typeof endpoint.reasoningEffort === 'string' ? endpoint.reasoningEffort.trim() : '';
-  if (!raw || raw === 'off' || unsupportedReasoningModels.has(endpointModelKey(endpoint)))
-    return null;
-  const declared = endpoint.reasoningEfforts;
+  if (!raw) return null;
+  const declared = endpoint.thinking?.levels;
   if (raw === 'lowest') {
     if (!declared?.length) return null;
-    return LOWEST_REASONING_EFFORTS.find((level) => declared.includes(level)) ?? null;
+    return declared.find((level) => level !== 'off') ?? null;
+  }
+  if (raw === 'off') {
+    return declared?.length && !declared.includes('off') ? null : 'off';
   }
   if (declared && !declared.includes(raw)) return null;
   return raw;
@@ -222,6 +228,49 @@ export function beginApiUsage(endpoint: AgentLabEndpoint, stream = false) {
   };
 }
 
+function bodyHasThinking(endpoint: AgentLabEndpoint, body: Record<string, unknown>): boolean {
+  const keys = endpoint.thinking
+    ? THINKING_PARAMETER_KEYS.filter((key) =>
+        endpoint.thinking!.mode === 'reasoning_effort_nested'
+          ? key === 'reasoning'
+          : key !== 'reasoning',
+      )
+    : THINKING_PARAMETER_KEYS;
+  return keys.some((key) => Object.hasOwn(body, key));
+}
+
+/** 剥离请求体中的思考字段；用于 400 兼容回退。 */
+function withoutThinking(
+  endpoint: AgentLabEndpoint,
+  path: string,
+  init: RequestInit,
+): RequestInit | null {
+  if (
+    path !== '/chat/completions' ||
+    init.method?.toUpperCase() !== 'POST' ||
+    typeof init.body !== 'string'
+  )
+    return null;
+  try {
+    const body = record(JSON.parse(init.body));
+    const mode = endpoint.thinking?.mode;
+    const changed = stripThinkingParameters(
+      body,
+      mode && bodyHasAnyThinking(endpoint, body) ? mode : undefined,
+    );
+    if (!changed) return null;
+    return { ...init, body: JSON.stringify(body) };
+  } catch {
+    return null;
+  }
+}
+
+function bodyHasAnyThinking(endpoint: AgentLabEndpoint, body: Record<string, unknown>): boolean {
+  return (
+    THINKING_PARAMETER_KEYS.some((key) => Object.hasOwn(body, key)) && Boolean(endpoint.thinking)
+  );
+}
+
 function applyModelProperties(endpoint: AgentLabEndpoint, path: string, init: RequestInit) {
   if (path !== '/chat/completions' || typeof init.body !== 'string') return init;
   const properties = endpoint.requestProperties;
@@ -231,6 +280,7 @@ function applyModelProperties(endpoint: AgentLabEndpoint, path: string, init: Re
       ? 'max_completion_tokens'
       : undefined);
   const effort = resolveReasoningEffort(endpoint);
+  const thinking = endpoint.thinking;
   if (
     !properties?.maxOutputTokens &&
     properties?.temperatureSupported !== false &&
@@ -249,7 +299,9 @@ function applyModelProperties(endpoint: AgentLabEndpoint, path: string, init: Re
     delete body.temperature;
     changed = true;
   }
-  if (effort && !Object.hasOwn(body, 'reasoning_effort')) {
+  if (effort && thinking && !bodyHasThinking(endpoint, body)) {
+    changed = applyThinkingParameters(body, thinking, effort) || changed;
+  } else if (effort && !thinking && !Object.hasOwn(body, 'reasoning_effort')) {
     body.reasoning_effort = effort;
     changed = true;
   }
@@ -293,7 +345,7 @@ export async function fetchApi(
     const response = await networkFetch(`${endpoint.baseUrl}${path}`, init);
     const mayRejectParameter = [400, 422].includes(response.status);
     const temperatureFallback = mayRejectParameter ? withoutTemperature(path, init) : null;
-    const reasoningFallback = mayRejectParameter ? withoutReasoningEffort(path, init) : null;
+    const reasoningFallback = mayRejectParameter ? withoutThinking(endpoint, path, init) : null;
     const responseFormatFallback = mayRejectParameter ? downgradeResponseFormat(path, init) : null;
     if (temperatureFallback || reasoningFallback || responseFormatFallback) {
       const rejection = await readParameterRejection(response);
@@ -412,7 +464,7 @@ async function requestApiJsonWithinDeadline<T>(
         usage.finish('failed');
         return await requestApiJsonWithinDeadline<T>(endpoint, path, tempFallback);
       }
-      const effortFallback = withoutReasoningEffort(path, init);
+      const effortFallback = withoutThinking(endpoint, path, init);
       if (effortFallback && reasoningRejected) {
         unsupportedReasoningModels.add(endpointModelKey(endpoint));
         usage.finish('failed');

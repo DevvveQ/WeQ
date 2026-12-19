@@ -55,8 +55,13 @@ import { MessageHistoryClosingContext } from '../../components/MessageHistorySur
 import { useMediaSave } from '../../components/MediaSaveControls.shared';
 import { useMessageMarquee } from '../../hooks/useMessageMarquee';
 import { useStableCallback } from '../../hooks/useStableCallback';
-import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import {
+  ChatAvatarMenuContext,
+  ChatAvatarMenuHostContext,
+  ProfileChatShortcutContext,
+} from '../../lib/chatNavigation';
 import { sendTargetOf } from '../../lib/conversationIdentity';
+import { outgoingCanCancel } from '../../lib/outgoingCancellation';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { useMobileBack } from '../../hooks/useMobileNavigation';
 import {
@@ -340,7 +345,7 @@ import { useComposerFont } from './composerFontPanel.shared';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
-import { grayTipOf, messageElements } from './messageRow.shared';
+import { grayTipOf, isAntiRecallInterceptTip, messageElements } from './messageRow.shared';
 import { IntentSenseProvider } from '../../components/intentSense/context';
 import { useIntentSenseStatus } from '../../components/intentSense/context.shared';
 import { intentTimelineTargets, messageHasIntentText } from '../../lib/intentTimeline';
@@ -574,6 +579,7 @@ export type ChatPaneProps = {
   /** 数据源适配扩展入口，不替换聊天页面、输入区或消息列表。 */
   headerActions?: React.ReactNode;
   peerTyping?: string;
+  peerTypingAction?: React.ReactNode;
   settingsLabel?: string;
   jumpRequest?: { messageId: string; revision: number };
   sendBlockedReason?: string;
@@ -700,6 +706,7 @@ export type ChatPaneProps = {
    */
   onDismissUnsentMessage?: (message: Message) => void;
   onStartOutgoingMessage?: (message: Message) => void;
+  onCancelOutgoingMessage?: (message: Message) => void;
   onOpenGroupAlbums?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   onOpenGroupFiles?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   onOpenGroupAnnouncements?: (
@@ -750,6 +757,8 @@ export type ChatPaneProps = {
     anchor?: HTMLElement,
   ) => void;
   onOpenGroupBug?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
+  /** 群聊事件分析窗口（仅群聊且该群已开启时显示入口）。 */
+  onOpenGroupEvents?: (conversation: Extract<Conversation, { type: 'group' }>) => void;
   /**
    * 群资料面板「已退群」入口：把信号交给应用层，由它拉本地 group_member3 并弹出灯箱
    * （与群公告 / 群精华同层，见 components/GroupLeftMembersDialog）。不传则入口不渲染。
@@ -759,7 +768,6 @@ export type ChatPaneProps = {
   groupBugOnline?: boolean;
   onOpenGroupMember?: (member: User, anchor: { x: number; y: number }) => void;
   onAddMessage?: (conversation: Conversation) => void;
-  onInputHistory?: () => void;
   onViewDeleted?: (conversation: Conversation) => void;
   onViewRecalled?: (conversation: Conversation) => void;
   messageRecords?: React.ReactNode;
@@ -889,6 +897,7 @@ function ChatPaneContent({
   onDeleteMessage,
   onDismissUnsentMessage,
   onStartOutgoingMessage,
+  onCancelOutgoingMessage,
   onOpenGroupAlbums,
   onOpenGroupFiles,
   onOpenGroupAnnouncements,
@@ -903,11 +912,11 @@ function ChatPaneContent({
   onKickGroupMember,
   onOpenConversationSettings,
   onOpenGroupBug,
+  onOpenGroupEvents,
   onOpenGroupLeftMembers,
   groupBugOnline,
   onOpenGroupMember,
   onAddMessage,
-  onInputHistory,
   onViewDeleted,
   onViewRecalled,
   messageRecords,
@@ -934,6 +943,7 @@ function ChatPaneContent({
   knownEmptySeqs,
   headerActions,
   peerTyping,
+  peerTypingAction,
   settingsLabel = '会话设置',
   jumpRequest,
   sendBlockedReason,
@@ -1559,6 +1569,7 @@ function ChatPaneContent({
             setCloneMemberProfile({ member, anchor })
       : onOpenGroupMember;
   const profileShortcut = useContext(ProfileChatShortcutContext);
+  const avatarMenuHost = useContext(ChatAvatarMenuHostContext);
   const canPokeAvatar =
     sendAvailable &&
     !restrictedSource &&
@@ -1689,13 +1700,14 @@ function ChatPaneContent({
     (id: string) => hiddenMessageIds.has(id) || hiddenDeletedKeys.has(deletionIdentity(id)),
     [hiddenMessageIds, hiddenDeletedKeys],
   );
-  const visibleMessages = useMemo(
-    () =>
+  const visibleMessages = useMemo(() => {
+    const visible =
       hiddenMessageIds.size || hiddenDeletedKeys.size
         ? messages.filter((message) => !isTimelineMessageHidden(message.id))
-        : messages,
-    [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden],
-  );
+        : messages;
+    const filtered = visible.filter((message) => !isAntiRecallInterceptTip(message));
+    return filtered.length === visible.length ? visible : filtered;
+  }, [messages, hiddenMessageIds, hiddenDeletedKeys, isTimelineMessageHidden]);
   const waitingForEntry = Boolean(loading && !loadError && visibleMessages.length === 0);
   const mediaGalleryMessages = useCallback(
     () =>
@@ -2105,10 +2117,18 @@ function ChatPaneContent({
   const rowReedit = useStableCallback(reeditMessage);
   const rowDismiss = useStableCallback(onDismissUnsentMessage);
   const rowStart = useStableCallback(onStartOutgoingMessage);
+  const rowCancel = useStableCallback(onCancelOutgoingMessage);
   const rowToggle = useStableCallback(toggleSelectMessage);
   const rowReaction = useStableCallback(changeMessageReaction);
   const rowAvatar = useStableCallback(effectiveOpenGroupMember);
   const rowAvatarMenu = useStableCallback(openAvatarMenu);
+  useLayoutEffect(() => {
+    if (!avatarMenuHost) return;
+    avatarMenuHost.current = selectionMode ? null : rowAvatarMenu;
+    return () => {
+      if (avatarMenuHost.current === rowAvatarMenu) avatarMenuHost.current = null;
+    };
+  }, [avatarMenuHost, rowAvatarMenu, selectionMode]);
   const actionScope = useMemo(
     () => ({}),
     [conversation?.id, user.id, tabActive, recallBinding?.expectedAccountConfigId],
@@ -3411,15 +3431,32 @@ function ChatPaneContent({
     });
   }
 
-  function openAvatarMenu(event: ReactMouseEvent, sender: User) {
+  function openAvatarMenu(
+    event: ReactMouseEvent,
+    sender: User,
+    anchorOverride?: HTMLElement | null,
+  ) {
     event.preventDefault();
     event.stopPropagation();
     setContextMenu(null);
     window.getSelection()?.removeAllRanges();
-    const target = event.currentTarget;
+    // 入口可能只解得出一半身份（例如动态卡片的发布者只有 QQ 号）。优先用当前会话里
+    // 同一身份的完整成员记录，菜单才能复用关系的角色／权限判断。
+    const senderIdentities = new Set(selfIdentityValues(sender));
+    const currentConversation =
+      conversation?.type === 'group'
+        ? conversation.members
+        : conversation?.type === 'direct'
+          ? [conversation.otherUser]
+          : [];
+    const currentMember = currentConversation.find((person) =>
+      selfIdentityValues(person).some((identity) => senderIdentities.has(identity)),
+    );
+    const menuSender = currentMember ?? sender;
+    const target = anchorOverride ?? event.currentTarget;
     const HTMLElementType = target.ownerDocument.defaultView?.HTMLElement;
     setAvatarMenu({
-      sender,
+      sender: menuSender,
       x: Math.min(event.clientX, window.innerWidth - 140),
       y: Math.min(event.clientY, window.innerHeight - 72),
       anchor: HTMLElementType && target instanceof HTMLElementType ? target : null,
@@ -5634,18 +5671,17 @@ function ChatPaneContent({
       '[data-message-id]',
     ) as HTMLElement | null;
     const anchorRect = anchorEl?.getBoundingClientRect();
+    const mediaTarget = messageMediaTarget(message, event.target);
     const imageUrl =
       event.target instanceof HTMLImageElement
         ? event.target.currentSrc || event.target.src
-        : pureImageUrl(message);
+        : pureImageUrl(message) || mediaTarget?.copyImageUrl;
     setContextMenu({
       message,
       forwardTarget: messageForwardTarget(message, event.target),
-      mediaTarget: messageMediaTarget(message, event.target),
+      mediaTarget,
       imageUrl,
-      favoriteEmojiUrl:
-        messageFavoriteEmojiUrl(message, event.target) ||
-        messageMediaTarget(message, event.target)?.favoriteUrl,
+      favoriteEmojiUrl: messageFavoriteEmojiUrl(message, event.target) || mediaTarget?.favoriteUrl,
       clipboard,
       downloadUrl:
         (event.target instanceof HTMLImageElement
@@ -5673,12 +5709,13 @@ function ChatPaneContent({
         : [
             ...(messageScrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? []),
           ].find((element) => element.dataset.messageId === message.id);
+    const mediaTarget = messageMediaTarget(message, target);
     setContextMenu({
       message,
       forwardTarget: messageForwardTarget(message, target),
-      imageUrl: pureImageUrl(message),
-      mediaTarget: messageMediaTarget(message, target),
-      favoriteEmojiUrl: favoriteEmojiUrl || messageMediaTarget(message, target)?.favoriteUrl,
+      imageUrl: pureImageUrl(message) || mediaTarget?.copyImageUrl,
+      mediaTarget,
+      favoriteEmojiUrl: favoriteEmojiUrl || mediaTarget?.favoriteUrl,
       clipboard,
       downloadUrl: getMessageDownloadUrl(message),
       x: point.x,
@@ -6424,6 +6461,10 @@ function ChatPaneContent({
   const contextRecallInfo = activeContextMenu
     ? recallAvailability(activeContextMenu.message)
     : null;
+  const typingUid =
+    conversation.type === 'direct' && !restrictedSource && !dataLine && !groupTemp
+      ? conversation.otherUser.id
+      : undefined;
   const voicePanelActive =
     voiceOpen &&
     tabActive &&
@@ -6825,6 +6866,11 @@ function ChatPaneContent({
                     }
                   });
                 }}
+                onContextMenu={
+                  conversation.type === 'direct' && !selectionMode
+                    ? (event) => rowAvatarMenu(event, conversation.otherUser)
+                    : undefined
+                }
               >
                 {conversation.type === 'group' ? (
                   <>
@@ -6892,8 +6938,9 @@ function ChatPaneContent({
         }
         status={
           peerTyping ? (
-            <span className="weq-online-status" role="status">
-              {peerTyping}
+            <span className="weq-online-status weq-online-status-typing" role="status">
+              <span>{peerTyping}</span>
+              {peerTypingAction}
             </span>
           ) : !restrictedSource && !dataLine && conversation.type === 'direct' ? (
             <OnlineStatus
@@ -6908,8 +6955,9 @@ function ChatPaneContent({
         }
         mobileStatus={
           peerTyping ? (
-            <span className="weq-online-status" role="status">
-              {peerTyping}
+            <span className="weq-online-status weq-online-status-typing" role="status">
+              <span>{peerTyping}</span>
+              {peerTypingAction}
             </span>
           ) : !restrictedSource && !dataLine && conversation.type === 'direct' ? (
             <OnlineStatus
@@ -6934,15 +6982,6 @@ function ChatPaneContent({
                 conversation={conversation}
                 onRoaming={onOpenRoamingBackfill}
                 onAdd={onAddMessage}
-                onInputHistory={
-                  onInputHistory
-                    ? () => {
-                        setImportantMessagesOpen(false);
-                        setMobileGroupInfoOpen(false);
-                        onInputHistory();
-                      }
-                    : undefined
-                }
                 onDeleted={
                   onViewDeleted
                     ? (target) => {
@@ -7001,6 +7040,11 @@ function ChatPaneContent({
                   onOpenConversationSettings
                     ? (anchor) =>
                         onOpenConversationSettings(conversation, compactHeader ? undefined : anchor)
+                    : undefined
+                }
+                onGroupEvents={
+                  conversation.type === 'group' && onOpenGroupEvents
+                    ? () => onOpenGroupEvents(conversation)
                     : undefined
                 }
                 settingsLabel={settingsLabel}
@@ -7548,6 +7592,9 @@ function ChatPaneContent({
                   : undefined
               }
               groupTodos={groupTodos}
+              onOpenGroupEvents={
+                onOpenGroupEvents ? () => onOpenGroupEvents(conversation) : undefined
+              }
               activeFeature={groupSidebarFeature}
               onOpenSign={
                 onOpenGroupSign ? (anchor) => onOpenGroupSign(conversation, anchor) : undefined
@@ -8115,10 +8162,10 @@ function ChatPaneContent({
                 <CirclePlus size={28} />
               </button>
             ) : null}
-            {conversation.type === 'direct' && !restrictedSource && !dataLine && !groupTemp && (
+            {typingUid && (
               <TypingStatus
                 key={conversation.id}
-                uid={conversation.otherUser.id}
+                uid={typingUid}
                 editors={[composerEditorRef, expandedComposerEditorRef]}
               />
             )}
@@ -8215,6 +8262,7 @@ function ChatPaneContent({
               key={conversation.id}
               conversationId={conversation.id}
               conversationLabel={chatHeaderTitle(conversation)}
+              typingUid={typingUid}
               text={voiceComposer?.text ?? ''}
               onTextChange={setSpeechDraftText}
               onUseTranscriptDraft={applyTranscriptToEmptyDraft}
@@ -8807,6 +8855,14 @@ function ChatPaneContent({
           repeatBlockedReason={
             sendGateReason || (sending || repeating ? '正在发送消息，请稍候' : null)
           }
+          onCancelOutgoing={
+            outgoingCanCancel(activeContextMenu.message) && rowCancel
+              ? (message) => {
+                  setContextMenu(null);
+                  rowCancel(message);
+                }
+              : undefined
+          }
           onForward={
             onForwardMessages
               ? (message) => {
@@ -9032,7 +9088,9 @@ function ChatPaneContent({
       )}
       messages={mediaGalleryMessages}
     >
-      <ReplyJumpContext.Provider value={jumpToSeq}>{pane}</ReplyJumpContext.Provider>
+      <ChatAvatarMenuContext.Provider value={selectionMode ? null : rowAvatarMenu}>
+        <ReplyJumpContext.Provider value={jumpToSeq}>{pane}</ReplyJumpContext.Provider>
+      </ChatAvatarMenuContext.Provider>
     </ChatMediaGallery>
   );
   return (

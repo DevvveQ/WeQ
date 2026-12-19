@@ -209,6 +209,7 @@ interface Job {
 interface Queue {
   binding: object;
   active: Set<Job>;
+  writes: number;
   pump?: () => void;
   path: string;
   running: boolean;
@@ -349,6 +350,7 @@ export function scheduleDatabase<T>(
       path,
       binding,
       active: new Set(),
+      writes: 0,
       running: false,
       interactiveBurst: 0,
       interactive: [],
@@ -379,6 +381,7 @@ export function scheduleDatabase<T>(
       const pending = state[job.priority].indexOf(job);
       if (pending < 0) return;
       state[job.priority].splice(pending, 1);
+      if (!job.read) state.writes--;
       for (const running of state.active) {
         if (running.startedAtMs !== undefined) {
           const blockedMs = performance.now() - Math.max(job.at, running.startedAtMs);
@@ -485,6 +488,7 @@ export function scheduleDatabase<T>(
       },
     };
     state[kind].push(job);
+    if (!job.read) state.writes++;
     signal?.addEventListener('abort', abort, { once: true });
     data.peakQueued = Math.max(data.peakQueued, state.interactive.length + state.background.length);
     const boundStart = AsyncLocalStorage.bind(job.start);
@@ -494,25 +498,26 @@ export function scheduleDatabase<T>(
         typeof (state.binding as Partial<NtHelperBinding>).executeDatabaseRead === 'function';
       const limit = capable ? readConcurrency : 1;
       if (state.active.size >= limit || [...state.active].some((item) => !item.read)) return;
+      let bulkActive = [...state.active].some((item) => item.workload === 'bulk');
+      const writeAt = state.writes
+        ? Math.min(
+            ...[...state.interactive, ...state.background]
+              .filter((item) => !item.read)
+              .map((item) => item.sequence),
+          )
+        : Infinity;
       while (state.interactive.length || state.background.length) {
         const foreground =
           state.interactive.length > 0 && (state.interactiveBurst < 8 || !state.background.length);
         const pending = foreground ? state.interactive : state.background;
-        const writeAt = Math.min(
-          ...[...state.interactive, ...state.background]
-            .filter((item) => !item.read)
-            .map((item) => item.sequence),
-          Infinity,
-        );
         const eligible = (item: Job) => {
           if (!item.read) return state.active.size === 0;
           if (activeReadJobs >= 32) return false;
-          if (item.sequence > writeAt) return false;
+          if (state.writes && item.sequence > writeAt) return false;
           return (
             item.workload !== 'bulk' ||
             // 不同库共用宿主。批量查询即使分散到多个库，也不能占满工作位。
-            (activeBulkReads < Math.max(1, readConcurrency - 1) &&
-              ![...state.active].some((active) => active.workload === 'bulk'))
+            (activeBulkReads < Math.max(1, readConcurrency - 1) && !bulkActive)
           );
         };
         let index = pending.findIndex(eligible);
@@ -523,11 +528,15 @@ export function scheduleDatabase<T>(
         }
         if (index < 0) return;
         const next = selected.splice(index, 1)[0]!;
+        if (!next.read) state.writes--;
         state.interactiveBurst = selected === state.interactive ? state.interactiveBurst + 1 : 0;
         state.active.add(next);
         if (next.read) activeReadJobs++;
         const bulkRead = next.read && next.workload === 'bulk';
-        if (bulkRead) activeBulkReads++;
+        if (bulkRead) {
+          activeBulkReads++;
+          bulkActive = true;
+        }
         state.running = true;
         state.current = state.active.values().next().value;
         void next.start().finally(() => {

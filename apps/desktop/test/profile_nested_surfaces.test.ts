@@ -474,9 +474,9 @@ it.each(['friend', 'group'] as const)(
       if (kind === 'friend') {
         expect(host.querySelector('.weq-profile-workspace')).not.toBeNull();
         expect(sectionButton(host, '与我的关系')).toBeDefined();
-        expect(host.querySelector('[aria-label="个人资料"]')?.textContent).not.toContain('亲密度');
+        expect(host.querySelector('[aria-label="个人资料"]')?.textContent).not.toContain('密友值');
         act(() => sectionButton(host, '与我的关系').click());
-        expect(host.querySelector('[aria-label="与我的关系"]')?.textContent).toContain('亲密度');
+        expect(host.querySelector('[aria-label="与我的关系"]')?.textContent).toContain('密友值');
       } else {
         expect(host.querySelectorAll('.weq-group-preview-avatars button')).toHaveLength(0);
         expect(host.querySelector('.weq-group-profile-information')).not.toBeNull();

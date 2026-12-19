@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  applyPendingWeqBackupRestore,
   DEFAULT_APP_SETTINGS,
   DEFAULT_INTENT_SENSE_CONFIG,
   mergeAssistantConfig,
   UserConfigService,
+  WeqBackupService,
 } from '@weq/service';
 import type { AppSettings, HostBridge } from '@weq/service';
 import { SETTINGS_RESET_CARDS, resetCards } from '../src/shared/settings_reset';
@@ -276,7 +278,7 @@ describe('设置预设', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('应用指定字段，忽略档位、资源、通知的其他通道和名片顺序', async () => {
+  it('应用指定字段，忽略档位、资源、应用级通知和名片顺序', async () => {
     const api = rawCaller();
     expect(await api.presetMatch()).toBe('friendly');
     const order = [...config.getSetting('contactCard').order].reverse();
@@ -284,12 +286,16 @@ describe('设置预设', () => {
       qqCapabilityMode: 'complete',
       contactCard: { visible: { signature: false }, order },
       modelResources: { ocr: 'ppocr-v5-mobile' },
-      notificationEvents: { specialCare: { system: false }, directMessage: { banner: true } },
+      notificationEvents: {
+        specialCare: { system: false },
+        directMessage: { banner: true },
+        update: { system: true },
+      },
       sharedPreferences: { client: { density: 'compact' }, intent: { suggestionCount: 5 } },
     });
-    expect(await api.presetMatch()).toBe('friendly');
+    expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(80);
+    expect(items).toHaveLength(88);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -307,6 +313,8 @@ describe('设置预设', () => {
       showInteractionBadge: true,
       showTypingBadge: true,
       showEmptyMessages: true,
+      showReactionEvents: true,
+      showInputStatusEvents: 'unsent',
       animateInlineFaces: false,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',
@@ -317,15 +325,27 @@ describe('设置预设', () => {
       qid: true,
       sports: true,
       groupTitle: true,
+      intimacy: true,
+      intimacyScore: true,
     });
+    // 长期约定：极客预设覆盖全部默认关闭的名片与群资料字段，应用后仅保留测试前手动关闭的共同项 signature。
+    expect(
+      Object.entries(result.contactCard.visible)
+        .filter(([, enabled]) => !enabled)
+        .map(([key]) => key),
+    ).toEqual(['signature']);
     expect(result.contactCard.order).toEqual(source.contactCard.order);
     expect(result.modelResources).toEqual(source.modelResources);
     expect(result.notificationEvents).toMatchObject({
+      directMessage: { banner: true, system: true },
+      groupMessage: { banner: true, system: true },
       specialCare: { banner: true, system: false },
-      directMessage: { banner: true },
       redPacket: { banner: true, system: true },
+      recall: { banner: true, system: true },
       poke: { banner: true, system: true },
+      reaction: { banner: true, system: true },
       inputStatus: { banner: true, system: true },
+      update: { banner: true, system: true },
     });
     expect(result.sharedPreferences.client).toMatchObject({
       density: 'compact',
@@ -352,34 +372,89 @@ describe('设置预设', () => {
     expect(await api.presetMatch()).toBe('friendly');
     expect(config.getSettings().contactCard.visible.sports).toBe(false);
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
+      showReactionEvents: false,
+      showInputStatusEvents: 'off',
       stickerClickModeWide: 'insert',
       stickerClickModeNarrow: 'send',
     });
+    expect(config.getSettings().notificationEvents).toMatchObject({
+      directMessage: { banner: false, system: true },
+      groupMessage: { banner: false, system: true },
+      specialCare: { banner: false, system: false },
+      redPacket: { banner: false, system: false },
+      recall: { banner: false, system: false },
+      poke: { banner: false, system: false },
+      reaction: { banner: false, system: false },
+      inputStatus: { banner: false, system: false },
+      update: { banner: true, system: true },
+    });
   });
 
-  it('纳入条件隐藏的设置，其他窗口改动后重新确认并保留无关修改', async () => {
+  it('共同项不参与预设匹配和应用，其他窗口改动后仍保留无关修改', async () => {
     const api = rawCaller();
+    expect(await api.presetMatch()).toBe('friendly');
+
+    // 共同项改成非默认值：仍是亲切，应用亲切也没有待改项。
+    otherWindow.patchSharedPreference('client', {
+      firstUnreadJumpMode: 'off',
+      autoFetchMissingContext: true,
+      preference: 'dark',
+    });
+    config.reload();
+    expect(await api.presetMatch()).toBe('friendly');
+    expect((await api.previewPreset('friendly')).items).toEqual([]);
+
+    // 预览后其他窗口又改共同项，不应让 geek 的确认失效；应用也不改写共同项。
     const preview = await api.previewPreset('geek');
-    otherWindow.patchSharedPreference('client', { firstUnreadJumpMode: 'off', preference: 'dark' });
+    otherWindow.patchSharedPreference('client', { importantJumpMode: 'off' });
+    await api.applyPreset({ preset: 'geek', revision: preview.revision });
+    expect(await api.presetMatch()).toBe('geek');
+    expect(config.getSharedPreference('client')).toMatchObject({
+      firstUnreadJumpMode: 'off',
+      importantJumpMode: 'off',
+      autoFetchMissingContext: true,
+      preference: 'dark',
+    });
+
+    // 两套预设取值不同的项仍参与匹配：改动后选中态消失，旧预览需重新确认。
+    otherWindow.patchSharedPreference('client', { componentStyle: 'qqnt' });
+    config.reload();
+    expect(await api.presetMatch()).toBeNull();
     await expect(
       api.applyPreset({ preset: 'geek', revision: preview.revision }),
-    ).rejects.toMatchObject({
-      code: 'CONFLICT',
-    });
-    expect(await api.presetMatch()).toBeNull();
-    expect(config.getSetting('startupPage')).toBe('messages');
-    expect((await api.previewPreset('friendly')).items.map((item) => item.id)).toEqual([
-      'unread-jumps:firstUnreadJumpMode',
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect((await api.previewPreset('geek')).items.map((item) => item.id)).toEqual([
+      'theme-components:style',
     ]);
+
     const updated = await api.previewPreset('geek');
     otherWindow.patchSharedPreference('client', { privacyMode: true });
     await api.applyPreset({ preset: 'geek', revision: updated.revision });
     expect(await api.presetMatch()).toBe('geek');
     expect(config.getSharedPreference('client')).toMatchObject({
-      firstUnreadJumpMode: 'keep',
+      firstUnreadJumpMode: 'off',
+      importantJumpMode: 'off',
+      autoFetchMissingContext: true,
       preference: 'dark',
       privacyMode: true,
     });
+  });
+
+  it('恢复全局默认设置后匹配「亲切」预设，无需再勾选本机启动与保存设置', async () => {
+    const api = rawCaller();
+    const preview = await api.previewPreset('geek');
+    await api.applyPreset({ preset: 'geek', revision: preview.revision });
+    expect(await api.presetMatch()).toBe('geek');
+    expect(config.getSetting('startupPage')).toBe('home');
+
+    const backup = new WeqBackupService(root, config);
+    backup.stageDefaults(undefined, { groups: [] });
+    expect(applyPendingWeqBackupRestore(root, config.cacheBaseDir())?.status).toBe('applied');
+    config.reload();
+
+    expect(config.getSetting('startupPage')).toBe('messages');
+    expect((await api.previewPreset('friendly')).items).toEqual([]);
+    expect(await api.presetMatch()).toBe('friendly');
   });
 });
 
@@ -809,15 +884,16 @@ describe('分级恢复默认', () => {
     state.settings.agentLab.defaultEmbeddingModel = { providerId: 'p', model: 'embedding' };
     state.settings.agentLab.defaultContextWindowTokens = 240_000;
     state.settings.agentLab.defaultMaxOutputTokens = null;
-    const preview = await caller().preview({ page: 'agentlab', card: 'api-default' });
+    const preview = await caller().preview({ page: 'api-models', card: 'api-default' });
     expect(preview.items.map((item) => item.label)).toEqual([
       '默认聊天模型',
       '默认视觉模型',
+      '图片解读思考强度',
       '默认向量模型',
       '默认上下文窗口',
       '默认最大输出',
     ]);
-    await caller().restore({ page: 'agentlab', card: 'api-default', source: null });
+    await caller().restore({ page: 'api-models', card: 'api-default', source: null });
     expect(state.calls).toEqual([
       ['setAgentLabDefaultModel', { ref: null }],
       ['setDefaultVisionModel', { ref: null }],
@@ -971,20 +1047,25 @@ describe('分级恢复默认', () => {
   });
   it('聊天图片预览和省流量模式各自恢复默认', async () => {
     state.settings.sharedPreferences.client = {
-      autoDownloadPreviewOriginal: true,
+      autoDownloadPreviewOriginal: false,
+      autoDownloadPreviewOriginalMaxMiB: 12,
       dataSaverMode: 'always',
     };
     const api = caller();
     const page = 'resource-loading';
     const preview = await api.preview({ page, card: 'chat-image-preview' });
-    expect(preview.items).toMatchObject([{ current: true, defaultValue: false }]);
+    expect(preview.items).toMatchObject([
+      { current: false, defaultValue: true },
+      { current: 12, defaultValue: 5 },
+    ]);
     await api.restore({ page, source: null });
-    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(false);
+    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(true);
+    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginalMaxMiB).toBe(5);
     expect(state.settings.sharedPreferences.client.dataSaverMode).toBe('always');
-    state.settings.sharedPreferences.client.autoDownloadPreviewOriginal = true;
+    state.settings.sharedPreferences.client.autoDownloadPreviewOriginal = false;
     await api.restore({ page: 'data-saver', source: null });
     expect(state.settings.sharedPreferences.client.dataSaverMode).toBe('auto');
-    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(true);
+    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(false);
   });
   it('整页覆盖全部登记配置，自定义目录默认保留，显式选择才还原路径', async () => {
     state.settings.callRecording = {

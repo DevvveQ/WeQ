@@ -1,9 +1,11 @@
 import { isQqCapabilityMode, QQ_CAPABILITY_MODE_LABELS } from '@weq/service/qq-capability-mode';
+import { DEFAULT_AI_PRIVACY_SETTINGS, normalizeAiPrivacySettings } from '@weq/service/ai-privacy';
 import {
   CONTACT_CARD_FIELDS,
   CONTACT_GROUP_FIELDS,
   normalizeContactCard,
 } from '@weq/service/contact-card';
+import { ENHANCEMENT_PACK_LABELS } from '../../../shared/enhancement_manifest';
 import type { LogPrunePreview, SettingsResetItem } from '../../../shared/settings_reset';
 import {
   NOTIFICATION_EVENTS,
@@ -67,7 +69,6 @@ const selections = new Set([
   'typing:selection',
   'recall-scope:targets',
   'recall-scope:notify-targets',
-  'recall-notifications:notify-targets',
   'ocr-online:autoReceivedTargets',
 ]);
 
@@ -104,6 +105,46 @@ export function describeLogPruneImpact({ expiredFiles, capacityFiles }: LogPrune
   if (expiredFiles) details.push(`${expiredFiles} 份超过保存时长`);
   if (capacityFiles) details.push(`${capacityFiles} 份超出容量上限`);
   return `恢复应用日志的默认保存策略后，预计删除 ${expiredFiles + capacityFiles} 份日志（${details.join('、')}）。删除后无法恢复。`;
+}
+
+function enhancementPackLabel(id: string): string {
+  return Object.hasOwn(ENHANCEMENT_PACK_LABELS, id)
+    ? ENHANCEMENT_PACK_LABELS[id as keyof typeof ENHANCEMENT_PACK_LABELS]
+    : id;
+}
+
+export function formatResetModalTitle(label: string): string {
+  const leading = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+  const trailing = /[A-Za-z0-9]$/.test(label) ? ' ' : '';
+  return `恢复${leading}${label}${trailing}默认设置？`;
+}
+
+function diffObjectFields(
+  currentValue: unknown,
+  defaultValue: unknown,
+  fields: ReadonlyArray<readonly [string, string]>,
+  format: (key: string, value: unknown) => string,
+  emptyText: string,
+): ResetPreviewLine[] {
+  const current = (currentValue && typeof currentValue === 'object' ? currentValue : {}) as Record<
+    string,
+    unknown
+  >;
+  const defaults = (defaultValue && typeof defaultValue === 'object' ? defaultValue : {}) as Record<
+    string,
+    unknown
+  >;
+  const lines = fields
+    .filter(
+      ([key]) =>
+        (current[key] !== undefined || defaults[key] !== undefined) &&
+        JSON.stringify(current[key]) !== JSON.stringify(defaults[key]),
+    )
+    .map(([key, label]) => ({
+      label,
+      text: `${format(key, current[key])} → ${format(key, defaults[key])}`,
+    }));
+  return lines.length ? lines : [{ label: '已是默认', text: emptyText }];
 }
 
 /** 只显示产品用语，不把未知配置序列化后交给用户阅读。 */
@@ -172,6 +213,14 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (id === 'rkey:enabled' || id === 'sse-targets:enabled') return '未启用';
     return '默认／未设置';
   }
+  if (id === 'enhancement-updates:autoUpdatePacks' && Array.isArray(value))
+    return value.length
+      ? value
+          .map((entry) =>
+            typeof entry === 'string' ? enhancementPackLabel(entry) : formatResetValue(entry),
+          )
+          .join('、')
+      : '全部关闭';
   if (Array.isArray(value))
     return value.length
       ? value
@@ -206,6 +255,8 @@ export function formatResetValue(value: unknown, id = ''): string {
   }
   if (typeof value === 'number') {
     if (id === 'logs:logRetentionDays' && value === 0) return '不限时长';
+    if (id === 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB' && value === 0)
+      return '不限大小';
     if (id === 'logs:logCapacityMiB') return historyCapacityLabel(value);
     if (id === 'app-lock:autoLockMinutes' && value === 0) return '不自动锁定';
     if (id === 'update:interval' && value === -1) return '不自动检查';
@@ -364,6 +415,101 @@ export function describeSettingsReset(
         text: next.groupOrder.map((key) => fieldLabels.get(key)).join(' → '),
       });
     return lines.length ? lines : [{ label: '已是默认', text: '字段显示与排列顺序均为默认设置' }];
+  }
+  if (item.id === 'ai-privacy-policy:aiPrivacy') {
+    const defaults = normalizeAiPrivacySettings(
+      item.defaultValue && typeof item.defaultValue === 'object' ? item.defaultValue : undefined,
+      DEFAULT_AI_PRIVACY_SETTINGS,
+    );
+    const current = normalizeAiPrivacySettings(
+      item.current && typeof item.current === 'object' ? item.current : undefined,
+      defaults,
+    );
+    return diffObjectFields(
+      current,
+      defaults,
+      [
+        ['groupNamePriority', '群聊称呼优先'],
+        ['allowRemarkInSuggestions', '推荐回复使用备注'],
+        ['allowRemarkInGroupEvents', '群聊事件与漫画使用备注'],
+        ['comicDefaultAnonymous', '生成漫画默认匿名'],
+        ['anonymizeGroupEvents', '整理群聊事件时替换称呼'],
+      ],
+      (key, value) =>
+        key === 'groupNamePriority'
+          ? value === 'nickname'
+            ? 'QQ 昵称优先'
+            : '群名片优先'
+          : formatResetValue(value),
+      '称呼与匿名策略均为默认设置',
+    );
+  }
+  if (item.id === 'message-content:linkPreview') {
+    return diffObjectFields(
+      item.current,
+      item.defaultValue,
+      [
+        ['enabled', '链接预览卡片'],
+        ['autoFetch', '自动联网补全链接预览'],
+        ['screenshot', '无封面时网页截图'],
+      ],
+      (_key, value) => formatResetValue(value),
+      '链接预览设置均为默认设置',
+    );
+  }
+  if (item.id === 'qzone-pagination:qzonePagination') {
+    return diffObjectFields(
+      item.current,
+      item.defaultValue,
+      [
+        ['windowSeconds', '翻页时间窗口'],
+        ['maxPages', '最多翻页数'],
+      ],
+      (key, value) =>
+        typeof value === 'number'
+          ? key === 'windowSeconds'
+            ? `${value} 秒`
+            : `${value} 页`
+          : formatResetValue(value),
+      '在线翻页限速均为默认设置',
+    );
+  }
+  if (item.id === 'sse-tuning:tuning') {
+    return diffObjectFields(
+      item.current,
+      item.defaultValue,
+      [
+        ['debounceMs', '防抖毫秒'],
+        ['massThreshold', '大量消息阈值'],
+      ],
+      (key, value) =>
+        typeof value === 'number'
+          ? key === 'debounceMs'
+            ? `${value} 毫秒`
+            : `${value} 条`
+          : formatResetValue(value),
+      'SSE 推送调优参数均为默认设置',
+    );
+  }
+  if (item.id === 'enhancement-updates:autoUpdatePacks') {
+    const current = Array.isArray(item.current)
+      ? item.current.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+    const defaults = Array.isArray(item.defaultValue)
+      ? item.defaultValue.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+    const currentSet = new Set(current);
+    const defaultSet = new Set(defaults);
+    const enable = [...new Set(defaults.filter((id) => !currentSet.has(id)))];
+    const disable = [...new Set(current.filter((id) => !defaultSet.has(id)))];
+    const lines: ResetPreviewLine[] = [];
+    if (enable.length)
+      lines.push({ label: '将开启', text: enable.map(enhancementPackLabel).join('、') });
+    if (disable.length)
+      lines.push({ label: '将关闭', text: disable.map(enhancementPackLabel).join('、') });
+    if (lines.length) return lines;
+    if (JSON.stringify(current) === JSON.stringify(defaults))
+      return [{ label: '已是默认', text: '各增强包的自动更新均为默认设置' }];
   }
   const after = formatResetValue(item.defaultValue, item.id);
   return JSON.stringify(item.current) === JSON.stringify(item.defaultValue)

@@ -131,6 +131,13 @@ describe('联系人名片偏好', () => {
     expect(moveContactCardField(keys, keys[0]!, -1)).toBe(keys);
     expect(keys).toEqual(DEFAULT_CONTACT_CARD.order);
   });
+  it('旧顺序含密友值但缺亲密度时，补齐后紧跟密友值且默认关闭', () => {
+    const merged = normalizeContactCard({
+      order: ['gender', 'intimacy', 'relations', 'remark', 'qqNumber'],
+    });
+    expect(merged.visible.intimacyScore).toBe(false);
+    expect(merged.order.indexOf('intimacyScore')).toBe(merged.order.indexOf('intimacy') + 1);
+  });
 });
 describe('资料等级与获赞按需读取', () => {
   function service() {

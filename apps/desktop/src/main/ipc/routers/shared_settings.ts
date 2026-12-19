@@ -2,6 +2,7 @@ import { z } from 'zod/v3';
 import { procedure, router } from '../trpc';
 import { getAppContext, requireBootstrap, emitDressChanged } from '../../context/app_context';
 import { intentSenseFeatureProcedures } from './intent_sense';
+import { groupEventsFeatureProcedures } from './group_events';
 import { antiRecallSettingsProcedures } from './anti_recall';
 import {
   mergeAssistantConfig,
@@ -220,6 +221,10 @@ export const sharedSettingsRouter = router({
     getStatus: intentSenseFeatureProcedures.getStatus,
     setConfig: intentSenseFeatureProcedures.setConfig,
   }),
+  groupEvents: router({
+    getStatus: groupEventsFeatureProcedures.getStatus,
+    setConfig: groupEventsFeatureProcedures.setConfig,
+  }),
   mail: router({
     get: procedure.query(() => sharedMailPreferences()),
     patch: procedure
@@ -237,15 +242,19 @@ export const sharedSettingsRouter = router({
       )
       .mutation(({ input }) => {
         const owner = requireBootstrap().userConfig;
-        if (input.notifications !== undefined)
-          owner.setSettings({
-            notificationEvents: {
-              mail: { banner: input.notifications, system: input.notifications },
-            },
-          });
+        if (input.notifications !== undefined) {
+          const current = owner.getSettings().notificationEvents.mail;
+          // 旧布尔接口不得把已选单渠道扩成双开；仅在双关时接受 true 改为双开，false 关闭双渠道。
+          if (!input.notifications || (!current.banner && !current.system)) {
+            owner.setSettings({
+              notificationEvents: {
+                mail: { banner: input.notifications, system: input.notifications },
+              },
+            });
+          }
+        }
         owner.patchSharedPreference('mail', {
           ...(input.showUnread === undefined ? {} : { mailShowUnread: input.showUnread }),
-          ...(input.notifications === undefined ? {} : { mailNotifications: input.notifications }),
           ...(input.pollIntervalMinutes === undefined
             ? {}
             : { mailPollIntervalMinutes: input.pollIntervalMinutes }),
@@ -255,8 +264,10 @@ export const sharedSettingsRouter = router({
         if (input.pollIntervalMinutes !== undefined)
           mail?.setPollIntervalMinutes(input.pollIntervalMinutes);
         // 设置已持久化；连接失败由邮箱运行状态和已有重试处理，不把离线误报成保存失败。
-        if (input.notifications !== undefined)
-          void mail?.setNotifications(input.notifications).catch(() => {});
+        if (input.notifications !== undefined) {
+          const next = owner.getSettings().notificationEvents.mail;
+          void mail?.setNotifications(next.banner || next.system).catch(() => {});
+        }
         return sharedMailPreferences();
       }),
   }),

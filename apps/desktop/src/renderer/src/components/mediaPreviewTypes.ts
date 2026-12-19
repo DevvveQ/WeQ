@@ -11,6 +11,13 @@ export interface PreviewOcrContext {
   fileSize?: number;
   expiresAt?: number;
   isSticker?: boolean;
+  /** 文件图片只走本地 OCR，不把文件 token 送入在线图片接口。 */
+  localOnly?: boolean;
+  /** 文件图片独立 64 位缓存身份计算字段（仅主进程使用）。 */
+  fileImage?: {
+    fileName: string;
+    fileThumbLocalPath?: string;
+  };
 }
 
 export interface PreviewMedia {
@@ -44,6 +51,7 @@ export interface MediaPreviewOptions {
   label?: string;
   active?: boolean;
   onClose: () => void;
+  onSelectionChange?: (key: string) => void;
   renderToolbarActions?: (item: PreviewMedia) => ReactNode;
   renderActions?: (item: PreviewMedia) => ReactNode;
   livePhotoToggle?: boolean;

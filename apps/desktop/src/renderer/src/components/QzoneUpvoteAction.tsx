@@ -114,7 +114,11 @@ export function QzoneUpvoteAction({
             {value?.count === 0 && !value.users.length
               ? '还没有人推过'
               : value?.users.length
-                ? `已显示 ${value.users.length} 人${value.count === null ? '' : `，共 ${value.count} 人推过`}`
+                ? value.count === null
+                  ? `已显示 ${value.users.length} 人`
+                  : value.users.length === Number(value.count)
+                    ? `${value.count} 人推过`
+                    : `已显示 ${value.users.length} 人，共 ${value.count} 人推过`
                 : value?.count != null
                   ? `共 ${value.count} 人推过，暂无用户预览`
                   : loading

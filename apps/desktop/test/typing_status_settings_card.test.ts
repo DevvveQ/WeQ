@@ -9,9 +9,9 @@ import { useDialog } from '../src/renderer/src/components/Dialog.shared';
 import { useAppLock } from '../src/renderer/src/state/lock';
 
 const mocks = vi.hoisted(() => ({
-  preferences: { mode: 'off', hidden: [] } as TypingStatusSettings,
+  preferences: { mode: 'off', allowed: [] } as TypingStatusSettings,
   setMode: vi.fn(),
-  setHidden: vi.fn(),
+  setAllowed: vi.fn(),
   conversationQuery: vi.fn(),
   account: { uin: '10001', configId: 'source-a' },
   conversationError: null as Error | null,
@@ -45,7 +45,7 @@ vi.mock('../src/renderer/src/hooks/useTypingStatusSettings', () => ({
     query: { data: mocks.preferences, isLoading: false, isFetching: false, error: null },
     disabled: false,
     setMode: mocks.setMode,
-    setHidden: mocks.setHidden,
+    setAllowed: mocks.setAllowed,
   }),
 }));
 
@@ -99,9 +99,9 @@ vi.mock('../src/renderer/src/views/export/ConversationPicker', () => ({
 }));
 
 afterEach(() => {
-  mocks.preferences = { mode: 'off', hidden: [] };
+  mocks.preferences = { mode: 'off', allowed: [] };
   mocks.setMode.mockReset();
-  mocks.setHidden.mockReset();
+  mocks.setAllowed.mockReset();
   mocks.conversationQuery.mockClear();
   mocks.account = { uin: '10001', configId: 'source-a' };
   mocks.conversationError = null;
@@ -129,7 +129,7 @@ function mount() {
 
 function openEditor(host: HTMLElement) {
   act(() =>
-    host.querySelector<HTMLButtonElement>('[aria-label="编辑隐藏正在输入状态的会话"]')!.click(),
+    host.querySelector<HTMLButtonElement>('[aria-label="编辑发送正在输入状态的会话"]')!.click(),
   );
 }
 
@@ -139,28 +139,28 @@ function radio(host: HTMLElement, label: string): HTMLButtonElement {
   )!;
 }
 
-describe('隐藏正在输入状态设置卡', () => {
-  it('默认关闭范围，不展示隐藏会话设置', () => {
+describe('发送正在输入状态设置卡', () => {
+  it('默认关闭范围，不展示发送会话设置', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const f = mount();
     try {
       expect(f.host.querySelector('.weq-set-card-title')?.textContent).toContain(
-        '隐藏正在输入状态',
+        '发送正在输入状态',
       );
       expect(radio(f.host, '关闭').getAttribute('aria-checked')).toBe('true');
       expect(radio(f.host, '按会话勾选')).not.toBeNull();
       expect(radio(f.host, '永久全选')).not.toBeNull();
-      expect(f.host.textContent).toContain('默认向对方展示正在输入状态');
-      expect(f.host.querySelector('[data-setting-id="typing-status-hidden"]')).toBeNull();
+      expect(f.host.textContent).toContain('默认不向对方发送正在输入状态');
+      expect(f.host.querySelector('[data-setting-id="typing-status-allowed"]')).toBeNull();
       expect(f.host.querySelector('[data-testid="picker"]')).toBeNull();
     } finally {
       f.dispose();
     }
   });
 
-  it('切换启用范围调用保存；按会话勾选时只列私聊并可保存隐藏清单', async () => {
+  it('切换启用范围调用保存；按会话勾选时只列私聊并可保存发送清单', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    mocks.preferences = { mode: 'selected', hidden: [] };
+    mocks.preferences = { mode: 'selected', allowed: [] };
     const f = mount();
     try {
       expect(f.host.textContent).toContain('已选择 0 个会话');
@@ -181,7 +181,7 @@ describe('隐藏正在输入状态设置卡', () => {
         button.textContent?.includes('保存选择'),
       )!;
       await act(async () => save.click());
-      expect(mocks.setHidden).toHaveBeenCalledWith(
+      expect(mocks.setAllowed).toHaveBeenCalledWith(
         [{ accountUin: '10001', accountConfigId: 'source-a', uid: 'u_peer', name: '好友甲' }],
         { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' },
       );
@@ -192,11 +192,11 @@ describe('隐藏正在输入状态设置卡', () => {
     }
   });
 
-  it('已保存的隐藏会话按账号与数据源回显，其他来源不串入', () => {
+  it('已保存的发送会话按账号与数据源回显，其他来源不串入', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     mocks.preferences = {
       mode: 'selected',
-      hidden: [
+      allowed: [
         {
           accountUin: '10001',
           accountConfigId: 'source-a',
@@ -237,7 +237,7 @@ describe('隐藏正在输入状态设置卡', () => {
       uid: 'u_other',
       name: '好友乙',
     };
-    mocks.preferences = { mode: 'selected', hidden: [other] };
+    mocks.preferences = { mode: 'selected', allowed: [other] };
     const f = mount();
     try {
       openEditor(f.host);
@@ -266,7 +266,7 @@ describe('隐藏正在输入状态设置卡', () => {
           .find((b) => b.textContent?.includes('保存选择'))!
           .click(),
       );
-      expect(mocks.setHidden).toHaveBeenCalledWith(
+      expect(mocks.setAllowed).toHaveBeenCalledWith(
         [{ accountUin: '10001', accountConfigId: 'source-a', uid: 'u_peer', name: '好友甲' }],
         { expectedAccountUin: '10001', expectedAccountConfigId: 'source-a' },
       );
@@ -277,10 +277,10 @@ describe('隐藏正在输入状态设置卡', () => {
 
   it('保存成功更新数量摘要，关闭不再要求放弃修改', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    mocks.preferences = { mode: 'selected', hidden: [] };
+    mocks.preferences = { mode: 'selected', allowed: [] };
     const f = mount();
-    mocks.setHidden.mockImplementation(async (hidden) => {
-      mocks.preferences = { mode: 'selected', hidden };
+    mocks.setAllowed.mockImplementation(async (allowed) => {
+      mocks.preferences = { mode: 'selected', allowed };
       f.render();
     });
     try {
@@ -306,7 +306,7 @@ describe('隐藏正在输入状态设置卡', () => {
 
   it('切换数据源或锁屏后关闭选择工具，读取失败不能保存空清单', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    mocks.preferences = { mode: 'selected', hidden: [] };
+    mocks.preferences = { mode: 'selected', allowed: [] };
     const f = mount();
     try {
       openEditor(f.host);
@@ -324,7 +324,7 @@ describe('隐藏正在输入状态设置卡', () => {
       )!;
       expect(save.disabled).toBe(true);
       await act(async () => save.click());
-      expect(mocks.setHidden).not.toHaveBeenCalled();
+      expect(mocks.setAllowed).not.toHaveBeenCalled();
     } finally {
       f.dispose();
     }

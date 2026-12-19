@@ -464,6 +464,72 @@ describe('输入区发送交接', () => {
       f.close();
     }
   });
+  it('排队及发送中的消息在右键菜单用取消发送替代撤回', () => {
+    const f = mount();
+    const cancel = vi.fn();
+    const start = vi.fn();
+    const base = {
+      id: 'optimistic-menu',
+      conversationId: f.props.conversation.id,
+      senderId: f.props.user.id,
+      body: '待发内容',
+      createdAt: '2026-10-25T01:00:00Z',
+    };
+    const openMenu = (optimistic: 'queued' | 'sending' | 'sent', outgoingUpload = false) => {
+      f.render({
+        messages: [{ ...base, optimistic, ...(outgoingUpload ? { outgoingUpload } : {}) }],
+        onCancelOutgoingMessage: cancel,
+        onStartOutgoingMessage: start,
+      });
+      act(() =>
+        f.host
+          .querySelector('[data-message-id="optimistic-menu"] .message-bubble')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }),
+          ),
+      );
+      return document.querySelector<HTMLElement>('.message-context-menu')!;
+    };
+    try {
+      const queued = openMenu('queued');
+      const cancelButton = [...queued.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === '取消发送',
+      );
+      expect(cancelButton).toBeDefined();
+      expect(cancelButton!.closest('.message-menu-group')?.getAttribute('aria-label')).toBe(
+        '撤回与删除',
+      );
+      expect(queued.querySelector('button[aria-label="撤回"]')).toBeNull();
+      expect(f.host.querySelector('button[aria-label="取消发送"]')).toBeNull();
+      act(() => cancelButton!.click());
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledWith({ ...base, optimistic: 'queued' });
+      expect(start).not.toHaveBeenCalled();
+      expect(serializeComposer(f.editor())).toBe('第一条');
+      expect(f.onSend).not.toHaveBeenCalled();
+      const sending = openMenu('sending');
+      expect(
+        [...sending.querySelectorAll<HTMLButtonElement>('button')].some(
+          (button) => button.textContent === '取消发送',
+        ),
+      ).toBe(true);
+      expect(sending.querySelector('button[aria-label="撤回"]')).toBeNull();
+      expect(f.host.querySelector('button[aria-label="取消发送"]')).toBeNull();
+      const uploaded = openMenu('sent', true);
+      expect(
+        [...uploaded.querySelectorAll<HTMLButtonElement>('button')].some(
+          (button) => button.textContent === '停止上传',
+        ),
+      ).toBe(true);
+      expect(
+        [...openMenu('sent').querySelectorAll<HTMLButtonElement>('button')].some(
+          (button) => button.textContent === '停止上传',
+        ),
+      ).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
   it.each([true, false])(
     '已经加载最新窗口但在阅读上方历史时，发送后按设置滚到底部：%s',
     async (enabled) => {

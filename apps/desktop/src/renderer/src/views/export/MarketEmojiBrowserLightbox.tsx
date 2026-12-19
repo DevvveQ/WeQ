@@ -883,10 +883,7 @@ function MarketEmojiBrowser({
                     {loading ? <Loader2 size={14} className="weq-emb-spin" /> : '加载更多…'}
                   </div>
                 ) : (
-                  <div className="weq-emb-sentinel">
-                    已全部加载（
-                    <span className="weq-number weq-number-inherit">{entries.length}</span>）
-                  </div>
+                  <div className="weq-emb-sentinel">已全部加载</div>
                 )}
               </>
             )}

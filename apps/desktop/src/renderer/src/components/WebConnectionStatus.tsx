@@ -39,6 +39,7 @@ export function WebConnectionStatus() {
   const previousNativeRecovery = useRef(0);
   const warned = useRef(false);
   const warningToast = useRef<number | undefined>(undefined);
+  const webDisconnected = useRef(false);
 
   useEffect(() => {
     const changed = () => {
@@ -76,7 +77,6 @@ export function WebConnectionStatus() {
         tone: 'warning',
         durationKind: 'long',
         ttl: 0,
-        system: false,
         title,
         summary,
         source: notificationSource(
@@ -93,7 +93,6 @@ export function WebConnectionStatus() {
         key: NOTICE_KEY,
         event: 'connection',
         tone: 'success',
-        system: false,
         title: '已重新连接电脑',
       });
     }
@@ -126,6 +125,7 @@ export function WebConnectionStatus() {
 
   useEffect(() => {
     if (visible && !nativeState && status === 'reconnecting') {
+      webDisconnected.current = true;
       publishNotificationSystem(
         'connection',
         '与电脑的连接已中断',
@@ -139,6 +139,20 @@ export function WebConnectionStatus() {
       );
     } else if (!nativeState && status === 'connected') {
       dismissNotificationSystem(NOTICE_KEY);
+      if (webDisconnected.current) {
+        webDisconnected.current = false;
+        publishNotificationSystem(
+          'connection',
+          '已重新连接电脑',
+          '与电脑的连接已恢复',
+          undefined,
+          undefined,
+          {
+            dismissKey: NOTICE_KEY,
+            containsPrivateContent: false,
+          },
+        );
+      }
     }
   }, [visible, nativeState, status]);
 

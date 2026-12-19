@@ -15,6 +15,7 @@
 import { DOMParser, type Node } from '@xmldom/xmldom';
 import { TipGroupElementType } from '@weq/codec';
 import { giftArkSummary, parseArkData, resolveGiftArk } from '@weq/service/ark-cards';
+import { isAntiRecallInterceptTipData } from '../im-template/template/messageRow.shared';
 import { flashPreviewLabel } from './flashShare';
 import { grayTipJsonPersonParam } from './grayTipProfile';
 import { SELF_LABEL } from './selfIdentity';
@@ -81,6 +82,8 @@ export function previewNodes(
     const elements = el.previewElements.filter((item): item is Rec =>
       Boolean(item && typeof item === 'object' && !Array.isArray(item)),
     );
+    if (elements.length === 1 && isAntiRecallInterceptTipData(elements[0]!.kind, elements[0]))
+      return [{ t: 'text', text: '[已撤回]' }];
     // Markdown 的兼容 TEXT 元素是同一份正文，不重复显示。
     const hasText = elements.some(
       (item) => item.kind === 'text' && hasVisibleText(str(item.textContent)),
@@ -91,9 +94,18 @@ export function previewNodes(
         const { previewElements: _nested, ...single } = item;
         if (single.kind === 'text' && typeof single.textContent === 'string')
           return [{ t: 'text' as const, text: flashPreviewLabel(single.textContent) }];
-        return previewNodes(single, selfIdentities, displayNames);
+        return previewElementNodes(single, selfIdentities, displayNames);
       });
   }
+  if (isAntiRecallInterceptTipData(el.kind, el)) return [{ t: 'text', text: '[已撤回]' }];
+  return previewElementNodes(el, selfIdentities, displayNames);
+}
+
+function previewElementNodes(
+  el: Rec,
+  selfIdentities: ReadonlySet<string>,
+  displayNames: DisplayNames,
+): PreviewNode[] {
   const kind = str(el.kind);
   if (kind === 'pic' && num(el.subType) === 1) return [{ t: 'text', text: '[表情]' }];
   if (kind === 'ark' && el.arkData) {

@@ -75,10 +75,8 @@ import {
   sampleVideoFrameQuality,
   splitHevcNals,
   isIrapNalType,
-  VIDEO_SUBHEADER_LEN,
   VIDEO_CTRL_SUB_TYPE,
   VideoStateCode,
-  videoPacketCount,
   VIDEO_KEEPALIVE_SUB_TYPE,
   VideoFrameAssembler,
   isVideoSubType,
@@ -740,13 +738,6 @@ export class CallSession {
   private videoH264FrameInGroup = 0;
   /** 视频分片序号（每片 +1，整通不重置）。 */
   private videoSeq = 0;
-  /**
-   * 写进 sub-header `[16:20]` 的小整数。
-   *
-   * 实测真机取 0–4，且和 `total_pkg` 没有固定关系（对不上 `total_pkg-1`）。
-   * 目前按 `帧内分片数 - 1` 生成 —— 落点与实测分布一致，对端也不解析它。
-   */
-  private videoFrameFragment = 0;
   /**
    * 对端视频流的时间基准，写进本端 sub-header 的 `[12:16]`。
    *
@@ -2525,11 +2516,6 @@ export class CallSession {
   ): void {
     const now = this.timers.now();
     const ptsMs = this.connectedAt === null ? 0 : now - this.connectedAt;
-    // `[16:20]` 要提前知道片数，所以先按「sub-header + 裸流」的总长估一次。
-    // 实测取值是 `0..totalPkg-1` 里的一个值（不是 `totalPkg-1` 定值），语义未
-    // 还原，用随机值对齐分布。
-    const packetCount = videoPacketCount(VIDEO_SUBHEADER_LEN + data.length);
-    this.videoFrameFragment = packetCount <= 1 ? 0 : Math.floor(Math.random() * packetCount);
     const keyframe = encodedKeyframe ?? splitHevcNals(data).some((nal) => isIrapNalType(nal.type));
     const subHeader = buildVideoSubHeader({
       direction: 'c2s',
@@ -2543,7 +2529,6 @@ export class CallSession {
       peerVideoBase: this.peerVideoBase,
       // `[6:8]`：对端只拿它做统计，按真实分布抽样即可（见 sampleVideoFrameQuality）。
       quality: sampleVideoFrameQuality(keyframe),
-      fragment: this.videoFrameFragment,
     });
     const frameData = new Uint8Array(subHeader.length + data.length);
     frameData.set(subHeader, 0);

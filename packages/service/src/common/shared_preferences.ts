@@ -1,4 +1,9 @@
 import type { IntentSenseConfig } from '../account/intent_sense';
+import {
+  normalizeGroupEventsConfig,
+  DEFAULT_GROUP_EVENTS_CONFIG,
+  type GroupEventsConfig,
+} from '../account/group_events';
 import type { AntiRecallConfig } from '../account/anti_recall';
 import type { AssistantConfig } from '../account/assistant';
 import type { DressConfig } from '../account/dress_config';
@@ -23,8 +28,12 @@ import { writeFileAtomicSync } from './atomic_write';
 export interface SharedPreferenceGroups {
   client: PreferencePatch;
   intent: Partial<Omit<IntentSenseConfig, 'conversationOverrides'>>;
+  groupEvents: Partial<Omit<GroupEventsConfig, 'groupOverrides'>>;
   antiRecall: Partial<
-    Pick<AntiRecallConfig, 'enabled' | 'method' | 'mode' | 'recallTip' | 'notifyEnabled'>
+    Pick<
+      AntiRecallConfig,
+      'enabled' | 'method' | 'mode' | 'recallTip' | 'exemptSelfRecall' | 'notifyEnabled'
+    >
   >;
   assistant: AssistantConfig;
   dress: Partial<DressConfig>;
@@ -37,6 +46,7 @@ export type SharedPreferences = Partial<SharedPreferenceGroups>;
 export const SHARED_PREFERENCE_DEFINITIONS = {
   client: { backup: 'settings', ruleKeys: [] },
   intent: { backup: 'settings', ruleKeys: ['conversationOverrides'] },
+  groupEvents: { backup: 'settings', ruleKeys: ['groupOverrides'] },
   antiRecall: { backup: 'settings', ruleKeys: ['targets', 'notifyTargets'] },
   assistant: { backup: 'api', ruleKeys: [] },
   dress: { backup: 'settings', ruleKeys: [] },
@@ -44,6 +54,12 @@ export const SHARED_PREFERENCE_DEFINITIONS = {
   annualReport: { backup: 'settings', ruleKeys: [] },
   order: { backup: 'settings', ruleKeys: [] },
 } as const;
+
+export function normalizeSharedGroupEventsPreferences(
+  value: SharedPreferenceGroups['groupEvents'] = {},
+): GroupEventsConfig {
+  return normalizeGroupEventsConfig({ ...DEFAULT_GROUP_EVENTS_CONFIG, ...value });
+}
 
 export function normalizeSharedIntentPreferences(
   value: SharedPreferenceGroups['intent'] = {},
@@ -64,6 +80,9 @@ export function normalizedSharedPreferences(
   const { conversationOverrides: _rules, ...intent } = normalizeSharedIntentPreferences(
     raw.intent,
     legacyLocalModelId,
+  );
+  const { groupOverrides: _groupRules, ...groupEvents } = normalizeSharedGroupEventsPreferences(
+    raw.groupEvents,
   );
   const {
     targets: _targets,
@@ -88,6 +107,7 @@ export function normalizedSharedPreferences(
       ),
     },
     intent,
+    groupEvents,
     antiRecall: { ...recallDefaults, ...raw.antiRecall },
     assistant: mergeAssistantConfig(raw.assistant ?? {}, {}),
     dress: normalizeDressConfig(raw.dress ?? {}),

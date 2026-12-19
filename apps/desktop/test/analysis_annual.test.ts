@@ -8,6 +8,7 @@ import { SparkPage } from '../src/renderer/src/views/annual-report/pages/SparkPa
 
 const fixture = vi.hoisted(() => ({
   query: vi.fn(),
+  cancel: vi.fn(),
   manifest: {
     year: 2025,
     availableYears: [2025, 0],
@@ -21,7 +22,14 @@ const fixture = vi.hoisted(() => ({
   options: vi.fn(),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
-  client: { account: { annualReport: { getPageData: { query: fixture.query } } } },
+  client: {
+    account: {
+      annualReport: {
+        getPageData: { query: fixture.query },
+        cancelPageData: { mutate: fixture.cancel },
+      },
+    },
+  },
   trpc: {
     account: {
       annualReport: {
@@ -239,7 +247,11 @@ it('旧年度入口仍保留年份选择，进入报告前不启动正文统计'
     expect(host.querySelector('.weq-entry')).not.toBeNull();
     expect(fixture.query).not.toHaveBeenCalled();
     await act(async () => host.querySelector<HTMLButtonElement>('.weq-entry-cta')!.click());
-    expect(fixture.query).toHaveBeenCalledWith({ year: 2025, pageId: 'overview' });
+    expect(fixture.query).toHaveBeenCalledWith({
+      year: 2025,
+      pageId: 'overview',
+      requestId: expect.any(String),
+    });
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -271,7 +283,12 @@ it('配置后的年度报告直接读取第一页，原年份、账号身份与�
     expect(host.querySelector('[data-report-page="overview"]')?.getAttribute('data-active')).toBe(
       'true',
     );
-    expect(fixture.query).toHaveBeenCalledWith({ year: 2025, pageId: 'overview', ...scope });
+    expect(fixture.query).toHaveBeenCalledWith({
+      year: 2025,
+      pageId: 'overview',
+      requestId: expect.any(String),
+      ...scope,
+    });
     expect(fixture.query.mock.calls.filter((call) => call[0].pageId === 'overview')).toHaveLength(
       1,
     );
@@ -317,6 +334,7 @@ it('跳页优先读取当前卡片，空间请求和本地请求同时失效时�
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const local = Promise.withResolvers<{ status: 'unavailable' }>();
   const qzone = Promise.withResolvers<{ status: 'unavailable' }>();
+  fixture.cancel.mockResolvedValue({ cancelled: true });
   const original = fixture.manifest.pages;
   fixture.manifest.pages = [
     { id: 'overview', title: '总览' },
@@ -340,7 +358,15 @@ it('跳页优先读取当前卡片，空间请求和本地请求同时失效时�
     await act(async () => root.render(createElement(AnnualReportView, { configuredYear: 2025 })));
     await jump('第 2 页：空间');
     await jump('第 4 页：结尾');
-    expect(fixture.query.mock.calls.map(([input]) => input.pageId)).toEqual(['overview', 'qzone']);
+    const [overview, space] = fixture.query.mock.calls.map(([input]) => input);
+    expect([overview.pageId, space.pageId]).toEqual(['overview', 'qzone']);
+    expect(overview.requestId).toEqual(expect.any(String));
+    expect(space.requestId).toEqual(expect.any(String));
+    expect(space.requestId).not.toBe(overview.requestId);
+    expect(fixture.cancel.mock.calls).toEqual([
+      [{ requestId: overview.requestId }],
+      [{ requestId: space.requestId }],
+    ]);
     await act(async () => {
       local.resolve({ status: 'unavailable' });
       qzone.resolve({ status: 'unavailable' });

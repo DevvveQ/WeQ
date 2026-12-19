@@ -86,26 +86,29 @@ describe('有界通知队列的阅读位置', () => {
     push('第一条');
     const first = stack().querySelector('.weq-toast')!;
     act(() => first.querySelector<HTMLButtonElement>('[aria-label="展开详情"]')!.click());
-    expect(stack().scrollTop).toBe(contentHeight);
+    expect(stack().scrollTop).toBe(0);
     contentHeight = 900;
     push('第二条');
-    expect(stack().scrollTop).toBe(contentHeight);
+    expect(stack().scrollTop).toBe(0);
     expect(stack().querySelectorAll('.weq-toast')).toHaveLength(2);
-    expect(stack().querySelector('.weq-toast')).toBe(first);
+    expect(stack().querySelectorAll('.weq-toast')[1]).toBe(first);
+    expect(
+      [...stack().querySelectorAll('.weq-toast-title')].map((node) => node.textContent),
+    ).toEqual(['第二条', '第一条']);
     expect(first.classList.contains('expanded')).toBe(true);
     expect(useToast.getState().toasts.every((toast) => toast.ttl === 0)).toBe(true);
   });
 
-  it('用户上翻时保留阅读位置，回到末尾后恢复跟随', () => {
+  it('用户查看旧横幅时保留阅读位置，回到最新端后恢复跟随', () => {
     push('第一条');
     scroll(100);
     contentHeight = 900;
     push('第二条');
     expect(stack().scrollTop).toBe(100);
-    scroll(contentHeight - 200);
+    scroll(0);
     contentHeight = 1200;
     push('第三条');
-    expect(stack().scrollTop).toBe(contentHeight);
+    expect(stack().scrollTop).toBe(0);
   });
 
   it('全部关闭再出现的新队列重新默认跟随', () => {
@@ -115,7 +118,7 @@ describe('有界通知队列的阅读位置', () => {
     expect(host.querySelector('.weq-toast-host')).toBeNull();
     contentHeight = 400;
     push('新队列');
-    expect(stack().scrollTop).toBe(contentHeight);
+    expect(stack().scrollTop).toBe(0);
   });
 
   it('正在滚动详情时不因新通知跳走，正文和原展开状态保留', () => {
@@ -132,7 +135,7 @@ describe('有界通知队列的阅读位置', () => {
     expect(detail.textContent).toBe('合成详情');
   });
 
-  it('从下到上模式切换到右下角向上堆叠，并跟随顶部最新横幅', () => {
+  it('从下到上模式在右下角堆叠，最新横幅在下并贴住底边', () => {
     act(() =>
       acceptPreferences(
         { revision: 2, values: { toastDirection: 'bottom-to-top' }, records: {} },
@@ -142,14 +145,21 @@ describe('有界通知队列的阅读位置', () => {
     push('第一条');
     expect(stack().getAttribute('data-toast-direction')).toBe('bottom-to-top');
     expect(stack().classList.contains('is-bottom-to-top')).toBe(true);
-    expect(stack().scrollTop).toBe(0);
+    expect(stack().scrollTop).toBe(contentHeight);
+    push('第二条');
+    expect(
+      [...stack().querySelectorAll('.weq-toast-title')].map((node) => node.textContent),
+    ).toEqual(['第一条', '第二条']);
     scroll(180);
     contentHeight = 900;
-    push('第二条');
-    expect(stack().scrollTop).toBe(180);
-    scroll(0);
-    contentHeight = 1200;
     push('第三条');
-    expect(stack().scrollTop).toBe(0);
+    expect(stack().scrollTop).toBe(180);
+    scroll(contentHeight - 200);
+    contentHeight = 1200;
+    push('第四条');
+    expect(stack().scrollTop).toBe(contentHeight);
+    expect(
+      [...stack().querySelectorAll('.weq-toast-title')].map((node) => node.textContent),
+    ).toEqual(['第一条', '第二条', '第三条', '第四条']);
   });
 });

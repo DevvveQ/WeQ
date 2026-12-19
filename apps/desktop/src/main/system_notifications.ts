@@ -1,17 +1,29 @@
 import { Notification, type NotificationConstructorOptions } from 'electron';
+import { createHash } from 'node:crypto';
 import type {
   SystemNotificationAccount,
   SystemNotificationMeta,
   SystemNotificationReadRow,
 } from '@weq/service';
+import { messageNoticeDismissals } from './message_notice_bus';
 
 const MAX_ACTIVE_NOTIFICATIONS = 20;
 
+export interface NotificationCloseDetails {
+  reason?: 'userCanceled' | 'applicationHidden' | 'timedOut';
+}
+
 export interface ActiveNotificationHandle {
-  on(event: 'click' | 'close', listener: () => void): unknown;
+  on(event: 'click', listener: () => void): unknown;
+  on(event: 'close', listener: (details?: NotificationCloseDetails) => void): unknown;
   on(event: 'failed', listener: (_event: unknown, error: string) => void): unknown;
   show(): void;
   close?: () => void;
+}
+
+/** Electron 的 id 在 Windows 是 Toast Tag（有长度限制），统一使用定长短哈希。 */
+function notificationIdentifier(key: string): string {
+  return `weq-${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
 }
 
 export interface NotificationFactory {
@@ -120,11 +132,22 @@ export class SystemNotificationCenter {
   ): boolean {
     if (!this.factory.isSupported()) return false;
     if (meta.key) this.dismissByKey(meta.key);
-    const notification = this.factory.create(options);
+    const identified = meta.key
+      ? { ...options, id: options.id ?? notificationIdentifier(meta.key) }
+      : options;
+    const notification = this.factory.create(identified);
     const entry: ActiveEntry = { notification, meta: { ...meta } };
     this.active.add(entry);
-    notification.on('close', () => {
-      this.active.delete(entry);
+    notification.on('close', (details) => {
+      const wasActive = this.active.delete(entry);
+      if (!wasActive) return;
+      // 只是通知横幅自动收起（仍在通知中心）不算用户结束本轮摘要。
+      if (details?.reason === 'timedOut' || details?.reason === 'applicationHidden') return;
+      if (entry.meta.key && entry.meta.account)
+        messageNoticeDismissals.emit('dismissed', {
+          key: entry.meta.key,
+          account: entry.meta.account,
+        });
     });
     notification.on('failed', (_event, error) => {
       this.active.delete(entry);

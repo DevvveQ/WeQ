@@ -5,16 +5,30 @@ import { normalizeNotificationEvents } from '@weq/service/notification-settings'
 import { DEFAULT_TOAST_DURATIONS } from '@weq/service/toast-settings';
 import { ToastHost } from '../src/renderer/src/components/Toast';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
-import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolicy';
-const rpc = vi.hoisted(() => ({ notify: vi.fn(async () => true) }));
+import {
+  publishNotificationSystem,
+  resetNotificationSystemDismissCacheForTest,
+  setNotificationAppLockedState,
+  useNotificationPolicy,
+} from '../src/renderer/src/lib/notificationPolicy';
+const rpc = vi.hoisted(() => ({
+  notify: vi.fn(async () => true),
+  setAppLocked: vi.fn(async () => true),
+}));
 vi.mock('../src/renderer/src/trpc/client', () => ({
-  client: { bootstrap: { notifyConfiguredEvent: { mutate: rpc.notify } } },
+  client: {
+    bootstrap: {
+      notifyConfiguredEvent: { mutate: rpc.notify },
+      setAppLocked: { mutate: rpc.setAppLocked },
+    },
+  },
   trpc: {},
 }));
 const cleanups: Array<() => void> = [];
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   rpc.notify.mockClear();
+  resetNotificationSystemDismissCacheForTest();
   useToast.setState({ toasts: [], leaving: [], seq: 0, durations: DEFAULT_TOAST_DURATIONS });
   useNotificationPolicy.getState().setEvents(normalizeNotificationEvents(undefined));
 });
@@ -52,7 +66,7 @@ it('关闭进行中横幅保留任务推进，完成时默认只显示横幅，�
   expect(useToast.getState().toasts[0]?.event).toBe('taskComplete');
   expect(rpc.notify).not.toHaveBeenCalled();
 });
-it('消息横幅默认常驻，修改时长不影响成功或失败的任务结果', () => {
+it('消息横幅默认六秒自动关闭，修改时长不影响成功或失败的任务结果', () => {
   const store = useToast.getState();
   const ordinary = store.push({ event: 'assistantReply', title: '回复' });
   const important = store.push({ event: 'mentionMe', tone: 'warning', title: '提及' });
@@ -61,17 +75,17 @@ it('消息横幅默认常驻，修改时长不影响成功或失败的任务结�
   const failure = store.push({ event: 'taskFailure', title: '任务失败' });
   const ttls = () => useToast.getState().toasts.map(({ id, ttl }) => [id, ttl]);
   expect(ttls()).toEqual([
-    [ordinary, 0],
-    [important, 0],
-    [other, 0],
-    [success, 3000],
-    [failure, 0],
-  ]);
-  store.setDurations({ successSeconds: 3, failureSeconds: 9, messageSeconds: 6 });
-  expect(ttls()).toEqual([
     [ordinary, 6000],
     [important, 6000],
     [other, 6000],
+    [success, 3000],
+    [failure, 0],
+  ]);
+  store.setDurations({ successSeconds: 3, failureSeconds: 9, messageSeconds: -1 });
+  expect(ttls()).toEqual([
+    [ordinary, 0],
+    [important, 0],
+    [other, 0],
     [success, 3000],
     [failure, 9000],
   ]);
@@ -90,4 +104,30 @@ it('关闭操作失败横幅不再保留不可见常驻错误，普通警告按�
     useToast.getState().push({ tone: 'warning', durationKind: 'success', title: '正常空结果' });
   });
   expect(useToast.getState().toasts[0]?.event).toBe('success');
+});
+it('应用锁定时系统通知自动脱敏，重要官方公告可发出系统通知', async () => {
+  publishNotificationSystem('officialAnnouncement', '重要公告', '正文摘要');
+  await vi.waitFor(() =>
+    expect(rpc.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        event: 'officialAnnouncement',
+        title: '重要公告',
+        body: '正文摘要',
+        containsPrivateContent: false,
+      }),
+    ),
+  );
+  setNotificationAppLockedState(true);
+  await vi.waitFor(() => expect(rpc.setAppLocked).toHaveBeenCalledWith({ locked: true }));
+  publishNotificationSystem('contact', '好友申请', '明文内容');
+  await vi.waitFor(() =>
+    expect(rpc.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        event: 'contact',
+        title: 'WeQ',
+        body: '有新的通知',
+        containsPrivateContent: false,
+      }),
+    ),
+  );
 });

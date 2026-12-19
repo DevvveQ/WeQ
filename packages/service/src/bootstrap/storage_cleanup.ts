@@ -44,8 +44,41 @@ async function removeScopedStorage(path: string, excluded: readonly string[]): P
   for (const name of await readdir(path)) await removeScopedStorage(join(path, name), excluded);
 }
 
+type DressSharedCacheTarget = { clearMemoryCache(): void };
+const dressSharedTargets = new Map<string, Set<WeakRef<DressSharedCacheTarget>>>();
+
+/** 注册共享装扮目录的内存缓存实例，清理完成后自动失效。 */
+export function registerDressSharedCache(sharedDir: string, target: DressSharedCacheTarget): void {
+  const key = resolve(sharedDir);
+  let targets = dressSharedTargets.get(key);
+  if (!targets) {
+    targets = new Set();
+    dressSharedTargets.set(key, targets);
+  }
+  for (const ref of targets) {
+    if (!ref.deref()) targets.delete(ref);
+  }
+  targets.add(new WeakRef(target));
+}
+
+function notifyDressSharedCleared(sharedDir: string): void {
+  const key = resolve(sharedDir);
+  const targets = dressSharedTargets.get(key);
+  if (!targets) return;
+  for (const ref of targets) {
+    const target = ref.deref();
+    if (!target) {
+      targets.delete(ref);
+      continue;
+    }
+    target.clearMemoryCache();
+  }
+  if (targets.size === 0) dressSharedTargets.delete(key);
+}
+
 /** 仅清理具体装扮素材；离线索引与未知链接留给增强包或其原消费者。 */
 export async function clearDressSharedFiles(path: string, recreate = true): Promise<void> {
+  notifyDressSharedCleared(path);
   for (const entry of await readdir(path, { withFileTypes: true })) {
     if (entry.name === 'index' || entry.isSymbolicLink()) continue;
     await rm(join(path, entry.name), { recursive: true, force: true });
@@ -53,6 +86,7 @@ export async function clearDressSharedFiles(path: string, recreate = true): Prom
   if (recreate)
     for (const name of ['bubbles', 'fonts', 'pendants'])
       await mkdir(join(path, name), { recursive: true });
+  notifyDressSharedCleared(path);
 }
 
 /** 不依赖 realpath 的字符串相等性：Windows 的 8.3 短名与长名可能指向同一目录。 */

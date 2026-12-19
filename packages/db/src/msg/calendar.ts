@@ -16,7 +16,11 @@ export interface MessageBounds {
 }
 
 /** 已有时间索引按年跳转；无时间索引时分段读取，不做整表 DISTINCT 排序。 */
-export async function queryMessageYears(qq: QqDb, table: string): Promise<number[]> {
+export async function queryMessageYears(
+  qq: QqDb,
+  table: string,
+  extraWhere?: string,
+): Promise<number[]> {
   const indexed = await qq.hasLeadingIndex(table, '40050');
   const years = new Set<number>();
   const end = 253402272000;
@@ -29,10 +33,11 @@ export async function queryMessageYears(qq: QqDb, table: string): Promise<number
   if (indexed) {
     let after = 0n;
     let first = true;
+    const extra = extraWhere ? ` AND (${extraWhere})` : '';
     for (;;) {
       const time = (
         await qq.query(
-          `SELECT "40050" FROM ${table} WHERE "40050"${first ? '>' : '>='}? AND "40050"<? ORDER BY "40050" LIMIT 1`,
+          `SELECT "40050" FROM ${table} WHERE "40050"${first ? '>' : '>='}? AND "40050"<?${extra} ORDER BY "40050" LIMIT 1`,
           [after, BigInt(end)],
         )
       )[0]?.[0];
@@ -60,11 +65,13 @@ export async function queryMessageDays(
   clause: string,
   value: SqlValue,
   bounds?: Required<MessageBounds>,
+  extraWhere?: string,
 ): Promise<MessageDay[]> {
   const rows = await qq.query(
     `SELECT date("40050",'unixepoch','+8 hours'),COUNT(*) FROM ${table}
     WHERE ${clause} AND "40050">0 AND "40050"<253402272000
     ${bounds ? 'AND "40050" BETWEEN ? AND ?' : ''}
+    ${extraWhere ? `AND (${extraWhere})` : ''}
     GROUP BY 1 ORDER BY 1`,
     bounds ? [value, BigInt(bounds.start), BigInt(bounds.end)] : [value],
   );
@@ -80,8 +87,10 @@ export async function queryMessageBoundary(
   value: SqlValue,
   newest: boolean,
   bounds: MessageBounds = {},
+  extraWhere?: string,
 ): Promise<MessageBoundary | null> {
   const conditions = [clause, '"40003">0', '"40050">0', '"40050"<253402272000'];
+  if (extraWhere) conditions.push(`(${extraWhere})`);
   const params: SqlValue[] = [value];
   if (bounds.start !== undefined) {
     conditions.push('"40050">=?');

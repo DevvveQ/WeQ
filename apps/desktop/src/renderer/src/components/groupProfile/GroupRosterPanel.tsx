@@ -1,12 +1,13 @@
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import type { inferRouterInputs } from '@trpc/server';
 import type { AppRouter } from '../../../../shared/router';
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { useGroupReadScope, previewMemberView } from '../../hooks/useGroupProfile';
 import { useTaskPage } from '../../hooks/useTaskPage';
 import { GroupInfoPanel } from '../../im-template/template/groupInfoPanel';
 import type { GroupMember } from '../../im-template/template/types';
 import { displayUserName } from '../../im-template/template/user';
+import { RelationshipDirectoryContext } from '../../lib/contactRelationship';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
 import { useGroupMemberRosterOrder } from '../../lib/groupMemberRosterOrder';
 import { client } from '../../trpc/client';
@@ -18,6 +19,7 @@ import {
   groupMemberCollator,
   groupMemberDefaultDescending,
   isGroupMemberOnlineSort,
+  type GroupMemberRelationshipFilter,
   type GroupMemberSort,
   type GroupMemberSortDetail,
 } from '../../../../shared/group_member_order';
@@ -27,6 +29,9 @@ type PanelProps = ComponentProps<typeof GroupInfoPanel>;
 type RosterProps = PanelProps & {
   ownerUid?: string;
   mapMember?: (row: GroupMemberWire) => GroupMember;
+  initialRelationship?: GroupMemberRelationshipFilter;
+  relationship?: GroupMemberRelationshipFilter;
+  onRelationshipChange?: (relationship: GroupMemberRelationshipFilter) => void;
 };
 export function GroupRosterPanel(props: RosterProps) {
   const { active, binding, key } = useGroupReadScope(!props.conversation.generated);
@@ -43,16 +48,31 @@ function ScopedGroupRosterPanel({
   conversation,
   mapMember,
   ownerUid,
+  initialRelationship,
+  relationship: controlledRelationship,
+  onRelationshipChange,
   scope,
   ...props
 }: RosterProps & {
   scope: Pick<ReturnType<typeof useGroupReadScope>, 'active' | 'binding' | 'key'>;
 }) {
   const { active, binding, key } = scope;
+  const directory = useContext(RelationshipDirectoryContext);
   const [visible, setVisible] = useState(false);
   const onVisibilityChange = useCallback((_group: string, value: boolean) => setVisible(value), []);
   const [keyword, setKeyword] = useState('');
   const [needle, setNeedle] = useState('');
+  const [innerRelationship, setInnerRelationship] = useState<GroupMemberRelationshipFilter>(
+    initialRelationship ?? 'all',
+  );
+  const relationship = controlledRelationship ?? innerRelationship;
+  const handleRelationshipChange = useCallback(
+    (next: GroupMemberRelationshipFilter) => {
+      if (controlledRelationship === undefined) setInnerRelationship(next);
+      onRelationshipChange?.(next);
+    },
+    [controlledRelationship, onRelationshipChange],
+  );
   const { order, changeOrder } = useGroupMemberRosterOrder(
     key,
     conversation.id,
@@ -66,6 +86,11 @@ function ScopedGroupRosterPanel({
     return () => clearTimeout(timer);
   }, [keyword]);
 
+  const friendsReady =
+    Boolean(conversation.generated) ||
+    relationship === 'all' ||
+    !directory ||
+    directory.friendsComplete === true;
   const enabled =
     active &&
     visible &&
@@ -81,16 +106,18 @@ function ScopedGroupRosterPanel({
       key,
       conversation.id,
       needle,
+      relationship,
       sort,
       descending,
       prioritizeAdmins,
     ],
-    enabled: enabled && !pendingSearch,
+    enabled: enabled && friendsReady && !pendingSearch,
     queryFn: ({ pageParam = 0 }) =>
       client.account.groupMemberRoster.query({
         ...binding!,
         groupCode: conversation.id,
         keyword: needle,
+        ...(relationship !== 'all' ? { relationship } : {}),
         sort,
         descending,
         prioritizeAdmins,
@@ -190,7 +217,11 @@ function ScopedGroupRosterPanel({
         result.set(row.uid, {
           member: {
             ...member,
-            displayName: displayGroupMemberName(row.card, remark, nick, ''),
+            remark: remark ?? member.remark,
+            displayName:
+              relationship === 'friend'
+                ? remark?.trim() || nick?.trim() || ''
+                : displayGroupMemberName(row.card, remark, nick, ''),
             kind: isBot ? 'bot' : member.kind,
             role: owner === row.uid ? 'owner' : member.role,
             levelName: row.memberLevel ? member.levelName : firstLevelName,
@@ -203,6 +234,7 @@ function ScopedGroupRosterPanel({
   }, [
     generatedMembers,
     keyword,
+    relationship,
     query.data,
     mapMember,
     ownerUid,
@@ -228,10 +260,16 @@ function ScopedGroupRosterPanel({
     query.fetchNextPage,
   ]);
   const error = query.error instanceof Error ? query.error.message : null;
+  const firstPage = query.data?.pages[0];
   const loading =
-    pendingSearch ||
-    (!conversation.generated && (!binding || (enabled && query.isFetching && !query.data)));
-  const total = pendingSearch ? 0 : (query.data?.pages[0]?.total ?? members.length);
+    friendsReady &&
+    (pendingSearch ||
+      (!conversation.generated && (!binding || (enabled && query.isFetching && !query.data))));
+  const total = !friendsReady || pendingSearch ? 0 : (firstPage?.total ?? members.length);
+  const filterTotal =
+    !friendsReady || pendingSearch
+      ? undefined
+      : (firstPage?.total ?? (query.isSuccess ? members.length : undefined));
   const setSortField = (field: GroupMemberSort) => {
     fill.reset();
     changeOrder({ sort: field, descending: groupMemberDefaultDescending(field) });
@@ -251,12 +289,23 @@ function ScopedGroupRosterPanel({
         hasMore: Boolean(query.hasNextPage),
         error,
       }}
+      memberFilter={
+        conversation.generated
+          ? undefined
+          : {
+              relationship,
+              onChange: handleRelationshipChange,
+              friendsReady,
+              total: filterTotal,
+              rosterComplete: firstPage?.rosterComplete,
+            }
+      }
       onMemberSearchChange={setKeyword}
       onLoadMoreMembers={onLoadMore}
       onLoadMoreSearch={onLoadMore}
       loadingMoreMembers={loading || query.isFetchingNextPage}
       loadingError={error}
-      rosterEmpty={query.isSuccess && !keyword.trim() && !members.length}
+      rosterEmpty={friendsReady && query.isSuccess && !keyword.trim() && !members.length}
       onRetryMembers={() => void refetch()}
       memberOrder={{
         options: conversation.generated

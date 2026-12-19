@@ -22,6 +22,7 @@ import {
   exists,
   loadConfig,
   prepareDependencies,
+  processIsAlive,
   prepareElectron,
   prepareBot,
   prepareNetwork,
@@ -596,6 +597,16 @@ test('开发锁拒绝同时启动并在失败后释放，可恢复已退出的�
     /failed/,
   );
   assert.equal(await exists(lock), false);
+});
+
+test('进程存活检查区分退出与无权限信号，Windows 复用 PID 的系统进程视为已退出', () => {
+  const fail = (code) => () => {
+    throw Object.assign(new Error(`kill ${code}`), { code });
+  };
+  assert.equal(processIsAlive(1, 'win32', fail('ESRCH')), false);
+  assert.equal(processIsAlive(1, 'win32', fail('EPERM')), false);
+  assert.equal(processIsAlive(1, 'linux', fail('EPERM')), true);
+  assert.throws(() => processIsAlive(1, 'win32', fail('EINVAL')), /kill EINVAL/);
 });
 
 test('启动日志与应用共用行头，分块中文、CR 进度和长行均有界输出', () => {

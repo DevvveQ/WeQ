@@ -729,11 +729,14 @@ export function useChatTimelineNavigation({
     );
     if (!pending.size) return;
     const targets = new Map<string, string[]>();
+    const pendingReactions = [...pending.values()].filter((event) => event.action === 'reaction');
+    const matchedReactionIds = new Set<string>();
     for (const message of visibleMessages) {
       if (!message.msgId || message.conversationId !== interactionConversationId) continue;
       const recall = pending.get(`recall:${message.msgId}`);
       const poke = pending.get(`poke:${message.msgId}`);
       const seqless = pending.get(`seqless:${message.msgId}`);
+      const reaction = pending.get(`reaction:${message.msgId}`);
       const ids: string[] = [];
       if (
         recall &&
@@ -746,6 +749,20 @@ export function useChatTimelineNavigation({
       )
         ids.push(conversationInteractionId(poke));
       if (seqless) ids.push(conversationInteractionId(seqless));
+      if (reaction && message.qqElements?.some(({ type }) => type === 'reactionEvent')) {
+        const id = conversationInteractionId(reaction);
+        ids.push(id);
+        matchedReactionIds.add(id);
+      }
+      if (message.msgSeq && pendingReactions.length) {
+        for (const item of pendingReactions) {
+          if (item.targetSeq && item.targetSeq === message.msgSeq) {
+            const id = conversationInteractionId(item);
+            ids.push(id);
+            matchedReactionIds.add(id);
+          }
+        }
+      }
       if (ids.length) targets.set(message.id, ids);
     }
     const knownLatestSeq =
@@ -764,6 +781,15 @@ export function useChatTimelineNavigation({
                   BigInt(message.msgSeq) >= knownLatestSeq)),
           )
         : undefined;
+    if (latest && pendingReactions.length) {
+      const remaining = pendingReactions
+        .map(conversationInteractionId)
+        .filter((id) => !matchedReactionIds.has(id));
+      if (remaining.length) {
+        const existing = targets.get(latest.id);
+        targets.set(latest.id, existing ? [...existing, ...remaining] : remaining);
+      }
+    }
     const banners = [...pending.values()]
       .filter((event) => event.bannerPending)
       .map(conversationInteractionId);

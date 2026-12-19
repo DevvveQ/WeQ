@@ -22,7 +22,7 @@ export type ToastTimedKind = (typeof TOAST_TIMED_KINDS)[number];
 export const DEFAULT_TOAST_DURATIONS: Readonly<ToastDurations> = {
   successSeconds: 3,
   failureSeconds: -1,
-  messageSeconds: -1,
+  messageSeconds: 6,
 };
 
 export const MAX_TOAST_DURATION_SECONDS = 86400;

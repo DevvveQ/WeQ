@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { settingDefinition } from '@weq/service/settings-catalog';
 import { describe, expect, it, vi } from 'vitest';
 import {

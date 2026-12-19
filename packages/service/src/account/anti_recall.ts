@@ -61,6 +61,8 @@ export interface AntiRecallConfig {
   mode: 'selected' | 'all';
   /** 拦截后在本机 QQ 补插提示。 */
   recallTip?: boolean;
+  /** 本人撤回自己的消息时不拦截：QQ 保留官方「重新编辑」，WeQ 用撤回日志的原稿继续显示原文。 */
+  exemptSelfRecall?: boolean;
   /** Conversations the user chose to protect (used when `mode === 'selected'`). */
   targets: AntiRecallTarget[];
   /** 旧版通知总开关；宿主接入统一渠道后由当前渠道决定。 */
@@ -143,7 +145,8 @@ export interface AntiRecallOptions {
 
 const DEFAULT_CONFIG: AntiRecallConfig = {
   enabled: false,
-  recallTip: false,
+  recallTip: true,
+  exemptSelfRecall: true,
   mode: 'all',
   method: 'database',
   targets: [],
@@ -224,7 +227,12 @@ export class AntiRecallService {
       normalize: (raw) => {
         const parsed = (raw ?? {}) as Partial<AntiRecallConfig>;
         return {
-          recallTip: parsed.recallTip === true,
+          recallTip:
+            typeof parsed.recallTip === 'boolean' ? parsed.recallTip : DEFAULT_CONFIG.recallTip,
+          exemptSelfRecall:
+            typeof parsed.exemptSelfRecall === 'boolean'
+              ? parsed.exemptSelfRecall
+              : DEFAULT_CONFIG.exemptSelfRecall,
           enabled: parsed.enabled === true,
           mode:
             parsed.mode === 'selected' || parsed.mode === 'all' ? parsed.mode : DEFAULT_CONFIG.mode,
@@ -329,6 +337,9 @@ export class AntiRecallService {
       this.deliveredRecalls.delete(this.deliveredRecalls.values().next().value!);
     this.opts.onObservedRecall?.(event);
     if (!this.notificationsEnabled(this.config)) return;
+    // 撤回提醒要求保护范围与通知范围分别允许（dataline 按 c2c 保护规则核对）。
+    const protectedKind = event.kind === 'dataline' ? 'c2c' : event.kind;
+    if (!this.protects(protectedKind, event.conv)) return;
     const matched = this.opts.shouldNotify
       ? this.opts.shouldNotify(event, this.config)
       : this.config.notifyTargets.includes(notifyKey(event.kind, event.conv));
@@ -363,6 +374,9 @@ export class AntiRecallService {
     } catch (error) {
       if (!this.installed) throw error;
     }
+    // 应用期间配置已经先保存、触发器尚未全部写完，不能把这一瞬时的
+    // 新配置与旧触发器比较结果当成需要用户处理的提醒。
+    if (this.applying) return null;
     return antiRecallTriggerNotice(this.triggerRules());
   }
 
@@ -420,13 +434,28 @@ export class AntiRecallService {
     kind: 'c2c' | 'group',
     conv: string,
     msgIds?: readonly bigint[],
-  ): Promise<Map<string, { revokeUid: string; senderUid: string; recallTs: number }>> {
+  ): Promise<
+    Map<string, { revokeUid: string; senderUid: string; recallTs: number; origBody?: Uint8Array }>
+  > {
     // 页面读取复用账号的同库连接；不在每页结束时关闭整个 native 连接缓存。
     const db = this.openDb();
-    const rows = await db.listRecalls(kind === 'c2c' ? ['c2c', 'dataline'] : kind, conv, msgIds);
-    const map = new Map<string, { revokeUid: string; senderUid: string; recallTs: number }>();
+    const rows = await db.listRecalls(
+      kind === 'c2c' ? ['c2c', 'dataline'] : kind,
+      conv,
+      msgIds,
+      true,
+    );
+    const map = new Map<
+      string,
+      { revokeUid: string; senderUid: string; recallTs: number; origBody?: Uint8Array }
+    >();
     for (const r of rows) {
-      map.set(r.msgid, { revokeUid: r.revokeUid, senderUid: r.senderUid, recallTs: r.recallTs });
+      map.set(r.msgid, {
+        revokeUid: r.revokeUid,
+        senderUid: r.senderUid,
+        recallTs: r.recallTs,
+        ...(r.origBody ? { origBody: r.origBody } : {}),
+      });
     }
     return map;
   }
@@ -691,6 +720,10 @@ export class AntiRecallService {
     return this.config.recallTip ? (this.session.selfUid ?? '') : undefined;
   }
 
+  private exemptSelfUid() {
+    return this.config.exemptSelfRecall && this.session.selfUid ? this.session.selfUid : undefined;
+  }
+
   private desiredTriggers() {
     const config = this.config;
     const enabled = config.enabled && (config.method ?? 'database') === 'database';
@@ -703,7 +736,13 @@ export class AntiRecallService {
     if (this.ruleSnapshot?.installed === installed && this.ruleSnapshot.config === this.config)
       return this.ruleSnapshot.rules;
     const { targets, all } = this.desiredTriggers();
-    const rules = compareAntiRecallRules(installed, targets, all, this.tipSelfUid());
+    const rules = compareAntiRecallRules(
+      installed,
+      targets,
+      all,
+      this.tipSelfUid(),
+      this.exemptSelfUid(),
+    );
     this.ruleSnapshot = { installed, config: this.config, rules };
     return rules;
   }
@@ -779,6 +818,7 @@ export class AntiRecallService {
     action: AntiRecallTriggerAction,
     expectedRevision = this.triggerRevision,
     recallTip?: boolean,
+    exemptSelfRecall?: boolean,
   ): Promise<AntiRecallStatus> {
     if (this.opts.readOnly) throw new Error('离线快照不能修改防撤回触发器。');
     if (this.applying) throw new Error('正在修改防撤回触发器。');
@@ -791,8 +831,12 @@ export class AntiRecallService {
     const signal = this.lifetimeAbort.signal;
     signal.throwIfAborted();
     assertDatabaseWritable(this.session.msgDbPath);
-    if (recallTip !== undefined && action === 'install')
-      this.saveProtection({ ...this.config, recallTip });
+    if (action === 'install' && (recallTip !== undefined || exemptSelfRecall !== undefined))
+      this.saveProtection({
+        ...this.config,
+        ...(recallTip !== undefined ? { recallTip } : {}),
+        ...(exemptSelfRecall !== undefined ? { exemptSelfRecall } : {}),
+      });
     this.applying = true;
     this.error = '';
     this.triggerWrite = withDatabasePriority(
@@ -813,6 +857,7 @@ export class AntiRecallService {
               },
               undefined,
               this.tipSelfUid(),
+              this.exemptSelfUid(),
             );
             this.installed = result.installed;
             if (result.changed && qqPid !== null && this.qqPid() === qqPid)
@@ -853,7 +898,7 @@ export class AntiRecallService {
       installed: this.installed?.map(({ name, table }) => ({ name, table })) ?? [],
       offlineSnapshot: this.opts.readOnly,
       databaseRules,
-      triggerNotice: antiRecallTriggerNotice(databaseRules),
+      triggerNotice: this.applying ? null : antiRecallTriggerNotice(databaseRules),
       triggerRevision: this.triggerRevision,
       databaseReadOnly: qqDatabaseReadOnly(),
       proxyConnected: this.proxyConnected,
@@ -917,10 +962,7 @@ export class AntiRecallService {
   private async drainRecalls(reads: AbortController): Promise<void> {
     if (!this.monitorCurrent(reads)) return;
     const config = this.config;
-    const hasTargets = this.opts.hasNotificationTargets
-      ? this.opts.hasNotificationTargets(config)
-      : config.notifyTargets.length > 0;
-    if (!config.enabled && (!hasTargets || !this.notificationsEnabled(config))) return;
+    if (!config.enabled) return;
     if (this.recallBaseline) await this.recallBaseline;
     if (!this.monitorCurrent(reads)) return;
     // 只读包装复用账号连接；close 会关闭同库其他读者的 native 缓存。

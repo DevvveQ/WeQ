@@ -6,6 +6,7 @@ import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
 import { IntentTuningPanel } from './IntentTuningPanel';
 import { useAiFeatureSettings } from './useAiFeatureSettings';
 import { SuggestionFallbackPanel } from './SuggestionFallbackPanel';
+import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 
 export function ReplySuggestionsSection() {
   const settings = useAiFeatureSettings('推荐回复');
@@ -71,8 +72,7 @@ export function ReplySuggestionsSection() {
             settingId="suggestions-effort"
             ariaLabel="推荐回复思考强度"
             model={s?.suggestionProviderRef ?? null}
-            effort={s?.suggestionReasoningEffort ?? 'lowest'}
-            allowLowest
+            effort={s?.suggestionReasoningEffort ?? ''}
             disabled={disabled}
             onChange={(suggestionReasoningEffort) => void patch({ suggestionReasoningEffort })}
           />
@@ -104,6 +104,13 @@ export function ReplySuggestionsSection() {
             group="suggestions"
             beforeCache={<SuggestionFallbackPanel settings={settings} />}
           />
+          <Card title="称呼与隐私">
+            <Row
+              label="发送给模型的称呼"
+              desc="称呼优先级与是否使用备注在「AI 隐私」中统一设置。"
+              control={<AiPrivacySettingsLink />}
+            />
+          </Card>
         </>
       )}
     </AiFeatureSettingsLayout>

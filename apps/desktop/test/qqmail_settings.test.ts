@@ -1,28 +1,37 @@
-import { act, createElement, Fragment } from 'react';
+import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MailSettingsSection } from '../src/renderer/src/components/settings/MailSettingsSection';
-import { MailNotificationSettings } from '../src/renderer/src/components/settings/MailNotificationSettings';
 import { SettingsNavigateContext } from '../src/renderer/src/components/settings/controls.shared';
 import { useViewState } from '../src/renderer/src/state/view';
-import { normalizeNotificationEvents } from '@weq/service/notification-settings';
+import {
+  normalizeNotificationEvents,
+  type NotificationEvents,
+} from '@weq/service/notification-settings';
+import { chooseFormOption } from './support/form-controls';
 
 const mocks = vi.hoisted(() => ({
   preferences: { showUnread: false, notifications: true, pollIntervalMinutes: 1 },
   showUnread: vi.fn(),
   notifications: vi.fn(),
   pollInterval: vi.fn(),
+  events: undefined as NotificationEvents | undefined,
+  setNotificationEvents: vi.fn(),
+  invalidateEvents: vi.fn(),
   invalidate: vi.fn(),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     bootstrap: {
       getSettings: {
-        useQuery: () => ({ data: { notificationEvents: normalizeNotificationEvents(undefined) } }),
+        useQuery: () => ({ data: { notificationEvents: mocks.events } }),
       },
-      setNotificationEvents: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+      setNotificationEvents: { useMutation: () => ({ mutateAsync: mocks.setNotificationEvents }) },
     },
-    useUtils: () => ({ settings: { mail: { get: { invalidate: mocks.invalidate } } } }),
+    useUtils: () => ({
+      bootstrap: { getSettings: { setData: vi.fn(), invalidate: mocks.invalidateEvents } },
+      settings: { mail: { get: { invalidate: mocks.invalidate } } },
+    }),
     settings: {
       mail: {
         get: { useQuery: () => ({ data: mocks.preferences }) },
@@ -46,6 +55,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   useViewState.setState({ openedUin: '12345678' });
+  mocks.events = normalizeNotificationEvents(undefined);
+  mocks.setNotificationEvents.mockImplementation(async ({ events, channels }) => {
+    mocks.events = { ...mocks.events!, [events[0]]: channels };
+    return mocks.events;
+  });
   mocks.showUnread.mockResolvedValue(true);
   mocks.notifications.mockResolvedValue({ notifications: false });
   mocks.pollInterval.mockResolvedValue(5);
@@ -55,7 +69,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(notifications = true) {
+function mount() {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -65,13 +79,7 @@ function mount(notifications = true) {
       createElement(
         SettingsNavigateContext.Provider,
         { value: navigate },
-        createElement(
-          Fragment,
-          null,
-          createElement(MailSettingsSection),
-          notifications && createElement(MailNotificationSettings, { kind: 'notifications' }),
-          notifications && createElement(MailNotificationSettings, { kind: 'unread' }),
-        ),
+        createElement(MailSettingsSection),
       ),
     ),
   );
@@ -88,7 +96,7 @@ function mount(notifications = true) {
 
 describe('QQ 邮箱设置', () => {
   it('邮箱原位置直接显示统一通知方式与共享角标开关', () => {
-    const view = mount(false);
+    const view = mount();
     try {
       expect(view.toggle('邮箱导航未读角标').getAttribute('aria-checked')).toBe('false');
       expect(
@@ -126,19 +134,24 @@ describe('QQ 邮箱设置', () => {
       vi.useRealTimers();
     }
   });
-  it('回显原有偏好，两个开关独立写入全局并刷新共享配置', async () => {
+  it('回显原有偏好，角标与统一通知方式独立写入全局并刷新共享配置', async () => {
     const view = mount();
     try {
       expect(view.toggle('邮箱导航未读角标').getAttribute('aria-checked')).toBe('false');
-      expect(view.toggle('新邮件提醒').getAttribute('aria-checked')).toBe('true');
+      const select = view.host.querySelector<HTMLButtonElement>('[aria-label="新邮件通知方式"]')!;
+      expect(select.dataset.value).toBe('system');
       await act(async () => view.toggle('邮箱导航未读角标').click());
       expect(mocks.showUnread).toHaveBeenCalledWith({ showUnread: true });
-      expect(mocks.notifications).not.toHaveBeenCalled();
+      expect(mocks.setNotificationEvents).not.toHaveBeenCalled();
       expect(mocks.invalidate).toHaveBeenCalledWith();
-      await act(async () => view.toggle('新邮件提醒').click());
-      expect(mocks.notifications).toHaveBeenCalledWith({
-        notifications: false,
+      await act(async () => chooseFormOption(select, 'banner'));
+      expect(mocks.setNotificationEvents).toHaveBeenCalledWith({
+        events: ['mail'],
+        channels: { banner: true, system: false },
       });
+      expect(mocks.notifications).not.toHaveBeenCalled();
+      expect(mocks.invalidateEvents).toHaveBeenCalledWith();
+      expect(select.dataset.value).toBe('banner');
     } finally {
       view.close();
     }
@@ -160,7 +173,9 @@ describe('QQ 邮箱设置', () => {
     const view = mount();
     try {
       expect(view.toggle('邮箱导航未读角标').disabled).toBe(false);
-      expect(view.toggle('新邮件提醒').disabled).toBe(false);
+      expect(
+        view.host.querySelector<HTMLButtonElement>('[aria-label="新邮件通知方式"]')?.disabled,
+      ).toBe(false);
     } finally {
       view.close();
     }

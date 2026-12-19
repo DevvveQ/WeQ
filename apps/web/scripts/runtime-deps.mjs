@@ -10,6 +10,7 @@ export const RUNTIME_MODULES = [
   'sharp',
   'silk-wasm',
   'ws',
+  'zxing-wasm',
 ];
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export const digest = (value) => createHash('sha256').update(value).digest('hex');

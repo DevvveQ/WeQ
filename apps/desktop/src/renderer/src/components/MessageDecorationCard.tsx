@@ -46,11 +46,13 @@ interface DecorationItemProps {
   id: number;
   label: string;
   icon: React.ReactNode;
+  /** 详情里实际加载成功的预览图 URL，供「添加」时记入商城元数据。 */
+  onPreviewLoaded?: (url: string) => void;
 }
 
 type DecorationItemRow = DecorationItemProps & { type: DecorationKind };
 
-function DecorationItem({ type, id, label, icon }: DecorationItemProps) {
+function DecorationItem({ type, id, label, icon, onPreviewLoaded }: DecorationItemProps) {
   const [imageState, setImageState] = useState<ImageState>('cdn');
   const [fontPreviewState, setFontPreviewState] = useState<FontPreviewState>('loading');
   const cdnUrl = dressPreviewUrl(type, id);
@@ -161,7 +163,7 @@ function DecorationItem({ type, id, label, icon }: DecorationItemProps) {
               }
             }}
             onLoad={() => {
-              // 图片成功加载
+              if (imageState === 'cdn') onPreviewLoaded?.(cdnUrl);
             }}
           />
         )}
@@ -187,6 +189,7 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
   const font = trpc.account.dressup.installFont.useMutation(installOptions);
   const widget = trpc.account.dressup.installWidget.useMutation(installOptions);
   const installing = bubble.isLoading || font.isLoading || widget.isLoading;
+  const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
   const items: DecorationItemRow[] = [];
 
   if (decoration?.fontId) {
@@ -229,12 +232,15 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
         title={title}
         disabled={added || installing || state.isInitialLoading}
         onClick={() => {
-          void install.mutateAsync({ itemId: id }).catch((error: unknown) => {
-            dialog.error(
-              `添加${label}失败`,
-              error instanceof Error ? error.message : String(error),
-            );
-          });
+          const previewUrl = previewUrls[`${type}:${id}`];
+          void install
+            .mutateAsync({ itemId: id, ...(previewUrl ? { previewUrl } : {}) })
+            .catch((error: unknown) => {
+              dialog.error(
+                `添加${label}失败`,
+                error instanceof Error ? error.message : String(error),
+              );
+            });
         }}
       >
         {added ? (
@@ -302,7 +308,19 @@ export function MessageDecorationCard({ decoration, onClose }: MessageDecoration
         <div className="weq-decoration-card-grid">
           {items.map((item) => (
             <div className="weq-decoration-card-slot" key={`${item.type}:${item.id}`}>
-              <DecorationItem type={item.type} id={item.id} label={item.label} icon={item.icon} />
+              <DecorationItem
+                type={item.type}
+                id={item.id}
+                label={item.label}
+                icon={item.icon}
+                onPreviewLoaded={(url) =>
+                  setPreviewUrls((previous) =>
+                    previous[`${item.type}:${item.id}`] === url
+                      ? previous
+                      : { ...previous, [`${item.type}:${item.id}`]: url },
+                  )
+                }
+              />
               {dressTools ? (
                 <div className="weq-decoration-card-actions">
                   {renderAddButton(item)}

@@ -2,6 +2,7 @@ import { act, createElement, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import {
+  messageElement,
   registerTimelineViewport,
   revealTimelineMessage,
   timelineViewport,
@@ -77,4 +78,30 @@ it('虚拟列表直到目标行出现才确认定位，耗尽等待或被打断�
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+it('定位按原 DOM 次序取第一个同 ID，特殊字符和正文选择器不误匹配', () => {
+  const scroll = document.createElement('div');
+  for (const id of [
+    'plain',
+    '123',
+    'quote"slash\\',
+    'control\n',
+    'outer',
+    'outer',
+    'nul\0id',
+    'a$&b',
+  ]) {
+    const row = document.createElement('div');
+    row.className = 'message-line';
+    row.dataset.messageId = id;
+    scroll.append(row);
+  }
+  const outer = scroll.querySelectorAll<HTMLElement>('[data-message-id="outer"]');
+  outer[0]!.className = 'unrelated';
+  for (const id of ['plain', '123', 'quote"slash\\', 'control\n', 'outer', 'nul\0id', 'a$&b'])
+    expect(messageElement(scroll, id)?.dataset.messageId).toBe(id);
+  expect(messageElement(scroll, 'outer')).toBe(outer[0]);
+  expect(messageElement(scroll, 'outer', '.message-line[data-message-id]')).toBe(outer[1]);
+  expect(messageElement(scroll, 'missing')).toBeUndefined();
 });

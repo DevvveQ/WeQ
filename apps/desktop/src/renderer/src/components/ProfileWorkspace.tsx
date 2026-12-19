@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { TabActivity } from './RetainedTabs';
 import { DraftCloseContext, useDraftClose } from '../lib/draftClose';
 import { fadeInSurface } from '../lib/surfaceMotion';
+import { keepElementAnchored } from '../lib/anchorScroll';
 import '../styles/profile-workspace.css';
 
 /**
@@ -22,6 +23,7 @@ export function ProfileWorkspace<K extends string>({
   showTitle = true,
   navigation = 'directory',
   scrollTarget,
+  scrollRequest = 0,
 }: {
   label: string;
   sections: ReadonlyArray<readonly [K, string]>;
@@ -31,6 +33,7 @@ export function ProfileWorkspace<K extends string>({
   showTitle?: boolean;
   navigation?: 'directory' | 'tabs';
   scrollTarget?: string;
+  scrollRequest?: number;
 }) {
   const [visited, setVisited] = useState<Set<K>>(() => new Set([selected]));
   const scroll = useRef<HTMLDivElement>(null);
@@ -83,17 +86,16 @@ export function ProfileWorkspace<K extends string>({
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node || !scrollTarget) return;
-    const target = [...node.querySelectorAll<HTMLElement>('[data-profile-anchor]')].find(
-      (element) => element.dataset.profileAnchor === scrollTarget && !element.closest('[hidden]'),
-    );
-    if (!target) return;
-    const padding = Number.parseFloat(getComputedStyle(node).paddingTop) || 0;
-    node.scrollTop +=
-      target.getBoundingClientRect().top -
-      node.getBoundingClientRect().top -
-      node.clientTop -
-      padding;
-  }, [selected, scrollTarget]);
+    return keepElementAnchored({
+      container: node,
+      getTarget: () =>
+        [...node.querySelectorAll<HTMLElement>('[data-profile-anchor]')].find(
+          (element) =>
+            element.dataset.profileAnchor === scrollTarget && !element.closest('[hidden]'),
+        ) ?? null,
+      block: 'start',
+    });
+  }, [selected, scrollTarget, scrollRequest]);
   function select(key: K) {
     if (key === selected) return;
     void closing.confirmLeave(() => {

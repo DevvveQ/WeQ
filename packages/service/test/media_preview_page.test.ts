@@ -249,3 +249,60 @@ it.each(['group', 'c2c'] as const)(
     expect(second.hasMore).toBe(false);
   },
 );
+
+it('文件图片可进图片分页与文件搜索，缺少 QQ 缩略图时只保留文件分类', async () => {
+  const { service } = fixture();
+  const cached: GapFetchedMessage = {
+    kind: 'group',
+    conv: '42',
+    msgId: '90',
+    msgSeq: '3',
+    sendTime: '11',
+    senderUid: 'bob',
+    senderUin: '456',
+    sourceFormat: 'native',
+    elements: [
+      {
+        type: 'file',
+        data: {
+          fileToken: 'cached-file',
+          fileName: 'cached.png',
+          fileThumbLocalPath: '::NTOSFull::/fixture/thumb.jpg',
+        },
+      },
+    ],
+  };
+  const read = vi.fn(async (cursor: { msgSeq: number }, descending: boolean) =>
+    !descending && cursor.msgSeq < 3 ? [cached] : [],
+  );
+  const page = await service.mediaPage(
+    'group',
+    '42',
+    { category: 'image' },
+    'newer',
+    '10',
+    undefined,
+    undefined,
+    undefined,
+    read,
+  );
+  expect(page.items.map((row) => row.msgId)).toEqual(['90']);
+  const noThumb = {
+    ...cached,
+    elements: [
+      { type: 'file' as const, data: { fileToken: 'cached-file', fileName: 'cached.png' } },
+    ],
+  };
+  const absent = await service.mediaPage(
+    'group',
+    '42',
+    { category: 'image' },
+    'newer',
+    '10',
+    undefined,
+    undefined,
+    undefined,
+    async (cursor, descending) => (!descending && cursor.msgSeq < 3 ? [noThumb] : []),
+  );
+  expect(absent.items.map((row) => row.msgId)).not.toContain('90');
+});

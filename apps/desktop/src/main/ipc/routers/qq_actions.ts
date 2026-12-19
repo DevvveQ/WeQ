@@ -45,7 +45,15 @@ import {
 } from '../../favorite_import_resume';
 import { readFavoriteEmojiMedia } from './favorite_emoji_media';
 import { runResumableExport } from '../../resumable_exports';
-import { groupNoticeSequenceId, type NoticeOperationWire } from '../../../shared/contact_notices';
+import {
+  BUDDY_APPROVAL_CATEGORY_UNCONFIRMED,
+  BUDDY_APPROVAL_PERMISSION_UNCONFIRMED,
+  BUDDY_APPROVAL_SETTINGS_UNCONFIRMED,
+  QZONE_FRIEND_PERMISSION_LABELS,
+  type BuddyApprovalQzonePermission,
+  groupNoticeSequenceId,
+  type NoticeOperationWire,
+} from '../../../shared/contact_notices';
 import { sameGroupTags } from '../../../shared/group_tags';
 import { qqActionUnavailable } from '../../../shared/qq_action_availability';
 import { albumMediaDeleteAllowed, qqResourceOwnedBy } from '@weq/service/qq-permissions';
@@ -57,6 +65,7 @@ const binding = z.object({
 const text = z.string().trim().min(1).max(4096);
 const id = z.string().min(1).max(1024);
 const groupId = z.number().int().positive().max(0xffffffff);
+const luckyFriend = binding.extend({ friendUin: z.string().regex(/^[1-9]\d{4,11}$/) });
 const group = binding.extend({ groupId });
 const qzoneTextPost = binding.extend({ tid: z.string().regex(/^[\da-f]{24}$/i) });
 const qzoneVisibility = z.union([z.literal(1), z.literal(4), z.literal(64)]);
@@ -155,6 +164,94 @@ async function image(
   } finally {
     await handle.close();
   }
+}
+
+function validApprovalTargetUin(
+  value: string | bigint | null | undefined,
+  selfUin: string,
+): string {
+  const text = value === null || value === undefined ? '' : String(value).trim();
+  return /^[1-9]\d{4,11}$/.test(text) && text !== selfUin ? text : '';
+}
+
+async function applyBuddyApprovalFollowup(
+  s: QQActionServices,
+  current: () => void,
+  selfUin: string,
+  targetUid: string,
+  categoryId: number | undefined,
+  rawPermissions: readonly BuddyApprovalQzonePermission[] | undefined,
+): Promise<void> {
+  const permissions = [...new Set(rawPermissions ?? [])];
+  if (categoryId === undefined && permissions.length === 0) return;
+
+  let categoryFailure = '';
+  if (categoryId !== undefined) {
+    try {
+      const result = await s.accountWrite.friendCategoryFromCloud(targetUid, categoryId, {
+        beforeAttempt: current,
+      });
+      current();
+      if (result.state !== 'confirmed' && result.state !== 'unchanged')
+        throw new Error('QQ 尚未确认分组');
+    } catch (error) {
+      current();
+      categoryFailure = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  const permissionFailures: string[] = [];
+  if (permissions.length > 0) {
+    let targetUin = '';
+    let lookupError = '';
+    try {
+      const buddy = await s.profile.getBuddy(targetUid);
+      current();
+      targetUin = validApprovalTargetUin(buddy?.uin, selfUin);
+      if (!targetUin) {
+        const identity = await s.profile.getIdentity(targetUid, { online: true });
+        current();
+        targetUin = validApprovalTargetUin(identity.uin, selfUin);
+        if (!targetUin && identity.error) lookupError = identity.error;
+      }
+    } catch (error) {
+      current();
+      lookupError = error instanceof Error ? error.message : String(error);
+    }
+    if (!targetUin) {
+      const reason = lookupError ? `暂未获取对方 QQ 号（${lookupError}）` : '暂未获取对方 QQ 号';
+      for (const kind of permissions)
+        permissionFailures.push(`${QZONE_FRIEND_PERMISSION_LABELS[kind]}：${reason}`);
+    } else {
+      for (const kind of permissions) {
+        try {
+          await s.webQuery.setQzoneFriendPermission(kind, targetUin, true, current);
+          current();
+          const list = await s.webQuery.getQzoneFriendPermissionList(kind);
+          current();
+          if (!list.some((row) => row.uin === targetUin))
+            throw new Error('QQ 空间名单尚未确认写入');
+        } catch (error) {
+          current();
+          const reason = error instanceof Error ? error.message : String(error);
+          permissionFailures.push(`${QZONE_FRIEND_PERMISSION_LABELS[kind]}：${reason}`);
+        }
+      }
+    }
+  }
+
+  if (categoryFailure && permissionFailures.length > 0)
+    throw new Error(
+      `${BUDDY_APPROVAL_SETTINGS_UNCONFIRMED}：分组：${categoryFailure}；空间权限：${permissionFailures.join('；')}。请刷新好友后在资料或好友权限中单独设置，不要重复同意申请。`,
+    );
+  if (categoryFailure)
+    throw new Error(
+      `${BUDDY_APPROVAL_CATEGORY_UNCONFIRMED}：${categoryFailure}。请刷新好友后在资料中设置分组，不要重复同意申请。`,
+    );
+  if (permissionFailures.length > 0)
+    throw new Error(
+      `${BUDDY_APPROVAL_PERMISSION_UNCONFIRMED}：${permissionFailures.join('；')}。请刷新好友后在资料或好友权限中单独设置，不要重复同意申请。`,
+    );
 }
 
 export function createQQActionsRouter(
@@ -1712,12 +1809,30 @@ export function createQQActionsRouter(
       }),
     request: procedure
       .input(
-        binding.extend({
-          kind: z.enum(['friend', 'doubtFriend', 'group', 'filteredGroup']),
-          token: id,
-          approve: z.boolean(),
-          reason: z.string().max(256).default(''),
-        }),
+        binding
+          .extend({
+            kind: z.enum(['friend', 'doubtFriend', 'group', 'filteredGroup']),
+            token: id,
+            approve: z.boolean(),
+            reason: z.string().max(256).default(''),
+            categoryId: z.number().int().min(0).max(0xffffffff).optional(),
+            qzonePermissions: z
+              .array(z.enum(['blocked', 'hidden']))
+              .max(2)
+              .optional(),
+          })
+          .refine(
+            (input) =>
+              input.categoryId === undefined ||
+              ((input.kind === 'friend' || input.kind === 'doubtFriend') && input.approve),
+            { message: '只有同意好友申请时可指定分组', path: ['categoryId'] },
+          )
+          .refine(
+            (input) =>
+              !input.qzonePermissions?.length ||
+              ((input.kind === 'friend' || input.kind === 'doubtFriend') && input.approve),
+            { message: '只有同意好友申请时可设置空间权限', path: ['qzonePermissions'] },
+          ),
       )
       .mutation(({ input: i }) =>
         write(i, async (s, current) => {
@@ -1728,14 +1843,26 @@ export function createQQActionsRouter(
               current();
               if (!rows.some((r) => r.peerUid === i.token && isIncomingPendingBuddyRequest(r)))
                 throw new Error('申请已变化，请刷新');
-              return s.profile.handleFriendRequest(i.token, i.approve);
+              await s.profile.handleFriendRequest(i.token, i.approve);
+            } else {
+              const rows = await s.profile.listDoubtFriendRequests();
+              current();
+              if (!rows.some((r) => r.uid === i.token)) throw new Error('申请已变化，请刷新');
+              await (i.approve
+                ? s.profile.approveDoubtFriendRequest(i.token)
+                : s.profile.rejectDoubtFriendRequest(i.token));
             }
-            const rows = await s.profile.listDoubtFriendRequests();
             current();
-            if (!rows.some((r) => r.uid === i.token)) throw new Error('申请已变化，请刷新');
-            return i.approve
-              ? s.profile.approveDoubtFriendRequest(i.token)
-              : s.profile.rejectDoubtFriendRequest(i.token);
+            if (!i.approve) return;
+            await applyBuddyApprovalFollowup(
+              s,
+              current,
+              i.expectedAccountUin,
+              i.token,
+              i.categoryId,
+              i.qzonePermissions,
+            );
+            return;
           }
           const cache = pending.get(s),
             entry = cache?.get(i.token);
@@ -2051,7 +2178,9 @@ export function createQQActionsRouter(
         write(i, (s, current) => s.webQuery.forwardQzone(i.hostUin, i.tid, i.reason, current)),
       ),
     inputStatus: procedure
-      .input(binding.extend({ uid, eventType: z.literal(1) }))
+      .input(
+        binding.extend({ uid, eventType: z.union([z.literal(1), z.literal(2), z.literal(3)]) }),
+      )
       .mutation(({ input: i }) =>
         write(i, (s) => s.interaction.setInputStatus(i.uid, i.eventType)),
       ),
@@ -2076,6 +2205,22 @@ export function createQQActionsRouter(
           if (result.result !== 0)
             throw new Error(result.errMsg || result.promptText || '机器人拒绝该回调');
         }),
+      ),
+    friendLuckyWordList: procedure
+      .input(luckyFriend)
+      .query(({ input: i }) => read(i, (s) => s.webQuery.getFriendLuckyWords(i.friendUin))),
+    friendLuckyWordCatalog: procedure
+      .input(luckyFriend)
+      .query(({ input: i }) => read(i, (s) => s.webQuery.getFriendLuckyWordCatalog(i.friendUin))),
+    friendLuckyWordDraw: procedure
+      .input(luckyFriend)
+      .mutation(({ input: i }) =>
+        writeResult(i, (s, current) => s.webQuery.drawFriendLuckyWord(i.friendUin, current)),
+      ),
+    friendLuckyWordEquip: procedure
+      .input(luckyFriend.extend({ wordId: z.string().regex(/^\d{1,12}$/) }))
+      .mutation(({ input: i }) =>
+        write(i, (s, current) => s.webQuery.equipFriendLuckyWord(i.friendUin, i.wordId, current)),
       ),
     /**
      * 群幸运词：词表、切换默认、抽取、启用。

@@ -103,7 +103,7 @@ function normalizeRecord(raw: unknown): TokenUsageRecord | null {
     typeof raw.ts !== 'number' ||
     !Number.isFinite(raw.ts) ||
     !('kind' in raw) ||
-    !['chat', 'embedding', 'vision', 'speech'].includes(String(raw.kind))
+    !['chat', 'embedding', 'vision', 'image', 'speech'].includes(String(raw.kind))
   )
     return null;
   if ('source' in raw && raw.source === 'local') return null;

@@ -1,106 +1,132 @@
 import type { QrDecodeResult } from '../../../shared/qr_decode';
 import { client } from '../trpc/client';
 
-const MAX_CANVAS_SIDE = 2048;
+const MAX_CACHE_ENTRIES = 128;
+const MAX_BLOB_BYTES = 16 * 1024 * 1024;
 
-function drawToImageData(
-  source: CanvasImageSource,
-  naturalWidth: number,
-  naturalHeight: number,
-  ownerDocument: Document,
-): { width: number; height: number; data: Uint8ClampedArray } {
-  const longest = Math.max(naturalWidth, naturalHeight);
-  const scale = longest > MAX_CANVAS_SIDE ? MAX_CANVAS_SIDE / longest : 1;
-  const width = Math.max(1, Math.round(naturalWidth * scale));
-  const height = Math.max(1, Math.round(naturalHeight * scale));
-  const canvas = ownerDocument.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  if (!context) throw new Error('浏览器画布不可用');
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, width, height);
-  context.drawImage(source, 0, 0, width, height);
-  const imageData = context.getImageData(0, 0, width, height);
-  return { width, height, data: imageData.data };
-}
+type CacheEntry = {
+  result: QrDecodeResult;
+  /** `local` = 仅本地探测结果（未触发网络下载）；`full` = 完整识别结果。 */
+  mode: 'local' | 'full';
+};
 
-async function decodeRgbaLazily(
-  data: Uint8ClampedArray,
-  width: number,
-  height: number,
-): Promise<QrDecodeResult> {
-  // 按需加载 jsQR，避免增加首屏和普通图片浏览的脚本体积。
-  const { decodeQrFromRgba, flattenAlphaOnWhite } = await import('../../../shared/qr_decode');
-  return decodeQrFromRgba(flattenAlphaOnWhite(data), width, height);
-}
+const resultCache = new Map<string, CacheEntry>();
+const inflight = new Map<string, Promise<QrDecodeResult>>();
 
-async function tryDecodeElement(
-  image: HTMLImageElement,
-  ownerDocument: Document,
-): Promise<QrDecodeResult | null> {
-  if (!image.complete || !image.naturalWidth || !image.naturalHeight) return null;
+function cacheKey(src: string): string {
   try {
-    const { width, height, data } = drawToImageData(
-      image,
-      image.naturalWidth,
-      image.naturalHeight,
-      ownerDocument,
-    );
-    return await decodeRgbaLazily(data, width, height);
+    const parsed = new URL(src, 'http://weq.local');
+    if (parsed.protocol === 'weq-media:' || parsed.pathname.startsWith('/_media/')) {
+      parsed.searchParams.delete('intent');
+      parsed.searchParams.delete('localOnly');
+      parsed.searchParams.delete('autoOriginal');
+      parsed.searchParams.sort();
+      return parsed.protocol === 'weq-media:' ? parsed.href : `${parsed.pathname}${parsed.search}`;
+    }
   } catch {
-    // 跨源未带 CORS 头的图片会导致 canvas 污染（SecurityError），回退服务端识别。
-    return null;
+    // 非 URL 字符串按原样作为缓存键。
+  }
+  return src;
+}
+
+function getCache(key: string, localOnly: boolean): QrDecodeResult | null {
+  const entry = resultCache.get(key);
+  if (!entry) return null;
+  if (entry.result.skipped) return null;
+  // 命中结果可同时复用给自动探测与手动点击；
+  // 未命中结果若只是 localOnly 探测，仍允许后续手动完整扫描（以防缓存刚落盘或需走网络）。
+  if (!localOnly && entry.mode === 'local' && entry.result.codes.length === 0) return null;
+  // LRU 刷新位置。
+  resultCache.delete(key);
+  resultCache.set(key, entry);
+  return entry.result;
+}
+
+function setCache(key: string, result: QrDecodeResult, mode: 'local' | 'full'): void {
+  if (result.skipped) return;
+  if (resultCache.has(key)) resultCache.delete(key);
+  resultCache.set(key, { result, mode });
+  while (resultCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = resultCache.keys().next().value;
+    if (oldest === undefined) break;
+    resultCache.delete(oldest);
   }
 }
 
-async function tryDecodeBlob(blob: Blob, ownerDocument: Document): Promise<QrDecodeResult | null> {
-  if (typeof createImageBitmap !== 'function') return null;
-  let bitmap: ImageBitmap | null = null;
-  try {
-    bitmap = await createImageBitmap(blob);
-    const { width, height, data } = drawToImageData(
-      bitmap,
-      bitmap.width,
-      bitmap.height,
-      ownerDocument,
-    );
-    return await decodeRgbaLazily(data, width, height);
-  } catch {
-    return null;
-  } finally {
-    bitmap?.close();
-  }
+export function clearQrScanCache(): void {
+  resultCache.clear();
+  inflight.clear();
+}
+
+export function getCachedQrResult(src: string, localOnly = false): QrDecodeResult | null {
+  return getCache(cacheKey(src), localOnly);
+}
+
+async function blobUrlToDataUrl(src: string): Promise<string> {
+  const response = await fetch(src);
+  if (!response.ok) throw new Error('图片读取失败');
+  const blob = await response.blob();
+  if (blob.size > MAX_BLOB_BYTES) throw new Error('图片超过大小上限');
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('图片读取失败'));
+    };
+    reader.onerror = () => reject(new Error('图片读取失败'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 /**
- * 识别一张图片里的二维码。
+ * 识别一张图片里的二维码 / 条码。
  *
- * 1. 先尝试直接从已解码的 `<img>` 读像素在当前端离线解（0 网络往返、支持 `blob:`）；
- * 2. 若画布因跨源受限或未传元素，则对 `blob:` / `data:` 在渲染端走 fetch + ImageBitmap；
- * 3. 其余来源交由 `qrScan.scanImage` 服务端兜底（可复用主进程自定义协议与受信任请求）。
+ * 统一走服务端 `qrScan.scanImage`（底层为本地 `zxing-wasm/reader`），避免放宽渲染层 CSP
+ * （保持 `script-src 'self'`）或向浏览器/移动端分发 `.wasm`。
+ *
+ * - `localOnly: true` 用于灯箱与右键菜单的静默自动探测：仅读取本地缓存像素，不下载原图/远程图；
+ * - 内置 LRU 缓存与并发去重，切换图片或右键复查已扫图零重复开销。
  */
 export async function scanImageQrCodes(source: {
   src: string;
+  localOnly?: boolean;
+  /** @deprecated 服务端统一解码，保留可选参数兼容既有调用方。 */
   previewImage?: HTMLImageElement | null;
+  /** @deprecated 服务端统一解码，保留可选参数兼容既有调用方。 */
   ownerDocument?: Document;
 }): Promise<QrDecodeResult> {
-  const ownerDocument = source.ownerDocument ?? document;
-  if (source.previewImage) {
-    const local = await tryDecodeElement(source.previewImage, ownerDocument);
-    if (local) return local;
+  const localOnly = source.localOnly === true;
+  if (source.src.startsWith('blob:') && localOnly) {
+    return { codes: [], imageWidth: 0, imageHeight: 0, skipped: true };
   }
 
-  if (source.src.startsWith('blob:') || source.src.startsWith('data:')) {
-    const response = await fetch(source.src);
-    if (!response.ok) throw new Error('图片读取失败');
-    const blob = await response.blob();
-    const decoded = await tryDecodeBlob(blob, ownerDocument);
-    if (decoded) return decoded;
-    if (source.src.startsWith('blob:')) throw new Error('无法读取这张本地图片的像素');
-  }
+  const key = cacheKey(source.src);
+  const cached = getCache(key, localOnly);
+  if (cached) return cached;
 
-  const scanMutation = client.qrScan?.scanImage?.mutate;
-  if (!scanMutation) throw new Error('二维码识别服务暂不可用');
-  return scanMutation({ src: source.src });
+  const flightKey = `${localOnly ? 'local' : 'full'}:${key}`;
+  const existing = inflight.get(flightKey);
+  if (existing) return existing;
+
+  const work = (async (): Promise<QrDecodeResult> => {
+    const scanMutation = client.qrScan?.scanImage?.mutate;
+    if (!scanMutation) throw new Error('二维码识别服务暂不可用');
+    const payloadSrc = source.src.startsWith('blob:')
+      ? await blobUrlToDataUrl(source.src)
+      : source.src;
+    const result = await scanMutation(
+      localOnly ? { src: payloadSrc, localOnly: true } : { src: payloadSrc },
+    );
+    if (result && !result.skipped) {
+      setCache(key, result, localOnly ? 'local' : 'full');
+    }
+    return result;
+  })();
+
+  inflight.set(flightKey, work);
+  try {
+    return await work;
+  } finally {
+    if (inflight.get(flightKey) === work) inflight.delete(flightKey);
+  }
 }

@@ -37,6 +37,11 @@ import {
   notificationClickEvents,
   pushNotificationClick,
 } from '../../notification_click_bus';
+import {
+  isNotificationPrivacyHidden,
+  setNotificationAppLocked,
+  setNotificationForeground,
+} from '../../notification_state';
 import { autoOcrController } from '../../ocr/auto_ocr';
 import { reconcileLocalModelResources } from '../../context/local_model_resources';
 import { z } from 'zod/v3';
@@ -138,7 +143,13 @@ import {
   type VoiceDownloadProgress,
   type OcrDownloadProgress,
   type TtsProviderConfig,
+  type ImageProviderConfig,
   type DirSizeProgress,
+  IMAGE_PROVIDER_CATALOG,
+  imageGenerationBaseUrl,
+  resolveImageProviderEndpoint,
+  validateImageProviderConfig,
+  requestImageGeneration,
   validateChatpicRoot,
   normalizeNapcatBaseUrl,
   normalizeSsePushUrl,
@@ -1006,7 +1017,7 @@ export const bootstrapRouter = router({
             oneBotByUin: {},
             typingStatus: {
               ...settings.typingStatus,
-              hidden: settings.typingStatus.hidden.filter(
+              allowed: settings.typingStatus.allowed.filter(
                 (record) => record.accountConfigId === ctx.services?.accountConfig.getConfigId(),
               ),
             },
@@ -1216,7 +1227,6 @@ export const bootstrapRouter = router({
     .input(z.object({ enabled: z.boolean() }).strict())
     .mutation(({ input }) => {
       requireBootstrap().userConfig.setSettings({
-        restrictedModeBannerEnabled: input.enabled,
         notificationEvents: { runtime: { banner: input.enabled } },
       });
       return true;
@@ -1344,16 +1354,11 @@ export const bootstrapRouter = router({
   resetNotificationEvents: procedure.mutation(() => {
     const config = requireBootstrap().userConfig;
     const next = normalizeNotificationEvents(undefined);
-    config.setSettings({
-      notificationEvents: next,
-      restrictedModeBannerEnabled: next.runtime.banner,
-      suppressDbDamageReminder: false,
-    });
-    config.patchSharedPreference('mail', { mailNotifications: true });
+    config.setSettings({ notificationEvents: next });
+    const mailEnabled = next.mail.banner || next.mail.system;
     const notifyEnabled = next.recall.banner || next.recall.system;
-    config.patchSharedPreference('antiRecall', { notifyEnabled });
     const services = getAppContext().services;
-    void services?.mail.setNotifications(true).catch(() => {});
+    void services?.mail.setNotifications(mailEnabled).catch(() => {});
     services?.antiRecall.setNotify({ enabled: notifyEnabled });
     return next;
   }),
@@ -1366,20 +1371,12 @@ export const bootstrapRouter = router({
     const services = getAppContext().services;
     if (input.events.includes('mail')) {
       const enabled = next.mail.banner || next.mail.system;
-      config.patchSharedPreference('mail', { mailNotifications: enabled });
       void services?.mail.setNotifications(enabled).catch(() => {});
     }
     if (input.events.includes('recall')) {
       const enabled = next.recall.banner || next.recall.system;
-      if (services) services.antiRecall.setNotify({ enabled });
-      else config.patchSharedPreference('antiRecall', { notifyEnabled: enabled });
+      services?.antiRecall.setNotify({ enabled });
     }
-    if (input.events.includes('runtime'))
-      config.setSettings({ restrictedModeBannerEnabled: next.runtime.banner });
-    if (input.events.includes('databaseDamage'))
-      config.setSettings({
-        suppressDbDamageReminder: !next.databaseDamage.banner && !next.databaseDamage.system,
-      });
     return next;
   }),
 
@@ -1403,16 +1400,17 @@ export const bootstrapRouter = router({
         return false;
       const key = input.dedupeKey && `${input.event}:${input.dedupeKey}`;
       if (key && configuredNotificationKeys.has(key)) return false;
+      const hidden = isNotificationPrivacyHidden();
       const shown =
         getHost().showMessageNotification?.(
-          { title: input.title, body: input.body },
+          hidden ? { title: 'WeQ', body: '有新的通知' } : { title: input.title, body: input.body },
           () => {
             if (input.clickId) pushNotificationClick(input.clickId);
           },
           undefined,
           {
             key: input.dismissKey ?? key,
-            containsPrivateContent: input.containsPrivateContent ?? false,
+            containsPrivateContent: hidden ? false : (input.containsPrivateContent ?? false),
           },
         ) ?? false;
       if (shown && key) {
@@ -1421,6 +1419,24 @@ export const bootstrapRouter = router({
           configuredNotificationKeys.delete(configuredNotificationKeys.values().next().value!);
       }
       return shown;
+    }),
+
+  setAppLocked: procedure.input(z.object({ locked: z.boolean() })).mutation(({ input }) => {
+    setNotificationAppLocked(input.locked);
+    if (input.locked) getHost().dismissPrivateSystemNotifications?.();
+    return true;
+  }),
+
+  setNotificationForeground: procedure
+    .input(
+      z.object({
+        view: z.string().max(64),
+        conversationKey: z.string().max(160).nullable(),
+      }),
+    )
+    .mutation(({ input }) => {
+      setNotificationForeground(input);
+      return true;
     }),
 
   dismissConfiguredNotification: procedure
@@ -1506,7 +1522,6 @@ export const bootstrapRouter = router({
     .input(z.object({ suppressed: z.boolean() }))
     .mutation(({ input }) => {
       requireBootstrap().userConfig.setSettings({
-        suppressDbDamageReminder: input.suppressed,
         notificationEvents: {
           databaseDamage: {
             banner: !input.suppressed,
@@ -1537,21 +1552,21 @@ export const bootstrapRouter = router({
     const configId = getAppContext().services?.accountConfig.getConfigId();
     return {
       ...settings,
-      hidden: settings.hidden.filter((record) => record.accountConfigId === configId),
+      allowed: settings.allowed.filter((record) => record.accountConfigId === configId),
     };
   }),
 
-  /** 隐藏正在输入状态的启用范围：off=默认展示 / selected=按会话 / all=全部隐藏。 */
+  /** 发送正在输入状态的启用范围：off=默认不发送 / selected=按会话 / all=全部发送。 */
   setTypingStatusMode: procedure
     .input(z.object({ mode: z.enum(['off', 'selected', 'all']) }))
     .mutation(({ input }) => requireBootstrap().userConfig.setTypingStatusMode(input.mode)),
 
-  /** 整体替换「隐藏正在输入状态的会话」清单。 */
-  setTypingStatusHidden: procedure
+  /** 整体替换「发送正在输入状态的会话」清单。 */
+  setTypingStatusAllowed: procedure
     .input(
       z.object({
         ...optionalAccountBinding,
-        hidden: z.array(
+        allowed: z.array(
           z.object({
             accountUin: z.string().min(1),
             accountConfigId: z.string().min(1),
@@ -1569,20 +1584,20 @@ export const bootstrapRouter = router({
         if (!account || !services) throw new Error('账号已关闭。');
         const configId = services.accountConfig.getConfigId();
         const uin = String(account.context.uin);
-        const result = owner.setTypingStatusHiddenForAccount(uin, configId, input.hidden);
+        const result = owner.setTypingStatusAllowedForAccount(uin, configId, input.allowed);
         return {
           ...result,
-          hidden: result.hidden.filter((record) => record.accountConfigId === configId),
+          allowed: result.allowed.filter((record) => record.accountConfigId === configId),
         };
       }
       if (input.expectedAccountConfigId) {
-        return owner.setTypingStatusHiddenForAccount(
+        return owner.setTypingStatusAllowedForAccount(
           input.expectedAccountUin!,
           input.expectedAccountConfigId,
-          input.hidden,
+          input.allowed,
         );
       }
-      return owner.setTypingStatusHidden(input.hidden);
+      return owner.setTypingStatusAllowed(input.allowed);
     }),
 
   previewLogRetention: procedure
@@ -1668,6 +1683,20 @@ export const bootstrapRouter = router({
     .mutation(({ input }) => {
       return requireBootstrap().userConfig.setSettings({ qzoneNamePriority: input.priority })
         .qzoneNamePriority;
+    }),
+
+  setAiPrivacy: procedure
+    .input(
+      z.object({
+        groupNamePriority: z.enum(['card', 'nickname']).optional(),
+        allowRemarkInSuggestions: z.boolean().optional(),
+        allowRemarkInGroupEvents: z.boolean().optional(),
+        comicDefaultAnonymous: z.boolean().optional(),
+        anonymizeGroupEvents: z.boolean().optional(),
+      }),
+    )
+    .mutation(({ input }) => {
+      return requireBootstrap().userConfig.setSettings({ aiPrivacy: input }).aiPrivacy;
     }),
 
   setQzonePagination: procedure
@@ -2872,56 +2901,6 @@ export const bootstrapRouter = router({
         baseUrl: z.string().min(1),
         apiKey: z.string(),
         timeoutMs: z.number().int().min(1).max(2_147_483_647).nullish(),
-        models: z
-          .array(
-            z.object({
-              id: z.string().min(1),
-              label: z.string().optional(),
-              capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])),
-              reasoningEfforts: z.array(z.string().min(1).max(64)).max(32).optional(),
-              overrides: z
-                .object({
-                  capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])).optional(),
-                  reasoning: z.boolean().optional(),
-                  request: modelRequestPropertiesSchema.optional(),
-                })
-                .optional(),
-              metadata: z
-                .object({
-                  capabilities: z.object({
-                    chat: z.enum(['supported', 'unsupported', 'unknown']),
-                    embedding: z.enum(['supported', 'unsupported', 'unknown']),
-                    vision: z.enum(['supported', 'unsupported', 'unknown']),
-                  }),
-                  reasoning: z.object({
-                    supported: z.boolean().optional(),
-                    mandatory: z.boolean().optional(),
-                    controls: z.array(
-                      z.object({
-                        kind: z.enum(['effort', 'toggle', 'budget', 'adaptive']),
-                        source: z.string(),
-                        values: z
-                          .array(z.union([z.string(), z.number(), z.boolean()]))
-                          .nullable()
-                          .optional(),
-                        default: z
-                          .union([z.string(), z.number(), z.boolean()])
-                          .nullable()
-                          .optional(),
-                        min: z.number().optional(),
-                        max: z.number().optional(),
-                      }),
-                    ),
-                  }),
-                  raw: z.record(z.unknown()),
-                  source: z.string(),
-                  fetchedAt: z.number(),
-                  error: z.string().optional(),
-                })
-                .optional(),
-            }),
-          )
-          .default([]),
       }),
     )
     .mutation(({ input }) => {
@@ -2934,6 +2913,81 @@ export const bootstrapRouter = router({
       return requireBootstrap().agentLabConfig.deleteProvider(input.id);
     }),
 
+  listAgentLabModels: procedure
+    .input(z.object({ providerId: z.string().min(1).optional() }).optional())
+    .query(({ input }) => {
+      return requireBootstrap().agentLabConfig.listModels(input?.providerId);
+    }),
+
+  saveAgentLabModel: procedure
+    .input(
+      z.object({
+        providerId: z.string().min(1),
+        id: z.string().min(1),
+        label: z.string().optional(),
+        capabilities: z.array(z.enum(['chat', 'embedding', 'vision', 'image'])),
+        thinking: z
+          .object({
+            mode: z.enum([
+              'thinking_type',
+              'enable_thinking',
+              'reasoning_effort_nested',
+              'reasoning_effort',
+            ]),
+            levels: z.array(z.string().min(1).max(64)).min(1).max(32),
+          })
+          .optional(),
+        overrides: z
+          .object({
+            capabilities: z.array(z.enum(['chat', 'embedding', 'vision', 'image'])).optional(),
+            reasoning: z.boolean().optional(),
+            request: modelRequestPropertiesSchema.optional(),
+          })
+          .optional(),
+        metadata: z
+          .object({
+            capabilities: z.object({
+              chat: z.enum(['supported', 'unsupported', 'unknown']),
+              embedding: z.enum(['supported', 'unsupported', 'unknown']),
+              vision: z.enum(['supported', 'unsupported', 'unknown']),
+              image: z.enum(['supported', 'unsupported', 'unknown']),
+            }),
+            reasoning: z.object({
+              supported: z.boolean().optional(),
+              mandatory: z.boolean().optional(),
+              controls: z.array(
+                z.object({
+                  kind: z.enum(['effort', 'toggle', 'budget', 'adaptive']),
+                  source: z.string(),
+                  values: z
+                    .array(z.union([z.string(), z.number(), z.boolean()]))
+                    .nullable()
+                    .optional(),
+                  default: z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
+                  min: z.number().optional(),
+                  max: z.number().optional(),
+                }),
+              ),
+            }),
+            raw: z.record(z.unknown()),
+            source: z.string(),
+            fetchedAt: z.number(),
+            error: z.string().optional(),
+          })
+          .optional(),
+      }),
+    )
+    .mutation(({ input }) => requireBootstrap().agentLabConfig.saveModel(input)),
+
+  deleteAgentLabModel: procedure
+    .input(
+      z.object({
+        providerId: z.string().min(1),
+        model: z.string().min(1),
+      }),
+    )
+    .mutation(({ input }) => requireBootstrap().agentLabConfig.deleteModel(input)),
+
   /** 「测试连通性」：使用表单当前的服务地址、认证、模型和用途。 */
   testAgentLabProvider: procedure
     .input(
@@ -2943,7 +2997,7 @@ export const bootstrapRouter = router({
         model: z.string().min(1),
         providerId: z.string().min(1).optional(),
         providerName: z.string().optional(),
-        capability: z.enum(['chat', 'embedding', 'vision']).optional(),
+        capability: z.enum(['chat', 'embedding', 'vision', 'image']).optional(),
         requestProperties: modelRequestPropertiesSchema.optional(),
       }),
     )
@@ -2959,12 +3013,111 @@ export const bootstrapRouter = router({
         model: z.string().min(1),
         providerId: z.string().min(1).optional(),
         providerName: z.string().optional(),
-        capabilities: z.array(z.enum(['chat', 'embedding', 'vision'])).optional(),
+        capabilities: z.array(z.enum(['chat', 'embedding', 'vision', 'image'])).optional(),
         reasoning: z.boolean().optional(),
         requestProperties: modelRequestPropertiesSchema.optional(),
       }),
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.detectCapabilities(input)),
+
+  // ---- 生图模型服务商（设置 → API 供应商；与 TTS 放在一起）----
+
+  /** 生图服务商模板（新建一键带入 Base URL 与默认模型）。 */
+  getImageProviderCatalog: procedure.query(() => IMAGE_PROVIDER_CATALOG),
+
+  /** 已保存的生图服务商/模型列表。 */
+  listImageProviders: procedure.query(() => {
+    return requireBootstrap().userConfig.getSettings().imageProviders;
+  }),
+
+  /** 新增/更新一个生图服务商（按 id upsert，保留 createdAt）。 */
+  saveImageProvider: procedure
+    .input(
+      z.object({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        vendor: z.enum(['siliconflow', 'openai', 'openai-compatible']),
+        baseUrl: z.string().min(1),
+        apiKey: z.string().default(''),
+        model: z.string().min(1),
+      }),
+    )
+    .mutation(({ input }) => {
+      const cfg = requireBootstrap().userConfig;
+      const now = Date.now();
+      const existing = cfg.getSettings().imageProviders;
+      const prior = existing.find((provider) => provider.id === input.id);
+      const saved: ImageProviderConfig = {
+        ...input,
+        name: input.name.trim(),
+        baseUrl: imageGenerationBaseUrl(input.baseUrl),
+        apiKey: input.apiKey.trim(),
+        model: input.model.trim(),
+        createdAt: prior?.createdAt ?? now,
+        updatedAt: now,
+      };
+      validateImageProviderConfig(saved);
+      const next = [...existing.filter((provider) => provider.id !== input.id), saved].sort(
+        (a, b) => b.updatedAt - a.updatedAt,
+      );
+      cfg.setSettings({ imageProviders: next });
+      return saved;
+    }),
+
+  /** 删除一个生图服务商。 */
+  deleteImageProvider: procedure
+    .input(z.object({ id: z.string().min(1) }))
+    .mutation(({ input }) => {
+      const cfg = requireBootstrap().userConfig;
+      const next = cfg.getSettings().imageProviders.filter((provider) => provider.id !== input.id);
+      cfg.setSettings({ imageProviders: next });
+      return true;
+    }),
+
+  /** 「测试」：用该配置请求一张小测试图，校验连通性与返回格式。 */
+  testImageProvider: procedure
+    .input(
+      z.object({
+        id: z.string().default('test'),
+        name: z.string().default('test'),
+        vendor: z.enum(['siliconflow', 'openai', 'openai-compatible']),
+        baseUrl: z.string().min(1),
+        apiKey: z.string().default(''),
+        model: z.string().min(1),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const bootstrap = requireBootstrap();
+      const now = Date.now();
+      const cfg: ImageProviderConfig = {
+        ...input,
+        name: input.name.trim() || 'test',
+        baseUrl: imageGenerationBaseUrl(input.baseUrl),
+        apiKey: input.apiKey.trim(),
+        model: input.model.trim(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      try {
+        const endpoint = {
+          ...resolveImageProviderEndpoint(cfg),
+          timeoutMs: 60_000,
+          onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
+            bootstrap.apiUsage.record({
+              ...u,
+              ts: u.startedAt ?? Date.now(),
+              scope: 'connection-test',
+            }),
+        };
+        await requestImageGeneration(endpoint, {
+          prompt: '生成一张简单的测试图片：白色背景，中间一个蓝色圆形。不要包含文字。',
+          size: '1024x1024',
+        });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }),
 
   // ---- TTS 服务商（设置 → 语音配置；克隆体发语音/语音克隆用）----
 

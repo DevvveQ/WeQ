@@ -8,6 +8,7 @@ import { SegmentedControl } from '../components/SegmentedControl';
 import { NumericText } from '../components/NumericText';
 import { EmptyState } from '../components/EmptyState';
 import { isSingleColumnLayout } from '../lib/responsiveLayout';
+import { keepElementAnchored } from '../lib/anchorScroll';
 import { QZONE_SECTION_FEATURES, type QzoneFeatureSection } from '@weq/service/feature-catalog';
 import {
   useCallback,
@@ -1542,7 +1543,8 @@ function LinkedPost({
   const error = config.error ?? query.error;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (active) ref.current?.scrollIntoView({ block: 'start' });
+    if (!active) return;
+    return keepElementAnchored({ getTarget: () => ref.current, block: 'start' });
   }, [active, tid]);
   return (
     <div ref={ref} className="weq-qzn-linked-post">
@@ -2929,14 +2931,27 @@ function Interaction({
   const [retry, setRetry] = useState(0);
   const { run, cancel } = useQzoneRequests();
   const readyLikes = mode === 'likes' ? initialLikes : null;
+  const stopFocusAnchor = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopFocusAnchor.current?.(), []);
   useEffect(() => {
     if (!focusId) {
       positionedComment.current = undefined;
+      stopFocusAnchor.current?.();
+      stopFocusAnchor.current = null;
       return;
     }
-    if (!active || !result || !focusRef.current || positionedComment.current === focusId) return;
+    if (!active) {
+      stopFocusAnchor.current?.();
+      stopFocusAnchor.current = null;
+      return;
+    }
+    if (!result || !focusRef.current || positionedComment.current === focusId) return;
     positionedComment.current = focusId;
-    focusRef.current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    stopFocusAnchor.current?.();
+    stopFocusAnchor.current = keepElementAnchored({
+      getTarget: () => focusRef.current,
+      block: 'center',
+    });
   }, [active, result, focusId]);
   useEffect(() => {
     if (!active || readsPaused || writePending) return undefined;
@@ -3127,6 +3142,8 @@ function Interaction({
             )
           ) : likes.reportedTotal !== null && likes.likes.length > likes.reportedTotal ? (
             <NumericText>{`已读取 ${likes.likes.length} 人，点赞数为 ${likes.reportedTotal}，数据暂不一致`}</NumericText>
+          ) : likes.reportedTotal !== null && likes.likes.length === likes.reportedTotal ? (
+            <NumericText>{`${likes.reportedTotal} 人赞过`}</NumericText>
           ) : (
             <NumericText>{`已显示 ${likes.likes.length} 人${likes.reportedTotal === null ? '' : `，共 ${likes.reportedTotal} 人`}`}</NumericText>
           )}

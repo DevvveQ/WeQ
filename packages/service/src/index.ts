@@ -71,14 +71,26 @@ export type { EmptyMessageKind } from './common/empty_message';
 export {
   UserConfigService,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  normalizeAiPrivacySettings,
   COMPOSER_FONT_SIZES,
   MAX_LOG_RETENTION_DAYS,
 } from './bootstrap/user_config';
+export {
+  shouldUseRemarkForAi,
+  resolveAiDisplayName,
+  redactSecrets,
+  sanitizeAiOutboundText,
+  buildAliasAnonymizer,
+} from './common/ai_privacy';
+export type { AiNameScope } from './common/ai_privacy';
 export type {
   UserConfig,
   AutoEnterTarget,
   AppSettings,
   AppSettingsPatch,
+  AiGroupNamePriority,
+  AiPrivacySettings,
   ComposerFontChoice,
   ComposerFontSize,
   ComposerFontSettings,
@@ -459,8 +471,21 @@ export {
 export { FileSearchService } from './account/file_search';
 export type { FileType, SearchResult } from './account/file_search';
 export { OnlineStatusService } from './account/online_status';
+export { fetchStatusWeather } from './account/status_weather';
 export type { OnlineStatusOnlineDeps } from './account/online_status';
 export type { FormattedOnlineStatus } from './account/online_status';
+export {
+  fallbackOnlineStatusCatalog,
+  fallbackOnlineStatusIconUrl,
+  parseOnlineStatusCatalog,
+  readOnlineStatusCatalog,
+  iconFileForUrl,
+  isSafeIconFile,
+} from './account/online_status_catalog';
+export type {
+  OnlineStatusCatalog,
+  OnlineStatusCatalogEntry,
+} from './account/online_status_catalog';
 export { AgentLabService, type CloneConversationEvent } from './account/agentlab';
 export type {
   AgentLabMediaDeps,
@@ -512,6 +537,40 @@ export type {
 } from './account/anti_recall';
 export { notifyKey } from './account/anti_recall';
 export {
+  GroupEventsService,
+  COMIC_STYLES,
+  COMIC_STYLE_IDS,
+  DEFAULT_GROUP_EVENTS_CONFIG,
+  DEFAULT_GROUP_SETTINGS,
+  GROUP_EVENTS_MAX_COMIC_EVENTS,
+  normalizeGroupEventsConfig,
+} from './account/group_events';
+export type {
+  ComicStyleId,
+  GroupSettings,
+  GroupEventsConfig,
+  GroupEventsGlobalConfig,
+  GroupEventsStatus,
+  GroupEvent,
+  GroupEventEvidence,
+  GroupEventParticipant,
+  GroupEventSegment,
+  GroupQuote,
+  GroupQuoteEvidence,
+  GroupComic,
+  GroupComicCharacter,
+  GroupComicPanel,
+  GroupEventsState,
+  GroupEventsLastFailed,
+  GroupEventsStateView,
+  GroupEventsSummary,
+  GroupEventsJobSnapshot,
+  GroupEventsPendingGap,
+  PreparedComic,
+  ComicGenerateRequest,
+  GroupEventsOptions,
+} from './account/group_events';
+export {
   IntentSenseService,
   INTENT_LABELS,
   EMOTION_LABELS,
@@ -530,6 +589,9 @@ export type {
   IntentLocalEnginePort,
   IntentAnalyzedEvent,
   IntentAnalysisProgress,
+  IntentProfileStage,
+  IntentProfileProgress,
+  IntentProfileDiagnostics,
   ReplySuggestionHistoryEntry,
   ReplySuggestionTimings,
   ReplySuggestionContextSummary,
@@ -578,6 +640,7 @@ export {
   contentSearchKey,
 } from './account/content_search';
 export { htmlPlainText } from './common/html_text';
+export { grayTipText } from './common/gray_tip_text';
 export { qzoneFeedSearchRecord } from './account/content_search_projection';
 export type {
   ContentSearchHit,
@@ -996,6 +1059,8 @@ export type {
 export {
   MediaUrlService,
   mediaNodeFromElement,
+  mediaElementFromRenderElement,
+  videoCoverFromElement,
   downloadUrlToFile,
   mediaSignature,
 } from './account/media_url';
@@ -1414,6 +1479,22 @@ export type {
   TtsSynthesizeResult,
   TtsCapabilities,
   TtsVendorCatalogEntry,
+} from '@weq/agentlab';
+export {
+  IMAGE_PROVIDER_CATALOG,
+  getImageProviderCatalogEntry,
+  imageGenerationBaseUrl,
+  legacyImageProviderId,
+  normalizeImageProviderVendor,
+  normalizeImageProviders,
+  resolveImageProviderEndpoint,
+  validateImageProviderConfig,
+  requestImageGeneration,
+} from '@weq/agentlab';
+export type {
+  ImageProviderVendor,
+  ImageProviderConfig,
+  ImageProviderCatalogEntry,
 } from '@weq/agentlab';
 export { buildBotExport, probeBotWebUi } from './account/agentlab_export';
 export type {

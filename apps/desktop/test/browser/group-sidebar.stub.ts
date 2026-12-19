@@ -40,6 +40,7 @@ async function reply(path: string, input: Record<string, unknown>) {
   if (path === 'account.contactMetrics.groupFriendSources')
     return {
       friendUids: ['u_member1', 'u_member2'],
+      nonFriendCount: 1,
       addedUids: ['u_member1'],
       pendingUids: clueRead ? [] : ['u_member2'],
       rosterComplete: true,
@@ -194,6 +195,47 @@ async function reply(path: string, input: Record<string, unknown>) {
   if (path === 'account.dressup.peerStats') return { level: 10, likeCount: 0 };
   if (path === 'account.dressup.peerHome' || path === 'account.dressup.peerQqShow') return null;
   if (path === 'account.getCardDisplayNames') return { name: '云端群名称', remark: null };
+  if (path === 'account.groupEvents.getGroupSettings') {
+    const geMode = (window as unknown as { __groupEventsQaMode?: string }).__groupEventsQaMode;
+    if (geMode === 'unconfigured')
+      return {
+        settings: { enabled: false, autoAnalyze: false, autoComic: false, collectQuotes: true },
+        textConfigured: false,
+        imageConfigured: false,
+        summary: {
+          eventCount: 0,
+          comicCount: 0,
+          lastSuccessfulCheckAt: null,
+          runningPhase: null,
+          failed: false,
+        },
+      };
+    if (geMode === 'disabled')
+      return {
+        settings: { enabled: false, autoAnalyze: false, autoComic: false, collectQuotes: true },
+        textConfigured: true,
+        imageConfigured: true,
+        summary: {
+          eventCount: 0,
+          comicCount: 0,
+          lastSuccessfulCheckAt: null,
+          runningPhase: null,
+          failed: false,
+        },
+      };
+    return {
+      settings: { enabled: true, autoAnalyze: true, autoComic: false, collectQuotes: true },
+      textConfigured: true,
+      imageConfigured: true,
+      summary: {
+        eventCount: 5,
+        comicCount: 2,
+        lastSuccessfulCheckAt: 1797624000000,
+        runningPhase: null,
+        failed: false,
+      },
+    };
+  }
   if (path === 'account.listGroupFiles')
     return {
       targetDirectory: input.folderId,

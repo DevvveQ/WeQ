@@ -1,6 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FolderPlus, FilePlus2, ImagePlus, Loader2, SendHorizontal, X, Zap } from 'lucide-react';
+import {
+  FolderPlus,
+  FilePlus2,
+  ImageOff,
+  ImagePlus,
+  Loader2,
+  SendHorizontal,
+  X,
+  Zap,
+} from 'lucide-react';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { NumericText } from '../../components/NumericText';
@@ -350,19 +359,16 @@ export function FlashComposer({
           ) : pending ? (
             <Loader2 size={22} className="flash-spin" />
           ) : (
-            <span>未能生成封面，请换一张图片或使用文件图标。</span>
+            <>
+              <ImageOff size={22} strokeWidth={1.6} aria-hidden />
+              <span>未能生成封面</span>
+            </>
           )}
         </div>
         <div className="flash-lightbox-body">
           <div className="flash-cover-tools">
             <span>
-              {pending
-                ? '正在处理…'
-                : !cover
-                  ? '封面不可用'
-                  : custom
-                    ? '自选封面'
-                    : generated?.cover?.kind}
+              {pending ? '正在处理…' : !cover ? null : custom ? '自选封面' : generated?.cover?.kind}
             </span>
             <button type="button" disabled={busy} onClick={() => coverInput.current?.click()}>
               <ImagePlus size={14} />

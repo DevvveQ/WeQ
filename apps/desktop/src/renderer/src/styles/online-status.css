@@ -8,6 +8,48 @@
   overflow-wrap: anywhere;
 }
 
+.weq-online-status-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.weq-typing-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 999px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.weq-typing-stop-btn:hover:not(:disabled) {
+  background: var(--muted);
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, var(--weq-border-strong));
+}
+
+.weq-typing-stop-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-typing-stop-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* 基础状态保持完整，详情按行内文本使用剩余宽度，避免 flex 分别压缩短标签。 */
 .weq-online-status-base {
   display: inline-flex;

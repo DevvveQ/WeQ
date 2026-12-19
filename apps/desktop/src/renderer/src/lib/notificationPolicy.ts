@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { preferenceValue } from './clientPreferences';
 import { IS_WEB } from './target.shared';
+import { useWebNotices } from '../state/webNotices';
 import { messageNotificationDedupe } from '../../../shared/notification_dedupe';
 export const claimMessageBanner = messageNotificationDedupe();
 import { registerNotificationClick, forgetNotificationClick } from './notificationSystemClick';
@@ -25,6 +26,39 @@ interface WebPolicyNotification {
 }
 
 const webPolicyNotifications = new Set<WebPolicyNotification>();
+let appLocked = false;
+let foregroundState = { view: '', conversationKey: null as string | null };
+
+export function setNotificationAppLockedState(locked: boolean): void {
+  if (appLocked === locked) return;
+  appLocked = locked;
+  if (IS_WEB) return;
+  void import('../trpc/client')
+    .then(({ client }) => client.bootstrap?.setAppLocked?.mutate({ locked }))
+    .catch(() => undefined);
+}
+
+export function setNotificationForegroundState(view: string, conversationKey: string | null): void {
+  if (foregroundState.view === view && foregroundState.conversationKey === conversationKey) return;
+  foregroundState = { view, conversationKey };
+  if (IS_WEB) return;
+  void import('../trpc/client')
+    .then(({ client }) =>
+      client.bootstrap?.setNotificationForeground?.mutate({ view, conversationKey }),
+    )
+    .catch(() => undefined);
+}
+
+export function isViewingNotificationTarget(
+  view: string,
+  conversationKey?: string | null,
+): boolean {
+  if (appLocked || typeof document === 'undefined') return false;
+  if (document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+  return conversationKey
+    ? foregroundState.conversationKey === conversationKey
+    : foregroundState.view === view;
+}
 
 const PRIVATE_CONTENT_EVENTS = new Set<NotificationEvent>([
   'directMessage',
@@ -38,6 +72,7 @@ const PRIVATE_CONTENT_EVENTS = new Set<NotificationEvent>([
   'keyword',
   'recall',
   'poke',
+  'reaction',
   'inputStatus',
   'contact',
 ]);
@@ -81,7 +116,7 @@ export function publishNotificationSystem(
   options?: { dismissKey?: string; containsPrivateContent?: boolean },
 ): void {
   if (!notificationEnabled(event, 'system')) return;
-  const privacy = preferenceValue('privacyMode') === true;
+  const privacy = preferenceValue('privacyMode') === true || appLocked;
   if (privacy) {
     title = 'WeQ';
     body = '有新的通知';
@@ -92,7 +127,12 @@ export function publishNotificationSystem(
     !privacy && (options?.containsPrivateContent ?? isPrivateContentNotificationEvent(event));
   void (async () => {
     if (IS_WEB) {
-      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      if (
+        !useWebNotices.getState().enabled ||
+        typeof Notification === 'undefined' ||
+        Notification.permission !== 'granted'
+      )
+        return;
       const trackKey = dismissKey ?? dedupeKey;
       if (trackKey) {
         for (const entry of [...webPolicyNotifications]) {
@@ -233,6 +273,8 @@ export function dismissReadNotificationSystem(
 export function resetNotificationSystemDismissCacheForTest(): void {
   dismissedSystemKeys.clear();
   lastDismissedRead.clear();
+  appLocked = false;
+  foregroundState = { view: '', conversationKey: null };
 }
 
 export function dismissMailNotificationSystem(

@@ -438,8 +438,8 @@ function FontAdoption({
  * 自己的头像 + 挂件。
  *
  * 几何与聊天页同源（`im-template/styles/chat.css` 的 `.weq-avatar-pendant`）：舞台是
- * 正方形 inline-grid、`place-items: center`，挂件绝对居中后按头像的 2 倍铺开、上偏
- * 一点点。三个量都相对 `--sz`，改 `--sz` 就整体缩放，中心对齐和上偏比例自动跟着走。
+ * 正方形 inline-grid、`place-items: center`，AIO 帧（50:59）按官方 Rect(5,14,45,54)
+ * 换算，正方形预览图按 60% 居中换算。所有量都相对 `--sz` 百分比计算，改 `--sz` 等比缩放。
  *
  * 挂件缺席（没装 / 资源没解析出来）只画头像 —— 头像永远在。
  */
@@ -482,7 +482,12 @@ function Pendant({
   if (widget?.animated) {
     // 帧动画的 @keyframes 由 injectReportPendantCss 注入，这里只挂选择器要的钩子。
     return (
-      <span className="weq-dress-face-pendant is-animated" data-widget={widgetId} aria-hidden />
+      <span
+        className="weq-dress-face-pendant is-animated"
+        data-widget={widgetId}
+        data-pendant-format="aio"
+        aria-hidden
+      />
     );
   }
   const url = widget?.url || (widgetId > 0 ? selfUrl : '');
@@ -490,6 +495,7 @@ function Pendant({
   return (
     <img
       className="weq-dress-face-pendant"
+      data-pendant-format="preview"
       src={url}
       alt=""
       aria-hidden

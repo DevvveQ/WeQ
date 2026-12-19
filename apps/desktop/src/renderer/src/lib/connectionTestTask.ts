@@ -15,7 +15,10 @@ export const useConnectionTestTasks = create<{
   results: new Map(),
 }));
 
-export function connectionTestKey(kind: 'llm' | 'tts' | 'rkey' | 'sse', id: string): string {
+export function connectionTestKey(
+  kind: 'llm' | 'tts' | 'rkey' | 'sse' | 'image',
+  id: string,
+): string {
   return JSON.stringify([kind, id]);
 }
 

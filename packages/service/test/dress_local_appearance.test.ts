@@ -200,4 +200,32 @@ describe('本地装扮默认不覆盖消息', () => {
     expect(bubble).toHaveBeenCalledTimes(1);
     expect(font).toHaveBeenCalledTimes(1);
   });
+
+  it('同款重装只用非空字段补元数据，保留已有的名称和预览图', () => {
+    const { config } = configFixture();
+    const font = { name: '焦糖奶酪体', previewUrl: 'https://example.test/font.png' };
+    config.markFontInstalled(33910, font);
+    config.markFontInstalled(33910, { name: '', previewUrl: undefined });
+    expect(config.read().fontMeta['33910']).toEqual(font);
+
+    config.markFontInstalled(33910, {
+      name: '',
+      previewUrl: 'https://example.test/font-v2.png',
+    });
+    expect(config.read().fontMeta['33910']).toEqual({
+      ...font,
+      previewUrl: 'https://example.test/font-v2.png',
+    });
+
+    config.markBubbleInstalled(11, { name: '气泡' });
+    config.markBubbleInstalled(11, { previewUrl: 'https://example.test/bubble.png' });
+    expect(config.read().bubbleMeta['11']).toEqual({
+      name: '气泡',
+      previewUrl: 'https://example.test/bubble.png',
+    });
+
+    config.markWidgetInstalled(33, { name: '挂件' });
+    config.markWidgetInstalled(33, { name: '' });
+    expect(config.read().widgetMeta['33']).toEqual({ name: '挂件' });
+  });
 });

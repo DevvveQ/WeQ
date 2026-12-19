@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { databasePerformance, RecentContactDb } from '@weq/db';
 import { ProtoMsg, ChatType } from '@weq/codec';
 import { RecentContactBody } from '@weq/codec/proto/msg/40051';
+import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 import { RECENT_CONTACT_PREVIEW_CACHE_LIMITS } from '../src/contact/recent_contact';
 
@@ -57,6 +58,30 @@ it('稀疏行号仍分块复用，保留 64 位序号以及新增、删除与下
     ['u_other', 18n],
     ['u_arrived', 30n],
   ]);
+});
+
+it('超过旧打包上限时仍分块复用水位，只重建发生变化的块', async () => {
+  const { sql, db, nt } = createFixture();
+  const insert = sql.prepare(`INSERT INTO recent_contact_v3_table
+    (rowid,"40021","40010","40003","40050") VALUES (?,?,?,?,?)`);
+  for (let index = 0; index < 8500; index++) insert.run(index * 3 + 1, `u_${index}`, 1, index, 100);
+  const query = vi.spyOn(nt, 'executeSql');
+  const first = await db.listSeqWatermarks();
+  expect(first).toHaveLength(8500);
+  expect(query.mock.calls.some(([, text]) => text.includes('row_number()'))).toBe(true);
+  query.mockClear();
+  expect(await db.listSeqWatermarks()).toBe(first);
+  expect(query).toHaveBeenCalledOnce();
+  expect(query.mock.calls[0]?.[1]).toContain('json_group_array');
+  const old = first[1200];
+  sql.exec(`UPDATE recent_contact_v3_table SET "40003"=9000 WHERE rowid=3601`);
+  const updated = await db.listSeqWatermarks();
+  expect(updated[0]).toBe(first[0]);
+  expect(updated[8400]).toBe(first[8400]);
+  expect(updated[1200]).not.toBe(old);
+  expect(updated[1200]?.msgSeq).toBe(9000n);
+  insert.run(30_000, 'u_new', 2, 42, 200);
+  expect((await db.listSeqWatermarks()).at(-1)).toMatchObject({ targetUid: 'u_new', msgSeq: 42n });
 });
 
 it('只返回指定会话的水位并保留原始类型和 64 位序号', async () => {
@@ -279,4 +304,140 @@ it('超出单项预算只跳过缓存，仍返回完整预览', async () => {
   for (let i = 0; i < 2; i++)
     expect((await db.getRecentContact())[0]?.preview).toMatchObject({ textContent: text });
   expect(decode).toHaveBeenCalledTimes(2);
+});
+
+it('防撤回拦截灰条优先从撤回日志与原消息恢复正文和发送者，并标记为已撤回', async () => {
+  const { sql, db, nt } = createFixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+    "40001" INTEGER, "40003" INTEGER, "40011" INTEGER, "40012" INTEGER,
+    "40020" TEXT, "40027" INTEGER, "40090" TEXT, "40093" TEXT, "40800" BLOB);
+    CREATE TABLE weq_recall_log (
+    msgid INTEGER PRIMARY KEY, conv TEXT, table_kind TEXT, sender_uid TEXT,
+    revoke_uid TEXT, orig_seq INTEGER, recall_ts INTEGER, orig_body BLOB);`);
+  const interceptBlob = new ProtoMsg(RecentContactBody).encode({
+    preview: [
+      {
+        elementType: 8,
+        subType: 17,
+        tipType: 14,
+        tipJson: `${JSON.stringify({
+          align: 'center',
+          items: [{ txt: '对方尝试撤回以上消息，已拦截。', type: 'nor' }],
+        })}\n`,
+      },
+    ],
+  });
+  const origBody = new ProtoMsg(MsgBody).encode({
+    elements: [{ elementType: 6, subType: 1, faceId: 2 }],
+  });
+  sql
+    .prepare(
+      `INSERT INTO recent_contact_v3_table
+        ("40003","40010","40020","40021","40050","40051","40090","40093","40094")
+        VALUES (4680,2,'','123456',1700000000,?,'','','测试群')`,
+    )
+    .run(interceptBlob);
+  sql
+    .prepare(
+      `INSERT INTO group_msg_table
+        ("40001","40003","40011","40012","40020","40027","40090","40093","40800")
+        VALUES (20001,4680,2,16,'u_sender',123456,'','原发送者',?)`,
+    )
+    .run(origBody);
+  sql
+    .prepare(
+      `INSERT INTO group_msg_table
+        ("40001","40003","40011","40012","40020","40027","40090","40093","40800")
+        VALUES (20002,4680,5,17,'',123456,'','',?)`,
+    )
+    .run(interceptBlob);
+  sql
+    .prepare(
+      `INSERT INTO weq_recall_log
+        (msgid,conv,table_kind,sender_uid,revoke_uid,orig_seq,recall_ts,orig_body)
+        VALUES (20001,'123456','group','u_sender','u_sender',4680,1700000003,?)`,
+    )
+    .run(origBody);
+  const query = vi.spyOn(nt, 'executeSql');
+  const [recovered] = await db.getRecentContact();
+  expect(recovered?.senderUid).toBe('u_sender');
+  expect(recovered?.senderNick).toBe('原发送者');
+  expect(recovered?.preview).toMatchObject({ kind: 'face', faceId: 2, recalled: true });
+  expect(query.mock.calls.some(([, text]) => text.includes('weq_recall_log'))).toBe(true);
+
+  // 普通会话不触发撤回日志查询
+  query.mockClear();
+  sql.exec(`DELETE FROM recent_contact_v3_table`);
+  sql
+    .prepare(
+      `INSERT INTO recent_contact_v3_table ("40003","40010","40021","40050","40051")
+        VALUES (10,2,'123456',100,?)`,
+    )
+    .run(preview('普通消息'));
+  const [normal] = await db.getRecentContact();
+  expect(normal?.preview).toMatchObject({ kind: 'text', textContent: '普通消息' });
+  expect(normal?.preview?.recalled).toBeUndefined();
+  expect(query.mock.calls.some(([, text]) => text.includes('weq_recall_log'))).toBe(false);
+});
+
+it('缺少撤回日志表时回退到原消息表跳过拦截灰条恢复预览；找不到原消息时保持原样', async () => {
+  const { sql, db } = createFixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+    "40001" INTEGER, "40003" INTEGER, "40011" INTEGER, "40012" INTEGER,
+    "40020" TEXT, "40027" INTEGER, "40090" TEXT, "40093" TEXT, "40800" BLOB);`);
+  const interceptBlob = new ProtoMsg(RecentContactBody).encode({
+    preview: [
+      {
+        elementType: 8,
+        subType: 17,
+        tipType: 14,
+        tipJson: JSON.stringify({
+          align: 'center',
+          items: [{ txt: '对方尝试撤回以上消息，已拦截。', type: 'nor' }],
+        }),
+      },
+    ],
+  });
+  const textBody = new ProtoMsg(MsgBody).encode({
+    elements: [{ elementType: 1, textContent: '撤回前的文字' }],
+  });
+  sql
+    .prepare(
+      `INSERT INTO recent_contact_v3_table ("40003","40010","40021","40050","40051")
+        VALUES (42,2,'10001',100,?)`,
+    )
+    .run(interceptBlob);
+  sql
+    .prepare(
+      `INSERT INTO group_msg_table
+        ("40001","40003","40011","40012","40020","40027","40090","40093","40800")
+        VALUES (100,42,2,1,'u_peer',10001,'群名片','昵称',?)`,
+    )
+    .run(textBody);
+  sql
+    .prepare(
+      `INSERT INTO group_msg_table
+        ("40001","40003","40011","40012","40020","40027","40090","40093","40800")
+        VALUES (101,42,5,17,'',10001,'','',?)`,
+    )
+    .run(interceptBlob);
+  const [fallback] = await db.getByTargetUids(['10001']);
+  expect(fallback?.senderUid).toBe('u_peer');
+  expect(fallback?.senderDisplayName).toBe('群名片');
+  expect(fallback?.preview).toMatchObject({
+    kind: 'text',
+    textContent: '撤回前的文字',
+    recalled: true,
+  });
+
+  // 找不到原消息时不加 recalled，交由前端渲染层回退显示 [已撤回]
+  sql
+    .prepare(
+      `INSERT INTO recent_contact_v3_table ("40003","40010","40021","40050","40051")
+        VALUES (99,2,'10002',100,?)`,
+    )
+    .run(interceptBlob);
+  const [missing] = await db.getByTargetUids(['10002']);
+  expect(missing?.preview?.kind).toBe('grayTipPoke');
+  expect(missing?.preview?.recalled).toBeUndefined();
 });

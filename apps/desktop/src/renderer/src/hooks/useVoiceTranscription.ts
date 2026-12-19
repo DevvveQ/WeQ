@@ -37,6 +37,7 @@ export function useVoiceTranscription(input: VoiceTranscriptionInput, automatic 
   const restricted = useHostDataSaver();
   const manual = useRef(false);
   const resumed = useRef<string | undefined>(undefined);
+  const activeRequestId = useRef<string | null>(null);
   const accountUin = useViewState((state) => state.openedUin);
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, {
     refetchOnWindowFocus: false,
@@ -78,20 +79,39 @@ export function useVoiceTranscription(input: VoiceTranscriptionInput, automatic 
       manual.current = false;
       return queueVoiceTranscription(signal!, async () => {
         if (!binding || !available) throw new Error('需要 QQ 在线或可用的本地语音模型');
+        const requestId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `voice-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        activeRequestId.current = requestId;
+        const onAbort = () => {
+          void client.account.cancelTranscribe.mutate({ requestId }).catch(() => undefined);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
         let result: VoiceTranscriptionResult;
         try {
           const reply = await client.account.transcribeVoice.mutate({
             ...input,
             ...binding,
             automatic: auto,
+            requestId,
           });
+          if (signal?.aborted || reply.cancelled) {
+            throw new DOMException('已取消转写', 'AbortError');
+          }
           result = { ...reply, automatic: auto };
         } catch (error) {
+          if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+            throw new DOMException('已取消转写', 'AbortError');
+          }
           result = {
             success: false,
             automatic: auto,
             error: error instanceof Error ? error.message : String(error),
           };
+        } finally {
+          signal?.removeEventListener('abort', onAbort);
+          if (activeRequestId.current === requestId) activeRequestId.current = null;
         }
         return {
           result,
@@ -131,7 +151,10 @@ export function useVoiceTranscription(input: VoiceTranscriptionInput, automatic 
     available,
     busy: query.isFetching,
     result: query.data?.result?.deferred ? undefined : query.data?.result,
-    error: query.error instanceof Error ? query.error.message : null,
+    error:
+      query.error instanceof Error && query.error.name !== 'AbortError'
+        ? query.error.message
+        : null,
     collapsed: query.data?.collapsed ?? false,
     setCollapsed,
     run: () => {
@@ -139,6 +162,15 @@ export function useVoiceTranscription(input: VoiceTranscriptionInput, automatic 
       if (query.data?.collapsed) setCollapsed(false);
       manual.current = true;
       void query.refetch();
+    },
+    cancel: () => {
+      if (!query.isFetching) return;
+      const requestId = activeRequestId.current;
+      if (requestId) {
+        activeRequestId.current = null;
+        void client.account.cancelTranscribe.mutate({ requestId }).catch(() => undefined);
+      }
+      void queryClient.cancelQueries({ queryKey, exact: true });
     },
   };
 }

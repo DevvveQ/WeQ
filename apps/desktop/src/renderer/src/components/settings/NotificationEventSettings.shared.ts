@@ -6,6 +6,7 @@ export const NOTIFICATION_SETTING_IDS: Partial<Record<NotificationEvent, string>
   mail: 'mail-banner',
   recall: 'recall-notifications',
   poke: 'poke-notifications',
+  reaction: 'reaction-notifications',
   inputStatus: 'input-status-notifications',
   runtime: 'restricted-mode-banner',
   databaseDamage: 'damage-reminder',

@@ -20,10 +20,14 @@ const names: Record<string, string> = {
   '40002': '消息随机数',
   '40003': '会话内序号',
   '40005': '发送方序号',
+  '40006': '服务端消息 UID',
+  '40008': '群事件总序号（total_seq）',
+  '40009': '总序号有效标志',
   '40010': '会话类型',
   '40011': '消息类型',
   '40012': '消息子类型',
   '40013': '发送来源',
+  '40016': '当时最新聊天序号',
   '40020': '发送者 UID',
   '40021': '对端 UID',
   '40027': '会话分区键',
@@ -144,13 +148,34 @@ export function messageRecordField(
     if (field === '40012' && numeric === 64) return { name, display: '小Q 回复' };
     return { name, display: enums[field] ? enums[field][numeric] : String(value) };
   }
+  const isGroupSyncPlaceholder =
+    record.table === 'group_msg_table' &&
+    Number(record.columns['40011']) === 1 &&
+    Number(record.columns['40012']) === 1 &&
+    Number(record.columns['40009']) === 1 &&
+    record.columns['40800'] == null &&
+    record.columns['40900'] == null;
+  if (field === '40002' && isGroupSyncPlaceholder && typeof value !== 'object') {
+    const rawStr = String(value);
+    if (/^\d{19}$/.test(rawStr)) {
+      const ns = BigInt(rawStr);
+      if (ns >= 1_000_000_000_000_000_000n && ns < 4_000_000_000_000_000_000n) {
+        const ms = Number(ns / 1_000_000n);
+        const frac = String(ns % 1_000_000_000n).padStart(9, '0');
+        return {
+          name,
+          display: `${formatDateTime(new Date(ms), 'second')}.${frac}（纳秒事件时间）`,
+        };
+      }
+    }
+  }
   if (
     (field === '40011' || field === '40012') &&
     numeric === 1 &&
     Number(record.columns['40011']) === 1 &&
     Number(record.columns['40012']) === 1
   )
-    return { name, display: '删除或撤回标记' };
+    return { name, display: isGroupSyncPlaceholder ? '同步水位占位标记' : '删除或撤回标记' };
   if (field === '40012' && Number(record.columns['40011']) === MsgType.MIX && numeric & 0x2000)
     return { name, display: '含闪照标记' };
   return { name, display: enums[field] ? enums[field][numeric] : String(value) };
@@ -179,6 +204,9 @@ const identifierFields = new Set([
   '40002',
   '40003',
   '40005',
+  '40006',
+  '40008',
+  '40016',
   '40020',
   '40021',
   '40027',

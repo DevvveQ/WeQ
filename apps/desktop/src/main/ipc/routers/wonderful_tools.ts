@@ -130,6 +130,155 @@ export interface WonderfulToolScanProgressWire extends KeyScanProgress {
  */
 const scanProgressBus = new EventEmitter();
 
+/** 运行中的密钥扫描：按渲染层传入的 requestId 登记，用于协作取消。 */
+const activeKeyScans = new Map<string, { controller: AbortController; uin: string }>();
+
+const SCAN_CANCELLED = Symbol('key-scan-cancelled');
+
+function cancelledKeyScan(pid?: number) {
+  return {
+    success: false as const,
+    cancelled: true as const,
+    key: undefined,
+    ...(pid === undefined ? {} : { pid }),
+  };
+}
+
+/** 等待原生 Promise，但取消信号一到就立即返回，迟到结果/异常由已挂接的处理器吞掉。 */
+function awaitKeyScan<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T | typeof SCAN_CANCELLED> {
+  if (signal.aborted) {
+    void promise.catch(() => {});
+    return Promise.resolve(SCAN_CANCELLED);
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      action();
+    };
+    const onAbort = (): void => finish(() => resolve(SCAN_CANCELLED));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+    if (signal.aborted) onAbort();
+  });
+}
+
+async function runKeyScan(
+  input: { uin: string },
+  signal: AbortSignal,
+): Promise<{
+  success: boolean;
+  key?: string;
+  keyContextHex?: string;
+  error?: string;
+  cancelled?: boolean;
+  pid?: number;
+}> {
+  const boot = requireBootstrap();
+  const platform = requirePlatform();
+  await ensureUidForUin(boot, input.uin);
+
+  let dbPath: string | null = null;
+  try {
+    dbPath = platform.ntMsgDbPath(input.uin);
+  } catch {
+    dbPath = null;
+  }
+  if (!dbPath) {
+    if (signal.aborted) return cancelledKeyScan();
+    return {
+      success: false,
+      key: undefined,
+      error: `未找到账号 ${input.uin} 的数据库目录（nt_msg.db）`,
+    };
+  }
+
+  let pid: number | null = null;
+  try {
+    pid = platform.resolveQqPid(input.uin);
+  } catch {
+    pid = null;
+  }
+  if (pid === null) {
+    if (signal.aborted) return cancelledKeyScan();
+    return {
+      success: false,
+      key: undefined,
+      error: `账号 ${input.uin} 当前离线，无法扫描其进程内存中的密钥`,
+    };
+  }
+  if (signal.aborted) return cancelledKeyScan(pid);
+
+  // 下面几个闭包里要用的、已经过非空校验的值（闭包不保留 let 的收窄结果）。
+  const dbFile = dbPath;
+  const qqPid = pid;
+  const nt = platform.native.ntHelper;
+  const emit = (progress: KeyScanProgress): void => {
+    if (signal.aborted) return;
+    scanProgressBus.emit('progress', {
+      uin: input.uin,
+      ...progress,
+    } satisfies WonderfulToolScanProgressWire);
+  };
+  // 新产物：扫描时持续推两阶段进度（锚点 → 回退全内存）。老产物没有这个方法，
+  // 退回无进度的扫描 —— 面板那边会显示成不确定进度。
+  const scanWithProgress = nt.scanKeyFromDatabaseWithProgress?.bind(nt);
+  const runInProcess = (): Promise<KeyScanResult> =>
+    scanWithProgress
+      ? scanWithProgress(dbFile, qqPid, (error, progress) => {
+          if (error) return; // 单次投递失败不影响扫描本身
+          emit(progress);
+        })
+      : nt.scanKeyFromDatabase(dbFile, qqPid);
+
+  let result: KeyScanResult;
+  try {
+    const direct = await awaitKeyScan(runInProcess(), signal);
+    if (direct === SCAN_CANCELLED || signal.aborted) return cancelledKeyScan(qqPid);
+    result = direct;
+  } catch (error) {
+    if (signal.aborted) return cancelledKeyScan(qqPid);
+    const failure = error instanceof Error ? error : new Error(String(error));
+    const failed = { success: false, key: undefined, error: failure.message };
+    if (!isPermissionError(failure)) return failed;
+    result = failed;
+  }
+  if (signal.aborted) return cancelledKeyScan(qqPid);
+  if (result.success) return { ...result, pid };
+
+  // unix 上读别的进程内存（Linux `process_vm_readv` / macOS `task_for_pid`）基本都要
+  // root：普通用户跑的内存扫描多半「读不到 / 没候选」而失败。这时像 attach / 抓包
+  // 一样弹密码框，起一个 root 子进程重扫一遍。已 root 或非 unix 平台直接返回。
+  const isUnix = process.platform === 'linux' || process.platform === 'darwin';
+  if (!isUnix || process.geteuid?.() === 0) return { ...result, pid };
+  if (signal.aborted) return cancelledKeyScan(pid);
+
+  try {
+    const elevated = await scanKeyElevated({
+      dbPath: dbFile,
+      pid: qqPid,
+      runInProcess,
+      onProgress: emit,
+      signal,
+    });
+    if (signal.aborted) return cancelledKeyScan(qqPid);
+    return { ...elevated, pid };
+  } catch (error) {
+    if (signal.aborted) return cancelledKeyScan(qqPid);
+    const message = error instanceof Error ? error.message : String(error);
+    const base = result.error ?? '内存扫描未成功';
+    return { success: false, key: undefined, pid, error: `${base}；提权重试未完成：${message}` };
+  }
+}
+
 /** 把实例取密钥的失败原因转成用户可读文案（OIDB 1006 = 无权获取）。 */
 function humanizeKeyFetchError(error: string): string {
   if (error.includes('1006')) {
@@ -216,91 +365,36 @@ export const wonderfulToolsRouter = router({
    * 对单个账号做零注入密钥扫描。离线（反查不到 pid）或数据库目录缺失时
    * 直接返回失败原因，不发起扫描。
    */
-  scanKey: procedure.input(z.object({ uin: z.string().min(1) })).query(async ({ input }) => {
-    const boot = requireBootstrap();
-    const platform = requirePlatform();
-    await ensureUidForUin(boot, input.uin);
+  scanKey: procedure
+    .input(
+      z.object({
+        uin: z.string().min(1),
+        requestId: z.string().min(1).max(128).optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const controller = new AbortController();
+      if (input.requestId) {
+        activeKeyScans.set(input.requestId, { controller, uin: input.uin });
+      }
+      try {
+        return await runKeyScan(input, controller.signal);
+      } finally {
+        if (input.requestId && activeKeyScans.get(input.requestId)?.controller === controller) {
+          activeKeyScans.delete(input.requestId);
+        }
+      }
+    }),
 
-    let dbPath: string | null = null;
-    try {
-      dbPath = platform.ntMsgDbPath(input.uin);
-    } catch {
-      dbPath = null;
-    }
-    if (!dbPath) {
-      return {
-        success: false,
-        key: undefined,
-        error: `未找到账号 ${input.uin} 的数据库目录（nt_msg.db）`,
-      };
-    }
-
-    let pid: number | null = null;
-    try {
-      pid = platform.resolveQqPid(input.uin);
-    } catch {
-      pid = null;
-    }
-    if (pid === null) {
-      return {
-        success: false,
-        key: undefined,
-        error: `账号 ${input.uin} 当前离线，无法扫描其进程内存中的密钥`,
-      };
-    }
-
-    // 下面几个闭包里要用的、已经过非空校验的值（闭包不保留 let 的收窄结果）。
-    const dbFile = dbPath;
-    const qqPid = pid;
-    const nt = platform.native.ntHelper;
-    const emit = (progress: KeyScanProgress): void => {
-      scanProgressBus.emit('progress', {
-        uin: input.uin,
-        ...progress,
-      } satisfies WonderfulToolScanProgressWire);
-    };
-    // 新产物：扫描时持续推两阶段进度（锚点 → 回退全内存）。老产物没有这个方法，
-    // 退回无进度的扫描 —— 面板那边会显示成不确定进度。
-    const scanWithProgress = nt.scanKeyFromDatabaseWithProgress?.bind(nt);
-    const runInProcess = (): Promise<KeyScanResult> =>
-      scanWithProgress
-        ? scanWithProgress(dbFile, qqPid, (error, progress) => {
-            if (error) return; // 单次投递失败不影响扫描本身
-            emit(progress);
-          })
-        : nt.scanKeyFromDatabase(dbFile, qqPid);
-
-    let result: KeyScanResult;
-    try {
-      result = await runInProcess();
-    } catch (error) {
-      const failure = error instanceof Error ? error : new Error(String(error));
-      const failed = { success: false, key: undefined, error: failure.message };
-      if (!isPermissionError(failure)) return failed;
-      result = failed;
-    }
-    if (result.success) return { ...result, pid };
-
-    // unix 上读别的进程内存（Linux `process_vm_readv` / macOS `task_for_pid`）基本都要
-    // root：普通用户跑的内存扫描多半「读不到 / 没候选」而失败。这时像 attach / 抓包
-    // 一样弹密码框，起一个 root 子进程重扫一遍。已 root 或非 unix 平台直接返回。
-    const isUnix = process.platform === 'linux' || process.platform === 'darwin';
-    if (!isUnix || process.geteuid?.() === 0) return { ...result, pid };
-
-    try {
-      const elevated = await scanKeyElevated({
-        dbPath: dbFile,
-        pid: qqPid,
-        runInProcess,
-        onProgress: emit,
-      });
-      return { ...elevated, pid };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const base = result.error ?? '内存扫描未成功';
-      return { success: false, key: undefined, pid, error: `${base}；提权重试未完成：${message}` };
-    }
-  }),
+  /** 取消正在进行的密钥扫描。扫描已结束时返回 `cancelled: false`。 */
+  cancelKeyScan: procedure
+    .input(z.object({ requestId: z.string().min(1) }))
+    .mutation(({ input }): { cancelled: boolean } => {
+      const active = activeKeyScans.get(input.requestId);
+      if (!active) return { cancelled: false };
+      active.controller.abort();
+      return { cancelled: true };
+    }),
 
   /**
    * 密钥扫描进度流。`scanKey` 是长任务（强力模式回退扫全内存时更久），面板在

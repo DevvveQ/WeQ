@@ -46,7 +46,7 @@ export function incomingMessageCopy(options: {
     options.count > 1
       ? event === 'poke'
         ? ` · ${options.count} 次`
-        : ` · ${options.count} 条新消息`
+        : ` · 共 ${options.count} 条新消息`
       : '';
   const name = notificationInlineText(options.name, 28);
   const sender = notificationInlineText(options.sender, 24);
@@ -108,6 +108,39 @@ export function incomingMessageCopy(options: {
     }
   }
   return { title, body: notificationInlineText(body, 200), detail: body.slice(0, 2048) };
+}
+
+/**
+ * 会话摘要的文案：一条时与原来的单条通知完全一致；多条时只追加“共 N 条新消息”，
+ * 仍以最高优先级那条作正文。若最新一条不是它，再补一行“最新”保留当前上下文。
+ */
+export function incomingMessageDigestCopy(options: {
+  name: string;
+  sender: string;
+  elements: readonly PlainElement[];
+  event: NotificationEvent;
+  count: number;
+  selfUid?: string;
+  latest?: {
+    sender: string;
+    elements: readonly PlainElement[];
+    event: NotificationEvent;
+  };
+}) {
+  const primary = incomingMessageCopy(options);
+  if (!options.latest || options.count < 2) return primary;
+  const latest = incomingMessageCopy({
+    name: options.name,
+    ...options.latest,
+    count: 1,
+    selfUid: options.selfUid,
+  });
+  if (!latest.body || latest.body === primary.body) return primary;
+  const joined = `${primary.body}\n最新：${latest.body}`;
+  const body =
+    joined.length <= 200 ? joined : `${joined.slice(0, 199).replace(/[\uD800-\uDBFF]$/u, '')}…`;
+  const detail = `${primary.detail}\n最新：${latest.body.slice(0, 2048)}`.slice(0, 2048);
+  return { title: primary.title, body, detail };
 }
 
 export interface IncomingNoticeMessage {

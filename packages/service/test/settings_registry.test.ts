@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DEFAULT_APP_SETTINGS } from '../src/bootstrap/user_config';
+import { snapshotSelectiveSettings } from '../src/bootstrap/backup_selective';
+import { validateSharedPreferences } from '../src/bootstrap/backup_settings';
+import { SHARED_PREFERENCE_DEFINITIONS } from '../src/common/shared_preferences';
 import { DEFAULT_INTENT_SENSE_CONFIG } from '../src/account/intent_sense';
-import { preferenceDefaults } from '../src/common/client_preferences';
+import { preferenceDefaults, validatePreferencePatch } from '../src/common/client_preferences';
 import {
   SETTINGS_CATALOG,
   SETTINGS_FIELDS,
@@ -135,5 +140,95 @@ describe('设置统一注册表', () => {
     expect(current).toEqual(unchanged);
     kept.home.showGreeting = !kept.home.showGreeting;
     expect(current).toEqual(unchanged);
+  });
+
+  it('防复发：共享偏好备份校验对称、resetId 不跨处复用、分组恢复不漏关键保留项', () => {
+    // 1. 同一 settingId + source + key 不得在不同恢复卡片重复登记。
+    const seenBindings = new Map<string, string>();
+    for (const field of SETTINGS_FIELDS) {
+      const token = `${field.settingId}:${field.source}:${field.key}`;
+      expect(seenBindings.get(token), `${field.id} 重复登记了 ${token}`).toBeUndefined();
+      seenBindings.set(token, field.card);
+    }
+
+    // 2. 所有 backup='settings' 的共享偏好分组必须出现在选择性备份导出并能通过校验。
+    const selective = snapshotSelectiveSettings(DEFAULT_APP_SETTINGS, {
+      sections: ['appearance', 'preferences'],
+      accountConfigIds: [],
+      databaseConfigIds: [],
+      draftConfigIds: [],
+      cloneConfigIds: [],
+      includeApiKeys: false,
+      includeServiceTokens: false,
+    });
+    const sharedExport = selective.app.sharedPreferences as Record<string, unknown>;
+    for (const [group, spec] of Object.entries(SHARED_PREFERENCE_DEFINITIONS)) {
+      if (spec.backup === 'settings')
+        expect(
+          Object.hasOwn(sharedExport, group),
+          `选择性备份漏了 sharedPreferences.${group}`,
+        ).toBe(true);
+    }
+    expect(() => validateSharedPreferences(sharedExport)).not.toThrow();
+    expect(() =>
+      validateSharedPreferences({
+        groupEvents: { imageProviderRef: { providerId: 'p1', model: 'm1' } },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateSharedPreferences({ groupEvents: { comicStyle: 'unknown-style' } }),
+    ).toThrow();
+    expect(() => validateSharedPreferences({ groupEvents: { groupOverrides: {} } })).toThrow();
+
+    // 3. 前端设置卡片不得跨组件重复挂载同一个 resetId。
+    const settingsDir = join(
+      process.cwd(),
+      '../../apps/desktop/src/renderer/src/components/settings',
+    );
+    const seenResetCards = new Map<string, string>();
+    for (const file of readdirSync(settingsDir).filter((name) => name.endsWith('.tsx'))) {
+      const content = readFileSync(join(settingsDir, file), 'utf8');
+      for (const match of content.matchAll(/<Card\b[^>]*\bresetId="([^"]+)"/g)) {
+        const id = match[1]!;
+        expect(
+          seenResetCards.get(id),
+          `${file} 与 ${seenResetCards.get(id)} 重复挂载 resetId=${id}`,
+        ).toBeUndefined();
+        seenResetCards.set(id, file);
+      }
+    }
+
+    // 4. 分组恢复边界核对：ptLoginCredentialsEnabled 随 accountPreferences 保留；
+    //    startupPage 与 windowsStyleControls 不挂在 startup；externalRkey 随 services/api 重置。
+    const current = structuredClone(DEFAULT_APP_SETTINGS);
+    current.startupPage = 'home';
+    current.ptLoginCredentialsEnabled = true;
+    current.windowsStyleControls = true;
+    current.externalRkey = {
+      servers: [{ id: 's1', name: 'S1', baseUrl: 'https://example.invalid', accessToken: 'tok' }],
+      enabledServerId: 's1',
+    };
+    const keepAccount = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, { groups: [] });
+    expect(keepAccount.startupPage).toBe('messages');
+    expect(keepAccount.ptLoginCredentialsEnabled).toBe(true);
+    expect(keepAccount.windowsStyleControls).toBe(false);
+    expect(keepAccount.externalRkey.enabledServerId).toBe('s1');
+    const clearServices = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, {
+      groups: ['services'],
+    });
+    expect(clearServices.externalRkey).toEqual(DEFAULT_APP_SETTINGS.externalRkey);
+  });
+
+  it('预览自动获取原图默认开启且大小上限校验合法整数与 0', () => {
+    expect(preferenceDefaults.autoDownloadPreviewOriginal).toBe(true);
+    expect(preferenceDefaults.autoDownloadPreviewOriginalMaxMiB).toBe(5);
+    for (const valid of [0, 5, 1048576])
+      expect(() =>
+        validatePreferencePatch({ autoDownloadPreviewOriginalMaxMiB: valid }),
+      ).not.toThrow();
+    for (const invalid of [-1, 1.5, 1048577, '5', null])
+      expect(() => validatePreferencePatch({ autoDownloadPreviewOriginalMaxMiB: invalid })).toThrow(
+        'autoDownloadPreviewOriginalMaxMiB',
+      );
   });
 });

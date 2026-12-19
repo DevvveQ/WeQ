@@ -326,7 +326,7 @@ const FRIEND_COLS: Array<Col<FriendRow>> = [
     header: '生日',
     get: (r) => birthdayText(r.birthYear, r.birthMonth, r.birthDay),
   },
-  { key: 'intimacy', header: '亲密度', get: (r) => (r.intimacy > 0 ? r.intimacy : '') },
+  { key: 'intimacy', header: '密友值', get: (r) => (r.intimacy > 0 ? r.intimacy : '') },
   { key: 'privileges', header: '特权', get: (r) => r.privileges },
   { key: 'region', header: '所在地', get: (r) => r.region },
   { key: 'education', header: '教育经历', get: (r) => r.education },

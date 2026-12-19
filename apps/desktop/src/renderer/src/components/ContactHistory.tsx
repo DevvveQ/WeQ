@@ -44,7 +44,7 @@ const labels: Record<string, string> = {
   listBuddies: '好友目录',
   listProfiles: '本地资料目录',
   profilesByUids: '批量个人资料',
-  listFriendsByIntimacy: '亲密度资料',
+  listFriendsByIntimacy: '密友值资料',
   listExportFriends: '好友导出资料',
   getMemberLevelInfo: '群等级资料',
   getJoinInfo: '群入群资料',

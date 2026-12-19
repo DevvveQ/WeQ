@@ -334,8 +334,9 @@ it('克隆回复默认不覆盖生成参数，只发送所选模型声明的思�
     role: 'user' as const,
     text: `合成历史${index}`,
   }));
-  const generate = async (reasoningEfforts?: string[]) => {
-    await runPersonaChat({ ...endpoint, reasoningEfforts }, null, {
+  const generate = async (levels?: string[]) => {
+    const thinking = levels ? { mode: 'reasoning_effort' as const, levels } : undefined;
+    await runPersonaChat({ ...endpoint, thinking }, null, {
       persona: f.store.getPersona(f.persona.id)!.persona,
       pairs: [],
       history,

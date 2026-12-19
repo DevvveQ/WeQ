@@ -142,6 +142,7 @@ export function buddyToContact(
     birthMonth: profile?.birthMonth,
     birthDay: profile?.birthDay,
     intimacy: profile?.intimacy,
+    intimacyScore: profile?.intimacyScore,
     extRelation: profile?.extRelation ?? null,
     extInfo: profile?.extInfo ?? null,
     customStatus,
@@ -211,9 +212,18 @@ export function groupDetailToConversation(
 export function buddyRequestToContactRequest(
   request: BuddyRequestWire,
   profileByUid: Map<string, UserProfileWire>,
+  groupNameByCode?: Map<string, string>,
 ) {
   const profile = profileByUid.get(request.peerUid);
   const uin = profile?.uin ?? '';
+  const source = request.source.trim();
+  const sourceGroupCode = request.sourceGroupCode.trim();
+  const sourceGroup = /^[1-9]\d*$/.test(sourceGroupCode)
+    ? {
+        id: sourceGroupCode,
+        name: groupNameByCode?.get(sourceGroupCode) || sourceGroupCode,
+      }
+    : null;
   const contact: Contact = {
     id: request.peerUid,
     identityLabel: uin && uin !== '0' ? 'QQ' : 'UID',
@@ -230,6 +240,8 @@ export function buddyRequestToContactRequest(
     direction: buddyRequestDirection(request),
     status: buddyRequestState(request),
     message: request.verifyMsg || null,
+    source: source || null,
+    sourceGroup,
     createdAt: contact.createdAt,
     respondedAt: null,
     user: contact,
@@ -494,10 +506,14 @@ export function contactToConversation(
     names.set(c.targetUid, title);
     if (c.targetUin && c.targetUin !== '0') names.set(c.targetUin, title);
   }
+  const recalled = Boolean(
+    c.preview && typeof c.preview === 'object' && (c.preview as { recalled?: unknown }).recalled,
+  );
   const nodes = previewNodes(c.preview, new Set(selfIdentityValues(user)), {
     get: (id) => names.get(id) || memberNames?.get(id) || displayNames.get(id),
   });
-  const preview = previewNodesToText(nodes) || null;
+  const contentText = previewNodesToText(nodes) || null;
+  const preview = recalled ? (contentText ? `[已撤回] ${contentText}` : '[已撤回]') : contentText;
   const updatedAt = toIsoTime(c.sendTime);
   const preference: ConversationPreference = {
     ...fallbackPreference,
@@ -511,6 +527,7 @@ export function contactToConversation(
     kind: previewElementKind(c.preview),
     body: preview,
     previewNodes: nodes.length ? nodes : null,
+    ...(recalled ? { recalled: true as const } : {}),
     previewDeferred: c.previewDeferred,
     createdAt: updatedAt,
   };

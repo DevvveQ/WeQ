@@ -1109,9 +1109,6 @@ function OpenQzoneAlbumDialog({
                   <span className="weq-qzal-sentinel-text" role="status">
                     <Loader2 size={13} className="weq-spin" aria-hidden />
                     正在加载相册…
-                    {!embedded ? (
-                      <NumericText>{`（已获取 ${albumPages.current.size} 页）`}</NumericText>
-                    ) : null}
                   </span>
                 ) : null
               ) : (
@@ -1656,16 +1653,11 @@ export function MediaView({
               <span className="weq-qzal-sentinel-text">
                 <Loader2 size={13} className="weq-spin" />
                 加载中…
-                <NumericText>{`（已获取 ${fetchedPages} 页）`}</NumericText>
+                {embedded ? <NumericText>{`（已获取 ${fetchedPages} 页）`}</NumericText> : null}
               </span>
             ) : null}
           </div>
-          {!hasMore ? (
-            <div className="weq-qzal-end">
-              已加载全部 <span className="weq-number weq-number-inherit">{photos.length}</span>{' '}
-              项媒体
-            </div>
-          ) : null}
+          {!hasMore ? <div className="weq-qzal-end">已加载全部媒体</div> : null}
         </>
       ) : null}
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { UserRoundPlus, UsersRound } from 'lucide-react';
+import { UserRoundPlus, UserX, UsersRound } from 'lucide-react';
+import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { useGroupFriendSources } from '../../hooks/useGroupFriendSources';
 import type { GroupConversation, GroupMember } from '../../im-template/template/types';
 import { ConversationActionsMenu, type ConversationMenuAction } from '../ConversationActionsMenu';
@@ -12,16 +13,18 @@ export function GroupMemberActionsMenu({
   actions,
   onClose,
   onOpenMember,
+  onSelectRelationship,
 }: {
   conversation: GroupConversation;
   menu: { x: number; y: number; anchor: HTMLElement };
   actions: ConversationMenuAction[];
   onClose: () => void;
   onOpenMember?: (member: GroupMember, anchor: { x: number; y: number }) => void;
+  onSelectRelationship?: (relationship: GroupMemberRelationshipFilter) => void;
 }) {
   const sources = useGroupFriendSources(conversation.id);
   const { data, scope } = sources;
-  const [list, setList] = useState<'friends' | 'addedFriends' | null>(null);
+  const [list, setList] = useState<'friends' | 'nonfriends' | 'addedFriends' | null>(null);
   useEffect(() => setList(null), [scope]);
 
   if (list) {
@@ -31,9 +34,7 @@ export function GroupMemberActionsMenu({
         anchor={menu.anchor}
         ownerUid={conversation.members.find((member) => member.role === 'owner')?.id}
         kind={list}
-        includedUids={
-          data ? new Set(list === 'addedFriends' ? data.addedUids : data.friendUids) : undefined
-        }
+        includedUids={list === 'addedFriends' && data ? new Set(data.addedUids) : undefined}
         onClose={onClose}
         onOpenMember={onOpenMember}
       />
@@ -54,8 +55,19 @@ export function GroupMemberActionsMenu({
           detail: data ? (
             <NumericText>{`${data.friendUids.length}${data.rosterComplete ? '' : '+'}`}</NumericText>
           ) : undefined,
-          keepOpen: true,
-          action: () => setList('friends'),
+          keepOpen: !onSelectRelationship,
+          action: () =>
+            onSelectRelationship ? onSelectRelationship('friend') : setList('friends'),
+        },
+        {
+          label: '非好友成员',
+          icon: <UserX size={15} />,
+          detail: data ? (
+            <NumericText>{`${data.nonFriendCount}${data.rosterComplete ? '' : '+'}`}</NumericText>
+          ) : undefined,
+          keepOpen: !onSelectRelationship,
+          action: () =>
+            onSelectRelationship ? onSelectRelationship('nonfriend') : setList('nonfriends'),
         },
         {
           label: '在本群添加的好友',

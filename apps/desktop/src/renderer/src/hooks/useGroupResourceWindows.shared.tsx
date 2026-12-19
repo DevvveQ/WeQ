@@ -11,7 +11,9 @@ import { GroupResourceWindow } from './useGroupResourceWindows';
 
 export interface GroupResourceRequest {
   kind: GroupResourceKind;
+  /** 群号；私聊幸运词时为好友 QQ 号。 */
   groupCode: string;
+  /** 群名；私聊幸运词时为好友昵称。 */
   groupName: string;
   initialAlbumId?: string;
   initialFolderId?: string;

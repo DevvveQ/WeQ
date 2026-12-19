@@ -31,6 +31,7 @@ export function ChatMainContent({
   onPreviewContactChat,
   contactPreviewContent,
   contactWorkspaceTab,
+  contactWorkspaceRequest,
   onContactWorkspaceTabChange,
   selectedGroupConversation,
   contactGroupDetails,
@@ -38,6 +39,7 @@ export function ChatMainContent({
   activeConversation,
   messages,
   peerTyping,
+  peerTypingAction,
   composerActions,
   messageRenderers,
   profileActions: _profileActions,
@@ -100,6 +102,7 @@ export function ChatMainContent({
   onDeleteMessage,
   onDismissUnsentMessage,
   onStartOutgoingMessage,
+  onCancelOutgoingMessage,
   onOpenGroupAlbums,
   onOpenGroupFiles,
   onOpenGroupAnnouncements,
@@ -114,6 +117,7 @@ export function ChatMainContent({
   onKickGroupMember,
   onOpenConversationSettings,
   onOpenGroupBug,
+  onOpenGroupEvents,
   onOpenGroupLeftMembers,
   groupBugOnline,
   onOpenGroupMember,
@@ -121,7 +125,6 @@ export function ChatMainContent({
   onMergeForward,
   onAddToComposition,
   onForwardMessages,
-  onInputHistory,
   onViewDeleted,
   onViewRecalled,
   messageRecords,
@@ -154,6 +157,7 @@ export function ChatMainContent({
   | 'user'
   | 'messages'
   | 'peerTyping'
+  | 'peerTypingAction'
   | 'composerActions'
   | 'messageRenderers'
   | 'loadError'
@@ -206,6 +210,7 @@ export function ChatMainContent({
   | 'onDeleteMessage'
   | 'onDismissUnsentMessage'
   | 'onStartOutgoingMessage'
+  | 'onCancelOutgoingMessage'
   | 'onOpenGroupAlbums'
   | 'onOpenGroupFiles'
   | 'onOpenGroupAnnouncements'
@@ -220,11 +225,11 @@ export function ChatMainContent({
   | 'onKickGroupMember'
   | 'onOpenConversationSettings'
   | 'onOpenGroupBug'
+  | 'onOpenGroupEvents'
   | 'onOpenGroupLeftMembers'
   | 'groupBugOnline'
   | 'onOpenGroupMember'
   | 'onAddMessage'
-  | 'onInputHistory'
   | 'onViewDeleted'
   | 'onViewRecalled'
   | 'messageRecords'
@@ -263,6 +268,7 @@ export function ChatMainContent({
   onPreviewContactChat?: (contact: Contact) => void;
   contactPreviewContent?: React.ReactNode;
   contactWorkspaceTab?: ContactWorkspaceTab;
+  contactWorkspaceRequest?: number;
   groupWorkspaceLocation?: {
     code: string;
     section?: GroupWorkspaceTab;
@@ -329,6 +335,7 @@ export function ChatMainContent({
             contact={selectedContact}
             onClose={onBackContact}
             tab={contactWorkspaceTab}
+            scrollRequest={contactWorkspaceRequest}
             onTabChange={onContactWorkspaceTabChange}
             onPreviewChat={onPreviewContactChat}
             previewContent={contactPreviewContent}
@@ -363,6 +370,7 @@ export function ChatMainContent({
   return (
     <ChatPane
       peerTyping={peerTyping}
+      peerTypingAction={peerTypingAction}
       user={user}
       conversation={activeConversation}
       messages={messages}
@@ -426,6 +434,7 @@ export function ChatMainContent({
       onDeleteMessage={onDeleteMessage}
       onDismissUnsentMessage={onDismissUnsentMessage}
       onStartOutgoingMessage={onStartOutgoingMessage}
+      onCancelOutgoingMessage={onCancelOutgoingMessage}
       onOpenGroupAlbums={onOpenGroupAlbums}
       onOpenGroupFiles={onOpenGroupFiles}
       onOpenGroupAnnouncements={onOpenGroupAnnouncements}
@@ -440,6 +449,7 @@ export function ChatMainContent({
       onKickGroupMember={onKickGroupMember}
       onOpenConversationSettings={onOpenConversationSettings}
       onOpenGroupBug={onOpenGroupBug}
+      onOpenGroupEvents={onOpenGroupEvents}
       onOpenGroupLeftMembers={onOpenGroupLeftMembers}
       groupBugOnline={groupBugOnline}
       onOpenGroupMember={onOpenGroupMember}
@@ -447,7 +457,6 @@ export function ChatMainContent({
       onMergeForward={onMergeForward}
       onAddToComposition={onAddToComposition}
       onForwardMessages={onForwardMessages}
-      onInputHistory={onInputHistory}
       onViewDeleted={onViewDeleted}
       onViewRecalled={onViewRecalled}
       messageRecords={messageRecords}

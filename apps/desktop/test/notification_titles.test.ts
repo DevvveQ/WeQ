@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { normalizeNotificationEvents } from '@weq/service/notification-settings';
 import type { WebNoticeEvent } from '../src/main/web/notices';
 import { ToastHost } from '../src/renderer/src/components/Toast';
@@ -75,7 +75,8 @@ it('邮件主题和发件人只出现在未锁定的应用内横幅，系统只�
     uin: '10001',
     configId: 'source-a',
     kind: 'mail' as const,
-    ...MAIL_NOTICE,
+    title: '不应显示的主题',
+    body: '不应显示的发件人',
     banner: mailBannerCopy('项目周报', '林林'),
     mail: { folderId: 1, id: 'public' },
   };
@@ -90,13 +91,23 @@ it('邮件主题和发件人只出现在未锁定的应用内横幅，系统只�
   expect(browserShow.mock.lastCall?.[0]).not.toHaveProperty('banner');
   act(() => {
     useAppLock.setState({ locked: true });
-    deliver({ ...notice, mail: { folderId: 1, id: 'locked' } });
+    deliver({
+      ...notice,
+      title: '锁定后的主题',
+      body: '锁定后的正文',
+      mail: { folderId: 1, id: 'locked' },
+    });
   });
   expect(useToast.getState().toasts.at(-1)).toMatchObject({
     title: MAIL_NOTICE.title,
     summary: '',
   });
   expect(host.textContent).not.toContain('项目周报');
+  expect(host.textContent).not.toContain('锁定后的主题');
+  expect(browserShow).toHaveBeenLastCalledWith(
+    expect.objectContaining(MAIL_NOTICE),
+    expect.objectContaining({ mailId: 'locked', containsPrivateContent: false }),
+  );
 });
 
 it('已读事件只关闭当前账号和数据源中对应邮件的横幅', async () => {

@@ -340,14 +340,40 @@ html[data-theme='dark'] .weq-contact-card {
 
 .weq-contact-card
   .weq-contact-identity-body:not(:empty)
-  + .weq-contact-sections:has(.weq-profile-data-row),
+  + .weq-contact-sections:has(.weq-profile-data-row, .weq-profile-disclosure) {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+/* 把分区之间的 10px 留白放到上一分区底部：当上一分区以折叠区收尾时归零，
+   折叠区上下两条分割线保持对称（即使中间夹着空字段分区被隐藏也不失效）。 */
+.weq-contact-card .weq-contact-sections
+  > .weq-profile-section-block:not(:last-child):not(
+    .weq-profile-section-block--fields:not(
+      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure)
+    )
+  ) {
+  padding-bottom: 10px;
+}
+
+.weq-contact-card
+  .weq-contact-sections
+  > .weq-profile-section-block--fields:has(> .weq-profile-disclosure):not(
+    :has(> .weq-profile-disclosure ~ .weq-profile-row-slot:not(:empty))
+  ) {
+  padding-bottom: 0;
+}
+
 .weq-contact-card
   .weq-contact-sections
   > .weq-profile-section-block:not(
-    .weq-profile-section-block--fields:not(:has(.weq-profile-row-slot > *))
+    .weq-profile-section-block--fields:not(
+      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure)
+    )
   )
   ~ .weq-profile-section-block {
-  margin-top: 10px;
+  margin-top: 0;
   padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
 }
@@ -356,6 +382,24 @@ html[data-theme='dark'] .weq-contact-card {
   /* 吸底操作条会盖住滚动区末尾：给正文留出与操作条等高的余量，
      最后一行能完整滚到条上方，而不是被切掉半行。 */
   padding-bottom: 8px;
+}
+
+.weq-contact-card
+  .weq-contact-sections:not(
+    :has(.weq-profile-data-row, .weq-profile-disclosure, .weq-profile-tech, .weq-empty-state)
+  ) {
+  display: none;
+}
+
+.weq-contact-card
+  .weq-contact-sections:has(
+    .weq-profile-data-row,
+    .weq-profile-disclosure,
+    .weq-profile-tech,
+    .weq-empty-state
+  )
+  + .weq-empty-state {
+  display: none;
 }
 
 .weq-contact-card .weq-profile-section-head > .weq-profile-subtitle {

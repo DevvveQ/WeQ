@@ -146,9 +146,11 @@ async function main(): Promise<void> {
     dataRoot: DATA_DIR,
     platform: 'web',
     version: VERSION,
-    bannerEnabled: () =>
-      getAppContext().bootstrap?.userConfig.getSettings().notificationEvents.officialAnnouncement
-        .banner ?? true,
+    bannerEnabled: () => {
+      const notice =
+        getAppContext().bootstrap?.userConfig.getSettings().notificationEvents.officialAnnouncement;
+      return notice ? notice.banner || notice.system : true;
+    },
   });
   void import('@weq/desktop/main/data_saver')
     .then(async ({ refreshTransferPolicy }) => {

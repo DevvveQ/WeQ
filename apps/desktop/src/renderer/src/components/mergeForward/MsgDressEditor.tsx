@@ -29,6 +29,7 @@ import { closeFromScrim } from '../../im-template/template/modalUtils';
 import { cn } from '../../im-template/template/classNames';
 import { QqMessageContent } from '../QqMessageContent';
 import { QqAvatar } from '../QqAvatar';
+import { AvatarPendantImage } from '../AvatarPendantImage';
 import { useMsgDecoration } from '../../hooks/useMsgDecoration';
 import { useBubbleFontFx } from '../../hooks/useBubbleFontFx';
 import { segsToRenderElements, type MfDecoration, type MfSeg } from './model';
@@ -92,7 +93,7 @@ function DressPreview({
     >
       <div className="weq-forward-avatar weq-mf-dress-preview-avatar">
         <QqAvatar uin={uin} size={40} className="weq-mf-avatar-img" />
-        <span className="weq-avatar-pendant-img" aria-hidden />
+        <AvatarPendantImage widget={msgDec.widget} />
       </div>
       <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
         <QqMessageContent

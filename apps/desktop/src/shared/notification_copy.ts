@@ -10,6 +10,7 @@ export function notificationInlineText(value: string, limit: number): string {
 export const PRIVATE_MESSAGE_NOTICE = { title: 'WeQ', body: '收到新消息' };
 export const PRIVATE_RECALL_NOTICE = { title: 'WeQ', body: '有一条消息被撤回' };
 export const PRIVATE_POKE_NOTICE = { title: 'WeQ', body: '有人戳了戳你' };
+export const PRIVATE_REACTION_NOTICE = { title: 'WeQ', body: '有人回应了你的消息' };
 export const PRIVATE_INPUT_STATUS_NOTICE = { title: 'WeQ', body: '收到新提醒' };
 export const MAIL_NOTICE = { title: 'QQ 邮箱收到新邮件', body: '' };
 
@@ -23,7 +24,7 @@ export function mailNotificationKey(uin: string, configId: string, id: string): 
 
 const chatNotices = new Set<NotificationEvent>(
   NOTIFICATION_GROUPS.flatMap(({ id, events }) =>
-    id === 'app' || id === 'activity' ? [] : [...events],
+    id === 'ordinary' || id === 'important' ? [...events] : [],
   ),
 );
 
@@ -31,6 +32,7 @@ export function privateToastCopy(event: NotificationEvent) {
   if (event === 'mail') return MAIL_NOTICE;
   if (event === 'recall') return PRIVATE_RECALL_NOTICE;
   if (event === 'poke') return PRIVATE_POKE_NOTICE;
+  if (event === 'reaction') return PRIVATE_REACTION_NOTICE;
   if (event === 'inputStatus') return PRIVATE_INPUT_STATUS_NOTICE;
   if (event === 'contact') return { title: 'WeQ', body: '有新的好友或群通知' };
   if (event === 'assistantReply') return { title: 'WeQ', body: '收到新回复' };

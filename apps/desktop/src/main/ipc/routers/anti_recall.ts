@@ -52,7 +52,9 @@ export async function sharedAntiRecallStatus(refreshDatabase = true): Promise<An
   return {
     settingsRevision: config.sharedPreferenceRevision(),
     enabled: value.enabled ?? false,
-    recallTip: value.recallTip ?? false,
+    recallTip: value.recallTip ?? DEFAULT_ANTI_RECALL_CONFIG.recallTip ?? false,
+    exemptSelfRecall:
+      value.exemptSelfRecall ?? DEFAULT_ANTI_RECALL_CONFIG.exemptSelfRecall ?? false,
     mode: value.mode ?? DEFAULT_ANTI_RECALL_CONFIG.mode,
     method: value.method ?? 'database',
     notifyEnabled: banner || system,
@@ -143,8 +145,14 @@ export const antiRecallSettingsProcedures = {
       if (input.targets) assertAccountBinding(input);
       if (input.enabled !== undefined) {
         const owner = requireBootstrap().userConfig;
+        const currentRecall = owner.getSettings().notificationEvents.recall;
+        const nextRecall = input.enabled
+          ? currentRecall.banner || currentRecall.system
+            ? currentRecall
+            : { system: true }
+          : { banner: false, system: false };
         const policy = owner.setSettings({
-          notificationEvents: { recall: { system: input.enabled } },
+          notificationEvents: { recall: nextRecall },
         }).notificationEvents.recall;
         input.enabled = policy.banner || policy.system;
       }
@@ -171,6 +179,7 @@ export const antiRecallRouter = router({
     .input(
       z.object({
         recallTip: z.boolean().optional(),
+        exemptSelfRecall: z.boolean().optional(),
         action: z.enum(['install', 'remove']),
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1),
@@ -184,6 +193,7 @@ export const antiRecallRouter = router({
         input.action,
         input.expectedRevision,
         input.recallTip,
+        input.exemptSelfRecall,
       );
     }),
 

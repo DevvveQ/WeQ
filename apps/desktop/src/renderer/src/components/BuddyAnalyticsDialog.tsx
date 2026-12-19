@@ -275,7 +275,9 @@ export function BuddyAnalyticsDialog({
           target={{ identity: data.peer?.uid || peerUid, uin: data.peer?.uin, name: peerName }}
         >
           <Avatar name={peerName} avatarUrl={avatarUrl(data.peer?.uin)} />
-          <strong>{peerName}</strong>
+          <span className="sr-only" data-privacy-sensitive>
+            {peerName}
+          </span>
         </ProfileAvatar>
         <div className="ba-hero-info">
           <span>

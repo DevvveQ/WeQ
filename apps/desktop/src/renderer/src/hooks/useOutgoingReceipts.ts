@@ -20,9 +20,11 @@ export function useOutgoingReceipts<A extends Pending, B extends Pending, C exte
 ) {
   const channel = useRef('');
   const pending = useRef(new Map<string, string>());
+  const operations = useRef(new Map<string, string>());
   useEffect(() => {
-    if (!IS_WEB) return;
     pending.current.clear();
+    operations.current.clear();
+    if (!IS_WEB) return;
     channel.current = newOutgoingRequestId();
     let active = true;
     const subscription = client.account.outgoing.onReceived.subscribe(
@@ -48,6 +50,7 @@ export function useOutgoingReceipts<A extends Pending, B extends Pending, C exte
     return () => {
       active = false;
       pending.current.clear();
+      operations.current.clear();
       subscription.unsubscribe();
     };
   }, [scope, setMessages, setArks, setForwards]);
@@ -61,12 +64,24 @@ export function useOutgoingReceipts<A extends Pending, B extends Pending, C exte
     for (const [token, id] of pending.current) if (!ids.has(id)) pending.current.delete(token);
   }, [messages, arks, forwards]);
 
-  return useCallback((id: string) => {
-    if (!IS_WEB) return {};
-    for (const [token, previous] of pending.current)
-      if (previous === id) pending.current.delete(token);
-    const token = newOutgoingRequestId();
-    pending.current.set(token, id);
-    return { outgoingReceipt: { channel: channel.current, token } };
-  }, []);
+  const receipt = useCallback(
+    (id: string) => {
+      const operation = newOutgoingRequestId();
+      operations.current.set(id, operation);
+      while (operations.current.size > 512)
+        operations.current.delete(operations.current.keys().next().value!);
+      if (!IS_WEB) return { outgoingId: operation, outgoingScope: scope };
+      for (const [token, previous] of pending.current)
+        if (previous === id) pending.current.delete(token);
+      const token = newOutgoingRequestId();
+      pending.current.set(token, id);
+      return {
+        outgoingId: operation,
+        outgoingScope: scope,
+        outgoingReceipt: { channel: channel.current, token },
+      };
+    },
+    [scope],
+  );
+  return Object.assign(receipt, { operation: (id: string) => operations.current.get(id) });
 }

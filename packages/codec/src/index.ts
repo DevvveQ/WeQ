@@ -16,6 +16,12 @@ export {
   type PokeParties,
   type PokePartiesInput,
 } from './domain/msg/poke_event';
+export {
+  ANTI_RECALL_INTERCEPT_TIP_TEXTS,
+  isAntiRecallInterceptTipData,
+  isAntiRecallInterceptTipPreview,
+  type AntiRecallInterceptTipPayload,
+} from './domain/msg/anti_recall_tip';
 
 // Wire schemas are intentionally NOT re-exported wholesale here — import them
 // directly from `@weq/codec/proto/<area>/<table>` so the import path stays

@@ -1,11 +1,11 @@
 /**
- * 设置 → 消息发送 →「隐藏正在输入状态」。
+ * 设置 → 消息发送 →「发送正在输入状态」。
  *
- * 语义是「默认向对方展示输入状态，按需隐藏」：
+ * 语义是「默认不向对方发送输入状态，按需开启」：
  *   • 启用范围：关闭 / 按会话勾选 / 永久全选；
  *   • 按会话勾选时显示数量摘要，点击「编辑会话」打开私聊选择工具。
  *
- * 私聊输入框不再有单会话开关按钮，添加 / 移除隐藏会话都在这里完成。
+ * 私聊输入框不再有单会话开关按钮，添加 / 移除发送会话都在这里完成。
  */
 
 import { NumericText } from '../NumericText';
@@ -108,13 +108,13 @@ export function TypingStatusSettingsCard() {
   const savedIds = useMemo(() => {
     if (!accountUin || !accountConfigId) return new Set<string>();
     return new Set(
-      (query.data?.hidden ?? [])
+      (query.data?.allowed ?? [])
         .filter(
           (item) => item.accountUin === accountUin && item.accountConfigId === accountConfigId,
         )
         .map((item) => item.uid),
     );
-  }, [query.data?.hidden, accountUin, accountConfigId]);
+  }, [query.data?.allowed, accountUin, accountConfigId]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -134,7 +134,7 @@ export function TypingStatusSettingsCard() {
       uid,
       name:
         byId.get(uid)?.name ??
-        query.data?.hidden.find(
+        query.data?.allowed.find(
           (item) =>
             item.accountUin === accountUin &&
             item.accountConfigId === accountConfigId &&
@@ -142,7 +142,7 @@ export function TypingStatusSettingsCard() {
         )?.name ??
         uid,
     }));
-    await preferences.setHidden(add, {
+    await preferences.setAllowed(add, {
       expectedAccountUin: accountUin,
       expectedAccountConfigId: accountConfigId,
     });
@@ -150,7 +150,7 @@ export function TypingStatusSettingsCard() {
 
   return (
     <div className="weq-typing-settings">
-      <Card title="隐藏正在输入状态" settingId="typing-status" icon={<Keyboard size={15} />}>
+      <Card title="发送正在输入状态" settingId="typing-status" icon={<Keyboard size={15} />}>
         {query.error ? (
           <QueryError
             message={query.error.message}
@@ -163,14 +163,14 @@ export function TypingStatusSettingsCard() {
           label="启用范围"
           desc={
             mode === 'all'
-              ? '所有私聊都不再向对方展示正在输入状态。'
+              ? '所有私聊都向对方发送正在输入状态。'
               : mode === 'selected'
-                ? '只隐藏已选择的会话，其他会话仍展示正在输入状态。'
-                : '默认向对方展示正在输入状态。'
+                ? '只向已选择的会话发送正在输入状态，其他会话不发送。'
+                : '默认不向对方发送正在输入状态。'
           }
           control={
             <SegmentedControl
-              label="隐藏正在输入状态启用范围"
+              label="发送正在输入状态启用范围"
               value={mode}
               options={MODE_OPTIONS}
               disabled={disabled || query.isLoading}
@@ -179,13 +179,13 @@ export function TypingStatusSettingsCard() {
           }
         />
         {mode === 'selected' ? (
-          <div data-setting-id="typing-status-hidden">
+          <div data-setting-id="typing-status-allowed">
             <Row
-              label="隐藏正在输入状态的会话"
+              label="发送正在输入状态的会话"
               indent
               desc={
                 !accountUin || !accountConfigId ? (
-                  '当前没有打开的账号，暂时无法编辑隐藏会话。'
+                  '当前没有打开的账号，暂时无法编辑发送会话。'
                 ) : (
                   <NumericText>{`已选择 ${savedIds.size} 个会话。`}</NumericText>
                 )
@@ -195,7 +195,7 @@ export function TypingStatusSettingsCard() {
                   type="button"
                   className="weq-set-btn"
                   disabled={unavailable}
-                  aria-label="编辑隐藏正在输入状态的会话"
+                  aria-label="编辑发送正在输入状态的会话"
                   onClick={() => {
                     setSelected(new Set(savedIds));
                     setEditorSource(sourceKey);
@@ -216,7 +216,7 @@ export function TypingStatusSettingsCard() {
       </Card>
       {editing ? (
         <ToolSurface
-          title="隐藏正在输入状态的会话"
+          title="发送正在输入状态的会话"
           presentation="modal"
           draft={dirty ? [...selected].sort() : null}
           busy={preferences.busy}
@@ -225,7 +225,7 @@ export function TypingStatusSettingsCard() {
           {(requestClose) => (
             <div className="weq-typing-settings-tool">
               <PageShell
-                title="隐藏正在输入状态的会话"
+                title="发送正在输入状态的会话"
                 onClose={requestClose}
                 actions={
                   <button
@@ -254,7 +254,7 @@ export function TypingStatusSettingsCard() {
                       loading={conversations.isLoading}
                       selected={selected}
                       onChange={setSelected}
-                      emptyText="暂无可隐藏的私聊会话"
+                      emptyText="暂无可选择的私聊会话"
                     />
                   </fieldset>
                 </div>

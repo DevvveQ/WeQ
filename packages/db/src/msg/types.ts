@@ -98,6 +98,11 @@ export interface GroupMsg {
   msgRandom?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
+  /**
+   * 群聊 `total_seq` 同步水位占位空壳（`40011=1, 40012=1, 40041=2, 40009=1, 40800 IS NULL, 40900 IS NULL`）。
+   * QQ 用于垫平本地 `MAX(40008)`，不是已删除或撤回的聊天消息。
+   */
+  syncPlaceholder?: boolean;
 }
 
 /**

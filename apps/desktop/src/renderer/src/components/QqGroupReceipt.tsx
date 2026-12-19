@@ -129,7 +129,9 @@ function GroupReceiptDialog({
         <div className="weq-group-receipt-dialog-header">
           <div className="weq-group-receipt-dialog-title-block">
             <span className="weq-group-receipt-dialog-tag">群收款</span>
-            <span className="weq-group-receipt-dialog-title">{title || '收款'}</span>
+            {title && title !== '群收款' ? (
+              <span className="weq-group-receipt-dialog-title">{title}</span>
+            ) : null}
           </div>
           <button className="weq-group-receipt-dialog-close" onClick={onClose} aria-label="关闭">
             <X size={16} />
@@ -239,7 +241,9 @@ export function QqGroupReceipt({
             </div>
           </div>
         </div>
-        <div className="weq-group-receipt-footer">{subTitle || '群收款'}</div>
+        {subTitle && subTitle !== (title || '群收款') ? (
+          <div className="weq-group-receipt-footer">{subTitle}</div>
+        ) : null}
       </div>
 
       {showDialog && groupCode && (

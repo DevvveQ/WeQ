@@ -5,7 +5,7 @@ import {
   qqCapabilityAllowsOnline,
 } from '../common/qq_capability_mode';
 import { createHash, randomUUID } from 'node:crypto';
-import { isDefaultModelSelection } from '@weq/agentlab';
+import { isDefaultModelSelection, migrateLegacyAgentLab } from '@weq/agentlab';
 import {
   existsSync,
   lstatSync,
@@ -829,6 +829,12 @@ function configPlan(
             ? local.externalChatpic.dir
             : '',
       });
+      settings.callRecording = merge(settings.callRecording, {
+        dir:
+          record(local.callRecording) && typeof local.callRecording.dir === 'string'
+            ? local.callRecording.dir
+            : null,
+      });
     }
   }
   if (api) {
@@ -966,13 +972,25 @@ function configPlan(
           return [[key, incoming]];
         }),
       );
+      // 备份里可能是旧版内嵌 models 的 providers，先迁移成拆分后的 providers + models。
+      const migrated = migrateLegacyAgentLab({
+        providers: value.agentLab.providers,
+        models: value.agentLab.models,
+      });
       settings.agentLab = {
         providers: mergeRows(
           previous.providers,
-          value.agentLab.providers,
+          migrated.providers,
           choice.conflict,
           skipped,
           'api:llm',
+        ),
+        models: mergeRows(
+          Array.isArray(previous.models) ? previous.models : [],
+          migrated.models,
+          choice.conflict,
+          skipped,
+          'api:llm-model',
         ),
         ...(defaultModel !== undefined ? { defaultModel } : {}),
         ...(defaultVisionModel !== undefined ? { defaultVisionModel } : {}),
@@ -985,6 +1003,15 @@ function configPlan(
         skipped.push('api:llm-default-vision');
       if (value.agentLab.defaultEmbeddingModel !== undefined && preserveEmbedding)
         skipped.push('api:llm-default-embedding');
+    }
+    if (value.imageProviders !== undefined) {
+      settings.imageProviders = mergeRows(
+        Array.isArray(base.imageProviders) ? base.imageProviders : [],
+        value.imageProviders,
+        choice.conflict,
+        skipped,
+        'api:image',
+      );
     }
     if (value.ttsProviders !== undefined) {
       settings.voiceTranscribe = merge(base.voiceTranscribe, {
@@ -1477,7 +1504,7 @@ function prepare(
     const previous = config ?? currentConfig;
     const settings = record(previous.settings) ? previous.settings : {};
     const typing = record(settings.typingStatus) ? settings.typingStatus : {};
-    const hidden = Array.isArray(typing.hidden) ? typing.hidden : [];
+    const allowed = Array.isArray(typing.allowed) ? typing.allowed : [];
     config = {
       ...previous,
       settingsRevision: Math.max(Date.now(), Number(currentConfig.settingsRevision ?? 0) + 1),
@@ -1485,8 +1512,8 @@ function prepare(
         ...settings,
         typingStatus: {
           ...typing,
-          hidden: [
-            ...hidden.filter(
+          allowed: [
+            ...allowed.filter(
               (item) => !record(item) || !typingByScope.has(String(item.accountConfigId)),
             ),
             ...[...typingByScope.values()].flat(),
@@ -1540,34 +1567,38 @@ function prepare(
     const settings = record(existingConfig?.settings) ? existingConfig.settings : {};
     const agent = record(settings.agentLab) ? settings.agentLab : {};
     const voice = record(settings.voiceTranscribe) ? settings.voiceTranscribe : {};
-    const providers = Array.isArray(agent.providers) ? agent.providers.filter(record) : [];
+    const migratedAgent = migrateLegacyAgentLab({
+      providers: agent.providers,
+      models: agent.models,
+    });
+    const providers = migratedAgent.providers.filter(record);
+    const models = migratedAgent.models.filter(record);
     const providerIds = new Set(providers.map((provider) => provider.id));
     const ttsIds = new Set(
       Array.isArray(voice.ttsProviders)
         ? voice.ttsProviders.filter(record).map((provider) => provider.id)
         : [],
     );
-    const missingModel = (selection: unknown, capability = 'chat') => {
+    const missingModel = (
+      selection: unknown,
+      capability: 'chat' | 'embedding' | 'vision' = 'chat',
+    ) => {
       const inherited = isDefaultModelSelection(selection);
       const ref = inherited ? agent.defaultModel : selection;
       if (
         !record(ref) ||
+        typeof ref.providerId !== 'string' ||
         !providerIds.has(ref.providerId) ||
         typeof ref.model !== 'string' ||
         !ref.model.trim()
       )
         return true;
-      if (!inherited) return false;
-      const provider = providers.find((provider) => provider.id === ref.providerId);
-      return (
-        !Array.isArray(provider?.models) ||
-        !provider.models.some(
-          (model) =>
-            record(model) &&
-            model.id === ref.model &&
-            (!Array.isArray(model.capabilities) ||
-              (model.capabilities.includes('chat') && model.capabilities.includes(capability))),
-        )
+      return !models.some(
+        (model) =>
+          model.providerId === ref.providerId &&
+          model.id === ref.model &&
+          (!Array.isArray(model.capabilities) ||
+            (model.capabilities.includes('chat') && model.capabilities.includes(capability))),
       );
     };
     if (bundle.files.some((file) => file.path === 'settings/app.json')) {

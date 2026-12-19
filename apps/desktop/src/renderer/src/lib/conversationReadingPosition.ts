@@ -89,9 +89,10 @@ export function restoreReadingPosition(
   )
     return;
   if (timelineViewport(scroll)?.restore(position, options)) return;
-  const anchor = Array.from(scroll.querySelectorAll<HTMLElement>(TIMELINE_MESSAGE_SELECTOR)).find(
-    (row) => row.dataset.messageId === position.anchorId,
-  );
+  const anchor =
+    position.anchorId !== undefined
+      ? messageElement(scroll, position.anchorId, TIMELINE_MESSAGE_SELECTOR)
+      : undefined;
   scroll.scrollTop = anchor
     ? scroll.scrollTop +
       (position.alignToEnd

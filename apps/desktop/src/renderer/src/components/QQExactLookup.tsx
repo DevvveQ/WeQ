@@ -74,7 +74,7 @@ function QQExactLookupBody({
               autoFocus
               inputMode="numeric"
               className="weq-set-input weq-number weq-number-inherit"
-              placeholder={kind === 'group' ? '输入群号' : '输入 QQ 号'}
+              placeholder="请输入数字号码"
               autoComplete="off"
               maxLength={10}
               required

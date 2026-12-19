@@ -130,7 +130,7 @@ export const INTENT_TUNING = {
   },
   apiTimeoutSeconds: {
     group: 'advanced',
-    label: 'API 请求超时（秒）',
+    label: '意图感知 API 请求超时（秒）',
     default: 30,
     min: 5,
     max: 120,
@@ -159,7 +159,7 @@ export const INTENT_TUNING = {
   },
   apiCooldownSeconds: {
     group: 'advanced',
-    label: 'API 失败冷却（秒）',
+    label: '意图感知 API 失败冷却（秒）',
     default: 30,
     min: 0,
     max: 300,

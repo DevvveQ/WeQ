@@ -7,7 +7,7 @@ import { activateProfile } from '../lib/profileClick';
  * `requests` 是已经取好的申请列表。
  */
 import { ArrowLeft, RefreshCw } from 'lucide-react';
-import { useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { sharedGroupConversation } from './ark/groupShareCard';
 import { cn } from '../im-template/template/classNames';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
@@ -22,11 +22,13 @@ import { displayUserName } from '../im-template/template/user';
 import { PageShell } from './PageShell';
 import { RequestActions } from './qq-actions/RequestActions';
 import { useNoticeOperations } from './qq-actions/RequestActions.shared';
-import { withQQAccountScope } from './qq-actions/shared.shared';
+import { useQQAction, withQQAccountScope } from './qq-actions/shared.shared';
 import {
   bindNoticeOperations,
   formatNoticeTimestamp,
+  friendNoticeSourceText,
   latestNormalNoticeSequence,
+  visibleFriendNoticeMessage,
   type GroupNoticeInbox,
   type NoticeInbox,
   type NoticeOperation,
@@ -64,21 +66,64 @@ type NoticeGroupProfileHandler = (
  * 好友通知面板：固定标题 + 可滚动列表。
  * 待处理申请直接在卡片内操作，其他通知仅展示。
  */
+type FollowupErrorEntry = {
+  key: string;
+  noticeId?: string;
+  uid: string;
+  message: string;
+};
+
+function requestFollowupKey(operation: NoticeOperation): string {
+  return operation.noticeId || `${operation.kind}:${operation.token}`;
+}
+
+function findOperationFollowupError(
+  errors: readonly FollowupErrorEntry[],
+  operation: NoticeOperation,
+): string {
+  const key = requestFollowupKey(operation);
+  return errors.find((entry) => entry.key === key)?.message ?? '';
+}
+
+function findFriendCardFollowupError(
+  errors: readonly FollowupErrorEntry[],
+  request: ContactRequest,
+): string {
+  const exact = errors.find((entry) => entry.noticeId && entry.noticeId === request.id);
+  if (exact) return exact.message;
+  if (request.direction !== 'incoming' || request.status !== 'accepted') return '';
+  return (
+    errors.find((entry) => !entry.noticeId && entry.uid && entry.uid === request.user.id)
+      ?.message ?? ''
+  );
+}
+
 function ContactNoticeDialogBody({
   open,
   requests,
   onlineInbox,
   onClose,
   onOpenProfile,
+  onOpenGroupProfile,
 }: {
   open: boolean;
   requests: ContactRequest[];
   onlineInbox?: NoticeInbox;
   onClose: () => void;
   onOpenProfile?: NoticeProfileHandler;
+  onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
   const fallbackInbox = useNoticeOperations(false, open && !onlineInbox);
   const inbox = onlineInbox ?? fallbackInbox;
+  const requestAction = useQQAction('request-action:friend');
+  const [followupErrors, setFollowupErrors] = useState<FollowupErrorEntry[]>([]);
+  const recordFollowupError = (operation: NoticeOperation, message: string) => {
+    const key = requestFollowupKey(operation);
+    setFollowupErrors((previous) => [
+      ...previous.filter((entry) => entry.key !== key),
+      { key, noticeId: operation.noticeId, uid: operation.uid, message },
+    ]);
+  };
   const panel = useRef<HTMLElement>(null);
   // 手机返回由 shell 的来源快照负责，避免 onClose 再次进入同一个返回栈。
   useSurfaceEscape(panel, onClose, open, false, false);
@@ -114,7 +159,14 @@ function ContactNoticeDialogBody({
           ) : (
             cards.map(({ notice: request, operation }) => {
               const badge = FRIEND_STATE_LABEL[request.status];
-              const fields = splitNoticeMessage(request.message || '请求添加对方为好友');
+              const message = visibleFriendNoticeMessage(request);
+              const fields = message ? splitNoticeMessage(message) : [];
+              const source = request.source?.trim() ?? '';
+              const sourceGroup = request.sourceGroup?.id ? request.sourceGroup : null;
+              const sourceText = friendNoticeSourceText(request);
+              const followupError = operation
+                ? findOperationFollowupError(followupErrors, operation)
+                : findFriendCardFollowupError(followupErrors, request);
               return (
                 <article
                   className={cn('notice-card', 'notice-card-request', badge?.tone)}
@@ -131,14 +183,35 @@ function ContactNoticeDialogBody({
                             : '正在验证你的邀请'}
                       </span>
                     </p>
-                    <dl className="notice-fields">
-                      {fields.map((field) => (
-                        <div className="notice-field" key={`${field.label ?? ''}${field.value}`}>
-                          <dt>{field.label || '留言'}</dt>
-                          <dd title={field.value}>{field.value}</dd>
-                        </div>
-                      ))}
-                    </dl>
+                    {fields.length > 0 || sourceText ? (
+                      <dl className="notice-fields">
+                        {fields.map((field) => (
+                          <div className="notice-field" key={`${field.label ?? ''}${field.value}`}>
+                            <dt>{field.label || '留言'}</dt>
+                            <dd title={field.value}>{field.value}</dd>
+                          </div>
+                        ))}
+                        {sourceText ? (
+                          <div className="notice-field">
+                            <dt>来源</dt>
+                            <dd title={sourceText}>
+                              {sourceGroup ? (
+                                <>
+                                  {source ? `${source} · ` : null}
+                                  <NoticeGroupName
+                                    code={sourceGroup.id}
+                                    name={sourceGroup.name || sourceGroup.id}
+                                    onOpenGroupProfile={onOpenGroupProfile}
+                                  />
+                                </>
+                              ) : (
+                                source
+                              )}
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    ) : null}
                   </div>
                   <div className="notice-meta">
                     {badge ? (
@@ -154,7 +227,17 @@ function ContactNoticeDialogBody({
                     <RequestActions
                       key={`${operation.kind}:${operation.noticeId ?? operation.token}`}
                       operation={operation}
+                      action={requestAction}
+                      followupError={followupError}
+                      onFollowupError={(message) => recordFollowupError(operation, message)}
                     />
+                  )}
+                  {open && !operation && followupError && (
+                    <div className="notice-request-actions">
+                      <p className="weq-qq-write-result" role="alert">
+                        {followupError}
+                      </p>
+                    </div>
                   )}
                   {operation?.kind === 'doubtFriend' && (
                     <div className="notice-doubt-mark" title="可疑好友申请" />
@@ -168,6 +251,9 @@ function ContactNoticeDialogBody({
               <OnlineRequestCard
                 key={`${operation.kind}:${operation.noticeId ?? operation.token}`}
                 operation={operation}
+                action={requestAction}
+                followupError={findOperationFollowupError(followupErrors, operation)}
+                onFollowupError={(message) => recordFollowupError(operation, message)}
                 onOpenProfile={onOpenProfile}
               />
             ))}
@@ -238,6 +324,7 @@ function GroupNoticeDialogBody({
 }) {
   const fallbackInbox = useNoticeOperations(true, open && !onlineInbox);
   const inbox = onlineInbox ?? fallbackInbox;
+  const requestAction = useQQAction('request-action:group');
   const panel = useRef<HTMLElement>(null);
   useSurfaceEscape(panel, onClose, open, false, false);
   const { cards, remaining } = bindNoticeOperations(requests, inbox.operations);
@@ -366,6 +453,7 @@ function GroupNoticeDialogBody({
                     <RequestActions
                       key={`${operation.kind}:${operation.noticeId ?? operation.token}`}
                       operation={operation}
+                      action={requestAction}
                     />
                   )}
                   {request.isDoubt ? <div className={cn('notice-doubt-mark')} /> : null}
@@ -378,6 +466,7 @@ function GroupNoticeDialogBody({
               <OnlineRequestCard
                 key={`${operation.kind}:${operation.noticeId ?? operation.token}`}
                 operation={operation}
+                action={requestAction}
                 onOpenProfile={onOpenProfile}
                 onOpenGroupProfile={onOpenGroupProfile}
               />
@@ -409,10 +498,16 @@ function GroupNoticeDialogBody({
 /** 在线收件箱里的新申请尚未同步进本地通知库时，也使用相同卡片。 */
 function OnlineRequestCard({
   operation,
+  action,
+  followupError,
+  onFollowupError,
   onOpenProfile,
   onOpenGroupProfile,
 }: {
   operation: NoticeOperation;
+  action?: ReturnType<typeof useQQAction>;
+  followupError?: string;
+  onFollowupError?: (message: string) => void;
   onOpenProfile?: NoticeProfileHandler;
   onOpenGroupProfile?: NoticeGroupProfileHandler;
 }) {
@@ -453,7 +548,12 @@ function OnlineRequestCard({
       <div className="notice-meta">
         <em className="notice-state is-pending">待处理</em>
       </div>
-      <RequestActions operation={operation} />
+      <RequestActions
+        operation={operation}
+        action={action}
+        followupError={followupError}
+        onFollowupError={onFollowupError}
+      />
       {(operation.kind === 'doubtFriend' || operation.kind === 'filteredGroup') && (
         <div className="notice-doubt-mark" />
       )}

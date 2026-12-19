@@ -232,3 +232,69 @@ describe('发送状态', () => {
     expect(bubble('sent', true)).not.toContain('weq-msg-dismiss-unsent');
   });
 });
+
+describe('群精华与群待办合并标记行', () => {
+  const demo = createTemplateDemoData();
+  const baseGroup = demo.conversations.find((item) => item.type === 'group')!;
+  const msg = { ...demo.messages[0]!, msgSeq: '54361' };
+  function renderGroupBubble(
+    essenceSeqs?: string[],
+    todoStates?: Record<string, 'active' | 'completed'>,
+    setEmojiList?: (typeof msg)['setEmojiList'],
+  ) {
+    return renderToStaticMarkup(
+      createElement(MessageBubble, {
+        message: setEmojiList ? { ...msg, setEmojiList } : msg,
+        conversation: {
+          ...baseGroup,
+          group: { ...baseGroup.group, essenceSeqs, todoStates },
+        },
+        sender: demo.user,
+        mine: false,
+        senderName: '测试用户',
+        onContextMenu: () => {},
+        onLongPress: () => {},
+      }),
+    );
+  }
+
+  it('同时命中精华、待办与贴表情时并排放在同一条 .weq-msg-meta-chips 行里', () => {
+    const html = renderGroupBubble(['54361'], { '54361': 'active' }, [
+      { emojiId: '76', emojiType: 1, setNum: 2, isSelfSet: false },
+    ]);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const rows = doc.querySelectorAll('.weq-msg-meta-chips');
+    expect(rows).toHaveLength(1);
+    const pills = [...rows[0]!.querySelectorAll('.weq-msg-meta-pill')];
+    expect(pills.map((el) => el.textContent)).toEqual(['精华', '待办']);
+    expect(pills[1]!.classList.contains('is-completed')).toBe(false);
+    expect(rows[0]!.querySelector('.msg-reactions .msg-reaction')).not.toBeNull();
+    expect(rows[0]!.firstElementChild?.classList.contains('weq-msg-essence-badge')).toBe(true);
+    expect(rows[0]!.lastElementChild?.classList.contains('msg-reactions')).toBe(true);
+  });
+
+  it('已完成待办显示「已完成的待办」且带 .is-completed', () => {
+    const html = renderGroupBubble([], { '54361': 'completed' });
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const pill = doc.querySelector('.weq-msg-meta-chips .weq-msg-todo-badge');
+    expect(pill?.textContent).toBe('已完成的待办');
+    expect(pill?.classList.contains('is-completed')).toBe(true);
+  });
+
+  it('未命中序号或私聊时不渲染标记行', () => {
+    expect(renderGroupBubble(['999'], { '888': 'active' })).not.toContain('weq-msg-meta-chips');
+    const direct = demo.conversations.find((item) => item.type === 'direct')!;
+    const html = renderToStaticMarkup(
+      createElement(MessageBubble, {
+        message: msg,
+        conversation: direct,
+        sender: demo.user,
+        mine: false,
+        senderName: '测试用户',
+        onContextMenu: () => {},
+        onLongPress: () => {},
+      }),
+    );
+    expect(html).not.toContain('weq-msg-meta-chips');
+  });
+});

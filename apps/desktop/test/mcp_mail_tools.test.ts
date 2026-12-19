@@ -130,3 +130,70 @@ it('reads without marking, projects only requested HTTPS links, and downloads on
     await client.close();
   }
 });
+
+it('已读邮件自动取完整正文，未读预览给出 allowMarkRead 的下一步提示', async () => {
+  const summary = {
+    id: 'm-read',
+    folderId: 1,
+    subject: '已读邮件',
+    sender: { email: 'service@example.test', name: 'Service' },
+    time: 123,
+    unread: false,
+    hasAttachments: false,
+    to: [],
+  };
+  const preview = vi.fn(async (mailId: string) =>
+    mailId === 'm-read'
+      ? { ...summary, id: mailId, bodyAvailable: false, html: '', attachments: [] }
+      : {
+          ...summary,
+          id: mailId,
+          unread: true,
+          bodyAvailable: false,
+          html: '',
+          attachments: [],
+        },
+  );
+  const read = vi.fn(async (mailId: string) => ({
+    ...summary,
+    id: mailId,
+    unread: false,
+    html: '<p>完整正文</p>',
+    attachments: [],
+  }));
+  fake.services = { mail: { preview, read } };
+  const token = 'mcp-fixture-token';
+  const port = await startMcpServer({ port: 0, token });
+  const base = `http://127.0.0.1:${port}`;
+  const client = new Client({ name: 'mail-guidance-test', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(base), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const call = async (args: Record<string, unknown>) => {
+    const result = await client.callTool({ name: 'get_mail_message', arguments: args });
+    expect(result.isError).toBeFalsy();
+    return JSON.parse(((result.content as Array<{ text: string }>)[0] ?? { text: 'null' }).text);
+  };
+  try {
+    const readBody = await call({ id: 'm-read' });
+    expect(preview).toHaveBeenCalledWith('m-read', expect.any(AbortSignal));
+    expect(read).toHaveBeenCalledWith('m-read', expect.any(AbortSignal), false);
+    expect(readBody.bodyAvailable).toBe(true);
+    expect(readBody.text).toContain('完整正文');
+    expect(readBody.bodyUnavailableReason).toBeUndefined();
+
+    const unread = await call({ id: 'm-unread' });
+    expect(read).not.toHaveBeenCalledWith('m-unread', expect.anything(), expect.anything());
+    expect(unread.bodyAvailable).toBe(false);
+    expect(unread.bodyUnavailableReason).toBe('unreadPreview');
+    expect(unread.hint).toContain('allowMarkRead:true');
+    expect(unread.nextAction).toEqual({
+      tool: 'get_mail_message',
+      arguments: { id: 'm-unread', allowMarkRead: true },
+    });
+  } finally {
+    await client.close();
+  }
+});

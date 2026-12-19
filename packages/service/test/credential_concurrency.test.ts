@@ -46,6 +46,22 @@ describe('account Web credential concurrency and invalidation', () => {
     ]);
   });
 
+  it('shares one in-flight pt_login read for online ti.qq.com', async () => {
+    const pending = deferred<ReturnType<typeof result>>();
+    const nt = native({ ptFetchPskey: vi.fn(() => pending.promise) });
+    const first = new WebCredentialProvider(nt, '10001', () => 42);
+    const second = new WebCredentialProvider(nt, '10001', () => 42);
+    const requests = [first.forDomain('ti.qq.com'), second.forDomain('ti.qq.com')];
+    expect(nt.probePtLoginPort).toHaveBeenCalledOnce();
+    expect(nt.ptFetchPskey).toHaveBeenCalledOnce();
+    expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+    pending.resolve({ ...result('ti-p'), skey: 'ti-s' });
+    await expect(Promise.all(requests)).resolves.toMatchObject([
+      { pskey: 'ti-p' },
+      { pskey: 'ti-p' },
+    ]);
+  });
+
   it('separates account, pid, domain, and native, then retries a failed OIDB read', async () => {
     const nt = native();
     const other = native();

@@ -127,7 +127,7 @@ export function AppRail({
     >
       {yunli ? (
         <GearSixIcon
-          size={27}
+          size={24}
           weight={activeView === 'settings' ? 'fill' : 'regular'}
           aria-hidden
         />
@@ -263,9 +263,9 @@ export function AppRail({
                 >
                   <span className="rail-tab-icon">
                     {Glyph ? (
-                      <Glyph size={27} weight={weight} data-rail-weight={weight} aria-hidden />
+                      <Glyph size={24} weight={weight} data-rail-weight={weight} aria-hidden />
                     ) : (
-                      <Icon size={yunli ? 27 : 22} strokeWidth={1.5} aria-hidden />
+                      <Icon size={yunli ? 24 : 22} strokeWidth={1.5} aria-hidden />
                     )}
                   </span>
                   <span className="rail-label">{label}</span>

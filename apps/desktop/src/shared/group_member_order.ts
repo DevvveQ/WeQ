@@ -12,6 +12,9 @@ export const GROUP_MEMBER_SORTS = {
 
 export const GROUP_MEMBER_PRIORITIZE_ADMINS_DEFAULT = true;
 
+export const GROUP_MEMBER_RELATIONSHIPS = ['all', 'friend', 'nonfriend'] as const;
+export type GroupMemberRelationshipFilter = (typeof GROUP_MEMBER_RELATIONSHIPS)[number];
+
 export type GroupMemberSort = keyof typeof GROUP_MEMBER_SORTS;
 export type GroupMemberSortView = {
   descending?: boolean;

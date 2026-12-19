@@ -13,6 +13,7 @@ import {
   type OcrCacheTextHit,
   type OcrModelsConfig,
 } from '@weq/service';
+import { transferRestricted, watchTransferPolicy } from '@weq/service/transfer-policy';
 import { albumAccessState } from '../account_resource_exports';
 import {
   getAppContext,
@@ -167,6 +168,8 @@ export class AutoOcrController {
   private bootstrap: BootstrapServices | null = null;
   private platform: Pick<Platform, 'picDir' | 'emojiRecvDir'> | null = null;
   private abortController = new AbortController();
+  private networkAbort = new AbortController();
+  private stopPolicyWatch: (() => void) | null = null;
 
   private readonly pending = new Map<string, AutoOcrJobInput>();
   private readonly running = new Map<string, AutoOcrQualityTier>();
@@ -192,12 +195,25 @@ export class AutoOcrController {
     this.bootstrap = bootstrap;
     this.platform = platform;
     this.abortController = new AbortController();
+    this.networkAbort = new AbortController();
+    this.stopPolicyWatch = watchTransferPolicy(() => {
+      if (transferRestricted()) {
+        this.networkAbort.abort();
+        this.networkAbort = new AbortController();
+      } else {
+        this.drain();
+      }
+    });
     this.syncSettings();
   }
 
   dispose(): void {
+    this.stopPolicyWatch?.();
+    this.stopPolicyWatch = null;
     this.abortController.abort();
     this.abortController = new AbortController();
+    this.networkAbort.abort();
+    this.networkAbort = new AbortController();
     this.clearWatchers();
     this.pending.clear();
     this.running.clear();
@@ -501,6 +517,7 @@ export class AutoOcrController {
 
   private incomingTierOf(job: AutoOcrJobInput): AutoOcrQualityTier {
     if (isOriginalOcrVariant(job.variant)) return 'original';
+    if (transferRestricted()) return 'thumb';
     if (job.online && this.services && canRunOnlineOcr(this.services, job.online.expiresAt)) {
       return 'original';
     }
@@ -550,7 +567,9 @@ export class AutoOcrController {
 
     for (const [key, job] of this.pending) {
       if (this.running.has(key)) continue;
-      const canOnline = Boolean(job.online && canRunOnlineOcr(this.services, job.online.expiresAt));
+      const canOnline =
+        !transferRestricted() &&
+        Boolean(job.online && canRunOnlineOcr(this.services, job.online.expiresAt));
       const preferOnline = ocr.priority !== 'local' && canOnline;
       if (preferOnline) {
         if (this.activeOnline >= maxOnline) continue;
@@ -588,7 +607,10 @@ export class AutoOcrController {
     const ocr = bootstrap.userConfig.getSettings().ocr;
     const cache = ocrCacheFor(bootstrap.userConfig.cacheDir('ocr'));
 
-    const canOnline = Boolean(job.online && canRunOnlineOcr(services, job.online.expiresAt));
+    const restricted = transferRestricted();
+    const networkSignal = AbortSignal.any([signal, this.networkAbort.signal]);
+    const canOnline =
+      !restricted && Boolean(job.online && canRunOnlineOcr(services, job.online.expiresAt));
     const incomingTier = this.incomingTierOf(job);
     const existing = await cache.getText(job.key).catch(() => null);
     if (!shouldRunAutoOcrForCache(existing, incomingTier, canOnline, ocr.priority)) return;
@@ -623,7 +645,11 @@ export class AutoOcrController {
       if (source === 'qq') {
         if (!canOnline || !job.online) continue;
         try {
-          const result = await services.chatImageOcr.recognize(job.online, undefined, signal);
+          const result = await services.chatImageOcr.recognize(
+            job.online,
+            undefined,
+            networkSignal,
+          );
           if (!this.isCurrentSession() || signal.aborted) return;
           const text = result.blocks
             .map((block) => block.text)
@@ -650,13 +676,14 @@ export class AutoOcrController {
       }
       if (!localModel) continue;
       if (
+        !restricted &&
         job.allowDownloadOriginal &&
         ocr.autoDownloadOriginal &&
         job.online?.fileToken &&
         (!localFile.path || !isOriginalOcrVariant(localFile.variant))
       ) {
         const downloaded = await services.mediaDownload
-          .download(job.online.fileToken, { signal })
+          .download(job.online.fileToken, { signal: networkSignal })
           .catch(() => null);
         if (!this.isCurrentSession() || signal.aborted) return;
         if (downloaded) {

@@ -1,5 +1,5 @@
 import { FormSelect } from '../FormSelect';
-import { reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
+import { effortOptionLabel, reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
 import type { ReactNode } from 'react';
 import type { AgentLabModelSelection } from '@weq/agentlab/model-selection';
 import { AiImagePreferenceSetting } from './AiImageSettings';
@@ -28,11 +28,8 @@ export function ConversationModelSettings({
   const assistant = feature === 'assistant';
   const { findModel } = useConversationModels();
   const selectedModel = findModel(model);
-  const declared = selectedModel?.reasoningEfforts;
-  const options = assistant ? reasoningEffortOptions(selectedModel) : (declared ?? []);
-  const efforts = [...new Set(['off', ...options])];
-  const storedEffort = !efforts.includes(effort);
-  const usesStoredEffort = assistant && selectedModel && declared === undefined;
+  const options = reasoningEffortOptions(selectedModel);
+  const storedEffort = Boolean(effort) && !options.includes(effort);
   const label = assistant ? '默认思考强度' : '思考强度';
 
   return (
@@ -55,27 +52,23 @@ export function ConversationModelSettings({
       <Row
         settingId={assistant ? 'weq-assistant-default-effort' : undefined}
         label={label}
-        desc={
-          selectedModel && efforts.length === 1 && !(storedEffort && usesStoredEffort)
-            ? '此模型未配置可选档位。'
-            : undefined
-        }
+        desc={selectedModel && options.length === 0 ? '此模型未配置思考档位。' : undefined}
         control={
           <FormSelect
             className="weq-set-input"
             aria-label={label}
-            value={effort}
+            value={options.includes(effort) ? effort : (options[0] ?? '')}
             onChange={(event) => onEffortChange(event.target.value)}
-            disabled={disabled || (efforts.length === 1 && !storedEffort)}
+            disabled={disabled || options.length === 0}
           >
-            {efforts.map((value) => (
+            {options.map((value) => (
               <option value={value} key={value}>
-                {value === 'off' ? '跟随模型' : value}
+                {effortOptionLabel(value)}
               </option>
             ))}
             {storedEffort ? (
               <option value={effort} disabled>
-                {effort}（{usesStoredEffort || !selectedModel ? '已保存' : '当前不适用'}）
+                {effortOptionLabel(effort)}（当前不适用）
               </option>
             ) : null}
           </FormSelect>

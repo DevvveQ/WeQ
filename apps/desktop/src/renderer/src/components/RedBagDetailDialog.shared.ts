@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ChatAvatarMenuOpen } from '../lib/chatNavigation';
 
 export interface RedBagDetailTarget {
   msgId: string;
@@ -8,6 +9,8 @@ export interface RedBagDetailTarget {
   skinId?: number;
   /** 发红包者头像用的 uin（拿不到时回退领取人 / 占位）。 */
   senderUin?: string;
+  /** 从主聊天红包卡片打开时带上，红包详情里的发送者／领取者右键复用头像菜单。 */
+  avatarMenuContext?: ChatAvatarMenuOpen;
 }
 
 // ---- store ----------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { ProfileChatShortcutContext } from '../lib/chatNavigation';
+import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../lib/chatNavigation';
 import { activateProfile } from '../lib/profileClick';
 import { useContext, type ReactNode } from 'react';
 import {
@@ -14,14 +14,18 @@ export function ProfileAvatar({
   children,
   enabled = true,
   className,
+  contextMenuAnchor,
 }: {
   target?: ProfileTarget;
   children: ReactNode;
   enabled?: boolean;
   className?: string;
+  /** 菜单动作在入口消失后仍需定位时（如悬停名单）使用的稳定锚点。 */
+  contextMenuAnchor?: HTMLElement | null;
 }) {
   const open = useContext(ProfileNavigationContext);
   const chatShortcut = useContext(ProfileChatShortcutContext);
+  const openAvatarMenu = useContext(ChatAvatarMenuContext);
   const user = target ? profileTargetUser(target) : null;
   if (!enabled || !open || !user)
     return className ? <span className={className}>{children}</span> : children;
@@ -34,6 +38,11 @@ export function ProfileAvatar({
       title={label}
       aria-label={label}
       onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={
+        openAvatarMenu
+          ? (event) => openAvatarMenu(event, user, contextMenuAnchor ?? undefined)
+          : undefined
+      }
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
       }}

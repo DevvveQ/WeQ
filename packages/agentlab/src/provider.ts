@@ -1,12 +1,14 @@
 import type {
   AgentLabEndpoint,
   AgentLabModelCapability,
-  AgentLabModelRef,
+  AgentLabModelConfig,
   AgentLabProviderConfig,
   AgentLabProviderModel,
+  AgentLabThinkingConfig,
   ModelRequestProperties,
 } from './types';
 import { readModelRequestProperties } from './model_metadata';
+import { normalizeThinkingConfig } from './thinking';
 
 function trimSlash(value: string): string {
   return value
@@ -15,25 +17,46 @@ function trimSlash(value: string): string {
     .replace(/\/+$/g, '');
 }
 
-function normalizeModel(input: AgentLabProviderModel): AgentLabProviderModel {
-  const caps = Array.isArray(input.capabilities) ? input.capabilities : [];
-  const capabilities = (['chat', 'embedding', 'vision'] as AgentLabModelCapability[]).filter((c) =>
+export function normalizeModelCapabilities(input: unknown): AgentLabModelCapability[] {
+  const caps = Array.isArray(input) ? input : [];
+  return (['chat', 'embedding', 'vision', 'image'] as AgentLabModelCapability[]).filter((c) =>
     caps.includes(c),
   );
+}
+
+export function normalizeThinking(thinking: unknown): AgentLabThinkingConfig | undefined {
+  return normalizeThinkingConfig(thinking);
+}
+
+export function normalizeModelConfig(
+  input: Omit<AgentLabModelConfig, 'createdAt' | 'updatedAt'> &
+    Partial<Pick<AgentLabModelConfig, 'createdAt' | 'updatedAt'>>,
+): AgentLabModelConfig {
+  const now = Date.now();
+  const caps = Array.isArray(input.capabilities) ? input.capabilities : [];
+  const thinking = normalizeThinking(input.thinking);
   return {
     id: input.id.trim(),
+    providerId: input.providerId.trim(),
     label: input.label?.trim() || undefined,
     ...(input.metadata ? { metadata: input.metadata } : {}),
     ...(input.overrides ? { overrides: input.overrides } : {}),
-    capabilities: Array.isArray(input.capabilities) ? capabilities : ['chat'],
-    ...(input.reasoningEfforts === undefined
-      ? {}
-      : {
-          reasoningEfforts: [
-            ...new Set(input.reasoningEfforts.map((value) => value.trim()).filter(Boolean)),
-          ],
-        }),
+    capabilities: (['chat', 'embedding', 'vision', 'image'] as AgentLabModelCapability[]).filter(
+      (c) => caps.includes(c),
+    ),
+    ...(thinking ? { thinking } : {}),
+    createdAt: input.createdAt ?? now,
+    updatedAt: input.updatedAt ?? now,
   };
+}
+
+export function validateModelConfig(input: AgentLabModelConfig): void {
+  if (!input.id.trim()) throw new Error('模型 id 不能为空');
+  if (!input.providerId.trim()) throw new Error('模型必须引用一个供应商');
+  if (input.thinking && !input.thinking.levels.length) throw new Error('思考档位不能为空');
+  for (const level of input.thinking?.levels ?? []) {
+    if (!level.trim() || level.length > 64) throw new Error('思考档位必须是 1–64 个字符');
+  }
 }
 
 export function normalizeProviderConfig(
@@ -41,9 +64,6 @@ export function normalizeProviderConfig(
     Partial<Pick<AgentLabProviderConfig, 'createdAt' | 'updatedAt'>>,
 ): AgentLabProviderConfig {
   const now = Date.now();
-  const models = (Array.isArray(input.models) ? input.models : [])
-    .map(normalizeModel)
-    .filter((m) => m.id);
   return {
     id: input.id.trim(),
     name: input.name.trim(),
@@ -51,9 +71,8 @@ export function normalizeProviderConfig(
     baseUrl: trimSlash(input.baseUrl.trim()),
     apiKey: input.apiKey.trim(),
     ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-    models,
     createdAt: input.createdAt ?? now,
-    updatedAt: now,
+    updatedAt: input.updatedAt ?? now,
   };
 }
 
@@ -68,25 +87,27 @@ export function validateProviderConfig(input: AgentLabProviderConfig): void {
   if (!input.id.trim()) throw new Error('Provider id 不能为空');
   if (!input.name.trim()) throw new Error('Provider 名称不能为空');
   if (!/^https?:\/\//i.test(input.baseUrl)) throw new Error('base_url 必须是 http/https 地址');
-  if (input.models.length === 0) throw new Error('至少配置一个模型');
 }
 
-/** provider 里能干某件活（chat/embedding/vision）的模型。 */
+/** 模型里能干某件活（chat/embedding/vision）的条目。 */
 export function modelsWithCapability(
-  provider: AgentLabProviderConfig,
+  models: AgentLabModelConfig[],
   capability: AgentLabModelCapability,
-): AgentLabProviderModel[] {
-  return provider.models.filter((m) => m.capabilities.includes(capability));
+): AgentLabModelConfig[] {
+  return models.filter((m) => m.capabilities.includes(capability));
 }
 
-/** 把 (provider, model) 解析成可直接调用的端点。 */
+/** 把 (provider, modelConfig) 解析成可直接调用的端点。 */
 export function resolveEndpoint(
   provider: AgentLabProviderConfig,
-  ref: AgentLabModelRef,
+  modelConfig: Pick<
+    AgentLabModelConfig,
+    'id' | 'capabilities' | 'thinking' | 'metadata' | 'overrides'
+  >,
   defaults?: Pick<ModelRequestProperties, 'contextWindowTokens' | 'maxOutputTokens'>,
 ): AgentLabEndpoint {
-  const model = provider.models.find((item) => item.id === ref.model);
-  const request = { ...readModelRequestProperties(model?.metadata), ...model?.overrides?.request };
+  const model = modelConfig;
+  const request = { ...readModelRequestProperties(model.metadata), ...model.overrides?.request };
   if (request.contextWindowTokens === undefined && defaults?.contextWindowTokens !== undefined)
     request.contextWindowTokens = defaults.contextWindowTokens;
   if (request.maxOutputTokens === undefined && defaults?.maxOutputTokens !== undefined)
@@ -95,9 +116,101 @@ export function resolveEndpoint(
     baseUrl: provider.baseUrl,
     providerVendor: provider.vendor,
     apiKey: provider.apiKey,
-    model: ref.model,
-    reasoningEfforts: model?.reasoningEfforts,
+    model: model.id,
+    ...(model.thinking ? { thinking: model.thinking } : {}),
     ...(Object.keys(request).length ? { requestProperties: request } : {}),
     ...(provider.timeoutMs === undefined ? {} : { timeoutMs: provider.timeoutMs }),
   };
+}
+
+/** 旧版内嵌在 provider 里的模型（仅用于迁移与兼容读取）。 */
+export type LegacyProviderModel = AgentLabProviderModel & { reasoningEfforts?: string[] };
+
+/** 把旧版 provider 内嵌模型转成独立模型配置；旧 reasoningEfforts 映射为 reasoning_effort 模式。 */
+export function migrateLegacyModel(
+  providerId: string,
+  legacy: LegacyProviderModel,
+  now = Date.now(),
+): AgentLabModelConfig {
+  const levels = Array.isArray(legacy.reasoningEfforts)
+    ? [
+        ...new Set(
+          legacy.reasoningEfforts
+            .filter((value): value is string => typeof value === 'string')
+            .map((value) => value.trim())
+            .filter(Boolean),
+        ),
+      ]
+    : [];
+  const thinking =
+    levels.length > 0 ? normalizeThinkingConfig({ mode: 'reasoning_effort', levels }) : undefined;
+  return {
+    id: legacy.id.trim(),
+    providerId,
+    label: legacy.label?.trim() || undefined,
+    capabilities: normalizeModelCapabilities(legacy.capabilities),
+    ...(legacy.metadata ? { metadata: legacy.metadata } : {}),
+    ...(legacy.overrides ? { overrides: legacy.overrides } : {}),
+    ...(thinking ? { thinking } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * 把旧版 agentLab 配置（provider 内嵌 models）迁移为 providers + models 两个独立集合。
+ * 幂等：已存在的 models 集合优先保留，新拆出的模型按 (providerId, id) 去重合并。
+ */
+export function migrateLegacyAgentLab(input: {
+  providers?: unknown;
+  models?: unknown;
+  now?: number;
+}): { providers: AgentLabProviderConfig[]; models: AgentLabModelConfig[] } {
+  const now = input.now ?? Date.now();
+  const rawProviders = Array.isArray(input.providers) ? input.providers : [];
+  const providers: AgentLabProviderConfig[] = [];
+  const models: AgentLabModelConfig[] = [];
+  const seen = new Set<string>();
+  const addModel = (model: AgentLabModelConfig) => {
+    const key = JSON.stringify([model.providerId, model.id]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    models.push(model);
+  };
+  if (Array.isArray(input.models)) {
+    for (const item of input.models) {
+      if (!item || typeof item !== 'object') continue;
+      const raw = item as Partial<AgentLabModelConfig>;
+      if (typeof raw.providerId !== 'string' || typeof raw.id !== 'string') continue;
+      const normalized = normalizeModelConfig({
+        ...(raw as AgentLabModelConfig),
+        id: raw.id,
+        providerId: raw.providerId,
+      });
+      if (normalized.id && normalized.providerId) addModel(normalized);
+    }
+  }
+  for (const item of rawProviders) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Partial<AgentLabProviderConfig> & { models?: unknown };
+    if (typeof raw.id !== 'string' || typeof raw.name !== 'string') continue;
+    const { models: legacyModels, ...rest } = raw;
+    providers.push(
+      normalizeProviderConfig({
+        ...(rest as Omit<AgentLabProviderConfig, 'createdAt' | 'updatedAt'>),
+        id: raw.id,
+        createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : undefined,
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
+      }),
+    );
+    if (Array.isArray(legacyModels)) {
+      for (const legacy of legacyModels) {
+        if (!legacy || typeof legacy !== 'object') continue;
+        const model = legacy as LegacyProviderModel;
+        if (typeof model.id !== 'string' || !model.id.trim()) continue;
+        addModel(migrateLegacyModel(raw.id, model, now));
+      }
+    }
+  }
+  return { providers, models };
 }

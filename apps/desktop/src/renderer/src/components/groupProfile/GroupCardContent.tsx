@@ -16,6 +16,7 @@ import { groupJoinedDate } from '../../lib/groupProfileRows';
 import { ContactFieldHistoryButton } from '../contactProfile/ContactFieldHistory';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useGroupFriendSources } from '../../hooks/useGroupFriendSources';
+import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { GroupProfileAvatarEditor } from './GroupProfileAvatarEditor';
 import '../../styles/group-quick-card.css';
 
@@ -145,14 +146,15 @@ export function GroupCardContent({
   joinedAt?: number | null;
   ownerUid?: string;
   onOpenMember: (member: GroupMember, anchor: { x: number; y: number }) => void;
-  onOpenMembers?: () => void;
+  onOpenMembers?: (relationship?: GroupMemberRelationshipFilter) => void;
   full?: boolean;
   memberCountKnown?: boolean;
 }) {
   const { group, generated } = conversation;
-  const [list, setList] = useState<{ kind: 'members' | 'friends'; anchor: HTMLElement } | null>(
-    null,
-  );
+  const [list, setList] = useState<{
+    kind: 'members' | 'friends' | 'nonfriends';
+    anchor: HTMLElement;
+  } | null>(null);
   const active = useTabActive();
   useEffect(() => {
     if (!active) setList(null);
@@ -221,7 +223,7 @@ export function GroupCardContent({
             title="群成员列表"
             onClick={(event) =>
               onOpenMembers
-                ? onOpenMembers()
+                ? onOpenMembers('all')
                 : setList({ kind: 'members', anchor: event.currentTarget })
             }
           >
@@ -229,23 +231,13 @@ export function GroupCardContent({
           </button>
         </ContactRow>
         {!generated ? (
-          <ContactRow label="群内好友数">
-            <button
-              type="button"
-              className="weq-profile-data-action"
-              aria-label="查看群内好友列表"
-              title="群内好友列表"
-              onClick={(event) => setList({ kind: 'friends', anchor: event.currentTarget })}
-            >
-              {friendCount === null ? '群内好友' : <NumericText>{`${friendCount} 人`}</NumericText>}
-            </button>
-          </ContactRow>
-        ) : null}
-        {!generated ? (
-          <GroupCardAddedFriends
+          <GroupCardFriendRows
             conversation={conversation}
             ownerUid={ownerUid}
+            friendCount={friendCount}
             onOpenMember={onOpenMember}
+            onOpenMembers={onOpenMembers}
+            onOpenList={(kind, anchor) => setList({ kind, anchor })}
           />
         ) : null}
       </ContactSection>
@@ -264,44 +256,92 @@ export function GroupCardContent({
   );
 }
 
-function GroupCardAddedFriends({
+function GroupCardFriendRows({
   conversation,
   ownerUid,
+  friendCount,
   onOpenMember,
-}: Pick<Parameters<typeof GroupCardContent>[0], 'conversation' | 'ownerUid' | 'onOpenMember'>) {
+  onOpenMembers,
+  onOpenList,
+}: Pick<
+  Parameters<typeof GroupCardContent>[0],
+  'conversation' | 'ownerUid' | 'onOpenMember' | 'onOpenMembers'
+> & {
+  friendCount: number | null;
+  onOpenList: (kind: 'friends' | 'nonfriends', anchor: HTMLElement) => void;
+}) {
   const sources = useGroupFriendSources(conversation.id);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const { scope } = sources;
   useEffect(() => setAnchor(null), [scope]);
+  const nonFriendCount = sources.data?.nonFriendCount;
+  const nonFriendText =
+    typeof nonFriendCount === 'number'
+      ? `${nonFriendCount}${sources.data?.rosterComplete ? '' : '+'} 人`
+      : null;
   const value = sources.settled ? `${sources.text} 人` : sources.text;
   return (
-    <ContactRow label="在本群添加的好友数">
-      <button
-        type="button"
-        className="weq-profile-data-action"
-        disabled={sources.disabled}
-        aria-label={`在本群添加的好友数：${value}`}
-        title={sources.reason ?? (sources.settled ? '在本群添加的好友列表' : undefined)}
-        onClick={(event) => {
-          const button = event.currentTarget;
-          sources.activate(() => setAnchor(button));
-        }}
-      >
-        <NumericText>{value}</NumericText>
-      </button>
-      {anchor && sources.data ? (
-        <GroupCardMemberList
-          key={scope}
-          conversation={conversation}
-          ownerUid={ownerUid}
-          kind="addedFriends"
-          includedUids={new Set(sources.data.addedUids)}
-          anchor={anchor}
-          onClose={() => setAnchor(null)}
-          onOpenMember={onOpenMember}
-        />
-      ) : null}
-    </ContactRow>
+    <>
+      <ContactRow label="群内好友数">
+        <button
+          type="button"
+          className="weq-profile-data-action"
+          aria-label="查看群内好友列表"
+          title="群内好友列表"
+          onClick={(event) =>
+            onOpenMembers ? onOpenMembers('friend') : onOpenList('friends', event.currentTarget)
+          }
+        >
+          {friendCount === null ? '群内好友' : <NumericText>{`${friendCount} 人`}</NumericText>}
+        </button>
+      </ContactRow>
+      <ContactRow label="群内非好友数">
+        <button
+          type="button"
+          className="weq-profile-data-action"
+          aria-label="查看群内非好友列表"
+          title={
+            sources.data && !sources.data.rosterComplete
+              ? '本地成员名单尚未完整，仅显示已读取的非好友数量'
+              : '群内非好友列表'
+          }
+          onClick={(event) =>
+            onOpenMembers
+              ? onOpenMembers('nonfriend')
+              : onOpenList('nonfriends', event.currentTarget)
+          }
+        >
+          {nonFriendText === null ? '群内非好友' : <NumericText>{nonFriendText}</NumericText>}
+        </button>
+      </ContactRow>
+      <ContactRow label="在本群添加的好友数">
+        <button
+          type="button"
+          className="weq-profile-data-action"
+          disabled={sources.disabled}
+          aria-label={`在本群添加的好友数：${value}`}
+          title={sources.reason ?? (sources.settled ? '在本群添加的好友列表' : undefined)}
+          onClick={(event) => {
+            const button = event.currentTarget;
+            sources.activate(() => setAnchor(button));
+          }}
+        >
+          <NumericText>{value}</NumericText>
+        </button>
+        {anchor && sources.data ? (
+          <GroupCardMemberList
+            key={scope}
+            conversation={conversation}
+            ownerUid={ownerUid}
+            kind="addedFriends"
+            includedUids={new Set(sources.data.addedUids)}
+            anchor={anchor}
+            onClose={() => setAnchor(null)}
+            onOpenMember={onOpenMember}
+          />
+        ) : null}
+      </ContactRow>
+    </>
   );
 }
 

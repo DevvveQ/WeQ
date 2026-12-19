@@ -57,23 +57,44 @@ export class GroupProfileReader {
       task = (async () => {
         let snapshot: Snapshot | null = null;
         if (this.history) {
-          const saved =
-            (await this.history
-              .latest({
-                entity: `group:${groupId}`,
-                category: 'extendedProfile',
-                source: 'online',
-              })
-              .catch(() => null)) ??
-            (await this.history
-              .latest({
-                entity: `group:${groupId}`,
-                category: 'extendedProfile',
-                source: 'legacy',
-              })
-              .catch(() => null));
-          if (saved && validProfile(saved.value))
-            snapshot = { groupId, updatedAt: saved.last_at, profile: saved.value };
+          const candidates = (
+            await Promise.all([
+              this.history
+                .latest({
+                  entity: `group:${groupId}`,
+                  category: 'joinProfile',
+                  categories: ['joinProfile', 'getJoinInfo'],
+                  source: 'online',
+                })
+                .catch(() => null),
+              this.history
+                .latest({
+                  entity: `group:${groupId}`,
+                  category: 'extendedProfile',
+                  source: 'online',
+                })
+                .catch(() => null),
+              this.history
+                .latest({
+                  entity: `group:${groupId}`,
+                  category: 'extendedProfile',
+                  source: 'legacy',
+                })
+                .catch(() => null),
+            ])
+          )
+            .flatMap((saved) => {
+              if (!saved) return [];
+              const raw =
+                saved.category === 'joinProfile' || saved.category === 'getJoinInfo'
+                  ? saved.value && typeof saved.value === 'object'
+                    ? Reflect.get(saved.value, 'extensions')
+                    : null
+                  : saved.value;
+              return validProfile(raw) ? [{ updatedAt: saved.last_at, profile: raw }] : [];
+            })
+            .sort((a, b) => b.updatedAt - a.updatedAt);
+          if (candidates[0]) snapshot = { groupId, ...candidates[0] };
         }
         if (!snapshot && this.root)
           try {
@@ -146,6 +167,7 @@ export class GroupProfileReader {
     };
     const run = async (): Promise<GroupProfileResult> => {
       let profile: GroupProfileExtras;
+      let historySaveFailed = false;
       try {
         current();
         const result = await GetGroupJoinInfo.invoke(online.nt, pid, {
@@ -166,6 +188,7 @@ export class GroupProfileReader {
               },
             ])
             .catch((error: unknown) => {
+              historySaveFailed = true;
               this.history!.lastError = String(error);
             });
         if (result.groupId !== groupId || !result.extensions || !validProfile(result.extensions))
@@ -185,21 +208,8 @@ export class GroupProfileReader {
       }
       const snapshot = { groupId, updatedAt: Date.now(), profile: structuredClone(profile) };
       this.remember(groupId, snapshot);
-      let error: string | null = null;
-      if (this.history) {
-        try {
-          await this.history.observe({
-            entity: `group:${groupId}`,
-            category: 'extendedProfile',
-            source: 'online',
-            completeness: 'complete',
-            value: profile,
-            at: snapshot.updatedAt,
-          });
-        } catch {
-          error = '资料已读取，历史保存失败';
-        }
-      } else if (this.root)
+      let error: string | null = historySaveFailed ? '资料已读取，历史保存失败' : null;
+      if (!this.history && this.root)
         try {
           await writeFileAtomic(
             join(this.root, `${groupId}.json`),

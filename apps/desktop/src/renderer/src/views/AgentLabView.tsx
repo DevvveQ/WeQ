@@ -261,6 +261,7 @@ export function AgentLabView({
   const dialog = useAppDialog();
   const utils = trpc.useUtils();
   const providers = trpc.bootstrap.listAgentLabProviders.useQuery();
+  const modelConfigs = trpc.bootstrap.listAgentLabModels.useQuery();
   const buddies = trpc.account.listBuddies.useQuery(undefined);
   const personas = trpc.account.listAgentLabPersonas.useQuery();
   const deletePersona = trpc.account.deleteAgentLabPersona.useMutation();
@@ -301,19 +302,18 @@ export function AgentLabView({
   }, [buddyProfiles]);
 
   const flatModels: FlatModels = useMemo(() => {
+    const names = new Map((providers.data ?? []).map((p) => [p.id, p.name]));
     const build = (cap: 'chat' | 'embedding' | 'vision') =>
-      (providers.data ?? []).flatMap((p) =>
-        p.models
-          .filter((m) => m.capabilities.includes(cap))
-          .map((m) => ({
-            key: `${p.id}::${m.id}`,
-            providerId: p.id,
-            model: m.id,
-            label: `${p.name} · ${m.label ?? m.id}`,
-          })),
-      );
+      (modelConfigs.data ?? [])
+        .filter((m) => m.capabilities.includes(cap))
+        .map((m) => ({
+          key: `${m.providerId}::${m.id}`,
+          providerId: m.providerId,
+          model: m.id,
+          label: `${names.get(m.providerId) ?? m.providerId} · ${m.label ?? m.id}`,
+        }));
     return { chat: build('chat'), embedding: build('embedding'), vision: build('vision') };
-  }, [providers.data]);
+  }, [providers.data, modelConfigs.data]);
 
   const [sel, setSel] = usePageState<Selection>(
     'agentlab:selection',

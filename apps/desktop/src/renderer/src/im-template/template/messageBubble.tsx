@@ -1,4 +1,4 @@
-import { ProfileChatShortcutContext } from '../../lib/chatNavigation';
+import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../../lib/chatNavigation';
 import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { IS_WEB } from '../../lib/target.shared';
@@ -6,6 +6,7 @@ import { preferenceValue, useClientPreferences } from '../../lib/clientPreferenc
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
   Bot,
+  CheckCircle2,
   Clock,
   LoaderCircle,
   Monitor,
@@ -399,11 +400,16 @@ function MessageBubbleBody({
       : {};
 
   // 群精华角标：消息 seq 命中本地 group_essence 表（仅数据库，不联网）时，
-  // 在气泡右下角打「星形 精华」标，与群精华入口共用图形。
+  // 在气泡下方标记行打「星形 精华」标，与群精华入口共用图形。
   const isEssence =
     conversation.type === 'group' &&
     message.msgSeq != null &&
     (conversation.group.essenceSeqs ?? []).includes(String(message.msgSeq));
+  // 群待办角标：与「精华」并排放在同一行，区分进行中与已完成的待办。
+  const todoState =
+    conversation.type === 'group' && message.msgSeq != null
+      ? conversation.group.todoStates?.[String(message.msgSeq)]
+      : undefined;
 
   function clearLongPress() {
     if (longPressTimerRef.current !== null) {
@@ -605,6 +611,7 @@ function MessageBubbleBody({
   }
 
   const chatShortcut = useContext(ProfileChatShortcutContext);
+  const openAvatarMenu = useContext(ChatAvatarMenuContext);
   function handleAvatarClick(event: ReactMouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const anchor =
@@ -700,6 +707,7 @@ function MessageBubbleBody({
               event.stopPropagation();
               handleAvatarClick(event);
             }}
+            onContextMenu={openAvatarMenu ? (event) => openAvatarMenu(event, sender) : undefined}
           >
             <span data-privacy-sensitive>{senderName}</span>
           </button>
@@ -769,7 +777,7 @@ function MessageBubbleBody({
           ['.message-bubble > .weq-message-expansion .qq-message-text-result', textResultRevision],
           ['.msg-reactions', message.setEmojiList, reactionInteraction?.pending],
           ['.message-bubble > .weq-message-sending', Boolean(pendingAction)],
-          ['.weq-msg-essence-badge', isEssence],
+          ['.weq-msg-meta-chips', isEssence, todoState],
           [
             '.weq-msg-status-row, .weq-msg-optimistic-tag.is-queued',
             optimisticText,
@@ -834,21 +842,47 @@ function MessageBubbleBody({
         </div>
         <MessageExpansion>{textResult}</MessageExpansion>
         {/* 贴表情：悬停某一枚会弹出回应人名单（靠在线 QQ 实时查，见 0x9083_1）；
-            只有群聊 + 有会话内序号时才可查。 */}
-        <SetEmojiReactions
-          list={message.setEmojiList}
-          groupId={conversation.type === 'group' ? conversation.group.identityValue : null}
-          sequence={Number((message as { msgSeq?: unknown }).msgSeq) || 0}
-          interaction={selectionMode ? undefined : reactionInteraction}
-        />
+            只有群聊 + 有会话内序号时才可查。有精华/待办标记时与它们并排放在同一行。 */}
+        {(() => {
+          const reactionsNode = (
+            <SetEmojiReactions
+              list={message.setEmojiList}
+              groupId={conversation.type === 'group' ? conversation.group.identityValue : null}
+              sequence={Number((message as { msgSeq?: unknown }).msgSeq) || 0}
+              interaction={selectionMode ? undefined : reactionInteraction}
+            />
+          );
+          if (!isEssence && !todoState) return reactionsNode;
+          return (
+            <div className="weq-message-followup weq-message-chip-row weq-msg-meta-chips">
+              {isEssence ? (
+                <span className="weq-msg-meta-pill weq-msg-essence-badge" title="该消息为群精华">
+                  <FEATURE_ICONS.groupEssence size={12} strokeWidth={2.2} aria-hidden />
+                  <span>精华</span>
+                </span>
+              ) : null}
+              {todoState ? (
+                <span
+                  className={cn(
+                    'weq-msg-meta-pill weq-msg-todo-badge',
+                    todoState === 'completed' && 'is-completed',
+                  )}
+                  title={todoState === 'completed' ? '该群待办已完成' : '该消息为群待办'}
+                >
+                  {todoState === 'completed' ? (
+                    <CheckCircle2 size={12} strokeWidth={2.2} aria-hidden />
+                  ) : (
+                    <FEATURE_ICONS.groupTodo size={12} strokeWidth={2.2} aria-hidden />
+                  )}
+                  <span>{todoState === 'completed' ? '已完成的待办' : '待办'}</span>
+                </span>
+              ) : null}
+              {reactionsNode}
+            </div>
+          );
+        })()}
         {pendingAction}
-        {isEssence ? (
-          <span className="weq-message-followup weq-msg-essence-badge" title="该消息为群精华">
-            <FEATURE_ICONS.groupEssence size={10} strokeWidth={2.6} aria-hidden />
-            <span>精华</span>
-          </span>
-        ) : null}
-        {recallText && !hideRecallTag ? (
+        {recallText && !hideRecallTag && !(isDeleted && !hideDeletedBadge) ? (
           <StatusTag
             {...statusProps}
             className={cn('weq-message-followup weq-msg-recall-tag', reeditClass)}

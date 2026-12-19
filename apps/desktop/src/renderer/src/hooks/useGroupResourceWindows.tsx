@@ -6,6 +6,7 @@ import { useToolWindow } from './useCompositionWindow';
 import { RenderDocumentContext } from '../lib/renderDocument';
 import { useAppLock } from '../state/lock';
 import {
+  FriendLuckyWordDialog,
   GroupAlbumDialog,
   GroupFileDialog,
   GroupLuckyWordDialog,
@@ -19,8 +20,14 @@ import type { Entry } from './useGroupResourceWindows.shared';
 
 export function GroupResourceWindow({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const { request } = entry;
-  const title = `${request.groupName || request.groupCode} · 群${
-    request.kind === 'albums' ? '相册' : request.kind === 'files' ? '文件' : '幸运词'
+  const title = `${request.groupName || request.groupCode} · ${
+    request.kind === 'albums'
+      ? '群相册'
+      : request.kind === 'files'
+        ? '群文件'
+        : request.kind === 'lucky-word'
+          ? '群幸运词'
+          : '私聊幸运词'
   }`;
   const locked = useAppLock((state) => state.locked);
   const tool = useToolWindow({
@@ -60,6 +67,13 @@ export function GroupResourceWindow({ entry, onClose }: { entry: Entry; onClose:
           groupCode={request.groupCode}
           groupName={request.groupName}
           initialWordId={request.initialWordId}
+          onClose={onClose}
+        />
+      ) : request.kind === 'friend-lucky-word' ? (
+        <FriendLuckyWordDialog
+          embedded
+          friendUin={request.groupCode}
+          name={request.groupName}
           onClose={onClose}
         />
       ) : (

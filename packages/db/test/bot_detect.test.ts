@@ -50,7 +50,7 @@ function createFixture(): void {
     `CREATE TABLE profile_info_v6 ("1000" TEXT, "1001" TEXT, "1002" INTEGER, "20002" TEXT,
       "20004" TEXT, "20006" INTEGER, "20007" INTEGER, "20008" INTEGER, "20009" TEXT,
       "20011" TEXT, "20014" INTEGER, "20057" BLOB, "20070" INTEGER, "20072" BLOB,
-      "24103" INTEGER, "24104" INTEGER, "21000" BLOB)`,
+      "24103" INTEGER, "24104" INTEGER, "21000" BLOB, "20083" INTEGER)`,
   );
   const ins = sql.prepare(`INSERT INTO profile_info_v6 ("1000","1002","21000") VALUES (?,?,?)`);
   ins.run('u_bot_ai', 66600000n, extBlob({ ext: { miscFlags: { botMark: { botType: 2 } } } }));

@@ -3,7 +3,12 @@ import { localFileUrl, mediaUrl, videoCoverUrl } from '../lib/resourceUrl';
 import { timelineRowKey } from '../../../shared/roaming_timeline';
 import type { PreviewMedia } from './mediaPreviewTypes';
 import { mediaTransferTarget, messageTransferTarget } from '../../../shared/transfer_progress';
-import { isChatVideoAttachment, isMovFileName } from '@weq/service/message-filter';
+import {
+  isChatVideoAttachment,
+  isMovFileName,
+  chatImageFileLocalPath,
+  isChatImageFilePreview,
+} from '@weq/service/message-filter';
 import type { MediaSaveSource } from '../../../shared/media_save';
 import { isChatGalleryImage } from '../lib/chatMediaSize';
 import { cleanNtPath } from './mergeForward/model';
@@ -132,6 +137,74 @@ export function chatVideoAttachment(
   return { src, saveSource, progressTarget: mediaTransferTarget(saveSource) };
 }
 
+const MAX_FILE_IMAGE_PREVIEW_BYTES = 32 * 1024 * 1024;
+
+export function chatFileImagePreviewMeta(
+  data: Record<string, unknown>,
+  identity: Pick<ChatFileSource, 'msgId' | 'conv' | 'fwdMsgId' | 'fwdKind' | 'fwdResId'>,
+  kind: 'c2c' | 'group',
+): Pick<PreviewMedia, 'saveSource' | 'saveLabel' | 'progressTarget' | 'originalImage' | 'ocr'> {
+  const name = typeof data.fileName === 'string' ? data.fileName : '';
+  const token = typeof data.fileToken === 'string' ? data.fileToken : '';
+  const declaredThumb = chatImageFileLocalPath({ type: 'file', data });
+  const rawBytes = Number(data.fileSize);
+  const bytes = Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : undefined;
+  const saveSource =
+    /^\d+$/.test(identity.msgId) || (identity.fwdResId && token)
+      ? chatFileSaveSource({
+          msgId: identity.msgId,
+          name,
+          token,
+          conv: identity.conv,
+          fwdMsgId: identity.fwdMsgId,
+          fwdKind: identity.fwdKind,
+          fwdResId: identity.fwdResId,
+        })
+      : undefined;
+  const originalImage =
+    saveSource && token && name && !(bytes && bytes > MAX_FILE_IMAGE_PREVIEW_BYTES)
+      ? (() => {
+          const params = {
+            name,
+            token,
+            msgId: saveSource.msgId,
+            ...(saveSource.conv ? { conv: saveSource.conv } : {}),
+            ...(saveSource.fwdMsgId ? { fwdMsgId: saveSource.fwdMsgId } : {}),
+            ...(saveSource.fwdKind ? { fwdKind: saveSource.fwdKind } : {}),
+            ...(saveSource.fwdResId ? { fwdResId: saveSource.fwdResId } : {}),
+          };
+          return {
+            cachedSrc: mediaUrl('file', { ...params, localOnly: 1 }),
+            src: mediaUrl('file', params),
+            bytes,
+          };
+        })()
+      : undefined;
+  const ocr =
+    token || declaredThumb
+      ? {
+          peerType: kind,
+          fileToken: token,
+          width: Number(data.imgWidth) || 0,
+          height: Number(data.imgHeight) || 0,
+          fileSize: bytes,
+          localOnly: true as const,
+          fileImage: {
+            fileName: name,
+            ...(declaredThumb ? { fileThumbLocalPath: declaredThumb } : {}),
+          },
+        }
+      : null;
+  return {
+    saveSource,
+    ...(saveSource
+      ? { saveLabel: '保存原文件', progressTarget: mediaTransferTarget(saveSource) }
+      : {}),
+    ...(originalImage ? { originalImage } : {}),
+    ocr,
+  };
+}
+
 export function galleryMedia(
   messages: GalleryMessage[],
   conv = '',
@@ -158,7 +231,13 @@ export function galleryMedia(
       if (!raw || typeof raw !== 'object') return [];
       const element = raw as { type?: string; data?: Record<string, unknown> };
       const attachment = isChatVideoAttachment(element);
-      if (element.type !== 'pic' && element.type !== 'video' && !attachment) return [];
+      if (
+        element.type !== 'pic' &&
+        element.type !== 'video' &&
+        !attachment &&
+        !isChatImageFilePreview(element)
+      )
+        return [];
       const key = `${identity}:${mediaIndex++}`;
       const data = element.data ?? {};
       const order = {
@@ -181,6 +260,33 @@ export function galleryMedia(
           : [];
       }
       const token = String(data.fileToken ?? '');
+      if (isChatImageFilePreview(element)) {
+        const path = chatImageFileLocalPath(element)!;
+        const name = String(data.fileName ?? '');
+        const ownerMsgId = carrier?.msgId ?? message.msgId;
+        const meta = chatFileImagePreviewMeta(
+          data,
+          {
+            msgId: ownerMsgId,
+            conv: carrier || kind === 'group' ? conv : '',
+            ...(carrier
+              ? { fwdMsgId: message.msgId, fwdKind: carrier.kind, fwdResId: carrier.resId }
+              : {}),
+          },
+          kind,
+        );
+        return [
+          {
+            key,
+            order,
+            messageSource,
+            kind: 'image',
+            src: localFileUrl(path),
+            title: name || '[图片]',
+            ...meta,
+          },
+        ];
+      }
       if (element.type === 'pic' && !isChatGalleryImage(data)) return [];
       const image = element.type === 'pic';
       const t = Number(message.sendTime) * 1000;
@@ -238,7 +344,15 @@ export function galleryMedia(
               : { kind: 'url', url: src, name },
           title: name || (image ? '聊天图片' : '聊天视频'),
           fallbackSources: !preview && src !== proxy ? [proxy] : [],
-          poster: image ? undefined : videoCoverUrl(data, t, browseThumbnails),
+          poster: image
+            ? undefined
+            : videoCoverUrl(data, t, browseThumbnails, {
+                msgId: carrier?.msgId ?? message.msgId,
+                conv,
+                scene: kind,
+                ...(carrier ? { fwdMsgId: message.msgId || '', fwdKind: carrier.kind } : {}),
+                ...(carrier?.resId ? { fwdResId: carrier.resId } : {}),
+              }),
           ocr:
             image && token && width > 0 && height > 0
               ? {

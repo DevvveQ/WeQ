@@ -35,8 +35,8 @@ html[data-theme='dark'] {
 .weq-intent-chips {
   display: inline-flex;
   user-select: none;
-  min-height: 22px;
-  min-width: 110px;
+  min-height: var(--weq-msg-chip-height, 22px);
+  min-width: 118px;
 }
 
 @keyframes weq-intent-pop {
@@ -52,20 +52,20 @@ html[data-theme='dark'] {
 
 .weq-intent-pill {
   display: inline-grid;
-  grid-template-columns: 11px auto;
+  grid-template-columns: 12px auto;
   align-items: center;
   justify-content: center;
   justify-items: center;
   box-sizing: border-box;
-  width: 52px;
-  height: 22px;
+  width: 56px;
+  height: var(--weq-msg-chip-height, 22px);
   flex-shrink: 0;
-  gap: 3px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 10px;
+  gap: var(--weq-msg-chip-gap, 4px);
+  padding: 0 7px;
+  border-radius: var(--weq-msg-chip-radius, 999px);
+  font-size: var(--weq-msg-chip-font-size, 11px);
   font-weight: 500;
-  line-height: 1.7;
+  line-height: 1;
   letter-spacing: 0;
   white-space: nowrap;
   border: 1px solid transparent;
@@ -221,6 +221,7 @@ html[data-theme='dark'] .weq-intent-pill:is(.is-loading, .is-placeholder) {
   z-index: 1;
   top: 6px;
   inset-inline-end: 12px;
+  width: fit-content;
   max-width: min(320px, calc(100% - 24px));
   display: flex;
   align-items: center;
@@ -254,8 +255,16 @@ html[data-theme='dark'] .weq-intent-pill:is(.is-loading, .is-placeholder) {
   background: transparent;
   cursor: pointer;
 }
-.weq-int-batch button:hover {
+.weq-int-batch.is-stopped {
+  border-color: color-mix(in srgb, #d97706 32%, var(--weq-border-subtle));
+  background: color-mix(in srgb, #d97706 8%, var(--weq-bg-surface));
+}
+.weq-int-batch button:hover:not(:disabled) {
   background: var(--muted);
+}
+.weq-int-batch button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .weq-intent-details:focus-visible,
 .weq-intent-focus-trigger:focus-visible,
@@ -285,6 +294,32 @@ html[data-theme='dark'] .weq-intent-pill:is(.is-loading, .is-placeholder) {
   backdrop-filter: blur(10px);
   pointer-events: none;
   animation: weq-intent-pop 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.weq-intent-popover.is-interactive {
+  pointer-events: auto;
+}
+
+.weq-intent-popover-cancel {
+  margin-left: 8px;
+  padding: 2px 7px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 5px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  font-size: 10.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.weq-intent-popover-cancel:hover {
+  background: var(--muted);
+}
+
+.weq-intent-popover-cancel:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
 }
 
 html[data-theme='dark'] .weq-intent-popover {
@@ -530,6 +565,221 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
 .weq-int-note {
   font-size: 11px;
   color: var(--weq-fg-secondary);
+}
+
+.weq-int-profile-progress {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 9px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-secondary);
+  font-size: 11.5px;
+}
+
+.weq-int-profile-progress-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--weq-fg-primary);
+}
+
+.weq-int-profile-progress-head strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.weq-int-profile-progress-head > span:not(.weq-int-profile-elapsed) {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--weq-accent-effective) 26%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+  color: color-mix(in srgb, var(--weq-accent-effective) 30%, var(--weq-fg-primary));
+  font-size: 10.5px;
+}
+
+.weq-int-profile-elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-int-profile-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font-size: 11px;
+  line-height: 1;
+  flex: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.weq-int-profile-cancel:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, transparent);
+}
+
+.weq-int-profile-cancel:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-int-profile-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.weq-int-profile-progress.is-cancelled {
+  border-color: color-mix(in srgb, #d97706 34%, var(--weq-border-subtle));
+  background: color-mix(in srgb, #d97706 7%, var(--weq-bg-surface));
+}
+
+.weq-int-profile-progress.is-cancelled .weq-int-profile-progress-head {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.weq-int-profile-progress.is-cancelled strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.weq-int-profile-cancelled-icon {
+  flex: none;
+  color: color-mix(in srgb, #d97706 72%, var(--weq-fg-primary));
+}
+
+.weq-int-profile-cancelled-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.weq-int-profile-cancelled-actions .weq-set-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 6px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.weq-int-profile-cancelled-actions .weq-set-btn:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 7%, var(--weq-bg-surface));
+}
+
+.weq-int-profile-cancelled-actions .weq-set-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-int-profile-dismiss {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  flex: none;
+  cursor: pointer;
+}
+
+.weq-int-profile-dismiss:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+.weq-int-profile-dismiss:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
+.weq-int-profile-progress-note.is-error {
+  color: color-mix(in srgb, #dc2626 70%, var(--weq-fg-primary));
+}
+
+.weq-int-profile-progress-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  line-height: 1.45;
+}
+
+.weq-int-profile-progress-track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-fg-secondary) 16%, transparent);
+}
+
+.weq-int-profile-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--weq-accent-effective);
+  transition: width 220ms ease-out;
+}
+
+.weq-int-profile-progress-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.weq-int-profile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--weq-border-subtle);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.weq-int-profile-fail {
+  color: color-mix(in srgb, #d97706 55%, var(--weq-fg-primary));
+  font-weight: 600;
+}
+
+.weq-int-profile-fallback {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--weq-bg-surface) 70%, transparent);
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 /* ── 回复建议（composer 上方紧凑单行滚动 pills）──────────────────────── */
@@ -1055,6 +1305,9 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
   .weq-intent-popover .weq-spin,
   .weq-int-dialog .weq-spin {
     animation: none;
+  }
+  .weq-int-profile-progress-track > span {
+    transition: none;
   }
   .weq-intent-popover-bar > span,
   .weq-int-mbti-track > span,

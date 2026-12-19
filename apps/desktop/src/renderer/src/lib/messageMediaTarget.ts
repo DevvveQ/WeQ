@@ -7,6 +7,7 @@ import { messageFavoriteEmojiUrl } from './messageFavoriteEmoji';
 import { flashPicUrl } from './cdn';
 import type { ForwardCarrier } from '../state/messageContext';
 import { cleanNtPath } from '../components/mergeForward/model';
+import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
 
 type ElementData = { type?: string; data?: Record<string, unknown> };
 const kinds = new Set(['pic', 'video', 'bubbleVideo', 'ptt', 'file', 'mface']);
@@ -47,6 +48,30 @@ export function messageMediaTarget(
   const data = element.data ?? {};
   const name = String(data.fileName ?? '');
   const token = String(data.fileToken ?? '');
+  const fileThumbLocalPath = chatImageFileLocalPath(element);
+  let loadedFileImage: HTMLImageElement | null = null;
+  if (target instanceof Element && isChatImageFileCandidate(element)) {
+    const direct = target.closest('[data-file-image-ready]');
+    if (direct) loadedFileImage = direct.querySelector<HTMLImageElement>('img.qq-media-image');
+    if (!loadedFileImage) {
+      const scope = target.closest('[data-message-id]') ?? target;
+      const key = messageMediaKey(element);
+      if (target instanceof HTMLElement && target.dataset.messageMediaKey === key) {
+        loadedFileImage = target.querySelector<HTMLImageElement>(
+          '[data-file-image-ready] img.qq-media-image',
+        );
+      }
+      if (!loadedFileImage) {
+        for (const wrapper of scope.querySelectorAll<HTMLElement>('[data-message-media-key]')) {
+          if (wrapper.dataset.messageMediaKey !== key) continue;
+          loadedFileImage = wrapper.querySelector<HTMLImageElement>(
+            '[data-file-image-ready] img.qq-media-image',
+          );
+          if (loadedFileImage) break;
+        }
+      }
+    }
+  }
   const t = Date.parse(message.createdAt) || 0;
   const kind =
     element.type === 'bubbleVideo'
@@ -54,6 +79,21 @@ export function messageMediaTarget(
       : element.type === 'pic' && data.subType === 1
         ? 'emoji'
         : (element.type as MessageMediaTarget['kind']);
+  const originalUrl = typeof data.originalUrl === 'string' ? data.originalUrl : '';
+  const thumbnailUrl =
+    kind === 'pic' &&
+    typeof data.thumbnailUrl === 'string' &&
+    data.thumbnailUrl &&
+    data.thumbnailUrl !== originalUrl
+      ? data.thumbnailUrl
+      : '';
+  const rawCover = typeof data.coverFileName === 'string' ? data.coverFileName : '';
+  const coverHash =
+    typeof data.channelParams === 'string' && /^[a-f0-9]{32}$/i.test(data.channelParams)
+      ? data.channelParams
+      : '';
+  const coverName = kind === 'video' ? rawCover || coverHash : '';
+  const videoToken = kind === 'video' && typeof data.videoToken === 'string' ? data.videoToken : '';
   const contentHash = String(data.contentHash ?? '');
   const md5 =
     String(data.md5 ?? '') ||
@@ -76,7 +116,9 @@ export function messageMediaTarget(
     `${{ pic: '图片', emoji: '表情', mface: '表情', video: '视频', ptt: '语音', file: '文件' }[kind]} ${elements.indexOf(element) + 1}`;
   const url =
     kind === 'file'
-      ? undefined
+      ? loadedFileImage?.currentSrc ||
+        loadedFileImage?.src ||
+        (fileThumbLocalPath ? localFileUrl(fileThumbLocalPath) : undefined)
       : kind === 'mface'
         ? mediaUrl('mface', { pack, hash })
         : localPath
@@ -112,6 +154,13 @@ export function messageMediaTarget(
     md5,
     ...(sha1 ? { sha1 } : {}),
     ...(fileSize !== undefined ? { fileSize } : {}),
+    ...(fileThumbLocalPath ? { fileThumbLocalPath } : {}),
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+    ...(coverName ? { coverName } : {}),
+    ...(videoToken ? { videoToken } : {}),
+    ...(loadedFileImage?.currentSrc || loadedFileImage?.src
+      ? { copyImageUrl: loadedFileImage.currentSrc || loadedFileImage.src }
+      : {}),
     msgId,
     conv,
     ...locator,

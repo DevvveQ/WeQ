@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,7 +10,12 @@ import { handleMediaRequest } from '../src/main/media_protocol';
 import { setupImageWorker } from './support/image-worker';
 
 setupImageWorker();
-const state = vi.hoisted(() => ({ services: {} as object, root: '', chatpicRoot: '' }));
+const state = vi.hoisted(() => ({
+  services: {} as object,
+  root: '',
+  chatpicRoot: '',
+  managed: vi.fn(),
+}));
 vi.mock('../src/main/context/app_context', () => ({
   getAppContext: () => ({
     services: state.services,
@@ -25,10 +31,12 @@ vi.mock('../src/main/context/app_context', () => ({
 vi.mock('@weq/service', async (original) => ({
   ...(await original<typeof import('@weq/service')>()),
   downloadUrlToFile: async () => ({ ok: false, reason: 'synthetic' }),
+  managedMediaDownload: state.managed,
 }));
 afterEach(() => {
   if (state.root) rmSync(state.root, { recursive: true, force: true });
   state.chatpicRoot = '';
+  state.managed.mockReset();
   if (vi.isMockFunction(console.error)) console.error.mockRestore();
 });
 it('保存读取缓存期间切换来源，后续元素查找不能进入新来源', async () => {
@@ -164,4 +172,140 @@ it('灯箱先查已下载原图，只有缩略图时等到明确请求再下载�
   expect(download).not.toHaveBeenCalled();
   expect(await (await request('v=original')).text()).toBe('synthetic original');
   expect(download).toHaveBeenCalledOnce();
+});
+
+it('文件图片缺失缩略图按原消息场景补取、校验图片并复用本机缓存', async () => {
+  state.root = mkdtempSync(join(tmpdir(), 'weq-file-thumb-'));
+  const bytes = await sharp({ create: { width: 8, height: 6, channels: 3, background: '#336699' } })
+    .jpeg()
+    .toBuffer();
+  const sign = vi.fn(async () => 'https://fixture.invalid/thumb?size=750*750');
+  state.services = {
+    msgs: {
+      getRawElements: async () => ({
+        kind: 'group',
+        elements: [{ kind: 'file', fileName: 'sample.png', fileToken: 'file-token' }],
+      }),
+    },
+    mediaUrl: { resolveFileThumbnailUrl: sign },
+  };
+  state.managed.mockImplementation(async (_url: string, dest: string) => {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
+    return { ok: true };
+  });
+  const url = 'weq-media://filethumb?msgId=41&name=sample.png&token=file-token&conv=123';
+  const response = await handleMediaRequest(new Request(url));
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  expect(sign).toHaveBeenCalledWith(
+    'group',
+    123,
+    expect.objectContaining({ fileToken: 'file-token' }),
+    'sample.png',
+  );
+  expect(state.managed).toHaveBeenCalledOnce();
+  const expectedKey = createHash('sha256')
+    .update(JSON.stringify(['', '41', 'file-token', 'sample.png']))
+    .digest('hex');
+  expect(state.managed.mock.calls[0]?.[1]).toBe(
+    join(state.root, 'file-thumb', `${expectedKey}.jpg`),
+  );
+  expect((await handleMediaRequest(new Request(url))).status).toBe(200);
+  expect(state.managed).toHaveBeenCalledOnce();
+  expect((await handleMediaRequest(new Request(url.replace('file-token', 'wrong')))).status).toBe(
+    404,
+  );
+  expect(state.managed).toHaveBeenCalledOnce();
+});
+
+it('filethumb 的 localOnly 只读已有缓存，不发起签名下载', async () => {
+  state.root = mkdtempSync(join(tmpdir(), 'weq-protocol-filethumb-local-'));
+  const bytes = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: '#114477' },
+  })
+    .png()
+    .toBuffer();
+  const sign = vi.fn(async () => 'https://synthetic.invalid/thumb');
+  state.services = {
+    msgs: {
+      getRawElements: async () => ({
+        kind: 'group',
+        elements: [{ kind: 'file', fileName: 'sample.png', fileToken: 'file-token' }],
+      }),
+    },
+    mediaUrl: { resolveFileThumbnailUrl: sign },
+  };
+  const url = 'weq-media://filethumb?msgId=41&name=sample.png&token=file-token&conv=123';
+  expect((await handleMediaRequest(new Request(`${url}&localOnly=1`))).status).toBe(404);
+  expect(sign).not.toHaveBeenCalled();
+  expect(state.managed).not.toHaveBeenCalled();
+
+  const key = createHash('sha256')
+    .update(JSON.stringify(['', '41', 'file-token', 'sample.png']))
+    .digest('hex');
+  const cachedPath = join(state.root, 'file-thumb', `${key}.jpg`);
+  mkdirSync(dirname(cachedPath), { recursive: true });
+  writeFileSync(cachedPath, bytes);
+  const response = await handleMediaRequest(new Request(`${url}&localOnly=1`));
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toBe('image/png');
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  expect(sign).not.toHaveBeenCalled();
+  expect(state.managed).not.toHaveBeenCalled();
+});
+
+it('文件图片原图预览支持缓存、防伪头校验和省流量暂缓', async () => {
+  state.root = mkdtempSync(join(tmpdir(), 'weq-protocol-file-orig-'));
+  const png = await sharp({
+    create: { width: 12, height: 8, channels: 3, background: '#336699' },
+  })
+    .png()
+    .toBuffer();
+  const resolveFileUrl = vi.fn(async () => 'https://synthetic.invalid/original.png');
+  state.services = {
+    accountConfig: { getRecord: () => ({ configId: 'cfg-1' }) },
+    fileResource: {
+      resolveSentFile: async () => null,
+      resolveLocalFile: async () => null,
+    },
+    fileAssistant: { getFileInfoByMsgId: async () => null },
+    exportManager: { listTasks: () => [] },
+    msgs: {
+      getRawElements: async () => ({
+        kind: 'group',
+        elements: [
+          { kind: 'file', fileName: 'sample.png', fileToken: 'file-token', fileSize: png.length },
+        ],
+      }),
+    },
+    mediaUrl: { resolveFileUrl },
+  };
+  const url = 'weq-media://file?msgId=41&name=sample.png&token=file-token&conv=123';
+  expect((await handleMediaRequest(new Request(`${url}&localOnly=1`))).status).toBe(404);
+  expect(resolveFileUrl).not.toHaveBeenCalled();
+  expect((await handleMediaRequest(new Request(`${url}&autoOriginal=1&ds=1`))).status).toBe(409);
+  expect(resolveFileUrl).not.toHaveBeenCalled();
+
+  state.managed.mockImplementationOnce(async (_url: string, dest: string) => {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, Buffer.from('<html>not an image</html>'));
+    return { ok: true };
+  });
+  expect((await handleMediaRequest(new Request(url))).status).toBe(404);
+
+  state.managed.mockImplementationOnce(async (_url: string, dest: string) => {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, png);
+    return { ok: true };
+  });
+  const ok = await handleMediaRequest(new Request(url));
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get('content-type')).toBe('image/png');
+  expect(ok.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(ok.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+  expect(Buffer.from(await ok.arrayBuffer())).toEqual(png);
+  expect(resolveFileUrl).toHaveBeenCalledTimes(2);
+  expect((await handleMediaRequest(new Request(`${url}&localOnly=1`))).status).toBe(200);
+  expect(resolveFileUrl).toHaveBeenCalledTimes(2);
 });

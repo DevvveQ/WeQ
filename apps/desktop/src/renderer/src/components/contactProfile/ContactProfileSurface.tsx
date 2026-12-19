@@ -7,7 +7,7 @@ import { useContactCardSettings, useContactProfile } from '../../hooks/useContac
 import { useContactProfileRefresh } from '../../hooks/useContactOnlinePerson';
 import { MemberProfileCard } from '../MemberProfileCard';
 import { ContactWorkspace } from '../ContactWorkspace';
-import { ContactIdentity } from './ContactContent';
+import { ContactIdentity, ContactIdentityBody } from './ContactContent';
 import { ContactActions } from './ContactActions';
 import { ProfilePageHeader } from './ProfilePageHeader';
 import { toPersonalityProfile } from '../../im-template/template/profilePanes.shared';
@@ -20,6 +20,7 @@ export function ContactProfileSurface({
   onClose,
   embedded = false,
   tab,
+  scrollRequest = 0,
   onTabChange,
   onPreviewChat,
   previewContent,
@@ -28,6 +29,7 @@ export function ContactProfileSurface({
   onClose: () => void;
   embedded?: boolean;
   tab?: ContactWorkspaceTab;
+  scrollRequest?: number;
   onTabChange?: (tab: ContactWorkspaceTab) => void;
   onPreviewChat?: (contact: Contact) => void;
   previewContent?: ReactNode;
@@ -48,7 +50,7 @@ export function ContactProfileSurface({
   return (
     <ContactProfilePage
       key={contact.id}
-      {...{ contact, onClose, tab, onTabChange, onPreviewChat, previewContent }}
+      {...{ contact, onClose, tab, scrollRequest, onTabChange, onPreviewChat, previewContent }}
     />
   );
 }
@@ -56,6 +58,7 @@ function ContactProfilePage({
   contact,
   onClose,
   tab,
+  scrollRequest = 0,
   onTabChange,
   onPreviewChat,
   previewContent,
@@ -116,7 +119,7 @@ function ContactProfilePage({
                   <ContactIdentity
                     person={person}
                     settings={settings}
-                    cardBody
+                    omitBody
                     full
                     pendant={settings.ready && settings.visible.pendant}
                   />
@@ -142,7 +145,16 @@ function ContactProfilePage({
               <ContactWorkspace
                 key={JSON.stringify([...scope, person.id, person.profileContext?.groupCode])}
                 contact={person}
+                identityBody={
+                  <ContactIdentityBody
+                    person={person}
+                    settings={settings}
+                    full
+                    fields={['remark', 'qid', 'uid', 'signature']}
+                  />
+                }
                 tab={tab}
+                scrollRequest={scrollRequest}
                 onTabChange={onTabChange}
                 onNavigateAway={onClose}
                 personalityProfile={toPersonalityProfile(

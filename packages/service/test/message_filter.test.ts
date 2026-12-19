@@ -1,5 +1,15 @@
 import { expect, it } from 'vitest';
-import { matchesMessageFilter, messageCategory } from '../src/account/message_filter';
+import {
+  isChatImageFileCandidate,
+  isChatImageFilePreview,
+  isChatImageFileTarget,
+  chatImageFileLocalPath,
+  matchesMessageFilter,
+  messageCategory,
+} from '../src/account/message_filter';
+import { chatImageFileThumbnail } from '../src/account/file_image';
+import { toRenderElements } from '../src/account/msg_view';
+import type { FileElement } from '@weq/codec';
 import type { RenderElement } from '../src/account/msg_view';
 
 const message = {
@@ -138,4 +148,72 @@ it('会话分类区分转发记录、其他卡片和纯文本', () => {
   expect(categorize([ark('com.tencent.mobileqq.structmsg')], 'linkCard')).toBe(true);
   expect(categorize(message.elements.slice(0, 1), 'other')).toBe(true);
   expect(categorize(message.elements, 'other')).toBe(false);
+});
+
+it('文件图片只生成展示候选，文件类型及原有文件分类保持不变', () => {
+  const file = (fileName: string, data = {}): RenderElement => ({
+    type: 'file',
+    data: { fileName, filePath: '', fileSize: 0, fileToken: '', ...data },
+  });
+  const row = file('sample.PNG', {
+    fileThumbLocalPath: '::NTOSFull::/fixture/thumb.jpg',
+    md5Bytes: 'ABCDEF0123456789ABCDEF0123456789',
+  });
+  expect(isChatImageFileCandidate(row)).toBe(true);
+  expect(isChatImageFilePreview(row)).toBe(true);
+  expect(chatImageFileLocalPath(row)).toBe('/fixture/thumb.jpg');
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { category: 'image' })).toBe(true);
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { category: 'file' })).toBe(true);
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { recordType: 'media' })).toBe(true);
+  expect(matchesMessageFilter({ ...message, elements: [row] }, { recordType: 'file' })).toBe(true);
+  expect(isChatImageFilePreview(file('sample.png', { fileToken: 'fixture-token' }))).toBe(false);
+  expect(isChatImageFileTarget(file('sample.png', { fileToken: 'fixture-token' }))).toBe(true);
+  expect(isChatImageFileTarget(file('sample.png', { fileToken: '  ' }))).toBe(false);
+  expect(isChatImageFileTarget(file('sample.pdf', { fileToken: 'fixture-token' }))).toBe(false);
+  expect(
+    matchesMessageFilter({ ...message, elements: [file('sample.png')] }, { category: 'image' }),
+  ).toBe(false);
+  expect(chatImageFileThumbnail(row)).toEqual({
+    localPath: '/fixture/thumb.jpg',
+    cacheKey: 'abcdef0123456789abcdef0123456789',
+  });
+  expect(chatImageFileThumbnail(file('sample.png', { fileToken: 'fixture-token' }))).toEqual({});
+  expect(
+    chatImageFileThumbnail(file('sample.png', { fileToken: 'fixture-token' }), true)?.cacheKey,
+  ).toMatch(/^[a-f\d]{32}$/);
+  expect(isChatImageFileCandidate(file('sample.png.exe'))).toBe(false);
+  expect(isChatImageFileCandidate(file('sample.pdf'))).toBe(false);
+  expect(
+    isChatImageFileCandidate({ type: 'pic', data: { fileName: 'sample.png' } } as RenderElement),
+  ).toBe(false);
+  expect(
+    chatImageFileThumbnail(file('sample.pdf', { fileThumbLocalPath: '/fixture/file' })),
+  ).toBeUndefined();
+  expect(messageCategory([row])).toEqual(['file', 'image']);
+});
+
+it('文件消息投影保留 QQ 缩略图原值、宽高与内容哈希，不改文件身份', () => {
+  const raw = {
+    kind: 'file',
+    fileName: 'sample.png',
+    filePath: '',
+    fileSize: 42,
+    fileToken: 'fixture-token',
+    imgWidth: 1900,
+    imgHeight: 2600,
+    md5Bytes: Uint8Array.from([0xab, 0xcd]),
+    fileThumbLocalPath: '::NTOSFull::/fixture/thumb.jpg',
+  } as FileElement;
+  const [element] = toRenderElements([raw]);
+  expect(element).toMatchObject({
+    type: 'file',
+    data: {
+      fileName: 'sample.png',
+      imgWidth: 1900,
+      imgHeight: 2600,
+      md5Bytes: 'abcd',
+      fileThumbLocalPath: '::NTOSFull::/fixture/thumb.jpg',
+    },
+  });
+  expect(element!.data).not.toHaveProperty('thumbnailUrl');
 });

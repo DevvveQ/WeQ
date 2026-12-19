@@ -2,6 +2,8 @@ import { stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { ExportTask, MediaElement } from '@weq/service';
+import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
+import { cachedChatFileThumbnail, chatFileThumbnailCacheIdentity } from './chat_file_thumbnail';
 import type { AccountServices } from './context/app_context';
 import { getAppContext } from './context/app_context';
 import type {
@@ -641,6 +643,64 @@ export async function messageMediaLocations(
         (sub !== null && sub !== '..' && !sub.startsWith(`..${sep}`) && !isAbsolute(sub));
       add(cached ? 'cache' : 'local', path);
     }
+    const image = isChatImageFileCandidate({ type: 'file', data: { fileName: target.name } });
+    if (image) {
+      if (
+        !foundFileElement &&
+        !target.fileThumbLocalPath &&
+        /^\d+$/.test(target.msgId) &&
+        target.token &&
+        context.services === services
+      ) {
+        foundFileElement =
+          (await findMediaElement(
+            target.msgId,
+            'file',
+            target.token,
+            target.fwdMsgId,
+            target.fwdKind,
+            target.fwdResId,
+            target.name,
+          ).catch(() => null)) ?? undefined;
+      }
+      const matched =
+        foundFileElement?.element?.fileToken === target.token &&
+        foundFileElement?.element?.fileName === target.name;
+      const declared =
+        target.fileThumbLocalPath ||
+        (matched ? (foundFileElement?.element?.fileThumbLocalPath ?? '') : '');
+      const path = chatImageFileLocalPath({
+        type: 'file',
+        data: { fileName: target.name, fileThumbLocalPath: declared },
+      });
+      const local = path
+        ? await services.fileResource.resolveLocalFile(path).catch(() => null)
+        : null;
+      if (local) add('thumbnail', local);
+      else if (target.msgId && target.token) {
+        const cacheDir = context.bootstrap?.userConfig.cacheDir('media');
+        const accountUin = services.accountConfig.getRecord()?.uin ?? context.account?.context.uin;
+        if (cacheDir) {
+          const path = await cachedChatFileThumbnail({
+            cacheDir,
+            identity: chatFileThumbnailCacheIdentity({
+              accountUin,
+              msgId: target.msgId,
+              fileToken: target.token,
+              fileName: target.name,
+              fwdMsgId: target.fwdMsgId,
+              fwdKind: target.fwdKind,
+              fwdResId: target.fwdResId,
+            }),
+            offlineOnly: true,
+            signal: AbortSignal.timeout(1000),
+            check: () => {},
+            resolveUrl: async () => '',
+          }).catch(() => null);
+          if (path) add('thumbnail', path);
+        }
+      }
+    }
     // 按文件名找到的缓存可定位核对，但不能直接当成该消息的文件打开。
     if (target.fwdKind || target.fwdMsgId || target.fwdResId || exactFile) {
       const cached = await taskCache();
@@ -681,10 +741,29 @@ export async function messageMediaLocations(
       path,
     );
   else if (target.kind === 'pic' || target.kind === 'video') {
-    const thumb = await firstFile([
-      found.thumb,
-      target.kind === 'video' ? services.mediaDownload.cachedFile(target.token, '.jpg') : null,
-    ]);
+    let thumb: string | null = null;
+    if (target.kind === 'pic') {
+      thumb = await firstFile([found.thumb]);
+      if (!thumb && target.thumbnailUrl) {
+        const cachedThumb = await services.mediaDownload
+          .thumbnail?.(target.thumbnailUrl, true)
+          .catch(() => null);
+        thumb = await firstFile([cachedThumb]);
+      }
+    } else {
+      const coverFound =
+        target.coverName && target.coverName !== target.name
+          ? await services.fileSearch
+              .findFile(target.t, target.coverName, 'video')
+              .catch(() => null)
+          : null;
+      thumb = await firstFile([
+        coverFound?.thumb,
+        found.thumb,
+        target.videoToken ? services.mediaDownload.cachedFile(target.videoToken, '.jpg') : null,
+        services.mediaDownload.cachedFile(target.token, '.jpg'),
+      ]);
+    }
     if (thumb) add(target.kind === 'pic' ? 'thumbnail' : 'cover', thumb);
   }
   return locations;

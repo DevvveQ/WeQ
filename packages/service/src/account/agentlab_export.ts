@@ -32,7 +32,7 @@ export interface BotExportLlmProvider {
   modelProperties?: Array<{
     id: string;
     requestProperties?: ModelRequestProperties;
-    reasoningEfforts?: string[];
+    thinking?: import('@weq/agentlab').AgentLabThinkingConfig;
   }>;
 }
 

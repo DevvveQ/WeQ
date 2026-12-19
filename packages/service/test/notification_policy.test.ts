@@ -7,10 +7,10 @@ import {
   mergeNotificationEventOverrides,
   normalizeNotificationScope,
 } from '../src/common/notification_settings';
-it('通知目录四组且事件不重复，普通消息仅系统通知', () => {
-  expect(NOTIFICATION_GROUPS).toHaveLength(4);
+it('通知目录五组且事件不重复，默认对齐 QQ 亲切预设', () => {
+  expect(NOTIFICATION_GROUPS).toHaveLength(5);
   expect(new Set(NOTIFICATION_EVENTS).size).toBe(NOTIFICATION_EVENTS.length);
-  expect(NOTIFICATION_GROUPS.find((group) => group.id === 'app')?.events).toEqual(
+  expect(NOTIFICATION_GROUPS.find((group) => group.id === 'appStatus')?.events).toEqual(
     expect.arrayContaining(['databaseDamage', 'officialAnnouncement']),
   );
   const values = normalizeNotificationEvents(undefined);
@@ -23,8 +23,9 @@ it('通知目录四组且事件不重复，普通消息仅系统通知', () => {
     mixed: false,
   });
   expect(values.redPacket).toEqual({ banner: false, system: false });
-  expect(values.recall).toEqual({ banner: false, system: true });
+  expect(values.recall).toEqual({ banner: false, system: false });
   expect(values.mail).toEqual({ banner: false, system: true });
+  expect(values.officialAnnouncement).toEqual({ banner: true, system: true });
 });
 it('只覆盖已提供的布尔渠道，显式关闭不丢失，也不固化其他事件默认值', () => {
   const patch = mergeNotificationEventOverrides(

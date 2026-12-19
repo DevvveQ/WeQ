@@ -56,6 +56,9 @@ import {
   ConversationContextCompactor,
   deriveEndpointBudgets,
   estimateContextTokens,
+  applyThinkingParameters,
+  THINKING_PARAMETER_KEYS,
+  resolveThinkingLevel,
   type AgentLabEndpoint,
   type AgentLabModelSelection,
   normalizeModelSelection,
@@ -633,7 +636,12 @@ export class AssistantService {
     const ref = this.config.model;
     if (!ref) throw new Error('请先在助手设置里选择聊天模型');
     const resolved = this.resolveEndpoint(ref);
-    const endpoint = { ...resolved, reasoningEfforts: resolved.reasoningEfforts?.slice() };
+    const endpoint = {
+      ...resolved,
+      ...(resolved.thinking
+        ? { thinking: { ...resolved.thinking, levels: [...resolved.thinking.levels] } }
+        : {}),
+    };
     if (task) task.endpoint = endpoint;
     return endpoint;
   }
@@ -2682,31 +2690,40 @@ export class AssistantService {
     emit: (step: AssistantStep) => void,
     signal: AbortSignal,
   ): Promise<{ content: string; reasoning: string; toolCalls: ApiMessage['tool_calls'] }> {
-    let effort = this.config.reasoningEffort;
-    if (
-      effort &&
-      effort !== 'off' &&
-      endpoint.reasoningEfforts &&
-      !endpoint.reasoningEfforts.includes(effort)
-    ) {
-      if (this.taskEndpoint.getStore()?.inheritedEffort) effort = 'off';
-      else throw new Error(`当前模型未声明思考档位 ${effort}，请重新选择思考强度`);
+    const requested = this.config.reasoningEffort;
+    const levels = endpoint.thinking?.levels ?? [];
+    let effort: string | null;
+    if (!endpoint.thinking || levels.length === 0) {
+      // 未配置思考格式的模型按旧语义处理：非 off 值直接作为 reasoning_effort。
+      effort = requested && requested !== 'off' ? requested : null;
+    } else {
+      effort = resolveThinkingLevel(endpoint.thinking, requested);
+      if (requested && requested !== 'off' && effort === null) {
+        if (this.taskEndpoint.getStore()?.inheritedEffort) effort = null;
+        else throw new Error(`当前模型未声明思考档位 ${requested}，请重新选择思考强度`);
+      }
+      if (effort === 'off' && !levels.includes('off')) effort = null;
     }
     const modelIdentity =
       endpoint.modelIdentity ?? JSON.stringify([endpoint.baseUrl, endpoint.model]);
-    const withReasoning =
-      !!effort && effort !== 'off' && !this.reasoningUnsupported.has(modelIdentity);
+    const withReasoning = !!effort && !this.reasoningUnsupported.has(modelIdentity);
     let lastReasoning = withReasoning;
 
-    const buildBody = (reasoning: boolean): string =>
-      JSON.stringify({
+    const buildBody = (reasoning: boolean): string => {
+      const body: Record<string, unknown> = {
         model: endpoint.model,
         stream: true,
         stream_options: { include_usage: true },
         messages,
-        ...(reasoning ? { reasoning_effort: effort } : {}),
         ...(specs.length ? { tools: specs, tool_choice: 'auto' } : {}),
-      });
+      };
+      if (reasoning && effort && endpoint.thinking) {
+        applyThinkingParameters(body, endpoint.thinking, effort);
+      } else if (reasoning && effort) {
+        body.reasoning_effort = effort;
+      }
+      return JSON.stringify(body);
+    };
 
     let accounting: Awaited<ReturnType<typeof fetchApi>>['usage'] | undefined;
     const post = async (reasoning: boolean): Promise<Response> => {
@@ -2750,6 +2767,7 @@ export class AssistantService {
             .text()
             .catch(() => '');
           if (unsupportedReasoningParameter(detail)) {
+            // 兼容层：仅剥离本次模式字段后重试并记住。
             reasoningRetried = true;
             this.reasoningUnsupported.add(modelIdentity);
             await rejectResponse(response);
@@ -3185,25 +3203,22 @@ function unsupportedReasoningParameter(detail: string): boolean {
       const error = parsed.error;
       if (error && typeof error === 'object') {
         const fields = error as Record<string, unknown>;
-        if (fields.param !== undefined && fields.param !== 'reasoning_effort') return false;
         if (fields.code === 'invalid_value' || fields.code === 'invalid_parameter_value')
           return false;
-        if (
-          fields.param === 'reasoning_effort' &&
-          ['unsupported_parameter', 'unknown_parameter', 'parameter_not_supported'].includes(
-            String(fields.code),
-          )
-        )
-          return true;
-        if (typeof fields.message === 'string') text = fields.message;
+        if ('message' in fields && typeof fields.message === 'string') text = fields.message;
+        else text = JSON.stringify(parsed);
       } else if (typeof error === 'string') text = error;
     }
   } catch {
     /* 文本错误也必须明确指出参数名。 */
   }
   if (/(?:unsupported|invalid)\s+value/i.test(text)) return false;
-  return /(?:unsupported|unknown|unrecognized|does\s+not\s+support|不支持).{0,80}reasoning_effort|reasoning_effort.{0,80}(?:unsupported|not\s+supported|不支持)/i.test(
-    text,
+  const names = THINKING_PARAMETER_KEYS.map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return names.some((name) =>
+    new RegExp(
+      `(?:unsupported|unknown|unrecognized|does\\s+not\\s+support|不支持).{0,80}${name}|${name}.{0,80}(?:unsupported|not\\s+supported|不支持)`,
+      'i',
+    ).test(text),
   );
 }
 

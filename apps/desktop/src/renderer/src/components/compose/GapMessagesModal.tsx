@@ -47,7 +47,7 @@ import {
   messageTimelineSpacing,
 } from '../../im-template/template/chatTimelineModel';
 import { messageGapCount } from '../../im-template/template/messageGap.shared';
-import { grayTipOf } from '../../im-template/template/messageRow.shared';
+import { grayTipOf, isAntiRecallInterceptTip } from '../../im-template/template/messageRow.shared';
 import { resolveMessageSender } from '../../im-template/template/conversationDisplay';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
 import type { Conversation, Message, User } from '../../im-template/template/types';
@@ -97,9 +97,13 @@ export function GapMessagesModal({
   error,
   hasMore,
   moreFailed,
+  cancelled = false,
+  moreCancelled = false,
   totalCount,
   notice,
   onLoadMore,
+  onCancel,
+  onCancelMore,
   onClose,
   preview = false,
   embedded = false,
@@ -137,10 +141,16 @@ export function GapMessagesModal({
   hasMore: boolean;
   /** 拉取更多失败：哨兵停止自动触发，显示重试按钮。 */
   moreFailed: boolean;
+  /** 首屏主动取消（无结果时显示中性提示而非错误页）。 */
+  cancelled?: boolean;
+  /** 加载更多被主动取消（保留已有消息并显示继续按钮）。 */
+  moreCancelled?: boolean;
   /** 缺口总条数（占位条估算），用于底部进度文案。 */
   totalCount: number;
   notice?: string;
   onLoadMore: () => void;
+  onCancel?: () => void;
+  onCancelMore?: () => void;
   onClose: () => void;
   preview?: boolean;
   /** 名片内预览复用消息列表，不创建额外浮窗。 */
@@ -258,7 +268,11 @@ export function GapMessagesModal({
     [hiddenIds, preview, conversation.id],
   );
   const visibleMessages = useMemo(
-    () => (hidden.size ? messages.filter(({ id }) => !hidden.has(deletionIdentity(id))) : messages),
+    () =>
+      (hidden.size
+        ? messages.filter(({ id }) => !hidden.has(deletionIdentity(id)))
+        : messages
+      ).filter((message) => !isAntiRecallInterceptTip(message)),
     [messages, hidden],
   );
   const pickedMessages = selection
@@ -515,13 +529,29 @@ export function GapMessagesModal({
                 }
                 if (anchor.current?.first === messages[0]?.id && anchor.current)
                   anchor.current = captureReadingAnchor(element, messages[0]?.id);
-                if (element.scrollTop < 160 && !moreFailed) loadMore();
+                if (element.scrollTop < 160 && !moreFailed && !moreCancelled) loadMore();
               }}
             >
               {loading ? (
                 <div className={cn('weq-deleted-empty', 'weq-gap-loading')}>
                   <RefreshCw size={26} className="weq-gap-spin" />
                   <span>{preview ? '正在读取本地消息…' : '正在从 QQ 服务端拉取…'}</span>
+                  {onCancel ? (
+                    <button type="button" onClick={onCancel} className="weq-retry-button">
+                      <X size={14} aria-hidden />
+                      取消
+                    </button>
+                  ) : null}
+                </div>
+              ) : cancelled && visibleMessages.length === 0 ? (
+                <div className="weq-deleted-empty">
+                  <span className="weq-gap-empty-hint">已取消加载</span>
+                  {onRetry ? (
+                    <button type="button" onClick={onRetry} className="weq-retry-button">
+                      <RefreshCw size={14} aria-hidden />
+                      重新加载
+                    </button>
+                  ) : null}
                 </div>
               ) : error ? (
                 <div className="weq-deleted-empty">
@@ -546,9 +576,26 @@ export function GapMessagesModal({
                   {preview ? (
                     <div className="weq-gap-footer weq-gap-history-top">
                       {loadingMore ? (
-                        <span role="status">
+                        <span role="status" className="weq-gap-footer-spin">
                           <RefreshCw size={13} className="weq-gap-spin" />
                           正在加载更早的消息…
+                          {onCancelMore ? (
+                            <button
+                              type="button"
+                              onClick={onCancelMore}
+                              className="weq-gap-footer-cancel"
+                            >
+                              停止加载更多
+                            </button>
+                          ) : null}
+                        </span>
+                      ) : moreCancelled ? (
+                        <span role="status" className="weq-gap-footer-spin">
+                          已停止加载更多
+                          <button type="button" onClick={loadMore} className="weq-retry-button">
+                            <RefreshCw size={13} aria-hidden />
+                            继续加载
+                          </button>
                         </span>
                       ) : moreFailed ? (
                         <button type="button" onClick={loadMore} className="weq-retry-button">
@@ -659,9 +706,30 @@ export function GapMessagesModal({
                   {!preview ? (
                     <div className="weq-gap-footer">
                       {loadingMore ? (
-                        <span className="weq-gap-footer-spin">
+                        <span role="status" className="weq-gap-footer-spin">
                           <RefreshCw size={13} className="weq-gap-spin" />
                           {preview ? '正在加载更早的消息…' : '正在加载更新的消息…'}
+                          {onCancelMore ? (
+                            <button
+                              type="button"
+                              onClick={onCancelMore}
+                              className="weq-gap-footer-cancel"
+                            >
+                              停止加载更多
+                            </button>
+                          ) : null}
+                        </span>
+                      ) : moreCancelled ? (
+                        <span role="status" className="weq-gap-footer-spin">
+                          已停止加载更多
+                          <button
+                            type="button"
+                            onClick={loadMore}
+                            className="weq-gap-footer-retry weq-retry-button"
+                          >
+                            <RefreshCw size={13} aria-hidden />
+                            继续加载
+                          </button>
                         </span>
                       ) : moreFailed ? (
                         <button

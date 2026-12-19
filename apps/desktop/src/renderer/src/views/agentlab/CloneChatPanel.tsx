@@ -3,6 +3,7 @@
  * 每个克隆角色始终读写同一段长期对话，旧子会话由服务层合并。
  */
 import { useMemo, useState, type ReactElement } from 'react';
+import { Square } from 'lucide-react';
 import type { AgentLabModelSelection } from '@weq/agentlab';
 import type { GeneratedSearchHit } from '../../components/search/types';
 import { ChatPane } from '../../im-template/template/chatPane';
@@ -88,15 +89,16 @@ export function CloneChatPanel({
     { staleTime: 0, refetchOnMount: 'always' },
   );
 
-  const { history, send, typing, ready } = useLiveCloneConversation<ChatTurn>(
-    'persona',
-    personaId,
-    searchTarget && conversation.isFetching && !conversation.isFetchedAfterMount
-      ? undefined
-      : conversation.data,
-    !legacy,
-    (event) => (event.kind === 'persona-message' ? event.message : undefined),
-  );
+  const { history, send, stop, typing, stopping, stopped, ready } =
+    useLiveCloneConversation<ChatTurn>(
+      'persona',
+      personaId,
+      searchTarget && conversation.isFetching && !conversation.isFetchedAfterMount
+        ? undefined
+        : conversation.data,
+      !legacy,
+      (event) => (event.kind === 'persona-message' ? event.message : undefined),
+    );
   useDirectoryReadPosition(
     `persona:${personaId}`,
     String(
@@ -223,7 +225,21 @@ export function CloneChatPanel({
                 ? '旧版对话（只读）'
                 : (apiBlockedReason ?? (imageUploading ? '正在准备图片' : '账号尚未就绪'))
             }
-            peerTyping={typing ? '对方正在输入…' : undefined}
+            peerTyping={typing ? '正在回复…' : stopped ? '已停止本轮回复' : undefined}
+            peerTypingAction={
+              typing ? (
+                <button
+                  type="button"
+                  className="weq-typing-stop-btn"
+                  disabled={stopping}
+                  aria-busy={stopping}
+                  onClick={() => void stop()}
+                >
+                  <Square size={9} fill="currentColor" aria-hidden />
+                  {stopping ? '停止中…' : '停止'}
+                </button>
+              ) : undefined
+            }
             settingsLabel="克隆体设置"
             onOpenConversationSettings={(_conversation, anchor) => onOpenSettings(anchor)}
             onSearchChatRecords={() => setSearchState('open')}

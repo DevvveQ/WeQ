@@ -23,6 +23,7 @@ import {
 import { messageDetailsTarget } from '../lib/messageDetailsTarget';
 import { messageMediaSaveSource, messageMediaTarget } from '../lib/messageMediaTarget';
 import { writeMentionClipboard } from '../lib/mentionClipboard';
+import { exportMedia } from '../lib/mediaExport';
 import { isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
 import type { QQWriteBinding } from './useQQWriteSession';
 
@@ -212,6 +213,12 @@ export function useReadonlyMessageMenu({
         onClose={closeMenu}
         onCopy={async (message) => {
           closeMenu();
+          if (mediaTarget?.copyImageUrl && !current.clipboard) {
+            const result = await exportMedia({ url: mediaTarget.copyImageUrl });
+            if (!result.ok) toast({ tone: 'error', title: '复制图片失败', detail: result.error });
+            else toast({ tone: 'success', title: '已复制' });
+            return;
+          }
           const value =
             current.clipboard ?? messageContentClipboard(message.qqElements, message.body);
           try {

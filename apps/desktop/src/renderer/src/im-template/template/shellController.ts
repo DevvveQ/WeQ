@@ -140,6 +140,7 @@ export function useChatShellController({
     'profile',
     contactWorkspaceTabSchema,
   );
+  const [contactWorkspaceRequest, setContactWorkspaceRequest] = useState(0);
   const [selectedGroupConversationId, setSelectedGroupConversationId] = usePageState<string | null>(
     'shell:group',
     null,
@@ -577,6 +578,7 @@ export function useChatShellController({
       setExpandedContact(contact);
       setSelectedContactId(contact.id);
       setContactWorkspaceTab(tab);
+      setContactWorkspaceRequest((value) => value + 1);
     },
     [
       view,
@@ -694,6 +696,7 @@ export function useChatShellController({
     contactOverviewOpen,
     contactTab,
     contactWorkspaceTab,
+    contactWorkspaceRequest,
     setContactWorkspaceTab,
     mainOpen,
     openContactNotice,

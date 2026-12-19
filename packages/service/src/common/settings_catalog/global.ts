@@ -35,6 +35,7 @@ export const APP_SETTINGS_RESET_POLICY = {
   oneBotByUin: 'api',
   weqAssistant: 'connection',
   agentLab: 'api',
+  imageProviders: 'api',
   aiImages: 'preference',
   windowCloseBehavior: 'preference',
   windowsStyleControls: 'preference',
@@ -81,6 +82,7 @@ export const APP_SETTINGS_RESET_POLICY = {
   qzoneForwardQuotePrevious: 'preference',
   qzonePersonClickAction: 'preference',
   qzoneNamePriority: 'preference',
+  aiPrivacy: 'preference',
   callRecording: 'preference',
   callDisableP2P: 'preference',
 } as const satisfies Record<
@@ -169,25 +171,21 @@ export function globalSettingsDefaults(
         if (current?.[key] !== undefined)
           Object.assign(result, { [key]: structuredClone(current[key]) });
     };
-    if (!groups.has('startup'))
-      retain(['startupPage', 'windowCloseBehavior', 'windowsStyleControls', 'exportSaveMode']);
+    if (!groups.has('startup')) retain(['windowCloseBehavior', 'exportSaveMode']);
     if (!groups.has('accountPreferences'))
-      retain([
-        'qqCapabilityMode',
-        'qqSigningMode',
-        'autoAttachQq',
-        'qqClientSyncEnabled',
-        'qqLiveMessagesEnabled',
-        'typingStatus',
-      ]);
+      retain(['qqCapabilityMode', 'ptLoginCredentialsEnabled', 'qqSigningMode', 'typingStatus']);
     for (const key of ['mcp', 'oneBotByUin', 'ssePush'] as const)
       if (groups.has('services')) Object.assign(result, { [key]: structuredClone(defaults[key]) });
       else retain([key]);
-    retain(['externalRkey']);
+    if (groups.has('services') || groups.has('api'))
+      Object.assign(result, { externalRkey: structuredClone(defaults.externalRkey) });
+    else retain(['externalRkey']);
     const providers = groups.has('api') ? undefined : result.agentLab?.providers;
+    const models = groups.has('api') ? undefined : result.agentLab?.models;
     result.agentLab = {
       ...structuredClone(defaults.agentLab),
       ...(providers ? { providers } : {}),
+      ...(models ? { models } : {}),
     };
   }
   return result;

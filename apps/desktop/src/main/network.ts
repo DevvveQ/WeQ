@@ -23,7 +23,7 @@ function chromiumHeaders(source: Record<string, string | string[] | undefined>):
 
 function chromiumRead(url: string, source: Request, headers: Headers, requestSession?: Session) {
   return new Promise<Response>((resolve, reject) => {
-    const { method, referrerPolicy, signal } = source;
+    const { method, referrerPolicy, signal, cache } = source;
     signal.throwIfAborted();
     const request = net.request({
       url,
@@ -34,6 +34,7 @@ function chromiumRead(url: string, source: Request, headers: Headers, requestSes
       credentials: 'omit',
       bypassCustomProtocolHandlers: true,
       session: requestSession,
+      ...(cache && cache !== 'default' ? { cache } : {}),
     });
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
     let finished = false;

@@ -835,6 +835,11 @@
   gap: 8px;
 }
 
+:where(html[data-weq-layout='single']) .message-avatar-slot {
+  flex: 0 0 42px;
+}
+
+:where(html[data-weq-layout='single']) .weq-avatar-pendant,
 :where(html[data-weq-layout='single']) .message-line .avatar {
   width: 42px;
   height: 42px;

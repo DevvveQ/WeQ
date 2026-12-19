@@ -68,6 +68,7 @@ import {
 import { bubblePreviewCss } from '../lib/dressSkin';
 import { resolveChatBackdrop, syncDressSkin, syncDressSkinPreloaded } from '../hooks/useDressSkin';
 import { useNearViewport } from '../hooks/useNearViewport';
+import { keepElementAnchored } from '../lib/anchorScroll';
 import { useDevelopmentDressTools } from '../hooks/useDevelopmentDressTools';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { useVideoPlaybackSlot } from '../hooks/useVideoPlaybackSlot';
@@ -370,16 +371,24 @@ export function DressUpDialog({
   const hasBackground = Boolean(backdrop.imageUrl || backdrop.videoUrl);
   const backgroundSection = useRef<HTMLElement>(null);
   const widgetSection = useRef<HTMLElement>(null);
-  const backgroundTarget = useRef<'background' | 'screen' | null>(null);
+  const [backgroundTarget, setBackgroundTarget] = useState<{
+    section: 'background' | 'screen';
+    seq: number;
+  } | null>(null);
   useLayoutEffect(() => {
-    if (kind !== 'background' || !backgroundTarget.current) return;
-    const target =
-      backgroundTarget.current === 'screen' ? widgetSection.current : backgroundSection.current;
-    backgroundTarget.current = null;
-    target?.closest('[data-page-snapshot]')?.dispatchEvent(new Event('weq-page-navigation'));
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView?.({ block: 'start' });
-  }, [kind]);
+    if (kind !== 'background') {
+      if (backgroundTarget) setBackgroundTarget(null);
+      return;
+    }
+    if (!backgroundTarget) return;
+    const section = backgroundTarget.section;
+    const getTarget = () =>
+      section === 'screen' ? widgetSection.current : backgroundSection.current;
+    const initialTarget = getTarget();
+    initialTarget?.closest('[data-page-snapshot]')?.dispatchEvent(new Event('weq-page-navigation'));
+    initialTarget?.focus({ preventScroll: true });
+    return keepElementAnchored({ getTarget, block: 'start' });
+  }, [kind, backgroundTarget]);
 
   // 背景和表情包都不走装扮商城,装扮列表 query 一律停掉;下面两处的 kind 因此可以安全窄化。
   const isMall = kind === 'bubble' || kind === 'font' || kind === 'widget' || kind === 'callbg';
@@ -957,9 +966,12 @@ export function DressUpDialog({
     ];
     function chooseCurrent(target: CurrentKind) {
       if (target === 'background' || target === 'screen') {
-        backgroundTarget.current = target;
+        setBackgroundTarget((prev) => ({ section: target, seq: (prev?.seq ?? 0) + 1 }));
         setKind('background');
-      } else setKind(target);
+      } else {
+        setBackgroundTarget(null);
+        setKind(target);
+      }
     }
 
     function clearCurrent(target: CurrentKind) {
@@ -1378,7 +1390,10 @@ export function DressUpDialog({
                 aria-controls="weq-dress-panel"
                 aria-selected={kind === k.id}
                 className={`weq-dress-kind${kind === k.id ? ' is-active' : ''}`}
-                onClick={() => setKind(k.id)}
+                onClick={() => {
+                  setBackgroundTarget(null);
+                  setKind(k.id);
+                }}
               >
                 {k.icon}
                 {k.label}

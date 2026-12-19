@@ -15,6 +15,7 @@ import {
 import {
   CONTACT_HISTORY_CAPTURE,
   installContactHistoryCapture,
+  normalizeHistoryCategory,
 } from '../src/account/contact_history_capture';
 import { ContactMetricsService } from '../src/account/contact_metrics';
 import { createRequire } from 'node:module';
@@ -441,14 +442,7 @@ it('接入清单的每个只读入口都保存未展示字段，未确认写操�
         ...(spec.self || spec.kind === 'account' ? [] : ['12345']),
       );
       const entity = `${spec.kind}:${spec.self || spec.kind === 'account' ? '99999' : '12345'}`;
-      const rows = await h.list(
-        entity,
-        method === 'fetchOnlineMembers'
-          ? 'members'
-          : method === 'getProfileByUin' || method === 'getSelfProfile'
-            ? 'getProfile'
-            : method,
-      );
+      const rows = await h.list(entity, normalizeHistoryCategory(method));
       expect(rows.rows.length, `${spec.service}.${method}`).toBeGreaterThan(0);
       expect((await h.version(entity, rows.rows[0].id)).value).toMatchObject({
         unseen: { method },
@@ -488,11 +482,153 @@ it('群扩展资料同时保留原始入群资料，TTL 命中不新增观察', 
     source: 'online',
   }))!;
   expect(observed.value).toMatchObject({ name: '合成云端群名', memberCount: 123 });
+  expect(
+    await h.latest({ entity: 'group:12345', category: 'extendedProfile', source: 'online' }),
+  ).toBeNull();
+  const offline = new GroupProfileReader();
+  offline.history = h;
+  expect(await offline.read(12345)).toMatchObject({
+    groupId: 12345,
+    source: 'cache',
+    profile: expect.objectContaining({ grade: 1, activeMemberCount: 100 }),
+  });
   await reader.read(12345, true);
   expect(
     (await h.latest({ entity: 'group:12345', category: 'joinProfile', source: 'online' }))?.last_at,
   ).toBe(observed.last_at);
   reader.dispose();
+  offline.dispose();
+});
+
+it('collection 包装仅保留最新缓存与成员集合变化，同构资料统一归类并兼容旧类别回退', async () => {
+  const h = await open();
+  let offline = false;
+  let groups = [
+    { groupCode: 100n, groupName: '甲群', memberCount: 10 },
+    { groupCode: 200n, groupName: '乙群', memberCount: 20 },
+  ];
+  const profiles = [
+    { uid: 'u_a', uin: 1n, nick: '甲' },
+    { uid: 'u_b', uin: 2n, nick: '乙' },
+  ];
+  const mixed: unknown[] = [{ noIdentity: true }];
+  const services = {
+    groupInfo: {
+      async listAllGroups() {
+        if (offline) throw new Error('offline');
+        return groups;
+      },
+      async getGroupDetail(code: string) {
+        if (offline) throw new Error('offline');
+        return groups.find((g) => String(g.groupCode) === code) ?? null;
+      },
+      async listAllGroupsExt() {
+        return [{ groupCode: 100n, activityScore: 5 }];
+      },
+      async getGroupExt(_code: string) {
+        return { groupCode: 100n, activityScore: 5 };
+      },
+    },
+    profile: {
+      async profilesByUids(_uids: string[]) {
+        if (offline) throw new Error('offline');
+        return profiles;
+      },
+      async getProfile(uid: string) {
+        if (offline) throw new Error('offline');
+        return profiles.find((p) => p.uid === uid) ?? null;
+      },
+      async listProfiles() {
+        return mixed;
+      },
+    },
+  };
+  const stop = installContactHistoryCapture(services, h, '99999', () => true);
+
+  await services.groupInfo.listAllGroups();
+  await services.groupInfo.getGroupDetail('100');
+  await services.groupInfo.listAllGroupsExt();
+  await services.groupInfo.getGroupExt('100');
+  // 仅修改人数，集合未变：包装进 latest_cache，.members 不新增版本，groupDetail 与 getGroupDetail 共享同一流。
+  groups = [
+    { groupCode: 100n, groupName: '甲群', memberCount: 11 },
+    { groupCode: 200n, groupName: '乙群', memberCount: 20 },
+  ];
+  await services.groupInfo.listAllGroups();
+  // 退群后 .members 记录新集合。
+  groups = [{ groupCode: 100n, groupName: '甲群', memberCount: 11 }];
+  await services.groupInfo.listAllGroups();
+
+  await services.profile.profilesByUids(['u_a', 'u_b']);
+  await services.profile.getProfile('u_a');
+  // 含缺身份元素时保留包装到 versions，避免丢数据。
+  await services.profile.listProfiles();
+
+  expect((await h.list('account:99999', 'listAllGroups')).rows).toHaveLength(0);
+  expect((await h.list('account:99999', 'listAllGroups.members')).rows).toHaveLength(2);
+  expect((await h.list('account:99999', 'profilesByUids')).rows).toHaveLength(0);
+  expect((await h.list('account:99999', 'profilesByUids.members')).rows).toHaveLength(0);
+  expect((await h.list('account:99999', 'listProfiles')).rows).toHaveLength(1);
+  // getGroupExt 与 listAllGroupsExt 同哈希只存 1 条，groupDetail 200 群仅 1 条、100 群 2 条。
+  expect((await h.list('group:100', 'groupExt')).rows).toHaveLength(1);
+  expect((await h.list('group:100', 'groupDetail')).rows).toHaveLength(2);
+  expect((await h.list('group:200', 'groupDetail')).rows).toHaveLength(1);
+  expect((await h.fieldSummary('group:100')).fields).toEqual(['memberCount']);
+  expect((await h.list('friend:u_a', 'profile')).rows).toHaveLength(1);
+
+  // 写入一条旧类别记录验证离线回退兼容。
+  await h.observe({
+    entity: 'friend:u_legacy',
+    category: 'profile.profilesByUids',
+    source: 'local',
+    value: { uid: 'u_legacy', nick: '旧记录' },
+    at: 50,
+  });
+  offline = true;
+  expect(await services.groupInfo.listAllGroups()).toEqual(groups);
+  expect(await services.profile.profilesByUids(['u_a', 'u_b'])).toEqual(profiles);
+  expect(await services.profile.getProfile('u_legacy')).toEqual({
+    uid: 'u_legacy',
+    nick: '旧记录',
+  });
+  stop();
+});
+
+it('getMembersByUids 改按单成员去重留存并支持名片回读与离线回退', async () => {
+  const h = await open();
+  let offline = false;
+  const alice = { groupCode: 12345n, uid: 'u_alice', uin: 10001n, card: '旧名片', nick: 'A' };
+  const bob = { groupCode: 12345n, uid: 'u_bob', uin: 10002n, card: '乙名片', nick: 'B' };
+  let batch = [alice, bob];
+  const services = {
+    groupInfo: {
+      async getMembersByUids(_group: bigint, _uids: string[]) {
+        if (offline) throw new Error('offline');
+        return batch;
+      },
+    },
+  };
+  const stop = installContactHistoryCapture(services, h, '99999', () => true);
+
+  await services.groupInfo.getMembersByUids(12345n, ['u_alice', 'u_bob']);
+  batch = [alice];
+  await services.groupInfo.getMembersByUids(12345n, ['u_alice']);
+  batch = [{ ...alice, card: '新名片' }];
+  await services.groupInfo.getMembersByUids(12345n, ['u_alice']);
+
+  expect((await h.list('group:12345', 'getMembersByUids')).rows).toHaveLength(0);
+  expect((await h.list('group:12345', 'member')).rows).toHaveLength(3);
+  expect((await h.fieldSummary('group:12345', 'u_alice')).fields).toEqual(['card']);
+  expect(await h.groupMembersByIdentity('12345', ['u_alice'], false)).toEqual([
+    { ...alice, card: '新名片' },
+  ]);
+  expect(await h.groupMembersByIdentity('12345', ['10002'], true)).toEqual([bob]);
+
+  offline = true;
+  expect(await services.groupInfo.getMembersByUids(12345n, ['u_alice'])).toEqual([
+    { ...alice, card: '新名片' },
+  ]);
+  stop();
 });
 
 it('读取一个群的消息策略时保留同次回包已解析的其他群资料', async () => {

@@ -50,10 +50,6 @@ html .weq-toast-host.is-bottom-to-top {
   padding: 24px 24px 16px;
 }
 
-html .weq-toast-host.is-bottom-to-top .weq-toast-stack {
-  flex-direction: column-reverse;
-}
-
 html .weq-toast-host.is-bottom-to-top .weq-toast-slot {
   padding-top: 12px;
   padding-bottom: 0;

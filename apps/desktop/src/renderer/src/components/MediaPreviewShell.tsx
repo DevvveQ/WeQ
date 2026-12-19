@@ -1,5 +1,4 @@
 import {
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -15,10 +14,7 @@ import { useViewState } from '../state/view';
 import { useRenderDocument } from '../lib/renderDocument';
 import { fadeRemovedSurface } from '../lib/surfaceExit';
 import { prepareMediaPreviewExit } from '../lib/mediaPreviewExit';
-import {
-  MediaPreviewWindowHeaderContext,
-  formatPreviewWindowTitle,
-} from './mediaPreviewStore.shared';
+import { isImagePreviewWindow, publishPreviewWindowHeader } from './mediaPreviewStore.shared';
 import '../styles/unified-media-preview.css';
 
 const ownershipEvent = 'weq-media-preview-open';
@@ -31,6 +27,7 @@ export function MediaPreviewShell({
   count,
   onClose,
   ownerDocument: suppliedDocument,
+  standaloneWindow: suppliedStandaloneWindow,
   active = true,
   onKeyDown,
   onBackdrop,
@@ -46,6 +43,7 @@ export function MediaPreviewShell({
   count?: ReactNode;
   onClose: () => void;
   ownerDocument?: Document;
+  standaloneWindow?: boolean;
   active?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   onBackdrop?: (side: 'left' | 'right') => void;
@@ -57,17 +55,15 @@ export function MediaPreviewShell({
 }) {
   const contextDocument = useRenderDocument();
   const ownerDocument = suppliedDocument ?? contextDocument;
-  const updateWindowHeader = useContext(MediaPreviewWindowHeaderContext);
-  const standaloneWindow = Boolean(updateWindowHeader);
+  const standaloneWindow = suppliedStandaloneWindow ?? isImagePreviewWindow(ownerDocument);
   const countText = typeof count === 'string' ? count : undefined;
   const root = useMemo(() => ({ current: null as HTMLDivElement | null }), [ownerDocument]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useLayoutEffect(() => {
-    if (!active || !updateWindowHeader) return;
-    ownerDocument.title = formatPreviewWindowTitle(title, countText);
-    updateWindowHeader({ title, count: countText });
-  }, [active, updateWindowHeader, ownerDocument, title, countText]);
+    if (!active || !standaloneWindow) return;
+    publishPreviewWindowHeader(ownerDocument, { title, count: countText });
+  }, [active, standaloneWindow, ownerDocument, title, countText]);
   const account = useViewState((state) => state.openedUin);
   const previousAccount = useRef(account);
   useLayoutEffect(() => {

@@ -25,13 +25,17 @@ const state = vi.hoisted(() => ({
       text: '合成语音文字',
     }),
   ),
+  cancelTranscribe: vi.fn(async (_input: { requestId: string }) => ({ cancelled: true })),
   intersection: null as null | ((entries: { isIntersecting: boolean }[]) => void),
   setAutomatic: vi.fn(async (_input: { enabled: boolean }) => true),
   invalidate: vi.fn(async () => {}),
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
-    account: { transcribeVoice: { mutate: state.transcribe } },
+    account: {
+      transcribeVoice: { mutate: state.transcribe },
+      cancelTranscribe: { mutate: state.cancelTranscribe },
+    },
   },
   trpc: {
     useUtils: () => ({ bootstrap: { getSettings: { invalidate: state.invalidate } } }),
@@ -231,15 +235,15 @@ describe('语音消息转换入口', () => {
     click('转换为文字');
     await settle();
     expect(state.transcribe).toHaveBeenCalledOnce();
-    expect(document.querySelector<HTMLButtonElement>('button[title="转文字"]')!.disabled).toBe(
-      true,
-    );
+    expect(
+      document.querySelector<HTMLButtonElement>('button[title="取消语音转写"]')!.disabled,
+    ).toBe(false);
     rightClick();
     expect(
       document
-        .querySelector<HTMLButtonElement>('.message-context-menu button[title="正在转写语音"]')!
+        .querySelector<HTMLButtonElement>('.message-context-menu button[title="取消语音转写"]')!
         .getAttribute('aria-disabled'),
-    ).toBe('true');
+    ).not.toBe('true');
     await act(async () => finish({ success: true, text: '识别完成' }));
     await settle();
     expect(transcript()?.textContent).toBe('识别完成');
@@ -251,6 +255,33 @@ describe('语音消息转换入口', () => {
         expectedAccountConfigId: 'fixture',
       }),
     );
+  });
+
+  it('点击取消语音转写会调用 cancelTranscribe 并回到可重试态', async () => {
+    state.cancelTranscribe.mockClear();
+    let finish!: (value: { success: boolean; text: string }) => void;
+    state.transcribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render();
+    rightClick();
+    click('转换为文字');
+    await settle();
+    const cancelBtn = document.querySelector<HTMLButtonElement>('button[title="取消语音转写"]');
+    expect(cancelBtn).not.toBeNull();
+    await act(async () => cancelBtn!.click());
+    await settle();
+    expect(state.cancelTranscribe).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
+    expect(document.querySelector('button[title="转文字"]')).not.toBeNull();
+    expect(transcript()).toBeNull();
+    await act(async () => finish({ success: true, text: '迟到结果' }));
+    await settle();
+    expect(transcript()).toBeNull();
   });
 
   it('未安装模型时仍可通过已就绪的 QQ 手动与自动转写语音', async () => {

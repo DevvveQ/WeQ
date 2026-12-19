@@ -26,7 +26,8 @@ export const CONTACT_CARD_FIELDS = [
   ['photos', '精选图片', false],
   ['sports', '今日步数', false],
   ['common', '共同关系', false],
-  ['intimacy', 'QQ 亲密度', false],
+  ['intimacy', '密友值', false],
+  ['intimacyScore', '亲密度', false],
   ['relations', '关系标签', false],
   ['marks', '互动标识摘要', false],
   ['privileges', '已开通特权', true],
@@ -98,6 +99,7 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
       'common',
       'category',
       'intimacy',
+      'intimacyScore',
       'relations',
       'marks',
       'privileges',
@@ -147,15 +149,25 @@ function groupOrder(value: unknown): ContactGroupField[] {
 }
 function cardOrder(value: unknown): ContactCardField[] {
   const normalized = order(value, DEFAULT_CONTACT_CARD.order);
+  const withIntimacyOrder =
+    Array.isArray(value) && value.includes('intimacy') && !value.includes('intimacyScore')
+      ? normalized.flatMap((key) =>
+          key === 'intimacy'
+            ? (['intimacy', 'intimacyScore'] as const)
+            : key === 'intimacyScore'
+              ? []
+              : [key],
+        )
+      : normalized;
   if (
     !Array.isArray(value) ||
     value.length === 0 ||
     (value.includes('remark') && value.includes('qqNumber'))
   )
-    return normalized;
+    return withIntimacyOrder;
   // 旧版身份正文使用固定顺序，保留其渲染顺序和其他分区已保存的排序。
   let index = 0;
-  return normalized.map((key) =>
+  return withIntimacyOrder.map((key) =>
     isContactIdentityBodyField(key) ? CONTACT_IDENTITY_BODY_FIELDS[index++]! : key,
   );
 }

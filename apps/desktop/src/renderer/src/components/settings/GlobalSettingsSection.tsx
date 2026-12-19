@@ -58,7 +58,7 @@ import { useRemoteImagePreference } from '../../lib/remoteWebStartup';
 import { groupStorageEntries, mergeStorageEntries } from '../../lib/storage-entries';
 import '../../styles/storage-management.css';
 import { QqShowSettings } from './QqShowSettings';
-import { SharedDisplayToggle } from './SharedDisplayToggle';
+import { PreviewOriginalSettings } from './PreviewOriginalSettings';
 import { BadgeSettingRow } from './UnreadBadgeSettings';
 import { ChatImageCacheSettings, ChatMessagePrewarmSettings } from './ChatImageCacheSettings';
 
@@ -637,17 +637,7 @@ export function GlobalSettingsSection({
       )}
       {section === 'network' && (
         <Card resetId="chat-image-preview" icon={<ImageIcon size={15} strokeWidth={1.8} />}>
-          <Row
-            settingId="auto-download-preview-original"
-            desc="省流量模式未生效时，打开聊天图片会自动下载缺失的原图。"
-            control={
-              <SharedDisplayToggle
-                name="autoDownloadPreviewOriginal"
-                label="预览时自动获取原图"
-                fallback={false}
-              />
-            }
-          />
+          <PreviewOriginalSettings />
         </Card>
       )}
       {section === 'network' && (

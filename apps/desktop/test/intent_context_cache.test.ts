@@ -427,7 +427,14 @@ it('自己的新消息触发增量分析，旧批次未包含它时单条补齐�
   expect(fixture.ensure).toHaveBeenCalledTimes(2);
   await act(async () => finish({ analyzed: 1, failed: 0, latestMsgId: 'peer-before' }));
   expect(fixture.analyze).toHaveBeenCalledTimes(1);
-  expect(fixture.analyze).toHaveBeenCalledWith({ kind: 'c2c', conv: 'u_peer', msgId: 'own' });
+  expect(fixture.analyze).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'c2c',
+      conv: 'u_peer',
+      msgId: 'own',
+      requestId: expect.any(String),
+    }),
+  );
   expect(f.get().getAnalysis('own')?.mine).toBe(true);
   expect(f.get().latestMessageId).toBe('own');
   expect(fixture.utils.account.intentSense.getSuggestions.invalidate).not.toHaveBeenCalled();

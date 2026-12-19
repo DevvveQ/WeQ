@@ -1,5 +1,7 @@
+import { resolveChatFileThumbnail } from '../chat_file_thumbnail';
 import { getAppContext } from '../context/app_context';
 import { resolveOcrChatImageFile } from '../media_protocol';
+import { isChatImageFileTarget } from '@weq/service/message-filter';
 
 export async function chatImageFileForTool(target: {
   kind: 'c2c' | 'group';
@@ -8,7 +10,7 @@ export async function chatImageFileForTool(target: {
   imageIndex: number;
 }) {
   const { kind, conv, msgId, imageIndex } = target;
-  const { services, account } = getAppContext();
+  const { services, account, bootstrap } = getAppContext();
   if (!services) throw new Error('账号尚未打开');
   const check = () => {
     const current = getAppContext();
@@ -21,8 +23,27 @@ export async function chatImageFileForTool(target: {
   check();
   if (!row || ('targetGroupCode' in row ? row.targetGroupCode : row.targetUid) !== conv)
     return { ...target, found: false };
-  const pic = row.elements.filter((element) => element.type === 'pic')[imageIndex];
-  if (!pic || Number(pic.data.subType) === 1) return { ...target, found: false };
+  const pic = row.elements.filter(
+    (element) => element.type === 'pic' || isChatImageFileTarget(element),
+  )[imageIndex];
+  if (!pic || (pic.type === 'pic' && Number(pic.data.subType) === 1))
+    return { ...target, found: false };
+  if (pic.type === 'file') {
+    const localPath = await resolveChatFileThumbnail({
+      services,
+      cacheDir: bootstrap?.userConfig.cacheDir('media'),
+      accountUin: account?.context?.uin,
+      kind,
+      conv,
+      msgId,
+      element: pic,
+      check,
+    });
+    return localPath
+      ? { ...target, found: true, localPath, variant: 'thumbnail', sourceKind: 'file' }
+      : { ...target, found: false };
+  }
+  if (pic.type !== 'pic') return { ...target, found: false };
   const { data } = pic;
   const query = new URLSearchParams({
     name: String(data.fileName ?? ''),

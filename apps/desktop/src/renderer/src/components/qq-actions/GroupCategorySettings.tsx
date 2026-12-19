@@ -1,5 +1,5 @@
 import { Check, Plus, Tags, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GROUP_SELECTED_TAG_LIMIT } from '@weqbot/protocol/group-tags';
 import { sameGroupTags } from '../../../../shared/group_tags';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
@@ -34,6 +34,16 @@ const groupCategoryNames: Partial<Record<number, string>> = {
   30003: '交友扩列',
 };
 
+// 按账号、数据源与分类隔离已删标签，避免关闭重开面板后旧目录缓存短暂回闪。
+const removedTagsByScope = new Map<string, Set<string>>();
+function removedScopeKey(
+  binding: { expectedAccountUin: string; expectedAccountConfigId: string } | null,
+  category: number | null,
+): string | null {
+  if (!binding || category === null) return null;
+  return `${binding.expectedAccountUin}:${binding.expectedAccountConfigId}:${category}`;
+}
+
 export function GroupCategorySettings({
   groupId,
   canManage,
@@ -46,6 +56,7 @@ export function GroupCategorySettings({
   const [tag, setTag] = useState('');
   const [draft, setDraft] = useState<{ before: string[]; tags: string[] } | null>(null);
   const [created, setCreated] = useState<{ category: number; names: string[] } | null>(null);
+  const [, setRemovedVersion] = useState(0);
   const groupRefresh = useQQAutoRefresh(action.available);
   const info = trpc.account.qqActions.groupJoinSettings.useQuery(
     { ...action.binding!, groupId },
@@ -69,7 +80,27 @@ export function GroupCategorySettings({
   const changed = draft !== null && !sameGroupTags(draft.before, draft.tags);
   const full = selected.length >= GROUP_SELECTED_TAG_LIMIT;
   const tagCounts = new Map<string, number>();
-  for (const item of tags.data ?? []) tagCounts.set(item.name, (tagCounts.get(item.name) ?? 0) + 1);
+  const scopeKey = removedScopeKey(action.binding, category);
+  const removedNames = scopeKey ? (removedTagsByScope.get(scopeKey) ?? null) : null;
+  for (const item of tags.data ?? []) {
+    if (!removedNames?.has(item.name))
+      tagCounts.set(item.name, (tagCounts.get(item.name) ?? 0) + 1);
+  }
+  useEffect(() => {
+    if (!scopeKey || !tags.data || tags.error) return;
+    const current = removedTagsByScope.get(scopeKey);
+    if (!current?.size) return;
+    const listed = new Set(tags.data.map((item) => item.name));
+    let changed = false;
+    for (const name of [...current]) {
+      if (!listed.has(name)) {
+        current.delete(name);
+        changed = true;
+      }
+    }
+    if (!current.size) removedTagsByScope.delete(scopeKey);
+    if (changed) setRemovedVersion((version) => version + 1);
+  }, [scopeKey, tags.data, tags.error]);
   if (created && created.category === category) {
     for (const name of created.names) if (!tagCounts.has(name)) tagCounts.set(name, 1);
   }
@@ -117,6 +148,18 @@ export function GroupCategorySettings({
     );
     if (!updated) return;
     select(name, kind === 'addTag');
+    const targetKey = removedScopeKey(action.binding, category);
+    if (targetKey) {
+      const current = removedTagsByScope.get(targetKey) ?? new Set<string>();
+      if (kind === 'deleteTag') {
+        current.add(name);
+        removedTagsByScope.set(targetKey, current);
+      } else {
+        current.delete(name);
+        if (!current.size) removedTagsByScope.delete(targetKey);
+      }
+      setRemovedVersion((version) => version + 1);
+    }
     setCreated((previous) => {
       const current = previous?.category === category ? previous.names : [];
       return {

@@ -15,6 +15,8 @@ import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
 import { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES, OperationError } from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
+import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
+import { chatImageFileLocalPath } from '@weq/service/message-filter';
 import { qqActionUnavailable } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 
@@ -147,6 +149,7 @@ import {
 import {
   GROUP_MEMBER_ONLINE_SORTS,
   GROUP_MEMBER_PRIORITIZE_ADMINS_DEFAULT,
+  GROUP_MEMBER_RELATIONSHIPS,
   GROUP_MEMBER_SORTS,
   groupMemberDefaultDescending,
   type GroupMemberSort,
@@ -180,7 +183,12 @@ import { transferRestricted } from '@weq/service/transfer-policy';
 import { resolveLocalOcrModel, runLocalOcr, type LocalOcrModel } from '../../ocr/local';
 import { resolveResource } from '../../resource';
 import { procedure, router } from '../trpc';
-import { outgoingProcedure, outgoingRouter } from '../outgoing_receipts';
+import {
+  outgoingProcedure,
+  outgoingRouter,
+  outgoingControls,
+  outgoingGuard,
+} from '../outgoing_receipts';
 import {
   observeUpload,
   transferIdInput,
@@ -218,6 +226,7 @@ import { dbExplorerRouter } from './db_explorer';
 import { annualReportRouter } from './annual_report';
 import { antiRecallRouter } from './anti_recall';
 import { intentSenseRouter } from './intent_sense';
+import { groupEventsRouter } from './group_events';
 import { avatarResourceRouter } from './avatar_resource';
 import { sysEmojiRouter } from './sys_emoji';
 import { marketEmojiRouter } from './market_emoji';
@@ -481,6 +490,39 @@ const agentLabModels = z.object({
 
 /** In-flight collection detail syncs, cancelled by their explicit stop endpoint. */
 const activeCollectionDetailSyncs = new Map<string, AbortController>();
+const activeOcrRequests = new Map<string, AbortController>();
+const activeTranscribeRequests = new Map<string, AbortController>();
+const activeGapFetchRequests = new Map<string, AbortController>();
+
+function abortTrackedRequest(
+  map: Map<string, AbortController>,
+  requestId: string,
+  message: string,
+): boolean {
+  const controller = map.get(requestId);
+  if (!controller || controller.signal.aborted) return false;
+  controller.abort(new DOMException(message, 'AbortError'));
+  return true;
+}
+
+async function withTrackedAbort<T>(
+  map: Map<string, AbortController>,
+  requestId: string | undefined,
+  run: (signal: AbortSignal | undefined) => Promise<T>,
+): Promise<T> {
+  if (!requestId) return run(undefined);
+  const controller = new AbortController();
+  map.set(requestId, controller);
+  try {
+    return await run(controller.signal);
+  } finally {
+    if (map.get(requestId) === controller) map.delete(requestId);
+  }
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
 
 /** Wire payload pushed to the renderer when nt_msg.db gains new rows. */
 export interface NewMessagesWire {
@@ -827,6 +869,14 @@ async function withRoamingHistory(
   }
 }
 
+function includeSyncPlaceholdersEnabled(): boolean {
+  try {
+    return requireBootstrap().userConfig.getSharedPreference('client').showEmptyMessages === true;
+  } catch {
+    return false;
+  }
+}
+
 async function fetchLatest(
   kind: ChatKind,
   conv: string,
@@ -835,10 +885,14 @@ async function fetchLatest(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
-      ? msgs.getGroupLatest(conv, limit, options).then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cLatest(conv, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      ? msgs.getGroupLatest(conv, limit, pageOptions).then((rows) => rows.map(groupMsgToWire))
+      : msgs.getC2cLatest(conv, limit, pageOptions).then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(
     services,
     kind,
@@ -858,12 +912,18 @@ async function fetchBefore(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
       ? msgs
-          .getGroupBefore(conv, beforeSeq, limit, options)
+          .getGroupBefore(conv, beforeSeq, limit, pageOptions)
           .then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cBefore(conv, beforeSeq, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      : msgs
+          .getC2cBefore(conv, beforeSeq, limit, pageOptions)
+          .then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(services, kind, conv, rows, limit, 1n, beforeSeq - 1n);
 }
 
@@ -876,10 +936,16 @@ async function fetchAfter(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
-      ? msgs.getGroupAfter(conv, afterSeq, limit, options).then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cAfter(conv, afterSeq, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      ? msgs
+          .getGroupAfter(conv, afterSeq, limit, pageOptions)
+          .then((rows) => rows.map(groupMsgToWire))
+      : msgs.getC2cAfter(conv, afterSeq, limit, pageOptions).then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(services, kind, conv, rows, limit, afterSeq + 1n, 0xffffffffn, false);
 }
 
@@ -892,10 +958,16 @@ async function fetchFrom(
 ): Promise<ChatMsgWire[]> {
   const services = requireServices();
   const msgs = services.msgs;
+  const pageOptions: MessagePageOptions = {
+    ...options,
+    includeSyncPlaceholders: options.includeSyncPlaceholders ?? includeSyncPlaceholdersEnabled(),
+  };
   const rows =
     kind === 'group'
-      ? msgs.getGroupFrom(conv, sinceSeq, limit, options).then((rows) => rows.map(groupMsgToWire))
-      : msgs.getC2cFrom(conv, sinceSeq, limit, options).then((rows) => rows.map(c2cMsgToWire));
+      ? msgs
+          .getGroupFrom(conv, sinceSeq, limit, pageOptions)
+          .then((rows) => rows.map(groupMsgToWire))
+      : msgs.getC2cFrom(conv, sinceSeq, limit, pageOptions).then((rows) => rows.map(c2cMsgToWire));
   return withRoamingHistory(services, kind, conv, rows, limit, sinceSeq);
 }
 
@@ -1003,7 +1075,9 @@ async function recognizeOcrLocally(
   input: { src?: string; originalSrc?: string; fileToken: string; refresh?: boolean },
   model: LocalOcrModel,
   services: ReturnType<typeof requireServices>,
+  signal?: AbortSignal,
 ): Promise<ChatOcrLightboxResult & { source: 'local'; modelId: string }> {
+  signal?.throwIfAborted();
   const { bootstrap } = getAppContext();
   let src = input.src;
   if (input.originalSrc && bootstrap?.userConfig.getSettings().ocr.autoDownloadOriginal) {
@@ -1017,13 +1091,15 @@ async function recognizeOcrLocally(
     ) {
       const { resolveOcrChatImageFile } = await import('../../media_protocol');
       const original = await resolveOcrChatImageFile(url.searchParams, true, () => {
+        signal?.throwIfAborted();
         if (getAppContext().services !== services) throw new Error('账号或数据源已切换');
       });
       src = original.path ?? src;
     }
   }
+  signal?.throwIfAborted();
   if (!src) throw new Error('本地识别需要图片地址，这张图取不到本体。');
-  const result = await runLocalOcr(src, model, undefined, input.refresh);
+  const result = await runLocalOcr(src, model, signal, input.refresh);
   return {
     status: 'succ',
     srcLang: 'local',
@@ -1457,21 +1533,29 @@ function inputStatusStore(input: z.infer<typeof inputStatusAccount>) {
 
 export const accountRouter = router({
   inputStatus: router({
-    mode: procedure
+    listInRange: procedure
+      .input(
+        inputStatusPeer.extend({
+          minTime: z.number().int().nonnegative().safe(),
+          maxTime: z.number().int().nonnegative().safe(),
+          limit: z.number().int().min(1).max(2000).optional(),
+        }),
+      )
+      .query(({ input }) =>
+        inputStatusStore(input).listInRange(input.uid, input.minTime, input.maxTime, input.limit),
+      ),
+    unseenBadges: procedure
       .input(inputStatusAccount)
-      .query(({ input }) => inputStatusStore(input).notificationMode()),
-    setMode: procedure
-      .input(inputStatusAccount.extend({ mode: z.enum(['off', 'contacts', 'all']) }))
-      .mutation(({ input }) => inputStatusStore(input).setNotificationMode(input.mode)),
-    settings: procedure
-      .input(inputStatusPeer)
-      .query(({ input }) => inputStatusStore(input).contactSettings(input.uid)),
-    set: procedure
-      .input(inputStatusPeer.extend({ key: z.enum(['record', 'system']), value: z.boolean() }))
-      .mutation(({ input }) => inputStatusStore(input).set(input.uid, input.key, input.value)),
-    history: procedure
-      .input(inputStatusPeer.extend({ cursor: z.number().int().positive().safe().optional() }))
-      .query(({ input }) => inputStatusStore(input).list(input.uid, input.cursor)),
+      .query(({ input }) => inputStatusStore(input).unseenBadges()),
+    markSeen: procedure
+      .input(
+        inputStatusPeer.extend({
+          at: z.number().int().positive().safe().optional(),
+        }),
+      )
+      .mutation(({ input }) => {
+        inputStatusStore(input).markSeen(input.uid, input.at ?? Date.now());
+      }),
     suppress: procedure.input(inputStatusPeer).mutation(({ input }) => {
       inputStatusStore(input).suppress(input.uid, Date.now());
       tryGetHost()?.dismissSystemNotification?.(
@@ -1479,7 +1563,47 @@ export const accountRouter = router({
       );
     }),
   }),
+  reactionEvents: router({
+    listInRange: procedure
+      .input(
+        exportAccountBindingInput.required().extend({
+          groupCode: z.string().min(1),
+          minTime: z.number().int().nonnegative(),
+          maxTime: z.number().int().nonnegative(),
+          onlySelf: z.boolean().default(false),
+          limit: z.number().int().positive().max(2000).default(500),
+        }),
+      )
+      .query(({ input }) => {
+        const services = requireExpectedAccount(
+          input.expectedAccountUin,
+          input.expectedAccountConfigId,
+        );
+        return services.reactionEvents.listInRange(
+          input.groupCode,
+          input.minTime,
+          input.maxTime,
+          input.onlySelf,
+          input.limit,
+        );
+      }),
+  }),
   outgoing: outgoingRouter,
+  cancelOutgoing: procedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        expectedAccountUin: z.string().min(1),
+        expectedAccountConfigId: z.string().min(1),
+      }),
+    )
+    .mutation(({ input }) => {
+      requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+      return outgoingControls.cancel(
+        input.id,
+        JSON.stringify([input.expectedAccountUin, input.expectedAccountConfigId]),
+      );
+    }),
   transfers: transferProgressRouter,
   groupJoinEffect: procedure
     .input(
@@ -1789,6 +1913,8 @@ export const accountRouter = router({
   antiRecall: antiRecallRouter,
   // ---- 意图感知（消息意图/情绪分析 + 对方画像 + 回复建议）----
   intentSense: intentSenseRouter,
+  // ---- 群聊事件整理与群友出演漫画 ----
+  groupEvents: groupEventsRouter,
   // ---- local avatar cache browser (nt_data/avatar/*) ----
   avatarResource: avatarResourceRouter,
   // ---- built-in system emoji resource browser ----
@@ -2044,6 +2170,16 @@ export const accountRouter = router({
       });
     }),
 
+  stopCloneReply: procedure
+    .input(generatedAccountInput.merge(liveCloneTarget))
+    .mutation(({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      return { stopped: services.agentLab.stopCloneReply({ kind: input.kind, id: input.id }) };
+    }),
+
   onCloneConversation: procedure
     .input(generatedAccountInput.merge(liveCloneTarget))
     .subscription(({ input }) => {
@@ -2200,17 +2336,10 @@ export const accountRouter = router({
         const p = cfg.getProvider(id);
         if (!p) throw new Error(`缺少 LLM provider 配置：${id}（请先在设置里配置该厂商）`);
         const modelProperties = [...modelIds].flatMap((model) => {
-          const { requestProperties, reasoningEfforts } = resolveProviderEndpoint(
-            p,
-            {
-              providerId: id,
-              model,
-            },
-            tokenDefaults,
-          );
-          return requestProperties || reasoningEfforts
-            ? [{ id: model, requestProperties, reasoningEfforts }]
-            : [];
+          const config = cfg.getModel(id, model);
+          if (!config) return [];
+          const { requestProperties, thinking } = resolveProviderEndpoint(p, config, tokenDefaults);
+          return requestProperties || thinking ? [{ id: model, requestProperties, thinking }] : [];
         });
         llmProviders.push({
           id: p.id,
@@ -4338,6 +4467,7 @@ export const accountRouter = router({
                     .getGroupLatest(input.conv, input.limit, {
                       deferReplyMedia: true,
                       skipUnindexed: input.prefetch,
+                      includeSyncPlaceholders: includeSyncPlaceholdersEnabled(),
                     })
                     .then((rows) => rows.map(groupMsgToWire))
                 : services.msgs
@@ -5160,7 +5290,7 @@ export const accountRouter = router({
   }),
 
   /**
-   * List ALL friends ordered by intimacy (高→低), paginated. Backs the "好友亲密度
+   * List ALL friends ordered by intimacy (高→低), paginated. Backs the "好友密友值
    * 排行" lightbox — the payload is already IPC-safe (uin is a string). Includes
    * every friend, not just those sharing groups with me.
    */
@@ -5491,6 +5621,7 @@ export const accountRouter = router({
       exportAccountBindingInput.required().extend({
         groupCode: z.string().regex(/^[1-9]\d{0,14}$/),
         keyword: z.string().trim().max(512).default(''),
+        relationship: z.enum(GROUP_MEMBER_RELATIONSHIPS).default('all'),
         sort: z
           .custom<GroupMemberSort>(
             (value) => typeof value === 'string' && Object.hasOwn(GROUP_MEMBER_SORTS, value),
@@ -5506,6 +5637,7 @@ export const accountRouter = router({
       scopedGroupRead(input, async (services) => {
         const page = await listOrderedGroupMembers(services, {
           ...input,
+          selfUin: input.expectedAccountUin,
           descending: input.descending ?? groupMemberDefaultDescending(input.sort),
         });
         if (
@@ -6528,6 +6660,7 @@ export const accountRouter = router({
           startSeq: z.number().int().min(0),
           endSeq: z.number().int().min(0),
           cacheOnly: z.boolean().optional(),
+          requestId: z.string().min(1).max(128).optional(),
           specialMessage: z
             .object({
               type: z.enum(SPECIAL_MESSAGE_KINDS),
@@ -6544,12 +6677,30 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      const result = await services.gapHistory.fetch(
-        input.kind,
-        input.conv,
-        input.startSeq,
-        input.endSeq,
-        { specialMessage: input.specialMessage, cacheOnly: input.cacheOnly },
+      const result = await withTrackedAbort(
+        activeGapFetchRequests,
+        input.requestId,
+        async (signal) => {
+          try {
+            return await services.gapHistory.fetch(
+              input.kind,
+              input.conv,
+              input.startSeq,
+              input.endSeq,
+              { specialMessage: input.specialMessage, cacheOnly: input.cacheOnly, signal },
+            );
+          } catch (error) {
+            if (signal?.aborted || isAbortLikeError(error)) {
+              return {
+                ok: false as const,
+                reason: 'cancelled' as const,
+                networkRequested: false,
+                message: '已取消拉取',
+              };
+            }
+            throw error;
+          }
+        },
       );
       if (
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
@@ -6565,6 +6716,12 @@ export const accountRouter = router({
           }
         : result;
     }),
+
+  cancelGapFetch: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => ({
+      cancelled: abortTrackedRequest(activeGapFetchRequests, input.requestId, '缺口消息拉取已取消'),
+    })),
 
   /**
    * Field descriptors for the compose form — required/optional/type per
@@ -6657,6 +6814,10 @@ export const accountRouter = router({
       );
       requireQqOnlineForAlbum();
       return services.messageSend.sendForward({
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
         peerType: input.peerType,
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
@@ -6687,7 +6848,8 @@ export const accountRouter = router({
       const { expectedAccountUin, expectedAccountConfigId, content } = input;
       const services = requireExpectedAccount(expectedAccountUin, expectedAccountConfigId);
       const pid = services.accountConfig.getRecord()?.qqPid;
-      const check = () => {
+      const check = (command?: string) => {
+        outgoingGuard(input.outgoingId)(command);
         if (
           requireExpectedAccount(expectedAccountUin, expectedAccountConfigId) !== services ||
           services.accountConfig.getRecord()?.qqPid !== pid
@@ -6771,7 +6933,8 @@ export const accountRouter = router({
     )
     .query(async ({ input }) => {
       requireQqOnlineForAlbum();
-      const page = await requireServices().interaction.getMessageReactionUsers({
+      const services = requireServices();
+      const page = await services.interaction.getMessageReactionUsers({
         groupId: input.groupId,
         sequence: input.sequence,
         emojiId: input.emojiId,
@@ -6779,8 +6942,16 @@ export const accountRouter = router({
         count: input.count,
         ...(input.cursor ? { cookie: input.cursor } : {}),
       });
+      const times = services.reactionEvents.latestAddedTimes(
+        String(input.groupId),
+        input.sequence,
+        input.emojiId,
+      );
       return {
-        items: page.users,
+        items: page.users.map((user) => ({
+          ...user,
+          reactedAt: user.uid ? times.get(user.uid) : undefined,
+        })),
         nextCursor: page.isLast || !page.cookie ? null : page.cookie,
       };
     }),
@@ -7283,93 +7454,157 @@ export const accountRouter = router({
     });
   }),
 
-  /** 聊天图片识别先复用缓存，新识别按全局偏好回退。 */
+  /** 文件图片只走本地 OCR，与 MCP / AI 助手共用同一 64 位缓存身份。 */
   ocrChatImage: procedure
     .input(
       z.object({
         peerType: z.enum(['c2c', 'group']),
-        fileToken: z.string().min(1),
-        width: z.number().int().positive(),
-        height: z.number().int().positive(),
+        fileToken: z.string(),
+        width: z.number().int().nonnegative(),
+        height: z.number().int().nonnegative(),
         md5: z.string().optional(),
         fileSize: z.number().int().nonnegative().optional(),
+        localOnly: z.boolean().optional(),
+        fileImage: z
+          .object({
+            fileName: z.string(),
+            fileThumbLocalPath: z.string().max(4096).optional(),
+          })
+          .optional(),
         /** 灯箱正在显示的图片地址（本地模型那条腿取图用）。 */
         src: z.string().optional(),
         originalSrc: z.string().optional(),
         refresh: z.boolean().optional(),
+        requestId: z.string().min(1).max(128).optional(),
       }),
     )
-    .mutation(async ({ input }): Promise<ChatOcrLightboxResult> => {
-      const services = requireServices();
-      const local = resolveLocalOcrModel();
-      const online = canOcrOnline(services);
-      // 第一次识别可直接复用导出或 MCP 的结果；「重新识别」明确跳过旧结果。
-      const cacheKey = input.md5 ? ocrResultCache().keyFor(input.md5) : null;
-      if (cacheKey && !input.refresh) {
-        const hit = await ocrResultCache()
-          .getText(cacheKey)
-          .catch(() => null);
-        if (hit) {
-          return {
-            status: 'succ',
-            srcLang: hit.lang ?? (hit.source === 'local' ? 'local' : 'zh'),
-            blocks: hit.blocks ?? [],
-            imageWidth: hit.frame.width,
-            imageHeight: hit.frame.height,
-            sessionId: '',
-            source: hit.source,
-            ...(hit.modelId ? { modelId: hit.modelId } : {}),
-            ...(hit.elapsedMs !== undefined ? { elapsedMs: hit.elapsedMs } : {}),
-            cached: true as const,
-          };
-        }
-      }
-      if (!online && !local) {
-        // 平台能力优先：没有引擎的机器（如 macOS Intel）只能走在线，别劝人家去下模型。
-        throw new Error(
-          localOcrBlocker() ??
-            '识别文字需要在线 QQ，或先在「设置 → 模型与识别 → 图片识别」里下好本地识别模型。',
-        );
-      }
+    .mutation(
+      async ({ input }): Promise<ChatOcrLightboxResult> =>
+        withTrackedAbort(activeOcrRequests, input.requestId, async (signal) => {
+          const services = requireServices();
+          const fileImage = Boolean(input.localOnly || input.fileImage);
+          const declaredFileThumb = input.fileImage
+            ? (chatImageFileLocalPath({
+                type: 'file',
+                data: {
+                  fileName: input.fileImage.fileName,
+                  fileThumbLocalPath: input.fileImage.fileThumbLocalPath,
+                },
+              }) ?? '')
+            : '';
+          if (fileImage) {
+            if (input.fileImage && !input.fileImage.fileName.trim())
+              throw new Error('缺少文件图片名称');
+            if (!input.fileToken && !declaredFileThumb) throw new Error('缺少文件图片定位信息');
+          } else if (!input.fileToken || input.width <= 0 || input.height <= 0) {
+            throw new Error('图片识别需要有效的 fileToken 与尺寸');
+          }
+          const cacheIdentity = input.fileImage
+            ? chatFileThumbnailCacheKey(
+                String(getAppContext().account?.context?.uin ?? ''),
+                input.fileToken,
+                input.fileImage.fileName,
+                declaredFileThumb,
+              )
+            : (input.md5 ?? '');
+          const local = resolveLocalOcrModel();
+          const online = !fileImage && canOcrOnline(services);
+          // 第一次识别可直接复用导出或 MCP 的结果；「重新识别」明确跳过旧结果。
+          const cacheKey = cacheIdentity ? ocrResultCache().keyFor(cacheIdentity) : null;
+          if (cacheKey && !input.refresh) {
+            const hit = await ocrResultCache()
+              .getText(cacheKey)
+              .catch(() => null);
+            signal?.throwIfAborted();
+            if (hit) {
+              return {
+                status: 'succ',
+                srcLang: hit.lang ?? (hit.source === 'local' ? 'local' : 'zh'),
+                blocks: hit.blocks ?? [],
+                imageWidth: hit.frame.width,
+                imageHeight: hit.frame.height,
+                sessionId: '',
+                source: hit.source,
+                ...(hit.modelId ? { modelId: hit.modelId } : {}),
+                ...(hit.elapsedMs !== undefined ? { elapsedMs: hit.elapsedMs } : {}),
+                cached: true as const,
+              };
+            }
+          }
+          if (!online && !local) {
+            // 平台能力优先：没有引擎的机器（如 macOS Intel）只能走在线，别劝人家去下模型。
+            throw new Error(
+              localOcrBlocker() ??
+                (fileImage
+                  ? '文件图片仅支持本地 OCR，请先在「设置 → 模型与识别 → 图片识别」里下好本地识别模型。'
+                  : '识别文字需要在线 QQ，或先在「设置 → 模型与识别 → 图片识别」里下好本地识别模型。'),
+            );
+          }
 
-      const recognizeOnline = async () => {
-        const result = await services.chatImageOcr.recognize(input);
-        await cacheOcrText(input.md5, 'oidb', {
-          text: result.blocks.map((block) => block.text).join('\n'),
-          blocks: result.blocks,
-          imageWidth: result.imageWidth,
-          imageHeight: result.imageHeight,
-          lang: result.srcLang,
-          variant: 'original',
-        });
-        return { ...result, source: 'oidb' as const };
-      };
-      const recognizeLocal = async (model: NonNullable<typeof local>) => {
-        const result = await recognizeOcrLocally(input, model, services);
-        await cacheOcrText(input.md5, `local:${result.modelId}`, {
-          text: result.blocks.map((block) => block.text).join('\n'),
-          blocks: result.blocks,
-          imageWidth: result.imageWidth,
-          imageHeight: result.imageHeight,
-          modelId: result.modelId,
-          elapsedMs: result.elapsedMs,
-        });
-        return result;
-      };
-      const priority = requireBootstrap().userConfig.getSetting('ocr').priority;
-      const order = priority === 'local' ? (['local', 'qq'] as const) : (['qq', 'local'] as const);
-      const errors = [];
-      for (const source of order) {
-        try {
-          if (source === 'qq' && online) return await recognizeOnline();
-          if (source === 'local' && local) return await recognizeLocal(local);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          errors.push(`${source === 'qq' ? 'QQ 在线' : '本地模型'}：${message}`);
-        }
-      }
-      throw new Error(errors.join('。') || '文字识别失败，请稍后重试。');
-    }),
+          const recognizeOnline = async () => {
+            signal?.throwIfAborted();
+            const result = await services.chatImageOcr.recognize(input, undefined, signal);
+            signal?.throwIfAborted();
+            await cacheOcrText(cacheIdentity, 'oidb', {
+              text: result.blocks.map((block) => block.text).join('\n'),
+              blocks: result.blocks,
+              imageWidth: result.imageWidth,
+              imageHeight: result.imageHeight,
+              lang: result.srcLang,
+              variant: 'original',
+            });
+            return { ...result, source: 'oidb' as const };
+          };
+          const recognizeLocal = async (model: NonNullable<typeof local>) => {
+            signal?.throwIfAborted();
+            const src =
+              fileImage && input.src
+                ? ((await import('../../protocol_asset_url')).toProtocolAssetUrl(input.src) ??
+                  input.src)
+                : input.src;
+            const result = await recognizeOcrLocally(
+              { ...input, src, originalSrc: fileImage ? undefined : input.originalSrc },
+              model,
+              services,
+              signal,
+            );
+            signal?.throwIfAborted();
+            await cacheOcrText(cacheIdentity, `local:${result.modelId}`, {
+              text: result.blocks.map((block) => block.text).join('\n'),
+              blocks: result.blocks,
+              imageWidth: result.imageWidth,
+              imageHeight: result.imageHeight,
+              modelId: result.modelId,
+              elapsedMs: result.elapsedMs,
+            });
+            return result;
+          };
+          const priority = requireBootstrap().userConfig.getSetting('ocr').priority;
+          const order =
+            priority === 'local' ? (['local', 'qq'] as const) : (['qq', 'local'] as const);
+          const errors = [];
+          for (const source of order) {
+            signal?.throwIfAborted();
+            try {
+              if (source === 'qq' && online) return await recognizeOnline();
+              if (source === 'local' && local) return await recognizeLocal(local);
+            } catch (error) {
+              if (signal?.aborted || isAbortLikeError(error)) {
+                throw new DOMException('文字识别已取消', 'AbortError');
+              }
+              const message = error instanceof Error ? error.message : String(error);
+              errors.push(`${source === 'qq' ? 'QQ 在线' : '本地模型'}：${message}`);
+            }
+          }
+          throw new Error(errors.join('。') || '文字识别失败，请稍后重试。');
+        }),
+    ),
+
+  cancelOcr: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => ({
+      cancelled: abortTrackedRequest(activeOcrRequests, input.requestId, '文字识别已取消'),
+    })),
 
   /**
    * 结果缓存里有没有这张图（灯箱的 OCR 按钮门禁用）。
@@ -7377,16 +7612,43 @@ export const accountRouter = router({
    * 「QQ 离线 + 没下本地模型 + 服务端副本已过期」的图本来只能置灰，但只要**以前**识别过
    * （灯箱、导出、MCP 哪一条都算），结果就还在本机 —— 这时按钮照样能点，直接给缓存。
    */
-  ocrCacheLookup: procedure.input(z.object({ md5: z.string().min(1) })).query(async ({ input }) => {
-    const cache = ocrResultCache();
-    const key = cache.keyFor(input.md5);
-    if (!key)
-      return { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
-    const hit = await cache.getText(key).catch(() => null);
-    return hit
-      ? { hit: true, source: hit.source, at: hit.at }
-      : { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
-  }),
+  ocrCacheLookup: procedure
+    .input(
+      z.object({
+        md5: z.string().optional(),
+        fileToken: z.string().optional(),
+        fileImage: z
+          .object({
+            fileName: z.string(),
+            fileThumbLocalPath: z.string().max(4096).optional(),
+          })
+          .optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const cache = ocrResultCache();
+      const identity = input.fileImage
+        ? chatFileThumbnailCacheKey(
+            String(getAppContext().account?.context?.uin ?? ''),
+            input.fileToken ?? '',
+            input.fileImage.fileName,
+            chatImageFileLocalPath({
+              type: 'file',
+              data: {
+                fileName: input.fileImage.fileName,
+                fileThumbLocalPath: input.fileImage.fileThumbLocalPath,
+              },
+            }) ?? '',
+          )
+        : (input.md5 ?? '');
+      const key = identity ? cache.keyFor(identity) : null;
+      if (!key)
+        return { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
+      const hit = await cache.getText(key).catch(() => null);
+      return hit
+        ? { hit: true, source: hit.source, at: hit.at }
+        : { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
+    }),
 
   /** 预览触发的静默自动 OCR：不弹窗、不阻塞，按全局自动 OCR 配置入队并写入共享缓存。 */
   ocrChatImageAuto: procedure
@@ -7589,7 +7851,8 @@ export const accountRouter = router({
       );
       requireQqOnlineForAlbum(services);
       const configId = services.accountConfig.getRecord()?.configId;
-      const checkCurrent = (): void => {
+      const checkCurrent = (command?: string): void => {
+        outgoingGuard(input.outgoingId)(command);
         if (
           requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
             services ||
@@ -7620,9 +7883,9 @@ export const accountRouter = router({
             ? { preparedChatFont: input.preparedChatFont }
             : {}),
           ...(input.dress ? { dress: input.dress as never } : {}),
+          beforeSend: checkCurrent,
           ...(input.transferId
             ? {
-                beforeSend: checkCurrent,
                 onUploadProgress: ({ index, count, received, total }) =>
                   update({
                     phase: 'upload',
@@ -7738,7 +8001,8 @@ export const accountRouter = router({
                   onUploaded: () => update({ phase: 'confirming' }),
                 }
               : {}),
-            beforeSend: () => {
+            beforeSend: (command?: string) => {
+              outgoingGuard(input.outgoingId)(command);
               if (
                 requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
                   services ||
@@ -7832,6 +8096,10 @@ export const accountRouter = router({
           targetId: input.targetId,
           ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
           kind: 'record',
+          beforeSend: (command?: string) => {
+            outgoingGuard(input.outgoingId)(command);
+            if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+          },
           random: input.random,
           source: silk.silk,
           durationSec: input.durationSec ?? silk.durationSec,
@@ -7879,7 +8147,8 @@ export const accountRouter = router({
       const configId = services.accountConfig.getRecord()?.configId;
       return services.flashTransfer.forwardFlashTransfer({
         ...input,
-        beforeSend: () => {
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
           if (
             requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
               services ||
@@ -7931,6 +8200,10 @@ export const accountRouter = router({
       if (coverPath && coverBytes) await writeFile(coverPath, coverBytes, { mode: 0o600 });
 
       const uploads = services.flashTransfer.sendFlashTransfer({
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送闪传。');
+        },
         files: previewJpeg ? [{ ...input.files[0]!, previewJpeg }] : input.files,
         peerType: input.peerType,
         targetId: input.targetId,
@@ -7953,8 +8226,10 @@ export const accountRouter = router({
           }
         },
         onUpload: (fileset, phase, received, total, shareUrl) => {
+          if (input.outgoingId)
+            outgoingControls.upload(input.outgoingId, phase !== 'done' && phase !== 'failed');
           const shortCode = shareUrl.match(/^https?:\/\/qfile\.qq\.com\/q\/([\w-]+)/i)?.[1];
-          updateFlashUpload(services, fileset, phase, received, total, shortCode);
+          updateFlashUpload(services, fileset, phase, received, total, shortCode, input.outgoingId);
         },
         uploader: {
           uin: record?.uin ?? '',
@@ -7970,7 +8245,11 @@ export const accountRouter = router({
           const path = coverPath;
           void result.uploaded.finally(() => unlink(path).catch(() => undefined));
         }
-        return { filesetUuid: result.filesetUuid, shareUrl: result.shareUrl };
+        return {
+          filesetUuid: result.filesetUuid,
+          shareUrl: result.shareUrl,
+          uploadPending: result.uploadPending,
+        };
       } catch (err) {
         // 登记、上传或投递失败，直接清理临时封面。
         if (coverPath) await unlink(coverPath).catch(() => undefined);
@@ -8005,7 +8284,13 @@ export const accountRouter = router({
             .catch(() => [])
         : [];
       if (requireServices() !== services) throw new Error('账号已切换，未发送 AI 声聊。');
-      const outcome = await services.messageSend.sendAiVoice(input);
+      const outcome = await services.messageSend.sendAiVoice({
+        ...input,
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
+      });
       const hash = voiceFileHash({ md5: outcome.fileHash, fileName: outcome.fileName });
       if (outcome.ok && hash) {
         services.sentVoiceTranscripts?.remember({
@@ -8050,7 +8335,10 @@ export const accountRouter = router({
         input.expectedAccountConfigId,
       );
       requireQqOnlineForAlbum(services);
-      return services.messageSend.sendArkCard(input);
+      return services.messageSend.sendArkCard({
+        ...input,
+        beforeSend: outgoingGuard(input.outgoingId),
+      });
     }),
 
   /**
@@ -8084,6 +8372,7 @@ export const accountRouter = router({
         throw new Error(`图文卡片的目标不合法：${input.targetId}`);
       }
       const result = await requireServices().flashTransfer.sendTuwenArk({
+        beforeSend: outgoingGuard(input.outgoingId),
         targetId,
         peerType: input.peerType === 'group' ? 1 : 0,
         title: input.title.trim(),
@@ -8126,7 +8415,14 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       requireQqOnlineForAlbum();
-      return requireServices().messageSend.sendContactCard(input);
+      const services = requireServices();
+      return services.messageSend.sendContactCard({
+        ...input,
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送卡片。');
+        },
+      });
     }),
 
   /**
@@ -8155,7 +8451,12 @@ export const accountRouter = router({
       const unavailable = qqActionUnavailable.sendGroupSignup;
       if (unavailable) throw new OperationError(unavailable, 'expected');
       requireQqOnlineForAlbum();
-      const result = await requireServices().interaction.sendGroupSignup({
+      const services = requireServices();
+      const result = await services.interaction.sendGroupSignup({
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
         groupCode: input.groupCode,
         title: input.title.trim(),
         detail: input.detail.trim(),
@@ -8187,7 +8488,14 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }) => {
       requireQqOnlineForAlbum();
-      return requireServices().messageSend.sendLocationCard(input);
+      const services = requireServices();
+      return services.messageSend.sendLocationCard({
+        ...input,
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送卡片。');
+        },
+      });
     }),
 
   /**
@@ -10577,6 +10885,7 @@ export const accountRouter = router({
           .optional(),
         expectedAccountUin: z.string().optional(),
         expectedAccountConfigId: z.string().optional(),
+        requestId: z.string().min(1).max(128).optional(),
       }),
     )
     .mutation(
@@ -10586,172 +10895,200 @@ export const accountRouter = router({
         TranscribeResult & {
           deferred?: boolean;
           source?: 'local' | 'qq';
+          cancelled?: boolean;
         }
-      > => {
-        const ctx = getAppContext();
-        const boot = ctx.bootstrap;
-        const services = ctx.services;
-        if (!boot) return { success: false, error: '原生组件未就绪' };
-        if (!services) return { success: false, error: '未打开账号' };
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
-        const msgId = !input.forward && /^\d+$/.test(input.msgId) ? BigInt(input.msgId) : null;
-        const readStoredTranscript = async () => {
-          if (msgId === null || !input.automatic) return undefined;
-          const row = await services.msgs.getRawElements(msgId);
-          const voice = row?.elements.find(
-            (element) => element.kind === 'ptt' && element.fileName === input.name,
-          );
-          return voice?.kind === 'ptt' ? voice.pttTranscript : undefined;
-        };
-        await services.sentVoiceTranscripts?.flush();
-        if (ctx.services !== services)
-          return { success: false, error: '账号已切换，已停止语音转写。' };
-        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
-        const stored = await readStoredTranscript();
-        if (stored) return { success: true, text: stored };
-
-        const checkSource = () => {
-          if (ctx.services !== services) throw new Error('账号已切换，已停止语音转写。');
+      > =>
+        withTrackedAbort(activeTranscribeRequests, input.requestId, async (signal) => {
+          const ctx = getAppContext();
+          const boot = ctx.bootstrap;
+          const services = ctx.services;
+          if (!boot) return { success: false, error: '原生组件未就绪' };
+          if (!services) return { success: false, error: '未打开账号' };
           requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
-        };
-        const recognizeOnline = async (): Promise<TranscribeResult & { deferred?: boolean }> => {
+          const msgId = !input.forward && /^\d+$/.test(input.msgId) ? BigInt(input.msgId) : null;
+          const readStoredTranscript = async () => {
+            if (msgId === null || !input.automatic) return undefined;
+            const row = await services.msgs.getRawElements(msgId);
+            const voice = row?.elements.find(
+              (element) => element.kind === 'ptt' && element.fileName === input.name,
+            );
+            return voice?.kind === 'ptt' ? voice.pttTranscript : undefined;
+          };
+          await services.sentVoiceTranscripts?.flush();
+          if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
+          if (ctx.services !== services)
+            return { success: false, error: '账号已切换，已停止语音转写。' };
+          requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+          const stored = await readStoredTranscript();
+          if (stored) return { success: true, text: stored };
+
+          const checkSource = () => {
+            signal?.throwIfAborted();
+            if (ctx.services !== services) throw new Error('账号已切换，已停止语音转写。');
+            requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+          };
+          const recognizeOnline = async (): Promise<
+            TranscribeResult & { deferred?: boolean; cancelled?: boolean }
+          > => {
+            checkSource();
+            if (input.automatic && transferRestricted()) {
+              return { success: false, deferred: true, error: '省流量模式已暂缓自动转写' };
+            }
+            const record = services.accountConfig.getRecord();
+            const backendReady =
+              probeCaptureBackend().available ||
+              Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin)));
+            if (
+              !record?.uin ||
+              !record.qqOnline ||
+              !record.qqPid ||
+              !fullModeAllowed(ctx) ||
+              !backendReady
+            )
+              return { success: false, error: 'QQ 在线转写未就绪' };
+            if (msgId === null) return { success: false, error: '此语音可用本地模型转写' };
+            const message = await services.msgs.getChatMessageForVoice(msgId);
+            const ref = message && findChatVoiceRef(message, input.name, input.token);
+            const request = ref && toOnlineVoiceRequest(ref);
+            if (!request) return { success: false, error: '此语音可用本地模型转写' };
+            const text = await onlineTranscriber.transcribeOne(record.uin, request, checkSource);
+            return text === undefined
+              ? { success: false, error: 'QQ 在线转写未返回结果' }
+              : { success: true, text };
+          };
+          const recognizeLocal = async (): Promise<
+            TranscribeResult & { deferred?: boolean; cancelled?: boolean }
+          > => {
+            checkSource();
+            const modelId = boot.userConfig.getLocalModelId('voice');
+            if (!modelId) return { success: false, error: '请先下载本地语音模型' };
+            const model = getVoiceModel(modelId);
+            if (!model) return { success: false, error: '转录模型不存在' };
+
+            const status = boot.voiceTranscribe.getModelStatus(modelId);
+            if (!status?.downloaded) return { success: false, error: '转录模型未下载' };
+
+            // Locate the silk on disk; fall back to an rkey-backed CDN download (same
+            // path the ptt media protocol uses).
+            const { resolveVoiceSilk } = await import('../../media_protocol');
+            const localOnly = Boolean(input.automatic && transferRestricted());
+            const silk = await resolveVoiceSilk(
+              services,
+              {
+                ...input,
+                msgId: input.forward?.carrierId ?? input.msgId,
+                conv: input.forward?.conv ?? '',
+                ...(input.forward
+                  ? {
+                      fwdMsgId: input.msgId,
+                      fwdKind: input.forward.kind,
+                      fwdResId: input.forward.resId,
+                    }
+                  : {}),
+              },
+              checkSource,
+              localOnly,
+            );
+            checkSource();
+            if (!silk)
+              return localOnly
+                ? { success: false, deferred: true, error: '省流量模式已暂缓自动转写' }
+                : { success: false, error: '未找到语音文件' };
+
+            const { decodeSilkToWav16kBuffer } = await import('../../voice');
+            const wav = await decodeSilkToWav16kBuffer(silk);
+            checkSource();
+            if (!wav) return { success: false, error: '语音解码失败' };
+
+            const paths = boot.voiceTranscribe.resolveModelPaths(modelId);
+            if (!paths.model || !paths.tokens) return { success: false, error: '模型文件缺失' };
+
+            const { transcribeWav } = await import('../../transcribe/engine');
+            return transcribeWav(
+              wav,
+              { model: paths.model, tokens: paths.tokens },
+              { engine: model.engine, languages: model.languages, signal },
+            );
+          };
+
+          const order =
+            msgId === null
+              ? (['local'] as const)
+              : boot.userConfig.getSetting('voiceTranscribe').priority === 'qq'
+                ? (['qq', 'local'] as const)
+                : (['local', 'qq'] as const);
+          const errors = [];
+          let deferredError: string | undefined;
+          let source: 'local' | 'qq' = order[0];
+          let result: TranscribeResult & { deferred?: boolean; cancelled?: boolean } = {
+            success: false,
+          };
+          for (const candidate of order) {
+            if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
+            try {
+              checkSource();
+              result = await (candidate === 'qq' ? recognizeOnline() : recognizeLocal());
+            } catch (error) {
+              if (signal?.aborted || isAbortLikeError(error)) {
+                return { success: false, cancelled: true, error: '已取消转写' };
+              }
+              result = {
+                success: false,
+                error: error instanceof Error ? error.message : String(error),
+              };
+            }
+            if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
+            if (result.deferred) {
+              deferredError ??= result.error;
+              continue;
+            }
+            if (result.success) {
+              source = candidate;
+              break;
+            }
+            if (result.error) errors.push(result.error);
+          }
+          if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
+          if (!result.success && deferredError) {
+            return { success: false, deferred: true, error: deferredError };
+          }
+          if (!result.success) return { success: false, error: errors.join('。') || '识别失败' };
+          const text = result.text ?? '';
+          if (ctx.services !== services)
+            return { success: false, error: '账号已切换，已停止保存转写' };
           checkSource();
-          if (input.automatic && transferRestricted()) {
-            return { success: false, deferred: true, error: '省流量模式已暂缓自动转写' };
+          if (msgId !== null) {
+            // Best-effort: a failed back-write must not lose the text we just got.
+            // Only the TEXT goes back to the DB — `pttTranscript` (45923) is the
+            // field QQ itself reads, so it must stay a plain string. Emotion and
+            // events ride alongside in the response instead.
+            const written = await services.msgs
+              .setPttTranscript(msgId, input.name, text, {
+                ifEmpty: input.automatic,
+                current: () => ctx.services === services && !signal?.aborted,
+              })
+              .catch(() => false);
+            if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
+            if (input.automatic && !written) {
+              const currentText = await readStoredTranscript();
+              if (currentText) return { success: true, text: currentText };
+            }
           }
-          const record = services.accountConfig.getRecord();
-          const backendReady =
-            probeCaptureBackend().available ||
-            Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin)));
-          if (
-            !record?.uin ||
-            !record.qqOnline ||
-            !record.qqPid ||
-            !fullModeAllowed(ctx) ||
-            !backendReady
-          )
-            return { success: false, error: 'QQ 在线转写未就绪' };
-          if (msgId === null) return { success: false, error: '此语音可用本地模型转写' };
-          const message = await services.msgs.getChatMessageForVoice(msgId);
-          const ref = message && findChatVoiceRef(message, input.name, input.token);
-          const request = ref && toOnlineVoiceRequest(ref);
-          if (!request) return { success: false, error: '此语音可用本地模型转写' };
-          const text = await onlineTranscriber.transcribeOne(record.uin, request, checkSource);
-          return text === undefined
-            ? { success: false, error: 'QQ 在线转写未返回结果' }
-            : { success: true, text };
-        };
-        const recognizeLocal = async (): Promise<TranscribeResult & { deferred?: boolean }> => {
-          const modelId = boot.userConfig.getLocalModelId('voice');
-          if (!modelId) return { success: false, error: '请先下载本地语音模型' };
-          const model = getVoiceModel(modelId);
-          if (!model) return { success: false, error: '转录模型不存在' };
-
-          const status = boot.voiceTranscribe.getModelStatus(modelId);
-          if (!status?.downloaded) return { success: false, error: '转录模型未下载' };
-
-          // Locate the silk on disk; fall back to an rkey-backed CDN download (same
-          // path the ptt media protocol uses).
-          const { resolveVoiceSilk } = await import('../../media_protocol');
-          const localOnly = Boolean(input.automatic && transferRestricted());
-          const silk = await resolveVoiceSilk(
-            services,
-            {
-              ...input,
-              msgId: input.forward?.carrierId ?? input.msgId,
-              conv: input.forward?.conv ?? '',
-              ...(input.forward
-                ? {
-                    fwdMsgId: input.msgId,
-                    fwdKind: input.forward.kind,
-                    fwdResId: input.forward.resId,
-                  }
-                : {}),
-            },
-            checkSource,
-            localOnly,
-          );
-          if (!silk)
-            return localOnly
-              ? { success: false, deferred: true, error: '省流量模式已暂缓自动转写' }
-              : { success: false, error: '未找到语音文件' };
-
-          const { decodeSilkToWav16kBuffer } = await import('../../voice');
-          const wav = await decodeSilkToWav16kBuffer(silk);
-          if (!wav) return { success: false, error: '语音解码失败' };
-
-          const paths = boot.voiceTranscribe.resolveModelPaths(modelId);
-          if (!paths.model || !paths.tokens) return { success: false, error: '模型文件缺失' };
-
-          const { transcribeWav } = await import('../../transcribe/engine');
-          return transcribeWav(
-            wav,
-            { model: paths.model, tokens: paths.tokens },
-            { engine: model.engine, languages: model.languages },
-          );
-        };
-
-        const order =
-          msgId === null
-            ? (['local'] as const)
-            : boot.userConfig.getSetting('voiceTranscribe').priority === 'qq'
-              ? (['qq', 'local'] as const)
-              : (['local', 'qq'] as const);
-        const errors = [];
-        let deferredError: string | undefined;
-        let source: 'local' | 'qq' = order[0];
-        let result: TranscribeResult & { deferred?: boolean } = { success: false };
-        for (const candidate of order) {
-          checkSource();
-          result = await (candidate === 'qq' ? recognizeOnline() : recognizeLocal()).catch(
-            (error: unknown): TranscribeResult => ({
-              success: false,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-          if (result.deferred) {
-            deferredError ??= result.error;
-            continue;
-          }
-          if (result.success) {
-            source = candidate;
-            break;
-          }
-          if (result.error) errors.push(result.error);
-        }
-        if (!result.success && deferredError) {
-          return { success: false, deferred: true, error: deferredError };
-        }
-        if (!result.success) return { success: false, error: errors.join('。') || '识别失败' };
-        const text = result.text ?? '';
-        if (ctx.services !== services)
-          return { success: false, error: '账号已切换，已停止保存转写' };
-        checkSource();
-        if (msgId !== null) {
-          // Best-effort: a failed back-write must not lose the text we just got.
-          // Only the TEXT goes back to the DB — `pttTranscript` (45923) is the
-          // field QQ itself reads, so it must stay a plain string. Emotion and
-          // events ride alongside in the response instead.
-          const written = await services.msgs
-            .setPttTranscript(msgId, input.name, text, {
-              ifEmpty: input.automatic,
-              current: () => ctx.services === services,
-            })
-            .catch(() => false);
-          if (input.automatic && !written) {
-            const currentText = await readStoredTranscript();
-            if (currentText) return { success: true, text: currentText };
-          }
-        }
-        return {
-          success: true,
-          text,
-          source,
-          emotion: result.emotion ?? null,
-          events: result.events ?? [],
-        };
-      },
+          return {
+            success: true,
+            text,
+            source,
+            emotion: result.emotion ?? null,
+            events: result.events ?? [],
+          };
+        }),
     ),
+
+  cancelTranscribe: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => ({
+      cancelled: abortTrackedRequest(activeTranscribeRequests, input.requestId, '语音转写已取消'),
+    })),
 
   /** 数据库损坏反馈：打包日志/settings.db/密钥算法配置/检查报告到缓存目录，并打开文件夹 + GitHub/QQ。 */
   collectDbDamageFeedback: procedure

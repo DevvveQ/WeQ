@@ -127,3 +127,85 @@ describe('VS Code MCP installation', () => {
     expect(readFileSync(configPath, 'utf8')).toBe(broken);
   });
 });
+
+describe('DeepSeek Harness MCP installation', () => {
+  it('writes a home-level cordis.patch.yml insert and is idempotent', () => {
+    const dshHome = join(home, '.dsh');
+    mkdirSync(dshHome, { recursive: true });
+    vi.stubEnv('DSH_HOME', dshHome);
+    const configPath = join(dshHome, 'cordis.patch.yml');
+
+    expect(scan('dsh')).toMatchObject({ configPath, available: true, installed: false });
+    const first = installMcpAgents(['dsh'], current)[0];
+    expect(first).toMatchObject({ key: 'dsh', configPath, status: 'installed' });
+    const text = readFileSync(configPath, 'utf8');
+    expect(text).toContain('- insert:');
+    expect(text).toContain('id: mcp-weq');
+    expect(text).toContain('@deepseek-ai/dsh-mcp-client');
+    expect(text).toContain('serverName: weq');
+    expect(text).toContain('transport: streamable-http');
+    expect(text).toContain(`url: '${current.url}/mcp'`);
+    expect(text).toContain(`Authorization: 'Bearer ${current.token}'`);
+
+    expect(scan('dsh')).toMatchObject({ installed: true, upToDate: true });
+    expect(installMcpAgents(['dsh'], current)[0]?.status).toBe('up-to-date');
+    expect(readFileSync(configPath, 'utf8')).toBe(text);
+  });
+
+  it('updates only its own block and preserves comments and !!js patch entries', () => {
+    const dshHome = join(home, '.dsh');
+    mkdirSync(dshHome, { recursive: true });
+    vi.stubEnv('DSH_HOME', dshHome);
+    const configPath = join(dshHome, 'cordis.patch.yml');
+    const existing = [
+      '# my tweak layer',
+      '- id: llm-provider',
+      '  config:',
+      '    token: !!js process.env.TOKEN',
+      '',
+      '- insert:',
+      '    - id: mcp-weq',
+      '      name: "@deepseek-ai/dsh-mcp-client"',
+      '      config:',
+      '        serverName: weq',
+      '        transport: streamable-http',
+      "        url: 'http://127.0.0.1:1/mcp'",
+      '        headers:',
+      "          Authorization: 'Bearer old-token'",
+      '',
+    ].join('\n');
+    writeFileSync(configPath, existing);
+    expect(scan('dsh')).toMatchObject({ installed: true, upToDate: false });
+
+    const result = installMcpAgents(['dsh'], current)[0];
+    expect(result?.status).toBe('updated');
+    const text = readFileSync(configPath, 'utf8');
+    expect(text).toContain('# my tweak layer');
+    expect(text).toContain('token: !!js process.env.TOKEN');
+    expect(text).toContain('- id: llm-provider');
+    expect(text).not.toContain('old-token');
+    expect(text).not.toContain('127.0.0.1:1/mcp');
+    expect(text.match(/id: mcp-weq/g)).toHaveLength(1);
+    expect(text.match(/- insert:/g)).toHaveLength(1);
+    expect(text).toContain(`url: '${current.url}/mcp'`);
+    expect(scan('dsh')).toMatchObject({ installed: true, upToDate: true });
+
+    const next = { ...current, url: 'http://127.0.0.1:50000', token: 'next-token' };
+    expect(installMcpAgents(['dsh'], next)[0]?.status).toBe('updated');
+    const refreshed = readFileSync(configPath, 'utf8');
+    expect(refreshed).toContain(`url: '${next.url}/mcp'`);
+    expect(refreshed).toContain("Authorization: 'Bearer next-token'");
+    expect(refreshed.match(/id: mcp-weq/g)).toHaveLength(1);
+    expect(refreshed).toContain('token: !!js process.env.TOKEN');
+  });
+
+  it('creates the home patch file when the dsh home directory exists', () => {
+    const dshHome = join(home, '.dsh');
+    mkdirSync(dshHome, { recursive: true });
+    vi.stubEnv('DSH_HOME', dshHome);
+    const configPath = join(dshHome, 'cordis.patch.yml');
+    expect(scan('dsh')).toMatchObject({ available: true, installed: false });
+    expect(installMcpAgents(['dsh'], current)[0]?.status).toBe('installed');
+    expect(readFileSync(configPath, 'utf8')).toContain('id: mcp-weq');
+  });
+});

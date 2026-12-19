@@ -54,7 +54,8 @@ vi.mock('../src/renderer/src/trpc/client', () => {
   };
 });
 
-vi.mock('../src/renderer/src/lib/clientPreferences', () => ({
+vi.mock('../src/renderer/src/lib/clientPreferences', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/renderer/src/lib/clientPreferences')>()),
   initializePreferences: mocks.initialize,
   acceptPreferences: vi.fn(),
   acceptAccountState: vi.fn(),

@@ -21,6 +21,12 @@ export function resolveModelsEndpoint(baseUrl: string): string {
 export function inferCapabilities(id: string): AgentLabModelCapability[] {
   const lower = id.toLowerCase();
   if (/embed/.test(lower)) return ['embedding'];
+  if (
+    /(^|[^a-z])(dall-?e|gpt-image|flux|stable-?diffusion|sdxl|imagen|image-gen|midjourney|cogview)([^a-z]|$)/.test(
+      lower,
+    )
+  )
+    return ['image'];
   const caps: AgentLabModelCapability[] = ['chat'];
   if (/(^|[^a-z])(vl|vision|omni|4o|4\.1|4v)([^a-z]|$)/.test(lower)) caps.push('vision');
   return caps;
@@ -166,7 +172,7 @@ export async function fetchProviderModels(input: {
               : 'unsupported';
           if (group.error) model.metadata!.error = group.error;
         }
-        model.capabilities = (['chat', 'embedding', 'vision'] as const).filter(
+        model.capabilities = (['chat', 'embedding', 'vision', 'image'] as const).filter(
           (key) => model.metadata!.capabilities[key] === 'supported',
         );
       }

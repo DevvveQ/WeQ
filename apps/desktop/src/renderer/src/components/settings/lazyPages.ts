@@ -65,14 +65,23 @@ const accountBasics = createLazySection(() =>
 const longTermAuthorization = createLazySection(() =>
   import('./LongTermAuthorizationSection').then((m) => m.LongTermAuthorizationSection),
 );
-const agentLab = createLazySection(() =>
-  import('./AgentLabSection').then((m) => m.AgentLabSection),
+const apiProviders = createLazySection(() =>
+  import('./ApiProvidersSection').then((m) => m.ApiProvidersSection),
+);
+const apiModels = createLazySection(() =>
+  import('./ApiModelsSection').then((m) => m.ApiModelsSection),
 );
 const ttsProviders = createLazySection(() =>
   import('./VoiceTranscribeSection').then((m) => m.TtsProvidersCard),
 );
+const imageProviders = createLazySection(() =>
+  import('./ImageProvidersCard').then((m) => m.ImageProvidersCard),
+);
 const intentSense = createLazySection(() =>
   import('./IntentSenseSection').then((m) => m.IntentSenseSection),
+);
+const groupEvents = createLazySection(() =>
+  import('./GroupEventsSection').then((m) => m.GroupEventsSection),
 );
 const interactionProfile = createLazySection(() =>
   import('./InteractionProfileSection').then((m) => m.InteractionProfileSection),
@@ -82,6 +91,9 @@ const weqAssistantSettings = createLazySection(() =>
 );
 const replySuggestions = createLazySection(() =>
   import('./ReplySuggestionsSection').then((m) => m.ReplySuggestionsSection),
+);
+const aiPrivacy = createLazySection(() =>
+  import('./AiPrivacySection').then((m) => m.AiPrivacySection),
 );
 const recognitionSettings = createLazySection(() =>
   import('./RecognitionSettingsSection').then((m) => m.RecognitionSettingsSection),
@@ -158,12 +170,16 @@ export const LazyMailSettingsSection = mailSettings.Component;
 export const LazyPrivacySection = privacySection.Component;
 export const LazyAccountBasicsSection = accountBasics.Component;
 export const LazyLongTermAuthorizationSection = longTermAuthorization.Component;
-export const LazyAgentLabSection = agentLab.Component;
+export const LazyApiProvidersSection = apiProviders.Component;
+export const LazyApiModelsSection = apiModels.Component;
 export const LazyTtsProvidersCard = ttsProviders.Component;
+export const LazyImageProvidersCard = imageProviders.Component;
 export const LazyIntentSenseSection = intentSense.Component;
+export const LazyGroupEventsSection = groupEvents.Component;
 export const LazyInteractionProfileSection = interactionProfile.Component;
 export const LazyWeqAssistantSettingsSection = weqAssistantSettings.Component;
 export const LazyReplySuggestionsSection = replySuggestions.Component;
+export const LazyAiPrivacySection = aiPrivacy.Component;
 export const LazyRecognitionSettingsSection = recognitionSettings.Component;
 export const LazyEnhancementPacksSection = enhancementPacks.Component;
 export const LazyMcpServerSection = mcpServer.Component;
@@ -202,9 +218,12 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   recognition: [recognitionSettings.preload],
   'weq-assistant': [weqAssistantSettings.preload],
   'reply-suggestions': [replySuggestions.preload],
+  'ai-privacy': [aiPrivacy.preload],
   'intent-sense': [intentSense.preload],
+  'group-events': [groupEvents.preload],
   'interaction-profile': [interactionProfile.preload],
-  agentlab: [agentLab.preload, ttsProviders.preload],
+  'api-providers': [apiProviders.preload, ttsProviders.preload, imageProviders.preload],
+  'api-models': [apiModels.preload],
   'model-usage': [usagePanel.preload],
   account: [accountBasics.preload],
   'long-term-authorization': [longTermAuthorization.preload],

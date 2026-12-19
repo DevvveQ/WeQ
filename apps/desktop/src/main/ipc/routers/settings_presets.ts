@@ -10,8 +10,9 @@ import {
 } from '@weq/service/client-preferences';
 import { CONTACT_CARD_FIELDS, CONTACT_GROUP_FIELDS } from '@weq/service/contact-card';
 import {
+  DEFAULT_NOTIFICATION_EVENTS,
   NOTIFICATION_LABELS,
-  type NotificationEvent,
+  PRESET_NOTIFICATION_EVENTS,
   type NotificationEventOverrides,
 } from '@weq/service/notification-settings';
 import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
@@ -23,7 +24,8 @@ import { procedure } from '../trpc';
 
 type PresetValues<T> = { [K in keyof T]?: readonly [T[K], T[K]] };
 
-// 预设仅覆盖这里列出的设置。两列分别记录「亲切」和「极客」，独立于将来的首次运行默认值。
+// 预设只覆盖两套预设取值不同的设置项；「亲切」通知渠道直接复用 DEFAULT_NOTIFICATION_EVENTS 保持单源一致。
+// 两边取值相同的项属于普通设置：修改它们不影响预设匹配，应用预设时也不改写它们。
 const appValues = {
   startupPage: ['messages', 'home'],
   showContactUnreadCount: [false, true],
@@ -43,17 +45,15 @@ const clientValues = {
   showTypingBadge: [false, true],
   groupConsecutiveMessages: [false, true],
   showEmptyMessages: [false, true],
+  showReactionEvents: [false, true],
+  showInputStatusEvents: ['off', 'unsent'],
   animateInlineFaces: [true, false],
   showUnreadDivider: [false, true],
   mergeChatJumpButtons: [true, false],
-  firstUnreadJumpMode: ['keep', 'keep'],
-  importantJumpMode: ['keep', 'keep'],
-  combinedChatJumpMode: ['entry', 'entry'],
   readingPositionJumpMode: ['off', 'keep'],
   keepConversationPositionOnHover: [false, true],
   closeConversationOutsideView: [true, false],
   autoFetchMissingMessages: [false, true],
-  autoFetchMissingContext: [false, false],
   autoMentionOnQuote: [true, false],
   slashEmojiAutoReplace: [true, false],
   stickerClickModeWide: ['insert', 'smart'],
@@ -62,7 +62,6 @@ const clientValues = {
 const intentValues = {
   enabled: [false, true],
   analysisMode: ['auto', 'manual'],
-  analyzeAfterSelf: [true, true],
   profileEnabled: [false, true],
   profileMode: ['auto', 'manual'],
   suggestionsEnabled: [false, true],
@@ -83,6 +82,7 @@ const contactFields = [
   'photos',
   'common',
   'intimacy',
+  'intimacyScore',
   'relations',
   'marks',
   'energy',
@@ -101,20 +101,6 @@ const contactFields = [
   'muteUntil',
   'senderNameHistory',
 ] as const satisfies readonly (keyof AppSettings['contactCard']['visible'])[];
-const notificationEvents = [
-  'assistantReply',
-  'specialCare',
-  'mentionMe',
-  'mentionAll',
-  'replyMe',
-  'keyword',
-  'redPacket',
-  'recall',
-  'poke',
-  'inputStatus',
-  'contact',
-  'mail',
-] as const satisfies readonly NotificationEvent[];
 const contactLabels = new Map(
   [...CONTACT_CARD_FIELDS, ...CONTACT_GROUP_FIELDS].map(([key, label]) => [key, label]),
 );
@@ -202,34 +188,25 @@ function planSettingsPreset(current: AppSettings, preset: SettingsPresetId) {
   if (Object.keys(visible).length) patch.contactCard = { visible };
 
   const notifications: NotificationEventOverrides = {};
-  for (const event of notificationEvents) {
-    for (const channel of event === 'redPacket' || event === 'inputStatus'
-      ? (['banner', 'system'] as const)
-      : (['banner'] as const)) {
+  for (const event of PRESET_NOTIFICATION_EVENTS) {
+    for (const channel of ['banner', 'system'] as const) {
+      const targets = [DEFAULT_NOTIFICATION_EVENTS[event][channel], true] as const;
+      // 两边同为开启的渠道是共同项，不属于预设。
+      if (targets[0] === targets[1]) continue;
+      const target = targets[column];
       const label = `${NOTIFICATION_LABELS[event]} · ${channel === 'banner' ? '应用内横幅' : '系统通知'}`;
       if (
         change(
           `notification-events:${event}:${channel}`,
           label,
           current.notificationEvents[event][channel],
-          geek,
+          target,
         )
       )
-        notifications[event] = { ...notifications[event], [channel]: geek };
+        notifications[event] = { ...notifications[event], [channel]: target };
     }
   }
   if (Object.keys(notifications).length) patch.notificationEvents = notifications;
-  // 邮件和撤回仍沿用统一通知方式派生的服务开关。
-  for (const event of ['mail', 'recall'] as const) {
-    if (!notifications[event]) continue;
-    const { banner, system } = { ...current.notificationEvents[event], ...notifications[event] };
-    patch.sharedPreferences = {
-      ...patch.sharedPreferences,
-      ...(event === 'mail'
-        ? { mail: { mailNotifications: banner || system } }
-        : { antiRecall: { notifyEnabled: banner || system } }),
-    };
-  }
   const revision = createHash('sha256')
     .update(JSON.stringify([preset, items]))
     .digest('hex');

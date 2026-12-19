@@ -27,10 +27,12 @@ import {
 import type { AssistantConfig } from '../account/assistant';
 import { DEFAULT_ASSISTANT_CONFIG } from '../account/assistant';
 import { RETIRED_ASSISTANT_PARAMETERS } from '../account/assistant_config';
+import { isComicStyleId } from '../common/group_event_styles';
 
 export type WeqAppBackupSettings = Omit<
   AppSettings,
   | 'agentLab'
+  | 'imageProviders'
   | 'mcp'
   | 'oneBotByUin'
   | 'externalRkey'
@@ -49,6 +51,7 @@ export type WeqAppBackupPatch = PartialSettings<Omit<WeqAppBackupSettings, 'comp
   Pick<AppSettingsPatch, 'composerFont' | 'sendWithQqFont' | 'sendWithDressFont'>;
 export interface WeqApiBackupSettings {
   agentLab: AppSettings['agentLab'];
+  imageProviders: AppSettings['imageProviders'];
   ttsProviders: AppSettings['voiceTranscribe']['ttsProviders'];
   mcp: AppSettings['mcp'];
   oneBotByUin: AppSettings['oneBotByUin'];
@@ -61,6 +64,7 @@ export interface WeqApiBackupSettings {
 export function snapshotWeqSettings(settings: AppSettings): WeqAppBackupSettings {
   const {
     agentLab: _agent,
+    imageProviders: _imageProviders,
     mcp: _mcp,
     oneBotByUin: _oneBot,
     externalRkey: _rkey,
@@ -96,6 +100,7 @@ function isLegacyOneBotBackup(value: Record<string, unknown>): boolean {
 export function snapshotWeqApiSettings(settings: AppSettings): WeqApiBackupSettings {
   return structuredClone({
     agentLab: settings.agentLab,
+    imageProviders: settings.imageProviders,
     ttsProviders: settings.voiceTranscribe.ttsProviders,
     mcp: settings.mcp,
     oneBotByUin: settings.oneBotByUin,
@@ -237,6 +242,34 @@ export function validateSharedPreferences(value: unknown): asserts value is Shar
     )
       fail(`sharedPreferences.${key}`);
     validateWeqAccountPreference(file, group);
+  }
+  if (groups.groupEvents !== undefined) {
+    const groupEvents = fields(
+      groups.groupEvents,
+      'sharedPreferences.groupEvents',
+      [],
+      ['textProviderRef', 'imageProviderId', 'imageProviderRef', 'comicStyle', 'customStylePrompt'],
+    );
+    for (const refKey of ['textProviderRef', 'imageProviderRef'] as const) {
+      const rawRef = groupEvents[refKey];
+      if (rawRef === undefined || (refKey === 'imageProviderRef' && rawRef === null)) continue;
+      const where = `sharedPreferences.groupEvents.${refKey}`;
+      const ref = record(rawRef, where);
+      if (ref.useDefault === true) fields(ref, where, ['useDefault']);
+      else {
+        fields(ref, where, ['providerId', 'model']);
+        strings(ref, where, ['providerId', 'model']);
+      }
+    }
+    if (groupEvents.imageProviderId !== undefined && groupEvents.imageProviderId !== null)
+      string(groupEvents.imageProviderId, 'sharedPreferences.groupEvents.imageProviderId', true);
+    if (groupEvents.comicStyle !== undefined && !isComicStyleId(groupEvents.comicStyle))
+      fail('sharedPreferences.groupEvents.comicStyle');
+    if (groupEvents.customStylePrompt !== undefined) {
+      string(groupEvents.customStylePrompt, 'sharedPreferences.groupEvents.customStylePrompt');
+      if (groupEvents.customStylePrompt.length > 300)
+        fail('sharedPreferences.groupEvents.customStylePrompt');
+    }
   }
   if (groups.mail !== undefined) {
     const mail = fields(
@@ -390,7 +423,25 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     )
       number(choice, `${path}.choice`, 1, 0xffff);
   }
-  const ocr = rawOcr === undefined ? undefined : record(rawOcr, 'settings.ocr');
+  const ocr =
+    rawOcr === undefined
+      ? undefined
+      : fields(
+          rawOcr,
+          'settings.ocr',
+          [],
+          [
+            'priority',
+            'modelId',
+            'filterModelId',
+            'prefilterEnabled',
+            'autoDownloadOriginal',
+            'onlineConcurrency',
+            'autoMode',
+            'autoIncludeStickers',
+            'autoReceivedTargets',
+          ],
+        );
   if (ocr !== undefined) {
     const { autoReceivedTargets: _targets, ...ocrScalars } = ocr;
     const { autoReceivedTargets: _defaultTargets, ...defaultOcrScalars } = DEFAULT_APP_SETTINGS.ocr;
@@ -455,22 +506,25 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
       typingStatus,
       'settings.typingStatus',
       [],
-      ['mode', 'hidden', 'defaultEnabled', 'overrides'],
+      ['mode', 'allowed', 'hidden', 'defaultEnabled', 'overrides'],
     );
     if (Object.hasOwn(typing, 'mode') && !['off', 'selected', 'all'].includes(String(typing.mode)))
       fail('settings.typingStatus.mode');
-    if (Object.hasOwn(typing, 'hidden')) {
-      const path = 'settings.typingStatus.hidden';
-      if (!Array.isArray(typing.hidden)) fail(path);
-      for (const [index, item] of typing.hidden.entries()) {
+    const conversations = (path: string, value: unknown) => {
+      if (!Array.isArray(value)) fail(path);
+      for (const [index, item] of value.entries()) {
         const where = `${path}[${index}]`;
         const row = fields(item, where, ['accountUin', 'accountConfigId', 'uid', 'name']);
         for (const key of ['accountUin', 'accountConfigId', 'uid'])
           string(row[key], `${where}.${key}`, true);
         string(row.name, `${where}.name`);
       }
-    }
-    // 旧备份的相反语义字段仍可读入，恢复时按新语义归一化。
+    };
+    if (Object.hasOwn(typing, 'allowed'))
+      conversations('settings.typingStatus.allowed', typing.allowed);
+    // 旧备份的「隐藏范围」与更早的特例结构仍可读入，恢复时按新语义回落为默认不发送。
+    if (Object.hasOwn(typing, 'hidden'))
+      conversations('settings.typingStatus.hidden', typing.hidden);
     if (Object.hasOwn(typing, 'defaultEnabled') && typeof typing.defaultEnabled !== 'boolean')
       fail('settings.typingStatus.defaultEnabled');
     if (Object.hasOwn(typing, 'overrides')) {
@@ -584,18 +638,12 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     const path = 'settings.ocr.autoReceivedTargets';
     if (!Array.isArray(ocr.autoReceivedTargets)) fail(path);
     ocr.autoReceivedTargets.forEach((item, index) => {
-      const target = record(item, `${path}[${index}]`);
-      if (
-        typeof target.accountUin !== 'string' ||
-        !target.accountUin ||
-        typeof target.accountConfigId !== 'string' ||
-        !target.accountConfigId ||
-        (target.kind !== 'c2c' && target.kind !== 'group') ||
-        typeof target.id !== 'string' ||
-        !target.id ||
-        typeof target.name !== 'string'
-      )
-        fail(`${path}[${index}]`);
+      const where = `${path}[${index}]`;
+      const target = fields(item, where, ['accountUin', 'accountConfigId', 'kind', 'id', 'name']);
+      for (const key of ['accountUin', 'accountConfigId', 'id'])
+        string(target[key], `${where}.${key}`, true);
+      if (target.kind !== 'c2c' && target.kind !== 'group') fail(`${where}.kind`);
+      string(target.name, `${where}.name`);
     });
   }
   for (const [key, config] of [
@@ -755,8 +803,32 @@ function providerTimes(row: Record<string, unknown>, path: string) {
 }
 
 function modelCapabilities(value: unknown, path: string): void {
-  if (!Array.isArray(value) || value.some((cap) => !['chat', 'embedding', 'vision'].includes(cap)))
+  if (
+    !Array.isArray(value) ||
+    value.some((cap) => !['chat', 'embedding', 'vision', 'image'].includes(cap))
+  )
     fail(path);
+}
+
+function validateModelThinking(value: unknown, path: string): void {
+  const thinking = fields(value, path, ['mode', 'levels']);
+  if (
+    typeof thinking.mode !== 'string' ||
+    !['thinking_type', 'enable_thinking', 'reasoning_effort_nested', 'reasoning_effort'].includes(
+      thinking.mode,
+    )
+  )
+    fail(`${path}.mode`);
+  if (
+    !Array.isArray(thinking.levels) ||
+    thinking.levels.length === 0 ||
+    thinking.levels.length > 32
+  )
+    fail(`${path}.levels`);
+  for (const item of thinking.levels) {
+    string(item, `${path}.levels`, true);
+    if (item.length > 64) fail(`${path}.levels`);
+  }
 }
 
 function validateProviderModel(model: Record<string, unknown>, path: string): void {
@@ -764,10 +836,21 @@ function validateProviderModel(model: Record<string, unknown>, path: string): vo
     model,
     path,
     ['id', 'capabilities'],
-    ['label', 'reasoningEfforts', 'metadata', 'overrides'],
+    [
+      'providerId',
+      'label',
+      'thinking',
+      'reasoningEfforts',
+      'metadata',
+      'overrides',
+      'createdAt',
+      'updatedAt',
+    ],
   );
   strings(model, path, [], ['label']);
   modelCapabilities(model.capabilities, `${path}.capabilities`);
+  if (model.thinking !== undefined) validateModelThinking(model.thinking, `${path}.thinking`);
+  // 兼容旧备份里的 reasoningEfforts
   if (model.reasoningEfforts !== undefined) {
     if (!Array.isArray(model.reasoningEfforts) || model.reasoningEfforts.length > 32)
       fail(`${path}.reasoningEfforts`);
@@ -817,11 +900,12 @@ function validateProviderModel(model: Record<string, unknown>, path: string): vo
     strings(metadata, where, ['source'], ['error']);
     number(metadata.fetchedAt, `${where}.fetchedAt`);
     record(metadata.raw, `${where}.raw`);
-    const caps = fields(metadata.capabilities, `${where}.capabilities`, [
-      'chat',
-      'vision',
-      'embedding',
-    ]);
+    const caps = fields(
+      metadata.capabilities,
+      `${where}.capabilities`,
+      ['chat', 'vision', 'embedding'],
+      ['image'],
+    );
     if (
       Object.values(caps).some(
         (status) => status !== 'supported' && status !== 'unsupported' && status !== 'unknown',
@@ -880,6 +964,7 @@ export function validateWeqApiSettings(
     [],
     [
       'agentLab',
+      'imageProviders',
       'ttsProviders',
       'mcp',
       'oneBot',
@@ -896,6 +981,7 @@ export function validateWeqApiSettings(
       'api.agentLab',
       ['providers'],
       [
+        'models',
         'defaultModel',
         'defaultVisionModel',
         'defaultVisionReasoningEffort',
@@ -936,15 +1022,46 @@ export function validateWeqApiSettings(
       fields(
         row,
         path,
-        ['id', 'name', 'vendor', 'baseUrl', 'apiKey', 'models', 'createdAt', 'updatedAt'],
-        ['timeoutMs'],
+        ['id', 'name', 'vendor', 'baseUrl', 'apiKey', 'createdAt', 'updatedAt'],
+        ['timeoutMs', 'models'],
       );
       strings(row, path, ['name', 'vendor', 'baseUrl', 'apiKey']);
       providerTimes(row, path);
       if (row.timeoutMs !== undefined) number(row.timeoutMs, `${path}.timeoutMs`, 1, 2_147_483_647);
-      list(row.models, `${path}.models`, validateProviderModel);
+      // 兼容旧版备份中内嵌在 provider 里的 models。
+      if (row.models !== undefined) list(row.models, `${path}.models`, validateProviderModel);
     });
+    if (agent.models !== undefined) {
+      list(agent.models, 'api.agentLab.models', (row, path) => {
+        fields(
+          row,
+          path,
+          ['id', 'providerId', 'capabilities', 'createdAt', 'updatedAt'],
+          ['label', 'thinking', 'reasoningEfforts', 'metadata', 'overrides'],
+        );
+        strings(row, path, ['providerId']);
+        providerTimes(row, path);
+        validateProviderModel(row, path);
+      });
+    }
   }
+  if (api.imageProviders !== undefined)
+    list(api.imageProviders, 'api.imageProviders', (row, path) => {
+      fields(row, path, [
+        'id',
+        'name',
+        'vendor',
+        'baseUrl',
+        'apiKey',
+        'model',
+        'createdAt',
+        'updatedAt',
+      ]);
+      strings(row, path, ['name', 'baseUrl', 'apiKey', 'model']);
+      if (!['siliconflow', 'openai', 'openai-compatible'].includes(String(row.vendor)))
+        fail(`${path}.vendor`);
+      providerTimes(row, path);
+    });
   if (api.ttsProviders !== undefined)
     list(api.ttsProviders, 'api.ttsProviders', (row, path) => {
       fields(

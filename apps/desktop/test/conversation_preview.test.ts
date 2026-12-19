@@ -7,6 +7,7 @@ import {
   previewNodesToText,
   previewIdentityIds,
 } from '../src/renderer/src/lib/conversationPreview.ts';
+import { contactToConversation } from '../src/renderer/src/views/workspace/identity.ts';
 
 const preview = {
   kind: 'grayTipPoke',
@@ -19,6 +20,107 @@ const preview = {
 };
 const text = (p = preview, names = new Map<string, string>()) =>
   previewNodesToText(previewNodes(p, new Set(['u_self', '67890']), names));
+
+test('防撤回拦截灰条在预览中统一显示为 [已撤回]，不影响普通戳一戳与多元素预览', () => {
+  for (const text of ['你尝试撤回以上消息，已拦截。', '对方尝试撤回以上消息，已拦截。']) {
+    const tip = {
+      kind: 'grayTipPoke',
+      tipType: 14,
+      tipJson: `${JSON.stringify({
+        align: 'center',
+        items: [{ txt: text, type: 'nor' }],
+      })}\n`,
+    };
+    assert.equal(previewNodesToText(previewNodes(tip)), '[已撤回]');
+    assert.equal(previewNodesToText(previewNodes({ ...tip, previewElements: [tip] })), '[已撤回]');
+    assert.equal(previewNodesToText(previewNodes({ previewElements: [tip] })), '[已撤回]');
+    assert.equal(
+      previewNodesToText(
+        previewNodes({
+          previewElements: [{ kind: 'text', textContent: '正文' }, tip],
+        }),
+      ),
+      `正文${text}`,
+    );
+  }
+  assert.equal(
+    previewNodesToText(
+      previewNodes({
+        kind: 'grayTipPoke',
+        tipType: 14,
+        tipJson: JSON.stringify({
+          align: 'center',
+          items: [{ txt: '你拍了拍对方', type: 'nor' }],
+        }),
+      }),
+    ),
+    '你拍了拍对方',
+  );
+  assert.equal(
+    previewNodesToText(
+      previewNodes({
+        kind: 'grayTipPoke',
+        tipType: 1,
+        tipJson: JSON.stringify({
+          align: 'center',
+          items: [{ txt: '对方尝试撤回以上消息，已拦截。', type: 'nor' }],
+        }),
+      }),
+    ),
+    '对方尝试撤回以上消息，已拦截。',
+  );
+  assert.equal(
+    previewNodesToText(
+      previewNodes({ kind: 'text', textContent: '对方尝试撤回以上消息，已拦截。' }),
+    ),
+    '对方尝试撤回以上消息，已拦截。',
+  );
+});
+
+test('已恢复的防撤回预览保留正常内容与发送者，并在正文前标注 [已撤回]', () => {
+  const user = {
+    id: 'u_self',
+    identityLabel: 'QQ',
+    identityValue: '10000',
+    username: 'u_self',
+    displayName: '自己',
+  };
+  const conv = contactToConversation(
+    {
+      chatType: 2,
+      msgSeq: '4680',
+      senderUid: 'u_sender',
+      targetUid: '123456',
+      targetUin: '0',
+      sendTime: '1700000000',
+      topTime: '0',
+      pinned: false,
+      preview: {
+        kind: 'face',
+        faceId: 2,
+        previewElements: [{ kind: 'face', faceId: 2 }],
+        recalled: true,
+      },
+      senderDisplayName: '',
+      senderNick: '原发送者',
+      targetDisplayName: '测试群',
+      senderRemark: '',
+      targetAvatar: '',
+      targetRemark: '',
+      targetGroupNick: '',
+      notifyLevel: 1,
+      tempSourceGroupCode: '0',
+    },
+    user,
+    new Map(),
+    new Set(),
+  );
+  assert.equal(conv?.lastMessage?.recalled, true);
+  assert.equal(conv?.lastMessage?.kind, 'face');
+  assert.equal(conv?.lastMessage?.senderDisplayName, '原发送者');
+  assert.equal(conv?.lastMessage?.body, '[已撤回] [表情2]');
+  assert.deepEqual(conv?.lastMessage?.previewNodes, [{ t: 'face', faceId: 2, label: undefined }]);
+});
 
 test('撤回预览包含操作者、撤回提示和自定义后缀', () => {
   const revoke = {

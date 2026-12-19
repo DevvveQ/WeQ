@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { withNetworkTransport } from '@weq/network';
 import { networkScope } from '@weq/service/network-scope';
 import { videoPreviewResponse } from '../src/main/video_preview_response';
+import { discardVideoAssemblies } from '../src/main/video_preview_assembly';
 
 let root = '';
 let path = '';
@@ -32,6 +33,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.useRealTimers();
+  await discardVideoAssemblies();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -401,4 +403,212 @@ it('首字节和停滞正文都有期限，不把持续播放误当总时限超�
   const stalled = expect(out.arrayBuffer()).rejects.toMatchObject({ name: 'TimeoutError' });
   await vi.advanceTimersByTimeAsync(30_000);
   await stalled;
+});
+
+it('Chromium 先读开头、跳读尾部再补中段的 206 分片可合并落盘，并向网络层传 no-store', async () => {
+  const sample = Buffer.concat([video, Buffer.alloc(128 * 1024, 42)]);
+  const lastModified = 'Sat, 19 Dec 2026 13:03:34 GMT';
+  const fetcher = vi.fn<typeof fetch>(async (_u, init) => {
+    expect(init?.cache).toBe('no-store');
+    const range = new Headers(init?.headers).get('range') ?? '';
+    if (range === 'bytes=0-') {
+      return new Response(
+        new ReadableStream({
+          start: (stream) => stream.enqueue(sample.subarray(0, 64 * 1024)),
+        }),
+        {
+          status: 206,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(sample.length),
+            'Content-Range': `bytes 0-${sample.length - 1}/${sample.length}`,
+            'Last-Modified': lastModified,
+          },
+        },
+      );
+    }
+    const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+    expect(match).not.toBeNull();
+    const start = Number(match![1]);
+    const end = Number(match![2]);
+    return response(
+      sample.subarray(start, end + 1),
+      {
+        'Content-Type': 'application/octet-stream',
+        'Content-Range': `bytes ${start}-${end}/${sample.length}`,
+        'Last-Modified': lastModified,
+      },
+      206,
+    );
+  });
+  await withNetworkTransport(fetcher, async () => {
+    // 1. 首个 bytes=0- 读完前 64 KB 后取消，保留合盘会话
+    const head = await videoPreviewResponse(url, path, request({ Range: 'bytes=0-' }));
+    const reader = head.body!.getReader();
+    expect(Buffer.from((await reader.read()).value!)).toEqual(sample.subarray(0, 64 * 1024));
+    await reader.cancel();
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    // 2. 跳读尾部（换了签名 rkey 但 Last-Modified 与总长一致）
+    const tailStart = sample.length - 1024;
+    const tail = await videoPreviewResponse(
+      `${url}?rkey=rotated`,
+      path,
+      request({ Range: `bytes=${tailStart}-${sample.length - 1}` }),
+    );
+    expect(Buffer.from(await tail.arrayBuffer())).toEqual(sample.subarray(tailStart));
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    // 3. 补齐中段后自动校验签名并原子落盘，不留临时文件
+    const middle = await videoPreviewResponse(
+      `${url}?rkey=rotated`,
+      path,
+      request({ Range: `bytes=${64 * 1024}-${tailStart - 1}` }),
+    );
+    expect(Buffer.from(await middle.arrayBuffer())).toEqual(sample.subarray(64 * 1024, tailStart));
+    expect((await readFile(path)).equals(sample)).toBe(true);
+    expect(await readdir(root)).toEqual(['cached.mp4']);
+  });
+});
+
+it('分片合盘在版本不匹配时丢弃旧会话，不跨版本拼接', async () => {
+  const sampleA = Buffer.concat([video, Buffer.alloc(64 * 1024, 1)]);
+  const sampleB = Buffer.concat([video, Buffer.alloc(64 * 1024, 2)]);
+  await withNetworkTransport(
+    async (_u, init) => {
+      const range = new Headers(init?.headers).get('range');
+      if (range === 'bytes=0-65535') {
+        return response(
+          sampleA.subarray(0, 65536),
+          {
+            'Content-Range': `bytes 0-65535/${sampleA.length}`,
+            'Last-Modified': 'Sat, 19 Dec 2026 10:00:00 GMT',
+          },
+          206,
+        );
+      }
+      return response(
+        sampleB.subarray(65536),
+        {
+          'Content-Range': `bytes 65536-${sampleB.length - 1}/${sampleB.length}`,
+          'Last-Modified': 'Sat, 19 Dec 2026 11:00:00 GMT',
+        },
+        206,
+      );
+    },
+    async () => {
+      const first = await videoPreviewResponse(url, path, request({ Range: 'bytes=0-65535' }));
+      await first.arrayBuffer();
+      const second = await videoPreviewResponse(
+        url,
+        path,
+        request({ Range: `bytes=65536-${sampleB.length - 1}` }),
+      );
+      await second.arrayBuffer();
+      expect(await readdir(root)).toEqual([]);
+    },
+  );
+});
+
+it('分片合盘遇到非视频内容或账号切换或空闲超时均清理临时文件', async () => {
+  const bogus = Buffer.from('<html>not-a-video</html>');
+  await withNetworkTransport(
+    async () =>
+      response(
+        bogus,
+        {
+          'Content-Range': `bytes 0-${bogus.length - 1}/${bogus.length}`,
+          'Last-Modified': 'Sat, 19 Dec 2026 12:00:00 GMT',
+        },
+        206,
+      ),
+    async () => {
+      const bad = await videoPreviewResponse(url, path, request({ Range: 'bytes=0-' }));
+      await expect(bad.arrayBuffer()).rejects.toThrow('格式不符');
+      expect(await readdir(root)).toEqual([]);
+    },
+  );
+
+  // 账号切换清理（流读取中 check 抛错）
+  let alive = true;
+  const sample = Buffer.concat([video, Buffer.alloc(64 * 1024, 9)]);
+  await withNetworkTransport(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start: (stream) => stream.enqueue(sample.subarray(0, 65536)),
+        }),
+        {
+          status: 206,
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Length': '65536',
+            'Content-Range': `bytes 0-65535/${sample.length}`,
+            'Last-Modified': 'Sat, 19 Dec 2026 12:00:00 GMT',
+          },
+        },
+      ),
+    async () => {
+      const first = await videoPreviewResponse(
+        url,
+        path,
+        request({ Range: 'bytes=0-65535' }),
+        () => {
+          if (!alive) throw new Error('账号已切换');
+        },
+      );
+      const reader = first.body!.getReader();
+      await reader.read();
+      expect((await readdir(root)).some((name) => name.endsWith('.preview.part'))).toBe(true);
+      alive = false;
+      await expect(reader.read()).rejects.toThrow('账号已切换');
+      expect(await readdir(root)).toEqual([]);
+    },
+  );
+
+  // discardVideoAssemblies 主动清理（如账号关闭）
+  alive = true;
+  await withNetworkTransport(
+    async () =>
+      response(
+        sample.subarray(0, 65536),
+        {
+          'Content-Range': `bytes 0-65535/${sample.length}`,
+          'Last-Modified': 'Sat, 19 Dec 2026 12:00:00 GMT',
+        },
+        206,
+      ),
+    async () => {
+      const first = await videoPreviewResponse(url, path, request({ Range: 'bytes=0-65535' }));
+      await first.arrayBuffer();
+      expect((await readdir(root)).some((name) => name.endsWith('.preview.part'))).toBe(true);
+      await discardVideoAssemblies();
+      expect(await readdir(root)).toEqual([]);
+    },
+  );
+
+  // 空闲 TTL 到期自动删除临时文件（独立缓存路径，避免命中上一子用例的内存 Range 缓冲）
+  const ttlPath = join(root, 'ttl.mp4');
+  vi.useFakeTimers();
+  await withNetworkTransport(
+    async () =>
+      response(
+        sample.subarray(0, 65536),
+        {
+          'Content-Range': `bytes 0-65535/${sample.length}`,
+          'Last-Modified': 'Sat, 19 Dec 2026 12:00:00 GMT',
+        },
+        206,
+      ),
+    async () => {
+      const first = await videoPreviewResponse(url, ttlPath, request({ Range: 'bytes=0-65535' }));
+      await first.arrayBuffer();
+      expect((await readdir(root)).some((name) => name.endsWith('.preview.part'))).toBe(true);
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 1);
+      await Promise.resolve();
+      await vi.useRealTimers();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await readdir(root)).toEqual([]);
+    },
+  );
 });

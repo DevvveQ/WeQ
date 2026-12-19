@@ -315,6 +315,15 @@ export const client = withFallback({
     },
     qqWrite: {
       onlineStatus: { mutate },
+      statusWeather: {
+        query: async () => ({
+          condition: '雾',
+          conditionCode: '18',
+          temperature: 4,
+          tip: '注意保暖',
+          observedAt: 1797535763,
+        }),
+      },
       selfStatusReadback: {
         query: async (input: Parameters<typeof mutate>[0]) =>
           onlineStatus.type === input.status && onlineStatus.subType === (input.extStatus ?? 0),

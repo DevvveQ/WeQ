@@ -71,6 +71,7 @@ export type OnlineStatusInfo = {
   typeName: string;
   subType: number;
   subTypeName: string;
+  subTypeIcon?: string;
   displayStatus: string;
   customStatus?: { faceId: number; text: string; faceType: number };
 };
@@ -90,6 +91,7 @@ export type Contact = User & {
   birthDay?: number;
   signature?: string | null;
   intimacy?: number;
+  intimacyScore?: number;
   customStatus?: string | null;
   onlineStatus?: string | null;
   onlineStatusObj?: OnlineStatusInfo;
@@ -231,6 +233,8 @@ type ConversationBase = {
      * `body` 是同一份内容的纯文本，搜索 / @我 检测仍走它。
      */
     previewNodes?: PreviewNode[] | null;
+    /** 预览内容由防撤回拦截记录恢复，渲染时在消息前标注 `[已撤回]`。 */
+    recalled?: true;
     /** 桌面端深页只取目录，靠近视口时再补全摘要。 */
     previewDeferred?: true;
     createdAt: string | undefined;
@@ -328,6 +332,11 @@ export type GroupConversation = ConversationBase & {
      * 供聊天窗口给对应消息打「精华」角标。
      */
     essenceSeqs?: string[];
+    /**
+     * 该群当前待办消息的 msgSeq → 状态（合并本地横幅缓存、在线列表与已完成历史）。
+     * 供聊天窗口在原消息下方显示「待办 / 已完成的待办」胶囊。
+     */
+    todoStates?: Record<string, 'active' | 'completed'>;
     levelConfigs?: Array<{
       level: number;
       name: string;
@@ -437,6 +446,7 @@ export type Message = {
   optimistic?: 'queued' | 'sending' | 'sent' | 'failed';
   /** 发送请求尚未收到宿主回执；仅远程端显示对应阶段。 */
   outgoingToHost?: boolean;
+  outgoingUpload?: boolean;
   transferId?: string;
   optimisticError?: string;
   optimisticRejected?: boolean;
@@ -494,6 +504,8 @@ export type ContactRequest = {
   direction: 'incoming' | 'outgoing';
   status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'unknown';
   message: string | null;
+  source?: string | null;
+  sourceGroup?: { id: string; name: string } | null;
   createdAt: string;
   respondedAt: string | null;
   user: User;

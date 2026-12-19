@@ -7,11 +7,14 @@ export function AvatarPendantImage({
   widget: { animated: boolean; url?: string } | null;
   fallbackUrl?: string | null;
 }) {
-  if (widget?.animated) return <span className="weq-avatar-pendant-img" aria-hidden />;
+  if (widget?.animated) {
+    return <span className="weq-avatar-pendant-img" data-pendant-format="aio" aria-hidden />;
+  }
   const src = widget ? widget.url : fallbackUrl;
   return src ? (
     <DressImage
       className="weq-avatar-pendant-img"
+      data-pendant-format="preview"
       src={src}
       alt=""
       aria-hidden

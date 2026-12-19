@@ -13,7 +13,8 @@ import {
   TABLE_HEADERS,
 } from '../src/account/export/element_text';
 import type { ExportedMessage } from '../src/account/export/types';
-import type { ForwardMessage, RenderElement } from '../src/account/msg_view';
+import { toRenderElements, type ForwardMessage, type RenderElement } from '../src/account/msg_view';
+import { GrayTipSubType, TipGroupElementType } from '@weq/codec';
 
 describe('elementToText / elementsToText', () => {
   it('text / at 直接给正文', () => {
@@ -100,6 +101,91 @@ describe('elementToText / elementsToText', () => {
       { type: 'grayTipGroup', data: {} } as RenderElement,
     ];
     expect(elementsToText(els)).toBe('[对方撤回了一条消息][撤回了一条消息][戳一戳][群提示]');
+  });
+
+  it('JSON 灰条摘要保留群精华正文与原序，不把链接或坏项输出', () => {
+    const tipJson = JSON.stringify({
+      align: 'center',
+      items: [
+        { type: 'url', col: '3', jp: 'mqqapi://private?token=hidden', txt: '甲的消息' },
+        { type: 'nor', txt: '被设为了' },
+        null,
+        { type: 'img', src: 'https://private.invalid/image' },
+        { type: 'url', jp: 'https://private.invalid/?token=hidden', txt: '精华消息' },
+      ],
+    });
+    expect(elementsToText([{ type: 'grayTipPoke', data: { tipJson } } as RenderElement])).toBe(
+      '甲的消息被设为了精华消息',
+    );
+    for (const invalid of ['{invalid', 'null', '{"items":{}}', '{"items":[null,{}]}']) {
+      expect(
+        elementsToText([{ type: 'grayTipPoke', data: { tipJson: invalid } } as RenderElement]),
+      ).toBe('[戳一戳]');
+    }
+  });
+
+  it('灰条明确纯文本优先，XML 可退到正文并解码实体，缺失仍回退', () => {
+    const tipJson = JSON.stringify({ items: [{ type: 'nor', txt: 'JSON 正文' }] });
+    const grayTipXmlContent = '<gtip><nor txt="XML &amp; 正文"/></gtip>';
+    expect(
+      elementsToText([
+        {
+          type: 'grayTipPoke',
+          data: { grayTipPlainText: '明确正文', grayTipXmlContent, tipJson },
+        } as RenderElement,
+      ]),
+    ).toBe('明确正文');
+    expect(
+      elementsToText([
+        { type: 'grayTipPoke', data: { grayTipXmlContent, tipJson } } as RenderElement,
+      ]),
+    ).toBe('XML & 正文');
+    expect(
+      elementsToText([
+        { type: 'grayTipPoke', data: { grayTipXmlContent: '<gtip/>', tipJson } } as RenderElement,
+      ]),
+    ).toBe('JSON 正文');
+    const [rendered] = toRenderElements([
+      { kind: 'grayTipPoke', subType: GrayTipSubType.JSON, grayTipPlainText: '透传正文' },
+    ]);
+    expect(rendered).toMatchObject({ type: 'grayTipPoke', data: { grayTipPlainText: '透传正文' } });
+    expect(elementsToText([rendered!])).toBe('透传正文');
+  });
+
+  it('已知群事件保留正文，未知编号仍回退，XML 提示不丢文字', () => {
+    const group = (groupTipType: number, data: Record<string, unknown> = {}): RenderElement =>
+      ({ type: 'grayTipGroup', data: { groupTipType, ...data } }) as RenderElement;
+    expect(
+      elementsToText([
+        group(TipGroupElementType.KMEMBERADD, {
+          user1Nick: '甲',
+          user2Uid: 'u_operator',
+          user2Nick: '乙',
+        }),
+      ]),
+    ).toBe('甲 加入了群聊（乙 审核通过）');
+    expect(
+      elementsToText([
+        group(TipGroupElementType.KSHUTUP, {
+          user1Nick: '甲',
+          muteInfo: { duration: 3600, mutedUser: { groupNick: '乙' } },
+        }),
+      ]),
+    ).toBe('乙 被 甲 禁言了 1 小时');
+    expect(
+      elementsToText([
+        group(TipGroupElementType.KSHUTUP, { user1Nick: '甲', muteInfo: { duration: 0 } }),
+      ]),
+    ).toBe('甲 关闭了全员禁言');
+    expect(elementsToText([group(999)])).toBe('[群提示]');
+    expect(
+      elementsToText([
+        {
+          type: 'grayTipXml',
+          data: { grayTipXmlContent: '<gtip><nor txt="系统 &amp; 正文"/></gtip>' },
+        } as RenderElement,
+      ]),
+    ).toBe('系统 & 正文');
   });
 
   it('unknown 元素给空串（不产出垃圾）', () => {

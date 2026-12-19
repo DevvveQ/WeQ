@@ -1,4 +1,9 @@
 import {
+  DEFAULT_RECOGNITION_PRIORITIES,
+  type RecognitionPriority,
+} from '../common/recognition_priority';
+export type { RecognitionPriority } from '../common/recognition_priority';
+import {
   isQqCapabilityMode,
   legacyQqCapabilityMode,
   qqCapabilityAllowsOnline,
@@ -58,8 +63,21 @@ import {
 } from '../common/update_settings';
 import { DEFAULT_SERVICE_PORTS } from '../common/service_ports';
 import { DEFAULT_CONTACT_CARD, normalizeContactCard } from '../common/contact_card';
-import type { AgentLabModelRef, AgentLabProviderConfig, TtsProviderConfig } from '@weq/agentlab';
-import { normalizeImagePreferences, type AiImagePreferences } from '@weq/agentlab';
+import type {
+  AgentLabModelConfig,
+  AgentLabModelRef,
+  AgentLabProviderConfig,
+  ImageProviderConfig,
+  TtsProviderConfig,
+} from '@weq/agentlab';
+import {
+  legacyImageProviderId,
+  migrateLegacyAgentLab,
+  normalizeImagePreferences,
+  normalizeImageProviderVendor,
+  normalizeImageProviders,
+  type AiImagePreferences,
+} from '@weq/agentlab';
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -167,10 +185,10 @@ export interface AutoEnterTarget {
   dataDir?: string;
 }
 
-/** 隐藏「正在输入」状态的范围。默认展示；按会话勾选时只隐藏 `hidden` 里的会话。 */
+/** 发送「正在输入」状态的范围。默认不发送；按会话勾选时只发送给 `allowed` 里的会话。 */
 export type TypingStatusMode = 'off' | 'selected' | 'all';
 
-/** 一条「隐藏正在输入状态」的会话条目（跨账号 / 数据源分别记录）。 */
+/** 一条「发送正在输入状态」的会话条目（跨账号 / 数据源分别记录）。 */
 export interface TypingStatusConversation {
   accountUin: string;
   accountConfigId: string;
@@ -180,17 +198,17 @@ export interface TypingStatusConversation {
 
 export interface TypingStatusSettings {
   mode: TypingStatusMode;
-  hidden: TypingStatusConversation[];
+  allowed: TypingStatusConversation[];
 }
 
 function normalizeTypingMode(value: unknown): TypingStatusMode | null {
   return value === 'off' || value === 'selected' || value === 'all' ? value : null;
 }
 
-function normalizeTypingHidden(value: unknown): TypingStatusConversation[] {
+function normalizeTypingAllowed(value: unknown): TypingStatusConversation[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
-  const hidden: TypingStatusConversation[] = [];
+  const allowed: TypingStatusConversation[] = [];
   for (const item of value) {
     if (!isRecord(item)) continue;
     const { accountUin, accountConfigId, uid, name } = item;
@@ -207,19 +225,23 @@ function normalizeTypingHidden(value: unknown): TypingStatusConversation[] {
     const key = `${accountUin}\u0000${accountConfigId}\u0000${uid}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    hidden.push({ accountUin, accountConfigId, uid, name });
+    allowed.push({ accountUin, accountConfigId, uid, name });
   }
-  return hidden;
+  return allowed;
 }
 
 function normalizeTypingStatus(value: unknown): TypingStatusSettings {
   const settings = isRecord(value) ? value : {};
-  const mode = normalizeTypingMode(settings.mode);
-  // 旧版是「默认不发送 + 按会话特例开启」的相反语义，迁移时统一回落到新的默认
-  // 「不隐藏」（向对方展示输入状态），旧的 enabled 特例不再有意义。
+  // 上两版存的是「隐藏范围」（hidden / enabled 特例），与现在的「发送范围」相反，
+  // 不能直接套用；没有新 allowed 名单的旧配置统一回落到默认「不发送」。
+  const legacy =
+    Object.hasOwn(settings, 'hidden') ||
+    Object.hasOwn(settings, 'defaultEnabled') ||
+    Object.hasOwn(settings, 'overrides');
+  if (legacy && !Array.isArray(settings.allowed)) return { mode: 'off', allowed: [] };
   return {
-    mode: mode ?? 'off',
-    hidden: normalizeTypingHidden(settings.hidden),
+    mode: normalizeTypingMode(settings.mode) ?? 'off',
+    allowed: normalizeTypingAllowed(settings.allowed),
   };
 }
 
@@ -241,24 +263,24 @@ function normalizeEnhancementUpdates(value?: DeepPartial<AppSettings['enhancemen
   };
 }
 
-function isAgentLabProviderConfig(value: unknown): value is AgentLabProviderConfig {
-  if (!value || typeof value !== 'object') return false;
-  const item = value as Partial<AgentLabProviderConfig>;
-  return (
-    typeof item.id === 'string' &&
-    typeof item.name === 'string' &&
-    typeof item.vendor === 'string' &&
-    typeof item.baseUrl === 'string' &&
-    typeof item.apiKey === 'string' &&
-    Array.isArray(item.models) &&
-    typeof item.createdAt === 'number' &&
-    typeof item.updatedAt === 'number'
-  );
+/** 把 agentLab 配置归一化为拆分后的 providers + models（兼容旧版内嵌 models）。 */
+function normalizeAgentLabSettings(raw: { providers?: unknown; models?: unknown } | undefined): {
+  providers: AgentLabProviderConfig[];
+  models: AgentLabModelConfig[];
+} {
+  return migrateLegacyAgentLab({
+    providers: raw?.providers,
+    models: raw?.models,
+  });
 }
 
-function normalizeAgentLabProviders(value: unknown): AgentLabProviderConfig[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter(isAgentLabProviderConfig);
+/** 只读取 agentLab 片段（用于迁移判断），不触碰完整 settings 结构。 */
+function rawAgentLabSettings(raw: unknown): { providers?: unknown; models?: unknown } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const agentLab = (raw as { agentLab?: unknown }).agentLab;
+  return agentLab && typeof agentLab === 'object'
+    ? (agentLab as { providers?: unknown; models?: unknown })
+    : undefined;
 }
 
 function normalizeAgentLabDefaultModel(value: unknown): AgentLabModelRef | null {
@@ -702,8 +724,6 @@ function hasOneBotNetworks(config: OneBotConfig): boolean {
   );
 }
 
-export type RecognitionPriority = 'local' | 'qq';
-
 export interface VoiceTranscribeConfig {
   priority: RecognitionPriority;
   /** 离线转录模型 id（空 = 关）。 */
@@ -874,6 +894,7 @@ export interface WeqAssistantConfig {
 
 export interface AgentLabSettings {
   providers: AgentLabProviderConfig[];
+  models: AgentLabModelConfig[];
   defaultModel: AgentLabModelRef | null;
   defaultVisionModel: AgentLabModelRef | null;
   defaultVisionReasoningEffort: string;
@@ -1048,6 +1069,8 @@ export interface AppSettings {
   oneBotByUin: Record<string, OneBotConfig>;
   weqAssistant: WeqAssistantConfig;
   agentLab: AgentLabSettings;
+  /** 生图服务商与模型配置（独立于 LLM，设置页与 TTS 放在一起）。 */
+  imageProviders: ImageProviderConfig[];
   aiImages: AiImagePreferences;
   /** 点击关闭按钮时的行为。默认 'tray'（最小化到托盘，后台服务继续运行）。 */
   windowCloseBehavior: WindowCloseBehavior;
@@ -1088,7 +1111,7 @@ export interface AppSettings {
   preferRemoteCdn: boolean;
   /** 聊天首页展示与一言屏蔽词，全局偏好。 */
   home: HomeSettings;
-  /** 私聊输入状态广播：默认展示，可整体或按会话隐藏「正在输入」。 */
+  /** 私聊输入状态广播：默认不发送，可整体或按会话发送「正在输入」。 */
   typingStatus: TypingStatusSettings;
   /** 旧版合并开关，仅用于兼容旧配置和客户端。 */
   showMsgDecoration: boolean;
@@ -1121,6 +1144,7 @@ export interface AppSettings {
   chatMessagePrewarmMiB: number;
   /** 输入框发送与预览共用的全局字体选择。 */
   composerFont: ComposerFontSettings;
+  /** 群聊默认字体；私聊服务端不接收个性字体。 */
   defaultMessageFont: 'plain' | 'account';
   /** 群助手入口显示汇总未读消息数，而不是仅显示圆点。 */
   showGroupAssistantMessageCount: boolean;
@@ -1180,6 +1204,8 @@ export interface AppSettings {
   qzonePersonClickAction: 'profile' | 'space';
   /** QQ 空间人物名称在备注和昵称之间的显示优先级。 */
   qzoneNamePriority: 'remark' | 'nickname';
+  /** 发给外部 AI 模型时的称呼优先级与匿名脱敏策略。 */
+  aiPrivacy: AiPrivacySettings;
   /** 通话录音（设置 → 通话与录音，通话窗口的录音抽屉共用同一份）。 */
   callRecording: CallRecordingConfig;
   /**
@@ -1415,7 +1441,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   appLock: { enabled: false, method: 'totp' },
   modelResources: { ...DEFAULT_LOCAL_MODEL_RESOURCES },
   voiceTranscribe: {
-    priority: 'qq',
+    priority: DEFAULT_RECOGNITION_PRIORITIES.voice,
     modelId: DEFAULT_LOCAL_MODEL_RESOURCES.voice,
     autoTranscribe: false,
     onlineConcurrency: 5,
@@ -1423,7 +1449,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   },
   // 文字识别和筛图各自引用模型，增强包装好后即可使用。
   ocr: {
-    priority: 'qq',
+    priority: DEFAULT_RECOGNITION_PRIORITIES.ocr,
     modelId: DEFAULT_LOCAL_MODEL_RESOURCES.ocr,
     filterModelId: DEFAULT_LOCAL_MODEL_RESOURCES.filter,
     prefilterEnabled: false,
@@ -1441,6 +1467,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   weqAssistant: { enabled: false, port: DEFAULT_SERVICE_PORTS['weq-assistant'] },
   agentLab: {
     providers: [],
+    models: [],
     defaultModel: null,
     defaultVisionModel: null,
     defaultVisionReasoningEffort: 'off',
@@ -1448,6 +1475,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     defaultContextWindowTokens: DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
     defaultMaxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
   },
+  imageProviders: [],
   aiImages: normalizeImagePreferences(null),
   windowCloseBehavior: 'tray',
   windowsStyleControls: false,
@@ -1459,7 +1487,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   preferCdn: false,
   preferRemoteCdn: true,
   home: DEFAULT_HOME_SETTINGS,
-  typingStatus: { mode: 'off', hidden: [] },
+  typingStatus: { mode: 'off', allowed: [] },
   showMsgDecoration: true,
   showMessageBubble: true,
   showMessageFont: preferenceDefaults.showMessageFont,
@@ -1494,11 +1522,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   qzoneForwardQuotePrevious: false,
   qzonePersonClickAction: 'space',
   qzoneNamePriority: 'remark',
+  aiPrivacy: { ...DEFAULT_AI_PRIVACY_SETTINGS },
   // 默认双方混音；电脑声音默认不录（Linux / Windows 都要多占一路采集）。
   callRecording: { mode: 'mixed', systemAudio: false, dir: null, udpTrace: false },
   // 默认允许 P2P 直连；禁用是排障开关，见 AppSettings.callDisableP2P。
   callDisableP2P: false,
 };
+
+import {
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  normalizeAiPrivacySettings,
+  type AiPrivacySettings,
+} from '../common/ai_privacy';
+export {
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  normalizeAiPrivacySettings,
+  type AiGroupNamePriority,
+  type AiPrivacySettings,
+} from '../common/ai_privacy';
 
 export interface UserConfig {
   desktopPreferencesSeeded?: boolean;
@@ -2297,6 +2338,69 @@ export class UserConfigService {
     const cached = this.settingsCache;
     if (cached && cached.source === s) return cached.value;
     const d = DEFAULT_APP_SETTINGS;
+    // 旧版 agentLab 把模型内嵌在 provider 里，读取到即迁移为独立 models 并写回。
+    const legacyAgentLab = rawAgentLabSettings(s);
+    if (
+      legacyAgentLab &&
+      Array.isArray(legacyAgentLab.providers) &&
+      legacyAgentLab.providers.some(
+        (provider) =>
+          provider &&
+          typeof provider === 'object' &&
+          Array.isArray((provider as { models?: unknown }).models),
+      )
+    ) {
+      const migrated = normalizeAgentLabSettings(legacyAgentLab);
+      const nextAgentLab = {
+        ...(legacyAgentLab as Record<string, unknown>),
+        providers: migrated.providers,
+        models: migrated.models,
+      };
+      this.write({ settings: { ...(s ?? {}), agentLab: nextAgentLab } as UserConfig['settings'] });
+      return this.settingsSnapshot();
+    }
+    // 旧版把生图模型混在 agentLab.models 里（capability 含 image）：迁移为独立生图服务商配置。
+    if (s && !Object.hasOwn(s, 'imageProviders')) {
+      const normalized = normalizeAgentLabSettings(s.agentLab);
+      const imageModels = normalized.models.filter((model) => model.capabilities.includes('image'));
+      if (imageModels.length > 0) {
+        const providersById = new Map(
+          normalized.providers.map((provider) => [provider.id, provider]),
+        );
+        const imageProviders: ImageProviderConfig[] = [];
+        for (const model of imageModels) {
+          const provider = providersById.get(model.providerId);
+          if (!provider) continue;
+          imageProviders.push({
+            id: legacyImageProviderId(model.providerId, model.id),
+            name: `${provider.name} · ${model.label || model.id}`,
+            vendor: normalizeImageProviderVendor(provider.vendor),
+            baseUrl: provider.baseUrl,
+            apiKey: provider.apiKey,
+            model: model.id,
+            createdAt: model.createdAt,
+            updatedAt: model.updatedAt,
+          });
+        }
+        const models = normalized.models.flatMap((model) => {
+          if (!model.capabilities.includes('image')) return [model];
+          const capabilities = model.capabilities.filter((capability) => capability !== 'image');
+          return capabilities.length > 0 ? [{ ...model, capabilities }] : [];
+        });
+        this.write({
+          settings: {
+            ...s,
+            agentLab: {
+              ...(s.agentLab as Record<string, unknown> | undefined),
+              providers: normalized.providers,
+              models,
+            },
+            imageProviders,
+          } as UserConfig['settings'],
+        });
+        return this.settingsSnapshot();
+      }
+    }
     const resources = localModelResources(s);
     // 只补资源引用，不重写原始 provider / 密钥和未知旧字段；不搬动任何模型文件。
     if (s && !s.modelResources) {
@@ -2436,6 +2540,7 @@ export class UserConfigService {
       qzoneForwardQuotePrevious: s?.qzoneForwardQuotePrevious === true,
       qzonePersonClickAction: s?.qzonePersonClickAction === 'profile' ? 'profile' : 'space',
       qzoneNamePriority: s?.qzoneNamePriority === 'nickname' ? 'nickname' : d.qzoneNamePriority,
+      aiPrivacy: normalizeAiPrivacySettings(s?.aiPrivacy, d.aiPrivacy),
       callRecording: normalizeCallRecording(s?.callRecording, d.callRecording),
       callDisableP2P: typeof s?.callDisableP2P === 'boolean' ? s.callDisableP2P : d.callDisableP2P,
       linkPreview: {
@@ -2496,7 +2601,13 @@ export class UserConfigService {
         port: s?.weqAssistant?.port ?? d.weqAssistant.port,
       },
       agentLab: {
-        providers: normalizeAgentLabProviders(s?.agentLab?.providers) ?? d.agentLab.providers,
+        ...(() => {
+          const normalized = normalizeAgentLabSettings(s?.agentLab);
+          return {
+            providers: normalized.providers,
+            models: normalized.models,
+          };
+        })(),
         defaultModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultModel),
         defaultVisionModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultVisionModel),
         defaultVisionReasoningEffort: normalizeReasoningEffortValue(
@@ -2512,6 +2623,7 @@ export class UserConfigService {
             : (modelTokenCount(s?.agentLab?.defaultMaxOutputTokens) ??
               d.agentLab.defaultMaxOutputTokens),
       },
+      imageProviders: normalizeImageProviders(s?.imageProviders),
       aiImages: normalizeImagePreferences(s?.aiImages),
     };
     this.settingsCache = { source: s, value };
@@ -2723,6 +2835,7 @@ export class UserConfigService {
         patch.qzoneNamePriority === 'remark' || patch.qzoneNamePriority === 'nickname'
           ? patch.qzoneNamePriority
           : current.qzoneNamePriority,
+      aiPrivacy: normalizeAiPrivacySettings(patch.aiPrivacy, current.aiPrivacy),
       callRecording: normalizeCallRecording(
         { ...current.callRecording, ...patch.callRecording },
         current.callRecording,
@@ -2793,10 +2906,19 @@ export class UserConfigService {
         port: patch.weqAssistant?.port ?? current.weqAssistant.port,
       },
       agentLab: {
-        providers:
-          patch.agentLab?.providers !== undefined
-            ? normalizeAgentLabProviders(patch.agentLab.providers)
-            : current.agentLab.providers,
+        ...(() => {
+          const normalized = normalizeAgentLabSettings({
+            providers:
+              patch.agentLab?.providers !== undefined
+                ? patch.agentLab.providers
+                : current.agentLab.providers,
+            models:
+              patch.agentLab?.models !== undefined
+                ? patch.agentLab.models
+                : current.agentLab.models,
+          });
+          return { providers: normalized.providers, models: normalized.models };
+        })(),
         defaultModel:
           patch.agentLab?.defaultModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultModel)
@@ -2822,6 +2944,10 @@ export class UserConfigService {
             : (modelTokenCount(patch.agentLab?.defaultMaxOutputTokens) ??
               current.agentLab.defaultMaxOutputTokens),
       },
+      imageProviders:
+        patch.imageProviders !== undefined
+          ? normalizeImageProviders(patch.imageProviders)
+          : current.imageProviders,
       aiImages: normalizeImagePreferences({ ...current.aiImages, ...patch.aiImages }),
     };
     const stored: DeepPartial<AppSettings> = { ...next };
@@ -2859,6 +2985,7 @@ export class UserConfigService {
       mcpEnabled: next.mcp.enabled,
       mcpPort: next.mcp.port,
       agentLabProviderCount: next.agentLab.providers.length,
+      imageProviderCount: next.imageProviders.length,
       externalRkeyServerCount: next.externalRkey.servers.length,
       ssePushServerCount: next.ssePush.servers.length,
       ssePushEnabled: next.ssePush.enabledServerId !== null,
@@ -2867,31 +2994,33 @@ export class UserConfigService {
     return next;
   }
 
-  /** 修改「隐藏正在输入状态」的启用范围。 */
+  /** 修改「发送正在输入状态」的启用范围。 */
   setTypingStatusMode(mode: TypingStatusMode): TypingStatusSettings {
     const current = this.getSettings().typingStatus;
     return this.setSettings({ typingStatus: { ...current, mode } }).typingStatus;
   }
 
-  /** 整体替换「隐藏正在输入状态」的会话清单。 */
-  setTypingStatusHidden(hidden: TypingStatusConversation[]): TypingStatusSettings {
+  /** 整体替换「发送正在输入状态」的会话清单。 */
+  setTypingStatusAllowed(allowed: TypingStatusConversation[]): TypingStatusSettings {
     const current = this.getSettings().typingStatus;
-    return this.setSettings({ typingStatus: { ...current, hidden } }).typingStatus;
+    return this.setSettings({ typingStatus: { ...current, allowed } }).typingStatus;
   }
 
-  setTypingStatusHiddenForAccount(
+  setTypingStatusAllowedForAccount(
     accountUin: string,
     accountConfigId: string,
-    hidden: TypingStatusConversation[],
+    allowed: TypingStatusConversation[],
   ): TypingStatusSettings {
     if (
-      hidden.some((row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId)
+      allowed.some(
+        (row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId,
+      )
     )
       throw new Error('会话选择与目标账号不一致');
-    const others = this.getSettings().typingStatus.hidden.filter(
+    const others = this.getSettings().typingStatus.allowed.filter(
       (row) => row.accountUin !== accountUin || row.accountConfigId !== accountConfigId,
     );
-    return this.setTypingStatusHidden([...others, ...hidden]);
+    return this.setTypingStatusAllowed([...others, ...allowed]);
   }
 
   setAutoOcrReceivedTargetsForAccount(

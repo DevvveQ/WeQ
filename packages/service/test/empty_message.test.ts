@@ -115,6 +115,7 @@ describe('empty_message classification', () => {
   it('classifies local empty messages by msgType/subType', () => {
     expect(classifyLocalEmptyMessage(1n, 0n)).toBe('placeholder');
     expect(classifyLocalEmptyMessage(1n, 1n)).toBe('placeholder');
+    expect(classifyLocalEmptyMessage(1n, 1n, true)).toBe('syncPlaceholder');
     expect(classifyLocalEmptyMessage(2n, 1n)).toBe('unsupported');
     expect(classifyLocalEmptyMessage(undefined, undefined)).toBe('unsupported');
   });

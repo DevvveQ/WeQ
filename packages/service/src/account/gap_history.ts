@@ -98,8 +98,8 @@ export type GapFetchResult =
     }
   | {
       ok: false;
-      /** offline = 没有在线 QQ / 完全离线模式；error = 其它。 */
-      reason: 'offline' | 'error';
+      /** offline = 没有在线 QQ / 完全离线模式；cancelled = 调用方主动取消；error = 其它。 */
+      reason: 'offline' | 'error' | 'cancelled';
       unknown?: boolean;
       message: string;
       networkRequested?: boolean;
@@ -371,6 +371,28 @@ export class GapHistoryService {
   calendarSenderGroups(uid?: string, uin?: string) {
     return this.cache.calendarSenderGroups(uid, uin);
   }
+  /** 只查已有漫游正文，按时间过滤后分页，不发起网络请求。 */
+  groupEventPage(
+    conv: string,
+    range: { start: number; end: number },
+    limit: number,
+    cursor?: { msgSeq: number; sendTime: number; msgId: string },
+  ) {
+    return this.cache.query(
+      'group',
+      conv,
+      1,
+      Number.MAX_SAFE_INTEGER,
+      false,
+      limit,
+      false,
+      false,
+      cursor,
+      false,
+      range,
+    );
+  }
+
   calendarPage(
     kind: 'c2c' | 'group',
     conv: string,
@@ -447,7 +469,10 @@ export class GapHistoryService {
     const matches = gap.elements.filter((el) => el.type === kind);
     const el =
       (token
-        ? matches.find((m) => (m.data as { fileToken?: unknown } | undefined)?.fileToken === token)
+        ? matches.find((m) => {
+            const data = m.data as { fileToken?: unknown; videoToken?: unknown } | undefined;
+            return data?.fileToken === token || (kind === 'video' && data?.videoToken === token);
+          })
         : undefined) ?? matches[0];
     if (!el) return null;
     return { element: mediaElementFromRenderElement(el), conv: gap.kind };
@@ -626,6 +651,15 @@ export class GapHistoryService {
         networkDurationMs,
       };
     } catch (error) {
+      if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          reason: 'cancelled',
+          message: '已取消拉取',
+          networkRequested,
+          networkDurationMs,
+        };
+      }
       const message = error instanceof Error ? error.message : String(error);
       // 这条路径以前完全不打日志：降级成功时前端/MCP 只会看到「这条缺口没补上」，
       // 排查时没有任何线索。现在至少留下窗口与原因。

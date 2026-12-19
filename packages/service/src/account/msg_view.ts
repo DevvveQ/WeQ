@@ -141,8 +141,12 @@ export interface RenderFileElement {
     fileName: string;
     filePath: string;
     fileSize: number;
-    // imgWidth: number;
-    // imgHeight: number;
+    imgWidth?: number;
+    imgHeight?: number;
+    /** QQ 本机文件缩略图原始路径，含原生前缀时保留原值。 */
+    fileThumbLocalPath?: string;
+    /** 文件元素自带的内容 MD5（32 位小写十六进制），不用于图片 token。 */
+    md5Bytes?: string;
     fileToken: string;
     /** Hex md5（旧 wire 私聊文件 fileMd5 / codec md5Bytes2）。 */
     md5Bytes2?: string;
@@ -327,6 +331,7 @@ export interface RenderGrayTipPokeElement {
     businessId: number;
     actionUniqueId: number;
     tipJson: string;
+    grayTipPlainText?: string;
     tipType: number;
     actionInitiator?: { uid?: string; nickname?: string };
     actionTarget?: { uid?: string; nickname?: string };
@@ -799,8 +804,10 @@ function mapFile(el: FileElement): RenderFileElement {
       fileName: el.fileName,
       filePath: el.filePath,
       fileSize: el.fileSize,
-      // imgWidth: el.imgWidth,
-      // imgHeight: el.imgHeight,
+      ...(el.imgWidth ? { imgWidth: el.imgWidth } : {}),
+      ...(el.imgHeight ? { imgHeight: el.imgHeight } : {}),
+      ...(el.fileThumbLocalPath ? { fileThumbLocalPath: el.fileThumbLocalPath } : {}),
+      ...(el.md5Bytes?.length ? { md5Bytes: toHex(el.md5Bytes) } : {}),
       fileToken: el.fileToken,
       md5Bytes2: toHex(el.md5Bytes2),
       contentHash: toHex(el.contentHash),
@@ -1012,6 +1019,7 @@ function mapGrayTipPoke(el: GrayTipPokeElement): RenderGrayTipPokeElement {
       businessId: el.businessId,
       actionUniqueId: el.actionUniqueId,
       tipJson: el.tipJson,
+      grayTipPlainText: el.grayTipPlainText,
       tipType: el.tipType,
       actionInitiator: el.actionInitiator,
       actionTarget: el.actionTarget,

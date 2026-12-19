@@ -96,12 +96,17 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
               id: 'synthetic',
               name: '合成服务',
               baseUrl: 'https://synthetic.invalid',
-              models: [
-                { id: 'chat', capabilities: ['chat'] },
-                { id: 'vision', capabilities: ['vision'] },
-                { id: 'embedding', capabilities: ['embedding'] },
-              ],
             },
+          ],
+          isLoading: false,
+        }),
+      },
+      listAgentLabModels: {
+        useQuery: () => ({
+          data: [
+            { providerId: 'synthetic', id: 'chat', capabilities: ['chat'] },
+            { providerId: 'synthetic', id: 'vision', capabilities: ['vision'] },
+            { providerId: 'synthetic', id: 'embedding', capabilities: ['embedding'] },
           ],
           isLoading: false,
         }),

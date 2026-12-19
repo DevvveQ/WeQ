@@ -117,7 +117,7 @@ it.each([false, true])('设为默认按钮可撤销，确认时携带对应保�
     ).not.toContain('识别并发');
     expect(
       [...host.querySelectorAll('.weq-set-row-label')].map((node) => node.textContent),
-    ).not.toContain('转录并发');
+    ).not.toContain('转写并发');
     expect(host.querySelector('.weq-model')).toBeNull();
     expect(host.textContent).toContain('识别设置');
     expect(host.textContent).not.toContain('设为此类内容的默认配置');

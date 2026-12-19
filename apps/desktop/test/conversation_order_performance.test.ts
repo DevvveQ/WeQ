@@ -135,6 +135,46 @@ it('大目录排序每条会话只读取一次时间键，不在每次比较中�
   }
 });
 
+it('重复虚拟会话沿用首个条目，点击与行展示不选后项', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  const base = createTemplateDemoData().conversations.find((row) => row.type === 'direct')!;
+  const id = 'virtual:duplicate';
+  const row = { ...base, id };
+  const first = { id, kind: 'persona' as const, ownerId: 'owner', name: '首项' };
+  const second = { ...first, name: '后项' };
+  const onVirtual = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          ContentSelectionProvider,
+          null,
+          createElement(
+            ConversationDirectoryContext.Provider,
+            { value: { virtual: [first, second], onVirtual, onCreate: () => {} } },
+            createElement(ConversationList, {
+              conversations: [row],
+              activeConversationId: null,
+              preferences: {},
+              drafts: {},
+              onSelect: () => {},
+            }),
+          ),
+        ),
+      ),
+    );
+    act(() => host.querySelector<HTMLButtonElement>('[data-conversation-id]')!.click());
+    expect(onVirtual).toHaveBeenCalledWith(first);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it('切换会话和打开行菜单不重扫未变目录的选择 ID，目录更新仍接收新行', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());

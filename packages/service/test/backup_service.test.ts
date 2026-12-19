@@ -134,10 +134,10 @@ it('未勾选的数据不进入包，也不因未勾选域的旧选择阻止设�
   ).toThrow('变化');
 });
 
-it('隐藏输入状态的范围与会话清单可备份并经冷启动恢复', () => {
+it('发送输入状态的范围与会话清单可备份并经冷启动恢复', () => {
   const f = fixture();
   f.config.setTypingStatusMode('selected');
-  f.config.setTypingStatusHidden([
+  f.config.setTypingStatusAllowed([
     { accountUin: '10001', accountConfigId: '10001', uid: 'u_synthetic', name: '' },
     {
       accountUin: '10001',
@@ -149,7 +149,7 @@ it('隐藏输入状态的范围与会话清单可备份并经冷启动恢复', (
   const expected = f.config.getSettings().typingStatus;
   expect(expected).toEqual({
     mode: 'selected',
-    hidden: [
+    allowed: [
       { accountUin: '10001', accountConfigId: '10001', uid: 'u_synthetic', name: '' },
       { accountUin: '10001', accountConfigId: '10001', uid: 'u_other', name: '合成好友' },
     ],
@@ -160,7 +160,7 @@ it('隐藏输入状态的范围与会话清单可备份并经冷启动恢复', (
   );
   expect(JSON.parse(app!.data.toString()).typingStatus).toEqual(expected);
   f.config.setTypingStatusMode('off');
-  f.config.setTypingStatusHidden([]);
+  f.config.setTypingStatusAllowed([]);
   const source = f.service.inspect(snapshot.archive, 'synthetic.zip');
   const preview = f.service.prepare(source.id, { parts: ['settings'], conflict: 'overwrite' });
   f.service.stage(preview.id);
@@ -701,7 +701,7 @@ function selected(sections: WeqSelectiveBackup['sections']): WeqSelectiveBackup 
 
 it('默认范围只备份所选来源的规则，不读取分文件草稿或携带凭据', () => {
   const f = fixture();
-  f.config.setTypingStatusHidden([
+  f.config.setTypingStatusAllowed([
     { accountUin: '10001', accountConfigId: '10001', uid: 'u_chosen', name: '' },
     { accountUin: '10002', accountConfigId: '10002', uid: 'u_other_account', name: '' },
   ]);
@@ -732,7 +732,7 @@ it('默认范围只备份所选来源的规则，不读取分文件草稿或携�
 it('将外观和一份账号规则应用到已有账号，保留目标的日常偏好、凭据和草稿', () => {
   const source = fixture();
   source.config.patchSharedPreference('client', { accent: '#aabbcc' });
-  source.config.setTypingStatusHidden([
+  source.config.setTypingStatusAllowed([
     { accountUin: '10001', accountConfigId: '10001', uid: 'u_selected', name: '' },
   ]);
   const target = fixture();
@@ -765,7 +765,7 @@ it('将外观和一份账号规则应用到已有账号，保留目标的日常�
   expect(target.config.getSettings().renderTextMarkdown).toBe(true);
   expect(target.config.getSharedPreference('client').accent).toBe('#aabbcc');
   expect(target.config.getSettings().mcp.token).toBe('synthetic-local-token');
-  expect(target.config.getSettings().typingStatus.hidden[0]?.uid).toBe('u_selected');
+  expect(target.config.getSettings().typingStatus.allowed[0]?.uid).toBe('u_selected');
   expect(JSON.parse(readFileSync(existing, 'utf8')).dbKey).toBe('target-db-key');
   expect(JSON.parse(readFileSync(statePath, 'utf8'))).toMatchObject({
     records: { pins: { 'group:1': true } },

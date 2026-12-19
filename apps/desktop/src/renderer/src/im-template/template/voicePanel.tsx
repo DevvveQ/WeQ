@@ -39,6 +39,7 @@ import {
 import type { ReactNode } from 'react';
 import { cn } from './classNames';
 import { voiceModeContext } from './voicePanel.shared';
+import { VoiceTypingStatus } from '../../components/qq-actions/VoiceTypingStatus';
 import { fadeInSurface } from '../../lib/surfaceMotion';
 import { pcm16Samples, startRemoteMedia, needsNativeRemoteMedia } from '../../lib/remoteMedia';
 import {
@@ -995,7 +996,7 @@ function RecordingPlayButton({
 
 // ── 面板 ─────────────────────────────────────────────────────────────────────
 
-type RecordingOwner = { id: string; label: string };
+type RecordingOwner = { id: string; label: string; typingUid?: string };
 type RecordingInput = 'button' | 'space';
 const VoiceCaptureContext = createContext<{
   recorder: ReturnType<typeof useVoiceRecorder>;
@@ -1018,6 +1019,7 @@ export function VoiceWorkspace({
 }) {
   const [returnId, setReturnId] = useState<string | null>(null);
   const [owner, setOwner] = useState<RecordingOwner | null>(null);
+  const [typingOwnerUid, setTypingOwnerUid] = useState<string | null>(null);
   const [input, setInput] = useState<RecordingInput>('button');
   const [inline, setInline] = useState<{ id: string } | null>(null);
   const recorder = useVoiceRecorder();
@@ -1038,6 +1040,9 @@ export function VoiceWorkspace({
     return () => setInline((current) => (current === panel ? null : current));
   }, []);
   const { beginRecord, importAudio, releaseHeldRecord, phase, panelPhase } = recorder;
+  useEffect(() => {
+    if (phase === 'recording' && owner?.typingUid) setTypingOwnerUid(owner.typingUid);
+  }, [owner?.typingUid, phase]);
   function start(nextOwner: RecordingOwner, nextInput: RecordingInput) {
     if (phase !== 'idle' && owner?.id !== nextOwner.id) return;
     setOwner(nextOwner);
@@ -1075,6 +1080,13 @@ export function VoiceWorkspace({
         value={{ recorder, owner, input, start, loadAudio, registerInline }}
       >
         {children}
+        {typingOwnerUid ? (
+          <VoiceTypingStatus
+            key={typingOwnerUid}
+            uid={typingOwnerUid}
+            recording={phase === 'recording' && owner?.typingUid === typingOwnerUid}
+          />
+        ) : null}
       </VoiceCaptureContext.Provider>
       <RecordingBubble
         owner={showBubble ? owner : null}
@@ -1178,6 +1190,7 @@ const RecordingBubble = memo(function RecordingBubble({
 export function VoicePanel({
   conversationId,
   conversationLabel,
+  typingUid,
   canSend,
   sendHint,
   onSendVoice,
@@ -1194,6 +1207,7 @@ export function VoicePanel({
 }: {
   conversationId: string;
   conversationLabel: string;
+  typingUid?: string;
   /** 是否可以发送（QQ 在线且允许注入）。 */
   canSend: boolean;
   sendHint: string;
@@ -1244,7 +1258,8 @@ export function VoicePanel({
   const busy = phase === 'recording' || pending;
   const canResume =
     recorder.elapsedMs < MAX_RECORD_MS && !recorder.transcribing && !recorder.transcriptReady;
-  const resumeByClick = () => start({ id: conversationId, label: conversationLabel }, 'button');
+  const resumeByClick = () =>
+    start({ id: conversationId, label: conversationLabel, typingUid }, 'button');
 
   function changeTab(next: typeof tab) {
     if (busy) return;
@@ -1325,7 +1340,7 @@ export function VoicePanel({
       return;
     event.preventDefault();
     if (!busy && !foreignRecording && !reviewSending && (phase === 'idle' || canResume))
-      start({ id: conversationId, label: conversationLabel }, 'space');
+      start({ id: conversationId, label: conversationLabel, typingUid }, 'space');
   }
 
   const voiceBodyRef = useRef<HTMLDivElement>(null);

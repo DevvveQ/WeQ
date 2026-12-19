@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { describe, expect, it, vi } from 'vitest';
 import {
   searchAppEntries,

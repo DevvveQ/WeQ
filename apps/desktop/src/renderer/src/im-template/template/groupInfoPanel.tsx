@@ -9,6 +9,8 @@ import {
   Bot,
   CalendarCheck,
   ChevronRight,
+  Clapperboard,
+  ListFilter,
   MoreHorizontal,
   Search,
   Sparkles,
@@ -23,6 +25,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -37,14 +40,18 @@ import { cn } from './classNames';
 import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { OverlayScrollbar } from '../../components/OverlayScrollbar';
 import { formatShortDate } from './format';
+import { resolveSidebarGroupEventsDisplay } from '../../components/GroupEventsDialog.shared';
 import { GroupMessageBadge } from '../../components/GroupMessageBadge';
 import { GroupProfileMetrics } from '../../components/GroupProfileMetrics';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
 import { useTabActive } from '../../components/RetainedTabs.shared';
-import { DirectorySortMenu } from '../../components/DirectorySortMenu';
+import { DirectoryMenu, DirectorySortMenu } from '../../components/DirectorySortMenu';
+import { SegmentedControl } from '../../components/SegmentedControl';
 import { Toggle } from '../../components/settings/controls';
+import { trpc } from '../../trpc/client';
 import {
   GROUP_MEMBER_PRIORITIZE_ADMINS_DEFAULT,
+  type GroupMemberRelationshipFilter,
   type GroupMemberSort,
   type GroupMemberSortDetail,
 } from '../../../../shared/group_member_order';
@@ -230,6 +237,7 @@ export function GroupInfoPanel({
   loadingError,
   onRetryMembers,
   memberSearch,
+  memberFilter,
   memberOrder,
   onMemberSearchChange,
   onLoadMoreSearch,
@@ -242,6 +250,7 @@ export function GroupInfoPanel({
   onAddMember,
   onOpenAnnouncements,
   groupTodos,
+  onOpenGroupEvents,
   onOpenEssence,
   onOpenAlbums,
   onOpenFiles,
@@ -268,6 +277,13 @@ export function GroupInfoPanel({
    * 只在已加载的成员分页里过滤。
    */
   memberSearch?: GroupMemberSearchView | null;
+  memberFilter?: {
+    relationship: GroupMemberRelationshipFilter;
+    onChange: (relationship: GroupMemberRelationshipFilter) => void;
+    friendsReady: boolean;
+    total?: number;
+    rosterComplete?: boolean;
+  };
   memberOrder?: {
     options: Partial<Record<GroupMemberSort, string>>;
     sort: GroupMemberSort;
@@ -304,6 +320,8 @@ export function GroupInfoPanel({
   ) => void;
   onOpenAnnouncements?: (anchor: HTMLElement) => void;
   groupTodos?: ReactNode;
+  /** 打开群聊事件窗口：侧栏常驻入口，不依赖自动整理是否开启。 */
+  onOpenGroupEvents?: () => void;
   onOpenEssence?: (anchor: HTMLElement) => void;
   onOpenAlbums?: (anchor: HTMLElement) => void;
   onOpenFiles?: (anchor: HTMLElement) => void;
@@ -344,11 +362,6 @@ export function GroupInfoPanel({
       setVisible(false);
     };
   }, [active, groupId, onMemberVisibilityChange, suspended]);
-  const [contentMenu, setContentMenu] = useState<{
-    x: number;
-    y: number;
-    anchor: HTMLElement;
-  } | null>(null);
   const [memberMenu, setMemberMenu] = useState<{
     x: number;
     y: number;
@@ -361,9 +374,19 @@ export function GroupInfoPanel({
   const sortField = memberOrder?.sort;
   const descending = memberOrder?.descending;
   const prioritizeAdmins = memberOrder?.prioritizeAdmins;
+  const relationship = memberFilter?.relationship ?? 'all';
+  const relationshipFiltered = relationship !== 'all';
+  const friendsReady = !relationshipFiltered || memberFilter?.friendsReady !== false;
   useEffect(() => {
     if (memberListRef.current) memberListRef.current.scrollTop = 0;
-  }, [conversation.id, sortField, descending, prioritizeAdmins, memberSearch?.keyword]);
+  }, [
+    conversation.id,
+    relationship,
+    sortField,
+    descending,
+    prioritizeAdmins,
+    memberSearch?.keyword,
+  ]);
   const group = conversation.group;
   const readEntranceQuestion = active && !suspended && !membersOnly && !conversation.generated;
   const { binding } = useGroupReadScope(readEntranceQuestion);
@@ -373,6 +396,69 @@ export function GroupInfoPanel({
     readEntranceQuestion,
     group.entranceQ,
   );
+  // 复用会话工具菜单 / 群事件设置的同 key 查询，只读轻量设置与摘要，不触发 getGroupState。
+  // 旧单测的 trpc 桩可能没有 groupEvents 路由，缺失时静默不查，入口照常渲染。
+  const showGroupEventsCard =
+    active &&
+    !suspended &&
+    !conversation.generated &&
+    layout === 'sidebar' &&
+    Boolean(onOpenGroupEvents);
+  const groupEventsUtils = trpc.useUtils?.();
+  const [liveGroupEventJob, setLiveGroupEventJob] = useState<{
+    groupId: string;
+    phase: string | null;
+    queued: boolean;
+  } | null>(null);
+  const groupEventsSettingsQuery = trpc.account?.groupEvents?.getGroupSettings?.useQuery?.(
+    { groupId: conversation.id },
+    {
+      enabled: showGroupEventsCard,
+      refetchOnWindowFocus: false,
+      refetchInterval: (data) =>
+        (liveGroupEventJob?.groupId === conversation.id && liveGroupEventJob.phase) ||
+        data?.summary?.runningPhase
+          ? 2000
+          : false,
+    },
+  );
+  const groupEventsSubInput = useMemo(() => ({ groupId: conversation.id }), [conversation.id]);
+  trpc.account?.groupEvents?.onJob?.useSubscription?.(groupEventsSubInput, {
+    enabled: showGroupEventsCard,
+    onData: (next) => {
+      if (next.status === 'running') {
+        setLiveGroupEventJob({
+          groupId: conversation.id,
+          phase: next.phase,
+          queued: Boolean(next.queued),
+        });
+        return;
+      }
+      setLiveGroupEventJob((prev) => (prev?.groupId === conversation.id ? null : prev));
+      void groupEventsUtils?.account?.groupEvents?.getGroupSettings?.invalidate?.({
+        groupId: conversation.id,
+      });
+    },
+  });
+  const groupEventsQueryData = groupEventsSettingsQuery?.data;
+  const groupEventsSettings = groupEventsQueryData?.settings;
+  const groupEventsSummary = groupEventsQueryData?.summary;
+  const {
+    text: groupEventsStatusText,
+    tone: groupEventsStatusTone,
+    title: groupEventsTitle,
+  } = resolveSidebarGroupEventsDisplay({
+    loaded: Boolean(groupEventsQueryData),
+    queryError: Boolean(groupEventsSettingsQuery?.error),
+    textConfigured: groupEventsQueryData?.textConfigured ?? true,
+    imageConfigured: groupEventsQueryData?.imageConfigured ?? true,
+    enabled: Boolean(groupEventsSettings?.enabled),
+    autoAnalyze: Boolean(groupEventsSettings?.autoAnalyze),
+    autoComic: Boolean(groupEventsSettings?.autoComic),
+    summary: groupEventsSummary,
+    livePhase: liveGroupEventJob?.groupId === conversation.id ? liveGroupEventJob.phase : null,
+    liveQueued: liveGroupEventJob?.groupId === conversation.id ? liveGroupEventJob.queued : false,
+  });
   const announcement =
     group.announcement?.trim() || group.bulletins?.find((item) => item.text?.trim())?.text || '';
   // 侧栏只留「日常扫一眼」能用的字段：长简介在资料页看，这里给明确的入口，
@@ -559,29 +645,37 @@ export function GroupInfoPanel({
       ) : null}
     </section>
   ) : null;
-  // 一行放不下：打卡与幸运词收进「更多」，精华 / 相册 / 文件留在外面。
-  const moreActions: ConversationMenuAction[] = [];
-  if (onOpenSign)
-    moreActions.push({
-      label: '群打卡',
-      icon: <CalendarCheck size={15} />,
-      action: () => {
-        const anchor = contentMenu?.anchor;
-        setContentMenu(null);
-        if (anchor) onOpenSign(anchor);
-      },
-    });
-  if (onOpenLuckyWord)
-    moreActions.push({
-      label: '群幸运词',
-      icon: <Sparkles size={15} />,
-      action: () => {
-        setContentMenu(null);
-        onOpenLuckyWord();
-      },
-    });
+  const groupEventsCard =
+    layout === 'sidebar' && onOpenGroupEvents && !conversation.generated ? (
+      <section className="weq-group-weq-card" aria-label="群聊事件">
+        <button
+          type="button"
+          className="weq-group-weq-card-main"
+          onClick={() => onOpenGroupEvents()}
+          title={groupEventsTitle}
+          aria-label={groupEventsStatusText ? `群聊事件，${groupEventsStatusText}` : '打开群聊事件'}
+        >
+          <span className="weq-group-weq-card-icon" aria-hidden>
+            <Clapperboard size={14} />
+          </span>
+          <strong className="weq-group-weq-card-title">群聊事件</strong>
+          {groupEventsStatusText ? (
+            <span
+              className={cn(
+                'weq-group-weq-card-status',
+                groupEventsStatusTone !== 'default' && `is-${groupEventsStatusTone}`,
+              )}
+            >
+              {groupEventsStatusText}
+            </span>
+          ) : null}
+          <ChevronRight size={14} className="weq-group-weq-card-chevron" aria-hidden />
+        </button>
+      </section>
+    ) : null;
+  // QQ 原生群内容拆开单行平铺（精华/相册/文件/打卡/幸运词），不再收进「更多」，也不重复放「资料」。
   const contentActions =
-    onOpenEssence || onOpenAlbums || onOpenFiles || moreActions.length > 0 ? (
+    onOpenEssence || onOpenAlbums || onOpenFiles || onOpenSign || onOpenLuckyWord ? (
       <nav className="weq-group-content-actions" aria-label="群内容">
         {onOpenEssence ? (
           <button
@@ -614,35 +708,58 @@ export function GroupInfoPanel({
             <span>文件</span>
           </button>
         ) : null}
-        {moreActions.length > 0 ? (
+        {onOpenSign ? (
           <button
             type="button"
-            title="更多群内容"
-            aria-haspopup="menu"
-            aria-expanded={Boolean(contentMenu)}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setContentMenu((current) =>
-                current ? null : { x: rect.right, y: rect.bottom + 4, anchor: event.currentTarget },
-              );
-            }}
+            onClick={(event) => onOpenSign(event.currentTarget)}
+            aria-expanded={activeFeature === 'sign'}
+            title="群打卡"
           >
-            <MoreHorizontal size={17} />
-            <span>更多</span>
+            <CalendarCheck size={17} aria-hidden />
+            <span>打卡</span>
+          </button>
+        ) : null}
+        {onOpenLuckyWord ? (
+          <button type="button" onClick={() => onOpenLuckyWord()} title="群幸运词">
+            <Sparkles size={17} aria-hidden />
+            <span>幸运词</span>
           </button>
         ) : null}
       </nav>
     ) : null;
+  const memberHeading =
+    relationship === 'friend'
+      ? '群内好友'
+      : relationship === 'nonfriend'
+        ? '非好友成员'
+        : '群聊成员';
+  const memberCountText = searching
+    ? `${rows.length}/${memberSearch?.total ?? 0}`
+    : relationshipFiltered
+      ? friendsReady && memberFilter?.total !== undefined
+        ? `${memberFilter.total}${memberFilter.rosterComplete === false ? '+' : ''}`
+        : null
+      : null;
+  const emptyRosterTitle =
+    relationship === 'friend'
+      ? memberFilter?.rosterComplete
+        ? '当前群内没有好友'
+        : '已读取的成员中没有好友'
+      : relationship === 'nonfriend'
+        ? memberFilter?.rosterComplete
+          ? '当前群内没有非好友'
+          : '已读取的成员中没有非好友'
+        : '暂无本地群成员记录';
   const memberList = (
     <section className={cn('group-info-section', 'member-list-section')}>
       <header className={cn('group-info-heading group-info-title-row')}>
         <strong id={memberHeadingId}>
-          群聊成员{' '}
-          {searching ? (
-            <NumericText>{`${rows.length}/${memberSearch?.total ?? 0}`}</NumericText>
-          ) : (
+          {memberHeading}{' '}
+          {memberCountText !== null ? (
+            <NumericText>{memberCountText}</NumericText>
+          ) : !relationshipFiltered ? (
             <span className="weq-number weq-number-inherit">{conversation.group.memberCount}</span>
-          )}
+          ) : null}
         </strong>
         {onAddMember ? (
           <button
@@ -656,6 +773,36 @@ export function GroupInfoPanel({
           </button>
         ) : null}
         <div className="group-info-member-actions">
+          {memberFilter ? (
+            <DirectoryMenu
+              label="筛选"
+              active={active && !suspended}
+              className="icon-button group-info-filter-button"
+              title={
+                relationship === 'friend'
+                  ? '筛选 · 仅好友'
+                  : relationship === 'nonfriend'
+                    ? '筛选 · 仅非好友'
+                    : '筛选'
+              }
+              triggerIcon={<ListFilter size={16} aria-hidden />}
+              highlighted={relationshipFiltered}
+            >
+              <div className="weq-directory-filter-row">
+                <span>好友关系</span>
+                <SegmentedControl
+                  label="好友关系"
+                  value={relationship}
+                  onChange={memberFilter.onChange}
+                  options={[
+                    { value: 'all', label: '全部' },
+                    { value: 'friend', label: '好友' },
+                    { value: 'nonfriend', label: '非好友' },
+                  ]}
+                />
+              </div>
+            </DirectoryMenu>
+          ) : null}
           {memberOrder ? (
             <DirectorySortMenu
               active={active && !suspended}
@@ -766,10 +913,15 @@ export function GroupInfoPanel({
         ref={memberListRef}
         onScroll={requestMoreNearBottom}
       >
-        {searching && rows.length === 0 && !fetching ? (
+        {!friendsReady ? (
+          <p className={cn('group-info-member-hint')} role="status">
+            好友名单尚未就绪
+          </p>
+        ) : searching && rows.length === 0 && !fetching ? (
           <EmptyState compact icon={<SearchX />} title="没有匹配的成员" />
+        ) : rosterEmpty && !fetching ? (
+          <EmptyState compact title={emptyRosterTitle} />
         ) : null}
-        {rosterEmpty && !fetching ? <EmptyState compact title="暂无本地群成员记录" /> : null}
         <GroupMemberRows
           members={rows}
           onOpenMember={onOpenMember}
@@ -780,11 +932,7 @@ export function GroupInfoPanel({
           groupName={conversation.generated ? undefined : conversation.group.name}
         />
         {searching && rows.length > 0 && memberSearch?.hasMore ? (
-          <div className={cn('group-info-member-hint')}>
-            已显示 <span className="weq-number weq-number-inherit">{rows.length}</span> /{' '}
-            <span className="weq-number weq-number-inherit">{memberSearch?.total ?? 0}</span>{' '}
-            位匹配成员，继续滚动加载更多
-          </div>
+          <div className={cn('group-info-member-hint')}>继续滚动加载更多</div>
         ) : null}
         {activeError ? (
           <div className={cn('group-info-member-error')}>
@@ -837,24 +985,13 @@ export function GroupInfoPanel({
           !event.defaultPrevented &&
           onClose &&
           !activeFeature &&
-          !memberMenu &&
-          !contentMenu
+          !memberMenu
         ) {
           event.stopPropagation();
           onClose();
         }
       }}
     >
-      {contentMenu && active && !suspended ? (
-        <ConversationActionsMenu
-          x={contentMenu.x}
-          y={contentMenu.y}
-          dropdown
-          label="更多群内容"
-          actions={moreActions}
-          onClose={() => setContentMenu(null)}
-        />
-      ) : null}
       {memberMenu && active && !suspended ? (
         conversation.generated ? (
           <ConversationActionsMenu
@@ -872,6 +1009,7 @@ export function GroupInfoPanel({
             actions={memberActions}
             onClose={() => setMemberMenu(null)}
             onOpenMember={onOpenMember}
+            onSelectRelationship={memberFilter?.onChange}
           />
         )
       ) : null}
@@ -894,6 +1032,7 @@ export function GroupInfoPanel({
           {announcementSection}
           {groupTodos ?? null}
           {contentActions}
+          {groupEventsCard}
           {memberList}
         </>
       )}

@@ -1620,9 +1620,8 @@ html[data-theme='dark'] .weq-report-root {
 
 /* ── 自己的头像 + 挂件 ────────────────────────────────────────────── */
 
-/* 几何照搬聊天页的 .weq-avatar-pendant：正方形舞台、place-items: center、挂件
-   绝对居中后按头像的 2 倍铺开并上偏一点。区别是三个量全部相对 --sz，所以改
-   --sz 就整体缩放 —— 中心对齐和上偏比例自动跟着走，放到多大都不歪。
+/* 几何与聊天页的 .weq-avatar-pendant 同源：正方形舞台、place-items: center，
+   挂件按数据格式（aio 50:59 或 preview 1:1）使用官方比例相对 --sz 百分比计算。
    overflow 必须显式 visible：挂件本来就要溢出头像的方框。 */
 .weq-dress-face {
   position: relative;
@@ -1664,22 +1663,32 @@ html[data-theme='dark'] .weq-report-root {
   border: 1px solid var(--rp-hair);
 }
 
-/* 挂件 = 头像的 2 倍、绝对居中、上偏 --sz 的 1/9（聊天页 36px 对 4px 的那个比例）。
-   max-width/height 必须清掉：全局 img 规则会把它压回容器尺寸。 */
+/* 几何与聊天页同源（chat.css 的 .weq-avatar-pendant-img）：
+   AIO 帧（50:59）按 Rect(5,14,45,54) 换算；正方形预览图（newPreview）按 60% 居中换算。
+   所有量均相对 --sz 百分比计算，改 --sz 自动等比缩放。 */
 .weq-dress-face-pendant {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: calc(var(--sz) * 2);
-  height: calc(var(--sz) * 2);
+  top: -35%;
+  left: -12.5%;
+  width: 125%;
+  height: 147.5%;
   max-width: none;
   max-height: none;
-  transform: translate(-50%, calc(-50% - var(--sz) / 9));
   object-fit: contain;
   background-size: contain;
   background-position: center;
   background-repeat: no-repeat;
+  transform-origin: 50% 57.6271%;
   pointer-events: none;
+}
+
+.weq-dress-face-pendant[data-pendant-format='preview'] {
+  top: 50%;
+  left: 50%;
+  width: calc(100% / 0.6);
+  height: calc(100% / 0.6);
+  transform: translate(-50%, -50%);
+  transform-origin: center;
 }
 
 /* 主体的挂件轻轻呼吸。位移量很小 —— 挂件跟头像是一体的，飘太远就脱开了。 */
@@ -1840,10 +1849,10 @@ html[data-theme='dark'] .weq-report-root {
 @keyframes rp-dress-breathe {
   0%,
   100% {
-    transform: translate(-50%, calc(-50% - var(--sz) / 9)) scale(1);
+    scale: 1;
   }
   50% {
-    transform: translate(-50%, calc(-50% - var(--sz) / 9 - 3px)) scale(1.028);
+    scale: 1.028;
   }
 }
 
@@ -5837,6 +5846,43 @@ html[data-theme='dark'] .weq-echo {
 
 .weq-report-page-status.is-progress {
   gap: 9px;
+}
+
+.weq-report-page-status.is-cancelled {
+  gap: 10px;
+}
+
+.weq-report-page-status.is-cancelled .weq-report-page-status-title {
+  color: var(--rp-ink-soft);
+  font-family: var(--rp-sans);
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+
+.weq-report-page-status .weq-report-page-cancel {
+  padding: 5px 14px;
+  border: 1px solid var(--rp-hair);
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--rp-ink-soft);
+  transition:
+    border-color 180ms ease,
+    color 180ms ease,
+    background-color 180ms ease;
+}
+
+.weq-report-page-status .weq-report-page-cancel:hover {
+  border-color: var(--rp-accent);
+  border-bottom-color: var(--rp-accent);
+  color: var(--rp-ink);
+  background: color-mix(in srgb, var(--rp-accent) 8%, transparent);
+  gap: 8px;
+}
+
+.weq-report-page-status .weq-report-page-cancel:focus-visible {
+  outline: 2px solid var(--rp-accent);
+  outline-offset: 2px;
 }
 
 .weq-report-page-ring {

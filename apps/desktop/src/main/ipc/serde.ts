@@ -63,6 +63,8 @@ export interface UserProfileWire {
   signature: string;
   remark: string;
   intimacy: number;
+  /** 20083 列：QQ 内部亲密度分（kU64IntimacyScore，用于搜索排序权重）。 */
+  intimacyScore?: number;
   sigUpdateTime: number;
   isFriend: boolean;
   friendshipKnown?: boolean;
@@ -472,7 +474,7 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     sendTime: m.sendTime.toString(),
     elements: sanitize(m.elements),
     ...(m.elements.length === 0 && !m.deletedKind && !m.recall
-      ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType) }
+      ? { emptyKind: classifyLocalEmptyMessage(m.msgType, m.subType, m.syncPlaceholder) }
       : {}),
     setEmojiList: m.setEmojiList,
     deletedKind: m.deletedKind,
@@ -718,6 +720,7 @@ export function userProfileToWire(p: UserProfile): UserProfileWire {
     signature: p.signature,
     remark: p.remark,
     intimacy: p.intimacy,
+    intimacyScore: p.intimacyScore,
     sigUpdateTime: p.sigUpdateTime,
     isFriend: p.isFriend,
     friendshipKnown: p.friendshipKnown,

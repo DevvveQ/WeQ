@@ -95,7 +95,14 @@ export interface ForwardActions {
 
 type OpenMenu = { entry: ForwardEntry; state: MessageContextMenuState };
 type CopyFormat = 'text' | 'rich' | 'json';
-type IntentRun = { key: string; pending: ReadonlySet<string>; single?: string };
+type IntentRun = {
+  key: string;
+  pending: ReadonlySet<string>;
+  total: number;
+  completed: number;
+  succeeded: number;
+  single?: string;
+};
 const EMPTY_INTENTS = new Map<string, IntentAnalysis>();
 const noAnalysis = () => {};
 const previewUser: User = {
@@ -160,14 +167,23 @@ export function ForwardRecordList({
   const intentKey = JSON.stringify([actions.binding, status?.analysisRevision]);
   const currentIntent = useRef(intentKey);
   const inFlight = useRef<symbol | null>(null);
+  const activeIntentRequestId = useRef<string | null>(null);
   currentIntent.current = intentKey;
   useEffect(
     () => () => {
       inFlight.current = null;
+      const requestId = activeIntentRequestId.current;
+      if (requestId) {
+        activeIntentRequestId.current = null;
+        void client.account.intentSense.cancelAnalysisRequest
+          .mutate({ requestId })
+          .catch(() => undefined);
+      }
     },
     [],
   );
   const [intentRun, setIntentRun] = useState<IntentRun | null>(null);
+  const [stoppingIntent, setStoppingIntent] = useState(false);
   const [intentResults, setIntentResults] = useState({ key: '', values: EMPTY_INTENTS });
   const results = intentResults.key === intentKey ? intentResults.values : EMPTY_INTENTS;
   const runningIntent = intentRun?.key === intentKey ? intentRun : null;
@@ -318,7 +334,7 @@ export function ForwardRecordList({
       target instanceof HTMLImageElement &&
       (quote || ['pic', 'emoji', 'mface'].includes(mediaTarget?.kind ?? ''))
         ? target.currentSrc || target.src
-        : undefined;
+        : mediaTarget?.copyImageUrl;
     selection?.removeAllRanges();
     setMenu({
       entry,
@@ -491,19 +507,28 @@ export function ForwardRecordList({
     }
     const run = Symbol();
     inFlight.current = run;
+    setStoppingIntent(false);
     const isCurrent = () => inFlight.current === run && currentIntent.current === intentKey;
     const pending = new Set(eligible.map(({ id }) => id));
     const single = list.length === 1 ? list[0]?.id : undefined;
-    setIntentRun({ key: intentKey, pending, single });
+    const total = eligible.length;
+    let completed = 0;
+    setIntentRun({ key: intentKey, pending, total, completed: 0, succeeded: 0, single });
     const span = Math.min(status?.analysisContextMessages ?? 0, MAX_INTENT_CONTEXT_MESSAGES);
     let succeeded = 0;
     let failure = '';
     for (const entry of eligible) {
       if (!isCurrent()) return;
+      const requestId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `fwd-intent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      activeIntentRequestId.current = requestId;
       try {
         const result = await client.account.intentSense.analyzeForwardMessage.mutate({
           ...binding,
           msgId: entry.id,
+          requestId,
           kind: win.kind === 'group' ? 'group' : 'c2c',
           conv: win.conv,
           rows: entries
@@ -518,22 +543,55 @@ export function ForwardRecordList({
           values: new Map(old.key === intentKey ? old.values : undefined).set(entry.id, result),
         }));
       } catch (cause) {
+        if (!isCurrent()) return;
         failure = cause instanceof Error ? cause.message : String(cause);
       } finally {
+        if (activeIntentRequestId.current === requestId) activeIntentRequestId.current = null;
         if (isCurrent()) {
           pending.delete(entry.id);
-          setIntentRun(pending.size ? { key: intentKey, pending: new Set(pending), single } : null);
+          completed++;
+          setIntentRun(
+            pending.size
+              ? { key: intentKey, pending: new Set(pending), total, completed, succeeded, single }
+              : null,
+          );
         }
       }
     }
     if (!isCurrent()) return;
     inFlight.current = null;
+    setStoppingIntent(false);
     if (list.length > 1 || failure)
       pushToast({
         tone: failure ? (succeeded ? 'warning' : 'error') : 'success',
         title: failure ? (succeeded ? '意图感知部分完成' : '意图感知失败') : '意图感知完成',
         detail: `${list.length > 1 ? `成功 ${succeeded} 条，失败 ${eligible.length - succeeded} 条，跳过 ${list.length - eligible.length} 条` : ''}${failure ? `${list.length > 1 ? '\n' : ''}${failure}` : ''}`,
       });
+  }
+
+  function stopAnalyze() {
+    if (!runningIntent || stoppingIntent) return;
+    const { completed, total, succeeded } = runningIntent;
+    setStoppingIntent(true);
+    inFlight.current = null;
+    const requestId = activeIntentRequestId.current;
+    activeIntentRequestId.current = null;
+    setIntentRun(null);
+    void Promise.resolve(
+      requestId
+        ? client.account.intentSense.cancelAnalysisRequest
+            .mutate({ requestId })
+            .catch(() => undefined)
+        : undefined,
+    ).finally(() => {
+      setStoppingIntent(false);
+    });
+    pushToast({
+      tone: 'info',
+      durationKind: 'success',
+      title: '已停止分析',
+      detail: `已完成 ${completed}/${total} 条（保留 ${succeeded} 条有效结果）`,
+    });
   }
 
   function exportRows(selection: Parameters<typeof forwardExportSelection>[1]) {
@@ -677,13 +735,23 @@ export function ForwardRecordList({
         <MessageSelectionBar count={visibleIds.size}>
           {intentEnabled && (
             <SelectionAction
-              label="意图感知"
-              disabled={!ids.size || !!runningIntent}
-              run={() =>
+              label={
+                runningIntent
+                  ? stoppingIntent
+                    ? '停止中…'
+                    : `停止分析 (${runningIntent.completed}/${runningIntent.total})`
+                  : '意图感知'
+              }
+              disabled={runningIntent ? stoppingIntent : !ids.size}
+              run={() => {
+                if (runningIntent) {
+                  stopAnalyze();
+                  return;
+                }
                 void reviewEntries('intent').then((rows) => {
                   if (rows.length) void analyze(rows);
-                })
-              }
+                });
+              }}
             >
               <BrainCircuit size={17} />
             </SelectionAction>

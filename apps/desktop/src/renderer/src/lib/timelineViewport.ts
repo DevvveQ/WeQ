@@ -47,10 +47,24 @@ export function registerTimelineViewport(element: HTMLElement, viewport: Timelin
   };
 }
 
-export function messageElement(scroll: HTMLElement, id: string): HTMLElement | undefined {
-  return [...scroll.querySelectorAll<HTMLElement>('[data-message-id]')].find(
-    (element) => element.dataset.messageId === id,
-  );
+const messageIdAttribute = (id: string) =>
+  `[data-message-id="${id.replace(
+    /["\\]|[^\x20-\x7e\u0080-\uffff]/g,
+    (character) => `\\${character.charCodeAt(0).toString(16)} `,
+  )}"]`;
+
+/** 只查目标节点；保留 DOM 顺序及原有的灰条／外层优先规则。 */
+export function messageElement(
+  scroll: HTMLElement,
+  id: string,
+  selector = '[data-message-id]',
+): HTMLElement | undefined {
+  if (id.includes('\0'))
+    return [...scroll.querySelectorAll<HTMLElement>(selector)].find(
+      (element) => element.dataset.messageId === id,
+    );
+  const targeted = selector.replaceAll('[data-message-id]', () => messageIdAttribute(id));
+  return scroll.querySelector<HTMLElement>(targeted) ?? undefined;
 }
 
 /** 虚拟化只改变 DOM，不把已加载但未挂载的消息当成不存在。 */

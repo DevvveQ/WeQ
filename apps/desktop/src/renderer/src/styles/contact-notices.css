@@ -301,6 +301,54 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   font-size: 12px;
 }
 
+.notice-request-options {
+  display: flex;
+  flex: 1 1 220px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.notice-request-category {
+  flex: 1 1 120px;
+  max-width: 180px;
+}
+
+.notice-request-perm-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.notice-request-perm-toggle[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 58%, var(--weq-border-strong));
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+.notice-request-perm-toggle:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.notice-request-perm-toggle:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
+}
+
 .notice-request-buttons {
   display: flex;
   flex: none;

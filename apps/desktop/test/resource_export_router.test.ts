@@ -381,7 +381,9 @@ it('单库后台解密使用真实 db 产物，按明确文件名保存且不改
     mode: 'safe',
     savePolicy: { mode: 'before', filePath: target },
   });
-  await vi.waitFor(() => expect(manager.getTask(id)?.save?.status).toBe('saved'));
+  await settled();
+  expect(manager.getTask(id)?.status).toBe('completed');
+  expect(manager.getTask(id)?.save?.status).toBe('saved');
   expect(manager.getTask(id)?.bundleDir).toBeUndefined();
   expect(manager.getTask(id)?.resource?.output?.extension).toBe('db');
   expect(readFileSync(target, 'utf8')).toBe('synthetic-plain-database');
@@ -601,12 +603,16 @@ it('同名相册各自保留目录，不因名称相同覆盖其他相册文件'
     ],
     savePolicy: { mode: 'before', directory: roots[0]! },
   });
-  await vi.waitFor(() => expect(manager.getTask(id)?.save?.status).toBe('saved'));
-  const directory = join(manager.getTask(id)!.save!.path!, 'files');
+  // 相册归档与独立的自动保存串行，慢 CI 上不能用默认一秒轮询判断保存已完成。
+  await settled();
+  const task = manager.getTask(id)!;
+  expect(task.status, task.error).toBe('completed');
+  expect(task.save?.status, task.save?.error).toBe('saved');
+  const directory = join(task.save!.path!, 'files');
   expect(readdirSync(directory).sort()).toEqual(['同名', '同名-2']);
   for (const name of readdirSync(directory))
     expect(readFileSync(join(directory, name, 'same.jpg'), 'utf8')).toBe('synthetic');
-});
+}, 15_000);
 
 it('取消并发下载等待所有在途写入结束后才清理任务暂存区', async () => {
   let release!: () => void;

@@ -38,7 +38,7 @@ import { mediaRetryUrl } from '../lib/mediaRetryUrl';
 import { notifyMediaCached } from '../lib/mediaCacheArrival';
 import { NotificationSourceProvider } from '../lib/notificationNavigation';
 import { notificationSource } from '../lib/notificationNavigation.shared';
-import { openMediaPreview } from './mediaPreviewStore.shared';
+import { canDetachMediaPreview, openMediaPreview } from './mediaPreviewStore.shared';
 import { topSurface } from '../lib/surfaceEscape';
 import type { MediaPreviewOptions, PreviewMedia } from './mediaPreviewTypes';
 import { mergePreviewMedia } from './MediaPreview.shared';
@@ -53,6 +53,73 @@ type OriginalImageRequest = {
 };
 
 export function MediaPreview(options: MediaPreviewOptions) {
+  const contextDocument = useRenderDocument();
+  const ownerDocument = options.ownerDocument ?? contextDocument;
+  const detached = canDetachMediaPreview();
+  const handle = useRef<ReturnType<typeof openMediaPreview> | null>(null);
+  const latest = useRef(options);
+  latest.current = options;
+  const mounted = useRef(false);
+  const selected = useRef<string | undefined>(
+    options.initialKey ?? options.items[options.initialIndex ?? 0]?.key,
+  );
+  const initial = useRef({ key: options.initialKey, index: options.initialIndex });
+  const selectionChanged = useCallback((key: string) => {
+    selected.current = key;
+    latest.current.onSelectionChange?.(key);
+  }, []);
+  const active = options.active !== false;
+  useLayoutEffect(() => {
+    if (!detached) return;
+    if (!active || !options.items.length) {
+      handle.current?.dispose();
+      handle.current = null;
+      return;
+    }
+    const previous = initial.current;
+    if (options.initialKey !== previous.key || options.initialIndex !== previous.index) {
+      initial.current = { key: options.initialKey, index: options.initialIndex };
+      selected.current = options.initialKey ?? options.items[options.initialIndex ?? 0]?.key;
+      handle.current?.dispose();
+      handle.current = null;
+    }
+    if (handle.current) {
+      handle.current.update({
+        ...options,
+        onSelectionChange: selectionChanged,
+        onClose: () => {
+          handle.current = null;
+          latest.current.onClose();
+        },
+      });
+      return;
+    }
+    handle.current = openMediaPreview({
+      ...options,
+      ownerDocument,
+      initialKey: selected.current,
+      onClose: () => {
+        handle.current = null;
+        latest.current.onClose();
+      },
+      onSelectionChange: selectionChanged,
+    });
+  });
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      queueMicrotask(() => {
+        if (mounted.current) return;
+        handle.current?.dispose();
+        handle.current = null;
+      });
+    };
+  }, []);
+  return detached ? null : <MediaPreviewContent {...options} />;
+}
+
+export function MediaPreviewContent(options: MediaPreviewOptions & { standaloneWindow?: boolean }) {
   const contextDocument = useRenderDocument();
   const { items: supplied, onClose, ownerDocument = contextDocument, active = true } = options;
   const [items, setItems] = useState(supplied);
@@ -77,6 +144,9 @@ export function MediaPreview(options: MediaPreviewOptions) {
     setItems((previous) => mergePreviewMedia(previous, supplied));
   }, [supplied]);
   const currentIndex = items.findIndex((item) => item.key === key);
+  useEffect(() => {
+    if (key !== undefined) options.onSelectionChange?.(key);
+  }, [key, options.onSelectionChange]);
   const originalItem = items[currentIndex];
   const mediaLoads = useRef(
     new Map<
@@ -199,6 +269,7 @@ export function MediaPreview(options: MediaPreviewOptions) {
         item={item}
         livePhotoToggle={options.livePhotoToggle}
         ownerDocument={ownerDocument}
+        standaloneWindow={options.standaloneWindow}
         active={active}
         onClose={close}
         title={item.title || options.label || (item.kind === 'image' ? '图片预览' : '视频预览')}
@@ -261,6 +332,7 @@ function MediaPreviewItemBody({
   item: media,
   livePhotoToggle,
   ownerDocument,
+  standaloneWindow,
   active,
   onClose,
   title,
@@ -275,6 +347,7 @@ function MediaPreviewItemBody({
   item: PreviewMedia;
   livePhotoToggle?: boolean;
   ownerDocument: Document;
+  standaloneWindow?: boolean;
   active: boolean;
   onClose: () => void;
   title: string;
@@ -317,6 +390,9 @@ function MediaPreviewItemBody({
   const originalRequest = request?.key === item.key ? request : undefined;
   const originalProgress = useTransferProgress(originalRequest?.id);
   const autoOriginal = useClientPreferences(() => preferenceValue('autoDownloadPreviewOriginal'));
+  const autoOriginalMaxMiB = useClientPreferences(() =>
+    preferenceValue('autoDownloadPreviewOriginalMaxMiB'),
+  );
   const dataSaver = useDataSaver((state) => state.enabled);
   const resolvedItem = !showingStaticPhoto && resolved?.key === item.key ? resolved : undefined;
   const current = resolvedItem ?? item;
@@ -477,12 +553,25 @@ function MediaPreviewItemBody({
     [],
   );
   const canFetchOriginal = Boolean(original && sourceIndex >= localOriginals.length);
+  const autoOriginalWithinLimit =
+    autoOriginalMaxMiB === 0 ||
+    !original?.bytes ||
+    original.bytes <= autoOriginalMaxMiB * 1024 * 1024;
   useEffect(() => {
-    if (active && autoOriginal && !dataSaver && canFetchOriginal && !originalRequest && original)
+    if (
+      active &&
+      autoOriginal &&
+      autoOriginalWithinLimit &&
+      !dataSaver &&
+      canFetchOriginal &&
+      !originalRequest &&
+      original
+    )
       startOriginal(item.key, original.src, true);
   }, [
     active,
     autoOriginal,
+    autoOriginalWithinLimit,
     dataSaver,
     canFetchOriginal,
     originalRequest,
@@ -590,6 +679,7 @@ function MediaPreviewItemBody({
       ariaLabel={label}
       count={count}
       ownerDocument={ownerDocument}
+      standaloneWindow={standaloneWindow}
       active={active}
       onClose={onClose}
       onWheelAt={zoom.wheelAt}
@@ -644,7 +734,7 @@ function MediaPreviewItemBody({
               </button>
             ) : null}
             {item.saveSource !== null &&
-            (!original || ready) &&
+            (!original || ready || item.saveSource?.kind === 'chat-file') &&
             ((!waiting &&
               (!item.load || resolvedItem || detailError) &&
               source &&
@@ -654,21 +744,23 @@ function MediaPreviewItemBody({
                 key={`${item.key}:${source}`}
                 messageSource={item.messageSource}
                 source={
-                  originalSource || !item.saveSource
-                    ? {
-                        kind: 'url',
-                        url: originalSource ?? resolvedItem?.saveSrc ?? source,
-                        name: item.title,
-                        mediaKind: savingPreviewImage ? 'image' : current.kind,
-                        progressTarget: item.progressTarget,
-                      }
-                    : item.saveSource.kind === 'url'
+                  item.saveSource?.kind === 'chat-file'
+                    ? item.saveSource
+                    : originalSource || !item.saveSource
                       ? {
-                          ...item.saveSource,
-                          mediaKind: item.saveSource.mediaKind ?? current.kind,
-                          progressTarget: item.progressTarget ?? item.saveSource.progressTarget,
+                          kind: 'url',
+                          url: originalSource ?? resolvedItem?.saveSrc ?? source,
+                          name: item.title,
+                          mediaKind: savingPreviewImage ? 'image' : current.kind,
+                          progressTarget: item.progressTarget,
                         }
-                      : item.saveSource
+                      : item.saveSource.kind === 'url'
+                        ? {
+                            ...item.saveSource,
+                            mediaKind: item.saveSource.mediaKind ?? current.kind,
+                            progressTarget: item.progressTarget ?? item.saveSource.progressTarget,
+                          }
+                        : item.saveSource
                 }
                 className="weq-lightbox-action"
                 label={

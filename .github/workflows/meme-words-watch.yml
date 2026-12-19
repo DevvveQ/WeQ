@@ -95,8 +95,15 @@ jobs:
           echo "pushed: $(git rev-parse --short HEAD)"
 
       - name: Summary
+        env:
+          REFRESH_REASON: ${{ steps.refresh.outputs.reason }}
         run: |
           echo "## QQ 关联词库" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$REFRESH_REASON" = "network-error" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> ⚠️ 本轮因上游 CDN 网络不可达已跳过（回看 7 天窗口会在后续定时任务自动补探）。" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ -f resources/meme-suggest/source.json ]; then
             {
               echo '```json'

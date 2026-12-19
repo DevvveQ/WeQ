@@ -11,6 +11,22 @@ export function createSearchTargetsRouter(
   resolve: (input: z.infer<typeof binding>) => AccountServices,
 ) {
   return router({
+    groupBulletinMessage: procedure
+      .input(
+        binding.extend({
+          groupCode: z.string().regex(/^[1-9]\d*$/),
+          noticeId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+        }),
+      )
+      .query(async ({ input }) => {
+        const services = resolve(input);
+        const message = await services.groupInfo.findBulletinMessage(
+          input.groupCode,
+          input.noticeId,
+        );
+        if (resolve(input) !== services) throw new Error('账号已切换');
+        return message;
+      }),
     group: procedure
       .input(
         binding.extend({

@@ -11,7 +11,8 @@
     ".": "./src/index.ts",
     "./generation": "./src/generation.ts",
     "./model-metadata": "./src/model_metadata.ts",
-    "./model-selection": "./src/model_selection.ts"
+    "./model-selection": "./src/model_selection.ts",
+    "./thinking": "./src/thinking.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

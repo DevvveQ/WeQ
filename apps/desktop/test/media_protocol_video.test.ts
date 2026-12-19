@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   localAttachment: null as string | null,
   sign: vi.fn(),
   signFile: vi.fn(),
+  signCover: vi.fn(),
+  coverElement: null as Record<string, unknown> | null,
 }));
 vi.mock('../src/main/context/app_context', () => {
   const makeServices = () => ({
@@ -35,14 +37,24 @@ vi.mock('../src/main/context/app_context', () => {
       getRawElements: async () => ({
         kind: 'group',
         elements: [
-          { kind: 'video', fileToken: 'synthetic-video' },
+          {
+            kind: 'video',
+            fileToken: 'synthetic-video',
+            videoToken: 'synthetic-cover',
+            ...(state.coverElement ?? {}),
+          },
           { kind: 'file', fileName: 'other.mov', fileToken: 'other-file' },
           { kind: 'file', fileName: 'clip.MOV', fileToken: 'synthetic-file' },
         ],
       }),
     },
     fileResource: { resolveSentFile: async () => state.localAttachment },
-    mediaUrl: { resolveVideoUrl: state.sign, resolveFileUrl: state.signFile },
+    mediaUrl: {
+      resolveVideoUrl: state.sign,
+      resolveFileUrl: state.signFile,
+      resolveVideoCoverUrl: state.signCover,
+      resolveVideoCoverUrlUnknownScene: state.signCover,
+    },
   });
   let root = '';
   let services = makeServices();
@@ -76,6 +88,8 @@ beforeEach(async () => {
   state.localAttachment = null;
   state.sign.mockReset().mockResolvedValue('https://fixture.invalid/video.mp4');
   state.signFile.mockReset().mockResolvedValue('https://fixture.invalid/attachment');
+  state.signCover.mockReset().mockResolvedValue('https://fixture.invalid/cover');
+  state.coverElement = null;
   activity.mockClear();
   transferActivity.on('state', activity);
 });
@@ -212,4 +226,36 @@ it('手机转发的封面与原片不同名时按独立封面名查找本地缩�
   );
   expect(Buffer.from(await response.arrayBuffer())).toEqual(jpeg);
   expect(state.sign).not.toHaveBeenCalled();
+});
+
+it('视频封面本地缺失时按元素 videoToken 走封面 OIDB 现签并缓存', async () => {
+  const jpeg = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70]);
+  const fetcher = vi.fn<typeof fetch>(async () => new Response(jpeg));
+  await withNetworkTransport(fetcher, async () => {
+    const response = await handleMediaRequest(
+      new Request(
+        'weq-media://video?v=thumb&t=1&name=video.mp4&token=synthetic-cover&msgId=41&conv=123',
+      ),
+    );
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(jpeg);
+    const cached = await handleMediaRequest(
+      new Request(
+        'weq-media://video?v=thumb&t=1&name=video.mp4&token=synthetic-cover&msgId=41&conv=123',
+      ),
+    );
+    expect(cached.status).toBe(200);
+  });
+  expect(state.signCover).toHaveBeenCalledOnce();
+  expect(state.signCover).toHaveBeenCalledWith(
+    'group',
+    123,
+    expect.objectContaining({
+      kind: 'video',
+      fileToken: 'synthetic-video',
+      videoToken: 'synthetic-cover',
+    }),
+    undefined,
+  );
+  expect(fetcher).toHaveBeenCalledOnce();
 });

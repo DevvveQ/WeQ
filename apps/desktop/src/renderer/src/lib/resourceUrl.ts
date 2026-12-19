@@ -69,8 +69,23 @@ export function mediaUrl(kind: string, params: Record<string, string | number>):
   return remoteCachedResource(`${MEDIA_PREFIX}${kind}?${q.toString()}`);
 }
 
+export interface VideoCoverContext {
+  msgId?: string;
+  conv?: string;
+  scene?: 'group' | 'c2c';
+  peerUid?: string;
+  fwdMsgId?: string;
+  fwdKind?: string;
+  fwdResId?: string;
+}
+
 /** 转发视频的封面可能与原片不同名，封面请求始终使用独立的令牌。 */
-export function videoCoverUrl(data: Record<string, unknown>, time: number, interactive = false) {
+export function videoCoverUrl(
+  data: Record<string, unknown>,
+  time: number,
+  interactive = false,
+  context?: VideoCoverContext,
+) {
   const cover = typeof data.coverFileName === 'string' ? data.coverFileName : '';
   // 旧版 videoFile 可能只有缩略图的 MD5。
   const hash =
@@ -83,6 +98,13 @@ export function videoCoverUrl(data: Record<string, unknown>, time: number, inter
     v: 'thumb',
     token: String(data.videoToken ?? ''),
     ...(cover || hash ? { cover: cover || hash } : {}),
+    ...(context?.msgId ? { msgId: context.msgId } : {}),
+    ...(context?.conv ? { conv: context.conv } : {}),
+    ...(context?.scene ? { scene: context.scene } : {}),
+    ...(context?.peerUid ? { peerUid: context.peerUid } : {}),
+    ...(context?.fwdMsgId ? { fwdMsgId: context.fwdMsgId } : {}),
+    ...(context?.fwdKind ? { fwdKind: context.fwdKind } : {}),
+    ...(context?.fwdResId ? { fwdResId: context.fwdResId } : {}),
     ...(interactive ? { intent: 'interactive' } : {}),
   });
 }

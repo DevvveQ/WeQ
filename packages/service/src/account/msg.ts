@@ -65,6 +65,7 @@ import type { ExportSkippedRanges } from './export/message_source';
 import {
   compileMessageFilter,
   isChatVideoAttachment,
+  isChatImageFilePreview,
   matchesMessageFilter,
   messageSearchText,
   messageSelectionKey,
@@ -116,6 +117,8 @@ interface ReplyBearer {
 export interface MessagePageOptions {
   deferReplyMedia?: boolean;
   skipUnindexed?: boolean;
+  /** 包含群聊 `total_seq` 同步水位占位空壳（仅「显示无正文消息」开启时需要）。 */
+  includeSyncPlaceholders?: boolean;
 }
 
 /**
@@ -162,7 +165,10 @@ export interface RecallInfo {
 }
 
 /** Conversation-level `msgId → recall log entry` map (see AntiRecallService.getRecallMap). */
-type RecallMap = Map<string, { revokeUid: string; senderUid: string; recallTs: number }>;
+type RecallMap = Map<
+  string,
+  { revokeUid: string; senderUid: string; recallTs: number; origBody?: Uint8Array }
+>;
 
 export interface RenderC2cMsg extends Omit<C2cMsg, 'elements'> {
   forwardSource?: import('./export/types').ExportedMessage['forwardSource'];
@@ -407,6 +413,14 @@ export class MsgService {
       }
       return message;
     };
+    const recalls =
+      kind === 'group' || kind === 'c2c'
+        ? await this.recallMapFor(
+            kind,
+            conversation,
+            ids.flatMap((id) => (/^\d+$/.test(id) ? [{ msgId: BigInt(id) }] : [])),
+          )
+        : undefined;
     if (kind === 'group')
       return (await this.session.groupMsgs.exportSourceRows(conversation, ids, full)).map(
         (source) => {
@@ -414,7 +428,7 @@ export class MsgService {
           return {
             ...source,
             quoteCacheOffsets: details.offsets,
-            message: metadataFor(this.renderGroupWithState(source.message), details),
+            message: metadataFor(this.renderGroupWithState(source.message, recalls), details),
           };
         },
       );
@@ -424,7 +438,7 @@ export class MsgService {
       return {
         ...source,
         quoteCacheOffsets: details.offsets,
-        message: metadataFor(this.renderC2cWithState(source.message), details),
+        message: metadataFor(this.renderC2cWithState(source.message, recalls), details),
       };
     });
   }
@@ -607,10 +621,12 @@ export class MsgService {
         const key = `${kind}:${conv}:${row.rowId}`;
         const indexed = keyword ? this.recordSearchIndex.get(key, row.body) : undefined;
         if (keyword && indexed !== undefined && !indexed.includes(keyword)) continue;
+        const raw = row.decode();
+        if (kind === 'group' && (raw as GroupMsg).syncPlaceholder) continue;
         const rendered =
           kind === 'group'
-            ? this.renderGroupWithState(row.decode() as GroupMsg, recalls)
-            : this.renderC2cWithState(row.decode() as C2cMsg, recalls);
+            ? this.renderGroupWithState(raw as GroupMsg, recalls)
+            : this.renderC2cWithState(raw as C2cMsg, recalls);
         if (!matches(rendered)) continue;
         if (keyword && indexed === undefined) {
           const text = messageSearchText(rendered.elements);
@@ -684,6 +700,7 @@ export class MsgService {
         const time = Number(row.time);
         next = { time, rowId: row.rowId };
         const raw = row.decode();
+        if (kind === 'group' && (raw as GroupMsg).syncPlaceholder) continue;
         if (hidden.has(String(raw.msgId))) continue;
         collected.push({ raw, rowId: row.rowId, time });
         if (collected.length > limit) break;
@@ -801,6 +818,7 @@ export class MsgService {
           (element) =>
             element.type === 'video' ||
             isChatVideoAttachment(element) ||
+            isChatImageFilePreview(element) ||
             (element.type === 'pic' && element.data?.subType !== 1 && !element.data?.isFlash),
         ),
     );
@@ -850,9 +868,16 @@ export class MsgService {
     msgId: bigint;
     msgType?: bigint;
     subType?: bigint;
+    elements?: readonly unknown[];
+    syncPlaceholder?: boolean;
   }): DeletedKind | undefined {
     if (m.msgType !== DELETED_MSG_TYPE || m.subType !== DELETED_SUB_TYPE) return undefined;
-    return this.deleted?.get(m.msgId.toString()) ? 'weq' : 'qq';
+    if (this.deleted?.get(m.msgId.toString())) return 'weq';
+    // 群聊 total_seq 同步占位同样落成 (40011=1, 40012=1)，但无任何正文；不应误判为 QQ 删除/撤回。
+    if (m.syncPlaceholder || (m.elements !== undefined && m.elements.length === 0)) {
+      return undefined;
+    }
+    return 'qq';
   }
 
   /**
@@ -900,19 +925,31 @@ export class MsgService {
 
   /** {@link renderC2c} plus the computed deleted/recall state. */
   private renderC2cWithState(m: C2cMsg, recallMap?: RecallMap): RenderC2cMsg {
+    const rendered = renderC2c(m);
+    const recall = this.classifyRecall(m, recallMap);
+    const retained = recall
+      ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
+      : undefined;
     return {
-      ...renderC2c(m),
+      ...rendered,
+      ...(retained ? { elements: retained } : {}),
       deletedKind: this.classifyDeleted(m),
-      recall: this.classifyRecall(m, recallMap),
+      recall,
     };
   }
 
   /** {@link renderGroup} plus the computed deleted/recall state. */
   private renderGroupWithState(m: GroupMsg, recallMap?: RecallMap): RenderGroupMsg {
+    const rendered = renderGroup(m);
+    const recall = this.classifyRecall(m, recallMap);
+    const retained = recall
+      ? retainedRecallElements(rendered.elements, recallMap?.get(String(m.msgId))?.origBody)
+      : undefined;
     return {
-      ...renderGroup(m),
+      ...rendered,
+      ...(retained ? { elements: retained } : {}),
       deletedKind: this.classifyDeleted(m),
-      recall: this.classifyRecall(m, recallMap),
+      recall,
     };
   }
 
@@ -1630,7 +1667,8 @@ export class MsgService {
       afterRowId,
       limit,
     );
-    return msgs.map((m) => ({ ...renderC2c(m), rowId: m.rowId }));
+    const recallMap = await this.recallMapFor('c2c', targetUid, msgs);
+    return msgs.map((m) => ({ ...this.renderC2cWithState(m, recallMap), rowId: m.rowId }));
   }
 
   // ---- group ---------------------------------------------------------------
@@ -1644,6 +1682,7 @@ export class MsgService {
       max: bigint;
       descending: boolean;
       limit: number;
+      includeSyncPlaceholders?: boolean;
     },
   ): Promise<(RenderC2cMsg | RenderGroupMsg)[]> {
     const rows =
@@ -1663,10 +1702,16 @@ export class MsgService {
     conv: string,
     limit: number,
     before?: HistoryCursor,
+    includeSyncPlaceholders = false,
   ): Promise<(RenderC2cMsg | RenderGroupMsg)[]> {
     const rows =
       kind === 'group'
-        ? await this.session.groupMsgs.listNewestHistory(conv, limit, before)
+        ? await this.session.groupMsgs.listNewestHistory(
+            conv,
+            limit,
+            before,
+            includeSyncPlaceholders,
+          )
         : await this.c2cDbFor(conv).listNewestHistory(
             await this.c2cPagePartition(conv),
             limit,
@@ -1924,7 +1969,11 @@ export class MsgService {
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
     return measureMessageWork(this.session.msgDbPath, 'messagePage', async () => {
-      const msgs = await this.session.groupMsgs.listLatest(targetGroupCode, limit);
+      const msgs = await this.session.groupMsgs.listLatest(
+        targetGroupCode,
+        limit,
+        options.includeSyncPlaceholders === true,
+      );
       if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
       const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
       return msgs.map((m) => this.renderGroupWithState(m, recallMap));
@@ -1938,7 +1987,12 @@ export class MsgService {
     limit = 50,
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
-    const msgs = await this.session.groupMsgs.listBefore(targetGroupCode, beforeSeq, limit);
+    const msgs = await this.session.groupMsgs.listBefore(
+      targetGroupCode,
+      beforeSeq,
+      limit,
+      options.includeSyncPlaceholders === true,
+    );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
     return msgs.map((m) => this.renderGroupWithState(m, recallMap));
@@ -1951,7 +2005,12 @@ export class MsgService {
     limit = 50,
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
-    const msgs = await this.session.groupMsgs.listAfter(targetGroupCode, afterSeq, limit);
+    const msgs = await this.session.groupMsgs.listAfter(
+      targetGroupCode,
+      afterSeq,
+      limit,
+      options.includeSyncPlaceholders === true,
+    );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
     return msgs.map((m) => this.renderGroupWithState(m, recallMap));
@@ -1964,7 +2023,12 @@ export class MsgService {
     limit = 500,
     options: MessagePageOptions = {},
   ): Promise<RenderGroupMsg[]> {
-    const msgs = await this.session.groupMsgs.listFrom(targetGroupCode, sinceSeq, limit);
+    const msgs = await this.session.groupMsgs.listFrom(
+      targetGroupCode,
+      sinceSeq,
+      limit,
+      options.includeSyncPlaceholders === true,
+    );
     if (!options.deferReplyMedia) await this.enrichReplyMedia(msgs, 'group');
     const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
     return msgs.map((m) => this.renderGroupWithState(m, recallMap));
@@ -1985,7 +2049,8 @@ export class MsgService {
       afterRowId,
       limit,
     );
-    return msgs.map((m) => ({ ...renderGroup(m), rowId: m.rowId }));
+    const recallMap = await this.recallMapFor('group', targetGroupCode, msgs);
+    return msgs.map((m) => ({ ...this.renderGroupWithState(m, recallMap), rowId: m.rowId }));
   }
 
   /**
@@ -2075,12 +2140,13 @@ export class MsgService {
     afterRowId: bigint,
     opts: SalvageStreamOptions,
   ): AsyncGenerator<Array<RenderGroupMsg & { rowId: bigint }>> {
+    const recallMap = await this.recallMapFor('group', targetGroupCode);
     for await (const batch of this.session.groupMsgs.streamSalvageSeqlessAfterRowId(
       targetGroupCode,
       afterRowId,
       this.withRecordedSkips(targetGroupCode, 'group', opts),
     )) {
-      yield batch.map((m) => ({ ...renderGroup(m), rowId: m.rowId }));
+      yield batch.map((m) => ({ ...this.renderGroupWithState(m, recallMap), rowId: m.rowId }));
     }
   }
 
@@ -2107,12 +2173,13 @@ export class MsgService {
     afterRowId: bigint,
     opts: SalvageStreamOptions,
   ): AsyncGenerator<Array<RenderC2cMsg & { rowId: bigint }>> {
+    const recallMap = await this.recallMapFor('c2c', targetUid);
     for await (const batch of this.c2cDbFor(targetUid).streamSalvageSeqlessAfterRowId(
       this.c2cPartition(targetUid),
       afterRowId,
       this.withRecordedSkips(targetUid, 'c2c', opts),
     )) {
-      yield batch.map((m) => ({ ...renderC2c(m), rowId: m.rowId }));
+      yield batch.map((m) => ({ ...this.renderC2cWithState(m, recallMap), rowId: m.rowId }));
     }
   }
 
@@ -2320,6 +2387,30 @@ function renderGroup(m: GroupMsg): RenderGroupMsg {
   return { ...m, elements: toRenderElements(m.elements) };
 }
 
+/**
+ * 本人撤回自己消息且被放行时，QQ 会把行改写成撤回灰条；WeQ 仍用触发器留下的
+ * 撤回前原稿显示原消息。优先使用 weq_recall_log.orig_body（完整原文），拿不到时
+ * 退到 QQ 灰条自带的 47710 recallElements 原稿副本。
+ */
+function retainedRecallElements(
+  elements: RenderElement[],
+  origBody?: Uint8Array,
+): RenderElement[] | undefined {
+  const tip = elements.find((element) => element.type === 'grayTipRevoke');
+  if (!tip) return undefined;
+  if (origBody) {
+    const decoded = decodeBody(origBody);
+    if (decoded.length) return toRenderElements(decoded);
+  }
+  const raw = (tip.data as { recallElements?: unknown[] } | undefined)?.recallElements;
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  try {
+    return toRenderElements(raw.map((wire) => decodeElement(wire as never)));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Raw wire element: an object bearing a numeric `elementType`. */
 function wireType(el: unknown): number {
   const t = (el as { elementType?: unknown })?.elementType;
@@ -2381,6 +2472,10 @@ function findMediaInCache(
   token: string,
   depth = 0,
 ): Element | null {
+  const matchesToken = (e: Element): boolean => {
+    const el = e as { fileToken?: string; videoToken?: string };
+    return el.fileToken === token || (mediaKind === 'video' && el.videoToken === token);
+  };
   const byId = walkCache(
     records,
     mediaKind,
@@ -2388,14 +2483,12 @@ function findMediaInCache(
     (rec) => rec.msgId != null && BigInt(rec.msgId) === subMsgId,
   );
   if (byId) {
-    const hit = token
-      ? byId.find((e) => (e as { fileToken?: string }).fileToken === token)
-      : byId[0];
+    const hit = token ? byId.find(matchesToken) : byId[0];
     if (hit) return hit;
   }
   if (!token) return null;
   const anywhere = walkCache(records, mediaKind, depth, () => true);
-  return anywhere?.find((e) => (e as { fileToken?: string }).fileToken === token) ?? null;
+  return anywhere?.find(matchesToken) ?? null;
 }
 
 /** Collect every media element of `mediaKind` from records passing `accept`. */

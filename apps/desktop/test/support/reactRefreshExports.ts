@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import ts from 'typescript-ast';
 
 function componentName(name: string): boolean {
   return /^[A-Z]/.test(name) && !/Context$/.test(name) && !/^[A-Z_\d]+$/.test(name);

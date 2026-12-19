@@ -7,8 +7,10 @@ import { MediaSourceSave } from '../src/renderer/src/components/MediaSaveControl
 import { useMediaSave } from '../src/renderer/src/components/MediaSaveControls.shared';
 import { TransferActivityProvider } from '../src/renderer/src/components/TransferActivityProvider';
 import { mediaTransferTarget, type ActiveTransfer } from '../src/shared/transfer_progress';
-import { QqFile, QqVoice } from '../src/renderer/src/components/QqMedia';
+import { QqFile, QqFileImage, QqVoice } from '../src/renderer/src/components/QqMedia';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
+import { useDataSaver } from '../src/renderer/src/lib/dataSaver';
+import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 import { GroupFileDialog } from '../src/renderer/src/components/GroupFileDialog';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import { openMediaPreview } from '../src/renderer/src/components/mediaPreviewStore.shared';
@@ -152,6 +154,11 @@ vi.mock('../src/renderer/src/hooks/useVoiceTranscription', () => ({
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
+    backgroundTasks: {
+      onTaskPage: {
+        subscribe: () => ({ unsubscribe: () => {} }),
+      },
+    },
     taskArchive: { change: { mutate: state.archive } },
     account: {
       listGroupFiles: { query: state.files },
@@ -183,7 +190,14 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({}),
     bootstrap: {
-      getSettings: { useQuery: () => ({ data: { voiceTranscribe: { modelId: state.model } } }) },
+      getSettings: {
+        useQuery: () => ({
+          data: {
+            voiceTranscribe: { modelId: state.model },
+            ocr: { autoMode: 'off', autoIncludeStickers: false },
+          },
+        }),
+      },
     },
     account: {
       getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: state.configId } }) },
@@ -1254,3 +1268,118 @@ it.each([false, true])(
     expect(confirmed.host.querySelector('.qq-file-action')).not.toBeNull();
   },
 );
+
+it('文件消息图片复用本地缩略图预览并提供原文件保存', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  acceptPreferences(
+    { revision: 1, values: { autoDownloadPreviewOriginal: false }, records: {} },
+    false,
+  );
+  try {
+    const data = {
+      fileName: 'sample.png',
+      fileToken: 'fixture-token',
+      fileSize: 42,
+      subType: 1,
+      imgWidth: 1900,
+      imgHeight: 2600,
+      fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    };
+    const view = await mount(
+      h(
+        'div',
+        null,
+        h(MediaPreviewHost),
+        h(QqMessageContent, { elements: [{ type: 'file', data }], sendTimeMs: 1, msgId: '41' }),
+      ),
+    );
+    const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+    expect(img.style.width).toBe('200px');
+    expect(img.style.height).toBe('274px');
+    expect(img.style.objectFit).toBe('');
+    expect(new URL(img.src).searchParams.get('path')).toBe(
+      '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    );
+    expect(view.host.querySelector('.qq-media-file')).toBeNull();
+    await act(async () => img.dispatchEvent(new Event('load')));
+    await act(async () => {
+      view.host.querySelector<HTMLButtonElement>('.qq-media-wrap')!.click();
+      await vi.dynamicImportSettled();
+    });
+    expect(document.querySelector('[aria-label="保存原文件"]')).not.toBeNull();
+    const cachedOriginal = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
+    expect(new URL(cachedOriginal.src).hostname).toBe('file');
+    expect(new URL(cachedOriginal.src).searchParams.get('localOnly')).toBe('1');
+    await act(async () => cachedOriginal.dispatchEvent(new Event('error')));
+    const fallbackThumb = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
+    expect(fallbackThumb.src).toContain('sample_750.jpg');
+    await act(async () => fallbackThumb.dispatchEvent(new Event('load')));
+    expect(document.querySelector('.weq-lightbox-original')?.textContent).toContain('查看原图');
+    expect(
+      document.querySelector<HTMLButtonElement>('.weq-lightbox-action[title*="本地"]'),
+    ).not.toBeNull();
+    act(() => document.querySelector<HTMLButtonElement>('.weq-lightbox-close')?.click());
+  } finally {
+    act(() => acceptPreferences({ revision: 2, values: {}, records: {} }, false));
+  }
+});
+it('文件消息图片缺少或加载失败的缩略图回到原文件卡，不请求 pic 路径', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const data = {
+    fileName: 'sample.png',
+    fileToken: 'fixture-token',
+    fileSize: 42,
+    subType: 1,
+    fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  };
+  const view = await mount(h(QqFileImage, { data, sendTimeMs: 1, msgId: '41' }));
+  const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+  expect(img.style.width).toBe('120px');
+  expect(img.style.height).toBe('96px');
+  expect(img.style.objectFit).toBe('contain');
+  expect(new URL(img.src).searchParams.get('path')).toContain('sample_750.jpg');
+  await act(async () => img.dispatchEvent(new Event('error')));
+  const fallback = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+  expect(new URL(fallback.src).hostname).toBe('filethumb');
+  await act(async () => fallback.dispatchEvent(new Event('error')));
+  expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
+  expect(view.host.querySelector('.qq-media-image')).toBeNull();
+  expect(view.host.querySelector('[aria-label="保存文件"]')).not.toBeNull();
+  await view.render(
+    h(QqFileImage, { data: { ...data, fileThumbLocalPath: '' }, sendTimeMs: 1, msgId: '41' }),
+  );
+  expect(new URL(view.host.querySelector<HTMLImageElement>('.qq-media-image')!.src).hostname).toBe(
+    'filethumb',
+  );
+});
+
+it('省流量不自动加载图片时，缺少本机缩略图的文件只查本地缓存，未命中回到文件卡', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const prior = useDataSaver.getState();
+  useDataSaver.setState({
+    enabled: true,
+    behavior: { ...prior.behavior, dataSaverImageLoading: 'none' },
+  });
+  let view: Awaited<ReturnType<typeof mount>> | undefined;
+  try {
+    view = await mount(
+      h(QqFileImage, {
+        data: { fileName: 'sample.png', fileToken: 'fixture-token', fileSize: 42 },
+        sendTimeMs: 1,
+        msgId: '41',
+      }),
+    );
+    const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+    expect(new URL(img.src).hostname).toBe('filethumb');
+    expect(new URL(img.src).searchParams.get('localOnly')).toBe('1');
+    await act(async () => img.dispatchEvent(new Event('error')));
+    expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
+    expect(view.host.querySelector('.qq-media-image')).toBeNull();
+  } finally {
+    view?.close();
+    act(() => useDataSaver.setState(prior));
+  }
+});

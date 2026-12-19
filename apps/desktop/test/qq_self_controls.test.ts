@@ -36,7 +36,18 @@ const state = vi.hoisted(() => ({
   queryOptions: { refetchInterval: false as number | false },
   invalidate: vi.fn(async () => undefined),
   mutate: vi.fn(async (_input: unknown) => ({ state: 'accepted' as const })),
+  deviceMutate: vi.fn(async (_input: unknown) => ({ state: 'accepted' as const })),
   confirmStatus: vi.fn(async (_input: unknown) => true),
+  statusWeather:
+    vi.fn<
+      (input: unknown) => Promise<{
+        condition: string;
+        conditionCode: string;
+        temperature: number;
+        tip: string;
+        observedAt: number;
+      }>
+    >(),
   pick: vi.fn<() => Promise<{ path: string } | null>>(async () => null),
   navigate: vi.fn(),
   statusSaved: vi.fn(),
@@ -65,6 +76,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       qqWrite: {
         onlineStatus: { mutate: (input: unknown) => state.mutate(input) },
         selfStatusReadback: { query: state.confirmStatus },
+        statusWeather: { query: state.statusWeather },
       },
       pickSendFile: { mutate: state.pick },
     },
@@ -133,6 +145,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         selfProfile: { useMutation: () => ({ mutateAsync: state.mutate }) },
         selfAvatar: { useMutation: () => ({ mutateAsync: state.mutate }) },
         onlineStatus: { useMutation: () => ({ mutateAsync: state.mutate }) },
+        customDeviceName: { useMutation: () => ({ mutateAsync: state.deviceMutate }) },
       },
       getSystemFaces: {
         useQuery: () => ({
@@ -216,7 +229,9 @@ beforeEach(() => {
   state.status = { type: 10, subType: 0, customStatus: undefined };
   state.invalidate.mockClear();
   state.mutate.mockClear();
+  state.deviceMutate.mockClear();
   state.confirmStatus.mockReset().mockResolvedValue(true);
+  state.statusWeather.mockReset();
   state.pick.mockReset().mockResolvedValue(null);
   state.navigate.mockClear();
   state.statusSaved.mockClear();
@@ -533,6 +548,122 @@ describe('个人资料编辑入口', () => {
       expect.objectContaining({ status: 10, extStatus: 1018 }),
     );
   });
+  it('我的电量保存百分比和充电状态，读回只核对状态类型', async () => {
+    const { host } = fixture();
+    selectExtended(host, '1000');
+    input(host, '电量百分比', '42');
+    expect(
+      host.querySelector('[aria-label="电量百分比"]')?.closest('[role="dialog"]'),
+    ).toBeTruthy();
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭详情"]')!.click());
+    expect(host.querySelector('[aria-label="电量百分比"]')).toBeNull();
+    expect(state.mutate).not.toHaveBeenCalled();
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][type="submit"]')!
+        .click(),
+    );
+    expect(host.querySelector<HTMLInputElement>('[aria-label="电量百分比"]')!.value).toBe('42');
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="正在充电"]')!.click());
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="保存在线状态"]')!.click(),
+    );
+    expect(state.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 10,
+        extStatus: 1000,
+        details: { kind: 'battery', value: { percent: 42, charging: true } },
+      }),
+    );
+    await state.readback?.();
+    expect(state.confirmStatus).toHaveBeenCalledWith({
+      expectedAccountUin: '10001',
+      expectedAccountConfigId: 'source-a',
+      status: 10,
+      extStatus: 1000,
+    });
+  });
+  it('今日天气查询所选地区，保存前可编辑实况', async () => {
+    const { host } = fixture();
+    selectExtended(host, '1030');
+    const save = host.querySelector<HTMLButtonElement>('[aria-label="保存在线状态"]')!;
+    expect(save.disabled).toBe(true);
+    for (const [field, option] of [
+      ['省份', '51'],
+      ['城市', '5101'],
+      ['区县', '510117'],
+    ]) {
+      const select = host.querySelector<HTMLButtonElement>(`[aria-label="天气${field}"]`)!;
+      act(() => chooseFormOption(select, option!));
+    }
+    state.statusWeather.mockResolvedValueOnce({
+      condition: '雾',
+      conditionCode: '18',
+      temperature: 4,
+      tip: '注意保暖',
+      observedAt: 1797535763,
+    });
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.weq-status-weather-fetch')!.click(),
+    );
+    expect(state.statusWeather).toHaveBeenCalledWith(
+      expect.objectContaining({ province: '四川省', city: '成都市', district: '郫都区' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    input(host, '天气温度', '-2');
+    await act(async () => save.click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 10,
+        extStatus: 1030,
+        details: {
+          kind: 'weather',
+          value: {
+            city: '成都市',
+            district: '郫都区',
+            regionCode: 510117,
+            condition: '雾',
+            conditionCode: '18',
+            temperature: -2,
+            tip: '注意保暖',
+            observedAt: expect.any(Number),
+          },
+        },
+      }),
+    );
+  });
+  it('实况查询失败后仍可用手填内容保存天气', async () => {
+    const { host } = fixture();
+    selectExtended(host, '1030');
+    const province = host.querySelector<HTMLButtonElement>('[aria-label="天气省份"]')!;
+    const district = host.querySelector<HTMLButtonElement>('[aria-label="天气区县"]')!;
+    act(() => chooseFormOption(province, '11'));
+    act(() => chooseFormOption(district, '110108'));
+    state.statusWeather.mockRejectedValueOnce(new Error('所选地区暂无实况天气'));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.weq-status-weather-fetch')!.click(),
+    );
+    expect(host.querySelector('.weq-status-weather-error')?.textContent).toContain('暂无实况');
+    input(host, '天气名称', '多云');
+    input(host, '天气温度', '0');
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="保存在线状态"]')!.click(),
+    );
+    expect(state.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: {
+          kind: 'weather',
+          value: expect.objectContaining({
+            regionCode: 110108,
+            city: '北京市',
+            district: '海淀区',
+            conditionCode: '01',
+            temperature: 0,
+          }),
+        },
+      }),
+    );
+  });
   it('自定义表情位于文字左侧，选择与输入互不覆盖', () => {
     const f = fixture();
     selectExtended(f.host, '2000');
@@ -798,5 +929,26 @@ describe('个人资料编辑入口', () => {
       patch: { signature: '新的签名' },
     });
     expect(f.host.querySelector<HTMLInputElement>('[aria-label="个性签名"]')!.value).toBe('');
+  });
+
+  it('自定义设备名称独立提交，空值禁用保存且不触发在线状态写入', async () => {
+    const f = fixture();
+    expect(f.host.querySelector('[aria-label="自定义描述"]')).toBeNull();
+    act(() => f.host.querySelectorAll<HTMLButtonElement>('.weq-status-pages button')[1]!.click());
+    const save = () => f.host.querySelector<HTMLButtonElement>('[aria-label="保存自定义设备"]')!;
+    expect(save().disabled).toBe(true);
+    input(f.host, '自定义描述', ' 喵喵喵 ');
+    expect(f.host.textContent).toContain('喵喵喵Android');
+    input(f.host, '展示机型', '  iPhone 15 Pro  ');
+    expect(save().disabled).toBe(false);
+    await act(async () => save().click());
+    expect(state.deviceMutate).toHaveBeenCalledOnce();
+    expect(state.deviceMutate).toHaveBeenCalledWith({
+      expectedAccountUin: '10001',
+      expectedAccountConfigId: 'source-a',
+      description: '喵喵喵',
+      modelShow: 'iPhone 15 Pro',
+    });
+    expect(state.mutate).not.toHaveBeenCalled();
   });
 });

@@ -67,6 +67,7 @@ export const qqMessageRenderer: MessageRenderer = {
       : undefined;
     return (
       <QqMessageContent
+        sender={message.sender}
         elements={elements}
         sendTimeMs={sendTimeMs}
         msgId={msgId}

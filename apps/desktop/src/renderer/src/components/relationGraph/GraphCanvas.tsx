@@ -972,7 +972,7 @@ export function GraphCanvas({
                 {hoverNode.isFriend ? '好友' : '群友'} · 共{' '}
                 <span className="weq-number weq-number-inherit">{hoverNode.groupCount}</span> 群
                 <NumericText>
-                  {hoverNode.intimacy ? ` · 亲密度 ${hoverNode.intimacy}` : ''}
+                  {hoverNode.intimacy ? ` · 密友值 ${hoverNode.intimacy}` : ''}
                 </NumericText>
               </span>
             ) : (

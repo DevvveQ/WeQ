@@ -1,4 +1,5 @@
 import { useTaskMessageSource } from '../lib/notificationNavigation.shared';
+import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
 import * as timeFormat from '@weq/time';
 /**
  * Renderers for QQ rich-media message elements: image, video, file, voice
@@ -15,6 +16,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type MouseEvent as ReactMouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
@@ -48,6 +50,7 @@ import { openMediaPreview } from './mediaPreviewStore.shared';
 
 import {
   chatBlobImageSaveSource,
+  chatFileImagePreviewMeta,
   chatFileSaveSource,
   chatImageLocalPath,
   chatImagePreviewSources,
@@ -60,13 +63,7 @@ import { useRenderDocument, resourceForRenderDocument } from '../lib/renderDocum
 import { openMarketFaceLightbox } from '../state/marketFaceLightbox';
 import { ShimmerImage } from './ShimmerImage';
 import { IS_ELECTRON } from '../lib/target.shared';
-import {
-  cdnImageUrl,
-  cdnVideoCoverUrl,
-  flashPicUrl,
-  remoteChatThumbnailUrl,
-  useCdn,
-} from '@renderer/lib/cdn';
+import { cdnImageUrl, flashPicUrl, remoteChatThumbnailUrl, useCdn } from '@renderer/lib/cdn';
 import { useMediaSave } from './MediaSaveControls.shared';
 import type { MediaSaveSource } from '../../../shared/media_save';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
@@ -146,7 +143,7 @@ function QqFlashCover({
 
 const decodedPreviewSizes = new Map<string, MediaSize>();
 
-function useMediaPreviewSize(kind: 'pic' | 'video', data: Data, key: string) {
+function useMediaPreviewSize(kind: 'pic' | 'video' | 'file', data: Data, key: string) {
   const cacheKey = `${kind}:${key}`;
   const measure = () => ({
     key: cacheKey,
@@ -581,7 +578,6 @@ export function QqVideo({
   }, [playing, videoBroken, attempt]);
   const name = str(data, 'fileName');
   // Cover is fetched with videoToken; the original mp4 with fileToken.
-  const coverToken = str(data, 'videoToken');
   const fileToken = str(data, 'fileToken');
   const progressTarget =
     attachment?.progressTarget ?? messageTransferTarget('video', msgId, fileToken, name, fwd);
@@ -589,11 +585,14 @@ export function QqVideo({
   const h = num(data, 'videoHeight');
   const duration = num(data, 'videoDuration');
 
-  // 封面同图片：CDN 直链优先，失败落回代理。原片不参与——那要 OIDB 现签 URL。
-  const cdn = useCdn();
-  const [coverCdnFailed, setCoverCdnFailed] = useState(false);
-  const coverCdn = cdn.remote ? null : cdnVideoCoverUrl(cdn, conv !== '', coverToken);
-  const proxyCover = videoCoverUrl(data, sendTimeMs, browse);
+  // 视频封面和原片一样要 OIDB 现签：主进程用 videoToken 走 NTV2 封面节点取回并缓存。
+  const proxyCover = videoCoverUrl(data, sendTimeMs, browse, {
+    msgId,
+    conv,
+    scene: conv ? 'group' : 'c2c',
+    ...(fwd ? { fwdMsgId: fwd.fwdMsgId, fwdKind: fwd.fwdKind } : {}),
+    ...(fwd?.fwdResId ? { fwdResId: fwd.fwdResId } : {}),
+  });
   // 本地视频的 blob 地址只能交给播放器；海报用单独提取的首帧。
   const localPath = str(data, 'localPath');
   const thumbLocalPath = str(data, 'thumbLocalPath');
@@ -611,9 +610,7 @@ export function QqVideo({
   );
   // 视频气泡填满已有的 120×120 圆形容器。
   const style: CSSProperties = bubble ? { width: '100%', height: '100%' } : previewSize.size;
-  const coverSrc = attachment
-    ? undefined
-    : localCoverSrc || (!coverCdnFailed && coverCdn) || proxyCover;
+  const coverSrc = attachment ? undefined : localCoverSrc || proxyCover;
   useEffect(() => setPosterBroken(false), [coverSrc]);
 
   // Original couldn't be located locally or downloaded → missing placeholder.
@@ -793,8 +790,7 @@ export function QqVideo({
               if (!w || !h) previewSize.remember(naturalWidth, naturalHeight);
             }}
             onError={() => {
-              if (coverSrc === coverCdn) setCoverCdnFailed(true);
-              else setPosterBroken(true);
+              setPosterBroken(true);
             }}
           />
         )}
@@ -896,6 +892,144 @@ function FileDownloadRing({
   );
 }
 
+/** QQ 文件图片优先复用本机缩略图，缺失时按原消息场景补取；失败回原文件卡。 */
+export function QqFileImage({
+  data,
+  sendTimeMs,
+  msgId,
+  conv = '',
+  fwd,
+  gridTile = false,
+  fallback,
+}: {
+  data: Data;
+  sendTimeMs: number;
+  msgId: string;
+  conv?: string;
+  fwd?: ForwardRef;
+  gridTile?: boolean;
+  fallback?: ReactNode;
+}) {
+  const path = chatImageFileLocalPath({ type: 'file', data });
+  const [failedIdentity, setFailedIdentity] = useState('');
+  const [fallbackIdentity, setFallbackIdentity] = useState('');
+  const [readySource, setReadySource] = useState('');
+  const messageSource = useTaskMessageSource();
+  const galleryOpen = useChatMediaOpen();
+  const previewKey = useContext(MediaItemKeyContext);
+  const name = str(data, 'fileName');
+  const token = str(data, 'fileToken');
+  const w = num(data, 'imgWidth');
+  const h = num(data, 'imgHeight');
+  const limited = useDataSaver((state) => state.enabled);
+  const imageLoading = useDataSaver((state) => state.behavior.dataSaverImageLoading);
+  const localOnly = limited && imageLoading === 'none';
+  const identity = JSON.stringify([
+    path,
+    msgId,
+    token,
+    name,
+    fwd?.fwdMsgId,
+    fwd?.fwdKind,
+    fwd?.fwdResId,
+    localOnly,
+  ]);
+  const auto =
+    token && (/^\d+$/.test(msgId) || fwd?.fwdResId)
+      ? mediaUrl('filethumb', {
+          msgId,
+          token,
+          name,
+          ...(conv ? { conv } : {}),
+          ...(fwd?.fwdMsgId ? { fwdMsgId: fwd.fwdMsgId } : {}),
+          ...(fwd?.fwdKind ? { fwdKind: fwd.fwdKind } : {}),
+          ...(fwd?.fwdResId ? { fwdResId: fwd.fwdResId } : {}),
+          ...(localOnly ? { localOnly: 1 } : {}),
+        })
+      : '';
+  const local = path ? localFileUrl(path) : '';
+  const src = local && fallbackIdentity !== identity ? local : auto;
+  const previewSize = useMediaPreviewSize('file', data, src || identity);
+  if (!isChatImageFileCandidate({ type: 'file', data }) || !src || failedIdentity === identity)
+    return (
+      fallback ?? <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />
+    );
+  const meta = chatFileImagePreviewMeta(data, { msgId, conv, ...fwd }, conv ? 'group' : 'c2c');
+  const fallbackSources = src === local && auto ? [auto] : undefined;
+  return (
+    <span
+      className="qq-media-image-preview-wrap"
+      data-file-image-ready={readySource === src || undefined}
+    >
+      <button
+        type="button"
+        className="qq-media-wrap qq-media-action"
+        aria-label={`查看图片：${name || '[图片]'}`}
+        title={name || '[图片]'}
+        onKeyDown={mediaKeyDown}
+        onClick={(event) => {
+          if (readySource !== src) return;
+          if (
+            path &&
+            galleryOpen?.(previewKey, event.currentTarget.ownerDocument, {
+              src,
+              ...(fallbackSources ? { fallbackSources } : {}),
+            })
+          )
+            return;
+          openMediaPreview({
+            items: [
+              {
+                key: src,
+                kind: 'image',
+                src,
+                ...(fallbackSources ? { fallbackSources } : {}),
+                title: name || '[图片]',
+                ...meta,
+                messageSource,
+              },
+            ],
+            ownerDocument: event.currentTarget.ownerDocument,
+          });
+        }}
+      >
+        <ShimmerImage
+          suspendOffscreen
+          reuseRemoteCache
+          mediaLoading
+          className="qq-media-image"
+          style={
+            gridTile
+              ? undefined
+              : w && h
+                ? previewSize.size
+                : { ...previewSize.size, objectFit: 'contain' }
+          }
+          width={previewSize.size.width}
+          height={previewSize.size.height}
+          src={src}
+          alt={name || '[图片]'}
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          onLoad={(event) => {
+            setReadySource(src);
+            if (!w || !h)
+              previewSize.remember(
+                event.currentTarget.naturalWidth,
+                event.currentTarget.naturalHeight,
+              );
+          }}
+          onError={() => {
+            if (src === local && auto) setFallbackIdentity(identity);
+            else setFailedIdentity(identity);
+          }}
+        />
+      </button>
+    </span>
+  );
+}
+
 export function QqFile({
   data,
   sendTimeMs,
@@ -964,6 +1098,9 @@ export function QqFile({
       md5,
       ...(sha1 ? { sha1 } : {}),
       ...(size > 0 ? { fileSize: size } : {}),
+      ...(chatImageFileLocalPath({ type: 'file', data })
+        ? { fileThumbLocalPath: chatImageFileLocalPath({ type: 'file', data }) }
+        : {}),
       msgId: source.kind === 'chat-file' ? source.msgId : effectiveMsgId,
       conv: effectiveConv,
       ...(source.kind === 'chat-file'
@@ -987,7 +1124,7 @@ export function QqFile({
   );
   const local =
     locations.data?.find((location) => location.kind === 'local' && location.available) ??
-    locations.data?.find((location) => location.available);
+    locations.data?.find((location) => location.kind !== 'thumbnail' && location.available);
   const opensFile = canOpenHere && Boolean(previewPath || local);
   const transfer = useTransferProgress(active ? mediaTransferTarget(source) : undefined);
   const [busy, setBusy] = useState(false);
@@ -1433,20 +1570,21 @@ export function QqVoice({
           <button
             type="button"
             className="qq-voice-transcribe-btn"
-            title={canExpand ? '展开转文字结果' : '转文字'}
+            title={transcribe.busy ? '取消语音转写' : canExpand ? '展开转文字结果' : '转文字'}
+            aria-label={transcribe.busy ? '取消语音转写' : canExpand ? '展开转文字结果' : '转文字'}
             onClick={(event) => {
               event.stopPropagation();
-              if (canExpand) transcribe.setCollapsed(false);
+              if (transcribe.busy) transcribe.cancel();
+              else if (canExpand) transcribe.setCollapsed(false);
               else transcribe.run();
             }}
-            disabled={transcribe.busy}
           >
             {transcribe.busy ? (
               <Loader2 size={13} strokeWidth={2} className="weq-spin" aria-hidden />
             ) : (
               <FileText size={13} strokeWidth={2} aria-hidden />
             )}
-            <span>{transcribe.busy ? '转写中' : transcribeLabel}</span>
+            <span>{transcribe.busy ? '取消' : transcribeLabel}</span>
           </button>
         ) : null}
       </div>
