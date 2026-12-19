@@ -514,11 +514,6 @@ export function MessageContextMenu(props: Props) {
                     ) : null}
                   </div>
                   <div className="message-menu-slot">
-                    {media?.kind === 'pic' || (media?.kind === 'file' && media.url) ? (
-                      <ImageQrMenuAction target={media} onClose={onClose} />
-                    ) : null}
-                  </div>
-                  <div className="message-menu-slot">
                     {['pic', 'emoji', 'mface'].includes(media?.kind ?? '')
                       ? props.favoriteEmojiAction
                       : null}
@@ -546,6 +541,12 @@ export function MessageContextMenu(props: Props) {
                   {render([action('details', '查看详情', <FileSearch {...icon} />, openDetails)])}
                   <div className="message-menu-slot">{props.intentAction}</div>
                   <div className="message-menu-slot">{props.translationAction}</div>
+                  {/* 二维码入口依赖异步本地探测，置于组尾避免显隐时把前面固定项整体挤位。 */}
+                  <div className="message-menu-slot">
+                    {media?.kind === 'pic' || (media?.kind === 'file' && media.url) ? (
+                      <ImageQrMenuAction target={media} onClose={onClose} />
+                    ) : null}
+                  </div>
                 </div>
                 <div className="message-menu-group" role="group" aria-label="群操作">
                   <div className="message-menu-slot">{props.essenceAction}</div>

@@ -595,6 +595,11 @@ describe('预览与消息菜单二维码自动探测与交互', () => {
     await flushMicrotasks();
     const qrButton = document.querySelector<HTMLButtonElement>('[aria-label="识别二维码"]');
     expect(qrButton).not.toBeNull();
+    // 异步探测命中的二维码按钮应位于「内容处理与保存」组末尾，不挤动前面的固定项。
+    const groupButtons = [
+      ...qrButton!.closest('[role="group"]')!.querySelectorAll<HTMLButtonElement>('button'),
+    ];
+    expect(groupButtons.at(-1)).toBe(qrButton);
     await act(async () => qrButton!.click());
     expect(mocks.scanImage).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
