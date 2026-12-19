@@ -8692,6 +8692,27 @@ function MainWorkspace(): ReactElement {
     };
   }, [selectedConversation?.id]);
 
+  /** 逐条转发的视频封面要和原片一样按源消息的身份现签：带上本地 msgId 与源会话。 */
+  function repeatVideoCoverContext(
+    message: Pick<Message, 'msgId' | 'conversationId'>,
+    conversation?: Conversation,
+  ) {
+    const conv = conversation
+      ? conversation.type === 'group'
+        ? (conversation.group?.identityValue ?? conversation.id)
+        : conversation.otherUser?.id
+      : message.conversationId;
+    return {
+      ...(message.msgId ? { msgId: message.msgId } : {}),
+      ...(conv && !conv.startsWith('forward:') ? { conv } : {}),
+      ...(conversation?.type === 'group'
+        ? { scene: 'group' as const }
+        : conversation?.type === 'direct'
+          ? { scene: 'c2c' as const }
+          : {}),
+    };
+  }
+
   async function repeatMessage(message: Message, conversation: Conversation): Promise<void> {
     const context = conversation.id;
     if (repeatContext.current !== context) throw new Error('会话已切换，未发送。');
@@ -8702,6 +8723,7 @@ function MainWorkspace(): ReactElement {
           ? { ...element, data: { ...element.data, chatFile: sourceFile } }
           : element,
     );
+    const videoCoverContext = repeatVideoCoverContext(message, conversation);
     await sendMessage(messageBody(elements), undefined, {
       elements,
       plan: () =>
@@ -8710,6 +8732,8 @@ function MainWorkspace(): ReactElement {
           conversation,
           message.createdAt,
           () => repeatContext.current === context,
+          undefined,
+          videoCoverContext,
         ),
     });
   }
@@ -8720,12 +8744,24 @@ function MainWorkspace(): ReactElement {
     createdAt: string,
     isCurrent: () => boolean,
     signal?: AbortSignal,
+    videoCoverContext?: {
+      msgId?: string;
+      conv?: string;
+      scene?: 'group' | 'c2c';
+      peerUid?: string;
+    },
   ) {
     const elements = await resolveMentions(source, conversation, isCurrent);
     const stickers = new Map<string, ComposerSuperSticker>();
     if (repeatNeedsStickerCatalog(elements))
       collectSuperStickers(await client.account.emojiPanel.overview.query(), stickers);
-    const images = await repeatImageSources(elements, Date.parse(createdAt), signal);
+    const images = await repeatImageSources(
+      elements,
+      Date.parse(createdAt),
+      signal,
+      undefined,
+      videoCoverContext,
+    );
     if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
     return repeatSendPlan(
       elements,
@@ -8995,7 +9031,15 @@ function MainWorkspace(): ReactElement {
       undefined,
       {
         elements: source,
-        plan: () => prepareRepeatPlan(source, destination, message.createdAt, isCurrent, signal),
+        plan: () =>
+          prepareRepeatPlan(
+            source,
+            destination,
+            message.createdAt,
+            isCurrent,
+            signal,
+            repeatVideoCoverContext(message),
+          ),
       },
       destination,
       isCurrent,

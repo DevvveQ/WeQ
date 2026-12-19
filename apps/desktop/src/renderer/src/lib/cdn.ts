@@ -32,8 +32,6 @@ const MEDIA_HOST = 'https://multimedia.nt.qq.com.cn';
 /** rkey `type_`，同 media_download.ts。 */
 const PRIVATE_IMAGE = 10;
 const GROUP_IMAGE = 20;
-const PRIVATE_VIDEO = 12;
-const GROUP_VIDEO = 22;
 
 export interface CdnState {
   enabled: boolean;
@@ -117,19 +115,6 @@ export function cdnImageUrl(
 export function flashPicUrl(fileToken: string, spec: 0 | 198 | 720 = 198): string | null {
   if (!fileToken.startsWith('/')) return null;
   return mediaUrl('flashpic', { token: fileToken, spec });
-}
-
-/**
- * 视频封面的 CDN 直链（原片不行——那个要 OIDB 现签，见 media_protocol 的 video 分支）。
- */
-export function cdnVideoCoverUrl(
-  state: CdnState,
-  isGroup: boolean,
-  coverToken: string,
-): string | null {
-  if (!state.enabled || !coverToken) return null;
-  const rkey = pickRkey(state.rkeys, isGroup ? GROUP_VIDEO : PRIVATE_VIDEO);
-  return rkey ? buildDownloadUrl(coverToken, isGroup ? '1407' : '1406', rkey) : null;
 }
 
 /** Remote 只取消息实际携带的缩略图，不把原图链接改造为缩略图。 */

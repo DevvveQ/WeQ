@@ -23,13 +23,16 @@ import { dirname } from 'node:path';
 import {
   GetGroupFileUrl,
   GetGroupPttUrl,
+  GetGroupVideoCoverUrl,
   GetGroupVideoUrl,
   GetPrivateFileUrl,
   GetPrivatePttUrl,
+  GetPrivateVideoCoverUrl,
   GetPrivateVideoUrl,
   composeGroupFileDownloadUrl,
   type GroupFileDownload,
   type MediaIndexNode,
+  type VideoCoverNodeInput,
 } from '@weqbot/protocol';
 
 export type { GroupFileDownload } from '@weqbot/protocol';
@@ -52,6 +55,10 @@ export interface MediaElement {
   transferFlag45504?: string;
   imgWidth?: number;
   imgHeight?: number;
+  /** 视频封面（缩略图）的 fileToken；NTV2 封面下载节点要用（本地库字段 45510）。 */
+  videoToken?: string;
+  /** 封面文件名（可能和视频同名，手机转发时独立）。 */
+  coverFileName?: string;
   videoWidth?: number;
   videoHeight?: number;
   fileFlag45415?: number;
@@ -100,6 +107,8 @@ export function mediaElementFromRenderElement(el: { type: string; data?: unknown
     fileSize: n('fileSize'),
     imgWidth: n('imgWidth'),
     imgHeight: n('imgHeight'),
+    videoToken: s('videoToken') || undefined,
+    coverFileName: s('coverFileName') || undefined,
     videoWidth: n('videoWidth'),
     videoHeight: n('videoHeight'),
     videoDuration: n('videoDuration'),
@@ -177,6 +186,37 @@ export function mediaNodeFromElement(el: MediaElement): MediaIndexNode {
   };
 }
 
+/**
+ * 从视频元素构造 NTV2 封面下载节点。
+ *
+ * 封面与视频本体共用一份 NTV2 富媒体记录，所以直接复用视频的 OIDB 命令
+ * （群 0x11EA_200 / 私聊 0x11E9_200），只把 `download.node` 换成封面子文件：
+ * `fileUuid = videoToken`（45510）、`subType = 100`、`type = { type: 1 }`。
+ * 封面宽高取 `imgWidth/imgHeight`（45411/45412），md5/sha1 取
+ * `channelParams`（本地库为封面 md5）与 `videoFlag45421`（封面 sha1）。
+ */
+export function videoCoverFromElement(el: MediaElement): VideoCoverNodeInput | null {
+  const fileUuid = el.videoToken?.trim();
+  if (!fileUuid) return null;
+  const storeId =
+    el.storeId !== undefined && el.storeId > 0
+      ? el.storeId
+      : el.fileFlag45415 !== undefined && el.fileFlag45415 > 0
+        ? el.fileFlag45415
+        : undefined;
+  return {
+    fileUuid,
+    ...(el.coverFileName ? { fileName: el.coverFileName } : {}),
+    ...(el.channelParams?.length ? { fileHash: hexOf(el.channelParams) } : {}),
+    ...(el.videoFlag45421?.length ? { fileSha1: hexOf(el.videoFlag45421) } : {}),
+    ...(el.imgWidth ? { width: el.imgWidth } : {}),
+    ...(el.imgHeight ? { height: el.imgHeight } : {}),
+    ...(storeId !== undefined ? { storeId } : {}),
+    ...(el.uploadTime !== undefined ? { uploadTime: el.uploadTime } : {}),
+    ...(el.fileTTL !== undefined ? { ttl: el.fileTTL } : {}),
+  };
+}
+
 export class MediaUrlService {
   private readonly selfUid: string;
   private readonly selfUin: string;
@@ -233,6 +273,19 @@ export class MediaUrlService {
 
   async getGroupVideoUrlFromElement(groupId: number, element: MediaElement): Promise<string> {
     return this.getGroupVideoUrl(groupId, mediaNodeFromElement(element));
+  }
+
+  /** 封面与视频本体共用一次 NTV2 下载，只是节点换成封面子文件。 */
+  async getGroupVideoCoverUrl(groupId: number, cover: VideoCoverNodeInput): Promise<string> {
+    return GetGroupVideoCoverUrl.invoke(this.nt, this.resolvePid(), { groupId, cover });
+  }
+
+  async getGroupVideoCoverUrlFromElement(
+    groupId: number,
+    element: MediaElement,
+  ): Promise<string | null> {
+    const cover = videoCoverFromElement(element);
+    return cover ? this.getGroupVideoCoverUrl(groupId, cover) : null;
   }
 
   async getGroupPttUrl(groupId: number, node: MediaIndexNode): Promise<string> {
@@ -302,6 +355,32 @@ export class MediaUrlService {
     return this.getPrivateVideoUrl(mediaNodeFromElement(element), tempGroupId, peerUid);
   }
 
+  async getPrivateVideoCoverUrl(
+    cover: VideoCoverNodeInput,
+    tempGroupId?: number,
+    peerUid?: string,
+  ): Promise<string> {
+    const selfUid = await this.getSelfUid();
+    if (!selfUid) throw new Error('selfUid unavailable — uid map may not cover own uin');
+    return GetPrivateVideoCoverUrl.invoke(this.nt, this.resolvePid(), {
+      selfUid,
+      cover,
+      ...(tempGroupId && Number.isSafeInteger(tempGroupId) && tempGroupId > 0
+        ? { tempGroupId }
+        : {}),
+      ...(peerUid?.trim() ? { peerUid: peerUid.trim() } : {}),
+    });
+  }
+
+  async getPrivateVideoCoverUrlFromElement(
+    element: MediaElement,
+    tempGroupId?: number,
+    peerUid?: string,
+  ): Promise<string | null> {
+    const cover = videoCoverFromElement(element);
+    return cover ? this.getPrivateVideoCoverUrl(cover, tempGroupId, peerUid) : null;
+  }
+
   async getPrivatePttUrlFromElement(
     element: MediaElement,
     tempGroupId?: number,
@@ -365,6 +444,49 @@ export class MediaUrlService {
     if (kind === 'group') return this.getGroupVideoUrlFromElement(groupId, element);
     const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
     return this.getPrivateVideoUrlFromElement(element, tempGroupId, options?.peerUid);
+  }
+
+  /**
+   * Resolve a video cover (thumbnail) URL, branching on conversation kind.
+   * 封面和原片共用同一个 NTV2 下载命令，节点换成封面子文件。
+   */
+  async resolveVideoCoverUrl(
+    kind: 'group' | 'c2c',
+    groupId: number,
+    element: MediaElement,
+    options?: { peerUid?: string; tempGroupId?: number },
+  ): Promise<string | null> {
+    if (kind === 'group') return this.getGroupVideoCoverUrlFromElement(groupId, element);
+    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
+    return this.getPrivateVideoCoverUrlFromElement(element, tempGroupId, options?.peerUid);
+  }
+
+  /**
+   * 封面下载 URL（原始会话未知时）：先试群、再私聊。
+   * 合并转发快照不带 chatType，与 {@link resolveVideoUrlUnknownScene} 相同不能猜场景。
+   */
+  async resolveVideoCoverUrlUnknownScene(
+    groupId: number,
+    element: MediaElement,
+    options?: { peerUid?: string; tempGroupId?: number },
+  ): Promise<string | null> {
+    const tempGroupId = options?.tempGroupId ?? (await this.resolveTempGroupId(options?.peerUid));
+    const attempts: Array<() => Promise<string | null>> = [
+      ...(groupId > 0 ? [() => this.getGroupVideoCoverUrlFromElement(groupId, element)] : []),
+      ...(tempGroupId
+        ? [() => this.getPrivateVideoCoverUrlFromElement(element, tempGroupId, options?.peerUid)]
+        : []),
+      () => this.getPrivateVideoCoverUrlFromElement(element),
+    ];
+    for (const attempt of attempts) {
+      try {
+        const url = await attempt();
+        if (url) return url;
+      } catch {
+        /* 试下一个场景 */
+      }
+    }
+    return null;
   }
 
   /**

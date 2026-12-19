@@ -1060,6 +1060,7 @@ export {
   MediaUrlService,
   mediaNodeFromElement,
   mediaElementFromRenderElement,
+  videoCoverFromElement,
   downloadUrlToFile,
   mediaSignature,
 } from './account/media_url';

@@ -182,3 +182,114 @@ it('缩略图服务按已知场景改签名 URL，未知场景先试群再试私
     'http://fixture.test:80/file?isthumb=1&size=750*750',
   );
 });
+
+describe('MediaUrlService 视频封面节点', () => {
+  it('videoCoverFromElement 提取封面 token、md5/sha1、宽高与 storeId', async () => {
+    const { videoCoverFromElement } = await import('../src/account/media_url');
+    expect(
+      videoCoverFromElement({
+        kind: 'video',
+        fileToken: 'video-tok',
+        videoToken: 'cover-tok',
+        coverFileName: 'poster_0.png',
+        channelParams: Uint8Array.from([0xab, 0xcd]),
+        videoFlag45421: Uint8Array.from([0xef]),
+        imgWidth: 640,
+        imgHeight: 1138,
+        fileFlag45415: 7,
+        uploadTime: 123,
+        fileTTL: 604800,
+      }),
+    ).toEqual({
+      fileUuid: 'cover-tok',
+      fileName: 'poster_0.png',
+      fileHash: 'abcd',
+      fileSha1: 'ef',
+      width: 640,
+      height: 1138,
+      storeId: 7,
+      uploadTime: 123,
+      ttl: 604800,
+    });
+    expect(videoCoverFromElement({ kind: 'video', fileToken: 'video-tok' })).toBeNull();
+  });
+
+  it('私聊封面请求走 0x11e9_200，节点为 subType=100 / type=1', async () => {
+    const { service, calls } = makeMediaUrlService([]);
+    const url = await service.resolveVideoCoverUrl('c2c', 0, {
+      kind: 'video',
+      fileToken: 'video-tok',
+      videoToken: 'cover-tok',
+      imgWidth: 640,
+      imgHeight: 1138,
+    });
+    expect(url).toContain('multimedia.nt.qq.com.cn');
+    expect(calls.map((c) => [c.command, c.subCommand])).toEqual([[0x11e9, 200]]);
+    const probe = message([
+      {
+        name: 'download',
+        tag: 3,
+        type: message([
+          {
+            name: 'node',
+            tag: 1,
+            type: message([
+              { name: 'fileUuid', tag: 2, type: 'string' },
+              { name: 'subType', tag: 6, type: 'uint32' },
+              {
+                name: 'info',
+                tag: 1,
+                type: message([
+                  {
+                    name: 'type',
+                    tag: 5,
+                    type: message([{ name: 'type', tag: 1, type: 'uint32' }]),
+                  },
+                ]),
+              },
+            ]),
+          },
+        ]),
+      },
+    ]);
+    const parsed = decode(probe, calls[0]!.body) as {
+      download?: {
+        node?: { fileUuid?: string; subType?: number; info?: { type?: { type?: number } } };
+      };
+    };
+    expect(parsed.download?.node?.fileUuid).toBe('cover-tok');
+    expect(parsed.download?.node?.subType).toBe(100);
+    expect(parsed.download?.node?.info?.type?.type).toBe(1);
+  });
+
+  it('群聊封面请求走 0x11ea_200', async () => {
+    const { service, calls } = makeMediaUrlService([]);
+    const url = await service.resolveVideoCoverUrl('group', 123456, {
+      kind: 'video',
+      fileToken: 'video-tok',
+      videoToken: 'cover-tok',
+    });
+    expect(url).toContain('/download?fileid=tok');
+    expect(calls.map((c) => c.command)).toEqual([0x11ea]);
+  });
+
+  it('未知场景先试群再试私聊', async () => {
+    const { service } = makeMediaUrlService([]);
+    const groupCover = vi
+      .spyOn(service, 'getGroupVideoCoverUrlFromElement')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('https://fixture.test/group-cover');
+    const privateCover = vi
+      .spyOn(service, 'getPrivateVideoCoverUrlFromElement')
+      .mockResolvedValueOnce('https://fixture.test/private-cover');
+    const element = { kind: 'video', fileToken: 'video-tok', videoToken: 'cover-tok' };
+    expect(await service.resolveVideoCoverUrlUnknownScene(123456, element)).toBe(
+      'https://fixture.test/private-cover',
+    );
+    expect(await service.resolveVideoCoverUrlUnknownScene(123456, element)).toBe(
+      'https://fixture.test/group-cover',
+    );
+    expect(groupCover).toHaveBeenCalledTimes(2);
+    expect(privateCover).toHaveBeenCalledTimes(1);
+  });
+});

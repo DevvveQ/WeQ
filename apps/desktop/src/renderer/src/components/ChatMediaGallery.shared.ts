@@ -344,7 +344,15 @@ export function galleryMedia(
               : { kind: 'url', url: src, name },
           title: name || (image ? '聊天图片' : '聊天视频'),
           fallbackSources: !preview && src !== proxy ? [proxy] : [],
-          poster: image ? undefined : videoCoverUrl(data, t, browseThumbnails),
+          poster: image
+            ? undefined
+            : videoCoverUrl(data, t, browseThumbnails, {
+                msgId: carrier?.msgId ?? message.msgId,
+                conv,
+                scene: kind,
+                ...(carrier ? { fwdMsgId: message.msgId || '', fwdKind: carrier.kind } : {}),
+                ...(carrier?.resId ? { fwdResId: carrier.resId } : {}),
+              }),
           ocr:
             image && token && width > 0 && height > 0
               ? {
