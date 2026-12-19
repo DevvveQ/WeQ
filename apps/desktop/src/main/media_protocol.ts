@@ -86,7 +86,7 @@ import {
   resolveSavedMediaFile,
 } from './message_media_local';
 import { isMovFileName, isChatImageFileCandidate } from '@weq/service/message-filter';
-import { cachedChatFileThumbnail } from './chat_file_thumbnail';
+import { cachedChatFileThumbnail, chatFileThumbnailCacheIdentity } from './chat_file_thumbnail';
 import { taskMessageSourceInput } from './task_message_source';
 import { observeDownload, transferIdInput } from './ipc/routers/transfer_progress';
 
@@ -1432,15 +1432,15 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
           const groupId = Number(conv) || 0;
           const path = await cachedChatFileThumbnail({
             cacheDir: bootstrap.userConfig.cacheDir('media'),
-            identity: [
-              getAppContext().account?.context.uin,
+            identity: chatFileThumbnailCacheIdentity({
+              accountUin: getAppContext().account?.context.uin,
               msgId,
-              token,
-              name,
+              fileToken: token,
+              fileName: name,
               fwdMsgId,
               fwdKind,
               fwdResId,
-            ],
+            }),
             signal: request.signal,
             check,
             resolveUrl: () =>

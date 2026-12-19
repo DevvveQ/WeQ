@@ -3,7 +3,7 @@ import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { ExportTask, MediaElement } from '@weq/service';
 import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
-import { cachedChatFileThumbnail } from './chat_file_thumbnail';
+import { cachedChatFileThumbnail, chatFileThumbnailCacheIdentity } from './chat_file_thumbnail';
 import type { AccountServices } from './context/app_context';
 import { getAppContext } from './context/app_context';
 import type {
@@ -681,32 +681,23 @@ export async function messageMediaLocations(
         const cacheDir = context.bootstrap?.userConfig.cacheDir('media');
         const accountUin = services.accountConfig.getRecord()?.uin ?? context.account?.context.uin;
         if (cacheDir) {
-          const identities = [
-            [
+          const path = await cachedChatFileThumbnail({
+            cacheDir,
+            identity: chatFileThumbnailCacheIdentity({
               accountUin,
-              target.msgId,
-              target.token,
-              target.name,
-              target.fwdMsgId,
-              target.fwdKind,
-              target.fwdResId,
-            ],
-            [accountUin, target.msgId, target.token, target.name],
-          ];
-          for (const identity of identities) {
-            const path = await cachedChatFileThumbnail({
-              cacheDir,
-              identity,
-              offlineOnly: true,
-              signal: AbortSignal.timeout(1000),
-              check: () => {},
-              resolveUrl: async () => '',
-            }).catch(() => null);
-            if (path) {
-              add('thumbnail', path);
-              break;
-            }
-          }
+              msgId: target.msgId,
+              fileToken: target.token,
+              fileName: target.name,
+              fwdMsgId: target.fwdMsgId,
+              fwdKind: target.fwdKind,
+              fwdResId: target.fwdResId,
+            }),
+            offlineOnly: true,
+            signal: AbortSignal.timeout(1000),
+            check: () => {},
+            resolveUrl: async () => '',
+          }).catch(() => null);
+          if (path) add('thumbnail', path);
         }
       }
     }

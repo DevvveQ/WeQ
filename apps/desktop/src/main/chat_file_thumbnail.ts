@@ -6,6 +6,23 @@ import { chatImageFileLocalPath } from '@weq/service/message-filter';
 import type { RenderElement } from '@weq/service';
 import type { AccountServices } from './context/app_context';
 
+/** 聊天界面、定位菜单、MCP 与 AI 共用同一文件缩略图缓存键；非转发消息统一 4 元数组。 */
+export function chatFileThumbnailCacheIdentity(input: {
+  accountUin?: unknown;
+  msgId: string;
+  fileToken: string;
+  fileName: string;
+  fwdMsgId?: string;
+  fwdKind?: string;
+  fwdResId?: string;
+}): readonly string[] {
+  const base = [String(input.accountUin ?? ''), input.msgId, input.fileToken, input.fileName];
+  const fwdMsgId = input.fwdMsgId?.trim() ?? '';
+  const fwdKind = input.fwdKind?.trim() ?? '';
+  const fwdResId = input.fwdResId?.trim() ?? '';
+  return fwdMsgId || fwdKind || fwdResId ? [...base, fwdMsgId, fwdKind, fwdResId] : base;
+}
+
 /** 只缓存验证过的图片缩略图；不写回 QQ 的 `fileThumbLocalPath`。 */
 export async function cachedChatFileThumbnail(input: {
   cacheDir: string;
@@ -63,7 +80,12 @@ export async function resolveChatFileThumbnail(input: {
   if (!fileToken || !input.cacheDir) return null;
   return cachedChatFileThumbnail({
     cacheDir: input.cacheDir,
-    identity: [input.accountUin, msgId, fileToken, fileName],
+    identity: chatFileThumbnailCacheIdentity({
+      accountUin: input.accountUin,
+      msgId,
+      fileToken,
+      fileName,
+    }),
     signal: input.signal ?? AbortSignal.timeout(12_000),
     check: input.check ?? (() => {}),
     offlineOnly: input.offlineOnly,

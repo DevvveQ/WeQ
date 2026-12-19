@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -204,6 +205,12 @@ it('文件图片缺失缩略图按原消息场景补取、校验图片并复用�
     'sample.png',
   );
   expect(state.managed).toHaveBeenCalledOnce();
+  const expectedKey = createHash('sha256')
+    .update(JSON.stringify(['', '41', 'file-token', 'sample.png']))
+    .digest('hex');
+  expect(state.managed.mock.calls[0]?.[1]).toBe(
+    join(state.root, 'file-thumb', `${expectedKey}.jpg`),
+  );
   expect((await handleMediaRequest(new Request(url))).status).toBe(200);
   expect(state.managed).toHaveBeenCalledOnce();
   expect((await handleMediaRequest(new Request(url.replace('file-token', 'wrong')))).status).toBe(

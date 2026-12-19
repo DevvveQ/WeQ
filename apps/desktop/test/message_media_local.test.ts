@@ -343,17 +343,7 @@ it('文件图片只定位已验证的本机缓存，缺失不下载；原消息 
   const cacheDir = join(state.root, 'cache', 'media', 'file-thumb');
   await mkdir(cacheDir, { recursive: true });
   const key = createHash('sha256')
-    .update(
-      JSON.stringify([
-        '10000',
-        selected.msgId,
-        selected.token,
-        selected.name,
-        undefined,
-        undefined,
-        undefined,
-      ]),
-    )
+    .update(JSON.stringify(['10000', selected.msgId, selected.token, selected.name]))
     .digest('hex');
   const path = join(cacheDir, key + '.jpg');
   await writeFile(path, 'fixture');
@@ -366,5 +356,37 @@ it('文件图片只定位已验证的本机缓存，缺失不下载；原消息 
       token: 'different',
     }),
   ).toEqual([]);
+  // 转发消息仍按转发身份隔离，不复用顶层消息缓存。
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      fwdMsgId: '99',
+      fwdKind: 'group',
+      fwdResId: 'res-1',
+    }),
+  ).toEqual([]);
+  const fwdKey = createHash('sha256')
+    .update(
+      JSON.stringify([
+        '10000',
+        selected.msgId,
+        selected.token,
+        selected.name,
+        '99',
+        'group',
+        'res-1',
+      ]),
+    )
+    .digest('hex');
+  const fwdPath = join(cacheDir, fwdKey + '.jpg');
+  await writeFile(fwdPath, 'fwd-fixture');
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      fwdMsgId: '99',
+      fwdKind: 'group',
+      fwdResId: 'res-1',
+    }),
+  ).toEqual([expect.objectContaining({ kind: 'thumbnail', path: fwdPath, available: true })]);
   expect(deps.mediaDownload.download).not.toHaveBeenCalled();
 });
