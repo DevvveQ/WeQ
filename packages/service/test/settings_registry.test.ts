@@ -199,8 +199,9 @@ describe('设置统一注册表', () => {
     }
 
     // 4. 分组恢复边界核对：ptLoginCredentialsEnabled 随 accountPreferences 保留；
-    //    windowsStyleControls 不挂在 startup；externalRkey 随 services/api 重置。
+    //    startupPage 与 windowsStyleControls 不挂在 startup；externalRkey 随 services/api 重置。
     const current = structuredClone(DEFAULT_APP_SETTINGS);
+    current.startupPage = 'home';
     current.ptLoginCredentialsEnabled = true;
     current.windowsStyleControls = true;
     current.externalRkey = {
@@ -208,6 +209,7 @@ describe('设置统一注册表', () => {
       enabledServerId: 's1',
     };
     const keepAccount = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, { groups: [] });
+    expect(keepAccount.startupPage).toBe('messages');
     expect(keepAccount.ptLoginCredentialsEnabled).toBe(true);
     expect(keepAccount.windowsStyleControls).toBe(false);
     expect(keepAccount.externalRkey.enabledServerId).toBe('s1');
