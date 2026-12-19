@@ -11,7 +11,7 @@ import {
 import { MediaPreview, type PreviewMedia } from '../src/renderer/src/components/MediaPreview';
 import { QrResultModalHost } from '../src/renderer/src/components/QrResultModalHost';
 import { MessageContextMenu } from '../src/renderer/src/im-template/template/messageContextMenu';
-import { messageMediaTarget } from '../src/renderer/src/lib/messageMediaTarget';
+import { messageMediaKey, messageMediaTarget } from '../src/renderer/src/lib/messageMediaTarget';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
 
 const mocks = vi.hoisted(() => ({
@@ -251,6 +251,77 @@ describe('预览与消息菜单二维码交互', () => {
     expect(mocks.openExternal).toHaveBeenCalledWith({ url: 'https://example.invalid/next' });
   });
 
+  it('文件图片菜单识别已声明的缩略图，不下载原文件；普通文件无此入口', async () => {
+    mocks.scanImage.mockResolvedValue({ codes: [], imageWidth: 32, imageHeight: 32 });
+    const file = {
+      type: 'file',
+      data: {
+        fileName: 'qr.png',
+        fileToken: 'file-token',
+        fileThumbLocalPath: '::NTOSFull::/synthetic/thumb.jpg',
+      },
+    };
+    const message = {
+      id: 'm1',
+      msgId: '101',
+      conversationId: 'u_peer',
+      senderId: 'u_peer',
+      senderName: '好友',
+      text: '[文件]',
+      createdAt: '2026-12-03T00:00:00.000Z',
+      qqElements: [file],
+    };
+    const target = messageMediaTarget(message)!;
+    expect(target.kind).toBe('file');
+    expect(new URL(target.url!).searchParams.get('path')).toBe('/synthetic/thumb.jpg');
+    act(() =>
+      root.render(
+        h(MessageContextMenu, {
+          state: { message, x: 10, y: 10, mediaTarget: target },
+          onCopy: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    const qr = document.querySelector<HTMLButtonElement>('[aria-label="识别二维码"]')!;
+    expect(qr).not.toBeNull();
+    await act(async () => qr.click());
+    expect(mocks.scanImage).toHaveBeenCalledOnce();
+    expect(mocks.scanImage).toHaveBeenCalledWith({ src: target.url });
+    expect(new URL(mocks.scanImage.mock.calls[0]![0].src).hostname).toBe('localfile');
+    expect(
+      messageMediaTarget({
+        ...message,
+        qqElements: [{ type: 'file', data: { fileName: 'sample.txt', fileToken: 'file-token' } }],
+      })?.url,
+    ).toBeUndefined();
+  });
+  it('无声明路径的文件图片只在实际加载后使用当前图片地址识别二维码', async () => {
+    const file = { type: 'file', data: { fileName: 'qr.png', fileToken: 'file-token' } };
+    const message = {
+      id: 'm1',
+      msgId: '101',
+      conversationId: 'u_peer',
+      senderId: 'u_peer',
+      senderName: '好友',
+      text: '[文件]',
+      createdAt: '2026-12-03T00:00:00.000Z',
+      qqElements: [file],
+    };
+    expect(messageMediaTarget(message)?.url).toBeUndefined();
+    const wrapper = document.createElement('span');
+    wrapper.dataset.messageMediaKey = messageMediaKey(file);
+    wrapper.dataset.fileImageReady = 'true';
+    const image = document.createElement('img');
+    image.className = 'qq-media-image';
+    image.src = 'weq-media://filethumb?msgId=101&token=file-token&name=qr.png';
+    Object.defineProperty(image, 'currentSrc', { configurable: true, value: image.src });
+    wrapper.append(image);
+    host.append(wrapper);
+    expect(messageMediaTarget(message, image)?.url).toBe(image.src);
+    wrapper.removeAttribute('data-file-image-ready');
+    expect(messageMediaTarget(message, image)?.url).toBeUndefined();
+  });
   it('聊天图片右键菜单出现「识别二维码」并能弹出结果面板', async () => {
     mocks.scanImage.mockResolvedValue({
       codes: [

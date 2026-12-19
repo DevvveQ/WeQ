@@ -514,7 +514,7 @@ export function MessageContextMenu(props: Props) {
                     ) : null}
                   </div>
                   <div className="message-menu-slot">
-                    {media?.kind === 'pic' ? (
+                    {media?.kind === 'pic' || (media?.kind === 'file' && media.url) ? (
                       <ImageQrMenuAction target={media} onClose={onClose} />
                     ) : null}
                   </div>

@@ -36,19 +36,24 @@ export function ImageQrMenuAction({
 }) {
   const ownerDocument = useRenderDocument();
   const toast = useToastApi();
-  if (target.kind !== 'pic' || !target.url) return null;
+  if ((target.kind !== 'pic' && target.kind !== 'file') || !target.url) return null;
 
   const url = target.url;
   const run = async () => {
     onClose?.();
     try {
       const { scanImageQrCodes } = await import('../lib/qrImageScan');
-      const localOriginalUrl = withQueryParams(url, { v: 'original', localOnly: '1' });
-      const localThumbUrl = withQueryParams(url, { v: 'thumb', localOnly: '1' });
-      const interactiveOriginalUrl = withQueryParams(url, {
-        v: 'original',
-        intent: 'interactive',
-      });
+      const localOriginalUrl =
+        target.kind === 'pic' ? withQueryParams(url, { v: 'original', localOnly: '1' }) : null;
+      const localThumbUrl =
+        target.kind === 'pic' ? withQueryParams(url, { v: 'thumb', localOnly: '1' }) : null;
+      const interactiveOriginalUrl =
+        target.kind === 'pic'
+          ? withQueryParams(url, {
+              v: 'original',
+              intent: 'interactive',
+            })
+          : null;
       let result = null;
       if (localOriginalUrl && interactiveOriginalUrl) {
         let hasLocalOriginal = false;

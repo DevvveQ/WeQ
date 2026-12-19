@@ -7,7 +7,7 @@ import { messageFavoriteEmojiUrl } from './messageFavoriteEmoji';
 import { flashPicUrl } from './cdn';
 import type { ForwardCarrier } from '../state/messageContext';
 import { cleanNtPath } from '../components/mergeForward/model';
-import { chatImageFileLocalPath } from '@weq/service/message-filter';
+import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
 
 type ElementData = { type?: string; data?: Record<string, unknown> };
 const kinds = new Set(['pic', 'video', 'bubbleVideo', 'ptt', 'file', 'mface']);
@@ -49,6 +49,12 @@ export function messageMediaTarget(
   const name = String(data.fileName ?? '');
   const token = String(data.fileToken ?? '');
   const fileThumbLocalPath = chatImageFileLocalPath(element);
+  const loadedFileImage =
+    target instanceof Element && isChatImageFileCandidate(element)
+      ? target
+          .closest('[data-file-image-ready]')
+          ?.querySelector<HTMLImageElement>('img.qq-media-image')
+      : null;
   const t = Date.parse(message.createdAt) || 0;
   const kind =
     element.type === 'bubbleVideo'
@@ -78,7 +84,9 @@ export function messageMediaTarget(
     `${{ pic: '图片', emoji: '表情', mface: '表情', video: '视频', ptt: '语音', file: '文件' }[kind]} ${elements.indexOf(element) + 1}`;
   const url =
     kind === 'file'
-      ? undefined
+      ? fileThumbLocalPath
+        ? localFileUrl(fileThumbLocalPath)
+        : loadedFileImage?.currentSrc || loadedFileImage?.src || undefined
       : kind === 'mface'
         ? mediaUrl('mface', { pack, hash })
         : localPath
