@@ -214,11 +214,11 @@ describe('通知偏好', () => {
   }
 
   describe('通知停留时长配置', () => {
-    it('旧配置默认成功三秒、失败不自动关闭', () => {
+    it('旧配置默认成功三秒、失败不自动关闭、消息六秒自动关闭', () => {
       expect(DEFAULT_TOAST_DURATIONS).toEqual({
         successSeconds: 3,
         failureSeconds: -1,
-        messageSeconds: -1,
+        messageSeconds: 6,
       });
       expect(fixture().service.getSettings().toastDurations).toEqual(DEFAULT_TOAST_DURATIONS);
     });
@@ -315,9 +315,9 @@ describe('个性主页', () => {
 });
 
 describe('正在输入状态', () => {
-  it('默认向对方展示；隐藏范围与按账号、数据源、会话的清单持久保存', () => {
+  it('默认不发送；发送范围与按账号、数据源、会话的名单持久保存', () => {
     const { platform, service: config } = configFixture({ settings: { preferCdn: true } });
-    expect(config.getSettings().typingStatus).toEqual({ mode: 'off', hidden: [] });
+    expect(config.getSettings().typingStatus).toEqual({ mode: 'off', allowed: [] });
     const target = {
       accountUin: '10001',
       accountConfigId: 'source-a',
@@ -325,7 +325,7 @@ describe('正在输入状态', () => {
       name: '好友',
     };
     config.setTypingStatusMode('selected');
-    config.setTypingStatusHidden([
+    config.setTypingStatusAllowed([
       target,
       { ...target, uid: 'u_other', name: '另一个' },
       { ...target, accountUin: '10002' },
@@ -333,11 +333,11 @@ describe('正在输入状态', () => {
       // 重复条目只保留第一条。
       target,
     ]);
-    expect(config.getSettings().typingStatus.hidden).toHaveLength(4);
+    expect(config.getSettings().typingStatus.allowed).toHaveLength(4);
     const reopened = new UserConfigService(platform);
     expect(reopened.getSettings().typingStatus).toEqual({
       mode: 'selected',
-      hidden: [
+      allowed: [
         target,
         { ...target, uid: 'u_other', name: '另一个' },
         { ...target, accountUin: '10002' },
@@ -348,11 +348,11 @@ describe('正在输入状态', () => {
     reopened.setSettings({ showMessageTime: true });
     const final = new UserConfigService(platform).getSettings();
     expect(final.typingStatus.mode).toBe('all');
-    expect(final.typingStatus.hidden).toHaveLength(4);
+    expect(final.typingStatus.allowed).toHaveLength(4);
     expect(final.preferCdn).toBe(true);
   });
 
-  it('旧版默认关闭配置迁移为默认展示，损坏或未知配置不会误隐藏或误展示', () => {
+  it('旧版隐藏名单与特例配置的语义相反，统一回落为默认不发送', () => {
     const legacy = configFixture({
       settings: {
         typingStatus: {
@@ -361,14 +361,24 @@ describe('正在输入状态', () => {
         },
       },
     });
-    expect(legacy.service.getSettings().typingStatus).toEqual({ mode: 'off', hidden: [] });
+    expect(legacy.service.getSettings().typingStatus).toEqual({ mode: 'off', allowed: [] });
+
+    const hidden = configFixture({
+      settings: {
+        typingStatus: {
+          mode: 'all',
+          hidden: [{ accountUin: '1', accountConfigId: 'a', uid: 'u_x', name: '好友' }],
+        },
+      },
+    });
+    expect(hidden.service.getSettings().typingStatus).toEqual({ mode: 'off', allowed: [] });
 
     const broken = configFixture({
       settings: {
-        typingStatus: { mode: 'nonsense', hidden: [null, {}, { uid: 'u_y' }] },
+        typingStatus: { mode: 'nonsense', allowed: [null, {}, { uid: 'u_y' }] },
       },
     });
-    expect(broken.service.getSettings().typingStatus).toEqual({ mode: 'off', hidden: [] });
+    expect(broken.service.getSettings().typingStatus).toEqual({ mode: 'off', allowed: [] });
   });
 });
 

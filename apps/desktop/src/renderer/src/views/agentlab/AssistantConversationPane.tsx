@@ -139,20 +139,18 @@ function AssistantConversationWorkspace({
     setPanels((previous) => previous.filter((panel) => !sessionDeleted(panel.sessionId)));
   }, [sessions.data, sessions.isSuccess, sessions.isFetching, accountScope, sessionDeleted]);
   const providers = trpc.bootstrap.listAgentLabProviders.useQuery(undefined, { enabled: active });
-  const models = useMemo(
-    () =>
-      (providers.data ?? []).flatMap((provider) =>
-        provider.models
-          .filter((model) => model.capabilities.includes('chat'))
-          .map((model) => ({
-            key: `${provider.id}::${model.id}`,
-            providerId: provider.id,
-            model: model.id,
-            label: `${provider.name} · ${model.label ?? model.id}`,
-          })),
-      ),
-    [providers.data],
-  );
+  const modelConfigs = trpc.bootstrap.listAgentLabModels.useQuery(undefined, { enabled: active });
+  const models = useMemo(() => {
+    const names = new Map((providers.data ?? []).map((provider) => [provider.id, provider.name]));
+    return (modelConfigs.data ?? [])
+      .filter((model) => model.capabilities.includes('chat'))
+      .map((model) => ({
+        key: `${model.providerId}::${model.id}`,
+        providerId: model.providerId,
+        model: model.id,
+        label: `${names.get(model.providerId) ?? model.providerId} · ${model.label ?? model.id}`,
+      }));
+  }, [providers.data, modelConfigs.data]);
 
   useEffect(() => {
     const previous = previousRequest.current;

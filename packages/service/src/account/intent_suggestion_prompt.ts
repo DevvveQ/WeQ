@@ -1,8 +1,14 @@
 import type { AiImageOutcome } from '@weq/agentlab';
-import { FaceSubType, TipGroupElementType } from '@weq/codec';
+import { FaceSubType } from '@weq/codec';
 import { formatUnixTime } from '@weq/time';
 import { parseArkData, resolveArkCard } from '../common/arkCards';
 import { bundledSystemFaceText, suppliedSystemFaceText } from '../common/system_face_text';
+import {
+  decodeGrayTipXmlEntities,
+  grayTipGroupText,
+  grayTipText,
+  grayTipXmlToText,
+} from '../common/gray_tip_text';
 import { resolveUnicodeFaceGlyph } from '../common/unicodeFaceMap';
 import type { HydratedForwardMessage, RowAiHydration } from './ai_message_hydration';
 
@@ -39,9 +45,12 @@ export interface SuggestionElement {
   recallDisplayText?: unknown;
   grayTipXmlContent?: unknown;
   tipJson?: unknown;
+  grayTipPlainText?: unknown;
   groupTipType?: unknown;
+  user1Uid?: unknown;
   user1Nick?: unknown;
   user1GroupNick?: unknown;
+  user2Uid?: unknown;
   user2Nick?: unknown;
   user2GroupNick?: unknown;
   groupTipGroupName?: unknown;
@@ -108,104 +117,6 @@ const uinText = (value: unknown): string => {
   return /^[1-9]\d*$/.test(text) ? text : '';
 };
 
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, code) => {
-      const num = Number(code);
-      return Number.isInteger(num) && num > 0 && num <= 0x10ffff ? String.fromCodePoint(num) : '';
-    })
-    .replace(/&amp;/g, '&');
-}
-
-function xmlAttr(tag: string, attr: string): string {
-  const match = tag.match(new RegExp(`${attr}="([^"]*)"`));
-  return match?.[1] ? decodeXmlEntities(match[1]) : '';
-}
-
-function grayTipXmlToText(xml: string): string {
-  const gtipMatch = xml.match(/<gtip[\s>][\s\S]*?<\/gtip>/i);
-  if (!gtipMatch) return '';
-  const parts: string[] = [];
-  const nodeRe = /<(qq|nor|url|img|face)([^>]*?)(?:\/?)>/gi;
-  let match = nodeRe.exec(gtipMatch[0]);
-  while (match) {
-    const tag = match[0];
-    const kind = match[1]?.toLowerCase();
-    if (kind === 'qq') parts.push(xmlAttr(tag, 'nm') || xmlAttr(tag, 'uin') || '某人');
-    else if (kind === 'nor' || kind === 'url') parts.push(xmlAttr(tag, 'txt'));
-    else if (kind === 'face') parts.push('[表情]');
-    match = nodeRe.exec(gtipMatch[0]);
-  }
-  return parts.join('').trim();
-}
-
-function grayTipPokeJsonToText(json: string): string {
-  try {
-    const data = JSON.parse(json) as {
-      items?: Array<{ type?: string; txt?: string; uin?: string; nm?: string }>;
-    };
-    if (!Array.isArray(data.items)) return '';
-    return data.items
-      .map((item) =>
-        item.type === 'qq' || item.type === 'url'
-          ? item.nm || item.txt || item.uin || ''
-          : item.txt || '',
-      )
-      .join('')
-      .trim();
-  } catch {
-    return '';
-  }
-}
-
-function grayTipGroupText(el: SuggestionElement): string {
-  const u1 = nonempty(el.user1GroupNick) || nonempty(el.user1Nick);
-  const u2 = nonempty(el.user2GroupNick) || nonempty(el.user2Nick);
-  const groupName = nonempty(el.groupTipGroupName);
-  switch (Number(el.groupTipType)) {
-    case TipGroupElementType.KMEMBERADD:
-      return u1 ? `${u1} 加入了群聊` : '';
-    case TipGroupElementType.KDISBANDED:
-      return '该群已被群主解散';
-    case TipGroupElementType.KQUITTE:
-      return u1 ? `${u1} 已将你移出群聊` : '';
-    case TipGroupElementType.KCREATED:
-      return `${u1} 创建了群聊${groupName ? ` ${groupName}` : ''}`.trim();
-    case TipGroupElementType.KGROUPNAMEMODIFIED:
-      return `${u1} 修改群名为 ${groupName || '新群名'}`.trim();
-    case TipGroupElementType.KBLOCK:
-      return u1 ? `${u1} 将 ${u2 || '某成员'} 加入了黑名单` : '';
-    case TipGroupElementType.KUNBLOCK:
-      return u1 ? `${u1} 将 ${u2 || '某成员'} 移出了黑名单` : '';
-    case TipGroupElementType.KSHUTUP: {
-      const mute = record(el.muteInfo);
-      if (!Object.keys(mute).length) return '禁言';
-      const dur = Number(mute.duration ?? 0);
-      const op = u1 || '管理员';
-      const target = nonempty(record(mute.mutedUser).groupNick) || u2;
-      if (!target) return `${op} ${dur > 0 ? '开启' : '关闭'}了全员禁言`;
-      if (dur > 0) {
-        const days = Math.floor(dur / 86400);
-        const hours = Math.floor((dur % 86400) / 3600);
-        const minutes = Math.floor((dur % 3600) / 60);
-        const durStr = days > 0 ? `${days} 天` : hours > 0 ? `${hours} 小时` : `${minutes} 分钟`;
-        return `${target} 被 ${op} 禁言了 ${durStr}`;
-      }
-      return `${op} 结束了 ${target} 的禁言`;
-    }
-    case TipGroupElementType.KBERECYCLED:
-      return '该群因违规被回收';
-    case TipGroupElementType.KDISBANDORBERECYCLED:
-      return '该群已被解散或被回收';
-    default:
-      return '';
-  }
-}
-
 function faceDisplayText(el: SuggestionElement): string {
   const faceIdNum = Number(el.faceId);
   const hasFaceId = el.faceId !== undefined && el.faceId !== null && Number.isFinite(faceIdNum);
@@ -246,10 +157,7 @@ export function suggestionElementsToText(elements: readonly SuggestionElement[])
       const t = nonempty(el.recallDisplayText);
       if (t) parts.push(t);
     } else if (el.kind === 'grayTipPoke') {
-      const t =
-        grayTipXmlToText(nonempty(el.grayTipXmlContent)) ||
-        grayTipPokeJsonToText(nonempty(el.tipJson)) ||
-        '戳一戳';
+      const t = grayTipText(el) || '戳一戳';
       parts.push(t);
     } else if (el.kind === 'grayTipGroup') {
       parts.push(grayTipGroupText(el) || '群提示');
@@ -333,7 +241,7 @@ function extractForwardTitle(xml: string): string {
   const parts: string[] = [];
   const seen = new Set<string>();
   const add = (raw: string) => {
-    const cleaned = decodeXmlEntities(raw.replace(/<[^>]+>/g, ''))
+    const cleaned = decodeGrayTipXmlEntities(raw.replace(/<[^>]+>/g, ''))
       .replace(/\s+/g, ' ')
       .trim();
     if (cleaned && !seen.has(cleaned)) {

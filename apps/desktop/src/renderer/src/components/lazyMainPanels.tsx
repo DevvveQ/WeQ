@@ -9,6 +9,7 @@ import { DeferredSurfaceLoading } from './DeferredSurfaceLoading';
 import { surfaceLoading } from './DeferredSurfaceLoading.shared';
 import { LoadingIndicator, PanelLoading } from './LoadingIndicator';
 import { MediaPreviewShell } from './MediaPreviewShell';
+import { canDetachMediaPreview } from './mediaPreviewStore.shared';
 import { MemberProfileCardFrame } from './MemberProfileCardFrame';
 import { MessageHistorySurface } from './MessageHistorySurface';
 import { WorkspacePage } from './WorkspacePages';
@@ -148,6 +149,12 @@ export const GroupLuckyWordDialog = lazyPanel<
   () => import('./GroupLuckyWordDialog').then((m) => ({ default: m.GroupLuckyWordDialog })),
   surfaceLoading('群幸运词', { presentation: 'sidecar' }),
 );
+export const FriendLuckyWordDialog = lazyPanel<
+  ComponentProps<typeof import('./FriendLuckyWordDialog').default>
+>(
+  () => import('./FriendLuckyWordDialog').then((m) => ({ default: m.default })),
+  surfaceLoading('私聊幸运词', { presentation: 'sidecar' }),
+);
 function ProfileLoading({
   onClose,
   anchor,
@@ -244,6 +251,7 @@ export function GroupTodos(props: ComponentProps<typeof GroupTodosContent>) {
 export const MediaPreview = lazyPanel<ComponentProps<typeof import('./MediaPreview').MediaPreview>>(
   () => import('./MediaPreview').then((m) => ({ default: m.MediaPreview })),
   ({ active, items, initialKey, initialIndex, label, ownerDocument, onClose }) => {
+    if (canDetachMediaPreview()) return null;
     const item =
       initialKey === undefined
         ? items[initialIndex ?? 0]
@@ -345,6 +353,13 @@ export const GroupEssenceDialog = lazyPanel<
   () => import('./GroupEssenceDialog').then((m) => ({ default: m.GroupEssenceDialog })),
   (props) => <GroupFeatureLoading {...props} feature="essence" />,
 );
+export const GroupEventsDialog = lazyPanel<
+  ComponentProps<typeof import('./GroupEventsDialog').GroupEventsDialog>
+>(
+  () => import('./GroupEventsDialog').then((m) => ({ default: m.GroupEventsDialog })),
+  (props) => <GroupFeatureLoading {...props} feature="leftMembers" />,
+);
+
 export const GroupLeftMembersDialog = lazyPanel<
   ComponentProps<typeof import('./GroupLeftMembersDialog').GroupLeftMembersDialog>
 >(

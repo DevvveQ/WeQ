@@ -10,7 +10,7 @@ vi.mock('../src/renderer/src/components/MediaPreview', async () => {
   await fixture.pending;
   const { createElement } = await import('react');
   return {
-    MediaPreview: ({ onClose }: { onClose: () => void }) =>
+    MediaPreviewContent: ({ onClose }: { onClose: () => void }) =>
       createElement('button', { onClick: onClose }, '合成媒体预览'),
   };
 });

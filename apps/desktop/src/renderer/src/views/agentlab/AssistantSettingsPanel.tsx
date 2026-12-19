@@ -307,7 +307,7 @@ function AssistantSettingsFields({
             <ConversationModelSettings
               feature="assistant"
               model={data.model ?? { useDefault: true }}
-              effort={data.reasoningEffort ?? 'off'}
+              effort={data.reasoningEffort ?? ''}
               disabled={saving}
               onModelChange={(model) => void save({ model }).catch(() => {})}
               onEffortChange={(reasoningEffort) => void save({ reasoningEffort }).catch(() => {})}

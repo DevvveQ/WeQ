@@ -4,6 +4,10 @@ import {
   saveAccountRecords,
   sharedAccountRecords,
 } from './clientPreferences';
+export type GroupTodoState = 'active' | 'completed';
+
+export const GROUP_TODO_HISTORY_CHANGED = 'weq-group-todo-history-changed';
+
 export interface GroupTodoRecord {
   sequence: string;
   sourceId?: string;
@@ -45,6 +49,29 @@ export function mergeGroupTodoHistory(
       });
   }
   return [...rows.values()];
+}
+
+/** 按消息序号汇总待办状态；同序号同时存在完成记录与未完成快照时，仅较新的未完成快照覆盖完成态。 */
+export function groupTodoStates(rows: readonly GroupTodoRecord[]): Record<string, GroupTodoState> {
+  const picked = new Map<string, GroupTodoRecord>();
+  for (const row of rows) {
+    if (!row.sequence) continue;
+    const prev = picked.get(row.sequence);
+    if (!prev) {
+      picked.set(row.sequence, row);
+      continue;
+    }
+    if (prev.completed && !row.completed) {
+      if ((row.updatedAt ?? 0) > (prev.updatedAt ?? 0)) picked.set(row.sequence, row);
+    } else if (!prev.completed && row.completed) {
+      if ((prev.updatedAt ?? 0) <= (row.updatedAt ?? 0)) picked.set(row.sequence, row);
+    } else if ((row.updatedAt ?? 0) >= (prev.updatedAt ?? 0)) {
+      picked.set(row.sequence, row);
+    }
+  }
+  return Object.fromEntries(
+    [...picked.entries()].map(([seq, row]) => [seq, row.completed ? 'completed' : 'active']),
+  );
 }
 
 export function groupTodoHistoryKey(uin: string, configId: string, groupId: number): string {
@@ -98,7 +125,12 @@ export function saveGroupTodoHistory(
   rows: readonly GroupTodoRecord[],
   storage: Pick<Storage, 'setItem'> = localStorage,
 ): void {
-  if (key) storage.setItem(key, JSON.stringify(rows.filter((row) => row.completed)));
+  if (key) {
+    storage.setItem(key, JSON.stringify(rows.filter((row) => row.completed)));
+    if (typeof window !== 'undefined' && storage === globalThis.localStorage) {
+      window.dispatchEvent(new Event(GROUP_TODO_HISTORY_CHANGED));
+    }
+  }
   if (key && accountBinding()) {
     const [uin, configId, groupId] = JSON.parse(key.slice('weq:completed-group-todos:v1:'.length));
     const binding = accountBinding()!;

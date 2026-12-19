@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { expect, it, vi } from 'vitest';
 import { Storage } from 'happy-dom';
 import { forwardRecordToWire } from '../src/main/ipc/serde';

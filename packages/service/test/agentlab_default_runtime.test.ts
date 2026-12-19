@@ -31,10 +31,16 @@ it('真实克隆运行时在默认向量模型更换后拒绝混用旧索引，�
     vendor: 'custom',
     baseUrl: 'https://synthetic.invalid',
     apiKey: 'synthetic',
-    models: [
-      { id: 'first', capabilities: ['chat', 'embedding'] },
-      { id: 'second', capabilities: ['chat', 'embedding'] },
-    ],
+  });
+  config.saveModel({
+    providerId: 'synthetic',
+    id: 'first',
+    capabilities: ['chat', 'embedding'],
+  });
+  config.saveModel({
+    providerId: 'synthetic',
+    id: 'second',
+    capabilities: ['chat', 'embedding'],
   });
   config.setDefaultModel({ providerId: 'synthetic', model: 'first' });
   config.setDefaultEmbeddingModel({ providerId: 'synthetic', model: 'first' });

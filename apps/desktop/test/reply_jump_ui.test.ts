@@ -61,6 +61,8 @@ function mount({
   media = 'pic',
   quoted = true,
   seq = 42,
+  originalMsgId = '',
+  origMsgTime = 1700000000 as number | undefined,
   previewElements = [media],
   imageData = {} as Record<string, unknown>,
   bodyImage = false,
@@ -85,7 +87,8 @@ function mount({
               decodeElement({ elementType: ElementType.REPLY, replyTextSummary }),
             ])[0]?.data,
             origMsgSeq: seq,
-            origMsgTime: 1700000000,
+            origMsgId: originalMsgId,
+            ...(origMsgTime !== undefined ? { origMsgTime } : {}),
             origElements: previewElements.map((type) =>
               type === 'text' ? { type, data: { textContent: '图文说明' } } : { ...preview, type },
             ),
@@ -158,6 +161,18 @@ it.each([
 ])('引用优先显示已有正文，缺正文时显示 QQ 摘要', ({ previewElements, expected }) => {
   const { host } = mount({ previewElements, replyTextSummary: ' QQ 保存的原文摘要 ' });
   expect(host.querySelector('.qq-reply-quote-body')?.textContent).toBe(expected);
+});
+
+it('引用原文有有效时间时展示时间与完整提示，缺时间时不回退宿主消息时间', () => {
+  const withTime = mount({ origMsgTime: 1700000000 });
+  const timeEl = withTime.host.querySelector<HTMLTimeElement>('.qq-reply-quote-time');
+  expect(timeEl).not.toBeNull();
+  expect(timeEl?.textContent).toBe('2023-11-15 06:13');
+  expect(timeEl?.getAttribute('title')).toBe('2023-11-15 06:13:20');
+  expect(timeEl?.getAttribute('datetime')).toBe('2023-11-14T22:13:20.000Z');
+
+  const withoutTime = mount({ origMsgTime: 0 });
+  expect(withoutTime.host.querySelector('.qq-reply-quote-time')).toBeNull();
 });
 
 it.each(['.qq-reply-quote-arrow', '.qq-reply-quote-sender'])(
@@ -285,6 +300,69 @@ it.each([
   expect(f.jump).toHaveBeenCalledOnce();
 });
 
+it('引用文件图片复用本机缩略图与原文件保存，不触发引用跳转', () => {
+  const f = mount({
+    media: 'file',
+    originalMsgId: '123456',
+    imageData: {
+      fileToken: 'fixture-file',
+      fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    },
+  });
+  const image = f.host.querySelector<HTMLImageElement>('.qq-reply-preview-media img')!;
+  expect(new URL(image.src).searchParams.get('path')).toContain('sample_750.jpg');
+  openLoadedImage(image);
+  expect(f.jump).not.toHaveBeenCalled();
+  expect(gallery).toHaveBeenCalledOnce();
+  expect(gallery.mock.calls[0]?.[0]).toMatchObject({
+    items: [
+      {
+        kind: 'image',
+        saveLabel: '保存原文件',
+        saveSource: { kind: 'chat-file', msgId: '123456' },
+      },
+    ],
+  });
+});
+it('引用文件图片没有本机缩略图时只用准确原消息补取，缺原消息保留文件文字', () => {
+  const f = mount({
+    media: 'file',
+    originalMsgId: '123456',
+    imageData: { fileToken: 'fixture-file' },
+  });
+  const image = f.host.querySelector<HTMLImageElement>('.qq-reply-preview-media img')!;
+  const url = new URL(image.src);
+  expect(url.hostname).toBe('filethumb');
+  expect(url.searchParams.get('msgId')).toBe('123456');
+  expect(url.searchParams.get('token')).toBe('fixture-file');
+  const missing = mount({ media: 'file', imageData: { fileToken: 'fixture-file' } });
+  expect(missing.host.querySelector('.qq-reply-preview-media img')).toBeNull();
+  expect(missing.host.querySelector('.qq-reply-quote-body')?.textContent).toContain(
+    '[文件] synthetic.png',
+  );
+  act(() => missing.host.querySelector<HTMLElement>('.qq-reply-quote-body > span')!.click());
+  expect(missing.jump).toHaveBeenCalledOnce();
+});
+it('引用文件图片失败后保留文字，点击文字仍可定位原消息', () => {
+  const f = mount({
+    media: 'file',
+    originalMsgId: '123456',
+    imageData: {
+      fileToken: 'fixture-file',
+      fileThumbLocalPath: '::NTOSFull::/synthetic/thumb.jpg',
+    },
+  });
+  const image = f.host.querySelector<HTMLImageElement>('.qq-reply-preview-media img')!;
+  act(() => image.dispatchEvent(new Event('error')));
+  const fetched = f.host.querySelector<HTMLImageElement>('.qq-reply-preview-media img')!;
+  act(() => fetched.dispatchEvent(new Event('error')));
+  expect(f.host.querySelector('.qq-reply-preview-media img')).toBeNull();
+  expect(f.host.querySelector('.qq-reply-quote-body')?.textContent).toContain(
+    '[文件] synthetic.png',
+  );
+  act(() => f.host.querySelector<HTMLElement>('.qq-reply-preview-media span')!.click());
+  expect(f.jump).toHaveBeenCalledOnce();
+});
 it('引用闪照可打开自身预览，不触发原消息跳转', () => {
   const f = mount({ imageData: { fileToken: '/10001-2-ABC', isFlash: true } });
   act(() => f.host.querySelector<HTMLButtonElement>('.qq-flash-cover')!.click());

@@ -26,7 +26,14 @@
  * codec's ChatType enum. Everything is assembled into `RecentContact`.
  */
 
-import { ProtoMsg, decodePreviewElement, enumName, ChatType } from '@weq/codec';
+import {
+  ProtoMsg,
+  decodePreviewElement,
+  enumName,
+  ChatType,
+  classifyChatType,
+  isAntiRecallInterceptTipPreview,
+} from '@weq/codec';
 import type { Element, PreviewElement } from '@weq/codec';
 import { sanitizeBytes } from '@weq/codec/raw';
 import { RecentContactBody } from '@weq/codec/proto/msg/40051';
@@ -155,6 +162,7 @@ export class RecentContactDb {
   private previewBytes = 0;
   private canPackWatermarks = true;
   private watermarkRanges?: string;
+  private watermarkBlockSize = WATERMARK_BLOCK_SIZE;
   private watermarkBlocks = new Map<string, WatermarkBlock>();
   private watermarks: readonly RecentContactSeq[] = [];
   private uidMappingTable?: Promise<boolean>;
@@ -181,9 +189,10 @@ export class RecentContactDb {
         LIMIT ? OFFSET ?`,
       [BigInt(limit), BigInt(offset)],
     );
-    return rows.map((row) =>
+    const contacts = rows.map((row) =>
       rowToRecentContact(row, opts.summaryOnly ? null : this.previewFor(row)),
     );
+    return opts.summaryOnly ? contacts : this.resolveInterceptedPreviews(contacts);
   }
 
   /** Total rows visible to {@link getRecentContact} (same exclusion rules). */
@@ -256,7 +265,7 @@ export class RecentContactDb {
           const rows = await this.qq.query(sql, [ranges]);
           if (rows.every((row) => Number(row[2]) === 0)) {
             // 穿过旧边界的新会话仍立即可见；某个范围变大时，下一轮重新划分。
-            this.watermarkRanges = rows.some((row) => Number(row[3]) > WATERMARK_BLOCK_SIZE * 4)
+            this.watermarkRanges = rows.some((row) => Number(row[3]) > this.watermarkBlockSize * 4)
               ? undefined
               : ranges;
             return this.unpackWatermarks(rows);
@@ -266,7 +275,9 @@ export class RecentContactDb {
         // 旧 SQLite 或不支持 rowid 的备份表仍走逐行读取。
         if (
           !(error instanceof Error) ||
-          !/no such column: rowid|near "ORDER": syntax error/i.test(error.message)
+          !/no such column: rowid|near "ORDER": syntax error|no such function: row_number|near "\(": syntax error|near "OVER": syntax error/i.test(
+            error.message,
+          )
         )
           throw error;
       }
@@ -288,15 +299,30 @@ export class RecentContactDb {
       'SELECT rowid FROM recent_contact_v3_table ORDER BY rowid LIMIT ?',
       [limit + 1],
     );
-    if (
-      keys.length > limit ||
-      keys.some(([key]) => typeof key !== 'bigint' && typeof key !== 'number')
-    )
-      return undefined;
+    if (keys.some(([key]) => typeof key !== 'bigint' && typeof key !== 'number')) return undefined;
     const ranges: Array<[string, string]> = [];
     let first = MIN_SQLITE_ROWID;
-    for (let i = WATERMARK_BLOCK_SIZE; i < keys.length; i += WATERMARK_BLOCK_SIZE) {
-      const next = toBigint(keys[i]?.[0]);
+    let stride = WATERMARK_BLOCK_SIZE;
+    let boundaries = keys.slice(stride).filter((_, index) => index % stride === 0);
+    if (keys.length > limit) {
+      const count = toBigint(
+        (await this.qq.query('SELECT COUNT(*) FROM recent_contact_v3_table'))[0]?.[0],
+      );
+      stride = Math.max(
+        stride,
+        Number((count + BigInt(WATERMARK_BLOCK_LIMIT) - 1n) / BigInt(WATERMARK_BLOCK_LIMIT)),
+      );
+      boundaries = await this.qq.query(
+        `SELECT rowid FROM (
+           SELECT rowid, row_number() OVER (ORDER BY rowid) AS n FROM recent_contact_v3_table
+         ) WHERE n>1 AND (n-1)%?=0 ORDER BY n`,
+        [stride],
+      );
+    }
+    this.watermarkBlockSize = stride;
+    for (const [key] of boundaries) {
+      if (typeof key !== 'bigint' && typeof key !== 'number') return undefined;
+      const next = toBigint(key);
       ranges.push([String(first), String(next - 1n)]);
       first = next;
     }
@@ -555,9 +581,114 @@ export class RecentContactDb {
         ORDER BY "40050" DESC`,
       unique,
     );
-    return rows.map((row) =>
+    const contacts = rows.map((row) =>
       rowToRecentContact(row, opts.summaryOnly ? null : this.previewFor(row)),
     );
+    return opts.summaryOnly ? contacts : this.resolveInterceptedPreviews(contacts);
+  }
+
+  private async resolveInterceptedPreviews(contacts: RecentContact[]): Promise<RecentContact[]> {
+    const indices: number[] = [];
+    for (let i = 0; i < contacts.length; i++) {
+      if (isAntiRecallInterceptTipPreview(contacts[i]?.preview)) indices.push(i);
+    }
+    if (!indices.length) return contacts;
+    const next = [...contacts];
+    for (const index of indices) {
+      const recovered = await this.recoverInterceptedPreview(contacts[index]!);
+      if (recovered) next[index] = recovered;
+    }
+    return next;
+  }
+
+  private async recoverInterceptedPreview(contact: RecentContact): Promise<RecentContact | null> {
+    if (!contact.targetUid || contact.msgSeq <= 0n) return null;
+    const kind = classifyChatType(contact.chatType);
+    const spec =
+      kind === 'group'
+        ? {
+            table: 'group_msg_table',
+            filterCol: '40027',
+            tableKind: 'group',
+            filterValue: /^\d+$/.test(contact.targetUid)
+              ? BigInt(contact.targetUid)
+              : contact.targetUid,
+          }
+        : kind === 'direct'
+          ? {
+              table: 'c2c_msg_table',
+              filterCol: '40021',
+              tableKind: 'c2c',
+              filterValue: contact.targetUid,
+            }
+          : kind === 'dataline'
+            ? {
+                table: 'dataline_msg_table',
+                filterCol: '40021',
+                tableKind: 'dataline',
+                filterValue: contact.targetUid,
+              }
+            : null;
+    if (!spec) return null;
+
+    let logRow: SqlRow | undefined;
+    try {
+      const logs = await this.qq.query(
+        `SELECT msgid, sender_uid, orig_body FROM weq_recall_log
+          WHERE table_kind = ? AND conv = ? AND orig_seq = ?
+          ORDER BY recall_ts DESC, msgid DESC LIMIT 1`,
+        [spec.tableKind, contact.targetUid, contact.msgSeq],
+      );
+      logRow = logs[0];
+    } catch (error) {
+      if (!(error instanceof Error) || !/no such table/i.test(error.message)) throw error;
+    }
+
+    let msgRow: SqlRow | undefined;
+    if (logRow && logRow[0] != null) {
+      const msgRows = await this.qq.query(
+        `SELECT "40020","40090","40093","40011","40012","40800" FROM ${spec.table}
+          WHERE "40001" = ? LIMIT 1`,
+        [toBigint(logRow[0])],
+      );
+      msgRow = msgRows[0];
+    }
+
+    let preview = this.buildRecoveredPreview(logRow?.[2], msgRow);
+    if (!preview && (!logRow || logRow[0] == null)) {
+      const fallbackRows = await this.qq.query(
+        `SELECT "40020","40090","40093","40011","40012","40800" FROM ${spec.table}
+          WHERE "${spec.filterCol}" = ? AND "40003" = ?
+            AND NOT (COALESCE("40011", -1) = 5 AND COALESCE("40012", -1) = 17)
+          ORDER BY "40001" DESC LIMIT 1`,
+        [spec.filterValue, contact.msgSeq],
+      );
+      msgRow = fallbackRows[0];
+      preview = this.buildRecoveredPreview(undefined, msgRow);
+    }
+    if (!preview) return null;
+
+    return {
+      ...contact,
+      senderUid: toStr(logRow?.[1]) || toStr(msgRow?.[0]) || contact.senderUid,
+      senderDisplayName: toStr(msgRow?.[1]) || contact.senderDisplayName,
+      senderNick: toStr(msgRow?.[2]) || contact.senderNick,
+      preview,
+    };
+  }
+
+  private buildRecoveredPreview(
+    origBody: SqlValue | undefined,
+    msgRow: SqlRow | undefined,
+  ): RecentContact['preview'] {
+    const blob = origBody instanceof Uint8Array && origBody.byteLength > 0 ? origBody : msgRow?.[5];
+    if (!(blob instanceof Uint8Array) || blob.byteLength === 0) return null;
+    const elements = decodeBody(blob, msgRow?.[3], msgRow?.[4]).map(elementToPreview);
+    const primary = pickPreviewElement(elements);
+    if (!primary || primary.kind === 'grayTipRevoke') return null;
+    const preview = { ...primary, previewElements: elements };
+    if (isAntiRecallInterceptTipPreview(preview)) return null;
+    return { ...preview, recalled: true };
   }
 
   private evictPreview(key: string): void {
@@ -690,6 +821,25 @@ function decodePreview(blob: SqlValue | undefined): RecentContact['preview'] {
     console.error(`[RecentContactDb] failed to decode 40051 preview:`, e);
     return null;
   }
+}
+
+function elementToPreview(el: Element): PreviewElement {
+  const rec = el as unknown as Record<string, unknown>;
+  const kind = el.kind === 'at' ? 'text' : el.kind;
+  const displayText =
+    typeof rec.displayText === 'string' && rec.displayText
+      ? rec.displayText
+      : typeof rec.faceText === 'string'
+        ? rec.faceText
+        : undefined;
+  return {
+    ...el,
+    kind,
+    ...(displayText !== undefined ? { displayText } : {}),
+    ...(rec.markdownContent !== undefined && rec.markdownContent49099 === undefined
+      ? { markdownContent49099: rec.markdownContent }
+      : {}),
+  } as PreviewElement;
 }
 
 /**

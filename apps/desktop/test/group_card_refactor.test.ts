@@ -35,7 +35,11 @@ vi.mock('../src/renderer/src/components/groupProfile/GroupCardMemberList', () =>
   GroupCardMemberList: ({ kind, conversation, onClose, onOpenMember }) =>
     h(
       'div',
-      { role: 'dialog', 'aria-label': kind === 'members' ? '群成员' : '群内好友' },
+      {
+        role: 'dialog',
+        'aria-label':
+          kind === 'members' ? '群成员' : kind === 'nonfriends' ? '非好友成员' : '群内好友',
+      },
       h(
         'button',
         { onClick: () => onOpenMember(conversation.members[0], { x: 10, y: 10 }) },
@@ -153,7 +157,13 @@ it('名片首屏保留本地身份，公告／入群问题／扩展指标不进�
   const labels = [...host.querySelectorAll('.weq-profile-data-label')].map(
     (node) => node.textContent,
   );
-  expect(labels.slice(-4)).toEqual(['群容量', '群成员数', '群内好友数', '在本群添加的好友数']);
+  expect(labels.slice(-5)).toEqual([
+    '群容量',
+    '群成员数',
+    '群内好友数',
+    '群内非好友数',
+    '在本群添加的好友数',
+  ]);
   act(() => (host.querySelector('[aria-label="查看群成员列表"]') as HTMLButtonElement).click());
   act(() => (host.querySelector('[aria-label="群成员"] button') as HTMLButtonElement).click());
   expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(3);
@@ -191,6 +201,11 @@ it('短简介不显示展开，成员和好友数量打开旁侧名单而不关�
   );
   act(() => (host.querySelector('[aria-label="查看群内好友列表"]') as HTMLButtonElement).click());
   expect(host.querySelector('[aria-label="群内好友"]')).not.toBeNull();
+  act(() =>
+    (host.querySelector('[aria-label="群内好友"] button:last-child') as HTMLButtonElement).click(),
+  );
+  act(() => (host.querySelector('[aria-label="查看群内非好友列表"]') as HTMLButtonElement).click());
+  expect(host.querySelector('[aria-label="非好友成员"]')).not.toBeNull();
   expect(navigate).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
 });

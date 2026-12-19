@@ -345,6 +345,42 @@ describe('页内防撤回摘要与按需工具', () => {
       f.dispose();
     }
   });
+  it('数据库模式下可关闭本人自撤的拦截，切换时立即重写触发器', async () => {
+    fixture.status = {
+      ...fixture.status,
+      method: 'database',
+      triggerRevision: 7,
+      exemptSelfRecall: false,
+    };
+    const f = mount();
+    try {
+      const toggle = f.host.querySelector<HTMLButtonElement>(
+        '[aria-label="不拦截自己撤回的消息"]',
+      )!;
+      expect(toggle).not.toBeNull();
+      expect(f.host.textContent).toContain('仅影响你本人撤回自己发出的消息');
+      fixture.saves.mockResolvedValueOnce({ ...fixture.status, exemptSelfRecall: true });
+      await act(async () => toggle.click());
+      expect(fixture.saves).toHaveBeenCalledWith('applyTriggers', {
+        action: 'install',
+        exemptSelfRecall: true,
+        expectedRevision: 7,
+        expectedAccountUin: 'synthetic',
+        expectedAccountConfigId: 'live',
+      });
+    } finally {
+      f.dispose();
+    }
+  });
+  it('非数据库模式不显示「不拦截自己撤回的消息」', () => {
+    fixture.status = { ...fixture.status, method: 'weq' };
+    const f = mount();
+    try {
+      expect(f.host.querySelector('[aria-label="不拦截自己撤回的消息"]')).toBeNull();
+    } finally {
+      f.dispose();
+    }
+  });
   it('目录和详情在同一模态切换，返回保留目录，Escape 关闭后归还焦点与设置草稿', () => {
     const f = mount();
     try {
@@ -405,7 +441,7 @@ describe('页内防撤回摘要与按需工具', () => {
       f.dispose();
     }
   });
-  it('防撤回未配置提醒范围时默认为空，点击选择提醒会话接入统一范围设置', async () => {
+  it('防撤回未配置提醒范围时默认指定会话空名单，点击选择提醒会话接入统一范围设置', async () => {
     fixture.status = { ...fixture.status, notifyTargets: [] };
     const f = mount();
     try {
@@ -419,19 +455,15 @@ describe('页内防撤回摘要与按需工具', () => {
       )!;
       expect(selectedMode.getAttribute('aria-checked')).toBe('true');
       expect(modal.querySelector('.weq-exp-row')?.getAttribute('aria-pressed')).toBe('false');
-      const allMode = [...modal.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
-        (button) => button.textContent === '全部适用会话',
-      )!;
-      act(() => allMode.click());
       await act(async () => click('保存选择'));
       expect(fixture.saves).toHaveBeenCalledWith('accountPatch', {
         expectedAccountUin: 'synthetic',
         expectedAccountConfigId: 'live',
         namespace: 'notifications',
         seed: false,
-        values: { recall: { mode: 'all', targets: [] } },
+        values: { recall: { mode: 'selected', targets: [] } },
       });
-      expect(f.host.textContent).toContain('当前提醒范围为「全部适用会话」。');
+      expect(f.host.textContent).toContain('未选择会话时不会发送撤回提醒。');
       expect(fixture.status.notifyEnabled).toBe(true);
     } finally {
       f.dispose();

@@ -35,6 +35,7 @@ export const CACHE_DETAILS: Readonly<Record<string, Detail>> = {
   gift: { label: '群礼物图片缓存', category: 'media' },
   qqshow: { label: 'QQ 秀资源缓存', category: 'dress' },
   redpack: { label: '红包封面缓存', category: 'dress' },
+  onlinestatus: { label: '在线状态图标缓存', category: 'media' },
   dress_shared: { label: '共享装扮资源缓存', category: 'dress' },
 };
 
@@ -211,7 +212,8 @@ const BUSINESS_DETAILS: Readonly<Record<string, Detail>> = {
   contacts: {
     label: '联系人信息缓存',
     category: 'account-data',
-    confirmation: '将删除已记录的昵称、备注和群资料变更历史。当前联系人和群仍可继续查看。',
+    confirmation:
+      '将删除已记录的联系人与群资料变更历史，以及退群成员名片回读和离线回退数据。当前联系人和群仍可继续查看。',
     exitOnly: true,
   },
   'conversation-calendar': {

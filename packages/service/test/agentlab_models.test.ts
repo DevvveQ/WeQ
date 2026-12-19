@@ -75,6 +75,7 @@ describe('parseModelList', () => {
       chat: 'unknown',
       embedding: 'unknown',
       vision: 'unknown',
+      image: 'unknown',
     });
   });
 

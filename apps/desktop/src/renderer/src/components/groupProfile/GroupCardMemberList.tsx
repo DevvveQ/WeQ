@@ -15,12 +15,13 @@ import { client } from '../../trpc/client';
 import { Modal } from '../Dialog';
 import { NumericText } from '../NumericText';
 import { ContactInlineError } from '../contactProfile/ContactRow';
+import type { GroupMemberRelationshipFilter } from '../../../../shared/group_member_order';
 import { GroupRosterPanel } from './GroupRosterPanel';
 
 type MemberListProps = {
   conversation: GroupConversation;
   ownerUid?: string;
-  kind: 'members' | 'friends' | 'addedFriends';
+  kind: 'members' | 'friends' | 'nonfriends' | 'addedFriends';
   includedUids?: ReadonlySet<string>;
   anchor: HTMLElement;
   onClose: () => void;
@@ -28,7 +29,7 @@ type MemberListProps = {
 };
 
 export function GroupCardMemberList(props: MemberListProps) {
-  if (props.kind === 'members' && !props.conversation.generated)
+  if (props.kind !== 'addedFriends' && !props.conversation.generated)
     return <GroupCardRoster {...props} />;
   return <ScopedMemberList {...props} />;
 }
@@ -36,12 +37,19 @@ export function GroupCardMemberList(props: MemberListProps) {
 function GroupCardRoster({
   conversation,
   ownerUid,
+  kind,
   anchor,
   onClose,
   onOpenMember,
 }: MemberListProps) {
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const titleId = useId();
+  const initialRelationship: GroupMemberRelationshipFilter =
+    kind === 'friends' ? 'friend' : kind === 'nonfriends' ? 'nonfriend' : 'all';
+  const [relationship, setRelationship] =
+    useState<GroupMemberRelationshipFilter>(initialRelationship);
+  const title =
+    relationship === 'friend' ? '群内好友' : relationship === 'nonfriend' ? '非好友成员' : '群成员';
   useEffect(
     () => () => {
       if (anchor.isConnected) anchor.focus({ preventScroll: true });
@@ -54,7 +62,7 @@ function GroupCardRoster({
       anchor={anchor}
       anchorPlacement="side"
       labelledBy={titleId}
-      title="群成员"
+      title={title}
       className="weq-group-card-member-list weq-group-card-roster"
       onClose={onClose}
     >
@@ -65,6 +73,8 @@ function GroupCardRoster({
         autoFocusSearch
         conversation={conversation}
         ownerUid={ownerUid}
+        relationship={relationship}
+        onRelationshipChange={setRelationship}
         onClose={onClose}
         onOpenMember={onOpenMember}
         getMemberChatShortcut={(member) => {
@@ -104,7 +114,13 @@ function ScopedMemberList({
   const titleId = useId();
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const title =
-    kind === 'addedFriends' ? '在本群添加的好友' : kind === 'friends' ? '群内好友' : '群成员';
+    kind === 'addedFriends'
+      ? '在本群添加的好友'
+      : kind === 'friends'
+        ? '群内好友'
+        : kind === 'nonfriends'
+          ? '非好友成员'
+          : '群成员';
   const { active, binding, key } = useGroupReadScope();
   const directory = useContext(RelationshipDirectoryContext);
   const friendsReady =

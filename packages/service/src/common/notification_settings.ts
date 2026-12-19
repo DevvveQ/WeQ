@@ -12,38 +12,42 @@ export const NOTIFICATION_GROUPS = [
   {
     id: 'activity',
     label: '其他通知',
-    events: ['recall', 'poke', 'inputStatus', 'contact', 'mail'],
+    events: ['recall', 'poke', 'reaction', 'inputStatus', 'contact', 'mail'],
   },
   {
-    id: 'app',
-    label: '应用与任务',
+    id: 'appStatus',
+    label: '应用与状态',
     events: [
-      'progress',
-      'taskComplete',
-      'taskFailure',
-      'update',
       'officialAnnouncement',
-      'connection',
-      'runtime',
-      'databaseDamage',
       'request',
+      'databaseDamage',
+      'connection',
+      'update',
+      'runtime',
       'dataSaver',
-      'success',
-      'failure',
     ],
   },
+  {
+    id: 'taskFeedback',
+    label: '任务与反馈',
+    events: ['taskFailure', 'progress', 'taskComplete', 'success', 'failure'],
+  },
 ] as const;
+export type NotificationGroupId = (typeof NOTIFICATION_GROUPS)[number]['id'];
 export type NotificationEvent = (typeof NOTIFICATION_GROUPS)[number]['events'][number];
 export type NotificationChannel = 'banner' | 'system';
 export type NotificationEvents = Record<NotificationEvent, Record<NotificationChannel, boolean>>;
 export type NotificationEventOverrides = Partial<
   Record<NotificationEvent, Partial<Record<NotificationChannel, boolean>>>
 >;
+export const PRESET_NOTIFICATION_EVENTS: readonly NotificationEvent[] = NOTIFICATION_GROUPS.filter(
+  (group) => group.id === 'ordinary' || group.id === 'important' || group.id === 'activity',
+).flatMap((group) => [...group.events]);
 export function supportsNotificationChannel(
-  event: NotificationEvent,
-  channel: NotificationChannel,
+  _event: NotificationEvent,
+  _channel: NotificationChannel,
 ) {
-  return event !== 'officialAnnouncement' || channel === 'banner';
+  return true;
 }
 export function mergeNotificationEventOverrides(
   before: unknown,
@@ -76,6 +80,7 @@ export const NOTIFICATION_LABELS: Record<NotificationEvent, string> = {
   keyword: '群关键词',
   recall: '撤回提醒',
   poke: '戳一戳',
+  reaction: '表情回应',
   inputStatus: '输入状态通知',
   contact: '联系人与群通知',
   mail: '新邮件',
@@ -105,6 +110,7 @@ const BANNER_DISABLED_DEFAULTS = new Set<NotificationEvent>([
   'keyword',
   'recall',
   'poke',
+  'reaction',
   'inputStatus',
   'contact',
   'mail',
@@ -118,12 +124,13 @@ const SYSTEM_DEFAULTS = new Set<NotificationEvent>([
   'mentionAll',
   'replyMe',
   'keyword',
-  'recall',
-  'poke',
   'contact',
   'mail',
-  'taskFailure',
+  'officialAnnouncement',
   'request',
+  'databaseDamage',
+  'connection',
+  'taskFailure',
 ]);
 export const DEFAULT_NOTIFICATION_EVENTS = Object.fromEntries(
   NOTIFICATION_EVENTS.map((event) => [
@@ -155,8 +162,10 @@ export function normalizeNotificationEvents(
     result.recall.system = legacy.recallNotifications;
   if (typeof legacy.restrictedModeBannerEnabled === 'boolean')
     result.runtime.banner = legacy.restrictedModeBannerEnabled;
-  if (typeof legacy.suppressDbDamageReminder === 'boolean')
+  if (typeof legacy.suppressDbDamageReminder === 'boolean') {
     result.databaseDamage.banner = !legacy.suppressDbDamageReminder;
+    if (legacy.suppressDbDamageReminder) result.databaseDamage.system = false;
+  }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
   for (const event of NOTIFICATION_EVENTS) {
     const value: unknown = Reflect.get(raw, event);
@@ -190,13 +199,16 @@ export const SCOPED_NOTIFICATION_EVENTS = [
   'keyword',
   'recall',
   'poke',
+  'reaction',
   'inputStatus',
 ] as const;
 export type ScopedNotificationEvent = (typeof SCOPED_NOTIFICATION_EVENTS)[number];
 export const GROUP_ONLY_NOTIFICATION_EVENTS: ReadonlySet<ScopedNotificationEvent> = new Set([
+  'mentionMe',
   'mentionAll',
   'replyMe',
   'keyword',
+  'reaction',
 ]);
 export const C2C_ONLY_NOTIFICATION_EVENTS: ReadonlySet<ScopedNotificationEvent> = new Set([
   'inputStatus',

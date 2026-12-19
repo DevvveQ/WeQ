@@ -29,15 +29,22 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getDevelopmentFeatures: { useQuery: () => ({ data: { dressTools: false } }) },
       getSettings: { useQuery: () => ({ data: undefined }) },
       listAgentLabProviders: {
+        useQuery: () => ({ data: [{ id: 'synthetic', name: '合成提供方' }] }),
+      },
+      listAgentLabModels: {
         useQuery: () => ({
           data: [
             {
-              id: 'synthetic',
-              name: '合成提供方',
-              models: [
-                { id: 'model-a', capabilities: ['chat'] },
-                { id: 'model-b', capabilities: ['chat'] },
-              ],
+              providerId: 'synthetic',
+              id: 'model-a',
+              capabilities: ['chat'],
+              thinking: { mode: 'reasoning_effort', levels: ['low', 'medium'] },
+            },
+            {
+              providerId: 'synthetic',
+              id: 'model-b',
+              capabilities: ['chat'],
+              thinking: { mode: 'reasoning_effort', levels: ['low', 'medium'] },
             },
           ],
         }),

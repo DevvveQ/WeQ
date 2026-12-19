@@ -171,7 +171,7 @@ export class ProfileService {
     );
   }
 
-  /** 导出选择器读取完整好友目录，不截断为亲密度榜前若干名。 */
+  /** 导出选择器读取完整好友目录，不截断为密友值榜前若干名。 */
   async listExportFriends() {
     const buddies = await this.listBuddies();
     const names = new Map<string, string>();
@@ -331,7 +331,7 @@ export class ProfileService {
 
   /**
    * List all friends ordered by intimacy (高→低), paginated. Single query —
-   * backs the "好友亲密度排行" lightbox, which infinite-scrolls.
+   * backs the "好友密友值排行" lightbox, which infinite-scrolls.
    */
   async listFriendsByIntimacy(
     limit = 100,

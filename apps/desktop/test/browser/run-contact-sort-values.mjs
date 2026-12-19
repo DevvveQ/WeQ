@@ -103,7 +103,7 @@ try {
   await chooseDirectorySortDirection(groups, '大的在前');
   assert.deepEqual(await details(groups), ['群号：20003', '群号：20002', '群号：20001']);
   for (const [sort, expected] of [
-    ['intimacy', '亲密度：30'],
+    ['intimacy', '密友值：30'],
     ['likeCount', '获赞：12,580'],
     ['addedAt', '2022-09-01 00:30:00'],
     ['commonFriends', '共同好友：12 人'],

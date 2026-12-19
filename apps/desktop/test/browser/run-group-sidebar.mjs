@@ -208,6 +208,7 @@ try {
   assert.ok(!initialCalls.includes('account.qqActions.groupReadTools'), 'sidebar preloaded sign');
   await page.getByRole('button', { name: '更多成员操作', exact: true }).click();
   await page.getByRole('menuitem', { name: /群内好友 · 2/ }).waitFor();
+  await page.getByRole('menuitem', { name: /非好友成员 · 1/ }).waitFor();
   const collect = page.getByRole('menuitem', { name: /在本群添加的好友 · 1\+（点击统计）/ });
   await collect.waitFor();
   assert.ok(
@@ -245,8 +246,7 @@ try {
   await page.locator('.group-info-member-list').evaluate((element) => {
     element.scrollTop = 0;
   });
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '群打卡', exact: true }).click();
+  await page.getByRole('button', { name: '打卡', exact: true }).click();
   await popover(page).waitFor();
   await popover(page)
     .getByRole('button', { name: /^打卡日期/ })
@@ -318,8 +318,7 @@ try {
   assert.equal(await page.getByRole('menu', { name: '待办操作', exact: true }).count(), 0);
   assert.equal(await popover(page).count(), 1, 'Escape closed parent with child menu');
   await shot(page, 'todo-popover-light');
-  await page.getByRole('button', { name: '更多', exact: true }).click();
-  await page.getByRole('menuitem', { name: '群打卡', exact: true }).click();
+  await page.getByRole('button', { name: '打卡', exact: true }).click();
   await popover(page)
     .getByRole('button', { name: /^打卡日期/ })
     .waitFor();
@@ -461,17 +460,48 @@ try {
         };
       }),
     );
-    assert.equal(slots.length, 4);
+    assert.equal(slots.length, 5);
     assert.ok(
       slots.every(
         (slot) => slot.centered && slot.stacked && Math.abs(slot.width - slots[0].width) < 1,
       ),
       JSON.stringify(slots),
     );
+    await page.locator('.weq-group-weq-card').getByText('5 条 · 2 漫画').waitFor();
     await page
       .locator('.group-info-panel')
       .screenshot({ path: resolve(output, 'yunli-tools-' + theme + '.png') });
   }
+  await page.evaluate(() => {
+    window.groupSidebarQa.theme.getState().setComponentStyle('qqnt');
+    window.groupSidebarQa.theme.getState().setPreference('light');
+    Object.assign(window, { __groupEventsQaMode: 'disabled' });
+    const rail = document.querySelector('.qa-group-rail');
+    rail.style.width = '248px';
+  });
+  await page.evaluate(() => window.groupSidebarQa.setMode('ready'));
+  await page.locator('.weq-group-weq-card').getByText('未开启').waitFor();
+  assert.equal(await page.locator('.weq-group-weq-card [role="switch"]').count(), 0);
+  assert.equal(
+    (await page.locator('.weq-group-weq-card').textContent())?.includes('WeQ'),
+    false,
+    'group events card should not repeat WeQ badge',
+  );
+  await page
+    .locator('.group-info-panel')
+    .screenshot({ path: resolve(output, 'qqnt-tools-disabled-light.png') });
+  await page.evaluate(() => {
+    Object.assign(window, { __groupEventsQaMode: 'unconfigured' });
+    window.groupSidebarQa.setMode('ready');
+    window.groupSidebarQa.theme.getState().setComponentStyle('yunli');
+    window.groupSidebarQa.theme.getState().setPreference('dark');
+    const rail = document.querySelector('.qa-group-rail');
+    rail.style.width = '224px';
+  });
+  await page.locator('.weq-group-weq-card').getByText('未配置').waitFor();
+  await page
+    .locator('.group-info-panel')
+    .screenshot({ path: resolve(output, 'yunli-tools-unconfigured-dark.png') });
   assert.deepEqual(report.errors, [], 'browser emitted runtime errors');
   await writeFile(resolve(output, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ shots: report.shots.length, errors: report.errors }));

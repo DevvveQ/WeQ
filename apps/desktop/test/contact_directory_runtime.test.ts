@@ -177,6 +177,7 @@ it('群来源统计只读已缓存线索，区分未知来源、缺项与离群'
   await runtime.cache.record('friend:12345', { source: '通过群聊', sourceGroup: '10001' });
   await expect(runtime.groupFriendSources('10001')).resolves.toEqual({
     friendUids: ['u_friend', 'u_other'],
+    nonFriendCount: 0,
     addedUids: ['u_friend'],
     pendingUids: ['u_other'],
     unknown: 0,
@@ -194,10 +195,16 @@ it('群来源统计只读已缓存线索，区分未知来源、缺项与离群'
     pendingUids: ['u_friend'],
     unknown: 1,
   });
-  services.groupInfo.listExportMembers.mockResolvedValue([{ uid: 'u_friend' }]);
-  services.groupInfo.listGroupDirectory.mockResolvedValue([{ groupCode: '10001', memberCount: 1 }]);
+  services.groupInfo.listExportMembers.mockResolvedValue([
+    { uid: 'u_friend', uin: '12345' },
+    { uid: 'u_self', uin: '10001' },
+    { uid: 'u_self_uin', uin: '99999' },
+    { uid: 'u_stranger', uin: '88888' },
+  ]);
+  services.groupInfo.listGroupDirectory.mockResolvedValue([{ groupCode: '10001', memberCount: 4 }]);
   await expect(runtime.groupFriendSources('10001')).resolves.toMatchObject({
     friendUids: ['u_friend'],
+    nonFriendCount: 1,
     unknown: 0,
     rosterComplete: true,
   });

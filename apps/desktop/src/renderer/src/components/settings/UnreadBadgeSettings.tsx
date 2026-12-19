@@ -33,7 +33,7 @@ export function ConversationListBadgeRows() {
         name="showInteractionBadge"
         settingId="conversation-interaction-badge"
         label="会话互动红点"
-        desc="提示撤回和戳一戳。收到消息后优先显示未读数字。"
+        desc="提示撤回、戳一戳和表情回应。收到消息后优先显示未读数字。"
         fallback={false}
       />
       <BadgeSettingRow

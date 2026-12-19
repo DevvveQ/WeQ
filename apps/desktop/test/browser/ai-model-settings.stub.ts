@@ -43,7 +43,14 @@ const data: Record<string, unknown> = {
       vendor: 'custom',
       baseUrl: 'https://api.example.invalid/v1',
       apiKey: 'synthetic-key',
-      models: [{ id: 'gpt-fixture-long-model-name', capabilities: ['chat'] }],
+    },
+  ],
+  'bootstrap.listAgentLabModels': [
+    {
+      id: 'gpt-fixture-long-model-name',
+      providerId: 'fixture',
+      capabilities: ['chat'],
+      thinking: { mode: 'reasoning_effort', levels: ['low', 'high'] },
     },
   ],
   'bootstrap.getAgentLabCatalog': [

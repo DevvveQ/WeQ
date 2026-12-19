@@ -19,6 +19,11 @@ const receiptFile = z.object({ current: receipt.optional() });
 type ReceiptFile = z.infer<typeof receiptFile>;
 const stores = new Map<string, JsonStore<ReceiptFile>>();
 let running = false;
+let activeDownload: {
+  input: DownloadInput;
+  id: string;
+  controller: AbortController;
+} | null = null;
 export const intentDownloadInProgress = () => running;
 export const intentDownloadListeners = new Set<(progress: IntentSenseModelProgress) => void>();
 
@@ -57,23 +62,63 @@ function continueAction(id: string, input: DownloadInput, action: 'retry' | 'con
   };
 }
 
+function saveReceipt(input: DownloadInput, id: string) {
+  const store = storeForHost();
+  const task = backgroundTasks.snapshot().find((row) => row.id === id);
+  if (store && task) {
+    store.replace({ current: { ...downloadTaskSnapshot(task), request: input } }, true);
+  }
+}
+
+/** 取消当前直接下载；底层下载使用 AbortSignal，已完成的文件保留给继续下载复用。 */
+export function cancelDirectIntentDownload(): boolean {
+  if (!activeDownload) return false;
+  const current = activeDownload;
+  if (current.controller.signal.aborted) return false;
+  current.controller.abort(new DOMException('用户已暂停模型下载', 'AbortError'));
+  activeDownload = null;
+  running = false;
+  backgroundTasks.finish(current.id, 'cancelled', {
+    statusLabel: '已暂停下载',
+    note: '已下载的模型文件会在继续下载时复用。',
+  });
+  backgroundTasks.setActions(current.id, [continueAction(current.id, current.input, 'continue')]);
+  try {
+    saveReceipt(current.input, current.id);
+  } catch (error) {
+    console.warn('[意图模型] 任务回执保存失败', error);
+  }
+  return true;
+}
+
+function pauseAction() {
+  return {
+    id: 'cancel-download',
+    label: '暂停下载',
+    run: () => {
+      cancelDirectIntentDownload();
+    },
+  };
+}
+
 export function restoreDirectIntentDownload() {
   if (getAppContext().bootstrap?.enhancements?.packs || running) return;
   const saved = storeForHost()?.data.current;
   if (!saved || backgroundTasks.snapshot().some(({ id }) => id === saved.id)) return;
   const { request, ...task } = saved;
   const interrupted = task.status === 'running' || task.status === 'paused';
+  const resumable = interrupted || task.status === 'cancelled';
   backgroundTasks.project(
     {
       ...task,
       ...presentation(request),
       status: interrupted ? 'paused' : task.status,
-      statusLabel: interrupted ? '等待继续下载' : task.statusLabel,
-      note: interrupted ? '已完成的模型文件可在继续时复用。' : task.note,
+      statusLabel: resumable ? '等待继续下载' : task.statusLabel,
+      note: resumable ? '已完成的模型文件可在继续时复用。' : task.note,
       actions: [],
     },
-    interrupted || task.status === 'failed'
-      ? [continueAction(task.id, request, interrupted ? 'continue' : 'retry')]
+    resumable || task.status === 'failed'
+      ? [continueAction(task.id, request, resumable ? 'continue' : 'retry')]
       : [],
   );
   archiveCompletedTask(getAppContext().platform?.appDataRoot?.(), saved.id);
@@ -88,23 +133,25 @@ export async function startDirectIntentDownload(input: DownloadInput, existingId
   const engine = getActiveIntentSenseLocalEngine();
   if (!engine) return { ok: false, error: '当前宿主未提供本地引擎', alreadyRunning: false };
   if (running) return { ok: true, alreadyRunning: true };
-  const store = storeForHost();
-  const saved = store?.data.current;
+  const saved = storeForHost()?.data.current;
   const reusable =
     saved &&
-    (saved.status === 'running' || saved.status === 'paused' || saved.status === 'failed') &&
+    (saved.status === 'running' ||
+      saved.status === 'paused' ||
+      saved.status === 'cancelled' ||
+      saved.status === 'failed') &&
     saved.request.modelId === input.modelId &&
     saved.request.mirror === input.mirror;
   if (reusable && !existingId) restoreDirectIntentDownload();
   const id = existingId ?? (reusable ? saved.id : backgroundTasks.start(presentation(input)));
   running = true;
-  const save = () => {
-    const task = backgroundTasks.snapshot().find((row) => row.id === id);
-    if (task) store?.replace({ current: { ...downloadTaskSnapshot(task), request: input } }, true);
-  };
+  const controller = new AbortController();
+  const current = { input, id, controller };
+  activeDownload = current;
   backgroundTasks.resume(id);
-  backgroundTasks.setActions(id, []);
+  backgroundTasks.setActions(id, [pauseAction()]);
   const notify = (progress: IntentSenseModelProgress) => {
+    if (activeDownload !== current || controller.signal.aborted) return;
     const bytes =
       progress.total > 0 ? Math.min(99, (100 * progress.received) / progress.total) : undefined;
     const mib = (value: number) => (value / 1048576).toFixed(1);
@@ -133,22 +180,35 @@ export async function startDirectIntentDownload(input: DownloadInput, existingId
     }
   };
   try {
-    save();
+    saveReceipt(input, id);
     notify({ filesDone: 0, filesTotal: 5, received: 0, total: 0, currentFile: null, done: false });
-    await engine.download({ ...input, onProgress: notify });
+    // 宿主控制面的旧实现可能暂不接收 signal；存在时透传，忽略它的宿主仍由任务层取消态兜底。
+    await engine.download({ ...input, onProgress: notify, signal: controller.signal } as Parameters<
+      typeof engine.download
+    >[0]);
+    if (activeDownload !== current || controller.signal.aborted) {
+      return { ok: true, alreadyRunning: false };
+    }
     backgroundTasks.finish(id, 'completed', { note: '模型已下载' });
+    backgroundTasks.setActions(id, []);
     archiveCompletedTask(getAppContext().platform?.appDataRoot?.(), id);
     return { ok: true, alreadyRunning: false };
   } catch (error) {
+    if (activeDownload !== current || controller.signal.aborted) {
+      return { ok: true, alreadyRunning: false };
+    }
     backgroundTasks.finish(id, 'failed', { note: taskError(error) });
     backgroundTasks.setActions(id, [continueAction(id, input, 'retry')]);
     return { ok: false, error: taskError(error), alreadyRunning: false };
   } finally {
-    running = false;
-    try {
-      save();
-    } catch (error) {
-      console.warn('[意图模型] 任务回执保存失败', error);
+    if (activeDownload === current) {
+      activeDownload = null;
+      running = false;
+      try {
+        saveReceipt(input, id);
+      } catch (error) {
+        console.warn('[意图模型] 任务回执保存失败', error);
+      }
     }
   }
 }

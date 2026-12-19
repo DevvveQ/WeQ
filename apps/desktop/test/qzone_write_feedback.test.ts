@@ -1209,16 +1209,22 @@ it('定向回复保留根身份与实际目标，切换目标不丢草稿，未�
   await act(async () => view.button('选择图片').click());
   await act(async () => replies[0]!.click());
   expect(view.host.querySelector<HTMLInputElement>('[aria-label="说说回复"]')!.placeholder).toBe(
-    '回复 评论者',
+    '写回复',
   );
+  expect(
+    view.host.querySelector('.weq-qzn-comment-composer > .weq-qzn-status')?.textContent,
+  ).toContain('回复 评论者');
   const firstInput = view.host.querySelector<HTMLInputElement>('[aria-label="说说回复"]')!;
   expect(firstInput.closest('.weq-qzn-comment')?.textContent).toContain('一级评论');
   expect(firstInput.closest('.is-reply')).toBeNull();
   expect(firstInput.value).toBe('保留草稿');
   await act(async () => replies[1]!.click());
   expect(view.host.querySelector<HTMLInputElement>('[aria-label="说说回复"]')!.placeholder).toBe(
-    '回复 回复者',
+    '写回复',
   );
+  expect(
+    view.host.querySelector('.weq-qzn-comment-composer > .weq-qzn-status')?.textContent,
+  ).toContain('回复 回复者');
   const replyInput = view.host.querySelector<HTMLInputElement>('[aria-label="说说回复"]')!;
   expect(replyInput.closest('.is-reply')?.textContent).toContain('二级回复');
   expect(replyInput.value).toBe('保留草稿');

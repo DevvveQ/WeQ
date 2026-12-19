@@ -143,7 +143,7 @@ export function snapshotSelectiveSettings(settings: AppSettings, selection: WeqS
     });
     Object.assign(
       outShared,
-      backupPick(shared, ['intent', 'antiRecall', 'mail', 'annualReport', 'order']),
+      backupPick(shared, ['intent', 'groupEvents', 'antiRecall', 'mail', 'annualReport', 'order']),
     );
     outShared.client = { ...(outShared.client as object), ...omit(client, APPEARANCE_PREFERENCES) };
     Object.assign(
@@ -175,6 +175,7 @@ export function snapshotSelectiveSettings(settings: AppSettings, selection: WeqS
         ? row
         : { ...row, apiKey: '', baseUrl: withoutUrlCredentials(row.baseUrl) };
     outApi.agentLab = { ...api.agentLab, providers: api.agentLab.providers.map(provider) };
+    outApi.imageProviders = api.imageProviders.map(provider);
     outApi.ttsProviders = api.ttsProviders.map(provider);
   }
   if (sections.includes('services')) {
@@ -318,7 +319,7 @@ export function validateSelectiveAccount(value: unknown, scope: string) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('备份账号配置无效');
   const account = value as Partial<AccountConfig> & {
-    typing?: AppSettings['typingStatus']['hidden'];
+    typing?: AppSettings['typingStatus']['allowed'];
   };
   const keys = [
     'configId',
@@ -336,7 +337,7 @@ export function validateSelectiveAccount(value: unknown, scope: string) {
   const { typing, ...row } = account;
   validateWeqAccountSettings({ dbKey: '', algos: {}, lastLoginAt: 0, ...row }, scope);
   if (typing !== undefined) {
-    validateWeqAppSettings({ typingStatus: { hidden: typing } });
+    validateWeqAppSettings({ typingStatus: { allowed: typing } });
     if (typing.some((item) => item.accountConfigId !== scope || item.accountUin !== row.uin))
       throw new Error('输入状态名单与备份账号来源不匹配');
   }

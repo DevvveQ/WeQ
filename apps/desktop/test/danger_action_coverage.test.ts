@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { expect, it } from 'vitest';
 
 const root = fileURLToPath(new URL('../src/renderer/src/', import.meta.url));
@@ -86,7 +86,7 @@ it('显式危险色只标记实际破坏或覆盖操作，不误标同位置的�
   expect(menus.filter((menu) => !/删除|移除|清理已结束任务/.test(menu.label))).toEqual([]);
   for (const [file, label] of [
     ['views/mail/MailPage.tsx', '标为未读'],
-    ['components/settings/AgentLabSection.tsx', '测试连通性'],
+    ['components/settings/ApiProvidersSection.tsx', '测试连通性'],
   ])
     expect(
       buttons
@@ -104,7 +104,7 @@ it.each([
   ['components/GroupFileManager.tsx', '删除所选项目', 'outline'],
   ['components/qq-actions/GroupAlbumManagement.tsx', '删除相册', 'solid'],
   ['components/qq-actions/MediaActions.tsx', '删除相册媒体', 'outline'],
-  ['components/settings/AgentLabSection.tsx', '删除模型', 'outline'],
+  ['components/settings/ApiModelsSection.tsx', '删除', 'outline'],
   ['components/settings/GlobalSettingsSection.tsx', '清除默认进入账号', 'outline'],
   ['components/settings/VoiceTranscribeSection.tsx', '删除', 'outline'],
   ['components/ConversationSelectionToolbar.tsx', '永久删除所选 AI 会话', 'solid'],

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { expect, it } from 'vitest';
 import { DEFAULT_TOAST_DURATIONS } from '@weq/service/toast-settings';
 import { useToast } from '../src/renderer/src/components/Toast.shared';
@@ -10,8 +10,7 @@ const cases = [
   ['components/UdpCapturePanel.tsx', '没有可导出的数据报'],
   ['components/settings/McpServerSection.tsx', '没有可安装的客户端'],
   ['components/settings/GlobalSettingsSection.tsx', '已安排清除剩余项目'],
-  ['components/settings/AgentLabSection.tsx', '请先填写 Base URL。'],
-  ['components/settings/AgentLabSection.tsx', '请先填写模型 ID，并选择至少一种能力。'],
+  ['components/settings/ApiProvidersSection.tsx', '请先填写 Base URL。'],
   ['components/settings/VoiceTranscribeSection.tsx', '请先填写服务地址（Base URL）。'],
   ['components/settings/SsePushSection.tsx', '请先填写推送地址。'],
   ['components/settings/ExternalRkeySection.tsx', '请先填写服务器地址与 access_token。'],

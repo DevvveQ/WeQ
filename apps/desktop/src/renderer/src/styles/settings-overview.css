@@ -1,29 +1,42 @@
 .weq-overview {
   container: settings-overview / inline-size;
-  gap: 14px;
+  gap: 15px;
 }
 
-/*
- * 统计条：四项数字连成一整条，用 1px 分隔线代替四张独立卡片，
- * 与下方的功能状态卡片拉开层级。
- */
 .weq-overview-metrics,
 .weq-overview-cards {
   display: grid;
-  gap: 12px;
 }
 
+/*
+ * 顶部统计带：全页唯一的数字主角，单面板承载四项读数，
+ * 顶部叠加极淡的主题色径向微光，用悬空短竖线代替满高硬割线。
+ */
 .weq-overview-metrics {
+  position: relative;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
+  gap: 0;
   border: 1px solid var(--weq-border-subtle);
-  border-radius: 12px;
-  background: var(--weq-border-subtle);
+  border-radius: 14px;
+  background:
+    radial-gradient(
+      62% 145% at 0% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 6.5%, transparent) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      46% 120% at 100% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 3.5%, transparent) 0%,
+      transparent 68%
+    ),
+    var(--weq-bg-surface);
+  box-shadow: 0 2px 10px -6px rgba(15, 23, 42, 0.08);
   overflow: hidden;
 }
 
 .weq-overview-cards {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .weq-overview-tile {
@@ -31,9 +44,9 @@
   min-width: 0;
   flex-direction: column;
   align-items: stretch;
-  border: 1px solid var(--weq-border-strong);
-  border-radius: 8px;
-  background: var(--weq-page-item, var(--weq-bg-surface));
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: var(--weq-bg-surface);
   color: var(--weq-fg-primary);
   font: inherit;
   text-align: start;
@@ -43,61 +56,132 @@
 button.weq-overview-tile:enabled {
   cursor: pointer;
   transition:
-    border-color 120ms ease-out,
-    background-color 120ms ease-out,
-    box-shadow 120ms ease-out;
-}
-
-button.weq-overview-tile:enabled:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 45%, var(--weq-border-strong));
-  background: var(--weq-page-hover);
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms ease-out,
+    background-color 150ms ease-out,
+    box-shadow 150ms ease-out;
 }
 
 button.weq-overview-tile:focus-visible {
-  outline: 2px solid var(--weq-accent-effective);
+  outline: 2px solid var(--weq-accent-ink, var(--weq-accent-effective));
   outline-offset: -2px;
 }
 
 .weq-overview-metric {
-  min-height: 100px;
+  position: relative;
+  min-height: 98px;
   gap: 0;
-  padding: 11px 16px;
+  padding: 14px 16px 13px;
   border: 0;
   border-radius: 0;
-  /* 单元格要盖住分隔线底色，不能用半透明表面，否则整条会被底色调暗一档。 */
-  background: var(--weq-bg-surface);
+  background: transparent;
+}
+
+.weq-overview-metric:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  inset-block: 16px;
+  inset-inline-start: 0;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--weq-border-subtle) 18%,
+    var(--weq-border-subtle) 82%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
 button.weq-overview-metric:enabled:hover {
-  background: color-mix(in srgb, var(--weq-accent-effective) 5%, var(--weq-bg-surface));
+  background: color-mix(in srgb, var(--weq-accent-effective) 5.5%, transparent);
+}
+
+.weq-overview-metric-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--weq-fg-muted);
+  transition: color 150ms ease-out;
+}
+
+.weq-overview-metric-icon > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+button.weq-overview-metric:enabled:hover .weq-overview-metric-icon {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+
+.weq-overview-live-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--weq-accent-effective);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+  animation: weq-overview-live-pulse 3.2s ease-in-out infinite;
+}
+
+@keyframes weq-overview-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 
 .weq-overview-card {
-  min-height: 114px;
+  position: relative;
+  overflow: hidden;
+  min-height: 118px;
   gap: 0;
-  padding: 11px 14px;
+  padding: 14px 16px;
   border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
 }
 
 button.weq-overview-card:enabled:hover {
-  box-shadow: 0 12px 26px -22px color-mix(in srgb, var(--weq-accent-effective) 55%, #000);
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 36%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 2.5%, var(--weq-bg-surface));
+  box-shadow:
+    0 8px 20px -14px rgba(15, 23, 42, 0.2),
+    0 1px 3px rgba(15, 23, 42, 0.04);
+  transform: translateY(-1px);
+}
+
+button.weq-overview-card:enabled:active {
+  transform: translateY(0);
 }
 
 .weq-overview-label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   color: var(--weq-fg-secondary);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
   line-height: 20px;
 }
 
-.weq-overview-label > svg {
-  flex: none;
+.weq-overview-label-text {
+  min-width: 0;
 }
 
-/* 功能状态卡片的小图标底座；统计条仍用裸图标，避免一行里出现四个色块。 */
+.weq-overview-card .weq-overview-label {
+  gap: 8px;
+  font-size: 13px;
+}
+
+/*
+ * 功能卡片图标底座：中性/关闭态退回柔和灰底，运行就绪态轻染主题色，
+ * 让视觉焦点留给状态值与需要关注的卡片。
+ */
 .weq-overview-icon {
   display: inline-grid;
   place-items: center;
@@ -105,21 +189,43 @@ button.weq-overview-card:enabled:hover {
   height: 26px;
   flex: none;
   border-radius: 8px;
-  color: var(--weq-accent-effective);
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-fg-secondary);
+  background: color-mix(in srgb, var(--weq-fg-primary) 5.5%, transparent);
+  transition:
+    color 150ms ease-out,
+    background-color 150ms ease-out;
 }
 
 .weq-overview-icon > svg {
+  width: 15px;
+  height: 15px;
   flex: none;
+}
+
+.weq-overview-card[data-state='active'] .weq-overview-icon {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
+
+button.weq-overview-card:enabled:hover .weq-overview-icon {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-accent-effective) 13%, transparent);
 }
 
 .weq-overview-chevron {
   margin-inline-start: auto;
+  flex: none;
   color: var(--weq-fg-muted);
-  transition: transform 120ms ease-out;
+  opacity: 0.42;
+  transition:
+    transform 150ms ease-out,
+    opacity 150ms ease-out,
+    color 150ms ease-out;
 }
 
 button.weq-overview-tile:enabled:hover .weq-overview-chevron {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  opacity: 0.95;
   transform: translateX(2px);
 }
 
@@ -130,98 +236,166 @@ button.weq-overview-tile:enabled:hover .weq-overview-chevron {
 }
 
 .weq-overview-metric-value {
-  margin-top: 7px;
-  font-size: 21px;
+  display: block;
+  margin-top: 8px;
+  font-size: 22px;
   line-height: 26px;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
+  color: var(--weq-fg-primary);
 }
 
-.weq-overview-card-value {
-  font-size: 18px;
-  line-height: 25px;
-  letter-spacing: -0.01em;
+.weq-overview-metric-unit {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--weq-fg-secondary);
 }
 
 .weq-overview-metric > .weq-overview-detail {
-  margin-top: 4px;
+  margin-top: 5px;
+}
+
+.weq-overview-delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+}
+
+.weq-overview-delta-label {
+  color: var(--weq-fg-muted);
+}
+
+.weq-overview-delta-value {
+  color: var(--weq-fg-secondary);
+  font-weight: 500;
+}
+
+.weq-overview-delta-value[data-positive] {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-weight: 600;
 }
 
 .weq-overview-card-content {
   display: flex;
-  min-height: 48px;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 9px;
+  gap: 3px;
+  margin-top: auto;
+  padding-top: 10px;
 }
 
 .weq-overview-card-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 4px 10px;
 }
 
+.weq-overview-card-value {
+  font-size: 16.5px;
+  line-height: 23px;
+  letter-spacing: -0.012em;
+  color: var(--weq-fg-primary);
+}
+
+.weq-overview-card[data-state='idle']:not([data-tone]) .weq-overview-card-value {
+  color: var(--weq-fg-secondary);
+  font-weight: 500;
+}
+
+/*
+ * 微型刻度指示器：
+ * - step（单选档位）：紧凑圆点 + 当前项拉长为胶囊，明确表达多档择一；
+ * - toggle（多选功能/增强包）：等宽微胶囊刻度，一眼看清启用分布。
+ */
 .weq-overview-dots {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 3.5px;
 }
 
 .weq-overview-dots > span {
-  width: 6px;
-  height: 6px;
-  border: 1px solid color-mix(in srgb, var(--weq-fg-muted) 62%, transparent);
-  border-radius: 50%;
+  width: 9px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 13%, transparent);
+  transition:
+    width 150ms ease-out,
+    background-color 150ms ease-out;
+}
+
+.weq-overview-dots[data-kind='step'] > span {
+  width: 5px;
+  height: 5px;
+}
+
+.weq-overview-dots[data-kind='step'] > [data-filled] {
+  width: 14px;
 }
 
 .weq-overview-dots > [data-filled] {
-  border-color: var(--weq-accent-effective);
-  background-color: var(--weq-accent-effective);
+  background: var(--weq-accent-effective);
 }
 
 .weq-overview-detail {
-  color: var(--weq-fg-secondary);
+  color: var(--weq-fg-muted);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
 }
 
+/*
+ * 设置预设：采用内凹分段槽轨，未选项融入底槽、已选项以纯净实心卡片浮起，
+ * 避免与下方“需要关注”卡片的浅主题底色混为一谈。
+ */
 .weq-overview-presets {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
   gap: 10px 14px;
-  padding: 8px 10px 8px 14px;
+  padding: 7px 7px 7px 16px;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 12px;
-  background: var(--weq-bg-surface);
+  background: color-mix(in srgb, var(--weq-fg-primary) 3%, var(--weq-bg-surface));
 }
 
 .weq-overview-presets > h3 {
   margin: 0;
-  font-size: 13px;
+  color: var(--weq-fg-secondary);
+  font-size: 12.5px;
   font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .weq-overview-preset-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 .weq-overview-preset {
-  justify-content: center;
+  justify-content: flex-start;
   gap: 2px;
-  padding: 7px 10px;
+  padding: 8px 12px;
+  border-color: transparent;
+  border-radius: 9px;
+  background: transparent;
+}
+
+button.weq-overview-preset:enabled:not([aria-pressed='true']):hover {
+  border-color: var(--weq-border-subtle);
+  background: color-mix(in srgb, var(--weq-bg-surface) 74%, transparent);
 }
 
 .weq-overview-preset-name {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
   font-size: 13px;
   font-weight: 600;
+  line-height: 18px;
 }
 
 .weq-overview-preset-title {
@@ -233,13 +407,18 @@ button.weq-overview-tile:enabled:hover .weq-overview-chevron {
 
 .weq-overview-preset-title > svg {
   flex: none;
-  color: var(--weq-accent-effective);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
 }
 
 .weq-overview-preset-check {
-  display: inline-flex;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
   flex: none;
-  color: var(--weq-accent-effective);
+  border-radius: 999px;
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
 }
 
 button.weq-overview-preset[aria-disabled='true'] {
@@ -248,8 +427,11 @@ button.weq-overview-preset[aria-disabled='true'] {
 
 button.weq-overview-preset[aria-pressed='true'],
 button.weq-overview-preset[aria-pressed='true']:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 65%, var(--weq-border-strong));
-  background: color-mix(in srgb, var(--weq-accent-effective) 9%, var(--weq-bg-surface));
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, var(--weq-border-subtle));
+  background: var(--weq-bg-surface);
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 0 0 1px color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
 }
 
 .weq-overview-presets > .weq-settings-query-error {
@@ -257,42 +439,63 @@ button.weq-overview-preset[aria-pressed='true']:hover {
 }
 
 /*
- * 需要注意 / 异常：卡片本身带一层很浅的同色底，图标与说明同步变色。
- * 强调色可由用户更换，浅色底统一由当前强调色派生。
+ * 需要注意 / 异常：延续统计带的左上微光材质 + 柔和主题描边 + 详情左侧提示点，
+ * 避开圆角处硬切，也不把整卡淹成高饱和色块。
  */
 .weq-overview-card[data-tone='attention'] {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, var(--weq-border-strong));
-  background: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 6.5%,
-    var(--weq-page-item, var(--weq-bg-surface))
-  );
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 9%, transparent) 0%,
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--weq-accent-effective) 2.5%, var(--weq-bg-surface));
 }
 
 .weq-overview-card[data-tone='attention'] .weq-overview-icon {
-  background: color-mix(in srgb, var(--weq-accent-effective) 20%, transparent);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
 }
 
 .weq-overview-card[data-tone='attention'] .weq-overview-detail {
+  position: relative;
+  padding-inline-start: 11px;
   color: var(--weq-warn-fg);
+  font-weight: 500;
+}
+
+.weq-overview-card[data-tone='attention'] .weq-overview-detail::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--weq-accent-effective);
 }
 
 button.weq-overview-card[data-tone='attention']:enabled:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 55%, var(--weq-border-strong));
-  background: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 10%,
-    var(--weq-page-item, var(--weq-bg-surface))
-  );
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 12%, transparent) 0%,
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--weq-accent-effective) 4.8%, var(--weq-bg-surface));
 }
 
 .weq-overview-card[data-tone='error'] {
-  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 34%, var(--weq-border-strong));
-  background: color-mix(
-    in srgb,
-    var(--weq-list-alert-ink) 7%,
-    var(--weq-page-item, var(--weq-bg-surface))
-  );
+  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 34%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-list-alert-ink) 10%, transparent) 0%,
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--weq-list-alert-ink) 3.5%, var(--weq-bg-surface));
 }
 
 .weq-overview-card[data-tone='error'] .weq-overview-icon {
@@ -305,23 +508,187 @@ button.weq-overview-card[data-tone='attention']:enabled:hover {
   color: var(--weq-list-alert-ink);
 }
 
-button.weq-overview-card[data-tone='error']:enabled:hover {
-  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 55%, var(--weq-border-strong));
-  background: color-mix(
-    in srgb,
-    var(--weq-list-alert-ink) 10%,
-    var(--weq-page-item, var(--weq-bg-surface))
-  );
+.weq-overview-card[data-tone='error'] .weq-overview-detail {
+  position: relative;
+  padding-inline-start: 11px;
+  font-weight: 500;
 }
 
+.weq-overview-card[data-tone='error'] .weq-overview-detail::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--weq-list-alert-ink);
+}
+
+button.weq-overview-card[data-tone='error']:enabled:hover {
+  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 54%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-list-alert-ink) 14%, transparent) 0%,
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--weq-list-alert-ink) 6.5%, var(--weq-bg-surface));
+}
+
+/* ── 深色模式微调：轻内高光与更通透的层次对比 ── */
+html[data-theme='dark'] .weq-overview-metrics {
+  background:
+    radial-gradient(
+      62% 145% at 0% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 11%, transparent) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      46% 120% at 100% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 6%, transparent) 0%,
+      transparent 68%
+    ),
+    var(--weq-bg-surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme='dark'] button.weq-overview-metric:enabled:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 9%, transparent);
+}
+
+html[data-theme='dark'] .weq-overview-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+html[data-theme='dark'] button.weq-overview-card:enabled:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, var(--weq-border-subtle));
+  background: color-mix(in srgb, var(--weq-accent-effective) 5%, var(--weq-bg-surface));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.055),
+    0 10px 24px -14px rgba(0, 0, 0, 0.58);
+}
+
+html[data-theme='dark'] .weq-overview-icon {
+  background: rgba(255, 255, 255, 0.065);
+}
+
+html[data-theme='dark'] .weq-overview-card[data-state='active'] .weq-overview-icon {
+  background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+}
+
+html[data-theme='dark'] .weq-overview-dots > span:not([data-filled]) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme='dark'] .weq-overview-presets {
+  background: color-mix(in srgb, #000000 18%, var(--weq-bg-surface));
+}
+
+html[data-theme='dark'] button.weq-overview-preset:enabled:not([aria-pressed='true']):hover {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+html[data-theme='dark'] button.weq-overview-preset[aria-pressed='true'],
+html[data-theme='dark'] button.weq-overview-preset[aria-pressed='true']:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 42%, var(--weq-border-subtle));
+  background: color-mix(in srgb, #ffffff 5.5%, var(--weq-bg-surface));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 2px 8px -3px rgba(0, 0, 0, 0.48);
+}
+
+html[data-theme='dark'] .weq-overview-card[data-tone='attention'] {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 38%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 14%, transparent) 0%,
+      transparent 72%
+    ),
+    color-mix(in srgb, var(--weq-accent-effective) 5.5%, var(--weq-bg-surface));
+}
+
+html[data-theme='dark'] button.weq-overview-card[data-tone='attention']:enabled:hover {
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 56%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-accent-effective) 18%, transparent) 0%,
+      transparent 72%
+    ),
+    color-mix(in srgb, var(--weq-accent-effective) 8.5%, var(--weq-bg-surface));
+}
+
+html[data-theme='dark'] .weq-overview-card[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 40%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-list-alert-ink) 15%, transparent) 0%,
+      transparent 72%
+    ),
+    color-mix(in srgb, var(--weq-list-alert-ink) 7%, var(--weq-bg-surface));
+}
+
+html[data-theme='dark'] button.weq-overview-card[data-tone='error']:enabled:hover {
+  border-color: color-mix(in srgb, var(--weq-list-alert-ink) 58%, var(--weq-border-subtle));
+  background:
+    radial-gradient(
+      90% 95% at 0% 0%,
+      color-mix(in srgb, var(--weq-list-alert-ink) 19%, transparent) 0%,
+      transparent 72%
+    ),
+    color-mix(in srgb, var(--weq-list-alert-ink) 10.5%, var(--weq-bg-surface));
+}
+
+/* ── 立体（retro）组件风格：直角、实体描边与传统立体边框 ── */
+html[data-component-style='retro'][data-theme] .weq-overview {
+  & .weq-overview-metrics,
+  & .weq-overview-presets,
+  & .weq-overview-card {
+    border-radius: 0;
+    border-color: var(--weq-skin-border);
+    box-shadow: var(--weq-retro-frame);
+  }
+
+  & .weq-overview-presets {
+    box-shadow: var(--weq-retro-well);
+  }
+
+  & .weq-overview-preset,
+  & .weq-overview-icon {
+    border-radius: 0;
+  }
+
+  & button.weq-overview-preset[aria-pressed='true'] {
+    border-color: var(--weq-skin-border);
+    box-shadow: var(--weq-retro-frame);
+  }
+
+  & button.weq-overview-card:enabled:hover {
+    transform: none;
+    box-shadow: var(--weq-retro-frame);
+  }
+}
+
+/* ── 响应式容器断点 ── */
 @container settings-overview (max-width: 735px) {
   .weq-overview-metrics,
   .weq-overview-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .weq-overview-metric:nth-child(odd)::before {
+    content: none;
+  }
+
+  .weq-overview-metric:nth-child(n + 3) {
+    border-top: 1px solid var(--weq-border-subtle);
+  }
+
   .weq-overview-card {
-    min-height: 104px;
+    min-height: 102px;
   }
 }
 
@@ -331,39 +698,51 @@ button.weq-overview-card[data-tone='error']:enabled:hover {
   }
 
   .weq-overview-metric {
-    min-height: 87px;
-    padding: 10px 12px;
+    min-height: 84px;
+    padding: 11px 12px 10px;
   }
 
   .weq-overview-card {
-    min-height: 94px;
-    padding: 9px 12px;
+    min-height: 92px;
+    padding: 11px 13px;
   }
 
   .weq-overview-presets {
     grid-template-columns: minmax(0, 1fr);
     gap: 7px;
-    padding: 9px;
+    padding: 8px;
+  }
+
+  .weq-overview-presets > h3 {
+    padding-inline: 4px;
   }
 
   .weq-overview-metric-value {
-    margin-top: 8px;
+    margin-top: 6px;
     font-size: 19px;
     line-height: 24px;
   }
 
   .weq-overview-card-value {
-    font-size: 16px;
-    line-height: 22px;
+    font-size: 15.5px;
+    line-height: 21px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   button.weq-overview-tile:enabled,
-  .weq-overview-chevron {
+  .weq-overview-chevron,
+  .weq-overview-icon,
+  .weq-overview-metric-icon,
+  .weq-overview-dots > span {
     transition: none;
   }
 
+  .weq-overview-live-dot {
+    animation: none;
+  }
+
+  button.weq-overview-card:enabled:hover,
   button.weq-overview-tile:enabled:hover .weq-overview-chevron {
     transform: none;
   }

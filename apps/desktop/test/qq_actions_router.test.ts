@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AccountWriteService,
   readFavoriteEmojiBundle,
   createFavoriteEmojiBundle,
   FavoriteEmojiImportSession,
@@ -13,6 +14,10 @@ import {
   type GroupFileListing,
 } from '@weq/service';
 import {
+  decode,
+  encode,
+  GetFriendSnsPage,
+  MoveFriendCategory,
   PROFILE_LIKE_MAX_PER_REQUEST,
   type GroupJoinInfo,
   type CustomFaceDetail,
@@ -43,7 +48,18 @@ function fixture(confirmGroupRead?: Parameters<typeof createQQActionsRouter>[4])
   const record = { qqPid: 101 };
   const s = {
     accountConfig: { getRecord: () => record },
-    accountWrite: { selfIdentity: () => ({ uin: '10001', uid: 'u_self' }) },
+    accountWrite: {
+      selfIdentity: () => ({ uin: '10001', uid: 'u_self' }),
+      friendCategoryFromCloud: vi.fn(
+        async (
+          _uid: string,
+          _categoryId: number,
+          _options?: { beforeAttempt?: () => void },
+        ): Promise<{ state: 'confirmed' | 'unconfirmed' }> => ({
+          state: 'confirmed',
+        }),
+      ),
+    },
     groupFile: {
       count: vi.fn(async () => ({ fileCount: 2, maxCount: 10, isFull: false })),
       space: vi.fn(async () => ({ usedSpace: 100, totalSpace: 1000 })),
@@ -130,7 +146,10 @@ function fixture(confirmGroupRead?: Parameters<typeof createQQActionsRouter>[4])
       })),
     },
     webQuery: {
-      getQzoneFriendPermissionList: vi.fn(async (_kind: 'blocked' | 'hidden') => []),
+      getQzoneFriendPermissionList: vi.fn(
+        async (_kind: 'blocked' | 'hidden') => [] as Array<{ uin: string; name: string }>,
+      ),
+      setQzoneFriendPermission: empty(),
       getDaySignedList: vi.fn(async () => []),
       uploadQzoneImage: vi.fn(async () => ({
         richval: ',album-a,location-a,location-a,1000,480,640,,480,640',
@@ -177,6 +196,16 @@ function fixture(confirmGroupRead?: Parameters<typeof createQQActionsRouter>[4])
       handleFriendRequest: empty(),
       approveDoubtFriendRequest: empty(),
       rejectDoubtFriendRequest: empty(),
+      getBuddy: vi.fn(async (_uid: string) => null as { uid: string; uin: bigint } | null),
+      getIdentity: vi.fn(async (uid: string, _options?: { online: boolean }) => ({
+        uid,
+        uin: '',
+        nick: '',
+        card: '',
+        remark: '',
+        avatarUrl: '',
+        error: null as string | null,
+      })),
     },
     groupNotify: {
       fetchOnlineInbox: vi.fn(async () => ({
@@ -1111,6 +1140,201 @@ describe('主动操作的账号与参数边界', () => {
     expect(f.s.profile.handleFriendRequest).not.toHaveBeenCalled();
     await f.caller.request({ ...binding, kind: 'friend', token: 'u_friend', approve: true });
     expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_friend', true);
+  });
+  it('普通与可疑好友申请同意后可设置分组和空间权限，未确认时分开报错不误报整项成功', async () => {
+    const f = fixture();
+    await f.caller.request({
+      ...binding,
+      kind: 'friend',
+      token: 'u_friend',
+      approve: true,
+      categoryId: 5,
+    });
+    expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_friend', true);
+    expect(f.s.accountWrite.friendCategoryFromCloud).toHaveBeenCalledWith('u_friend', 5, {
+      beforeAttempt: expect.any(Function),
+    });
+
+    f.s.profile.getIdentity.mockResolvedValueOnce({
+      uid: 'u_doubt',
+      uin: '10008',
+      nick: '可疑申请',
+      card: '',
+      remark: '',
+      avatarUrl: '',
+      error: null,
+    });
+    f.s.webQuery.getQzoneFriendPermissionList
+      .mockResolvedValueOnce([{ uin: '10008', name: '可疑申请' }])
+      .mockResolvedValueOnce([{ uin: '10008', name: '可疑申请' }]);
+    await f.caller.request({
+      ...binding,
+      kind: 'doubtFriend',
+      token: 'u_doubt',
+      approve: true,
+      categoryId: 9,
+      qzonePermissions: ['blocked', 'hidden', 'blocked'].slice(0, 2) as Array<'blocked' | 'hidden'>,
+    });
+    expect(f.s.profile.approveDoubtFriendRequest).toHaveBeenCalledWith('u_doubt');
+    expect(f.s.accountWrite.friendCategoryFromCloud).toHaveBeenCalledWith('u_doubt', 9, {
+      beforeAttempt: expect.any(Function),
+    });
+    expect(f.s.profile.getIdentity).toHaveBeenCalledWith('u_doubt', { online: true });
+    expect(f.s.webQuery.setQzoneFriendPermission).toHaveBeenCalledWith(
+      'blocked',
+      '10008',
+      true,
+      expect.any(Function),
+    );
+    expect(f.s.webQuery.setQzoneFriendPermission).toHaveBeenCalledWith(
+      'hidden',
+      '10008',
+      true,
+      expect.any(Function),
+    );
+
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: false,
+        categoryId: 5,
+      }),
+    ).rejects.toThrow('只有同意好友申请');
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'doubtFriend',
+        token: 'u_doubt',
+        approve: false,
+        qzonePermissions: ['blocked'],
+      }),
+    ).rejects.toThrow('只有同意好友申请');
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'group',
+        token: '123:55',
+        approve: true,
+        qzonePermissions: ['hidden'],
+      }),
+    ).rejects.toThrow('只有同意好友申请');
+    expect(f.s.accountWrite.friendCategoryFromCloud).toHaveBeenCalledTimes(2);
+
+    f.s.accountWrite.friendCategoryFromCloud.mockResolvedValueOnce({ state: 'unconfirmed' });
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        categoryId: 5,
+      }),
+    ).rejects.toThrow('好友申请已提交，分组未确认');
+    expect(f.s.profile.handleFriendRequest).toHaveBeenCalledTimes(2);
+
+    f.s.accountWrite.friendCategoryFromCloud.mockRejectedValueOnce(
+      new Error('云端好友名册暂未同步到该好友，请刷新后重试'),
+    );
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        categoryId: 5,
+      }),
+    ).rejects.toThrow('请刷新好友后在资料中设置分组');
+    expect(f.s.profile.handleFriendRequest).toHaveBeenCalledTimes(3);
+
+    // 空间权限名单读回缺失时单独报未确认，不误报申请失败。
+    f.s.profile.getBuddy.mockResolvedValueOnce({ uid: 'u_friend', uin: 10009n });
+    f.s.webQuery.getQzoneFriendPermissionList.mockResolvedValueOnce([]);
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        qzonePermissions: ['blocked'],
+      }),
+    ).rejects.toThrow('好友申请已提交，空间权限未确认');
+
+    // 本人 QQ 号或无法解析 QQ 号时不写入空间权限，并汇总分组与空间权限失败。
+    f.s.accountWrite.friendCategoryFromCloud.mockResolvedValueOnce({ state: 'unconfirmed' });
+    f.s.profile.getBuddy.mockResolvedValueOnce({
+      uid: 'u_friend',
+      uin: BigInt(binding.expectedAccountUin),
+    });
+    f.s.profile.getIdentity.mockResolvedValueOnce({
+      uid: 'u_friend',
+      uin: binding.expectedAccountUin,
+      nick: '',
+      card: '',
+      remark: '',
+      avatarUrl: '',
+      error: null,
+    });
+    const prevSetCount = f.s.webQuery.setQzoneFriendPermission.mock.calls.length;
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        categoryId: 5,
+        qzonePermissions: ['hidden'],
+      }),
+    ).rejects.toThrow('好友申请已提交，分组与空间权限未确认');
+    expect(f.s.webQuery.setQzoneFriendPermission).toHaveBeenCalledTimes(prevSetCount);
+  });
+  it('审批提交后本地 buddy_list 尚未写入时，真实 AccountWriteService 仍可按云端名册设分组', async () => {
+    const f = fixture();
+    let movedCategory = 0;
+    const moveCalls: number[] = [];
+    (f.s as { accountWrite: unknown }).accountWrite = new AccountWriteService(
+      {
+        sendOidbPacket: async (_pid, command, _sub, body) => {
+          if (command === GetFriendSnsPage.command) {
+            return Buffer.from(
+              encode(GetFriendSnsPage.respSchema, {
+                selfUin: 10001n,
+                friends: [{ uid: 'u_friend', uin: 10009n, categoryId: movedCategory }],
+                categories: [
+                  { id: 0, name: '默认' },
+                  { id: 5, name: '同学' },
+                ],
+              }),
+            );
+          }
+          if (command === MoveFriendCategory.command) {
+            movedCategory = Number(decode(MoveFriendCategory.reqSchema, body).categoryId);
+            moveCalls.push(movedCategory);
+          }
+          return Buffer.alloc(0);
+        },
+        sendSsoPacket: async () => Buffer.alloc(0),
+      },
+      {
+        uin: '10001',
+        selfUid: 'u_self',
+        getBuddy: async () => null,
+        listCategories: async () => [{ id: 5, name: '同学', buddyCount: 0 }],
+      },
+      () => 101,
+    );
+    await expect(
+      f.caller.request({
+        ...binding,
+        kind: 'friend',
+        token: 'u_friend',
+        approve: true,
+        categoryId: 5,
+      }),
+    ).resolves.toEqual({ state: 'accepted' });
+    expect(f.s.profile.handleFriendRequest).toHaveBeenCalledWith('u_friend', true);
+    expect(moveCalls).toEqual([5]);
   });
   it('未知输入事件不会发包，内联按钮保留原始定位', async () => {
     const f = fixture();

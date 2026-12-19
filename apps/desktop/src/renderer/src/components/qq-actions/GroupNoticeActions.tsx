@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod/v3';
-import { Loader2, MoreHorizontal, Plus, Send, Trash2, X } from 'lucide-react';
+import { Loader2, MapPin, MoreHorizontal, Plus, Send, Trash2, X } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { useGroupNoticePublishers } from '../../hooks/useGroupNoticePublishers';
@@ -42,6 +42,12 @@ const noticeDraftSchema = z.object({
 const NOTICE_PUBLISHED_EVENT = 'weq:group-notice-published';
 type NoticePublishedReceipt = { key: string; draft: z.infer<typeof noticeDraftSchema> };
 const emptyBulletins: GroupBulletinWire[] = [];
+function entryNoticeId(entry: GroupNoticeEntry): string | undefined {
+  return (
+    entry.noticeId ||
+    (entry.key.startsWith('notice:') ? entry.key.slice('notice:'.length) : undefined)
+  );
+}
 function GroupNoticeActionsBody({
   groupId,
   groupName = '',
@@ -50,6 +56,7 @@ function GroupNoticeActionsBody({
   bulletinsStatus,
   initialNoticeId,
   preserveDraft = false,
+  onLocate,
 }: {
   groupId: number;
   groupName?: string;
@@ -58,6 +65,7 @@ function GroupNoticeActionsBody({
   bulletinsStatus?: 'loading' | 'error';
   initialNoticeId?: string;
   preserveDraft?: boolean;
+  onLocate?: (seq: string | undefined, msgId: string) => void;
 }) {
   const a = useQQAction(`notice:${groupId}`);
   const permissions = useQQGroupPermissions(groupId, a);
@@ -88,6 +96,8 @@ function GroupNoticeActionsBody({
   const restoreFocus = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [sending, setSending] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locateError, setLocateError] = useState('');
   const [menu, setMenu] = useState<{ x: number; y: number; entry: GroupNoticeEntry } | null>(null);
   const busy = a.busy || a.pending;
   useEffect(() => {
@@ -177,6 +187,29 @@ function GroupNoticeActionsBody({
   const hasContent = entries.length > 0 || Boolean(currentAnnouncement?.trim());
   const historyFailed = bulletinsStatus === 'error';
   const onlineError = canManage ? notices.error : null;
+  async function locate(entry: GroupNoticeEntry) {
+    const noticeId = entryNoticeId(entry);
+    if (!noticeId || !a.binding || !onLocate || locating) return;
+    setLocating(true);
+    setLocateError('');
+    try {
+      const message = await client.account.searchTargets.groupBulletinMessage.query({
+        ...a.binding,
+        groupCode: String(groupId),
+        noticeId,
+      });
+      if (!mounted.current) return;
+      if (!message) {
+        setLocateError('未找到原消息，可能不在本机聊天记录中。');
+        return;
+      }
+      onLocate(message.msgSeq, message.msgId);
+    } catch (error) {
+      if (mounted.current) setLocateError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (mounted.current) setLocating(false);
+    }
+  }
   async function refresh() {
     const result = await notices.refetch();
     if (result.error) throw result.error;
@@ -385,6 +418,16 @@ function GroupNoticeActionsBody({
         </section>
       )}
       <ActionFeedback action={a} />
+      {locating && (
+        <p className="weq-content-status" role="status">
+          正在查找原消息…
+        </p>
+      )}
+      {locateError && (
+        <p className="weq-content-error" role="alert">
+          {locateError}
+        </p>
+      )}
       {currentAnnouncement?.trim() && (
         <section className="weq-current-notice">
           <h3>当前公告</h3>
@@ -397,13 +440,13 @@ function GroupNoticeActionsBody({
         groupCode={String(groupId)}
         groupName={groupName}
         tools={(entry) =>
-          canManage && entry.noticeId ? (
+          (entryNoticeId(entry) && onLocate && a.binding) || (canManage && entry.noticeId) ? (
             <button
               type="button"
               className="weq-set-iconbtn weq-notice-row-menu"
               title="公告操作"
-              aria-label={`公告操作 ${entry.noticeId}`}
-              disabled={a.disabled}
+              aria-label={`公告操作 ${entryNoticeId(entry)}`}
+              disabled={a.disabled && !(entryNoticeId(entry) && onLocate && a.binding)}
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 setMenu({ x: rect.left, y: rect.bottom, entry });
@@ -414,7 +457,11 @@ function GroupNoticeActionsBody({
           ) : null
         }
         onContextMenu={(event, entry) => {
-          if (!canManage || !entry.noticeId || a.disabled) return;
+          if (
+            !entryNoticeId(entry) ||
+            (!(onLocate && a.binding) && (!canManage || !entry.noticeId || a.disabled))
+          )
+            return;
           event.preventDefault();
           setMenu({ x: event.clientX, y: event.clientY, entry });
         }}
@@ -429,47 +476,67 @@ function GroupNoticeActionsBody({
             还没有可显示的群公告。有权限的成员发布后会出现在这里。
           </ContactEmptyState>
         )}
-      {menu && canManage && (
-        <ConversationActionsMenu
-          x={menu.x}
-          y={menu.y}
-          label="公告操作"
-          onClose={() => setMenu(null)}
-          actions={[
-            {
-              danger: 'outline',
-              label: '删除公告',
-              icon: <Trash2 size={15} />,
-              disabled: a.disabled || !menu.entry.noticeId,
-              action: () => {
-                const selected = menu.entry;
-                void a.perform(
-                  (binding) =>
-                    client.account.qqActions.notice.mutate({
-                      ...binding,
-                      groupId,
-                      action: 'delete',
-                      noticeId: selected.noticeId,
-                    }),
-                  refresh,
-                  `删除公告「${selected.text.slice(0, 40)}」？不能撤销。`,
-                  {
-                    danger: 'outline',
-                    readback: async () => {
-                      const result = await notices.refetch();
-                      if (result.error) throw result.error;
-                      return Boolean(
-                        result.data &&
-                          !result.data.some((notice) => notice.noticeId === selected.noticeId),
-                      );
+      {menu &&
+        ((entryNoticeId(menu.entry) && onLocate && a.binding) ||
+          (canManage && menu.entry.noticeId)) && (
+          <ConversationActionsMenu
+            x={menu.x}
+            y={menu.y}
+            label="公告操作"
+            onClose={() => setMenu(null)}
+            actions={[
+              ...(entryNoticeId(menu.entry) && onLocate && a.binding
+                ? [
+                    {
+                      label: '定位原消息',
+                      icon: <MapPin size={15} />,
+                      disabled: locating,
+                      action: () => {
+                        void locate(menu.entry);
+                      },
                     },
-                  },
-                );
-              },
-            },
-          ]}
-        />
-      )}
+                  ]
+                : []),
+              ...(canManage && menu.entry.noticeId
+                ? [
+                    {
+                      danger: 'outline' as const,
+                      label: '删除公告',
+                      icon: <Trash2 size={15} />,
+                      disabled: a.disabled || !menu.entry.noticeId,
+                      action: () => {
+                        const selected = menu.entry;
+                        void a.perform(
+                          (binding) =>
+                            client.account.qqActions.notice.mutate({
+                              ...binding,
+                              groupId,
+                              action: 'delete',
+                              noticeId: selected.noticeId,
+                            }),
+                          refresh,
+                          `删除公告「${selected.text.slice(0, 40)}」？不能撤销。`,
+                          {
+                            danger: 'outline',
+                            readback: async () => {
+                              const result = await notices.refetch();
+                              if (result.error) throw result.error;
+                              return Boolean(
+                                result.data &&
+                                  !result.data.some(
+                                    (notice) => notice.noticeId === selected.noticeId,
+                                  ),
+                              );
+                            },
+                          },
+                        );
+                      },
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        )}
     </section>
   );
 }

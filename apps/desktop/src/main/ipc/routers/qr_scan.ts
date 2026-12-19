@@ -8,7 +8,10 @@ export const qrScanRouter = router({
     .input(
       z.object({
         src: z.string().min(1),
+        localOnly: z.boolean().optional(),
       }),
     )
-    .mutation(async ({ input }) => decodeQrFromImageSource(input.src)),
+    .mutation(async ({ input }) =>
+      decodeQrFromImageSource(input.src, { localOnly: input.localOnly === true }),
+    ),
 });

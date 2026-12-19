@@ -16,7 +16,10 @@
  * 决定「画成灰条还是画成气泡」。
  */
 
+import { isAntiRecallInterceptTipData } from '@weq/codec';
 import { GROUP_CALL_ENDED_SUBTYPES } from '../../components/GroupCallEndedMessage.shared';
+
+export { isAntiRecallInterceptTipData };
 
 /**
  * 画成**居中灰条**（不套气泡、不显示头像昵称）的元素 kind。
@@ -31,6 +34,8 @@ export const GRAY_TIP_KINDS: string[] = [
   'grayTipXml',
   'grayTipFileRecv',
   'grayTipTempSession',
+  'reactionEvent',
+  'inputStatusEvent',
   'qqDynamic',
 ];
 
@@ -71,4 +76,21 @@ export function grayTipOf(message: unknown): GrayTipMatch | null {
   );
   if (callEnded) return { kind: 'groupCallEnded', el: callEnded };
   return null;
+}
+
+/**
+ * 防撤回「拦截后显示灰条」由数据库触发器写入的那条提示。
+ *
+ * 它只给本机 QQ 在原消息下方显示；WeQ 已在原消息气泡上显示撤回标记，不能把同一条
+ * 提示再当普通灰条渲染一遍。触发器写入的 `tipJson` 固定为居中单个 `nor`，文案只有
+ * 「你／对方」两种；按指纹识别，老记录无需改库也能隐藏。
+ */
+export function isAntiRecallInterceptTip(message: unknown): boolean {
+  const elements = messageElements(message);
+  if (elements.length !== 1) return false;
+  const element = elements[0];
+  return isAntiRecallInterceptTipData(
+    element?.type,
+    element?.data as { tipJson?: unknown; tipType?: unknown } | undefined,
+  );
 }

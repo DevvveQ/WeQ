@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { expect, it } from 'vitest';
 
 const root = resolve(import.meta.dirname, '../src/renderer/src');
@@ -45,7 +45,8 @@ it.each([
 
 it.each([
   ['components/settings/VoiceTranscribeSection.tsx', 'type="submit"'],
-  ['components/settings/AgentLabSection.tsx', 'type="submit"'],
+  ['components/settings/ApiProvidersSection.tsx', 'type="submit"'],
+  ['components/settings/ApiModelsSection.tsx', 'type="submit"'],
   ['components/settings/OneBotSection.tsx', 'type="submit"'],
   ['components/settings/ExternalRkeySection.tsx', '<Save size={13}'],
   ['components/settings/SsePushSection.tsx', '<Save size={13}'],

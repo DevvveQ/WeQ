@@ -160,9 +160,44 @@ it('通知目录变化不重算聊天目录，真实群资料变化仍更新', a
   expect(c.current.contactRequests).toHaveLength(1);
   await c.render({
     allGroups: { data: [{ ...group('10001'), groupName: '新群名' }, group('10002')] },
+    buddyRequests: {
+      data: [
+        {
+          timestamp: 1700000001,
+          peerUid: 'u_from_group',
+          nick: '群友',
+          verifyMsg: '请求添加对方为好友',
+          source: 'QQ群',
+          status: 13,
+          sourceGroupCode: '10001',
+          initiator: 0,
+          isAccepted: 1,
+        },
+        {
+          timestamp: 1700000002,
+          peerUid: 'u_unknown_group',
+          nick: '旧群友',
+          verifyMsg: '',
+          source: 'QQ群',
+          status: 13,
+          sourceGroupCode: '99999',
+          initiator: 0,
+          isAccepted: 1,
+        },
+      ],
+    },
   });
   const changed = c.current.conversations.find((row) => row.id === '10001');
   expect(changed?.type === 'group' && changed.group.name).toBe('新群名');
+  expect(c.current.contactRequests[0]).toMatchObject({
+    source: 'QQ群',
+    sourceGroup: { id: '10001', name: '新群名' },
+    message: '请求添加对方为好友',
+  });
+  expect(c.current.contactRequests[1]).toMatchObject({
+    source: 'QQ群',
+    sourceGroup: { id: '99999', name: '99999' },
+  });
 });
 
 it('隐藏和已删除会话保留独立可解析目录，主列表只保留聚合入口', async () => {

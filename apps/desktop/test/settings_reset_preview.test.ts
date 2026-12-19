@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_AI_PRIVACY_SETTINGS } from '@weq/service/ai-privacy';
 import { DEFAULT_CONTACT_CARD } from '@weq/service/contact-card';
 import { DEFAULT_NOTIFICATION_EVENTS } from '@weq/service/notification-settings';
 import type { SettingsResetItem } from '../src/shared/settings_reset';
 import {
   describeSettingsReset,
+  formatResetModalTitle,
   formatResetValue,
 } from '../src/renderer/src/lib/settingsResetPreview';
 
@@ -44,6 +46,14 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue(null, 'api-default:model')).toBe('未设置默认聊天模型');
     expect(formatResetValue(null, 'api-default:vision-model')).toBe('未设置默认视觉模型');
     expect(formatResetValue(null, 'api-default:embedding-model')).toBe('未设置默认向量模型');
+  });
+  it('预览自动获取原图大小上限将 0 展示为不限大小', () => {
+    expect(formatResetValue(0, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(
+      '不限大小',
+    );
+    expect(formatResetValue(5, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(
+      '5 MiB',
+    );
   });
   it('省流量卡片按中文设置名展示实际变化，不输出内部字段', () => {
     const defaults = {
@@ -99,6 +109,106 @@ describe('恢复默认设置的可读预览', () => {
         text: '退群状态 → 群昵称 → 群角色 → 专属头衔 → 群等级 → 入群时间 → 最后群发言时间 → 禁言截止 → 历史称呼',
       },
     ]);
+  });
+  it('AI 隐私按子字段列出变化，包含群聊事件备注许可', () => {
+    expect(
+      describeSettingsReset(
+        item(
+          'ai-privacy-policy:aiPrivacy',
+          {
+            ...DEFAULT_AI_PRIVACY_SETTINGS,
+            groupNamePriority: 'nickname',
+            anonymizeGroupEvents: true,
+          },
+          DEFAULT_AI_PRIVACY_SETTINGS,
+        ),
+      ),
+    ).toEqual([
+      { label: '群聊称呼优先', text: 'QQ 昵称优先 → 群名片优先' },
+      { label: '整理群聊事件时替换称呼', text: '开启 → 关闭' },
+    ]);
+    expect(
+      describeSettingsReset(
+        item(
+          'ai-privacy-policy:aiPrivacy',
+          { ...DEFAULT_AI_PRIVACY_SETTINGS, allowRemarkInGroupEvents: true },
+          DEFAULT_AI_PRIVACY_SETTINGS,
+        ),
+      ),
+    ).toEqual([{ label: '群聊事件与漫画使用备注', text: '开启 → 关闭' }]);
+    expect(
+      describeSettingsReset(
+        item(
+          'ai-privacy-policy:aiPrivacy',
+          DEFAULT_AI_PRIVACY_SETTINGS,
+          DEFAULT_AI_PRIVACY_SETTINGS,
+        ),
+      ),
+    ).toEqual([{ label: '已是默认', text: '称呼与匿名策略均为默认设置' }]);
+  });
+  it('链接预览、翻页限速与 SSE 调优只展示实际变化的子项', () => {
+    expect(
+      describeSettingsReset(
+        item(
+          'message-content:linkPreview',
+          { enabled: true, autoFetch: true, screenshot: false },
+          { enabled: true, autoFetch: false, screenshot: false },
+        ),
+      ),
+    ).toEqual([{ label: '自动联网补全链接预览', text: '开启 → 关闭' }]);
+    expect(
+      describeSettingsReset(
+        item(
+          'qzone-pagination:qzonePagination',
+          { windowSeconds: 20, maxPages: 5 },
+          { windowSeconds: 10, maxPages: 5 },
+        ),
+      ),
+    ).toEqual([{ label: '翻页时间窗口', text: '20 秒 → 10 秒' }]);
+    expect(
+      describeSettingsReset(
+        item(
+          'sse-tuning:tuning',
+          { debounceMs: 2000, massThreshold: 80 },
+          { debounceMs: 2000, massThreshold: 50 },
+        ),
+      ),
+    ).toEqual([{ label: '大量消息阈值', text: '80 条 → 50 条' }]);
+  });
+  it('增强包自动更新展示中文名称和开启／关闭差异', () => {
+    expect(
+      describeSettingsReset(
+        item(
+          'enhancement-updates:autoUpdatePacks',
+          ['voice', 'dress', 'custom-pack'],
+          ['text', 'dress', 'market-emoji'],
+        ),
+      ),
+    ).toEqual([
+      { label: '将开启', text: '本地文字识别、商城表情目录' },
+      { label: '将关闭', text: '本地语音转写、custom-pack' },
+    ]);
+    expect(formatResetValue([], 'enhancement-updates:autoUpdatePacks')).toBe('全部关闭');
+    expect(formatResetValue(['text', 'market-emoji'], 'enhancement-updates:autoUpdatePacks')).toBe(
+      '本地文字识别、商城表情目录',
+    );
+    expect(
+      describeSettingsReset(
+        item(
+          'enhancement-updates:autoUpdatePacks',
+          ['dress', 'text', 'market-emoji'],
+          ['text', 'dress', 'market-emoji'],
+        ),
+      ),
+    ).toEqual([
+      { label: '当前', text: '装扮离线索引、本地文字识别、商城表情目录' },
+      { label: '恢复后', text: '本地文字识别、装扮离线索引、商城表情目录' },
+    ]);
+  });
+  it('弹窗标题仅在中英文边界补空格', () => {
+    expect(formatResetModalTitle('AI 隐私')).toBe('恢复 AI 隐私默认设置？');
+    expect(formatResetModalTitle('OneBot')).toBe('恢复 OneBot 默认设置？');
+    expect(formatResetModalTitle('主题与布局')).toBe('恢复主题与布局默认设置？');
   });
   it('复杂值不泄露 JSON 或内部会话标识', () => {
     expect(formatResetValue({ enabled: true, autoFetch: false, screenshot: false })).toBe(

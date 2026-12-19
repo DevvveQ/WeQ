@@ -129,10 +129,12 @@ it('按真实水位和消息身份确认互动，后续有序号的消息释放�
     badges.observeRecall({ ...notice, msgId: '10', origSeq: '100' }, true);
     badges.requestScan();
     const newPoke = { kind: 'c2c', conv: 'u_peer', msgId: '21', action: 'poke' } as const;
+    const otherPoke = { kind: 'c2c', conv: 'u_peer', msgId: '29', action: 'poke' } as const;
     const recall = { ...newPoke, msgId: '30', action: 'recall' } as const;
     await vi.waitFor(() => {
       expect(badges.badgeEvents.map((event) => event.msgId).sort()).toEqual([
         '21',
+        '29',
         '30',
         '31',
         '32',
@@ -145,9 +147,19 @@ it('按真实水位和消息身份确认互动，后续有序号的消息释放�
     expect(badges.badgeEvents).toContainEqual(recall);
     expect(changed.mock.calls.at(-1)?.[0]).not.toContainEqual({ ...recall, bannerPending: true });
 
-    badges.acknowledge([conversationInteractionId(newPoke), conversationInteractionId(recall)]);
+    badges.acknowledge([
+      conversationInteractionId(newPoke),
+      conversationInteractionId(otherPoke),
+      conversationInteractionId(recall),
+    ]);
     expect(badges.badgeEvents.map((event) => event.msgId).sort()).toEqual(['31', '32']);
-    expect(badges.seenIds).toContain(conversationInteractionId(recall));
+    expect(badges.seenIds).toEqual(
+      expect.arrayContaining([
+        conversationInteractionId(newPoke),
+        conversationInteractionId(otherPoke),
+        conversationInteractionId(recall),
+      ]),
+    );
     expect(readFileSync(statePath, 'utf8')).toContain('"msgId":"21"');
     // 再读到 102 前，最近已到达的 102 已经接替 21，无需保存它的逐条已读。
     await vi.waitFor(() => expect(readFileSync(statePath, 'utf8')).not.toContain('"msgId":"21"'));
@@ -226,6 +238,88 @@ it('已确认的撤回能够直接校准互动红点，无需重扫最近消息'
       }),
     );
     expect(recentInteractionWindow).not.toHaveBeenCalled();
+  } finally {
+    badges.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('已读水位越过未确认的戳一戳时，在 seenIds 中发出收起通知信号', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-poke-read-badge-'));
+  const now = Math.floor(Date.now() / 1000);
+  let latest = 11n;
+  let readSeq = '10';
+  let tips: Awaited<ReturnType<RecentContactDb['recentInteractionWindow']>>['tips'] = [];
+  const recentInteractionWindow = vi.fn(async (kind: 'c2c' | 'group') => ({
+    latest: new Map(kind === 'c2c' ? [['u_peer', latest]] : []),
+    tips: kind === 'c2c' ? tips : [],
+  }));
+  const recentInteractionAnchors = vi.fn(async () => {
+    if (latest === 11n) return new Map();
+    return new Map([
+      [
+        'u_peer',
+        {
+          read: { msgId: '10012', sentAt: now },
+          latest: { msgId: '10012', sentAt: now, seq: latest },
+        },
+      ],
+    ]);
+  });
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    recentContacts: { recentInteractionWindow, recentInteractionAnchors },
+  } as unknown as AccountSession;
+  let notifyCounts: ((targets: UnreadInfoTarget[]) => void) | undefined;
+  const badges = new ConversationInteractionBadges(
+    session,
+    join(dir, 'badges.json'),
+    () => true,
+    () => ({
+      getUnreadInfos: async (targets) =>
+        targets.map((target) => ({
+          ...target,
+          peer: `${target.chatType}_${target.uid}`,
+          latestSeq: String(latest),
+          readSeq,
+        })),
+      onCountsChanged(listener) {
+        notifyCounts = listener;
+        return () => {
+          notifyCounts = undefined;
+        };
+      },
+    }),
+  );
+  try {
+    badges.subscribe(() => {});
+    await vi.waitFor(() => expect(recentInteractionWindow).toHaveBeenCalledTimes(2));
+    tips = [
+      {
+        conv: 'u_peer',
+        msgId: '52',
+        seq: 11n,
+        sentAt: now,
+        senderUid: 'u_peer',
+        elements: [
+          {
+            kind: 'grayTipPoke',
+            detailedId: 1061,
+            grayTipXmlContent: '<qq uid="u_peer"/><nor txt="拍了拍"/><qq uid="u_self"/>',
+          },
+        ],
+      },
+    ] as typeof tips;
+    badges.requestScan();
+    await vi.waitFor(() => expect(badges.badgeEvents).toHaveLength(1));
+    latest = 12n;
+    readSeq = '12';
+    notifyCounts?.([{ chatType: 1, uid: 'u_peer' }]);
+    await vi.waitFor(() => expect(badges.badgeEvents).toEqual([]));
+    expect(badges.seenIds).toContain(
+      conversationInteractionId({ kind: 'c2c', conv: 'u_peer', msgId: '52', action: 'poke' }),
+    );
   } finally {
     badges.dispose();
     rmSync(dir, { recursive: true, force: true });
@@ -401,6 +495,53 @@ it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo �
       expect(badges.badgeEvents).toEqual([
         { kind: 'c2c', conv: 'u_peer', msgId: '7002', action: 'poke', storedWithoutSeq: undefined },
       ]),
+    );
+    // 表情回应互动红点仅排除本人发起与取消回应，不过滤目标消息是否为自己所发
+    sql.prepare(`INSERT INTO recent_contact_v3_table VALUES ('10002',2,10002,50,?)`).run(now - 10);
+    sql
+      .prepare('INSERT INTO group_msg_table VALUES (?,?,?,?,?,?,?,?)')
+      .run(8001, 10002, 50, now - 10, 2, 1, new Uint8Array(), 'u_third');
+    sql
+      .prepare(`REPLACE INTO msg_unread_info_table VALUES ('2_10002', ?)`)
+      .run(unreadCodec.encode({ info: { msgSeq: 50 } }));
+    badges.observeReaction({
+      groupCode: '10002',
+      id: 901,
+      eventTime: now,
+      targetSeq: 50,
+      operatorUid: 'u_peer',
+      targetIsSelf: false,
+      added: true,
+    });
+    badges.observeReaction({
+      groupCode: '10002',
+      id: 902,
+      eventTime: now,
+      targetSeq: 51,
+      operatorUid: 'u_self',
+      targetIsSelf: false,
+      added: true,
+    });
+    badges.observeReaction({
+      groupCode: '10002',
+      id: 903,
+      eventTime: now,
+      targetSeq: 52,
+      operatorUid: 'u_peer',
+      targetIsSelf: true,
+      added: false,
+    });
+    await vi.waitFor(() =>
+      expect(badges.badgeEvents).toContainEqual({
+        kind: 'group',
+        conv: '10002',
+        msgId: '901',
+        action: 'reaction',
+        targetSeq: '50',
+      }),
+    );
+    expect(badges.badgeEvents.some((event) => event.msgId === '902' || event.msgId === '903')).toBe(
+      false,
     );
   } finally {
     badges.dispose();

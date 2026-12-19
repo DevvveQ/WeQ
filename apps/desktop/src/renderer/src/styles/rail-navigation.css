@@ -1,6 +1,6 @@
 html[data-component-style='yunli'] .app-rail {
   --weq-rail-radius: 12px;
-  --weq-rail-glyph: 27px;
+  --weq-rail-glyph: 24px;
 }
 html[data-component-style='yunli'][data-weq-layout='single'] .app-rail {
   --weq-rail-glyph: 23px;

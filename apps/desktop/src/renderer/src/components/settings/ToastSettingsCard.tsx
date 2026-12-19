@@ -57,7 +57,7 @@ export function ToastSettingsCard() {
       <Row
         settingId="toast-direction"
         label="横幅排列方向"
-        desc="从上到下在右上角向下排列；从下到上在右下角向上堆叠"
+        desc="右上角：新横幅在上，旧的向下排列；右下角：新横幅在下，旧的向上排列"
         control={
           <SegmentedControl
             label="横幅排列方向"

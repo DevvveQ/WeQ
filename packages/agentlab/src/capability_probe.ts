@@ -1,7 +1,14 @@
 import { randomInt } from 'node:crypto';
 import { ApiHttpError, requestApiJson } from './api_usage';
 import { embedTexts, pickMessageText } from './http';
-import type { AgentLabEndpoint, AgentLabModelCapability, ModelMetadata } from './types';
+import type {
+  AgentLabEndpoint,
+  AgentLabModelCapability,
+  AgentLabThinkingConfig,
+  AgentLabThinkingMode,
+  ModelMetadata,
+} from './types';
+import { applyThinkingParameters, THINKING_MODES } from './thinking';
 
 export interface CapabilityProbeResult {
   capability: AgentLabModelCapability;
@@ -112,13 +119,169 @@ export async function detectModelCapabilities(
   return results;
 }
 
+export interface ThinkingProbeAttempt {
+  mode: AgentLabThinkingMode;
+  status: 'matched' | 'inconclusive' | 'rejected';
+  message: string;
+  levels?: string[];
+}
+
+export interface ThinkingProbeResponse {
+  status: 'matched' | 'inconclusive';
+  matches: AgentLabThinkingMode[];
+  attempts: ThinkingProbeAttempt[];
+  message: string;
+  /** 通过探测确认的思考配置（取首个 matched 模式；无则 undefined）。 */
+  thinking?: AgentLabThinkingConfig;
+}
+
 export interface ReasoningProbeResult {
   status: 'supported' | 'unsupported' | 'unknown';
   detail: string;
   reasoning?: ModelMetadata['reasoning'];
+  thinking?: AgentLabThinkingConfig;
 }
 
-/** 非法哨兵只用于请求端点返回合法枚举；请求成功不代表参数确实被采用。 */
+const PROBE_PROMPT =
+  'A box contains 12 red, 9 blue and 7 green balls. Without looking, what is the minimum number ' +
+  'of balls you must draw to guarantee at least 4 balls of the same color? Give only the answer.';
+const PROBE_MAX_TOKENS = 1024;
+
+interface ProbeObservation {
+  text: string;
+  reasoning: boolean;
+  complete: boolean;
+  refused: boolean;
+}
+
+function readChatObservation(payload: unknown): ProbeObservation {
+  const root = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+  const usage =
+    root.usage && typeof root.usage === 'object' ? (root.usage as Record<string, unknown>) : {};
+  const details =
+    (usage.completion_tokens_details && typeof usage.completion_tokens_details === 'object'
+      ? (usage.completion_tokens_details as Record<string, unknown>)
+      : null) ??
+    (usage.output_tokens_details && typeof usage.output_tokens_details === 'object'
+      ? (usage.output_tokens_details as Record<string, unknown>)
+      : null);
+  const reasoningTokens = details?.reasoning_tokens;
+  const reasoning = typeof reasoningTokens === 'number' && reasoningTokens > 0;
+  const choices = Array.isArray(root.choices) ? root.choices : [];
+  const choice =
+    choices[0] && typeof choices[0] === 'object' ? (choices[0] as Record<string, unknown>) : {};
+  const message =
+    choice.message && typeof choice.message === 'object'
+      ? (choice.message as Record<string, unknown>)
+      : {};
+  return {
+    text: typeof message.content === 'string' ? message.content : '',
+    reasoning:
+      reasoning ||
+      (typeof message.reasoning_content === 'string' && message.reasoning_content.trim() !== '') ||
+      (typeof message.reasoning === 'string' && message.reasoning.trim() !== ''),
+    complete: choice.finish_reason === 'stop' && !message.refusal,
+    refused: Boolean(message.refusal),
+  };
+}
+
+async function probeMode(
+  endpoint: AgentLabEndpoint,
+  mode: AgentLabThinkingMode,
+  enabled: boolean,
+): Promise<ProbeObservation> {
+  const thinking: AgentLabThinkingConfig = { mode, levels: ['off', 'on'] };
+  const body: Record<string, unknown> = {
+    model: endpoint.model,
+    messages: [{ role: 'user', content: PROBE_PROMPT }],
+    max_tokens: PROBE_MAX_TOKENS,
+    temperature: 0,
+  };
+  applyThinkingParameters(body, thinking, enabled ? 'on' : 'off');
+  // 底层请求不走 applyModelProperties 注入，确保对照只带当前模式的字段。
+  const { fetchApi } = await import('./api_usage');
+  const result = await fetchApi(
+    { ...endpoint, timeoutMs: endpoint.timeoutMs ?? 20_000 },
+    '/chat/completions',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.apiKey}` },
+      body: JSON.stringify(body),
+    },
+  );
+  if (!result.response.ok) {
+    const text = await result.response.text().catch(() => '');
+    throw new ApiHttpError('/chat/completions', result.response.status, text.slice(0, 500));
+  }
+  return readChatObservation(await result.response.json());
+}
+
+function compareProbeObservations(enabled: ProbeObservation, disabled: ProbeObservation): string {
+  if (
+    !enabled.complete ||
+    !disabled.complete ||
+    !enabled.text.trim() ||
+    !disabled.text.trim() ||
+    enabled.refused ||
+    disabled.refused
+  )
+    return '测试未得到完整文本答复，无法确认开关效果（可能输出截断或被拒绝）';
+  if (!enabled.reasoning) return '开启时未返回可验证的思考内容或用量，无法确认此参数有效';
+  if (disabled.reasoning) return '关闭后仍返回思考内容或用量，参数可能被忽略或模型不支持关闭';
+  return '';
+}
+
+/**
+ * 开关对照探测：对四种请求格式分别发开启/关闭两次最小请求，
+ * 只有开启有思考内容或 reasoning_tokens、关闭无思考且两次均完整非拒绝才判定匹配。
+ * 不重试生成错误；单个模式的 400/422 视为该模式被拒绝。
+ */
+export async function probeThinkingFormat(
+  endpoint: AgentLabEndpoint,
+  modes: AgentLabThinkingMode[] = THINKING_MODES,
+): Promise<ThinkingProbeResponse> {
+  const attempts: ThinkingProbeAttempt[] = [];
+  const matches: AgentLabThinkingMode[] = [];
+  for (const mode of modes) {
+    try {
+      const enabled = await probeMode(endpoint, mode, true);
+      const disabled = await probeMode(endpoint, mode, false);
+      const reason = compareProbeObservations(enabled, disabled);
+      if (reason) {
+        attempts.push({ mode, status: 'inconclusive', message: reason });
+      } else {
+        attempts.push({
+          mode,
+          status: 'matched',
+          message: '开启有思考、关闭无思考，已验证',
+          levels: ['off', 'on'],
+        });
+        matches.push(mode);
+      }
+    } catch (error) {
+      const detail = (error instanceof Error ? error.message : String(error))
+        .replaceAll(endpoint.apiKey || '\0', '[已隐藏]')
+        .slice(0, 400);
+      const status =
+        error instanceof ApiHttpError && [400, 422].includes(error.status)
+          ? 'rejected'
+          : 'inconclusive';
+      attempts.push({ mode, status, message: detail });
+    }
+  }
+  const first = matches[0];
+  return {
+    status: matches.length ? 'matched' : 'inconclusive',
+    matches,
+    attempts,
+    message: matches.length
+      ? '已找到通过开关对照测试的参数模式'
+      : '未能可靠匹配思考参数模式，请查看各项测试结果',
+    ...(first ? { thinking: { mode: first, levels: ['off', 'on'] } } : {}),
+  };
+}
+
+/** 非法哨兵探测：仅用于让端点返回合法档位枚举；请求成功不代表参数被采用。 */
 export async function detectModelReasoning(
   endpoint: AgentLabEndpoint,
 ): Promise<ReasoningProbeResult> {
@@ -158,6 +321,7 @@ export async function detectModelReasoning(
             supported: true,
             controls: [{ kind: 'effort', source: 'probe.reasoning_effort', values }],
           },
+          thinking: { mode: 'reasoning_effort', levels: values },
         };
     }
     return { status: 'unknown', detail };

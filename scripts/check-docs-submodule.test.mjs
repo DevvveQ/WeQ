@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -49,7 +49,13 @@ function fixture(t) {
   };
   const check = (...args) =>
     spawnSync(process.execPath, [script, ...args], { cwd: parent, encoding: 'utf8', env });
-  return { ancestor, tip, unpublished, pointTo, check, git, parent, remote };
+  const checkWithEnv = (extraEnv, ...args) =>
+    spawnSync(process.execPath, [script, ...args], {
+      cwd: parent,
+      encoding: 'utf8',
+      env: { ...env, ...extraEnv },
+    });
+  return { ancestor, tip, unpublished, pointTo, check, checkWithEnv, git, parent, remote };
 }
 
 test('公开分支尖端和已发布历史提交都能在未初始化子模块时通过', (t) => {
@@ -115,4 +121,13 @@ test('远端不可用时不能冒充通过或断言一定是未推送', (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /无法从文档远端拉取/);
   assert.match(result.stderr, /远端访问失败/);
+});
+
+test('继承 Git hook 的 GIT_DIR 时不会改写主仓裸状态或浅表', (t) => {
+  const repo = fixture(t);
+  repo.pointTo(repo.tip);
+  const result = repo.checkWithEnv({ GIT_DIR: join(repo.parent, '.git') });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(repo.git(repo.parent, 'config', '--get', 'core.bare'), 'false');
+  assert.ok(!existsSync(join(repo.parent, '.git', 'shallow')));
 });

@@ -270,7 +270,7 @@ function cardStatuses(
 ): CardStatus[] {
   const capability = emptyCard('account', '能力档位');
   const recall = emptyCard('anti-recall', '防撤回');
-  const ai = emptyCard('agentlab', 'AI 功能');
+  const ai = emptyCard('reply-suggestions', 'AI 功能');
   const remote = emptyCard('remote', SETTINGS_PAGE_LABELS.remote);
   const mcp = emptyCard('mcp', 'MCP');
   const oneBot = emptyCard('onebot', 'OneBot');

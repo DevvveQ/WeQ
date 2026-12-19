@@ -5,6 +5,7 @@
 import type { AccountSession } from '@weq/account';
 import type { OnlineStatusData } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
+import type { Platform } from '@weq/platform';
 import {
   GetContactOnlineStatus,
   GetUserOnlineStatus,
@@ -13,6 +14,12 @@ import {
   type SetOnlineStatusParams,
   type UserOnlineStatus,
 } from '@weqbot/protocol';
+import {
+  fallbackOnlineStatusCatalog,
+  loadAccountOnlineStatusCatalog,
+  type OnlineStatusCatalog,
+  type OnlineStatusCatalogEntry,
+} from './online_status_catalog';
 
 /** 在线写操作 / 实时查询需要的最小原生面。 */
 export interface OnlineStatusOnlineDeps {
@@ -40,44 +47,6 @@ export const ONLINE_TYPE_NAMES: Record<number, string> = {
   [OnlineType.OFFLINE]: '离线',
 };
 
-export const SUB_TYPE_NAMES: Record<number, string> = {
-  1028: '听歌中',
-  2037: '春日限定',
-  2025: '圆梦',
-  2026: '求星搭子',
-  2014: '被掏空',
-  1030: '今日天气',
-  2019: '我crash了',
-  2006: '爱你',
-  1051: '恋爱中',
-  1071: '好运锦鲤',
-  1201: '水逆退散',
-  1056: '嗨到飞起',
-  1058: '元气满满',
-  1070: '宝宝认证',
-  1063: '一言难尽',
-  2001: '难得糊涂',
-  1401: 'emo中',
-  1062: '我太难了',
-  2013: '我想开了',
-  1052: '我没事',
-  1061: '想静静',
-  1059: '悠哉哉',
-  1011: '信号弱',
-  2015: '去旅行',
-  2017: '每日步数',
-  2003: '出去浪',
-  2012: '肝作业',
-  1018: '学习中',
-  2023: '搬砖中',
-  1300: '摸鱼中',
-  1060: '无聊中',
-  1027: 'timi中',
-  1016: '睡觉中',
-  1032: '熬夜中',
-  1021: '追剧中',
-};
-
 export interface FormattedOnlineStatus {
   uid: string;
   uin: string;
@@ -85,6 +54,8 @@ export interface FormattedOnlineStatus {
   typeName: string;
   subType: number;
   subTypeName: string;
+  /** 扩展状态图标文件名（`weq-asset://onlinestatus/<file>`）；无图标时省略。 */
+  subTypeIcon?: string;
   displayStatus: string; // The combination for UI
   customStatus?: { faceId: number; text: string; faceType: number };
 }
@@ -155,6 +126,7 @@ export class OnlineStatusService {
     private readonly session: { misc: Pick<AccountSession['misc'], 'getUserOnlineStatus'> },
     private readonly online?: OnlineStatusOnlineDeps,
     private readonly selfPresence?: { uid: string; uin: string; isOnline: () => boolean },
+    private readonly platform?: Pick<Platform, 'ntDataDir'>,
   ) {}
 
   private requireOnline(): OnlineStatusOnlineDeps {
@@ -168,11 +140,36 @@ export class OnlineStatusService {
       .map(([value, label]) => ({ value: Number(value), label }));
   }
 
-  editableExtendedStatuses(): Array<{ value: number; label: string }> {
-    return Object.entries(SUB_TYPE_NAMES).map(([value, label]) => ({
-      value: Number(value),
-      label,
+  private catalogPromise?: Promise<OnlineStatusCatalog>;
+
+  /** 本账号的扩展状态目录：优先读 QQ 本机配置，缺失时用随包回退。 */
+  private catalog(): Promise<OnlineStatusCatalog> {
+    if (!this.catalogPromise) {
+      const session = this.session as { context?: { uin?: string } };
+      const uin = session.context?.uin || this.selfPresence?.uin;
+      this.catalogPromise = loadAccountOnlineStatusCatalog(this.platform, uin).catch(() =>
+        fallbackOnlineStatusCatalog(),
+      );
+    }
+    return this.catalogPromise;
+  }
+
+  /** 设置编辑器用的扩展状态列表（含图标文件名）。 */
+  async editableExtendedStatuses(): Promise<
+    Array<{ value: number; label: string; icon?: string }>
+  > {
+    const catalog = await this.catalog();
+    return catalog.entries.map((entry: OnlineStatusCatalogEntry) => ({
+      value: entry.id,
+      label: entry.title,
+      ...(entry.iconFile ? { icon: entry.iconFile } : {}),
     }));
+  }
+
+  /** 某个图标文件名对应的配置 URL；找不到返回空串。 */
+  async iconUrlFor(filename: string): Promise<string> {
+    const catalog = await this.catalog();
+    return catalog.byIconFile.get(filename)?.icon ?? '';
   }
 
   /**
@@ -218,10 +215,13 @@ export class OnlineStatusService {
     if (raw.type === 11) raw = { ...raw, type: OnlineType.ONLINE };
     const typeName = ONLINE_TYPE_NAMES[raw.type] || '未知';
     let subTypeName = '';
+    let subTypeIcon: string | undefined;
 
     // As per requirement, only parse subtype for type 10 (ONLINE)
     if (raw.type === OnlineType.ONLINE) {
-      subTypeName = SUB_TYPE_NAMES[raw.subType] || '';
+      const entry = (await this.catalog()).byId.get(raw.subType);
+      subTypeName = entry?.title || '';
+      if (entry?.iconFile) subTypeIcon = entry.iconFile;
     }
 
     const isCustom = raw.type === OnlineType.ONLINE && raw.subType === 2000;
@@ -256,6 +256,7 @@ export class OnlineStatusService {
       typeName,
       subType: raw.subType,
       subTypeName,
+      ...(subTypeIcon ? { subTypeIcon } : {}),
       displayStatus,
       customStatus,
     };

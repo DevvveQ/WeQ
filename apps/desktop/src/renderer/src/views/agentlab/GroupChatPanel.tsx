@@ -6,7 +6,16 @@
 import { EmptyState } from '../../components/EmptyState';
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Save, Trash2, Users, UserMinus, UserPlus, Settings2, UsersRound } from 'lucide-react';
+import {
+  Save,
+  Trash2,
+  Users,
+  UserMinus,
+  UserPlus,
+  Settings2,
+  Square,
+  UsersRound,
+} from 'lucide-react';
 import { ChatPane } from '../../im-template/template/chatPane';
 import { ChatRecordsModal } from '../../components/search/ChatRecordsModal';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
@@ -94,7 +103,10 @@ export function GroupChatPanel({
   const {
     history,
     send,
+    stop,
     typing: busy,
+    stopping,
+    stopped,
     ready,
   } = useLiveCloneConversation<AgentLabGroupMessage>(
     'group',
@@ -498,7 +510,21 @@ export function GroupChatPanel({
                 ? '旧版对话（只读）'
                 : (apiBlockedReason ?? (imageUploading ? '正在准备图片' : '账号尚未就绪'))
             }
-            peerTyping={busy ? '有成员正在输入…' : undefined}
+            peerTyping={busy ? '有成员正在输入…' : stopped ? '已停止本轮回复' : undefined}
+            peerTypingAction={
+              busy ? (
+                <button
+                  type="button"
+                  className="weq-typing-stop-btn"
+                  disabled={stopping}
+                  aria-busy={stopping}
+                  onClick={() => void stop()}
+                >
+                  <Square size={9} fill="currentColor" aria-hidden />
+                  {stopping ? '停止中…' : '停止'}
+                </button>
+              ) : undefined
+            }
             settingsLabel="克隆群聊设置"
             onOpenConversationSettings={(_conversation, anchor) => {
               setSettingsAnchor(anchor);

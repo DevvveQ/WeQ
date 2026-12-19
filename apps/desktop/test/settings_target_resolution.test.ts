@@ -36,7 +36,8 @@ describe('设置重构的规范目标与旧入口分流', () => {
       '外观',
       '聊天',
       'QQ',
-      'AI',
+      'AI 配置',
+      'AI 功能',
       '服务',
       '应用',
       '关于',
@@ -71,6 +72,19 @@ describe('设置重构的规范目标与旧入口分流', () => {
       'qq-storage',
       'database-management',
       'diagnostics',
+    ]);
+    expect(settingsGroupFor('api-providers').sections).toEqual([
+      'api-providers',
+      'api-models',
+      'model-usage',
+      'ai-privacy',
+    ]);
+    expect(settingsGroupFor('reply-suggestions').sections).toEqual([
+      'reply-suggestions',
+      'intent-sense',
+      'group-events',
+      'interaction-profile',
+      'weq-assistant',
     ]);
     expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.sections)).not.toContain('qzone');
     expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.sections)).not.toContain('mail');
@@ -197,7 +211,8 @@ describe('设置重构的规范目标与旧入口分流', () => {
     { section: 'applock', item: '隐私模式', target: 'privacy', settingId: 'privacy-mode' },
     { section: 'daemon', target: 'version', settingId: 'builtin-components' },
     { section: 'assistant', target: 'assistant' },
-    { section: 'tts', target: 'agentlab' },
+    { section: 'tts', target: 'api-providers' },
+    { section: 'agentlab', target: 'api-models' },
     { section: 'local-models', target: 'enhancement-packs' },
     { section: 'intent-models', target: 'enhancement-packs', settingId: 'enhancement-intent' },
     { section: 'help', target: 'faq' },

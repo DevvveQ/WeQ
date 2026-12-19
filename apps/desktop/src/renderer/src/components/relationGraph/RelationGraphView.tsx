@@ -771,7 +771,7 @@ export function RelationGraphView({
               />
               {mode === 'people' ? (
                 <Toggle
-                  label="亲密度决定大小"
+                  label="密友值决定大小"
                   checked={settings.intimacySize}
                   onChange={(value) => patch({ intimacySize: value })}
                 />
@@ -927,7 +927,11 @@ function GroupPickerModal({ groups, mode, value, onClose, onConfirm }) {
         <button className="weq-grouppick-all" type="button" onClick={toggleAll}>
           <CheckCheck size={15} />
           {allSelected ? '取消全选' : '全选'}
-          <span>{<span className="weq-number weq-number-inherit">{filtered.length}</span>} 个</span>
+          {query.trim().length > 0 ? (
+            <span>
+              {<span className="weq-number weq-number-inherit">{filtered.length}</span>} 个
+            </span>
+          ) : null}
         </button>
 
         {filtered.length === 0 ? (

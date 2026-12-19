@@ -34,14 +34,16 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     // 设置面板里的模型选择与图片偏好会读取服务商、默认模型和共享设置。
     bootstrap: {
       listAgentLabProviders: {
+        useQuery: () => ({ data: [{ id: 'fixture', name: '合成服务商' }] }),
+      },
+      listAgentLabModels: {
         useQuery: () => ({
           data: [
             {
-              id: 'fixture',
-              name: '合成服务商',
-              models: [
-                { id: 'chat', capabilities: ['chat'], reasoningEfforts: ['medium', 'high'] },
-              ],
+              providerId: 'fixture',
+              id: 'chat',
+              capabilities: ['chat'],
+              thinking: { mode: 'reasoning_effort', levels: ['medium', 'high'] },
             },
           ],
         }),
@@ -86,7 +88,7 @@ it('requires the real warning confirmation before persisting unrestricted permis
       formOptions(document.querySelector<HTMLButtonElement>('[aria-label="默认思考强度"]')!).map(
         (option) => option.value,
       ),
-    ).toEqual(['off', 'medium', 'high']);
+    ).toEqual(['medium', 'high']);
     const mode = document.querySelector<HTMLElement>('[aria-label="运行模式"]')!;
     expect(mode.querySelector('[aria-checked="true"]')?.textContent).toBe('沙箱模式');
     capture('sandbox-settings');

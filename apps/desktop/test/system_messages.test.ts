@@ -15,6 +15,7 @@ import { SystemMessageContent } from '../src/renderer/src/components/MessageProv
 import { HoverTooltip } from '../src/renderer/src/components/HoverTooltip';
 import { roamingMsgToWire } from '../src/main/ipc/roaming_message_wire';
 import {
+  elementText,
   messageToTemplate,
   resolveOrigSenderNick,
   resolveRecallRevokerName,
@@ -293,6 +294,24 @@ describe('系统消息共用行', () => {
     'qqDynamic',
   ])('动作禁用沿用灰条分类 %s', (type) => {
     expect(grayTipOf({ qqElements: [{ type, data: {} }] })).not.toBeNull();
+  });
+  it('grayTipPoke 投影提取可读正文，不泄露原始 JSON/XML', () => {
+    const tipJson = JSON.stringify({
+      items: [
+        { type: 'url', txt: '甲的消息', jp: 'mqqapi://private?token=hidden' },
+        { type: 'nor', txt: '被设为了精华消息' },
+      ],
+    });
+    expect(elementText({ type: 'grayTipPoke', data: { tipJson } })).toBe(
+      '甲的消息被设为了精华消息',
+    );
+    expect(
+      elementText({
+        type: 'grayTipPoke',
+        data: { grayTipXmlContent: '<gtip><qq nm="甲"/><nor txt="拍了拍"/><qq nm="乙"/></gtip>' },
+      }),
+    ).toBe('甲拍了拍乙');
+    expect(elementText({ type: 'grayTipPoke', data: {} })).toBe('[Poke]');
   });
 });
 

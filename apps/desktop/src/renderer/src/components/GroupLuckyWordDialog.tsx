@@ -8,7 +8,7 @@
  *
  * 所有写操作（切换默认 / 抽取 / 启用）都走 QQ 写会话，失败只提示不重放。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarClock, RefreshCw, Shuffle, Sparkles, X } from 'lucide-react';
 import type { GroupLuckyWordEntry, GroupLuckyWordPage } from '@weq/service';
 import { eventTimeFormatter } from '@weq/time';
@@ -16,7 +16,7 @@ import { client, trpc } from '../trpc/client';
 import { useQQWriteSession, type QQWriteBinding } from '../hooks/useQQWriteSession';
 import { useToastApi } from './Toast.shared';
 import { ProfileDetailSurface } from './ProfileDetailSurface';
-import { resourceUrl } from '../lib/resourceUrl';
+import { LuckyWordCard } from './LuckyWordCard';
 import { luckyWordCatalog, luckyWordImageSrc } from '../lib/luckyWordCatalog';
 import '../styles/lucky-word.css';
 
@@ -29,7 +29,6 @@ interface GroupSnapshot {
   memberPrivilege: number;
 }
 
-const CARD_BACKGROUND = resourceUrl('lucky-word/bg-large-card.png');
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -74,6 +73,8 @@ export function GroupLuckyWordDialog({
 
   const [tab, setTab] = useState<Tab>('group');
   const [snapshot, setSnapshot] = useState<GroupSnapshot | null>(null);
+  const snapshotRef = useRef<GroupSnapshot | null>(null);
+  snapshotRef.current = snapshot;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedWordId, setSelectedWordId] = useState<string | null>(
@@ -140,7 +141,9 @@ export function GroupLuckyWordDialog({
       if (bindingKeyRef.current !== bindingKey || sequence !== requestSeq.current) return;
       const message = errorText(cause);
       setError(message);
-      toast.push({ tone: 'error', title: '读取群幸运词失败', summary: message });
+      if (snapshotRef.current) {
+        toast.push({ tone: 'error', title: '读取群幸运词失败', summary: message });
+      }
     } finally {
       if (bindingKeyRef.current === bindingKey && sequence === requestSeq.current)
         setLoading(false);
@@ -345,7 +348,7 @@ export function GroupLuckyWordDialog({
               </div>
             ) : (
               <>
-                <BigCard
+                <LuckyWordCard
                   key={selectedEntry?.word.wordId ?? 'none'}
                   imageSrc={
                     selectedEntry ? luckyWordImageSrc(selectedEntry.word.wordId, cardIndex) : ''
@@ -454,7 +457,7 @@ export function GroupLuckyWordDialog({
             )
           ) : (
             <>
-              <BigCard
+              <LuckyWordCard
                 key={selectedCatalogId ?? 'catalog-none'}
                 imageSrc={
                   selectedCatalogId ? luckyWordImageSrc(selectedCatalogId, catalogIndex) : ''
@@ -548,13 +551,27 @@ export function GroupLuckyWordDialog({
             <div className="weq-lucky-word-draw-card is-result">
               <Shuffle size={30} aria-hidden />
               <strong>这次没抽中</strong>
-              <button
-                type="button"
-                className="weq-lucky-word-primary"
-                onClick={() => setDrawResult(null)}
-              >
-                知道了
-              </button>
+              <p>再抽一次试试，可能就中了。</p>
+              <div className="weq-lucky-word-draw-actions">
+                <button
+                  type="button"
+                  className="weq-lucky-word-primary"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setDrawResult(null);
+                    void runDraw();
+                  }}
+                >
+                  再试一次
+                </button>
+                <button
+                  type="button"
+                  className="weq-lucky-word-secondary"
+                  onClick={() => setDrawResult(null)}
+                >
+                  关闭
+                </button>
+              </div>
             </div>
           </div>
         ) : drawResult ? (
@@ -582,45 +599,5 @@ export function GroupLuckyWordDialog({
         ) : null}
       </section>
     </ProfileDetailSurface>
-  );
-}
-
-function BigCard({
-  imageSrc,
-  title,
-  desc,
-  meta,
-  emptyHint,
-  extra,
-}: {
-  imageSrc: string;
-  title: string;
-  desc: string;
-  meta: string[];
-  emptyHint: string;
-  extra?: ReactNode;
-}) {
-  return (
-    <div className="weq-lucky-word-card" style={{ backgroundImage: `url("${CARD_BACKGROUND}")` }}>
-      <div className="weq-lucky-word-card-image">
-        {imageSrc ? (
-          <img src={imageSrc} alt={title} referrerPolicy="no-referrer" />
-        ) : (
-          <span className="weq-lucky-word-card-empty">{emptyHint}</span>
-        )}
-      </div>
-      <div className="weq-lucky-word-card-info">
-        <strong>{title}</strong>
-        {desc ? <p>{desc}</p> : null}
-        {meta.length > 0 ? (
-          <ul>
-            {meta.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        ) : null}
-        {extra}
-      </div>
-    </div>
   );
 }

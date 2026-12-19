@@ -29,7 +29,7 @@ export function WorkspaceMenuButton() {
       onFocus={() => preloadWorkspace('export')}
       onClick={(event) => toggle(event.currentTarget)}
     >
-      <ListIcon size={27} weight={anchor ? 'bold' : 'regular'} aria-hidden />
+      <ListIcon size={24} weight={anchor ? 'bold' : 'regular'} aria-hidden />
       <WorkspaceStatusDot badge={badge} />
     </button>
   );

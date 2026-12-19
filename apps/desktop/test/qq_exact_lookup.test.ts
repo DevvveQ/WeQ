@@ -104,6 +104,8 @@ it.each(['user', 'group'] as const)('号码搜索 %s 使用统一控件、命名
   expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe(
     kind === 'user' ? 'QQ 号搜索' : '群号搜索',
   );
+  expect(f.host.querySelector('label')?.textContent).toContain(kind === 'user' ? 'QQ 号' : '群号');
+  expect(f.host.querySelector('input')?.placeholder).toBe('请输入数字号码');
   const button = f.host.querySelector<HTMLButtonElement>('[type="submit"]')!;
   expect(button.classList.contains('weq-set-btn-primary')).toBe(true);
   expect(button.disabled).toBe(true);

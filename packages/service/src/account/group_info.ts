@@ -4,6 +4,7 @@
 
 import { join } from 'node:path';
 import { JsonStore } from '../common/json_store';
+import { parseArkData } from '../common/arkCards';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
@@ -1817,9 +1818,36 @@ export class GroupInfoService {
     };
   }
 
-  /**
-   * List announcements for a group.
-   */
+  /** 公告 fid 与卡片群号都须匹配；没有本机原消息时返回 null，不猜序号。 */
+  async findBulletinMessage(
+    groupCode: string,
+    noticeId: string,
+  ): Promise<{ msgId: string; msgSeq?: string } | null> {
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(noticeId)) return null;
+    const rows = await this.session.groupMsgs.findArkMessages(groupCode, noticeId);
+    for (const row of rows) {
+      if (String(row.targetGroupCode) !== groupCode || row.msgId <= 0n) continue;
+      const matches = row.elements.some((element) => {
+        if (element.kind !== 'ark') return false;
+        const data = parseArkData(element.arkData);
+        const notice = data?.meta?.mannounce;
+        return (
+          data?.app === 'com.tencent.mannounce' &&
+          notice?.fid === noticeId &&
+          (typeof notice.gc === 'string' || typeof notice.gc === 'number') &&
+          String(notice.gc) === groupCode
+        );
+      });
+      if (matches)
+        return {
+          msgId: String(row.msgId),
+          ...(row.msgSeq > 0n ? { msgSeq: String(row.msgSeq) } : {}),
+        };
+    }
+    return null;
+  }
+
+  /** List announcements for a group. */
   async getGroupBulletins(groupCode: bigint, limit = 50, offset = 0): Promise<GroupBulletin[]> {
     return this.session.groupBulletins.listBulletins(groupCode, limit, offset);
   }

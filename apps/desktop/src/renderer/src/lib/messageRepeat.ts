@@ -12,6 +12,15 @@ export async function repeatImageSources(
   time: number,
   signal?: AbortSignal,
   resolvedUrls?: Map<RepeatElement, string>,
+  videoCoverContext?: {
+    msgId?: string;
+    conv?: string;
+    scene?: 'group' | 'c2c';
+    peerUid?: string;
+    fwdMsgId?: string;
+    fwdKind?: string;
+    fwdResId?: string;
+  },
 ): Promise<Map<RepeatElement, Uint8Array>> {
   const result = new Map<RepeatElement, Uint8Array>();
   for (const element of elements) {
@@ -20,7 +29,9 @@ export async function repeatImageSources(
       // 秒传复用原视频的指纹，但封面仍需单独上传。缺图不能阻断转发。
       if (text(data.thumbLocalPath)) continue;
       try {
-        const response = await fetch(videoCoverUrl(data, time, true), { signal });
+        const response = await fetch(videoCoverUrl(data, time, true, videoCoverContext), {
+          signal,
+        });
         const limit = 2 * 1024 * 1024;
         if (!response.ok || Number(response.headers.get('content-length')) > limit) continue;
         const bytes = new Uint8Array(await response.arrayBuffer());

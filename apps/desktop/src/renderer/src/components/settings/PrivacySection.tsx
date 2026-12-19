@@ -6,6 +6,7 @@ import { AppLockSection } from './AppLockSection';
 import { clientSurface } from '../../lib/clientSurface';
 import { IS_WEB } from '../../lib/target.shared';
 import { NotificationSettingsLink } from './NotificationSettingsLink';
+import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 import { BeforeLoginSettingsContext, OPEN_ACCOUNT_SETTINGS_HINT } from './controls.shared';
 
 export function PrivacySection() {
@@ -63,6 +64,14 @@ export function PrivacySection() {
           </NotificationSettingsLink>
         </div>
       )}
+      <div className="weq-set">
+        <Card title="AI 隐私">
+          <Row
+            desc="发给外部模型的称呼优先级、备注使用与匿名脱敏规则在「AI 配置 → AI 隐私」中统一设置。"
+            control={<AiPrivacySettingsLink />}
+          />
+        </Card>
+      </div>
     </>
   );
 }

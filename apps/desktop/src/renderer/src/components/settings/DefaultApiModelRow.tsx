@@ -87,7 +87,7 @@ export function DefaultApiModelRow({
           ariaLabel="图片解读思考强度"
           capability="vision"
           model={status.data?.ref ?? null}
-          effort={visionEffort.data ?? 'off'}
+          effort={visionEffort.data ?? ''}
           disabled={!status.data || !!status.error || saveVisionEffort.isLoading}
           onChange={(effort) => void onChangeVisionEffort(effort)}
         />

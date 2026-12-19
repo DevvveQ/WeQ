@@ -241,6 +241,45 @@ describe('控件焦点样式', () => {
     },
   );
 
+  it('群聊事件搜索只在键盘聚焦时显示外圈，指针聚焦仍保留边框反馈', () => {
+    const styles = rules('group-events');
+    const border = styles.find(
+      (rule) =>
+        rule.selectorText === '.weq-ge-collection-search:focus-within' &&
+        rule.style.getPropertyValue('border-color'),
+    )!;
+    const ring = styles.find(
+      (rule) =>
+        rule.selectorText.includes('.weq-ge-collection-search') &&
+        rule.style.getPropertyValue('box-shadow'),
+    )!;
+    const html = document.documentElement;
+    const host = document.createElement('div');
+    host.innerHTML = '<div class="weq-ge-collection-search"><input></div>';
+    document.body.append(host);
+    try {
+      html.dataset.theme = 'light';
+      const search = host.firstElementChild!;
+      const selector = (rule: CSSStyleRule) =>
+        rule.selectorText.replaceAll(':focus-within', '[data-test-focus]');
+      search.setAttribute('data-test-focus', '');
+      expect(search.matches(selector(border))).toBe(true);
+      for (const theme of ['light', 'dark']) {
+        html.dataset.theme = theme;
+        html.dataset.weqInputModality = 'pointer';
+        expect(search.matches(selector(ring))).toBe(false);
+        html.dataset.weqInputModality = 'keyboard';
+        expect(search.matches(selector(ring))).toBe(true);
+      }
+      expect(border.style.getPropertyValue('box-shadow')).toBe('');
+      expect(ring.style.getPropertyValue('box-shadow')).toContain('0 0 0 3px');
+    } finally {
+      host.remove();
+      delete html.dataset.theme;
+      delete html.dataset.weqInputModality;
+    }
+  });
+
   it('非经典风格不再单独给文本输入框加焦点外框', () => {
     const focused = rules('component-appearance').filter((rule) =>
       rule.selectorText.includes(':focus-visible'),

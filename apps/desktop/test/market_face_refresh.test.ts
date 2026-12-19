@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { create } from 'zustand';
 import { expect, it } from 'vitest';
 

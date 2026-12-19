@@ -1,4 +1,4 @@
-import { ProfileChatShortcutContext } from '../lib/chatNavigation';
+import { ChatAvatarMenuContext, ProfileChatShortcutContext } from '../lib/chatNavigation';
 import { activateProfile } from '../lib/profileClick';
 /**
  * Renders a QQ message's elements as React nodes, upgrading `face` elements to
@@ -23,12 +23,17 @@ import {
   type ReactNode,
 } from 'react';
 import { ArrowUp } from 'lucide-react';
+import { formatChatTime, formatDateTime, timeDate } from '@weq/time';
 import type { UrlVerifyInfo } from '@weq/service';
 import type { MessageFontSizeEffect } from '@weq/codec';
-import { isChatVideoAttachment } from '@weq/service/message-filter';
+import {
+  isChatVideoAttachment,
+  isChatImageFilePreview,
+  isChatImageFileTarget,
+} from '@weq/service/message-filter';
 import { FaceEmoji } from './FaceEmoji';
 import { usePreferenceValue } from '../lib/clientPreferences';
-import { QqImage, QqVideo, QqFile, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
+import { QqImage, QqVideo, QqFileImage, QqVoice, QqMarketFace, QqOnlineFile } from './QqMedia';
 import {
   MediaItemKeyContext,
   MediaItemIndexContext,
@@ -36,7 +41,12 @@ import {
   chatVideoAttachment,
   useChatMediaOpen,
 } from './ChatMediaGallery.shared';
-import { chatImageGridAt, CHAT_IMAGE_GRID_WIDTH, CHAT_IMAGE_GRID_GAP } from '../lib/chatMediaSize';
+import {
+  chatImageGridAt,
+  isChatGridImage,
+  CHAT_IMAGE_GRID_WIDTH,
+  CHAT_IMAGE_GRID_GAP,
+} from '../lib/chatMediaSize';
 import { messageMediaKey } from '../lib/messageMediaTarget';
 import { QqMarkdown } from './QqMarkdown';
 import {
@@ -325,7 +335,14 @@ function MediaBody({
           attachment={attachment}
         />
       ) : (
-        <QqFile data={data} sendTimeMs={sendTimeMs} msgId={ownerMsgId} conv={conv} fwd={fwd} />
+        <QqFileImage
+          data={data}
+          sendTimeMs={sendTimeMs}
+          msgId={ownerMsgId}
+          conv={conv}
+          fwd={fwd}
+          gridTile={gridTile}
+        />
       );
     }
     case 'ptt':
@@ -430,6 +447,7 @@ function MentionNode({
   fontSizing?: MessageFontSizing;
 }) {
   const open = useContext(ProfileNavigationContext);
+  const openAvatarMenu = useContext(ChatAvatarMenuContext);
   const chatShortcut = useContext(ProfileChatShortcutContext);
   const conv = useContext(ConvContext);
   const kind = useContext(ForwardKindContext);
@@ -478,6 +496,9 @@ function MentionNode({
       tabIndex={clickable ? 0 : undefined}
       aria-label={clickable ? `查看 ${user?.displayName} 的名片` : undefined}
       onClick={clickable ? openProfile : undefined}
+      onContextMenu={
+        clickable && openAvatarMenu && user ? (event) => openAvatarMenu(event, user) : undefined
+      }
       onKeyDown={
         clickable
           ? (event) => {
@@ -640,7 +661,7 @@ function renderElementNodes(
       const tiles: ReactNode[] = [];
       for (; index < grid.end; index++) {
         const picture = elements[index]!;
-        if (picture.type !== 'pic') continue;
+        if (!isChatGridImage(picture)) continue;
         const mediaPosition = mediaIndex++;
         tiles.push(
           <MediaItemIndexContext.Provider key={mediaPosition} value={mediaPosition}>
@@ -670,7 +691,12 @@ function renderElementNodes(
       continue;
     }
     const mediaPosition = mediaIndex;
-    if (element.type === 'pic' || element.type === 'video' || isChatVideoAttachment(element))
+    if (
+      element.type === 'pic' ||
+      element.type === 'video' ||
+      isChatVideoAttachment(element) ||
+      isChatImageFilePreview(element)
+    )
       mediaIndex++;
     if (isTextLike(element)) {
       if (runStart === -1) runStart = index;
@@ -718,18 +744,26 @@ const REPLY_MEDIA_LABEL: Record<string, string> = {
   onlineFolder: '[在线文件夹]',
 };
 
+function toEpochMs(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  // origMsgTime is seconds in the proto — multiply unless it already looks
+  // like milliseconds (post-2001 epoch in ms is > 1e12).
+  return n > 1e12 ? n : n * 1000;
+}
+
 /** Resolve the wall-clock time the quoted message was sent. The reply element
  * carries `origMsgTime` in seconds (QQ NT proto); fall back to the host
  * message's send time so animated emoji / image URLs can still time-stamp the
  * media protocol request. Returns 0 when neither is usable. */
 function quoteSendTimeMs(replyData: Record<string, unknown>, hostSendTimeMs: number): number {
-  const origMs = Number(replyData.origMsgTime);
-  if (Number.isFinite(origMs) && origMs > 0) {
-    // origMsgTime is seconds in the proto — multiply unless it already looks
-    // like milliseconds (post-2001 epoch in ms is > 1e12).
-    return origMs > 1e12 ? origMs : origMs * 1000;
-  }
-  return hostSendTimeMs || 0;
+  return toEpochMs(replyData.origMsgTime) || hostSendTimeMs || 0;
+}
+
+/** Resolve the quoted message's own send time for display without falling back
+ * to the host reply message time. */
+function explicitQuoteTimeMs(replyData: Record<string, unknown>, localReply?: LocalReply): number {
+  return toEpochMs(localReply?.sendTime) || toEpochMs(replyData.origMsgTime);
 }
 
 /**
@@ -742,12 +776,15 @@ function ReplyPreviewNode({
   element,
   sendTimeMs,
   interactive,
+  originalMsgId,
 }: {
   element: RenderElement;
   sendTimeMs: number;
   interactive: boolean;
+  originalMsgId?: string;
 }): ReactNode {
   const conv = useContext(ConvContext);
+  const carrier = useContext(ForwardCarrierContext);
   if (element.type === 'face') {
     return <FaceNode data={element.data ?? {}} size="1.4em" />;
   }
@@ -755,6 +792,24 @@ function ReplyPreviewNode({
     return (
       <span className="qq-reply-preview-media qq-reply-preview-image">
         <QqImage data={element.data ?? {}} sendTimeMs={sendTimeMs} conv={conv} />
+      </span>
+    );
+  }
+  if (
+    element.type === 'file' &&
+    isChatImageFileTarget(element) &&
+    (isChatImageFilePreview(element) || (originalMsgId && !carrier))
+  ) {
+    const name = inlineLabel(element);
+    return (
+      <span className="qq-reply-preview-media qq-reply-preview-image">
+        <QqFileImage
+          data={element.data ?? {}}
+          sendTimeMs={sendTimeMs}
+          msgId={originalMsgId ?? ''}
+          conv={conv}
+          fallback={<span>{name ? `[文件] ${name}` : '[文件]'}</span>}
+        />
       </span>
     );
   }
@@ -816,7 +871,7 @@ function replyPreviewElements(origElements: RenderElement[]): RenderElement[] {
   return origElements.filter((element) => element.type !== 'reply' && isMeaningful(element));
 }
 
-type LocalReply = { senderName?: string; onJump?: () => void };
+type LocalReply = { senderName?: string; sendTime?: number | string; onJump?: () => void };
 
 /**
  * The darker quote box for a `reply` element. Two lines:
@@ -839,9 +894,19 @@ function ReplyQuote({
     ? (data.origElements as RenderElement[])
     : [];
   const previewEls = replyPreviewElements(origElements);
+  const originalMsgId =
+    typeof data.origMsgId === 'string' || typeof data.origMsgId === 'number'
+      ? String(data.origMsgId)
+      : '';
+  const quotedMsgId = /^[1-9]\d{0,19}$/.test(originalMsgId) ? originalMsgId : undefined;
   const summary = typeof data.replyTextSummary === 'string' ? data.replyTextSummary.trim() : '';
   const senderName = localReply?.senderName || origSenderDisplay(data);
   const quoteTimeMs = quoteSendTimeMs(data, sendTimeMs);
+  const explicitMs = explicitQuoteTimeMs(data, localReply);
+  const origTimeDate = explicitMs > 0 ? timeDate(explicitMs) : null;
+  const origTimeText = origTimeDate ? formatChatTime(origTimeDate) : '';
+  const origTimeTitle = origTimeDate ? formatDateTime(origTimeDate, 'second') : undefined;
+  const origTimeIso = origTimeDate ? origTimeDate.toISOString() : undefined;
   // Pass both 40003 candidates; the host picks by conversation kind. Verified
   // against the live DB: group → origMsgSeq(47402), c2c → origMsgIndex(47419).
   const seq = data.origMsgSeq as number | string | undefined;
@@ -877,7 +942,10 @@ function ReplyQuote({
       tabIndex={canJump ? 0 : undefined}
       title={canJump ? '跳转到原消息' : undefined}
       onClick={(event) => {
-        if (event.target instanceof Element && event.target.closest('.qq-reply-preview-image')) {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('.qq-reply-preview-image button, .qq-reply-preview-image img')
+        ) {
           event.stopPropagation();
           return;
         }
@@ -893,7 +961,14 @@ function ReplyQuote({
       }}
     >
       <div className="qq-reply-quote-stack">
-        <div className="qq-reply-quote-sender">{senderName ?? '原消息'}</div>
+        <div className="qq-reply-quote-head">
+          <div className="qq-reply-quote-sender">{senderName ?? '原消息'}</div>
+          {origTimeText ? (
+            <time className="qq-reply-quote-time" dateTime={origTimeIso} title={origTimeTitle}>
+              {origTimeText}
+            </time>
+          ) : null}
+        </div>
         <div className="qq-reply-quote-body">
           {previewEls.length > 0 ? (
             previewEls.map((element, i) => (
@@ -903,6 +978,7 @@ function ReplyQuote({
                 element={element}
                 sendTimeMs={quoteTimeMs}
                 interactive={!canJump}
+                originalMsgId={quotedMsgId}
               />
             ))
           ) : (
@@ -989,6 +1065,7 @@ export function QqMessageContent({
 }
 
 function QqMessageContentBody({
+  sender,
   elements,
   sendTimeMs,
   msgId,
@@ -1000,6 +1077,7 @@ function QqMessageContentBody({
   forwardRecord,
   preserveOrder,
 }: {
+  sender?: import('../im-template/template/types').User | null;
   elements: RenderElement[];
   preserveOrder?: boolean;
   sendTimeMs: number;
@@ -1070,7 +1148,7 @@ function QqMessageContentBody({
   if (arkElement) {
     return (
       <div className={cn('message-content', 'qq-card-only', 'qq-has-ark')}>
-        <QqArk arkData={arkElement.data?.arkData} />
+        <QqArk arkData={arkElement.data?.arkData} sender={sender} />
       </div>
     );
   }

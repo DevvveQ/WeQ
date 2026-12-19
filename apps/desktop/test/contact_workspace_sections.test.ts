@@ -88,7 +88,12 @@ afterEach(() => {
   roots.length = 0;
   document.body.innerHTML = '';
 });
-function render(tab?: ContactWorkspaceTab, self = false, overrides: Partial<Contact> = {}) {
+function render(
+  tab?: ContactWorkspaceTab,
+  self = false,
+  overrides: Partial<Contact> = {},
+  scrollRequest?: number,
+) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -109,6 +114,7 @@ function render(tab?: ContactWorkspaceTab, self = false, overrides: Partial<Cont
         h(ContactWorkspace, {
           contact: { ...contact, ...overrides },
           tab,
+          scrollRequest,
           personalityProfile: {
             name: '测试',
             avatarUrl: null,
@@ -134,6 +140,59 @@ it('画像入口定位到画像分区，普通关系页不强制滚动', () => {
     expect(normal.querySelector('.weq-profile-workspace-body')?.scrollTop).toBe(0);
     const portrait = render('portrait');
     expect(portrait.querySelector('.weq-profile-workspace-body')?.scrollTop).toBe(360);
+    const questions = render('questions');
+    expect(questions.querySelector('[data-profile-anchor="questions"]')).not.toBeNull();
+  } finally {
+    bounds.mockRestore();
+  }
+});
+it('同目标 scrollRequest 递增时会重新定位到互动画像', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function () {
+      return { top: this.getAttribute('data-profile-anchor') === 'portrait' ? 360 : 0 } as DOMRect;
+    });
+  const draw = (scrollRequest: number) =>
+    act(() =>
+      root.render(
+        h(
+          RelationshipDirectoryContext.Provider,
+          {
+            value: {
+              selfUid: 'u_self',
+              selfUin: '10001',
+              friends: new Map(),
+              friendsComplete: false,
+              groups: new Map(),
+            },
+          },
+          h(ContactWorkspace, {
+            contact,
+            tab: 'portrait',
+            scrollRequest,
+            personalityProfile: {
+              name: '测试',
+              avatarUrl: null,
+              interests: [],
+              privileges: [],
+              album: [],
+            },
+            onNavigateAway: vi.fn(),
+          }),
+        ),
+      ),
+    );
+  try {
+    draw(1);
+    const body = host.querySelector<HTMLElement>('.weq-profile-workspace-body')!;
+    expect(body.scrollTop).toBe(360);
+    body.scrollTop = 0;
+    draw(2);
+    expect(body.scrollTop).toBe(360);
   } finally {
     bounds.mockRestore();
   }

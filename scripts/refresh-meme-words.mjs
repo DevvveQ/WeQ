@@ -30,6 +30,8 @@
  *   pnpm words:refresh --date 20261015  # 只测某一天
  */
 
+import http from 'node:http';
+import https from 'node:https';
 import { inflateRawSync } from 'node:zlib';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,7 +44,12 @@ const SOURCE_FILE = join(RESOURCE_DIR, 'source.json');
 
 /** 默认回看天数：覆盖「今天发的是前几天命名的文件」这种回填。 */
 const DEFAULT_LOOKBACK_DAYS = 7;
-const TIMEOUT_MS = 40_000;
+const TIMEOUT_MS = 30_000;
+const FETCH_MAX_ATTEMPTS = 3;
+const FETCH_RETRY_DELAYS_MS = [1500, 3500];
+const MAX_REDIRECTS = 3;
+const MAX_CONSECUTIVE_NETWORK_ERRORS = 2;
+const RETRYABLE_HTTP_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const USER_AGENT = 'WeQ-words-watch/1.0 (+https://github.com/DevvveQ/WeQ)';
 
 /** CDN 上的 zip 地址。`date` 是 `YYYYMMDD`。 */
@@ -168,19 +175,160 @@ export function extractWordsFromZip(buffer) {
   throw new Error('zip 里没有 words.json');
 }
 
-async function fetchZip(url) {
-  const res = await fetch(url, {
-    headers: { 'user-agent': USER_AGENT },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function formatNetworkError(error) {
+  if (!error) return 'unknown network error';
+  const cause = error.cause && typeof error.cause === 'object' ? error.cause : null;
+  const code = error.code || cause?.code;
+  const msg = cause?.message || error.message || String(error);
+  return code && !msg.includes(code) ? `${code}: ${msg}` : msg;
+}
+
+/**
+ * 单次 HTTP(S) GET。使用 `node:https` 而非 `fetch`（undici 默认 10s 建连超时，
+ * `AbortSignal.timeout` 无法延长，海外 runner 连腾讯 CDN 容易直接 `fetch failed`）。
+ */
+function requestBufferOnce(url, { timeoutMs = TIMEOUT_MS, family, redirects = 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const transport = parsed.protocol === 'http:' ? http : https;
+    const req = transport.get(
+      parsed,
+      {
+        headers: { 'user-agent': USER_AGENT },
+        timeout: timeoutMs,
+        ...(family ? { family } : {}),
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        if (location && status >= 300 && status < 400 && redirects < MAX_REDIRECTS) {
+          res.resume();
+          const nextUrl = new URL(location, parsed).toString();
+          resolve(requestBufferOnce(nextUrl, { timeoutMs, family, redirects: redirects + 1 }));
+          return;
+        }
+        if (status === 404) {
+          res.resume();
+          resolve({ status: 404 });
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          resolve({ status, error: `HTTP ${status}` });
+          return;
+        }
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const buffer = Buffer.concat(chunks);
+          resolve({
+            status,
+            buffer,
+            lastModified: res.headers['last-modified'] ?? null,
+            contentLength: Number(res.headers['content-length'] ?? 0) || null,
+          });
+        });
+        res.on('error', reject);
+      },
+    );
+    req.on('timeout', () => {
+      const err = new Error(`request timeout after ${timeoutMs}ms`);
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+    });
+    req.on('error', reject);
   });
-  // 404 是常态（官方不是天天发），不算错误。
-  if (res.status === 404) return { status: 404 };
-  if (!res.ok) return { status: res.status, error: `HTTP ${res.status}` };
+}
+
+/**
+ * 带重试与 IPv4 回退的下载。网络/超时/5xx 重试；404 不重试；
+ * 最终仍失败时返回 `{ status: 0, error, networkError: true }` 而不是直接抛异常。
+ */
+export async function fetchZip(
+  url,
+  {
+    maxAttempts = FETCH_MAX_ATTEMPTS,
+    retryDelaysMs = FETCH_RETRY_DELAYS_MS,
+    timeoutMs = TIMEOUT_MS,
+    requestOnce = requestBufferOnce,
+    wait = sleep,
+  } = {},
+) {
+  let lastResult = { status: 0, error: 'unknown network error', networkError: true };
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // 第 1 次按系统默认（双栈），重试时强制 IPv4，规避海外 runner 到腾讯 CDN 的 IPv6 黑洞。
+    const family = attempt >= 2 ? 4 : undefined;
+    try {
+      const res = await requestOnce(url, { timeoutMs, family });
+      if (res.status === 404) return res;
+      if (!res.error) return res;
+      lastResult = { ...res, networkError: RETRYABLE_HTTP_STATUS.has(res.status) };
+      if (!RETRYABLE_HTTP_STATUS.has(res.status)) return lastResult;
+    } catch (error) {
+      lastResult = {
+        status: 0,
+        error: formatNetworkError(error),
+        networkError: true,
+      };
+    }
+    if (attempt < maxAttempts) {
+      const delay = retryDelaysMs[Math.min(attempt - 1, retryDelaysMs.length - 1)] ?? 1500;
+      await wait(delay);
+    }
+  }
+  return lastResult;
+}
+
+/**
+ * 按日期顺序（新到旧）探测最新词库包。
+ * 连续多次网络失败说明上游/链路当前不可达，提前短路，避免把所有日期都卡满超时。
+ */
+export async function probeLatestZip(
+  dates,
+  fetchFn = fetchZip,
+  { maxConsecutiveNetworkErrors = MAX_CONSECUTIVE_NETWORK_ERRORS } = {},
+) {
+  let hit = null;
+  const notFound = [];
+  const errors = [];
+  let consecutiveNetworkErrors = 0;
+  let shortCircuited = false;
+
+  for (const date of dates) {
+    const url = wordsZipUrl(date);
+    const res = await fetchFn(url, date);
+    if (res.status === 404) {
+      notFound.push(date);
+      consecutiveNetworkErrors = 0;
+      continue;
+    }
+    if (res.error) {
+      errors.push(`${date}(${res.error})`);
+      if (res.networkError) {
+        consecutiveNetworkErrors += 1;
+        if (consecutiveNetworkErrors >= maxConsecutiveNetworkErrors) {
+          shortCircuited = true;
+          break;
+        }
+      } else {
+        consecutiveNetworkErrors = 0;
+      }
+      continue;
+    }
+    hit = { date, url, res };
+    break;
+  }
+
   return {
-    status: res.status,
-    buffer: Buffer.from(await res.arrayBuffer()),
-    lastModified: res.headers.get('last-modified'),
-    contentLength: Number(res.headers.get('content-length') ?? 0) || null,
+    hit,
+    notFound,
+    errors,
+    shortCircuited,
+    allNetworkFailed: !hit && notFound.length === 0 && errors.length > 0,
   };
 }
 
@@ -224,29 +372,34 @@ async function main() {
 
   console.log(`探测 ${probed.length} 天：${probed.join(' / ')}`);
 
-  let hit = null;
-  const misses = [];
-  for (const date of probed) {
-    const url = wordsZipUrl(date);
-    const res = await fetchZip(url);
-    if (res.status === 404) {
-      misses.push(date);
-      continue;
-    }
-    if (res.error) {
-      misses.push(`${date}(${res.error})`);
-      continue;
-    }
+  const probe = await probeLatestZip(probed);
+  const { hit, notFound, errors, shortCircuited, allNetworkFailed } = probe;
+
+  if (hit) {
     console.log(
-      `✓ ${date} ${res.contentLength ?? res.buffer.length}B${res.lastModified ? ` · ${res.lastModified}` : ''}`,
+      `✓ ${hit.date} ${hit.res.contentLength ?? hit.res.buffer.length}B${hit.res.lastModified ? ` · ${hit.res.lastModified}` : ''}`,
     );
-    hit = { date, url, res };
-    break;
   }
 
   if (!hit) {
-    console.log(`窗口内没有可用的包（${misses.filter((m) => !m.includes('(')).length} 天 404）。`);
-    setOutputs({ changed: false, date: previousDate, reason: 'no-release' });
+    if (allNetworkFailed) {
+      const detail = `${errors.join(' / ')}${shortCircuited ? '（连续网络失败，已提前终止本轮探测）' : ''}`;
+      const message = `上游词库网络不可达，本轮跳过：${detail}`;
+      if (process.env.GITHUB_ACTIONS === 'true') {
+        console.log(`::warning::${message}`);
+      } else {
+        console.warn(message);
+      }
+      setOutputs({ changed: false, date: previousDate ?? '', reason: 'network-error' });
+      if (check) {
+        console.error('\n无法连接上游词库，--check 校验失败。');
+        process.exit(1);
+      }
+      return;
+    }
+    const errNote = errors.length ? `，另有 ${errors.length} 天异常：${errors.join(' / ')}` : '';
+    console.log(`窗口内没有可用的包（${notFound.length} 天 404${errNote}）。`);
+    setOutputs({ changed: false, date: previousDate ?? '', reason: 'no-release' });
     return;
   }
 

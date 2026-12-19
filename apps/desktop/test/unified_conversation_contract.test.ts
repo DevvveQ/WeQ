@@ -133,9 +133,9 @@ it('助手控制器复用会话页，默认模型设置及会话覆盖独立保�
       );
       slider.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    act(() => move('2'));
+    act(() => move('0'));
     expect(slider.getAttribute('aria-valuetext')).toBe('minimal');
-    act(() => move('3'));
+    act(() => move('1'));
     expect(saves()).toHaveLength(before);
     await act(async () => {
       slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));

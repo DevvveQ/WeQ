@@ -134,7 +134,7 @@ export function friendSortDetail(
     const intimacy = numericValue(contact.intimacy);
     return {
       text:
-        intimacy !== null && intimacy > 0 ? `亲密度：${numbers.format(intimacy)}` : '亲密度未读取',
+        intimacy !== null && intimacy > 0 ? `密友值：${numbers.format(intimacy)}` : '密友值未读取',
     };
   }
   if (sort === 'lastMessageAt') {

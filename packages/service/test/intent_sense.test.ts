@@ -17,6 +17,7 @@ import {
   MAX_SUGGESTION_HISTORY,
   type IntentLocalEnginePort,
   type IntentAnalysisProgress,
+  type IntentProfileProgress,
 } from '../src/account/intent_sense';
 import { detectUpstreamSignal, analyzePragmatics } from '../src/account/intent_corpus';
 import { TokenUsageStore } from '../src/account/agentlab_usage';
@@ -1828,6 +1829,149 @@ describe('IntentSenseService', () => {
     const [a, b] = await Promise.all([svc.getProfile('u_peer'), svc.getProfile('u_peer')]);
     expect(a).toEqual(b);
     expect(analyze).toHaveBeenCalledOnce();
+  });
+
+  it('画像阶段事件包含真实补齐进度、可回放且不向 cachedOnly 发事件', async () => {
+    let releaseAnalyze!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseAnalyze = resolve;
+    });
+    let analyzeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      analyzeStarted = resolve;
+    });
+    const analyze = vi.fn(async () => {
+      analyzeStarted();
+      await gate;
+      return {
+        intent: 'chat' as const,
+        emotion: 'joy' as const,
+        sentiment: 70,
+        intensity: 60,
+        confidence: 1,
+      };
+    });
+    const svc = new IntentSenseService(
+      makeSession([textMsg(1n, 'u_peer', '可补齐的合成样本', 1000)]),
+      dir,
+      { localEngine: makeLocalPort(analyze) },
+    );
+    await svc.setConfig({
+      enabled: true,
+      engine: 'local',
+      profileEnabled: true,
+      profileEngine: 'api',
+      profileMinSamples: 1,
+    });
+    const events: IntentProfileProgress[] = [];
+    const stop = svc.onProfileProgress((event) => events.push(event));
+    expect(await svc.getProfile('u_peer', { cachedOnly: true })).toBeNull();
+    expect(events).toEqual([]);
+    const running = svc.getProfile('u_peer');
+    await started;
+    await vi.waitFor(() =>
+      expect(events.some((event) => event.stage === 'analyzing_samples')).toBe(true),
+    );
+    const replay: IntentProfileProgress[] = [];
+    svc.onProfileProgress((event) => replay.push(event));
+    expect(replay.at(-1)?.stage).toBe('analyzing_samples');
+    releaseAnalyze();
+    const profile = await running;
+    expect(events.map((event) => event.stage)).toEqual(
+      expect.arrayContaining([
+        'loading_messages',
+        'reading_cache',
+        'analyzing_samples',
+        'scoring',
+        'done',
+      ]),
+    );
+    expect(events.find((event) => event.stage === 'reading_cache')).toMatchObject({
+      messagesLoaded: 1,
+      samplesTotal: 1,
+      reusedSamples: 0,
+      missingSamples: 1,
+    });
+    expect(events.some((event) => event.fillCompleted === 1 && event.fillFailed === 0)).toBe(true);
+    expect(profile?.diagnostics).toMatchObject({
+      requestedEngine: 'api',
+      effectiveEngine: 'heuristic',
+      messagesLoaded: 1,
+      samplesTotal: 1,
+      reusedSamples: 0,
+      filledSamples: 1,
+      fillFailed: 0,
+      hintsStatus: 'fallback',
+      fallbackReason: expect.stringContaining('未配置画像 API 模型'),
+    });
+    expect(profile?.diagnostics?.durationMs).toBeGreaterThanOrEqual(0);
+    stop();
+  });
+
+  it('画像 API 失败后冷却回退，原因可见且错误消息脱敏截断', async () => {
+    const fetch = vi.fn(async () => {
+      throw new Error(`sk-合成密钥 Bearer 合成凭据 ${'很长的错误'.repeat(30)}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+    const svc = new IntentSenseService(
+      makeSession([textMsg(1n, 'u_peer', '合成 API 样本', Math.floor(Date.now() / 1000))]),
+      dir,
+      {
+        resolveEndpoint: () => ({
+          baseUrl: 'https://synthetic.invalid',
+          apiKey: 'synthetic',
+          model: 'synthetic',
+        }),
+      },
+    );
+    await svc.setConfig({
+      enabled: true,
+      engine: 'local',
+      profileEnabled: true,
+      profileEngine: 'api',
+      profileMinSamples: 1,
+    });
+    const first = await svc.getProfile('u_peer', { manual: true });
+    expect(first?.engine).toBe('heuristic');
+    expect(first?.diagnostics).toMatchObject({
+      requestedEngine: 'api',
+      effectiveEngine: 'heuristic',
+      hintsStatus: 'fallback',
+      fallbackReason: expect.stringContaining('API 请求失败'),
+    });
+    expect(first?.diagnostics?.fallbackReason).not.toContain('sk-合成密钥');
+    expect(first?.diagnostics?.fallbackReason).not.toContain('合成凭据');
+    expect(first?.diagnostics?.fallbackReason?.length).toBeLessThan(120);
+    const second = await svc.getProfile('u_peer', { manual: true });
+    expect(second?.diagnostics?.fallbackReason).toContain('API 冷却中（剩余');
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('画像样本不足时给出统计估算原因与零补齐诊断', async () => {
+    const svc = new IntentSenseService(
+      makeSession([textMsg(1n, 'u_peer', '只有一条合成样本', 1000)]),
+      dir,
+      { localEngine: makeLocalPort(vi.fn(async () => null)) },
+    );
+    await svc.setConfig({
+      enabled: true,
+      profileEnabled: true,
+      profileEngine: 'heuristic',
+      profileMinSamples: 4,
+      profileSamples: 10,
+    });
+    const profile = await svc.getProfile('u_peer');
+    expect(profile?.diagnostics).toMatchObject({
+      requestedEngine: 'heuristic',
+      effectiveEngine: 'heuristic',
+      messagesLoaded: 1,
+      samplesTotal: 1,
+      reusedSamples: 0,
+      filledSamples: 0,
+      fillFailed: 0,
+      hintsStatus: 'skipped',
+      fallbackReason: '样本不足（1/4），使用本地统计估算',
+    });
   });
 
   it('旧本地画像固化原资源与超时，保留关闭状态', async () => {
@@ -3729,7 +3873,7 @@ describe('IntentSenseService', () => {
         baseUrl: 'http://api',
         apiKey: 'k',
         model: ref.model,
-        reasoningEfforts: ['low', 'medium', 'high'],
+        thinking: { mode: 'reasoning_effort' as const, levels: ['low', 'medium', 'high'] },
       }),
     });
     await svc.setConfig({
@@ -3768,7 +3912,7 @@ describe('IntentSenseService', () => {
     expect(secondUser.startsWith(firstPrefix)).toBe(true);
   });
 
-  it('群聊补全群名与窗口外引用发言人，好友备注优先于群普通昵称，上文为 0 时仍保留未送达记录', async () => {
+  it('群聊默认不发送群备注与好友备注，按全局 AI 隐私策略切换备注与昵称优先级，上文为 0 时仍保留未送达记录', async () => {
     const msgs = [
       {
         msgId: 10n,
@@ -3814,19 +3958,40 @@ describe('IntentSenseService', () => {
         return Response.json({ choices: [{ message: { content: '{"replies":["好的"]}' } }] });
       }),
     );
+    let policy = {
+      groupNamePriority: 'card' as 'card' | 'nickname',
+      allowRemarkInSuggestions: false,
+      allowRemarkInGroupEvents: false,
+      comicDefaultAnonymous: false,
+      anonymizeGroupEvents: false,
+    };
     const svc = new IntentSenseService(session, dir, {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'k', model: 'm' }),
+      getAiPrivacy: () => policy,
     });
     await svc.setConfig({
       suggestionsEnabled: true,
       suggestionContextMessages: 0,
     });
+
     await svc.getSuggestions('group', '123', { unsentMessages: [[1_760_000_005, true]] });
-    const context = JSON.parse(capturedUser);
+    let context = JSON.parse(capturedUser);
+    expect(context.conversationName).toBe('项目研发群');
+    expect(context.messages[0].senderName).toBe('群名片小李');
+    expect(context.messages[0].references[0].senderName).toBe('王助教');
+    expect(context.unsentMessages).toEqual([{ sentAt: expect.any(String), status: 'send_failed' }]);
+
+    policy = { ...policy, groupNamePriority: 'nickname' };
+    await svc.getSuggestions('group', '123', { refresh: true });
+    context = JSON.parse(capturedUser);
+    expect(context.messages[0].senderName).toBe('小李');
+
+    policy = { ...policy, allowRemarkInSuggestions: true };
+    await svc.getSuggestions('group', '123', { refresh: true });
+    context = JSON.parse(capturedUser);
     expect(context.conversationName).toBe('核心研发群');
     expect(context.messages[0].senderName).toBe('李导师');
     expect(context.messages[0].references[0].senderName).toBe('王助教');
-    expect(context.unsentMessages).toEqual([{ sentAt: expect.any(String), status: 'send_failed' }]);
   });
 
   it('新消息到来时不中途停止在途推荐请求，等旧请求自然完成后再串行续跑最新消息', async () => {
@@ -3948,7 +4113,7 @@ describe('IntentSenseService', () => {
         baseUrl: 'http://api',
         apiKey: 'k',
         model: ref.model,
-        reasoningEfforts: ['minimal', 'low', 'high'],
+        thinking: { mode: 'reasoning_effort' as const, levels: ['minimal', 'low', 'high'] },
       }),
     });
     expect(svc.getStatus().analysisReasoningEffort).toBe('lowest');

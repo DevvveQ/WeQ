@@ -27,12 +27,13 @@ import { systemFaceLabel } from '../../common/system_face_text';
  */
 
 import { statSync } from 'node:fs';
+import { isChatImageFileCandidate } from '../message_filter';
+import { grayTipGroupText, grayTipText, grayTipXmlToText } from '../../common/gray_tip_text';
 import { MessageAudit } from './message_audit';
 import { createExportWriter } from './stream_utils';
 import type { MsgService } from '../msg';
 import type { RenderElement, ForwardMessage } from '../msg_view';
 import type { MsgDecoration } from '@weq/codec';
-import { TipGroupElementType } from '@weq/codec';
 import { marked } from 'marked';
 import type {
   DressBubbleManifest,
@@ -134,127 +135,6 @@ function truncate(s: string, max: number): string {
 
 // ─── Gray-tip XML / JSON content extraction ─────────────────────────────
 
-/** Simple XML node attributes extractor (avoids pulling in a full XML parser). */
-function xmlAttr(tag: string, attr: string): string {
-  const m = tag.match(new RegExp(`${attr}="([^"]*)"`));
-  return m?.[1] ?? '';
-}
-
-/** Extract plain-text content from a `<gtip>` XML string. */
-function grayTipXmlToText(xml: string): string {
-  const gtipMatch = xml.match(/<gtip[\s>][\s\S]*?<\/gtip>/i);
-  if (!gtipMatch) return '';
-  const gtip = gtipMatch[0];
-  // Collect all child nodes: <qq>, <nor>, <url>, <img>, <face>
-  const parts: string[] = [];
-  const nodeRe = /<(qq|nor|url|img|face)([^>]*?)(?:\/?)>/gi;
-  let match = nodeRe.exec(gtip);
-  while (match) {
-    const m = match;
-    const tag = m[0];
-    const kind = m[1];
-    if (kind === 'qq') {
-      const nm = xmlAttr(tag, 'nm');
-      const uin = xmlAttr(tag, 'uin');
-      parts.push(nm || uin || '某人');
-    } else if (kind === 'nor') {
-      const txt = xmlAttr(tag, 'txt');
-      parts.push(txt || '');
-    } else if (kind === 'url') {
-      const txt = xmlAttr(tag, 'txt');
-      parts.push(txt || '');
-    } else if (kind === 'face') {
-      parts.push('[表情]');
-    }
-    // <img> → no text
-    match = nodeRe.exec(gtip);
-  }
-  return parts.join('');
-}
-
-/** Extract plain-text from a grayTipPoke `tipJson` string. */
-function grayTipPokeJsonToText(json: string): string {
-  try {
-    const data = JSON.parse(json) as {
-      items?: Array<{ type?: string; txt?: string; uid?: string; uin?: string; nm?: string }>;
-    };
-    if (!data.items) return '';
-    return data.items
-      .map((item) => {
-        if (item.type === 'qq' || item.type === 'url') {
-          return item.nm || item.txt || item.uin || '';
-        }
-        return item.txt || '';
-      })
-      .join('');
-  } catch {
-    return '';
-  }
-}
-
-/** Format a grayTipGroup element into a human-readable system line. */
-function renderGrayTipGroupText(el: RenderElement): string {
-  const d = el.data as Record<string, unknown>;
-  const groupTipType = d.groupTipType as number | undefined;
-  const u1 = (d.user1GroupNick || d.user1Nick || '') as string;
-  const u2 = (d.user2GroupNick || d.user2Nick || '') as string;
-  const groupName = (d.groupTipGroupName || '') as string;
-  const muteInfo = d.muteInfo as
-    | {
-        operator?: { uid?: string };
-        mutedUser?: { uid?: string; groupNick?: string };
-        duration?: number;
-      }
-    | undefined;
-
-  switch (groupTipType) {
-    case TipGroupElementType.KMEMBERADD: {
-      const memberUid = typeof d.user1Uid === 'string' ? d.user1Uid.trim() : '';
-      const operatorUid = typeof d.user2Uid === 'string' ? d.user2Uid.trim() : '';
-      const member = u1 || memberUid;
-      if (!member) return '';
-      return operatorUid && operatorUid !== memberUid
-        ? `${member} 加入了群聊（${u2 || operatorUid} 审核通过）`
-        : `${member} 加入了群聊`;
-    }
-    case TipGroupElementType.KDISBANDED:
-      return '该群已被群主解散';
-    case TipGroupElementType.KQUITTE:
-      return u1 ? `${u1} 已将你移出群聊` : '';
-    case TipGroupElementType.KCREATED:
-      return `${u1 || ''} 创建了群聊${groupName ? ` ${groupName}` : ''}`;
-    case TipGroupElementType.KGROUPNAMEMODIFIED:
-      return `${u1 || ''} 修改群名为 ${groupName || '新群名'}`;
-    case TipGroupElementType.KBLOCK:
-      return u1 ? `${u1} 将 ${u2 || '某成员'} 加入了黑名单` : '';
-    case TipGroupElementType.KUNBLOCK:
-      return u1 ? `${u1} 将 ${u2 || '某成员'} 移出了黑名单` : '';
-    case TipGroupElementType.KSHUTUP: {
-      if (!muteInfo) return '禁言';
-      const dur = muteInfo.duration || 0;
-      const op = u1 || '管理员';
-      const target = muteInfo.mutedUser?.groupNick || u2;
-      if (!target) {
-        return `${op} ${dur > 0 ? '开启' : '关闭'}了全员禁言`;
-      }
-      if (dur > 0) {
-        const days = Math.floor(dur / 86400);
-        const hours = Math.floor((dur % 86400) / 3600);
-        const minutes = Math.floor((dur % 3600) / 60);
-        const durStr = days > 0 ? `${days} 天` : hours > 0 ? `${hours} 小时` : `${minutes} 分钟`;
-        return `${target} 被 ${op} 禁言了 ${durStr}`;
-      }
-      return `${op} 结束了 ${target} 的禁言`;
-    }
-    case TipGroupElementType.KBERECYCLED:
-      return '该群因违规被回收';
-    case TipGroupElementType.KDISBANDORBERECYCLED:
-      return '该群已被解散或被回收';
-    default:
-      return '';
-  }
-}
-
 /** Render the text content of any gray-tip element as a system line. */
 function renderGrayTipContent(el: RenderElement): string {
   const d = el.data as Record<string, unknown>;
@@ -264,20 +144,10 @@ function renderGrayTipContent(el: RenderElement): string {
       return text;
     }
     case 'grayTipPoke': {
-      const xml = (d.grayTipXmlContent as string) || '';
-      const json = (d.tipJson as string) || '';
-      if (xml) {
-        const text = grayTipXmlToText(xml);
-        if (text) return text;
-      }
-      if (json) {
-        const text = grayTipPokeJsonToText(json);
-        if (text) return text;
-      }
-      return '戳一戳';
+      return grayTipText(d) || '戳一戳';
     }
     case 'grayTipGroup':
-      return renderGrayTipGroupText(el) || '群提示';
+      return grayTipGroupText(d) || '群提示';
     case 'grayTipXml': {
       const xml = (d.grayTipXmlContent as string) || '';
       if (xml) {
@@ -464,8 +334,11 @@ function renderElement(
       const p = bundlePath(el);
       const name = escapeHtml(el.data.fileName || '文件');
       const size = el.data.fileSize ? `<small>${fmtBytes(el.data.fileSize)}</small>` : '';
-      if (p) return `<a class="file" href="${escapeHtml(p)}" download>📎 ${name} ${size}</a>`;
-      return `<span class="file ph">📎 ${name} ${size}</span>`;
+      if (!p) return `<span class="file ph">📎 ${name} ${size}</span>`;
+      const link = `<a class="file" href="${escapeHtml(p)}" download>📎 ${name} ${size}</a>`;
+      if (el.type !== 'file' || !isChatImageFileCandidate(el)) return link;
+      const img = `<img class="media"${mediaBoxStyle(el.data.imgWidth ?? 0, el.data.imgHeight ?? 0, 240, 280)} loading="lazy" src="${escapeHtml(p)}" alt="${name}" onerror="this.remove()">`;
+      return `<span class="pic-wrap">${img}${link}</span>`;
     }
     case 'reply': {
       const summary = truncate(elementsToText(el.data.origElements ?? []).trim(), 120);
@@ -635,15 +508,16 @@ function buildDressCss(manifest: DressExportManifest): string {
   }
 
   if (manifest.widgets.length > 0) {
-    // 挂件几何与聊天页保持一致（chat.css 的 .weq-avatar-pendant-img）：60×60，中心对齐
-    // 36px 头像中心再上移 4px。头像位于 .msg 内容盒左上角（me 时右上角），换算成绝对定位：
-    //   垂直 top = 18 - 4 - 30 = -16px
-    //   水平 left(right) = 18 - 30 = -12px
+    // 导出素材来自 aio_50.png（100×118）或首帧（250×295），均为 50:59。
+    // 对照 Android QQ 9.3.90 (VasPendantResourceFetcher.d + QQProAvatarLayerImageView$onDraw$1)：
+    // 头像槽 Rect(5, 14, 45, 54)（40×40）相对 36px .ava 换算：
+    //   width = 36 × 50/40 = 45px，height = 36 × 59/40 = 53.1px
+    //   left(right) = -36 × 5/40 = -4.5px，top = -36 × 14/40 = -12.6px
     rules.push(
       `.msg{position:relative}`,
-      `.msg .widget{position:absolute;z-index:2;width:60px;height:60px;left:-12px;top:-16px;` +
+      `.msg .widget{position:absolute;z-index:2;width:45px;height:53.1px;left:-4.5px;top:-12.6px;` +
         `pointer-events:none;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.25))}`,
-      `.msg.me .widget{left:auto;right:-12px}`,
+      `.msg.me .widget{left:auto;right:-4.5px}`,
     );
   }
 

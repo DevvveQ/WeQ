@@ -228,7 +228,7 @@ export class WeqBackupService {
       if (preferences) {
         const typing = this.config
           .getSettings()
-          .typingStatus.hidden.filter((item) => item.accountConfigId === id);
+          .typingStatus.allowed.filter((item) => item.accountConfigId === id);
         add(`accounts/${id}.json`, { ...entry, typing });
       } else if (Object.hasOwn(entry, 'dbKey')) add(`accounts/${id}.json`, entry);
       const selected = snapshotWeqAccountPreferences(
@@ -398,6 +398,7 @@ export class WeqBackupService {
     return {
       hasApi:
         api.agentLab.providers.length > 0 ||
+        (Array.isArray(api.agentLab.models) && api.agentLab.models.length > 0) ||
         api.agentLab.defaultModel !== null ||
         api.agentLab.defaultVisionModel !== null ||
         api.agentLab.defaultEmbeddingModel !== null ||
@@ -405,6 +406,7 @@ export class WeqBackupService {
           DEFAULT_APP_SETTINGS.agentLab.defaultContextWindowTokens ||
         api.agentLab.defaultMaxOutputTokens !==
           DEFAULT_APP_SETTINGS.agentLab.defaultMaxOutputTokens ||
+        api.imageProviders.length > 0 ||
         api.ttsProviders.length > 0 ||
         api.mcp.enabled ||
         Boolean(api.mcp.token) ||

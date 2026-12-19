@@ -162,6 +162,7 @@ import { FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { Avatar, EmptyState, ListSkeleton } from './primitives';
 import { isBotConversation } from './conversationDisplay';
 import { messageMentionsUser } from './mentions';
+import { SUB_ICONS } from '../../lib/onlineStatusIcons';
 import { resourceUrl } from '../../lib/resourceUrl';
 import { FaceEmoji } from '../../components/FaceEmoji';
 import type { PreviewNode } from '../../lib/conversationPreview';
@@ -368,6 +369,11 @@ export function ConversationList({
   );
   const avatarScope = useContext(WebAvatarScope);
   const virtualRows = directory?.virtual;
+  const virtualById = useMemo(() => {
+    const index = new Map<string, NonNullable<typeof virtualRows>[number]>();
+    for (const row of virtualRows ?? []) if (!index.has(row.id)) index.set(row.id, row);
+    return index;
+  }, [virtualRows]);
   const preloadFirstAvatars = useCallback(
     (rows: readonly Conversation[]) => {
       if (!avatarScope || document.visibilityState === 'hidden') return;
@@ -381,7 +387,7 @@ export function ConversationList({
       };
       for (const row of rows) {
         if (row.type === 'merged' || row.generated?.kind === 'assistant') continue;
-        const virtual = virtualRows?.find((item) => item.id === row.id);
+        const virtual = virtualById.get(row.id);
         if (virtual) {
           const members =
             virtual.kind === 'group' && virtual.memberUins?.length
@@ -396,7 +402,7 @@ export function ConversationList({
         for (const cancel of release) cancel();
       };
     },
-    [avatarScope, virtualRows],
+    [avatarScope, virtualById],
   );
   const directoryError = directory?.loadingError;
   const retryDirectory = directory?.onRetry ?? onLoadMore;
@@ -490,7 +496,7 @@ export function ConversationList({
       directory?.onAssistant?.(row.generated.sessionId);
       return;
     }
-    const virtual = directory?.virtual.find((item) => item.id === id);
+    const virtual = virtualById.get(id);
     if (virtual) directory.onVirtual(virtual);
     else onSelect(id, event);
   };
@@ -504,6 +510,7 @@ export function ConversationList({
     () => orderedRows.filter((row) => row.type !== 'merged').map((row) => row.id),
     [orderedRows],
   );
+  const filteredIdSet = useMemo(() => new Set(filteredIds), [filteredIds]);
   const rowSelectedIds = new Set(selectedIds);
   const menuIds = (conversation: Conversation) =>
     conversation.type === 'merged'
@@ -566,7 +573,7 @@ export function ConversationList({
         return;
       }
       setSelectingAll(false);
-      setSelectedIds(new Set([...ids].filter((id) => filteredIds.includes(id))));
+      setSelectedIds(new Set([...ids].filter((id) => filteredIdSet.has(id))));
     },
     enabled: selectionMode,
     onStart: () => setSelectionMode(true),
@@ -991,7 +998,7 @@ export function ConversationList({
             const endsPinGroup =
               pinned &&
               (index === orderedRows.length - 1 || !isPinned(orderedRows[index + 1]!, preferences));
-            const virtualRow = directory?.virtual.find((item) => item.id === conversation.id);
+            const virtualRow = virtualById.get(conversation.id);
             const canOpenContextMenu = conversation.type !== 'merged' || Boolean(directory?.onPin);
 
             return (
@@ -2992,42 +2999,6 @@ const ContactListContent = memo(function ContactListContent({
   );
 });
 
-const SUB_ICONS: Record<number, string> = {
-  1028: 'music@2x.png',
-  1030: 'weather_3x.png',
-  2003: 'chuqulang2.png',
-  2015: 'gototravel.png',
-  2017: 'dailywalk.png',
-  2014: 'tkong.png',
-  1051: 'relationship_3x.png',
-  1071: 'jinli@2x.png',
-  1201: 'luck@2x.png',
-  1056: 'happytofly@3x.png',
-  1058: 'fullofyuanqi@3x.png',
-  1063: 'hardtosay@3x.png',
-  2001: 'nandehutu.png',
-  1401: 'emonew@2x.png',
-  1062: 'toohard@3x.png',
-  2013: 'woxiangkaile.png',
-  1052: 'imfine_3x.png',
-  1061: 'bequiet@3x.png',
-  1059: 'youzaizai@3x.png',
-  1011: 'signal_3x.png',
-  1016: 'sleeping_3x.png',
-  2012: 'ganzuoye.png',
-  1018: 'study_3x.png',
-  2023: 'banzhuan.png',
-  1300: 'fish@2x.png',
-  1060: 'boring@3x.png',
-  1027: 'timi_3x.png',
-  2025: 'yiqiyuanmeng.png',
-  2026: 'qiuxingdazi.png',
-  1032: 'stayup_3x.png',
-  1021: 'tv_3x.png',
-  2019: 'crush.png',
-  2006: 'aiziji@2x.png',
-};
-
 const TYPE_ICONS: Record<number, () => JSX.Element> = {
   10: () => <Circle size={10} fill="#52c41a" stroke="#52c41a" />,
   60: () => <Smile size={12} stroke="#faad14" />,
@@ -3039,7 +3010,7 @@ const TYPE_ICONS: Record<number, () => JSX.Element> = {
 
 function ContactOnlineStatusIcon({ status }: { status: OnlineStatusInfo | undefined }) {
   if (!status) return null;
-  const filename = status.type === 10 && SUB_ICONS[status.subType];
+  const filename = status.type === 10 && (status.subTypeIcon || SUB_ICONS[status.subType]);
   if (filename) {
     return (
       <img src={resourceUrl('onlinestatus', filename)} alt="" style={{ width: 14, height: 14 }} />
@@ -3075,10 +3046,17 @@ function conversationPreviewNodes(conversation: Conversation): PreviewNode[] {
   // and unread-count next to it already convey "there is activity".
   if (!conversation.lastMessage?.body) return [];
 
+  const recalled = Boolean(conversation.lastMessage.recalled);
+  const hasRichNodes = Boolean(conversation.lastMessage.previewNodes?.length);
+  if (recalled && !hasRichNodes) return [{ t: 'text', text: conversation.lastMessage.body }];
+
   // 富节点（文本 + 表情）优先；没有就把纯文本包成单个文本节点，渲染路径统一。
-  const body: PreviewNode[] = conversation.lastMessage.previewNodes?.length
-    ? conversation.lastMessage.previewNodes
+  const rawBody: PreviewNode[] = hasRichNodes
+    ? conversation.lastMessage.previewNodes!
     : [{ t: 'text', text: conversation.lastMessage.body }];
+  const body: PreviewNode[] = recalled
+    ? [{ t: 'text' as const, text: '[已撤回] ' }, ...rawBody]
+    : rawBody;
 
   // 群聊前缀「昵称：」只用于普通成员消息；系统灰条（入群 / 退群 / 禁言 / 戳一戳
   // …）只显示内容本身，前面不加发送者昵称。
@@ -3089,7 +3067,7 @@ function conversationPreviewNodes(conversation: Conversation): PreviewNode[] {
       ? `${conversation.lastMessage.senderDisplayName}：`
       : '';
 
-  return prefix ? [{ t: 'text', text: prefix }, ...body] : body;
+  return prefix ? [{ t: 'text' as const, text: prefix }, ...body] : body;
 }
 
 /** 预览节点 → React：文本原样输出，表情画成图（与聊天区同一个 FaceEmoji）。 */

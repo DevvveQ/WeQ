@@ -1,5 +1,5 @@
 import type { AccountSession } from '@weq/account';
-import { withDatabasePriority } from '@weq/db';
+import { withDatabasePriority, withDatabaseSignal } from '@weq/db';
 import { AnnualReportCache, ReportPageFiles, reportDatabaseRevision, scopeKey } from './cache';
 import { createReportQueries } from './queries';
 import { AnnualReportWorkerClient } from './worker_client';
@@ -20,6 +20,23 @@ import {
 } from './types';
 
 const DEFAULT_PREFERENCES = DEFAULT_ANNUAL_REPORT_PREFERENCES;
+
+/** 让无进度的底层 Promise 也能响应页面请求取消，不阻塞调用方。 */
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const finish = (run: () => void) => {
+      signal.removeEventListener('abort', abort);
+      run();
+    };
+    const abort = () => finish(() => reject(signal.reason));
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(
+      (value) => finish(() => resolve(value)),
+      (error: unknown) => finish(() => reject(error)),
+    );
+  });
+}
 
 export type AnnualReportServiceOptions = {
   scope?: ReportScope;
@@ -172,8 +189,15 @@ export class AnnualReportService {
     this.cache.clear();
   }
 
-  async getPageData(year: number, pageId: string): Promise<ReportPageResult> {
-    this.lifetime.signal.throwIfAborted();
+  async getPageData(
+    year: number,
+    pageId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ReportPageResult> {
+    const requestSignal = options.signal
+      ? AbortSignal.any([this.lifetime.signal, options.signal])
+      : this.lifetime.signal;
+    requestSignal.throwIfAborted();
     const normalizedYear = normalizeReportYear(year);
     const page = findReportPage(pageId);
     if (!page) {
@@ -195,47 +219,62 @@ export class AnnualReportService {
     ].join('|');
     const cached = this.cache.getPage(key);
     if (cached) return cached;
-    const running = this.cache.getInFlight(key);
-    if (running) return running;
+    // 未传请求信号的旧调用仍可合并同页任务；显式请求信号必须独立，取消一笔
+    // 请求不能连带另一笔（例如翻页后重新打开、或正在预取的同一页）。
+    if (!options.signal) {
+      const running = this.cache.getInFlight(key);
+      if (running) return running;
+    }
 
-    const request = withDatabasePriority(
-      'background',
-      async () => {
-        const disk =
-          this.disk &&
-          page.cacheable !== false &&
-          this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
-            ? this.disk
+    const request = withDatabaseSignal(requestSignal, () =>
+      withDatabasePriority(
+        'background',
+        async () => {
+          const disk =
+            this.disk &&
+            page.cacheable !== false &&
+            this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
+              ? this.disk
+              : undefined;
+          const diskKey = JSON.stringify([key, this.diskRevision]);
+          const saved = disk
+            ? await raceWithSignal(disk.read(diskKey, pageId, page.manifest.version), requestSignal)
             : undefined;
-        const diskKey = JSON.stringify([key, this.diskRevision]);
-        const saved = await disk?.read(diskKey, pageId, page.manifest.version);
-        this.lifetime.signal.throwIfAborted();
-        if (saved) {
-          this.cache.setPage(key, saved);
-          return saved;
-        }
-        const result = await this.computePage(
-          normalizedYear,
-          pageId,
-          page.manifest.version,
-          key,
-          page.cacheable !== false,
-        );
-        if (
-          disk &&
-          result.status !== 'error' &&
-          this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
-        )
-          await disk.save(diskKey, result).catch(() => undefined);
-        return result;
-      },
-      this.lifetime.signal,
+          requestSignal.throwIfAborted();
+          if (saved) {
+            if (!requestSignal.aborted) this.cache.setPage(key, saved);
+            return saved;
+          }
+          const result = await this.computePage(
+            normalizedYear,
+            pageId,
+            page.manifest.version,
+            key,
+            page.cacheable !== false,
+            requestSignal,
+          );
+          if (
+            disk &&
+            result.status !== 'error' &&
+            !requestSignal.aborted &&
+            this.diskRevision === reportDatabaseRevision(this.session.msgDbPath)
+          )
+            await raceWithSignal(
+              disk.save(diskKey, result).catch(() => undefined),
+              requestSignal,
+            ).catch(() => undefined);
+          return result;
+        },
+        requestSignal,
+      ),
     );
-    this.cache.setInFlight(key, request);
-    void request.then(
-      () => this.cache.deleteInFlight(key),
-      () => this.cache.deleteInFlight(key),
-    );
+    if (!options.signal) {
+      this.cache.setInFlight(key, request);
+      void request.then(
+        () => this.cache.deleteInFlight(key),
+        () => this.cache.deleteInFlight(key),
+      );
+    }
     return request;
   }
 
@@ -245,15 +284,16 @@ export class AnnualReportService {
     version: string,
     key: string,
     cacheable: boolean,
+    signal: AbortSignal,
   ): Promise<ReportPageResult> {
     try {
-      this.lifetime.signal.throwIfAborted();
+      signal.throwIfAborted();
       const page = findReportPage(pageId);
       if (!page) throw new Error(`找不到年度报告页面：${pageId}`);
       // 资格与数据一起惰性计算：不在 manifest 阶段预扫，翻/预取到这一页才算。
       if (page.availability) {
-        const availability = await this.checkAvailability(year, page);
-        this.lifetime.signal.throwIfAborted();
+        const availability = await this.checkAvailability(year, page, signal);
+        signal.throwIfAborted();
         if (!availability.available) {
           const unavailable: ReportPageResult = {
             pageId,
@@ -262,23 +302,28 @@ export class AnnualReportService {
             data: null,
             reason: availability.reason,
           };
-          if (cacheable) this.cache.setPage(key, unavailable);
+          if (cacheable && !signal.aborted) this.cache.setPage(key, unavailable);
           return unavailable;
         }
       }
-      const data = await page.compute({
-        year,
-        scope: this.scope,
-        q: this.queries,
-        signal: this.lifetime.signal,
-        dataRevision: this.dataRevision,
-      });
-      this.lifetime.signal.throwIfAborted();
+      const data = await raceWithSignal(
+        page.compute({
+          year,
+          scope: this.scope,
+          q: this.queries,
+          signal,
+          dataRevision: this.dataRevision,
+        }),
+        signal,
+      );
+      signal.throwIfAborted();
       assertJsonSafe(data);
       const result: ReportPageResult = { pageId, version, status: 'ok', data };
-      if (cacheable) this.cache.setPage(key, result);
+      if (cacheable && !signal.aborted) this.cache.setPage(key, result);
       return result;
     } catch (error) {
+      // 主动取消不是页面计算失败：既不缓存错误页，也不向调用方伪造错误结果。
+      if (signal.aborted) throw error;
       return {
         pageId,
         version,
@@ -300,6 +345,7 @@ export class AnnualReportService {
   private async checkAvailability(
     year: number,
     page: ReportPageDefinition,
+    signal: AbortSignal,
   ): Promise<PageAvailability> {
     if (!page.availability) return { available: true };
     const key = [
@@ -310,22 +356,37 @@ export class AnnualReportService {
       scopeKey(this.scope),
       this.dataRevision,
     ].join('|');
+    signal.throwIfAborted();
     const cached = this.cache.getAvailability(key);
-    if (cached) return cached;
-    const running = Promise.resolve(
-      page.availability({
-        year,
-        scope: this.scope,
-        q: this.queries,
-        dataRevision: this.dataRevision,
-      }),
+    if (cached) {
+      const result = await cached;
+      signal.throwIfAborted();
+      return result;
+    }
+    // availability 虽然可以跨页复用，但失败或取消仍要清理，下一次重试才能重算。
+    const running = raceWithSignal(
+      withDatabaseSignal(signal, async () =>
+        page.availability!({
+          year,
+          scope: this.scope,
+          q: this.queries,
+          dataRevision: this.dataRevision,
+        }),
+      ),
+      signal,
     );
     this.cache.setAvailability(key, running);
     void running.then(
-      () => this.cache.deleteAvailability(key),
-      () => this.cache.deleteAvailability(key),
+      () => {
+        if (this.cache.getAvailability(key) === running) this.cache.deleteAvailability(key);
+      },
+      () => {
+        if (this.cache.getAvailability(key) === running) this.cache.deleteAvailability(key);
+      },
     );
-    return running;
+    const result = await running;
+    signal.throwIfAborted();
+    return result;
   }
 
   /** Preference-merged candidate page definitions, in display order. */

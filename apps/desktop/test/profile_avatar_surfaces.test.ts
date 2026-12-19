@@ -306,4 +306,42 @@ describe('跨页面头像名片', () => {
     click(f.host);
     expect(f.open).toHaveBeenCalledTimes(2);
   });
+  it('群公告发布者头像右键使用传入的聊天头像菜单打开器', () => {
+    const openAvatarMenu = vi.fn();
+    const f = fixture(
+      h(GroupAnnouncementsDialog, {
+        groupCode: group.code,
+        groupName: group.name,
+        avatarMenuContext: openAvatarMenu,
+        bulletins: [
+          {
+            fid: 'f1',
+            publisherUid: 'u_peer',
+            publisherName: '合成人物',
+            textContent: '公告',
+            ctime: '',
+            msgTime: '',
+          },
+        ],
+        onClose: vi.fn(),
+      }),
+    );
+    const trigger = f.host.querySelector<HTMLButtonElement>('.weq-profile-avatar-button')!;
+    expect(trigger).not.toBeNull();
+    act(() =>
+      trigger.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 40,
+          clientY: 60,
+        }),
+      ),
+    );
+    expect(openAvatarMenu).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: 'u_peer', displayName: '合成人物' }),
+      undefined,
+    );
+  });
 });

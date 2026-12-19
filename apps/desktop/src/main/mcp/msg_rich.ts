@@ -12,8 +12,14 @@
 
 import { POKE_DETAILED_ID, parsePokeParties } from '@weq/codec';
 import {
+  chatImageFileLocalPath,
+  isChatImageFilePreview,
+  isChatImageFileTarget,
+} from '@weq/service/message-filter';
+import {
   elementToText,
   elementsToText,
+  grayTipText,
   ocrCacheKey,
   type OcrCacheFrameVariant,
   type OcrCacheTextHit,
@@ -42,6 +48,8 @@ export interface OcrCacheReader {
 /** The surface of FileSearchService the helpers need (avoids service import
  *  cycles and keeps this module usable in tests with a stub). */
 export interface MediaLocator {
+  resolveLocalFile?(path: string): Promise<string | null>;
+  resolveFileThumbnailCache?(el: Extract<RenderElement, { type: 'file' }>): Promise<string | null>;
   findFile(
     timestamp: number,
     filename: string,
@@ -108,9 +116,13 @@ export async function elementToAiTextWithOcr(
 function isPokeElement(
   el: RenderElement,
 ): el is Extract<RenderElement, { type: 'grayTipPoke' | 'grayTipXml' }> {
-  return (
-    el.type === 'grayTipPoke' || (el.type === 'grayTipXml' && el.data.detailId === POKE_DETAILED_ID)
-  );
+  if (el.type === 'grayTipXml') return el.data.detailId === POKE_DETAILED_ID;
+  if (el.type !== 'grayTipPoke') return false;
+  const data = el.data;
+  if (data.detailedId) return data.detailedId === POKE_DETAILED_ID;
+  if (data.actionId) return data.actionId === 12;
+  const content = grayTipText(data);
+  return !content || /拍了拍|戳了戳|戳一戳/.test(content);
 }
 
 interface ArkSummary {
@@ -274,6 +286,10 @@ export function elementAiPayload(el: RenderElement): Record<string, unknown> {
   const d = el.data as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   switch (el.type) {
+    case 'file':
+      if (isChatImageFilePreview(el)) out.thumbnailDeclared = true;
+      else if (isChatImageFileTarget(el)) out.thumbnailFetchable = true;
+      break;
     case 'text':
     case 'at':
       out.text = str(d.textContent);
@@ -464,11 +480,31 @@ export async function mediaForElement(
   if (el.type === 'file' || el.type === 'onlineFile' || el.type === 'grayTipFileRecv') {
     out.fileName = fileName || undefined;
     out.fileSize = num(d.fileSize);
+    const imagePath = chatImageFileLocalPath(el);
+    const isImageTarget = el.type === 'file' && isChatImageFileTarget(el);
+    if (imagePath || isImageTarget) {
+      out.width = num(d.imgWidth);
+      out.height = num(d.imgHeight);
+      out.widthHeightLabel = out.width && out.height ? `${out.width}×${out.height}` : undefined;
+    }
+    if (imagePath && locator.resolveLocalFile) {
+      out.thumbnailPath =
+        (await locator.resolveLocalFile(imagePath).catch(() => null)) ?? undefined;
+    }
+    if (
+      !out.thumbnailPath &&
+      el.type === 'file' &&
+      isImageTarget &&
+      locator.resolveFileThumbnailCache
+    ) {
+      out.thumbnailPath =
+        (await locator.resolveFileThumbnailCache(el).catch(() => null)) ?? undefined;
+    }
     if (fileName) {
       const hit = await locator.findFile(sendTimeSec, fileName, 'file');
       out.localPath = hit.source ?? undefined;
-      out.foundLocally = Boolean(out.localPath);
     }
+    out.foundLocally = Boolean(out.localPath || out.thumbnailPath);
     return out;
   }
   return null;

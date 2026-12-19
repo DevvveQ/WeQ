@@ -124,10 +124,22 @@ import {
 } from '../lib/startupQueries';
 import { useContactOnlineStatuses } from '../hooks/useContactOnlineStatuses';
 import { useContactNoticeUpdates } from '../hooks/useContactNoticeUpdates';
-import { InputStatusHistory } from '../components/InputStatus';
 import { RegexResults } from '../components/search/RegexResults';
 import { useInputBadges } from '../hooks/useInputBadges';
 import { useQqLiveBusiness } from '../hooks/useQqLiveBusiness';
+import type { InputStatusEventWire } from '../../../shared/input_status';
+import type { ReactionEventWire } from '../../../shared/reaction_events';
+import {
+  combineInputStatusEvents,
+  inputStatusTimeWindow,
+  mergeInputStatusEventsIntoTimeline,
+  nextPendingInputStatusExpiryMs,
+} from './workspace/inputStatusEvents';
+import {
+  combineReactionEvents,
+  mergeReactionEventsIntoTimeline,
+  reactionTimeWindow,
+} from './workspace/reactionEvents';
 import {
   useGroupNoticeInbox,
   useOnlineNoticeInbox,
@@ -282,7 +294,8 @@ import {
   type OutgoingRemoval,
 } from '../lib/localOutgoing';
 import { useFailedOutgoingRemoval } from '../hooks/useFailedOutgoingRemoval';
-import { OutgoingQueue } from '../lib/outgoingQueue';
+import { OutgoingQueue, outgoingBlocksQueue } from '../lib/outgoingQueue';
+import { outgoingCancelled } from '../lib/outgoingCancellation';
 import { outgoingMediaSend, useOutgoingTransferTasks } from '../hooks/useOutgoingTransferTasks';
 import { newOutgoingRequestId, useOutgoingReceipts } from '../hooks/useOutgoingReceipts';
 import { useTransferActivity } from '../lib/transferActivity';
@@ -349,6 +362,14 @@ import { messageTemplateContext } from '../lib/messageTemplateContext';
 import { useRecentContactHeadRefresh } from '../hooks/useRecentContactHeadRefresh';
 import { useRecentContactTargets } from '../hooks/useRecentContactTargets';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
+import {
+  GROUP_TODO_HISTORY_CHANGED,
+  groupTodoHistoryKey,
+  groupTodoStates,
+  mergeGroupTodoHistory,
+  mergeGroupTodoSources,
+  readGroupTodoHistory,
+} from '../lib/groupTodoHistory';
 import { useProfileResolver } from '../hooks/useProfileResolver';
 import { useCloneTaskRefresh } from '../hooks/useCloneTaskRefresh';
 import { useGeneratedReplyNotifications } from '../hooks/useGeneratedReplyNotifications';
@@ -404,6 +425,7 @@ import {
   GroupSignDialog,
   GroupEssenceDialog,
   GroupLeftMembersDialog,
+  GroupEventsDialog,
   AddMessageModal,
   MergeForwardDialog,
   ForwardedConversationsDialog,
@@ -503,6 +525,7 @@ import { useSearchReturn } from '../hooks/useSearchReturn';
 import type { AnalysisReportRequest, AnalysisToolRequest } from './analysis/model';
 import { restoredAnalysisRequest } from './analysis/model';
 import { useMessageNotifications } from '../hooks/useMessageNotifications';
+import { setNotificationForegroundState } from '../lib/notificationPolicy';
 import type { RoamingTarget } from '@weq/service';
 import {
   conversationAnalysisTarget,
@@ -591,7 +614,9 @@ import {
   GroupMessagePreviewContext,
   GroupSpeechPreviewContext,
   GroupHistoryNavigationContext,
+  ChatAvatarMenuHostContext,
   ProfileChatShortcutContext,
+  type ChatAvatarMenuOpen,
   type ProfileChatTarget,
   type ProfileShortcutTarget,
 } from '../lib/chatNavigation';
@@ -846,6 +871,11 @@ type DirectoryUnread = {
 const EMPTY_DIRECTORY_UNREAD: DirectoryUnread = { counts: {}, groupNotifyLevels: new Map() };
 
 function MainWorkspace(): ReactElement {
+  const chatAvatarMenuHost = useRef<ChatAvatarMenuOpen | null>(null);
+  const openChatAvatarMenuFromHost = useCallback<ChatAvatarMenuOpen>(
+    (event, sender, anchor) => chatAvatarMenuHost.current?.(event, sender, anchor),
+    [],
+  );
   const transferActivity = useTransferActivity();
   const firstPageStreamReady = useWebConnection((state) => state.status === 'connected');
   const [startup] = useState(() => {
@@ -1960,6 +1990,14 @@ function MainWorkspace(): ReactElement {
           setSettingsOpen(true);
           return;
         }
+        if (section === 'groupEvents' || section === 'apiProviders') {
+          settingsNavigation.navigate(() => {
+            setSettingsSearchTarget(null);
+            setSettingsSection(section === 'groupEvents' ? 'group-events' : 'api-providers');
+            setSettingsOpen(true);
+          });
+          return;
+        }
         if (section !== 'callRecording') return;
         setSettingsSection('call-recording');
         setSettingsOpen(true);
@@ -2161,6 +2199,11 @@ function MainWorkspace(): ReactElement {
     groupCode: string;
     groupName: string;
   } | null>(null);
+  // 群聊事件分析窗口（仅群聊；入口在群工具菜单，由该群开关控制）。
+  const [groupEventsDialog, setGroupEventsDialog] = useState<{
+    groupId: string;
+    groupName: string;
+  } | null>(null);
   const [memberCard, setMemberCard] = useState<{
     member: User;
     anchor: ProfilePoint;
@@ -2256,10 +2299,31 @@ function MainWorkspace(): ReactElement {
     recentContactsData,
   );
   const outgoingQueue = useRef(new OutgoingQueue());
+  const outgoingActive = useRef(new Map<string, AbortController>());
+  const beginOutgoing = useCallback((id: string): AbortController => {
+    const previous = outgoingActive.current.get(id);
+    if (previous && !previous.signal.aborted) return previous;
+    const controller = new AbortController();
+    outgoingActive.current.set(id, controller);
+    return controller;
+  }, []);
+
+  const finishOutgoing = useCallback((id: string, controller: AbortController) => {
+    if (outgoingActive.current.get(id) === controller) outgoingActive.current.delete(id);
+  }, []);
+
+  const removeOutgoing = useCallback((id: string) => {
+    setOptimisticMessages((rows) => rows.filter((row) => row.id !== id));
+    setOptimisticArks((rows) => rows.filter((row) => row.id !== id));
+    setOptimisticForwards((rows) => rows.filter((row) => row.id !== id));
+  }, []);
+
   const composerPreviewReleases = useRef(new Map<string, (() => void)[]>());
   useEffect(() => {
     return () => {
       outgoingQueue.current.clear();
+      for (const controller of outgoingActive.current.values()) controller.abort();
+      outgoingActive.current.clear();
     };
   }, [messageScope]);
   useEffect(() => {
@@ -2331,6 +2395,7 @@ function MainWorkspace(): ReactElement {
   const dismissUnsentOutgoing = useDismissUnsentOutgoing(applyOutgoingRemoval, refreshAfterRemoval);
   const gapFetchCursors = useRef(new Map<string, number>());
   const gapFetchQueue = useRef(Promise.resolve());
+  const activeGapRequest = useRef<{ convId: string; requestId: string } | null>(null);
   const automaticGapAttempts = useRef(new Set<string>());
   /** 乐观条目持有的本地预览 blob（目前只有闪照）；条目被真消息收掉时释放。 */
   const optimisticBlobs = useRef(new Map<string, string>());
@@ -2425,9 +2490,7 @@ function MainWorkspace(): ReactElement {
   );
   const { conversation: deletedConv, rows: deletedWires, loading: deletedLoading } = deletions;
   const { conversation: recalledConv, rows: recalledWires, loading: recalledLoading } = recalls;
-  const [inputHistoryUid, setInputHistoryUid] = useState('');
   const closeConversationRecords = useCallback(() => {
-    setInputHistoryUid('');
     recalls.close('conversation');
     deletions.close();
   }, [recalls.close, deletions.close]);
@@ -2653,6 +2716,16 @@ function MainWorkspace(): ReactElement {
     [convFetchKey, messageScope],
   );
 
+  const handleOpenGroupEvents = useCallback(
+    (conversation: Extract<Conversation, { type: 'group' }>) => {
+      setGroupEventsDialog({
+        groupId: conversation.id,
+        groupName: conversation.group.name,
+      });
+    },
+    [],
+  );
+
   const handleOpenGroupLeftMembers = useCallback(
     (conversation: Extract<Conversation, { type: 'group' }>) => {
       setGroupLeftMembersDialog({
@@ -2680,7 +2753,6 @@ function MainWorkspace(): ReactElement {
   const handleViewDeleted = useCallback(
     (conversation: Conversation) => {
       recalls.close('conversation');
-      setInputHistoryUid('');
       void deletions.open(conversation);
     },
     [recalls.close, deletions.open],
@@ -2689,7 +2761,6 @@ function MainWorkspace(): ReactElement {
   const handleViewRecalled = useCallback(
     (conversation: Conversation) => {
       deletions.close();
-      setInputHistoryUid('');
       void recalls.open(conversation);
     },
     [deletions.close, recalls.open],
@@ -2746,16 +2817,27 @@ function MainWorkspace(): ReactElement {
         // Bound each click to eight empty windows; unresolved gaps remain visible.
         for (let page = 0; page < 8; page += 1) {
           if (!current()) return;
-          const result = await client.account.fetchGapMessages.query({
-            ...binding,
-            kind,
-            conv,
-            startSeq: start,
-            endSeq: end,
-          });
+          const requestId =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `gap-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          activeGapRequest.current = { convId: gap.conversation.id, requestId };
+          const result = await client.account.fetchGapMessages
+            .query({
+              ...binding,
+              kind,
+              conv,
+              startSeq: start,
+              endSeq: end,
+              requestId,
+            })
+            .finally(() => {
+              if (activeGapRequest.current?.requestId === requestId)
+                activeGapRequest.current = null;
+            });
           if (!current()) return;
           if (!result.ok) {
-            notify({ tone: 'warning', message: result.message });
+            if (result.reason !== 'cancelled') notify({ tone: 'warning', message: result.message });
             return;
           }
           if (result.nextStartSeq !== null) gapFetchCursors.current.set(key, result.nextStartSeq);
@@ -3446,6 +3528,27 @@ function MainWorkspace(): ReactElement {
     const notice = groupRequests.find((item) => groupNoticeReadId(item) === id);
     return notice && groupNoticeCopy(notice);
   });
+  const openNoticeGroupProfile = useStableCallback(
+    (group: { code: string; name: string }, anchor: HTMLButtonElement) => {
+      const known = contactDirectoryConversations.find(
+        (item) => item.type === 'group' && item.id === group.code,
+      );
+      setMemberCard(null);
+      setNumberGroupCard({
+        accountUin: openedUin,
+        conversation:
+          known?.type === 'group'
+            ? known
+            : sharedGroupConversation({
+                code: group.code,
+                name: group.name || group.code,
+                avatar: avatarFromGroupCode(group.code) ?? '',
+              }),
+        detailsKnown: known?.type === 'group',
+        anchor,
+      });
+    },
+  );
   const friendNoticeCount = useAccountNoticeUnread(
     noticeAccountKey,
     'friend',
@@ -3500,8 +3603,30 @@ function MainWorkspace(): ReactElement {
       : undefined);
   const selectedUid = selectedConversation?.id ?? '';
   useEffect(() => {
-    if (inputHistoryUid && selectedUid !== inputHistoryUid) setInputHistoryUid('');
-  }, [selectedUid, inputHistoryUid]);
+    const active = activeGapRequest.current;
+    if (!active || active.convId === selectedUid) return;
+    activeGapRequest.current = null;
+    void client.account.cancelGapFetch
+      .mutate({ requestId: active.requestId })
+      .catch(() => undefined);
+  }, [selectedUid]);
+  useEffect(() => {
+    return () => {
+      const active = activeGapRequest.current;
+      if (!active) return;
+      activeGapRequest.current = null;
+      void client.account.cancelGapFetch
+        .mutate({ requestId: active.requestId })
+        .catch(() => undefined);
+    };
+  }, []);
+
+  // 进入已启用群时检查是否到期；服务端自行判断开关与 24 小时间隔。
+  useEffect(() => {
+    if (selectedConversation?.type !== 'group') return;
+    const groupId = selectedConversation.id;
+    void client.account.groupEvents.onEnterGroup.mutate({ groupId }).catch(() => undefined);
+  }, [selectedConversation?.id, selectedConversation?.type]);
 
   const selectedUidRef = useRef(selectedUid);
   selectedUidRef.current = selectedUid;
@@ -4186,6 +4311,7 @@ function MainWorkspace(): ReactElement {
       const title = draft.title || draftTitle(draft.nodes);
       const preview = draftCardPreview(draft);
       const optimisticId = `optimistic-${mfId('of')}`;
+      const controller = beginOutgoing(optimisticId);
       setOptimisticForwards((current) => [
         ...current,
         {
@@ -4232,6 +4358,7 @@ function MainWorkspace(): ReactElement {
           );
           return sent && 'outcome' in sent ? sent.outcome : null;
         };
+        controller.signal.throwIfAborted();
         const outcome = hasChatFiles(nodes)
           ? await forwardWithFiles()
           : await client.account.sendForward.mutate({ ...request, ...content });
@@ -4276,6 +4403,10 @@ function MainWorkspace(): ReactElement {
         }
         return { seq: cardKeys.seq };
       } catch (error) {
+        if (outgoingCancelled(error) || controller.signal.aborted) {
+          removeOutgoing(optimisticId);
+          throw error;
+        }
         if (!(error instanceof MergeForwardUnconfirmed))
           patch({ state: 'failed', error: error instanceof Error ? error.message : String(error) });
         if (!taskFeedback)
@@ -4285,6 +4416,8 @@ function MainWorkspace(): ReactElement {
             detail: error instanceof Error ? error.message : String(error),
           });
         throw error;
+      } finally {
+        finishOutgoing(optimisticId, controller);
       }
     },
     [
@@ -4295,6 +4428,9 @@ function MainWorkspace(): ReactElement {
       outgoingReceipt,
       configId,
       messageScopeRef,
+      beginOutgoing,
+      finishOutgoing,
+      removeOutgoing,
     ],
   );
 
@@ -4843,6 +4979,67 @@ function MainWorkspace(): ReactElement {
     messagesTabActive,
     setTimeout,
   ]);
+  const selectedGroupId =
+    isGroup && /^[1-9]\d*$/.test(selectedUid) && Number.isSafeInteger(Number(selectedUid))
+      ? Number(selectedUid)
+      : 0;
+  const todoBinding = pinSession.binding;
+  const todoHistoryKey =
+    todoBinding && selectedGroupId > 0
+      ? groupTodoHistoryKey(
+          todoBinding.expectedAccountUin,
+          todoBinding.expectedAccountConfigId,
+          selectedGroupId,
+        )
+      : '';
+  const [todoHistoryRevision, setTodoHistoryRevision] = useState(0);
+  useEffect(() => {
+    if (!todoHistoryKey) return;
+    const refresh = () => setTodoHistoryRevision((n) => n + 1);
+    window.addEventListener('weq-shared-account-state', refresh);
+    window.addEventListener(GROUP_TODO_HISTORY_CHANGED, refresh);
+    return () => {
+      window.removeEventListener('weq-shared-account-state', refresh);
+      window.removeEventListener(GROUP_TODO_HISTORY_CHANGED, refresh);
+    };
+  }, [todoHistoryKey]);
+  const groupTodoLocalActivity = useQQReadActivity(
+    Boolean(groupExtrasReady && todoBinding && selectedGroupId > 0),
+    { onlineOnly: false },
+  );
+  const groupTodoOnlineActivity = useQQReadActivity(
+    Boolean(groupExtrasReady && todoBinding && selectedGroupId > 0 && pinSession.available),
+  );
+  const groupTodoInput = useMemo(
+    () => ({
+      expectedAccountUin: todoBinding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: todoBinding?.expectedAccountConfigId ?? '',
+      groupId: selectedGroupId,
+    }),
+    [todoBinding, selectedGroupId],
+  );
+  const groupLocalTodos = trpc.account.qqActions.todoLocalList.useQuery(groupTodoInput, {
+    enabled: groupTodoLocalActivity.enabled,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+  });
+  const groupOnlineTodos = trpc.account.qqActions.todoList.useQuery(groupTodoInput, {
+    enabled: groupTodoOnlineActivity.enabled,
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const groupTodoStatesMap = useMemo(() => {
+    if (!todoHistoryKey) return undefined;
+    void todoHistoryRevision;
+    const completed = readGroupTodoHistory(todoHistoryKey);
+    const merged = mergeGroupTodoHistory(
+      mergeGroupTodoSources(groupLocalTodos.data ?? [], groupOnlineTodos.data ?? []),
+      completed,
+    );
+    const states = groupTodoStates(merged);
+    return Object.keys(states).length > 0 ? states : undefined;
+  }, [todoHistoryKey, todoHistoryRevision, groupLocalTodos.data, groupOnlineTodos.data]);
   const groupLevelInfo = trpc.account.getGroupMemberLevelInfo.useQuery(
     { groupCode: selectedUid },
     { enabled: groupExtrasReady },
@@ -5153,6 +5350,21 @@ function MainWorkspace(): ReactElement {
       : undefined,
   );
   const showEmptyMessages = usePreferenceValue('showEmptyMessages');
+  const showReactionEvents = usePreferenceValue('showReactionEvents');
+  const showInputStatusEvents = usePreferenceValue('showInputStatusEvents');
+  const [liveReactionEvents, setLiveReactionEvents] = useState<ReactionEventWire[]>([]);
+  const [liveInputStatusEvents, setLiveInputStatusEvents] = useState<InputStatusEventWire[]>([]);
+  const [inputStatusNow, setInputStatusNow] = useState(() => Date.now());
+  useEffect(() => {
+    setLiveReactionEvents([]);
+    setLiveInputStatusEvents([]);
+  }, [messageScope, selectedUid]);
+  const prevShowEmptyMessagesRef = useRef(showEmptyMessages);
+  useEffect(() => {
+    if (prevShowEmptyMessagesRef.current === showEmptyMessages) return;
+    prevShowEmptyMessagesRef.current = showEmptyMessages;
+    if (isGroup && selectedUid) void refreshWindow();
+  }, [showEmptyMessages, isGroup, selectedUid, refreshWindow]);
   const withRecordedSenderName = useRecordedSenderNameProjection(
     showHistoricalNames &&
       messagesTabActive &&
@@ -5651,6 +5863,120 @@ function MainWorkspace(): ReactElement {
     hasOlder,
     anchoredToLatest,
   );
+  const reactionRange = useMemo(
+    () =>
+      showReactionEvents && isGroup ? reactionTimeWindow(displayWires, anchoredToLatest) : null,
+    [showReactionEvents, isGroup, displayWires, anchoredToLatest],
+  );
+  const isDirectPeer = isDirect && selectedUid.startsWith('u_');
+  const inputStatusRange = useMemo(
+    () =>
+      showInputStatusEvents !== 'off' && isDirectPeer
+        ? inputStatusTimeWindow(displayWires, anchoredToLatest, inputStatusNow)
+        : null,
+    [showInputStatusEvents, isDirectPeer, displayWires, anchoredToLatest, inputStatusNow],
+  );
+  const inputStatusEventsQuery = trpc.account.inputStatus.listInRange.useQuery(
+    {
+      expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: pinSession.binding?.expectedAccountConfigId ?? '',
+      uid: selectedUid,
+      minTime: inputStatusRange?.minTime ?? 0,
+      maxTime: inputStatusRange?.maxTime ?? 0,
+    },
+    {
+      enabled: Boolean(
+        showInputStatusEvents !== 'off' &&
+          isDirectPeer &&
+          selectedUid &&
+          pinSession.binding &&
+          inputStatusRange,
+      ),
+      staleTime: 10_000,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const visibleInputStatusEvents = useMemo(
+    () =>
+      combineInputStatusEvents(
+        inputStatusEventsQuery.data,
+        liveInputStatusEvents,
+        selectedUid,
+        showInputStatusEvents,
+        inputStatusRange,
+        anchoredToLatest,
+      ),
+    [
+      inputStatusEventsQuery.data,
+      liveInputStatusEvents,
+      selectedUid,
+      showInputStatusEvents,
+      inputStatusRange,
+      anchoredToLatest,
+    ],
+  );
+  const reactionEventsQuery = trpc.account.reactionEvents.listInRange.useQuery(
+    {
+      expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: pinSession.binding?.expectedAccountConfigId ?? '',
+      groupCode: selectedUid,
+      minTime: reactionRange?.minTime ?? 0,
+      maxTime: reactionRange?.maxTime ?? 0,
+      onlySelf: false,
+    },
+    {
+      enabled: Boolean(
+        showReactionEvents && isGroup && selectedUid && pinSession.binding && reactionRange,
+      ),
+      staleTime: 10_000,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const visibleReactionEvents = useMemo(
+    () =>
+      combineReactionEvents(
+        reactionEventsQuery.data,
+        liveReactionEvents,
+        selectedUid,
+        showReactionEvents,
+        reactionRange,
+        anchoredToLatest,
+      ),
+    [
+      reactionEventsQuery.data,
+      liveReactionEvents,
+      selectedUid,
+      showReactionEvents,
+      reactionRange,
+      anchoredToLatest,
+    ],
+  );
+  useEffect(() => {
+    if (!selectedUid || !isGroup || !visibleReactionEvents.length) return;
+    const groupCode = selectedUid;
+    const uids = visibleReactionEvents.flatMap((event) =>
+      [event.operatorUid, event.targetSenderUid].filter(Boolean),
+    );
+    const uins = visibleReactionEvents.flatMap((event) =>
+      event.targetSenderUid || !event.targetSenderUin ? [] : [event.targetSenderUin],
+    );
+    if (!uids.length && !uins.length) return;
+    resolveMembers(
+      groupCode,
+      [...uids, ...uins],
+      selectedMemberIdentities,
+      () => selectionRef.current?.id === groupCode,
+    );
+    if (uids.length) resolveProfiles(uids);
+  }, [
+    visibleReactionEvents,
+    selectedUid,
+    isGroup,
+    selectedMemberIdentities,
+    resolveMembers,
+    resolveProfiles,
+    selectionRef,
+  ]);
   const templateMessages = useMemo(() => {
     if (!selectedConversation) return [];
     const mappingStarted = performance.now();
@@ -5789,11 +6115,37 @@ function MainWorkspace(): ReactElement {
         .filter(isPending)
         .map((item) => optimisticMessageToTemplate(item, selectedConversation, optimisticSender)),
     ]);
+    const withReactions = mergeReactionEventsIntoTimeline(
+      mapped,
+      visibleReactionEvents,
+      selectedConversation.id,
+      (operatorUid) => {
+        const identities: string[] = [];
+        const member = memberMap.get(operatorUid);
+        if (member?.identityValue) identities.push(member.identityValue);
+        const profileUin = profileByUid.get(operatorUid)?.uin;
+        if (profileUin) identities.push(profileUin);
+        return identities;
+      },
+    );
+    const withInputStatus = mergeInputStatusEventsIntoTimeline(
+      withReactions,
+      visibleInputStatusEvents,
+      selectedConversation.id,
+      showInputStatusEvents,
+      inputStatusNow,
+      anchoredToLatest,
+    );
     recordMessagePhase('mapping', performance.now() - mappingStarted);
-    return mapped;
+    return withInputStatus;
   }, [
     showHistoricalNames,
     showEmptyMessages,
+    visibleReactionEvents,
+    visibleInputStatusEvents,
+    showInputStatusEvents,
+    inputStatusNow,
+    anchoredToLatest,
     messageScope,
     displayWires,
     selectedConversation,
@@ -5813,6 +6165,37 @@ function MainWorkspace(): ReactElement {
     messageReplyIndex,
     profileByUid,
   ]);
+
+  const inputStatusExpiryMs = useMemo(
+    () =>
+      isDirectPeer && selectedConversation
+        ? nextPendingInputStatusExpiryMs(
+            visibleInputStatusEvents,
+            templateMessages,
+            selectedConversation.id,
+            showInputStatusEvents,
+            inputStatusNow,
+            anchoredToLatest,
+          )
+        : null,
+    [
+      isDirectPeer,
+      selectedConversation,
+      visibleInputStatusEvents,
+      templateMessages,
+      showInputStatusEvents,
+      inputStatusNow,
+      anchoredToLatest,
+    ],
+  );
+  useEffect(() => {
+    if (inputStatusExpiryMs === null) return;
+    const timer = window.setTimeout(
+      () => setInputStatusNow(Date.now()),
+      Math.max(50, inputStatusExpiryMs - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [inputStatusExpiryMs]);
 
   const knownEmptySeqs = useMemo(() => {
     if (showEmptyMessages) return undefined;
@@ -6026,6 +6409,7 @@ function MainWorkspace(): ReactElement {
         }),
         // 该群全部当前为精华的 msgSeq（本地数据库，用于消息右下角「精华」角标）。
         essenceSeqs: effectiveEssenceSeqs,
+        todoStates: groupTodoStatesMap,
         levelConfigs: (groupLevelInfo.data?.levelConfigs ?? []).map((item) => ({
           level: item.level,
           name: item.levelName,
@@ -6054,6 +6438,7 @@ function MainWorkspace(): ReactElement {
     groupBulletins.data,
     groupDetail.data,
     effectiveEssenceSeqs,
+    groupTodoStatesMap,
     groupLevelInfo.data,
     groupExt.data,
     user,
@@ -6155,7 +6540,44 @@ function MainWorkspace(): ReactElement {
     optimisticMessages,
     pinSession.binding,
     messagesTabActive && readViewportActive ? selectedConversation?.id : undefined,
+    (id, convId) => {
+      const message = optimisticMessages.find((row) => row.id === id && row.convId === convId);
+      if (message)
+        void cancelOutgoing({
+          id,
+          conversationId: convId,
+          optimistic: message.state,
+          outgoingUpload: message.outgoingUpload,
+        } as Message);
+    },
   );
+  useEffect(() => {
+    if (!transferActivity) return;
+    const cleanups: (() => void)[] = [];
+    for (const row of optimisticMessages) {
+      if (!row.outgoingUpload || !row.transferId) continue;
+      const id = row.transferId;
+      let seen = Boolean(transferActivity.get(id));
+      const clear = () =>
+        setOptimisticMessages((rows) =>
+          rows.map((item) => (item.id === row.id ? { ...item, outgoingUpload: false } : item)),
+        );
+      const stop = transferActivity.subscribe(id, () => {
+        if (transferActivity.get(id)) seen = true;
+        else if (seen) clear();
+      });
+      const timer = window.setTimeout(() => {
+        if (!transferActivity.get(id)) clear();
+      }, 2000);
+      cleanups.push(() => {
+        stop();
+        window.clearTimeout(timer);
+      });
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [optimisticMessages, transferActivity]);
   const readPolicy = useRef({ readSettingsReady, readThroughViewport, readViewportActive });
   readPolicy.current = { readSettingsReady, readThroughViewport, readViewportActive };
   const applyUnreadRows = useCallback(
@@ -8393,6 +8815,27 @@ function MainWorkspace(): ReactElement {
     };
   }, [selectedConversation?.id]);
 
+  /** 逐条转发的视频封面要和原片一样按源消息的身份现签：带上本地 msgId 与源会话。 */
+  function repeatVideoCoverContext(
+    message: Pick<Message, 'msgId' | 'conversationId'>,
+    conversation?: Conversation,
+  ) {
+    const conv = conversation
+      ? conversation.type === 'group'
+        ? (conversation.group?.identityValue ?? conversation.id)
+        : conversation.otherUser?.id
+      : message.conversationId;
+    return {
+      ...(message.msgId ? { msgId: message.msgId } : {}),
+      ...(conv && !conv.startsWith('forward:') ? { conv } : {}),
+      ...(conversation?.type === 'group'
+        ? { scene: 'group' as const }
+        : conversation?.type === 'direct'
+          ? { scene: 'c2c' as const }
+          : {}),
+    };
+  }
+
   async function repeatMessage(message: Message, conversation: Conversation): Promise<void> {
     const context = conversation.id;
     if (repeatContext.current !== context) throw new Error('会话已切换，未发送。');
@@ -8403,6 +8846,7 @@ function MainWorkspace(): ReactElement {
           ? { ...element, data: { ...element.data, chatFile: sourceFile } }
           : element,
     );
+    const videoCoverContext = repeatVideoCoverContext(message, conversation);
     await sendMessage(messageBody(elements), undefined, {
       elements,
       plan: () =>
@@ -8411,6 +8855,8 @@ function MainWorkspace(): ReactElement {
           conversation,
           message.createdAt,
           () => repeatContext.current === context,
+          undefined,
+          videoCoverContext,
         ),
     });
   }
@@ -8421,12 +8867,24 @@ function MainWorkspace(): ReactElement {
     createdAt: string,
     isCurrent: () => boolean,
     signal?: AbortSignal,
+    videoCoverContext?: {
+      msgId?: string;
+      conv?: string;
+      scene?: 'group' | 'c2c';
+      peerUid?: string;
+    },
   ) {
     const elements = await resolveMentions(source, conversation, isCurrent);
     const stickers = new Map<string, ComposerSuperSticker>();
     if (repeatNeedsStickerCatalog(elements))
       collectSuperStickers(await client.account.emojiPanel.overview.query(), stickers);
-    const images = await repeatImageSources(elements, Date.parse(createdAt), signal);
+    const images = await repeatImageSources(
+      elements,
+      Date.parse(createdAt),
+      signal,
+      undefined,
+      videoCoverContext,
+    );
     if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
     return repeatSendPlan(
       elements,
@@ -8696,7 +9154,15 @@ function MainWorkspace(): ReactElement {
       undefined,
       {
         elements: source,
-        plan: () => prepareRepeatPlan(source, destination, message.createdAt, isCurrent, signal),
+        plan: () =>
+          prepareRepeatPlan(
+            source,
+            destination,
+            message.createdAt,
+            isCurrent,
+            signal,
+            repeatVideoCoverContext(message),
+          ),
       },
       destination,
       isCurrent,
@@ -8774,7 +9240,8 @@ function MainWorkspace(): ReactElement {
       }
       if (choice === 'legacy-dress') return 'configured';
     }
-    if (settings?.defaultMessageFont !== 'plain') return 'configured';
+    if (target.peerType === 'group' && settings?.defaultMessageFont !== 'plain')
+      return 'configured';
   }
 
   function outgoingFontDecoration(font: PreparedChatFont): Message['decoration'] {
@@ -8873,6 +9340,63 @@ function MainWorkspace(): ReactElement {
     return created.length ? next : locals;
   }
 
+  async function cancelOutgoing(message: Message): Promise<void> {
+    const binding = pinSession.binding;
+    if (!binding) return;
+    if (message.optimistic === 'queued') {
+      if (!outgoingQueue.current.cancel(message.id)) return;
+      outgoingActive.current.get(message.id)?.abort();
+      outgoingActive.current.delete(message.id);
+      removeOutgoing(message.id);
+      return;
+    }
+    if (
+      message.optimistic !== 'sending' &&
+      !(message.optimistic === 'sent' && message.outgoingUpload)
+    )
+      return;
+    const operation = outgoingReceipt.operation(message.id);
+    if (!operation) {
+      const controller = outgoingActive.current.get(message.id);
+      if (!controller) return;
+      controller.abort();
+      outgoingActive.current.delete(message.id);
+      outgoingQueue.current.cancel(message.id, true);
+      removeOutgoing(message.id);
+      return;
+    }
+    try {
+      const result = await client.account.cancelOutgoing.mutate({ ...binding, id: operation });
+      if (result === 'cancelled') {
+        outgoingActive.current.get(message.id)?.abort();
+        outgoingActive.current.delete(message.id);
+        outgoingQueue.current.cancel(message.id, true);
+        removeOutgoing(message.id);
+      } else if (result === 'upload-stopped') {
+        setOptimisticMessages((rows) =>
+          rows.map((row) => (row.id === message.id ? { ...row, outgoingUpload: false } : row)),
+        );
+        pushToast({ tone: 'info', durationKind: 'success', message: '已停止上传，闪传卡片仍保留' });
+      } else if (result === 'submitted' || result === 'missing') {
+        if (message.outgoingUpload)
+          setOptimisticMessages((rows) =>
+            rows.map((row) => (row.id === message.id ? { ...row, outgoingUpload: false } : row)),
+          );
+        pushToast({
+          tone: 'info',
+          durationKind: 'success',
+          message: '消息已提交或结果待确认，无法取消',
+        });
+      }
+    } catch (error) {
+      pushToast({
+        tone: 'warning',
+        message: '无法确认取消结果，请核对原消息',
+        detail: composerSendError(error),
+      });
+    }
+  }
+
   async function sendComposerMessage(
     body: string,
     locals?: LocalMediaRef[],
@@ -8890,6 +9414,7 @@ function MainWorkspace(): ReactElement {
       afterSeq: outgoingAfterSeq(conversation?.id),
       at: Date.now(),
     };
+    const controller = beginOutgoing(submission.id);
     let render = { body: '消息未发送', elements: [] as unknown[] };
     try {
       const renderLocals = withOutgoingFilePreviews(submission.id, body, locals);
@@ -8902,7 +9427,9 @@ function MainWorkspace(): ReactElement {
       // 原稿仍交给发送计划校验，失败时保留编辑和重试入口。
     }
     const isCurrent = () =>
-      useViewState.getState().openedUin === account && messageScopeRef.current === scope;
+      !controller.signal.aborted &&
+      useViewState.getState().openedUin === account &&
+      messageScopeRef.current === scope;
     const target = sendTargetOf(conversation);
     const fontRequest = outgoingFontRequest(target, render.elements);
     const expectedAccountConfigId = pinSession.binding?.expectedAccountConfigId;
@@ -8959,63 +9486,73 @@ function MainWorkspace(): ReactElement {
       );
     }
     let fontPreparation = prepareQueuedFont();
-    outgoingQueue.current.add(submission.id, conversation.id, async () => {
-      setOptimisticMessages((current) =>
-        current.map((item) =>
-          item.id === submission.id
-            ? {
-                ...item,
-                state: 'sending',
-                hostReceived: false,
-                transferId: undefined,
-                error: undefined,
-              }
-            : item,
-        ),
-      );
-      try {
-        fontPreparation ??= prepareQueuedFont();
-        if (fontPreparation) {
-          const result = await fontPreparation;
-          if ('error' in result) {
-            fontPreparation = undefined;
-            if (isCurrent() && !submission.mediaSend) {
-              const pushToast = sourceToastPush(conversationNotificationSource(conversation));
-              pushToast({
-                tone: 'error',
-                message: '发送失败',
-                detail: composerSendError(result.error),
-              });
-            }
-            throw result.error;
-          }
-          submission.preparedChatFont = result.font;
-        }
-        await sendMessage(
-          body,
-          locals,
-          undefined,
-          conversation,
-          isCurrent,
-          expectedAccountConfigId,
-          submission,
-        );
-      } catch (error) {
+    outgoingQueue.current.add(
+      submission.id,
+      conversation.id,
+      async () => {
         setOptimisticMessages((current) =>
           current.map((item) =>
-            item.id === submission.id && !item.seqRejected
+            item.id === submission.id
               ? {
                   ...item,
-                  state: 'failed',
-                  error: composerSendError(error),
+                  state: 'sending',
+                  hostReceived: false,
+                  transferId: undefined,
+                  error: undefined,
                 }
               : item,
           ),
         );
-        throw error;
-      }
-      if (submission.accepted && isCurrent()) onAccepted?.();
-    });
+        try {
+          fontPreparation ??= prepareQueuedFont();
+          if (fontPreparation) {
+            const result = await fontPreparation;
+            if ('error' in result) {
+              fontPreparation = undefined;
+              if (isCurrent() && !submission.mediaSend) {
+                const pushToast = sourceToastPush(conversationNotificationSource(conversation));
+                pushToast({
+                  tone: 'error',
+                  message: '发送失败',
+                  detail: composerSendError(result.error),
+                });
+              }
+              throw result.error;
+            }
+            submission.preparedChatFont = result.font;
+          }
+          await sendMessage(
+            body,
+            locals,
+            undefined,
+            conversation,
+            isCurrent,
+            expectedAccountConfigId,
+            submission,
+          );
+        } catch (error) {
+          if (outgoingCancelled(error) || controller.signal.aborted) {
+            removeOutgoing(submission.id);
+            return;
+          }
+          setOptimisticMessages((current) =>
+            current.map((item) =>
+              item.id === submission.id && !item.seqRejected
+                ? {
+                    ...item,
+                    state: 'failed',
+                    error: composerSendError(error),
+                  }
+                : item,
+            ),
+          );
+          throw error;
+        }
+        if (submission.accepted && isCurrent()) onAccepted?.();
+        finishOutgoing(submission.id, controller);
+      },
+      outgoingBlocksQueue(render.elements),
+    );
   }
 
   async function sendMessage(
@@ -9063,6 +9600,10 @@ function MainWorkspace(): ReactElement {
     // 正文回显与请求共用字体快照，目录、媒体和提及仍在回显后准备。
     const fileExistingMsgIds = loadedRef.current.map((message) => message.msgId);
     const optimisticId = submission?.id ?? `optimistic-${mfId('msg')}`;
+    const controller = beginOutgoing(optimisticId);
+    const current = isCurrent;
+    isCurrent = () => !controller.signal.aborted && current();
+    const operationRequest = outgoingReceipt(optimisticId);
     let preparedChatFont = submission?.preparedChatFont;
     if (submission) submission.started = true;
     const render = submission
@@ -9195,7 +9736,7 @@ function MainWorkspace(): ReactElement {
       if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
       if (plan.kind === 'flashTransfer') {
         outcome = await client.account.forwardFlashTransfer.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           expectedAccountUin: user.identityValue,
           ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
           peerType: target.peerType,
@@ -9207,7 +9748,7 @@ function MainWorkspace(): ReactElement {
         const fileName = plan.fileName;
         const sendFile = (source: { path: string } | { uploadId: string }) =>
           client.account.sendFile.mutate({
-            ...outgoingReceipt(optimisticId),
+            ...operationRequest,
             expectedAccountUin: user.identityValue,
             ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
             peerType: target.peerType,
@@ -9225,7 +9766,7 @@ function MainWorkspace(): ReactElement {
               expectedAccountUin: user.identityValue,
               expectedAccountConfigId,
             },
-            undefined,
+            controller.signal,
             reportToHost,
           );
           if (!isCurrent()) throw new Error('账号或会话已切换，未发送文件');
@@ -9254,7 +9795,7 @@ function MainWorkspace(): ReactElement {
         // 录音是 webm/opus，主进程只收 WAV/SILK：先在渲染层解成 24k WAV。
         const wav = await decodeRecordingToWav(plan.recording);
         outcome = await client.account.sendVoice.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           random: registerRequestRandom(),
           expectedAccountUin: user.identityValue,
           expectedAccountConfigId,
@@ -9279,7 +9820,7 @@ function MainWorkspace(): ReactElement {
         }
         patchOptimistic({ awaitingAiVoice: true, generatedExistingMsgIds: fileExistingMsgIds });
         outcome = await client.account.sendAiVoice.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           expectedAccountUin: user.identityValue,
           expectedAccountConfigId,
           groupId: target.targetId,
@@ -9288,7 +9829,7 @@ function MainWorkspace(): ReactElement {
         });
       } else {
         outcome = await client.account.sendElements.mutate({
-          ...outgoingReceipt(optimisticId),
+          ...operationRequest,
           random: registerRequestRandom(),
           expectedAccountUin: user.identityValue,
           ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
@@ -9301,12 +9842,17 @@ function MainWorkspace(): ReactElement {
         });
       }
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       const reason = composerSendError(error);
       patchOptimistic({ state: 'failed', error: reason });
       if (!mediaSend) pushToast({ tone: 'error', message: '发送失败', detail: reason });
       throw error;
     } finally {
       if (transferId) transferActivity?.setLocal(transferId);
+      finishOutgoing(optimisticId, controller);
     }
 
     // 服务端明确拒绝（result≠0）不抛传输异常，只能靠回执判断 —— 不把「调用了」当「发成功」。
@@ -9428,8 +9974,36 @@ function MainWorkspace(): ReactElement {
       });
       throw new Error('qq offline');
     }
+    const id = `optimistic-${mfId('meme')}`;
+    const controller = beginOutgoing(id);
+    const request = outgoingReceipt(id);
+    setOptimisticMessages((rows) => [
+      ...rows,
+      {
+        id,
+        convId: conversation.id,
+        body: '[动画表情]',
+        elements: [
+          {
+            type: 'pic',
+            data: {
+              subType: 1,
+              localPreviewUrl: item.thumbUrl,
+              originalUrl: item.url,
+              imgWidth: item.width,
+              imgHeight: item.height,
+            },
+          },
+        ],
+        state: 'sending',
+        afterSeq: outgoingAfterSeq(conversation.id),
+        at: Date.now(),
+      },
+    ]);
     try {
-      await client.account.memeSuggest.send.mutate({
+      controller.signal.throwIfAborted();
+      const outcome = await client.account.memeSuggest.send.mutate({
+        ...request,
         peerType: target.peerType,
         targetId: target.targetId,
         ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
@@ -9437,13 +10011,40 @@ function MainWorkspace(): ReactElement {
         width: item.width,
         height: item.height,
       });
+      if (!outcome.ok) throw new Error(outcome.errMsg || outcome.hint || '表情发送失败');
+      setOptimisticMessages((rows) =>
+        rows.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                ...expectedKeysOf({
+                  ...outcome,
+                  peerType: target.peerType,
+                  targetId: target.targetId,
+                }),
+                state: 'sent',
+              }
+            : row,
+        ),
+      );
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(id);
+        throw error;
+      }
+      setOptimisticMessages((rows) =>
+        rows.map((row) =>
+          row.id === id ? { ...row, state: 'failed', error: composerSendError(error) } : row,
+        ),
+      );
       pushToast({
         tone: 'error',
         message: '表情发送失败',
         detail: composerSendError(error),
       });
       throw error;
+    } finally {
+      finishOutgoing(id, controller);
     }
   }
 
@@ -9649,6 +10250,7 @@ function MainWorkspace(): ReactElement {
         }),
     );
     const optimisticId = `optimistic-${mfId('flp')}`;
+    const controller = beginOutgoing(optimisticId);
     const transferId = newOutgoingRequestId();
     const optimisticElement = (url: string, name: string): unknown => ({
       type: 'pic',
@@ -9693,6 +10295,7 @@ function MainWorkspace(): ReactElement {
       if (source instanceof Uint8Array && source.length === 0)
         throw new Error('图片是空的，无法发送闪照。');
       if (messageScopeRef.current !== scope) throw new Error('账号数据源已切换，未发送闪照');
+      controller.signal.throwIfAborted();
       const outcome = await client.account.sendElements.mutate({
         ...outgoingReceipt(optimisticId),
         expectedAccountUin: user.identityValue,
@@ -9729,12 +10332,17 @@ function MainWorkspace(): ReactElement {
         state: 'sent',
       });
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       patchOptimistic({
         state: 'failed',
         error: error instanceof Error ? error.message : String(error),
       });
       throw error;
     } finally {
+      finishOutgoing(optimisticId, controller);
       // blob 由乐观条目持有：真消息回来后整条被收掉，届时统一释放。
       // 这里不释放 —— 提前 revoke 会让气泡里的预览图当场裂开。
       optimisticBlobs.current.set(optimisticId, previewUrl);
@@ -9791,6 +10399,7 @@ function MainWorkspace(): ReactElement {
       payload.file ?? new Blob([bytes], { type: 'video/mp4' }),
     );
     const optimisticId = `optimistic-${mfId('bub')}`;
+    const controller = beginOutgoing(optimisticId);
     const transferId = newOutgoingRequestId();
     setOptimisticMessages((current) => [
       ...current,
@@ -9835,6 +10444,7 @@ function MainWorkspace(): ReactElement {
         throw new Error('视频是空的，无法发送泡泡消息。');
       const meta = payload.file ? await readVideoMeta(previewUrl) : payload;
       if (messageScopeRef.current !== scope) throw new Error('账号数据源已切换，未发送泡泡消息');
+      controller.signal.throwIfAborted();
       const outcome = await client.account.sendElements.mutate({
         ...outgoingReceipt(optimisticId),
         expectedAccountUin: user.identityValue,
@@ -9880,12 +10490,17 @@ function MainWorkspace(): ReactElement {
         state: 'sent',
       });
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       patchOptimistic({
         state: 'failed',
         error: error instanceof Error ? error.message : String(error),
       });
       throw error;
     } finally {
+      finishOutgoing(optimisticId, controller);
       optimisticBlobs.current.set(optimisticId, previewUrl);
     }
   }
@@ -9934,11 +10549,20 @@ function MainWorkspace(): ReactElement {
     const coverUrl = payload.coverDataUrl || undefined;
 
     const optimisticId = `optimistic-${mfId('fl')}`;
+    const controller = beginOutgoing(optimisticId);
+    const request = outgoingReceipt(optimisticId);
     setOptimisticMessages((current) => [
       ...current,
       {
         id: optimisticId,
         convId: conversation.id,
+        transferId: request.outgoingId,
+        mediaSend: {
+          scope: messageScopeRef.current,
+          subject: title,
+          conversationName: conversationRowName(conversation),
+          conversationKind: target.peerType,
+        },
         body: `[QQ闪传] ${title}`,
         generatedExistingMsgIds: loadedRef.current.map((message) => message.msgId),
         afterSeq: outgoingAfterSeq(conversation.id),
@@ -9960,8 +10584,9 @@ function MainWorkspace(): ReactElement {
       );
 
     try {
+      controller.signal.throwIfAborted();
       const result = await client.account.sendFlashTransfer.mutate({
-        ...outgoingReceipt(optimisticId),
+        ...request,
         peerType: target.peerType,
         targetId: target.targetId,
         files: payload.files.map((file) => ({ path: file.path, name: file.name })),
@@ -9975,6 +10600,7 @@ function MainWorkspace(): ReactElement {
       const shareCode = flashShareCodeOfUrl(result.shareUrl);
       patchOptimistic({
         state: 'sent',
+        outgoingUpload: result.uploadPending,
         signatures: [`flash:${result.filesetUuid}`, ...(shareCode ? [`flash:${shareCode}`] : [])],
         elements: [
           buildFlashOptimisticElement({
@@ -9987,6 +10613,10 @@ function MainWorkspace(): ReactElement {
         ],
       });
     } catch (err) {
+      if (outgoingCancelled(err) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw err;
+      }
       patchOptimistic({
         state: 'failed',
         error: err instanceof Error ? err.message : String(err),
@@ -9997,6 +10627,8 @@ function MainWorkspace(): ReactElement {
         detail: err instanceof Error ? err.message : String(err),
       });
       throw err;
+    } finally {
+      finishOutgoing(optimisticId, controller);
     }
   }
 
@@ -10116,6 +10748,7 @@ function MainWorkspace(): ReactElement {
     // 位置卡片与自定义 JSON 从一开始就是最终形状；推荐好友 / 推荐群先画一张本地占位
     // 卡，拿到服务端取回的那份 arkJson 后原位替换（所以同步到位时不会跳变）。
     const optimisticId = `optimistic-${mfId('oa')}`;
+    const controller = beginOutgoing(optimisticId);
     const startOptimistic = (arkData: string): void => {
       setOptimisticArks((current) => [
         ...current,
@@ -10138,6 +10771,7 @@ function MainWorkspace(): ReactElement {
     try {
       if (payload.type === 'contact') {
         startOptimistic(buildContactPlaceholderArk(payload.kind, payload.contactId));
+        controller.signal.throwIfAborted();
         const outcome = await client.account.sendContactArkCard.mutate({
           ...outgoingReceipt(optimisticId),
           peerType: target.peerType,
@@ -10187,6 +10821,7 @@ function MainWorkspace(): ReactElement {
             imageUrl: payload.imageUrl ?? '',
           }),
         );
+        controller.signal.throwIfAborted();
         await client.account.sendGroupSignup.mutate({
           ...outgoingReceipt(optimisticId),
           groupCode: String(payload.groupCode),
@@ -10204,6 +10839,7 @@ function MainWorkspace(): ReactElement {
 
       if (payload.type === 'location') {
         startOptimistic(buildLocationArkJson(payload));
+        controller.signal.throwIfAborted();
         const outcome = await client.account.sendLocationArkCard.mutate({
           ...outgoingReceipt(optimisticId),
           peerType: target.peerType,
@@ -10247,6 +10883,7 @@ function MainWorkspace(): ReactElement {
             previewUrl: payload.previewUrl,
           }),
         );
+        controller.signal.throwIfAborted();
         const outcome = await client.account.sendTuwenArk.mutate({
           ...outgoingReceipt(optimisticId),
           peerType: target.peerType,
@@ -10266,6 +10903,7 @@ function MainWorkspace(): ReactElement {
       }
 
       startOptimistic(payload.arkData);
+      controller.signal.throwIfAborted();
       const outcome = await client.account.sendArkCard.mutate({
         ...outgoingReceipt(optimisticId),
         ...binding,
@@ -10293,6 +10931,10 @@ function MainWorkspace(): ReactElement {
       }
       return { messageId: optimisticId };
     } catch (error) {
+      if (outgoingCancelled(error) || controller.signal.aborted) {
+        removeOutgoing(optimisticId);
+        throw error;
+      }
       // 失败不删卡：留着那张卡片 + 「发送失败」标识，比一个只闪现几秒的 toast 有用。
       patchOptimistic({
         state: 'failed',
@@ -10304,6 +10946,8 @@ function MainWorkspace(): ReactElement {
         detail: error instanceof Error ? error.message : String(error),
       });
       throw error;
+    } finally {
+      finishOutgoing(optimisticId, controller);
     }
   }
 
@@ -10534,7 +11178,7 @@ function MainWorkspace(): ReactElement {
     () => countMessageBadgeUnread(conversationViews, conversationPrefs, unreadMarkers.aggregates),
     [conversationViews, conversationPrefs, unreadMarkers.aggregates],
   );
-  const notifyInput = useMessageNotifications({
+  const { notifyInput, notifyReaction } = useMessageNotifications({
     selfUin: user.identityValue,
     selfUid: user.uid,
     conversations,
@@ -10560,18 +11204,45 @@ function MainWorkspace(): ReactElement {
     foregroundConversation:
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
+  const unseenInputBadgesQuery = trpc.account.inputStatus.unseenBadges.useQuery(
+    {
+      expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: pinSession.binding?.expectedAccountConfigId ?? '',
+    },
+    {
+      enabled: Boolean(showTypingBadge && pinSession.binding),
+      staleTime: 0,
+      cacheTime: 0,
+      refetchOnMount: 'always',
+      refetchOnWindowFocus: false,
+    },
+  );
+  const markInputStatusSeen = useStableCallback((uid: string, at: number) => {
+    const scope = pinSession.binding;
+    if (!scope || !uid.startsWith('u_')) return;
+    void client.account.inputStatus.markSeen.mutate({ ...scope, uid, at }).catch(() => undefined);
+  });
+  const viewedDirectUid =
+    messagesTabActive &&
+    isDirect &&
+    !interactionViewportLocked &&
+    !settingsOpen &&
+    !dressUpOpen &&
+    !(mobileLayout && mobileConversationList)
+      ? selectedUid
+      : '';
   const inputBadges = useInputBadges(
     showTypingBadge ? messageScope : '',
     recentContactsByUid,
-    messagesTabActive &&
-      isDirect &&
-      !interactionViewportLocked &&
-      !settingsOpen &&
-      !dressUpOpen &&
-      !(mobileLayout && mobileConversationList)
-      ? selectedUid
-      : '',
+    viewedDirectUid,
+    unseenInputBadgesQuery.data,
+    markInputStatusSeen,
   );
+  useEffect(() => {
+    if (!showTypingBadge && inputBadges.focused && viewedDirectUid.startsWith('u_')) {
+      markInputStatusSeen(viewedDirectUid, Date.now());
+    }
+  }, [showTypingBadge, inputBadges.focused, viewedDirectUid, markInputStatusSeen]);
   const viewedConversationKey =
     inputBadges.focused &&
     messagesTabActive &&
@@ -10583,6 +11254,20 @@ function MainWorkspace(): ReactElement {
     selectedConversation.type !== 'merged'
       ? `${selectedConversation.type === 'group' ? 'group' : 'c2c'}:${selectedConversation.id}`
       : '';
+  const notificationForegroundView = !settingsOpen && !dressUpOpen ? shell.view : '';
+  const notificationForegroundConversation =
+    messagesTabActive &&
+    !settingsOpen &&
+    !dressUpOpen &&
+    !(mobileLayout && mobileConversationList) &&
+    selectedConversation &&
+    selectedConversation.type !== 'merged'
+      ? `${selectedConversation.type === 'group' ? 'group' : 'c2c'}:${selectedConversation.id}`
+      : null;
+  useEffect(() => {
+    setNotificationForegroundState(notificationForegroundView, notificationForegroundConversation);
+  }, [notificationForegroundView, notificationForegroundConversation]);
+  useEffect(() => () => setNotificationForegroundState('', null), []);
   const visibleInteractionBadges = useMemo(() => {
     if (!showInteractionBadge) return undefined;
     if (!viewedConversationKey || !interactionBadges.badgeConversations.has(viewedConversationKey))
@@ -10591,12 +11276,40 @@ function MainWorkspace(): ReactElement {
     next.delete(viewedConversationKey);
     return next;
   }, [showInteractionBadge, viewedConversationKey, interactionBadges.badgeConversations]);
+  const handleLiveReaction = useStableCallback((event: ReactionEventWire) => {
+    notifyReaction(event);
+    if (event.groupCode !== selectedUid || !isGroup) return;
+    setLiveReactionEvents((previous) =>
+      previous.some((item) => item.id === event.id) ? previous : [...previous, event].slice(-256),
+    );
+  });
+  const handleInputStatusRecord = useStableCallback((event: InputStatusEventWire) => {
+    if (inputBadges.focused && event.uid === viewedDirectUid) {
+      markInputStatusSeen(event.uid, Math.max(event.at, event.endedAt));
+    }
+    if (!isDirectPeer || event.uid !== selectedUid) return;
+    setInputStatusNow(Date.now());
+    setLiveInputStatusEvents((previous) => {
+      const idx = previous.findIndex((item) => item.id === event.id);
+      if (idx < 0) return [...previous, event].slice(-256);
+      const next = previous.slice();
+      next[idx] = {
+        ...event,
+        endedAt: Math.max(previous[idx]!.endedAt, event.endedAt),
+        sampleCount: Math.max(previous[idx]!.sampleCount, event.sampleCount),
+        stopped: previous[idx]!.stopped || event.stopped,
+      };
+      return next;
+    });
+  });
   const qqPeerTyping = useQqLiveBusiness(
     pinSession.binding,
     selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
     user?.uid ?? '',
     notifyInput,
     inputBadges.record,
+    handleLiveReaction,
+    handleInputStatusRecord,
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')
@@ -11170,6 +11883,8 @@ function MainWorkspace(): ReactElement {
     hiddenIds?: ReadonlySet<string>;
     loading: boolean;
     loadingMore: boolean;
+    cancelled?: boolean;
+    moreCancelled?: boolean;
     error: string | null;
     hasMore: boolean;
   } | null>(null);
@@ -11198,6 +11913,22 @@ function MainWorkspace(): ReactElement {
     privatePreviewGroup,
     visibleConversationIds,
   ]);
+  const cancelPrivatePreview = () => {
+    previewRequest.current++;
+    setPrivatePreview((current) =>
+      current && current.scope === messageScope && current.loading
+        ? { ...current, loading: false, cancelled: true, error: null }
+        : current,
+    );
+  };
+  const cancelPrivatePreviewMore = () => {
+    previewRequest.current++;
+    setPrivatePreview((current) =>
+      current && current.scope === messageScope && current.loadingMore
+        ? { ...current, loadingMore: false, moreCancelled: true, error: null }
+        : current,
+    );
+  };
   const closePrivatePreview = () => {
     previewRequest.current++;
     anchoredPreviewTrigger.current = undefined;
@@ -11296,6 +12027,8 @@ function MainWorkspace(): ReactElement {
       rows: [],
       loading: true,
       loadingMore: false,
+      cancelled: false,
+      moreCancelled: false,
       error: null,
       hasMore: false,
     });
@@ -11370,7 +12103,7 @@ function MainWorkspace(): ReactElement {
     const request = previewRequest.current;
     const first = snapshot.rows[0];
     if (!first && !snapshot.sender) return;
-    setPrivatePreview({ ...snapshot, loadingMore: true, error: null });
+    setPrivatePreview({ ...snapshot, loadingMore: true, moreCancelled: false, error: null });
     try {
       const target = convFetchKey(snapshot.conversation);
       const page = await readProfilePreviewPage({
@@ -11483,6 +12216,8 @@ function MainWorkspace(): ReactElement {
           selectedUid === conversation.id
             ? effectiveEssenceSeqs
             : (previewEssence.data ?? conversation.group.essenceSeqs),
+        todoStates:
+          selectedUid === conversation.id ? groupTodoStatesMap : conversation.group.todoStates,
       },
     };
   }, [
@@ -11493,6 +12228,7 @@ function MainWorkspace(): ReactElement {
     mapGroupMemberWire,
     profileByUid,
     effectiveEssenceSeqs,
+    groupTodoStatesMap,
     previewEssence.data,
   ]);
 
@@ -11644,11 +12380,15 @@ function MainWorkspace(): ReactElement {
         renderers={messageRenderers}
         loading={privatePreview.loading}
         loadingMore={privatePreview.loadingMore}
+        cancelled={privatePreview.cancelled}
+        moreCancelled={privatePreview.moreCancelled}
         error={privatePreview.rows.length ? null : privatePreview.error}
         hasMore={privatePreview.hasMore}
         moreFailed={Boolean(privatePreview.error)}
         totalCount={privatePreview.rows.length}
         onLoadMore={() => void loadPrivatePreview()}
+        onCancel={cancelPrivatePreview}
+        onCancelMore={cancelPrivatePreviewMore}
         onRetry={() =>
           void previewConversation(
             privatePreview.conversation,
@@ -11706,10 +12446,7 @@ function MainWorkspace(): ReactElement {
       }}
     />
   ) : null;
-  const conversationRecords = !messagesTabActive ? null : inputHistoryUid &&
-    inputHistoryUid === selectedUid ? (
-    <InputStatusHistory uid={inputHistoryUid} onClose={closeConversationRecords} />
-  ) : deletedConv?.id === selectedUid ? (
+  const conversationRecords = !messagesTabActive ? null : deletedConv?.id === selectedUid ? (
     <DeletedMessagesModal
       key={deletedConv.id}
       conversation={deletedConv}
@@ -12597,8 +13334,8 @@ function MainWorkspace(): ReactElement {
                           <SearchGroupContentResult
                             target={{ ...target, ...binding }}
                             onClose={onBack}
-                            onJump={(group, seq) =>
-                              jumpToSearchConversation('group', group, String(seq), undefined, true)
+                            onJump={(group, seq, msgId) =>
+                              jumpToSearchConversation('group', group, seq, msgId, true)
                             }
                           />
                         );
@@ -12927,6 +13664,7 @@ function MainWorkspace(): ReactElement {
                         onOpenProfile={(member, anchor) =>
                           setMemberCard({ member, anchor, groupContext: null })
                         }
+                        onOpenGroupProfile={openNoticeGroupProfile}
                       />
                     ) : shell.view === 'contacts' && shell.contactNotice === 'group' ? (
                       <GroupNoticeDialog
@@ -12942,25 +13680,7 @@ function MainWorkspace(): ReactElement {
                         onOpenProfile={(member, anchor, group) =>
                           setMemberCard({ member, anchor, groupContext: group ?? null })
                         }
-                        onOpenGroupProfile={(group, anchor) => {
-                          const known = contactDirectoryConversations.find(
-                            (item) => item.type === 'group' && item.id === group.code,
-                          );
-                          setMemberCard(null);
-                          setNumberGroupCard({
-                            accountUin: openedUin,
-                            conversation:
-                              known?.type === 'group'
-                                ? known
-                                : sharedGroupConversation({
-                                    code: group.code,
-                                    name: group.name || group.code,
-                                    avatar: avatarFromGroupCode(group.code) ?? '',
-                                  }),
-                            detailsKnown: known?.type === 'group',
-                            anchor,
-                          });
-                        }}
+                        onOpenGroupProfile={openNoticeGroupProfile}
                       />
                     ) : shell.view === 'annual' ? (
                       <Suspense fallback={workspaceLoading}>
@@ -12996,6 +13716,7 @@ function MainWorkspace(): ReactElement {
                                 : null
                             }
                             contactWorkspaceTab={shell.contactWorkspaceTab}
+                            contactWorkspaceRequest={shell.contactWorkspaceRequest}
                             onContactWorkspaceTabChange={shell.setContactWorkspaceTab}
                             selectedGroupConversation={selectedGroupConversationForDetail}
                             groupWorkspaceLocation={groupWorkspaceLocation ?? undefined}
@@ -13139,6 +13860,7 @@ function MainWorkspace(): ReactElement {
                               )
                                 outgoingQueue.current.start(message.id);
                             }}
+                            onCancelOutgoingMessage={cancelOutgoing}
                             onRepeatMessage={repeatMessage}
                             onResolveMentions={resolveMentions}
                             onSearchMentionMembers={async (query, conversation) => {
@@ -13215,6 +13937,7 @@ function MainWorkspace(): ReactElement {
                             onKickGroupMember={handleKickGroupMember}
                             onOpenConversationSettings={handleOpenConversationSettings}
                             onOpenGroupBug={handleOpenGroupBug}
+                            onOpenGroupEvents={handleOpenGroupEvents}
                             onOpenGroupLeftMembers={handleOpenGroupLeftMembers}
                             groupBugOnline={groupBugStatus.data?.online ?? false}
                             onOpenGroupMember={handleOpenGroupMember}
@@ -13224,10 +13947,6 @@ function MainWorkspace(): ReactElement {
                             onForwardMessages={(messages) =>
                               openSequentialForward(messages, selectedConversation ?? undefined)
                             }
-                            onInputHistory={() => {
-                              closeConversationRecords();
-                              setInputHistoryUid(selectedUid);
-                            }}
                             onViewDeleted={handleViewDeleted}
                             onViewRecalled={handleViewRecalled}
                             messageRecords={conversationRecords}
@@ -13436,6 +14155,7 @@ function MainWorkspace(): ReactElement {
               anchor={groupSignDialog.anchor}
               groupCode={groupSignDialog.groupCode}
               groupName={groupSignDialog.groupName}
+              avatarMenuContext={openChatAvatarMenuFromHost}
               onClose={() => setGroupSidebarPopover(null)}
             />
           ) : null}
@@ -13444,8 +14164,12 @@ function MainWorkspace(): ReactElement {
               presentation="popover"
               anchor={announcementsDialog.anchor}
               groupCode={announcementsDialog.groupCode}
+              avatarMenuContext={announcementsInCurrentGroup ? openChatAvatarMenuFromHost : null}
               groupName={announcementsDialog.groupName}
               initialNoticeId={announcementsDialog.noticeId}
+              onLocate={(seq, msgId) =>
+                jumpToConvSeq('group', announcementsDialog.groupCode, seq, true, undefined, msgId)
+              }
               currentAnnouncement={
                 announcementsInCurrentGroup && selectedConversation?.type === 'group'
                   ? selectedConversation.group?.announcement
@@ -13510,6 +14234,19 @@ function MainWorkspace(): ReactElement {
               groupId={groupBugDialog.groupCode}
               groupName={groupBugDialog.groupName}
               onClose={() => setGroupBugDialog(null)}
+            />
+          ) : null}
+          {groupEventsDialog ? (
+            <GroupEventsDialog
+              key={groupEventsDialog.groupId}
+              groupId={groupEventsDialog.groupId}
+              groupName={groupEventsDialog.groupName}
+              profiles={profileByUid}
+              lookupMembers={groupMemberLookup.load}
+              onClose={() => setGroupEventsDialog(null)}
+              onLocateSource={(seq, msgId) =>
+                jumpToConvSeq('group', groupEventsDialog.groupId, seq, true, undefined, msgId)
+              }
             />
           ) : null}
           {groupLeftMembersDialog ? (
@@ -14633,18 +15370,22 @@ function MainWorkspace(): ReactElement {
     [messageScope, selectedUid, openedUin, configId, isGroup],
   );
   return (
-    <ProfileChatShortcutContext.Provider value={profileChatShortcut}>
-      <GrayTipNamesContext.Provider value={previewDisplayNames}>
-        <FileTransferTipScopeContext.Provider value={fileTransferTipScope}>
-          <GroupHistoryNavigationContext.Provider value={openGroupHistoryMessage}>
-            <GroupNoticeCardNavigationContext.Provider
-              value={messagesTabActive && selectedUid && messageScope ? openGroupNoticeCard : null}
-            >
-              {workspace}
-            </GroupNoticeCardNavigationContext.Provider>
-          </GroupHistoryNavigationContext.Provider>
-        </FileTransferTipScopeContext.Provider>
-      </GrayTipNamesContext.Provider>
-    </ProfileChatShortcutContext.Provider>
+    <ChatAvatarMenuHostContext.Provider value={chatAvatarMenuHost}>
+      <ProfileChatShortcutContext.Provider value={profileChatShortcut}>
+        <GrayTipNamesContext.Provider value={previewDisplayNames}>
+          <FileTransferTipScopeContext.Provider value={fileTransferTipScope}>
+            <GroupHistoryNavigationContext.Provider value={openGroupHistoryMessage}>
+              <GroupNoticeCardNavigationContext.Provider
+                value={
+                  messagesTabActive && selectedUid && messageScope ? openGroupNoticeCard : null
+                }
+              >
+                {workspace}
+              </GroupNoticeCardNavigationContext.Provider>
+            </GroupHistoryNavigationContext.Provider>
+          </FileTransferTipScopeContext.Provider>
+        </GrayTipNamesContext.Provider>
+      </ProfileChatShortcutContext.Provider>
+    </ChatAvatarMenuHostContext.Provider>
   );
 }

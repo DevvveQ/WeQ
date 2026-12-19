@@ -15,6 +15,8 @@ export interface BrowserNoticeMeta {
   messageReadTarget?: SystemNotificationReadTarget;
   mailId?: string;
   containsPrivateContent?: boolean;
+  /** 会话摘要的更新沿用自有去重与稳定 tag，不再按消息序号占用一次性去重名额。 */
+  skipClaim?: boolean;
 }
 
 interface ActiveBrowserNotice {
@@ -134,6 +136,7 @@ export function browserNoticeChannel() {
         if (
           target &&
           identity &&
+          !meta.skipClaim &&
           !claimMessage(notice.configId, target.kind, target.conv, identity)
         )
           return true;
@@ -189,7 +192,7 @@ export function browserNoticeChannel() {
         }
         return true;
       } catch {
-        if (target && identity)
+        if (target && identity && !meta.skipClaim)
           claimMessage.release(notice.configId, target.kind, target.conv, identity);
         return false;
       }

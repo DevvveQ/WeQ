@@ -147,6 +147,52 @@ describe('群成员列表排序', () => {
       { text: '0', qqLevel: 0 },
     ]);
   });
+
+  it('按好友关系筛选时排除本人与已退群成员，支持 UID 或 QQ 号匹配并返回名册完整性', async () => {
+    const listBuddies = vi.fn(async () => [
+      { uid: 'u_2', uin: 99999n },
+      { uid: 'other_uid', uin: 20004n },
+    ]);
+    const source = {
+      groupInfo: {
+        listMembersInGroup: vi.fn(async () => [
+          ...members,
+          { ...member('u_9', '退群', 1), memberFlag: 1 },
+        ]),
+        getGroupDetail: async () => ({ ownerUid: 'u_1', memberCount: 5 }),
+      },
+      profile: {
+        listBuddies,
+        memberNamesByUids: async () => [],
+      },
+      accountWrite: {
+        selfIdentity: () => ({ uid: 'u_1', uin: '20001' }),
+      },
+    } as unknown as AccountServices;
+
+    const all = await listOrderedGroupMembers(source, { ...input, limit: 'all' });
+    expect(all.total).toBe(5);
+    expect(all.rosterComplete).toBe(true);
+    expect(listBuddies).not.toHaveBeenCalled();
+
+    const friends = await listOrderedGroupMembers(source, {
+      ...input,
+      relationship: 'friend',
+      limit: 'all',
+    });
+    expect(friends.members.map(({ member }) => member.uid)).toEqual(['u_2', 'u_4']);
+    expect(friends.total).toBe(2);
+    expect(friends.rosterComplete).toBe(true);
+
+    const nonFriends = await listOrderedGroupMembers(source, {
+      ...input,
+      relationship: 'nonfriend',
+      limit: 'all',
+    });
+    expect(nonFriends.members.map(({ member }) => member.uid)).toEqual(['u_5', 'u_3']);
+    expect(nonFriends.total).toBe(2);
+    expect(nonFriends.rosterComplete).toBe(true);
+  });
 });
 
 it.each([false, true])('补取排序资料结束前离开才显示任务（中途离开：%s）', async (leavesEarly) => {

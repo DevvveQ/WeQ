@@ -34,6 +34,7 @@ import { DbRepairWindowHost } from './components/DbRepairWindow';
 import { CaptureWindowHost } from './components/CaptureWindow';
 import { LogPerformanceWindowHost } from './components/LogPerformanceWindow';
 import { DatabaseBrowserWindowHost } from './components/DatabaseBrowserWindow';
+import { GroupComicPreviewWindowHost } from './components/GroupComicPreviewWindow';
 import { CloseConfirmDialog } from './components/CloseConfirmDialog';
 import { RestrictedModeHost } from './components/RestrictedMode';
 import { DesktopOnly } from './lib/target';
@@ -252,6 +253,7 @@ export function BootstrapSettingsWindow(): ReactElement {
       <CaptureWindowHost />
       <LogPerformanceWindowHost />
       <DatabaseBrowserWindowHost />
+      <GroupComicPreviewWindowHost />
       <RestrictedModeHost />
     </main>
   );
@@ -328,6 +330,7 @@ function WorkspaceApp(): ReactElement {
             <CaptureWindowHost />
             <LogPerformanceWindowHost />
             <DatabaseBrowserWindowHost />
+            <GroupComicPreviewWindowHost />
             <DesktopOnly>
               <CloseConfirmDialog />
             </DesktopOnly>

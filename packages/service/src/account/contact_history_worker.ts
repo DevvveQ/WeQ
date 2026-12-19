@@ -58,6 +58,10 @@ export function contactHistoryWorker(
       entity TEXT PRIMARY KEY, version_id INTEGER NOT NULL, row_offset INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS group_roster_snapshot(
       entity TEXT PRIMARY KEY, hash TEXT NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS latest_cache(
+      entity TEXT NOT NULL, category TEXT NOT NULL, source TEXT NOT NULL, scope TEXT NOT NULL,
+      completeness TEXT NOT NULL, updated_at REAL NOT NULL, codec INTEGER NOT NULL, data BLOB NOT NULL,
+      PRIMARY KEY(entity,category,source,scope)) WITHOUT ROWID;
   `);
   if (
     Number(
@@ -79,6 +83,16 @@ export function contactHistoryWorker(
   const getContent = db.prepare('SELECT codec,data FROM content WHERE hash=?');
   const latestVersion = db.prepare(
     "SELECT * FROM versions WHERE entity=? AND category=? AND source=? AND scope=? AND (?='' OR completeness=?) ORDER BY first_at DESC,id DESC LIMIT 1",
+  );
+  const getLatestCache = db.prepare(
+    "SELECT * FROM latest_cache WHERE entity=? AND category=? AND source=? AND scope=? AND (?='' OR completeness=?)",
+  );
+  const putLatestCache = db.prepare(
+    `INSERT INTO latest_cache VALUES(?,?,?,?,?,?,?,?)
+     ON CONFLICT(entity,category,source,scope) DO UPDATE SET
+       completeness=excluded.completeness,updated_at=excluded.updated_at,
+       codec=excluded.codec,data=excluded.data
+     WHERE excluded.updated_at>=latest_cache.updated_at`,
   );
   const getRosterSnapshot = db.prepare(
     'SELECT hash,data FROM group_roster_snapshot WHERE entity=?',
@@ -258,7 +272,27 @@ export function contactHistoryWorker(
     db.prepare('INSERT OR REPLACE INTO aliases VALUES(?,?)').run(`friend:${uid}`, a);
     rememberLink(uid, uin);
   }
+  function compressValue(value: unknown): { codec: number; data: Buffer } {
+    const raw = Buffer.from(canonical(value));
+    const zipped =
+      raw.length > 256
+        ? brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } })
+        : raw;
+    return zipped.length < raw.length ? { codec: 1, data: zipped } : { codec: 0, data: raw };
+  }
+  function writeLatestCache(input: Record<string, unknown>) {
+    const key = entity(String(input.entity));
+    const category = String(input.category);
+    const source = String(input.source);
+    const scope = String(input.scope ?? '');
+    const completeness = String(input.completeness ?? 'partial');
+    const at = Number(input.at ?? Date.now());
+    const { codec, data } = compressValue(input.value);
+    putLatestCache.run(key, category, source, scope, completeness, at, codec, data);
+    return 0;
+  }
   function observe(input: Record<string, unknown>) {
+    if (input.latestOnly) return writeLatestCache(input);
     const key = entity(String(input.entity));
     const category = String(input.category),
       source = String(input.source),
@@ -362,6 +396,7 @@ export function contactHistoryWorker(
     };
   }
   const memberCategories = new Set([
+    'member',
     'members',
     'listMembersInGroup',
     'listLeftMembersInGroup',
@@ -743,16 +778,61 @@ export function contactHistoryWorker(
     }
     if (method === 'version') return version(Number(input.id), String(input.entity));
     if (method === 'latest') {
+      const key = entity(String(input.entity));
+      const rawCategories =
+        Array.isArray(input.categories) && input.categories.length
+          ? input.categories.map(String)
+          : [String(input.category)];
+      const categories = [...new Set(rawCategories)];
+      const source = String(input.source);
+      const scope = String(input.scope ?? '');
       const completeness = String(input.completeness ?? '');
-      const row = latestVersion.get(
-        entity(String(input.entity)),
-        String(input.category),
-        String(input.source),
-        String(input.scope ?? ''),
-        completeness,
-        completeness,
-      );
-      return row ? versionWithContent(row) : null;
+      let bestVersion: Record<string, unknown> | undefined;
+      let bestCache: Record<string, unknown> | undefined;
+      for (const category of categories) {
+        const versionRow = latestVersion.get(
+          key,
+          category,
+          source,
+          scope,
+          completeness,
+          completeness,
+        );
+        if (
+          versionRow &&
+          (!bestVersion ||
+            Number(versionRow.last_at) > Number(bestVersion.last_at) ||
+            (Number(versionRow.last_at) === Number(bestVersion.last_at) &&
+              Number(versionRow.id) > Number(bestVersion.id)))
+        )
+          bestVersion = versionRow;
+        const cacheRow = getLatestCache.get(
+          key,
+          category,
+          source,
+          scope,
+          completeness,
+          completeness,
+        );
+        if (cacheRow && (!bestCache || Number(cacheRow.updated_at) > Number(bestCache.updated_at)))
+          bestCache = cacheRow;
+      }
+      if (
+        bestCache &&
+        (!bestVersion || Number(bestCache.updated_at) >= Number(bestVersion.last_at))
+      )
+        return {
+          id: 0,
+          entity: bestCache.entity,
+          category: bestCache.category,
+          source: bestCache.source,
+          scope: bestCache.scope,
+          completeness: bestCache.completeness,
+          first_at: bestCache.updated_at,
+          last_at: bestCache.updated_at,
+          value: parseBlob(bestCache),
+        };
+      return bestVersion ? versionWithContent(bestVersion) : null;
     }
     if (method === 'latestGroupRoster')
       return latestGroupRoster(entity(`group:${String(input.code)}`));

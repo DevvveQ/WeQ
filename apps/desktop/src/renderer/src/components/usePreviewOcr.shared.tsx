@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, FileText, Loader2, MoreHorizontal, ScanText } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff, FileText, Loader2, MoreHorizontal, ScanText, X } from 'lucide-react';
 import { ToolbarLabel } from './CompactToolbar';
 import type { OcrBlock } from '@weqbot/protocol';
-import { trpc } from '../trpc/client';
+import { client, trpc } from '../trpc/client';
 import { OcrTextPanel } from './OcrTextPanel';
 import { ConversationActionsMenu } from './ConversationActionsMenu';
 import { useToastApi } from './Toast.shared';
@@ -28,8 +28,16 @@ export function usePreviewOcr(
   const [resultsMenu, setResultsMenu] = useState<{ x: number; y: number } | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const generation = useRef(0);
+  const activeRequestId = useRef<string | null>(null);
+  const cancelActive = useCallback(() => {
+    const requestId = activeRequestId.current;
+    if (!requestId) return;
+    activeRequestId.current = null;
+    void client.account.cancelOcr.mutate({ requestId }).catch(() => undefined);
+  }, []);
   useEffect(() => {
     generation.current++;
+    cancelActive();
     setResult(null);
     setBusy(false);
     setVisible(true);
@@ -37,8 +45,9 @@ export function usePreviewOcr(
     setResultsMenu(null);
     return () => {
       generation.current++;
+      cancelActive();
     };
-  }, [src, context]);
+  }, [src, context, cancelActive]);
   const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, {
     enabled: Boolean(context),
     refetchOnWindowFocus: true,
@@ -46,9 +55,15 @@ export function usePreviewOcr(
     refetchInterval: context ? 5000 : false,
   });
   const cache = trpc.account.ocrCacheLookup.useQuery(
-    { md5: context?.md5 ?? '' },
+    context?.fileImage
+      ? {
+          md5: context.md5,
+          fileToken: context.fileToken,
+          fileImage: context.fileImage,
+        }
+      : { md5: context?.md5 ?? '' },
     {
-      enabled: Boolean(context?.md5),
+      enabled: Boolean(context?.md5 || context?.fileImage),
       staleTime: 4000,
       refetchOnWindowFocus: true,
     },
@@ -60,10 +75,10 @@ export function usePreviewOcr(
   });
   const autoMutation = trpc.account.ocrChatImageAuto?.useMutation?.();
   const autoTriggeredKey = useRef<string | null>(null);
-  const autoMode = settings?.data?.ocr.autoMode ?? 'off';
-  const autoIncludeStickers = settings?.data?.ocr.autoIncludeStickers ?? false;
+  const autoMode = settings?.data?.ocr?.autoMode ?? 'off';
+  const autoIncludeStickers = settings?.data?.ocr?.autoIncludeStickers ?? false;
   useEffect(() => {
-    if (!context || !autoMutation || autoMode === 'off') return;
+    if (!context || context.localOnly || !autoMutation || autoMode === 'off') return;
     if (context.isSticker && !autoIncludeStickers) return;
     const key = `${context.fileToken}:${context.md5 ?? ''}:${originalSrc ?? src}`;
     if (autoTriggeredKey.current === key) return;
@@ -82,9 +97,11 @@ export function usePreviewOcr(
     });
   }, [autoIncludeStickers, autoMode, autoMutation, context, originalSrc, src]);
   const state = access.data;
+  const localOnly = context?.localOnly === true;
   const expired = Boolean(context?.expiresAt && context.expiresAt < Date.now());
   const online = Boolean(
-    state?.qqOnline &&
+    !localOnly &&
+      state?.qqOnline &&
       state.attachEnabled &&
       state.hasA2 &&
       state.hasD2 &&
@@ -98,18 +115,29 @@ export function usePreviewOcr(
     cache.data?.hit && !result
       ? '读取已有识别结果'
       : online || state?.ocrLocalModelId
-        ? '识别图片里的文字'
-        : state?.ocrLocalBlocker || '需要在线 QQ 或可用的本地识别模型';
+        ? localOnly
+          ? '使用本地模型识别图片里的文字'
+          : '识别图片里的文字'
+        : state?.ocrLocalBlocker ||
+          (localOnly
+            ? '文件图片仅支持本地 OCR（需先下载本地识别模型）'
+            : '需要在线 QQ 或可用的本地识别模型');
   async function run() {
     if (!context || busy || !canRun) return;
     const request = ++generation.current;
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `ocr-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    activeRequestId.current = requestId;
     setBusy(true);
     try {
       const value = await mutation.mutateAsync({
         ...context,
         src,
-        originalSrc,
+        originalSrc: localOnly ? undefined : originalSrc,
         refresh: result !== null,
+        requestId,
       });
       if (request !== generation.current) return;
       setResult({
@@ -124,15 +152,23 @@ export function usePreviewOcr(
       if (!value.blocks.length)
         notificationToast.push({ tone: 'info', durationKind: 'success', title: '没识别到文字' });
     } catch (error) {
-      if (request === generation.current)
+      const aborted = error instanceof Error && error.name === 'AbortError';
+      if (request === generation.current && !aborted)
         notificationToast.push({
           tone: 'error',
           title: '文字识别失败',
           message: error instanceof Error ? error.message : String(error),
         });
     } finally {
+      if (activeRequestId.current === requestId) activeRequestId.current = null;
       if (request === generation.current) setBusy(false);
     }
+  }
+  function cancel(): void {
+    if (!busy) return;
+    generation.current++;
+    cancelActive();
+    setBusy(false);
   }
   const toggleResults = () => setVisible((previous) => !previous);
   const closeMenu = () => {
@@ -172,7 +208,11 @@ export function usePreviewOcr(
     busy: busy ? (
       <div className="weq-ocr-busy" role="status">
         <Loader2 className="weq-spin" />
-        <span>正在识别文字…</span>
+        <span className="weq-ocr-busy-text">正在识别文字…</span>
+        <button type="button" className="weq-ocr-cancel-btn" onClick={cancel}>
+          <X size={13} aria-hidden />
+          取消识别
+        </button>
       </div>
     ) : null,
     controls(ready: boolean) {
@@ -181,12 +221,21 @@ export function usePreviewOcr(
           <button
             className="weq-lightbox-action"
             type="button"
-            title={result && !canRun ? '重新识别需要在线 QQ 或可用的本地识别模型' : hint}
-            disabled={!ready || !canRun || busy}
-            onClick={() => void run()}
+            title={
+              busy
+                ? '取消文字识别'
+                : result && !canRun
+                  ? localOnly
+                    ? '重新识别需要可用的本地识别模型'
+                    : '重新识别需要在线 QQ 或可用的本地识别模型'
+                  : hint
+            }
+            aria-label={busy ? '取消文字识别' : result ? '重新识别文字' : '识别图片文字'}
+            disabled={busy ? false : !ready || !canRun}
+            onClick={() => (busy ? cancel() : void run())}
           >
             {busy ? <Loader2 className="weq-spin" size={15} /> : <ScanText size={15} />}
-            <ToolbarLabel>{result ? '重新识别' : 'OCR'}</ToolbarLabel>
+            <ToolbarLabel>{busy ? '取消' : result ? '重新识别' : 'OCR'}</ToolbarLabel>
           </button>
           {result && result.blocks.length > 0 ? (
             <>

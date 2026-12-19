@@ -16,6 +16,7 @@ import {
   isGroupMemberOnlineSort,
   type GroupMemberOrderValue,
   type GroupMemberOnlineSort,
+  type GroupMemberRelationshipFilter,
   type GroupMemberSort,
   type GroupMemberSortView,
 } from '../../shared/group_member_order';
@@ -70,7 +71,8 @@ async function activeRoster(services: AccountServices, groupCode: string) {
   const rows = await services.groupInfo.listMembersInGroup(BigInt(groupCode), -1);
   const members = new Map<string, GroupMember>();
   for (const row of rows) {
-    if (row.uid.trim() && row.uin > 0n && !members.has(row.uid)) members.set(row.uid, row);
+    if (row.uid.trim() && row.uin > 0n && row.memberFlag !== 1 && !members.has(row.uid))
+      members.set(row.uid, row);
   }
   return [...members.values()];
 }
@@ -165,6 +167,8 @@ export async function listOrderedGroupMembers(
   input: {
     groupCode: string;
     keyword: string;
+    relationship?: GroupMemberRelationshipFilter;
+    selfUin?: string;
     sort: GroupMemberSort;
     descending: boolean;
     prioritizeAdmins: boolean;
@@ -173,16 +177,38 @@ export async function listOrderedGroupMembers(
   },
 ) {
   const { groupCode, keyword, sort, descending, prioritizeAdmins, offset, limit } = input;
+  const relationship = input.relationship ?? 'all';
   const directory = services.contactDirectory;
-  const [roster, detail] = await Promise.all([
+  const [roster, detail, buddies] = await Promise.all([
     activeRoster(services, groupCode),
     services.groupInfo.getGroupDetail(BigInt(groupCode)),
+    relationship === 'all' ? undefined : services.profile.listBuddies(),
   ]);
+  const self = relationship === 'all' ? undefined : services.accountWrite?.selfIdentity?.();
+  const selfUid = self?.uid || '';
+  const selfUin = self?.uin || input.selfUin || '';
+  const buddyUids = buddies ? new Set(buddies.map((row) => row.uid).filter(Boolean)) : undefined;
+  const buddyUins = buddies
+    ? new Set(
+        buddies
+          .filter((row) => row.uin > 0n && String(row.uin) !== selfUin)
+          .map((row) => String(row.uin)),
+      )
+    : undefined;
+  const candidates =
+    relationship === 'all'
+      ? roster
+      : roster.filter((member) => {
+          const uin = String(member.uin);
+          if ((selfUid && member.uid === selfUid) || (selfUin && uin === selfUin)) return false;
+          const isFriend = Boolean(buddyUids?.has(member.uid) || buddyUins?.has(uin));
+          return relationship === 'friend' ? isFriend : !isFriend;
+        });
   const [profiles, metrics, times, affinities] = await Promise.all([
-    rosterProfiles(services, roster, sort),
+    rosterProfiles(services, candidates, sort),
     isGroupMemberOnlineSort(sort) && directory
       ? directory.cache.rowsFor(
-          roster.flatMap(({ uid, uin }) => [`friend:${uid}`, `friend:${uin}`]),
+          candidates.flatMap(({ uid, uin }) => [`friend:${uid}`, `friend:${uin}`]),
         )
       : undefined,
     sort === 'lastMessageAt' ? directory?.localTimes() : undefined,
@@ -192,10 +218,13 @@ export async function listOrderedGroupMembers(
   const needle = keyword.toLowerCase();
   const matcher = createPinyinMatcher(keyword);
   const reference = birthReference();
-  const ordered = roster.flatMap((member) => {
+  const ordered = candidates.flatMap((member) => {
     const profile = profiles.get(member.uid);
     const nick = member.nick.trim() || profile?.nick.trim();
-    const name = displayGroupMemberName(member.card, profile?.remark, nick, String(member.uin));
+    const name =
+      relationship === 'friend'
+        ? profile?.remark?.trim() || nick || String(member.uin)
+        : displayGroupMemberName(member.card, profile?.remark, nick, String(member.uin));
     if (
       needle &&
       ![name, member.card, nick, String(member.uin)].some((text) =>
@@ -247,6 +276,9 @@ export async function listOrderedGroupMembers(
       })),
     ownerUid: detail?.ownerUid,
     total: ordered.length,
+    rosterComplete: Boolean(
+      detail?.memberCount && detail.memberCount > 0 && roster.length === detail.memberCount,
+    ),
     preparing: times?.done === false,
   };
 }

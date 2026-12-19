@@ -322,6 +322,33 @@ function scopeOf(args: unknown[]) {
     .digest('hex');
 }
 
+/** 同构资料流统一归一名；历史旧库读取时通过回退列表无缝兼容。 */
+const HISTORY_CATEGORY_MAP: Readonly<Record<string, string>> = {
+  fetchOnlineMembers: 'members',
+  getProfile: 'profile',
+  getProfileByUin: 'profile',
+  getSelfProfile: 'profile',
+  'profile.profilesByUids': 'profile',
+  'profile.listProfiles': 'profile',
+  getGroupDetail: 'groupDetail',
+  'groupInfo.listAllGroups': 'groupDetail',
+  getGroupExt: 'groupExt',
+  'groupInfo.listAllGroupsExt': 'groupExt',
+  getJoinInfo: 'joinProfile',
+};
+const HISTORY_CATEGORY_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
+  profile: ['profile', 'getProfile', 'profile.profilesByUids', 'profile.listProfiles'],
+  groupDetail: ['groupDetail', 'groupInfo.listAllGroups', 'getGroupDetail'],
+  groupExt: ['groupExt', 'groupInfo.listAllGroupsExt', 'getGroupExt'],
+  joinProfile: ['joinProfile', 'getJoinInfo'],
+};
+export function normalizeHistoryCategory(name: string): string {
+  return HISTORY_CATEGORY_MAP[name] ?? name;
+}
+function historyCategoryFallbacks(name: string): readonly string[] | undefined {
+  return HISTORY_CATEGORY_FALLBACKS[name];
+}
+
 /** 装在共享服务实例上，内部 this.method 调用、MCP 和所有路由均走同一留存路径。 */
 export function installContactHistoryCapture(
   services: object,
@@ -347,12 +374,7 @@ export function installContactHistoryCapture(
         const id = spec.self || spec.kind === 'account' ? selfUin : scalar(args[0]);
         if (!id) return Reflect.apply(original, this, args);
         const entity = `${spec.kind}:${id}`;
-        const category =
-          method === 'fetchOnlineMembers'
-            ? 'members'
-            : method === 'getProfileByUin' || method === 'getSelfProfile'
-              ? 'getProfile'
-              : method;
+        const category = normalizeHistoryCategory(method);
         const scopeArgs = spec.self || spec.kind === 'account' ? [...args] : args.slice(1);
         if (
           ['profilesByUids', 'nicksByUids', 'getMembersByUids', 'getMembersByUins'].includes(
@@ -363,12 +385,14 @@ export function installContactHistoryCapture(
           scopeArgs[0] = [...new Set(scopeArgs[0].map(scalar))].sort();
         const scope = spec.page ? scopeOf(scopeArgs) : '';
         const key = { entity, category, source: spec.source, scope };
+        const fallbackCategories = historyCategoryFallbacks(category);
+        const lookupKey = fallbackCategories ? { ...key, categories: fallbackCategories } : key;
         let result: unknown;
         try {
           result = await Reflect.apply(original, this, args);
         } catch (error) {
           if (!current() || online() || spec.fallback === false) throw error;
-          const cached = await history.latest(key).catch(() => null);
+          const cached = await history.latest(lookupKey).catch(() => null);
           if (!cached) throw error;
           history.lastError = `已回退到 ${cached.last_at} 的资料：${error instanceof Error ? error.message : String(error)}`;
           return cached.value;
@@ -386,7 +410,7 @@ export function installContactHistoryCapture(
             !['getProfile', 'getProfileByUin', 'getSelfProfile', 'getBotProfile'].includes(method)
           )
             return result;
-          const cached = await history.latest(key).catch(() => null);
+          const cached = await history.latest(lookupKey).catch(() => null);
           return cached ? cached.value : result;
         }
         try {
@@ -410,42 +434,90 @@ export function installContactHistoryCapture(
           )
             return result;
           if (row?.uid && row.uin) links.push({ uid: scalar(row.uid), uin: scalar(row.uin) });
+          const now = Date.now();
           const value =
             method === 'fetchOnlineMembers' && Array.isArray(result)
               ? [...result].sort((a, b) =>
                   scalar(rowOf(a)?.uin).localeCompare(scalar(rowOf(b)?.uin)),
                 )
               : result;
-          observations.push({
-            ...key,
-            value,
-            at: Date.now(),
-            completeness:
-              method === 'fetchOnlineMembers' || spec.complete
-                ? 'complete'
-                : spec.page
-                  ? 'page'
-                  : 'partial',
-          });
+          const wrapperCompleteness =
+            method === 'fetchOnlineMembers' || spec.complete
+              ? 'complete'
+              : spec.page
+                ? 'page'
+                : 'partial';
+          const fanned: ContactObservation[] = [];
+          const fannedTargets: string[] = [];
+          let wrapperLatestOnly = false;
           if (spec.collection && Array.isArray(result)) {
+            let allFannedOut = true;
+            const itemCategory = normalizeHistoryCategory(`${spec.service}.${method}`);
             for (const entry of result) {
               const item = rowOf(entry);
-              if (!item) continue;
+              if (!item) {
+                allFannedOut = false;
+                continue;
+              }
               const group = scalar(item.groupCode ?? item.code);
               const uid = scalar(item.uid),
                 uin = scalar(item.uin);
               if (uid && uin) links.push({ uid, uin });
               const target = group ? `group:${group}` : uid || uin ? `friend:${uid || uin}` : '';
-              if (target)
-                observations.push({
-                  entity: target,
-                  category: `${spec.service}.${method}`,
-                  source: spec.source,
-                  value: entry,
-                  at: Date.now(),
+              if (!target) {
+                allFannedOut = false;
+                continue;
+              }
+              fannedTargets.push(target);
+              fanned.push({
+                entity: target,
+                category: itemCategory,
+                source: spec.source,
+                value: entry,
+                at: now,
+              });
+            }
+            if (allFannedOut) {
+              wrapperLatestOnly = true;
+              if (!(spec.service === 'profile' && method === 'profilesByUids'))
+                fanned.push({
+                  ...key,
+                  category: `${category}.members`,
+                  completeness: wrapperCompleteness,
+                  value: [...new Set(fannedTargets)].sort(),
+                  at: now,
                 });
             }
+          } else if (method === 'getMembersByUids' && Array.isArray(result)) {
+            let allIndexed = true;
+            for (const entry of result) {
+              const item = rowOf(entry);
+              const uid = scalar(item?.uid);
+              const memberGroup = scalar(item?.groupCode ?? item?.groupId);
+              if (!item || !/^u_[\w-]+$/.test(uid) || (memberGroup && memberGroup !== id)) {
+                allIndexed = false;
+                continue;
+              }
+              fanned.push({
+                entity,
+                category: 'member',
+                source: spec.source,
+                scope: uid,
+                completeness: 'partial',
+                value: entry,
+                at: now,
+              });
+            }
+            if (allIndexed) wrapperLatestOnly = true;
           }
+          observations.push({
+            ...key,
+            value,
+            at: now,
+            completeness: wrapperCompleteness,
+            ...(wrapperLatestOnly ? { latestOnly: true } : {}),
+          });
+          observations.push(...fanned);
           if (method === 'nicksByUids' && row) {
             for (const [uid, nick] of Object.entries(row))
               if (/^u_[\w-]+$/.test(uid))
@@ -454,7 +526,7 @@ export function installContactHistoryCapture(
                   category: 'nickname',
                   source: 'local',
                   value: { uid, nick },
-                  at: Date.now(),
+                  at: now,
                 });
           }
           if (spec.kind === 'group' && Array.isArray(result)) {

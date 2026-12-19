@@ -2,6 +2,7 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountServices } from '../src/main/context/app_context';
 import type { MessageMediaTarget } from '../src/shared/message_media';
@@ -307,5 +308,148 @@ it('只下载过视频封面时不显示视频缓存入口，语音任务 WAV �
   };
   expect(await messageMediaLocations(taskDeps as unknown as AccountServices, selected)).toEqual([
     expect.objectContaining({ kind: 'transcoded', path: wav }),
+  ]);
+});
+
+it('文件图片菜单定位已验证的本机缩略图，不把通用文件图标当缩略图', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-file-image-'));
+  const thumb = join(state.root, 'thumb.jpg');
+  await writeFile(thumb, 'fixture');
+  const deps = services();
+  deps.fileResource.resolveLocalFile.mockResolvedValue(thumb);
+  const selected = {
+    ...target('file'),
+    name: 'sample.png',
+    fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  };
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path: thumb, available: true }),
+  ]);
+  expect(deps.fileResource.resolveLocalFile).toHaveBeenCalledWith(
+    '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  );
+  expect(deps.mediaDownload.download).not.toHaveBeenCalled();
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      name: 'sample.txt',
+    }),
+  ).toEqual([]);
+});
+it('文件图片只定位已验证的本机缓存，缺失不下载；原消息 ID 和 token 必须匹配', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-file-image-cache-'));
+  const selected = { ...target('file'), name: 'sample.png' };
+  const deps = services();
+  const cacheDir = join(state.root, 'cache', 'media', 'file-thumb');
+  await mkdir(cacheDir, { recursive: true });
+  const key = createHash('sha256')
+    .update(JSON.stringify(['10000', selected.msgId, selected.token, selected.name]))
+    .digest('hex');
+  const path = join(cacheDir, key + '.jpg');
+  await writeFile(path, 'fixture');
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path, available: true }),
+  ]);
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      token: 'different',
+    }),
+  ).toEqual([]);
+  // 转发消息仍按转发身份隔离，不复用顶层消息缓存。
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      fwdMsgId: '99',
+      fwdKind: 'group',
+      fwdResId: 'res-1',
+    }),
+  ).toEqual([]);
+  const fwdKey = createHash('sha256')
+    .update(
+      JSON.stringify([
+        '10000',
+        selected.msgId,
+        selected.token,
+        selected.name,
+        '99',
+        'group',
+        'res-1',
+      ]),
+    )
+    .digest('hex');
+  const fwdPath = join(cacheDir, fwdKey + '.jpg');
+  await writeFile(fwdPath, 'fwd-fixture');
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      fwdMsgId: '99',
+      fwdKind: 'group',
+      fwdResId: 'res-1',
+    }),
+  ).toEqual([expect.objectContaining({ kind: 'thumbnail', path: fwdPath, available: true })]);
+  expect(deps.mediaDownload.download).not.toHaveBeenCalled();
+});
+
+it('图片缺少 QQ Thumb 时离线复用 WeQ .thumb 缓存；QQ Thumb 存在时不额外查询', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-pic-thumb-'));
+  const weqThumb = join(state.root, 'official.thumb');
+  const qqThumb = join(state.root, 'qq-thumb.jpg');
+  await writeFile(weqThumb, 'thumb-fixture');
+  await writeFile(qqThumb, 'qq-thumb-fixture');
+  const thumbnailUrl =
+    'https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=fixture&spec=198';
+  const deps = {
+    ...services(),
+    mediaDownload: {
+      ...services().mediaDownload,
+      thumbnail: vi.fn(async (raw: string, localOnly?: boolean) =>
+        raw === thumbnailUrl && localOnly === true ? weqThumb : null,
+      ),
+    },
+  };
+  const selected = { ...target('pic'), thumbnailUrl };
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path: weqThumb, available: true }),
+  ]);
+  expect(deps.mediaDownload.thumbnail).toHaveBeenCalledWith(thumbnailUrl, true);
+  expect(deps.mediaDownload.download).not.toHaveBeenCalled();
+
+  deps.mediaDownload.thumbnail.mockClear();
+  deps.fileSearch.findFile.mockResolvedValue({ source: null, thumb: qqThumb });
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path: qqThumb, available: true }),
+  ]);
+  expect(deps.mediaDownload.thumbnail).not.toHaveBeenCalled();
+});
+
+it('视频封面定位优先检查独立 coverName 与 videoToken 缓存', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-video-cover-'));
+  const coverFromName = join(state.root, 'separate-cover.png');
+  const coverFromToken = join(state.root, 'video-token.jpg');
+  await writeFile(coverFromName, 'cover-name-fixture');
+  await writeFile(coverFromToken, 'cover-token-fixture');
+
+  const deps = services();
+  deps.fileSearch.findFile.mockImplementation(async (_t: number, name: string) => ({
+    source: null,
+    thumb: name === 'cover_0.png' ? coverFromName : null,
+  }));
+  const byCoverName = {
+    ...target('video'),
+    name: 'video.mp4',
+    coverName: 'cover_0.png',
+    videoToken: 'video-token',
+  };
+  expect(await messageMediaLocations(deps as unknown as AccountServices, byCoverName)).toEqual([
+    expect.objectContaining({ kind: 'cover', path: coverFromName, available: true }),
+  ]);
+
+  deps.fileSearch.findFile.mockResolvedValue({ source: null, thumb: null });
+  deps.mediaDownload.cachedFile.mockImplementation((token?: string, ext?: string) =>
+    token === 'video-token' && ext === '.jpg' ? coverFromToken : null,
+  );
+  expect(await messageMediaLocations(deps as unknown as AccountServices, byCoverName)).toEqual([
+    expect.objectContaining({ kind: 'cover', path: coverFromToken, available: true }),
   ]);
 });

@@ -2,48 +2,13 @@ import type React from 'react';
 import { useContext } from 'react';
 import { trpc } from '../trpc/client';
 import { Circle, Smile, Clock, Minus, Ban, MinusCircle } from 'lucide-react';
+import { SUB_ICONS } from '../lib/onlineStatusIcons';
 import { resourceUrl } from '../lib/resourceUrl';
 import { FaceEmoji } from './FaceEmoji';
 import { RelationshipDirectoryContext } from '../lib/contactRelationship';
 import { SelfOnlineStatus } from './SelfOnlineStatus';
 import { cn } from '../lib/utils';
 import '../styles/online-status.css';
-
-const SUB_ICONS: Record<number, string> = {
-  1028: 'music@2x.png',
-  1030: 'weather_3x.png',
-  2003: 'chuqulang2.png',
-  2015: 'gototravel.png',
-  2017: 'dailywalk.png',
-  2014: 'tkong.png',
-  1051: 'relationship_3x.png',
-  1071: 'jinli@2x.png',
-  1201: 'luck@2x.png',
-  1056: 'happytofly@3x.png',
-  1058: 'fullofyuanqi@3x.png',
-  1063: 'hardtosay@3x.png',
-  2001: 'nandehutu.png',
-  1401: 'emonew@2x.png',
-  1062: 'toohard@3x.png',
-  2013: 'woxiangkaile.png',
-  1052: 'imfine_3x.png',
-  1061: 'bequiet@3x.png',
-  1059: 'youzaizai@3x.png',
-  1011: 'signal_3x.png',
-  1016: 'sleeping_3x.png',
-  2012: 'ganzuoye.png',
-  1018: 'study_3x.png',
-  2023: 'banzhuan.png',
-  1300: 'fish@2x.png',
-  1060: 'boring@3x.png',
-  1027: 'timi_3x.png',
-  2025: 'yiqiyuanmeng.png',
-  2026: 'qiuxingdazi.png',
-  1032: 'stayup_3x.png',
-  1021: 'tv_3x.png',
-  2019: 'crush.png',
-  2006: 'aiziji@2x.png',
-};
 
 const TYPE_ICONS: Record<number, () => React.ReactNode> = {
   0: () => <Circle size={10} fill="currentColor" stroke="currentColor" />,
@@ -58,13 +23,16 @@ const TYPE_ICONS: Record<number, () => React.ReactNode> = {
 export function OnlineStatusIcon({
   type,
   subType = 0,
+  icon,
   fallback,
 }: {
   type: number;
   subType?: number;
+  /** 目录里的图标文件名（`subTypeIcon`）；缺省时回退到内置映射。 */
+  icon?: string;
   fallback?: React.ReactNode;
 }) {
-  const filename = type === 10 && SUB_ICONS[subType];
+  const filename = type === 10 ? icon || SUB_ICONS[subType] : undefined;
   if (filename)
     return (
       <img src={resourceUrl('onlinestatus', filename)} alt="" style={{ width: 16, height: 16 }} />
@@ -145,7 +113,7 @@ export function OnlineStatus({
         {status.type === 10 && status.subType === 2000 && status.customStatus?.faceType === 1 ? (
           <FaceEmoji element={{ faceId: status.customStatus.faceId }} size={16} />
         ) : (
-          <OnlineStatusIcon type={status.type} subType={status.subType} />
+          <OnlineStatusIcon type={status.type} subType={status.subType} icon={status.subTypeIcon} />
         )}
       </span>
       <span className="weq-online-status-text">{detail}</span>

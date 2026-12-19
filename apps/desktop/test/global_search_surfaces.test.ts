@@ -125,3 +125,35 @@ it('闪传搜索内容直接嵌入容器，不实例化旧的浮窗外壳', asyn
     act(() => root.unmount());
   }
 });
+
+it('公告搜索结果把原消息序号和 ID 一起交给定位入口', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.data = { kind: 'bulletin', name: '合成群', bulletin: { fid: 'notice-a' } };
+  const jump = vi.fn();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(SearchGroupContentResult, {
+          target: {
+            kind: 'groupBulletin',
+            groupCode: '123',
+            bulletinId: 'notice-a',
+            expectedAccountUin: '10001',
+            expectedAccountConfigId: 'synthetic',
+          },
+          onClose: vi.fn(),
+          onJump: jump,
+        }),
+      ),
+    );
+    const props = fixture.bulletin.mock.lastCall?.[0] as {
+      onLocate: (seq: string | undefined, id: string) => void;
+    };
+    props.onLocate('42', '123456');
+    expect(jump).toHaveBeenCalledWith('123', '42', '123456');
+  } finally {
+    act(() => root.unmount());
+  }
+});

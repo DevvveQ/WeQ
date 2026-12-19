@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { createReplyPreviewIndex, findReplyPreview } from '../src/renderer/src/lib/replyPreview';
+import { enrichReplyElements } from '../src/renderer/src/views/workspace/messageProjection';
 
 it('两千条引用只建立一次索引，重复序号仍按发送者和时间消歧', () => {
   let reads = 0;
@@ -95,4 +96,48 @@ it('本地库 c2c 引用缺少 origMsgIndex 与 origClientSeq 时，按 origMsgS
       createReplyPreviewIndex(localSources),
     ),
   ).toEqual([{ type: 'text', data: { textContent: '真正被引用的消息' } }]);
+});
+
+it('enrichReplyElements 在 origMsgTime 缺失时从唯一匹配的原消息补齐时间，已有时间时保留', () => {
+  const conversation = {
+    id: '123456',
+    type: 'group' as const,
+    name: '测试群',
+    group: { id: '123456', name: '测试群' },
+  } as Parameters<typeof enrichReplyElements>[1];
+  const user = { id: 'u_me', uid: 'u_me', identityValue: '10001', displayName: '我' } as Parameters<
+    typeof enrichReplyElements
+  >[2];
+  const replySources = [
+    {
+      msgId: '1',
+      msgSeq: '120',
+      senderUid: 'u_peer',
+      senderUin: '20002',
+      sendTime: '1700000000',
+      elements: [{ type: 'text', data: { textContent: '原话' } }],
+    },
+  ] as unknown as Parameters<typeof enrichReplyElements>[4];
+  const [filled] = enrichReplyElements(
+    [{ type: 'reply', data: { origMsgSeq: 120, origSenderUid: 'u_peer' } }],
+    conversation,
+    user,
+    undefined,
+    replySources,
+  ) as Array<{ data: { origMsgTime?: number } }>;
+  expect(filled?.data.origMsgTime).toBe(1700000000);
+
+  const [kept] = enrichReplyElements(
+    [
+      {
+        type: 'reply',
+        data: { origMsgSeq: 120, origSenderUid: 'u_peer', origMsgTime: 1700000123 },
+      },
+    ],
+    conversation,
+    user,
+    undefined,
+    replySources,
+  ) as Array<{ data: { origMsgTime?: number } }>;
+  expect(kept?.data.origMsgTime).toBe(1700000123);
 });

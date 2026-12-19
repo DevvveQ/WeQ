@@ -3,7 +3,10 @@ import type { AccountSession } from '@weq/account';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { configFixture } from './support/user_config';
-import { sharedPreferencePersistence } from '../src/common/shared_preferences';
+import {
+  normalizedSharedPreferences,
+  sharedPreferencePersistence,
+} from '../src/common/shared_preferences';
 import { JsonStore } from '../src/common/json_store';
 import * as atomic from '../src/common/atomic_write';
 import { IntentSenseService, DEFAULT_INTENT_SENSE_CONFIG } from '../src/account/intent_sense';
@@ -21,6 +24,18 @@ function save(root: string, name: string, value: unknown) {
 }
 
 describe('统一设置来源', () => {
+  it('防撤回灰条与本人自撤开关默认开启，明确保存的关闭保持不变', () => {
+    expect(normalizedSharedPreferences({}).antiRecall).toMatchObject({
+      recallTip: true,
+      exemptSelfRecall: true,
+    });
+    expect(
+      normalizedSharedPreferences({
+        antiRecall: { recallTip: false, exemptSelfRecall: false },
+      }).antiRecall,
+    ).toMatchObject({ recallTip: false, exemptSelfRecall: false });
+  });
+
   it('群消息与引用偏好进入应用设置备份，保留显式关闭值', () => {
     const f = configFixture();
     const defaults = {
@@ -228,11 +243,11 @@ describe('统一设置来源', () => {
     const f = configFixture();
     const a = { accountUin: '10001', accountConfigId: 'source-a', uid: 'u_a', name: '合成甲' };
     const b = { accountUin: '10001', accountConfigId: 'source-b', uid: 'u_b', name: '合成乙' };
-    f.service.setTypingStatusHiddenForAccount('10001', 'source-a', [a]);
-    f.service.setTypingStatusHiddenForAccount('10001', 'source-b', [b]);
-    f.service.setTypingStatusHiddenForAccount('10001', 'source-a', []);
-    expect(f.service.getSettings().typingStatus.hidden).toEqual([b]);
-    expect(() => f.service.setTypingStatusHiddenForAccount('10001', 'source-a', [b])).toThrow(
+    f.service.setTypingStatusAllowedForAccount('10001', 'source-a', [a]);
+    f.service.setTypingStatusAllowedForAccount('10001', 'source-b', [b]);
+    f.service.setTypingStatusAllowedForAccount('10001', 'source-a', []);
+    expect(f.service.getSettings().typingStatus.allowed).toEqual([b]);
+    expect(() => f.service.setTypingStatusAllowedForAccount('10001', 'source-a', [b])).toThrow(
       '不一致',
     );
   });

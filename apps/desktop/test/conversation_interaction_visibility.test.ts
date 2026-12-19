@@ -38,13 +38,19 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   },
 }));
 
-it('按撤回互动身份收起横幅，确认晚到的横幅也收起且不串数据源', () => {
+it('按互动身份收起撤回与戳一戳横幅，确认晚到的横幅也收起且不串数据源', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRoot(document.createElement('div'));
   const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'live' };
   const key = interactionBannerPrefix('10001', 'live');
   const id = (msgId: string) =>
     conversationInteractionId({ kind: 'c2c', conv: 'peer', msgId, action: 'recall' });
+  const pokeId = conversationInteractionId({
+    kind: 'c2c',
+    conv: 'peer',
+    msgId: '4',
+    action: 'poke',
+  });
   function Probe() {
     useConversationInteractionBadges(binding, true);
     return null;
@@ -59,11 +65,14 @@ it('按撤回互动身份收起横幅，确认晚到的横幅也收起且不串�
       key: interactionBannerPrefix('10001', 'backup') + id('1'),
       title: 'backup',
     });
+    const poke = store.push({ event: 'poke', key: key + pokeId, title: 'poke' });
     act(() => interactionPush.onData?.({ pending: [], badges: [], seen: [] }));
     expect(useToast.getState().leaving).toEqual([]);
-    act(() => interactionPush.onData?.({ pending: [], badges: [], seen: [id('1'), id('3')] }));
+    act(() =>
+      interactionPush.onData?.({ pending: [], badges: [], seen: [id('1'), id('3'), pokeId] }),
+    );
     const late = store.push({ event: 'recall', key: key + id('3'), title: 'late' });
-    expect(useToast.getState().leaving).toEqual([first, late]);
+    expect(useToast.getState().leaving).toEqual([first, poke, late]);
   } finally {
     act(() => root.unmount());
     useToast.setState({ toasts: [], leaving: [], seq: 0 });

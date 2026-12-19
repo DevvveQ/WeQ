@@ -114,13 +114,6 @@ export function ToolDetailPane({
           </div>
         </header>
 
-        <div className={cn('tools-detail-fields')}>
-          <div className={cn('tools-detail-row')}>
-            <span>分类</span>
-            <strong>{activeEntry.group.label ?? '应用'}</strong>
-          </div>
-        </div>
-
         {activeItem.onClick ? (
           <div className={cn('tools-detail-actions')}>
             <button

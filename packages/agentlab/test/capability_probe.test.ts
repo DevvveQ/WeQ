@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { detectModelCapabilities, detectModelReasoning } from '../src/capability_probe';
-import { normalizeProviderConfig } from '../src/provider';
+import { normalizeModelConfig, normalizeProviderConfig } from '../src/provider';
 
 const endpoint = {
   baseUrl: 'https://fixture.invalid/v1',
@@ -188,8 +188,14 @@ it('保存检测得到的空能力列表时，不自动重新勾选聊天', () =
     id: 'fixture',
     name: 'fixture',
     vendor: 'custom',
-    ...endpoint,
-    models: [{ id: endpoint.model, capabilities: [] }],
+    baseUrl: endpoint.baseUrl,
+    apiKey: endpoint.apiKey,
   });
-  expect(provider.models[0]?.capabilities).toEqual([]);
+  expect(provider.id).toBe('fixture');
+  const model = normalizeModelConfig({
+    providerId: provider.id,
+    id: endpoint.model,
+    capabilities: [],
+  });
+  expect(model.capabilities).toEqual([]);
 });

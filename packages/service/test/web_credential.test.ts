@@ -119,6 +119,70 @@ it('QZone full-cookie operation uses the QZone jar and replaces only its domain 
   expect(nt.ptFetchWebSkey).toHaveBeenCalledOnce();
 });
 
+it('online ti.qq.com uses direct pt_login without trying OIDB', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  const credential = await provider.forDomain('ti.qq.com');
+  expect(credential).toEqual({
+    uin: '10001',
+    skey: 'pt-domain-s',
+    pskey: 'pt-p',
+    cookie: 'uin=o10001; p_uin=o10001; RK=pt-rk; skey=pt-domain-s; p_skey=pt-p',
+  });
+  expect(nt.probePtLoginPort).toHaveBeenCalledWith(42);
+  expect(nt.ptFetchPskey).toHaveBeenCalledWith(4301, '10001', 'ti.qq.com');
+  expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+  expect(nt.ptFetchWebSkey).not.toHaveBeenCalled();
+});
+
+it('caches online ti.qq.com p_skey and re-fetches only pt_login after invalidation', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  await provider.forDomain('ti.qq.com');
+  await provider.forDomain('ti.qq.com');
+  expect(nt.probePtLoginPort).toHaveBeenCalledOnce();
+  expect(nt.ptFetchPskey).toHaveBeenCalledOnce();
+  provider.invalidate('ti.qq.com');
+  await provider.forDomain('ti.qq.com');
+  expect(nt.probePtLoginPort).toHaveBeenCalledTimes(2);
+  expect(nt.ptFetchPskey).toHaveBeenCalledTimes(2);
+  expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+});
+
+it('online ti.qq.com pt_login failure does not fall back to OIDB', async () => {
+  const nt = native({
+    ptFetchPskey: vi.fn(async () => ({
+      success: false,
+      msg: 'pt_login failed',
+      skey: '',
+      pskey: '',
+      cookie: '',
+    })),
+  });
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  await expect(provider.forDomain('ti.qq.com')).rejects.toThrow('pt_login failed');
+  expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
+});
+
+it('online ti.qq.com pt_login does not replace the account OIDB-jump skey', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42, undefined, {
+    resolveClientKey: () => ({
+      clientKey: 'cached-ck',
+      keyIndex: '4',
+      ttlSeconds: 1800,
+      fetchedAt: Date.now(),
+    }),
+  });
+  await provider.primeSkey(42);
+  const ti = await provider.forDomain('ti.qq.com');
+  expect(ti).toMatchObject({ skey: 'global-s', pskey: 'pt-p' });
+  expect(await provider.waitForSkey()).toBe('global-s');
+  const vip = await provider.forDomain('vip.qq.com');
+  expect(vip.skey).toBe('global-s');
+  expect(nt.ptFetchSkey).not.toHaveBeenCalled();
+});
+
 it('online OIDB failure does not probe or call the local pt_login port', async () => {
   const nt = native({
     ptFetchOidbPskey: vi.fn(async () => ({
@@ -142,6 +206,7 @@ it('low capability mode with the option disabled does not probe pt_login', async
     isPtLoginEnabled: () => false,
   });
   await expect(provider.forDomain('pd.qq.com')).rejects.toThrow('未开启');
+  await expect(provider.forDomain('ti.qq.com')).rejects.toThrow('未开启');
   expect(nt.probePtLoginPort).not.toHaveBeenCalled();
   expect(nt.ptFetchOidbPskey).not.toHaveBeenCalled();
 });

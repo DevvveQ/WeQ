@@ -21,7 +21,7 @@ it('只读取好友资料中的明确免打扰值，缺失、未知与损坏保�
     "1000" TEXT, "1001" TEXT, "1002" INTEGER, "20002" TEXT, "20004" TEXT,
     "20006" INTEGER, "20007" INTEGER, "20008" INTEGER, "20009" TEXT, "20011" TEXT,
     "20014" INTEGER, "20057" BLOB, "20070" INTEGER, "20072" BLOB,
-    "24103" INTEGER, "24104" INTEGER, "21000" BLOB)`);
+    "24103" INTEGER, "24104" INTEGER, "21000" BLOB, "20083" INTEGER)`);
   const insert = sql.prepare('INSERT INTO profile_info_v6 ("1000", "21000") VALUES (?, ?)');
   // 固定 wire：21000 → 22006 → 20032；显式 0 必须和字段缺失区别对待。
   for (const [uid, hex] of [
@@ -48,7 +48,7 @@ it('企业账号读取三个企点标记，不凭号码或名称推断', async (
     "1000" TEXT, "1001" TEXT, "1002" INTEGER, "20002" TEXT, "20004" TEXT,
     "20006" INTEGER, "20007" INTEGER, "20008" INTEGER, "20009" TEXT, "20011" TEXT,
     "20014" INTEGER, "20057" BLOB, "20070" INTEGER, "20072" BLOB,
-    "24103" INTEGER, "24104" INTEGER, "21000" BLOB)`);
+    "24103" INTEGER, "24104" INTEGER, "21000" BLOB, "20083" INTEGER)`);
   const insert = sql.prepare(
     'INSERT INTO profile_info_v6 ("1000", "1002", "20002", "21000") VALUES (?, ?, ?, ?)',
   );

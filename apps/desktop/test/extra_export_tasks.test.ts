@@ -46,8 +46,16 @@ vi.mock('../src/main/context/app_context', () => {
         id: chatModel.providerId,
         baseUrl: 'https://synthetic.invalid',
         apiKey: '',
-        models: [{ id: chatModel.model, overrides: { request: { contextWindowTokens: 192_000 } } }],
       }),
+      getModel: (providerId: string, modelId: string) =>
+        providerId === chatModel.providerId && modelId === chatModel.model
+          ? {
+              id: chatModel.model,
+              providerId: chatModel.providerId,
+              capabilities: ['chat'],
+              overrides: { request: { contextWindowTokens: 192_000 } },
+            }
+          : null,
     },
   });
   return {

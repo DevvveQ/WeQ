@@ -56,6 +56,27 @@ import {
 } from '@weqbot/protocol';
 
 describe('私聊 H.264 封包', () => {
+  it('无校验片时补齐末片，仅收到重传首片也能还原原始码流', () => {
+    const frameData = new Uint8Array(2350).fill(0x81);
+    frameData.set(
+      buildVideoSubHeader({ direction: 'c2s', codec: 'h264', frameIndex: 1, timestampMs: 10 }),
+    );
+    frameData.set([0, 0, 0, 1, 0x41], 20);
+    frameData[2349] = 0;
+    const packets = buildVideoPackets({ frameData, codec: 'h264', sessionTs: 1, tick: 1, seq: 1 });
+    expect(packets.map((packet) => packet.length)).toEqual([810, 810, 810]);
+    expect(frameData[16]).toBe(0);
+    const retry = packets[0]!;
+    retry[20] = 0x1b;
+    expect(parseVideoPacket(retry.subarray(0, 25))).toBeNull();
+    const first = parseVideoPacket(retry)!;
+    expect(first.payload[16]).toBe(2);
+    const assembler = new VideoFrameAssembler();
+    expect(assembler.push(parseVideoPacket(packets[2]!)!)).toBeNull();
+    expect(assembler.push(parseVideoPacket(packets[1]!)!)).toBeNull();
+    expect(assembler.push(first)?.frameData.subarray(20)).toEqual(frameData.subarray(20));
+  });
+
   it('P 帧使用异或校验，丢失数据片时不会把校验片当成完整帧', () => {
     const header = buildVideoSubHeader({
       direction: 'c2s',
@@ -64,7 +85,7 @@ describe('私聊 H.264 封包', () => {
       timestampMs: 10,
       peerVideoBase: 0,
     });
-    const data = new Uint8Array(2300).fill(0x81);
+    const data = new Uint8Array(2301).fill(0x81);
     data.set([0, 0, 0, 1, 0x41]);
     const frame = new Uint8Array(header.length + data.length);
     frame.set(header);

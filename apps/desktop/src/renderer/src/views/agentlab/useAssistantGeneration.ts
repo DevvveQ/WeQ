@@ -4,8 +4,6 @@ import { useConversationModels } from '../../components/settings/useConversation
 import { providerDisplayLabels } from '../../lib/providerDisplayLabels';
 import { reasoningEffortOptions } from '../../lib/reasoningEffortOptions';
 
-const OFF = 'off';
-
 export type AssistantGenerationProps = {
   defaults?: AssistantConfig;
   selection: AssistantSessionGeneration;
@@ -19,26 +17,27 @@ export function useAssistantGeneration({
   disabled,
   onChange,
 }: AssistantGenerationProps) {
-  const { findModel, providers } = useConversationModels();
+  const { findModel, models: modelList, providers } = useConversationModels();
   const defaultModel = findModel(defaults?.model);
   const defaultLabel = defaultModel?.label || defaultModel?.id;
   const model = selection.model ?? defaults?.model;
   const activeModel = findModel(model);
-  const declared = activeModel?.reasoningEfforts;
-  const requestedEffort = defaults?.reasoningEffort ?? OFF;
-  const inheritedEffort = declared && !declared.includes(requestedEffort) ? OFF : requestedEffort;
+  const levels = reasoningEffortOptions(activeModel);
+  const defaultLevel = defaults?.reasoningEffort;
+  const inheritedLevel = defaultLevel && levels.includes(defaultLevel) ? defaultLevel : levels[0];
   const effort = selection.reasoningEffort ?? '';
   const chosenKey = modelSelectionKey(selection.model);
   const labels = providerDisplayLabels(providers.data ?? []);
-  const models = (providers.data ?? []).flatMap((provider) =>
-    provider.models
-      .filter((item) => item.capabilities.includes('chat'))
-      .map((item) => ({
-        ref: { providerId: provider.id, model: item.id },
-        label: `${item.label || item.id} · ${labels.get(provider.id) ?? provider.name}`,
-        summary: item.label || item.id,
-      })),
+  const availableModels = (modelList.data ?? []).filter((item) =>
+    item.capabilities.includes('chat'),
   );
+  const providerName = (providerId: string) =>
+    labels.get(providerId) ?? providers.data?.find((p) => p.id === providerId)?.name ?? providerId;
+  const models = availableModels.map((item) => ({
+    ref: { providerId: item.providerId, model: item.id },
+    label: `${item.label || item.id} · ${providerName(item.providerId)}`,
+    summary: item.label || item.id,
+  }));
   const chosen = models.find((item) => modelSelectionKey(item.ref) === chosenKey);
   const modelOptions = [
     { value: '', label: defaultLabel ? `跟随默认（${defaultLabel}）` : '跟随默认' },
@@ -59,23 +58,20 @@ export function useAssistantGeneration({
     onChange: (value: string) => {
       if (value === chosenKey) return;
       const next = models.find((item) => modelSelectionKey(item.ref) === value)?.ref ?? null;
-      const supported = findModel(next ?? defaults?.model)?.reasoningEfforts;
+      const supported = reasoningEffortOptions(findModel(next ?? defaults?.model));
       onChange({
         model: next,
-        ...(effort && effort !== OFF && supported && !supported.includes(effort)
-          ? { reasoningEffort: null }
-          : {}),
+        ...(effort && !supported.includes(effort) ? { reasoningEffort: null } : {}),
       });
     },
   };
 
   const effortSlider = {
     resetKey: chosenKey,
-    inherited: inheritedEffort,
-    levels: [...new Set(['', OFF, ...reasoningEffortOptions(activeModel)])],
-    value: effort,
-    disabled: disabled || providers.isLoading,
-    onChange: (value: string) => onChange({ reasoningEffort: value || null }),
+    levels,
+    value: levels.includes(effort) ? effort : (inheritedLevel ?? levels[0] ?? ''),
+    disabled: disabled || providers.isLoading || modelList.isLoading,
+    onChange: (value: string) => onChange({ reasoningEffort: value }),
   };
 
   return { modelChoice, effortSlider };

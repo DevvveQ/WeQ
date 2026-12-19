@@ -30,7 +30,7 @@ const PROTOCOL_TABLE = 'protocol_gap_msg';
 const OBSERVATION_TABLE = 'protocol_gap_observation';
 const SENT_FILE_TABLE = 'protocol_sent_file';
 /** 协议解码器版本：协议解码补齐新元素或修复误杀时递增，驱动旧缓存按 protocolRaw 自动重解。 */
-export const PROTOCOL_DECODE_VERSION = 2;
+export const PROTOCOL_DECODE_VERSION = 3;
 const CONFIRMED_SENT =
   "json_extract(payload,'$.localSent')=1 AND (kind='group' OR nt_seq_verified=1)";
 

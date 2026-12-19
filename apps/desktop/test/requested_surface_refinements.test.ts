@@ -22,7 +22,10 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         useMutation: () => ({ mutateAsync: async () => ({}), isLoading: false }),
       },
       listAgentLabProviders: {
-        useQuery: () => ({ data: [{ id: 'p', name: '合成服务', models: [{ id: 'm' }] }] }),
+        useQuery: () => ({ data: [{ id: 'p', name: '合成服务' }] }),
+      },
+      listAgentLabModels: {
+        useQuery: () => ({ data: [{ providerId: 'p', id: 'm', capabilities: ['chat'] }] }),
       },
       getAgentLabDefaultModel: { useQuery: () => ({ data: { ref: null, available: false } }) },
       getDefaultEmbeddingModel: { useQuery: () => ({ data: { ref: null, available: false } }) },

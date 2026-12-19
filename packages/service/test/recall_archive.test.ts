@@ -197,6 +197,7 @@ it('旧设置沿用触发器，四档切换共用名单，只有数据库档安�
     false,
     expect.any(Function),
     undefined,
+    '',
     undefined,
   );
   await service.dispose();

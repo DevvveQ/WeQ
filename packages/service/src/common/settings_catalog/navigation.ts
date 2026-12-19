@@ -28,9 +28,12 @@ export const SETTINGS_PAGE_LABELS = {
   'call-recording': '通话与录音',
   qzone: 'QQ 空间',
   mail: 'QQ 邮箱',
-  agentlab: 'API 配置',
+  'api-providers': 'API 供应商',
+  'api-models': 'API 模型',
   'model-usage': 'API 用量',
+  'ai-privacy': 'AI 隐私',
   'intent-sense': '意图感知',
+  'group-events': '群聊事件',
   'interaction-profile': '互动画像',
   'weq-assistant': 'WeQ 助手',
   'reply-suggestions': '推荐回复',
@@ -63,6 +66,7 @@ export const SETTINGS_PAGE_LABELS = {
 export type SettingsPageId = keyof typeof SETTINGS_PAGE_LABELS;
 export type SectionId =
   | SettingsPageId
+  | 'agentlab'
   | 'notification-badges'
   | 'qq-proxy'
   | 'qq-status-reminders'
@@ -135,13 +139,17 @@ export const SETTINGS_GROUPS: Array<{
     ],
   },
   {
-    id: 'ai',
-    label: 'AI',
+    id: 'ai-config',
+    label: 'AI 配置',
+    sections: ['api-providers', 'api-models', 'model-usage', 'ai-privacy'],
+  },
+  {
+    id: 'ai-features',
+    label: 'AI 功能',
     sections: [
-      'agentlab',
-      'model-usage',
       'reply-suggestions',
       'intent-sense',
+      'group-events',
       'interaction-profile',
       'weq-assistant',
     ],
@@ -210,6 +218,8 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
       'custom-message-display',
       'group-consecutive-messages',
       'show-empty-messages',
+      'show-reaction-events',
+      'show-input-status-events',
       'animate-inline-faces',
       'message-seq',
       'message-date',
@@ -286,6 +296,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
         'mail',
         'recall',
         'poke',
+        'reaction',
         'inputStatus',
         'runtime',
         'databaseDamage',
@@ -359,7 +370,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     id: 'conversation-interaction-badge',
     section: 'chat-messages',
     label: '会话互动红点',
-    aliases: ['戳一戳红点', '撤回红点'],
+    aliases: ['戳一戳红点', '撤回红点', '表情回应红点'],
     from: ['global', 'message-display', 'chat-messages', 'chat-interaction', 'notification-badges'],
   },
   {
@@ -465,12 +476,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['ocr-recognition-priority', '图片文字识别优先使用'],
       ['voice-recognition-priority', '语音转写优先使用'],
       ['ocr-online-concurrency', '识别并发'],
-      ['voice-online-concurrency', '转录并发'],
+      ['voice-online-concurrency', '转写并发'],
     ] as const
   ).map(
     ([id, label]): ItemRedirect => ({
       id,
       label,
+      aliases: id === 'voice-online-concurrency' ? ['转录并发'] : undefined,
       section: 'recognition',
       from: ['recognition', 'voice', 'ocr'],
     }),
@@ -636,39 +648,58 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   {
     id: 'llm-providers',
-    section: 'agentlab',
+    section: 'api-providers',
     label: '已保存的服务商',
-    aliases: ['已保存的 provider'],
-    from: ['agentlab'],
+    aliases: ['已保存的 provider', 'API 供应商'],
+    from: ['api-providers', 'agentlab'],
   },
-  { id: 'llm-default-model', section: 'agentlab', label: '默认聊天模型', from: ['agentlab'] },
+  {
+    id: 'llm-models',
+    section: 'api-models',
+    label: '模型',
+    aliases: ['已保存的模型', 'API 模型'],
+    from: ['api-models', 'agentlab'],
+  },
+  {
+    id: 'llm-default-model',
+    section: 'api-models',
+    label: '默认聊天模型',
+    from: ['api-models', 'agentlab'],
+  },
   {
     id: 'llm-default-context-window',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认上下文窗口',
     aliases: ['上下文预算', '上下文长度'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'llm-default-max-output',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认最大输出',
     aliases: ['输出上限', '最大输出 Token'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'llm-default-vision-model',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认视觉模型',
     aliases: ['图片分析模型'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
+  },
+  {
+    id: 'llm-default-vision-effort',
+    section: 'api-models',
+    label: '图片解读思考强度',
+    aliases: ['视觉思考强度', '图片思考强度'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'llm-default-embedding-model',
-    section: 'agentlab',
+    section: 'api-models',
     label: '默认向量模型',
     aliases: ['嵌入模型', 'Embedding 模型'],
-    from: ['agentlab'],
+    from: ['api-models', 'agentlab'],
   },
   {
     id: 'ai-images-intent',
@@ -711,7 +742,19 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '签名器（wrapper.node）',
     from: ['credentials', 'diagnostics'],
   },
-  { id: 'tts-providers', section: 'agentlab', label: 'TTS 语音合成', from: ['agentlab', 'tts'] },
+  {
+    id: 'image-providers',
+    section: 'api-providers',
+    label: '生图模型',
+    aliases: ['生图服务', '图片生成', '生图模型服务', 'images/generations'],
+    from: ['api-providers', 'agentlab'],
+  },
+  {
+    id: 'tts-providers',
+    section: 'api-providers',
+    label: 'TTS 语音合成',
+    from: ['api-providers', 'agentlab', 'tts'],
+  },
   {
     id: 'home-settings',
     section: 'home',
@@ -1164,12 +1207,30 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
       ['show-empty-messages', '显示无正文消息', '无正文占位', '空消息', '占位消息'],
+      [
+        'show-reaction-events',
+        '显示他人表情回应动态',
+        '显示表情回应',
+        '贴表情',
+        '表情回应灰条',
+        '回应动态',
+      ],
+      [
+        'show-input-status-events',
+        '显示私聊输入状态动态',
+        '输入状态动态',
+        '输入状态灰条',
+        '输入状态记录',
+        '本地记录',
+        '对方曾输入',
+      ],
       ['animate-inline-faces', '播放小表情动画', '系统表情', '动图', '静态图', 'APNG'],
       ['message-seq', '显示消息序号（seq）'],
       ['message-date', '显示发送日期'],
       ['message-time', '显示发送时间', '显示发送时间（精确到秒）'],
       [
         'group-message-name',
+        '发送者名称',
         '昵称或备注',
         '显示群消息发送者名称',
         '显示群成员昵称',
@@ -1198,6 +1259,18 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       label,
       aliases,
       section: chatMessagePageFor(id),
+      ...(id === 'show-reaction-events'
+        ? {
+            // 全局页的「贴表情」沿用表情回应通知入口。
+            aliasesFrom: [
+              'message-display',
+              'message-content',
+              'chat-messages',
+              'chat-interaction',
+              'notification-badges',
+            ] as const,
+          }
+        : {}),
       from: (
         [
           'message-display',
@@ -1258,6 +1331,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['resource-loading'],
   },
   {
+    id: 'auto-download-preview-original-max-mib',
+    section: 'resource-loading',
+    label: '自动获取原图大小上限',
+    aliases: ['原图大小上限', '预览原图大小', '自动下载原图阈值'],
+    from: ['resource-loading'],
+  },
+  {
     id: 'data-saver',
     section: 'data-saver',
     label: '启用方式与行为',
@@ -1267,15 +1347,15 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   {
     id: 'default-message-font',
     section: 'chat-interaction',
-    label: '默认使用的字体',
-    aliases: ['消息字体', '发送字体', '账号使用的字体', 'QQ 同款'],
+    label: '群聊默认使用的字体',
+    aliases: ['消息字体', '发送字体', '账号使用的字体', 'QQ 同款', '默认使用的字体'],
     from: ['chat-interaction'],
   },
   {
     id: 'typing-status',
     section: 'chat-interaction',
-    label: '隐藏正在输入状态',
-    aliases: ['向对方展示输入状态', '默认发送正在输入状态', '发送正在输入状态', '输入状态'],
+    label: '发送正在输入状态',
+    aliases: ['隐藏正在输入状态', '向对方展示输入状态', '默认发送正在输入状态', '输入状态'],
     from: ['global', 'chat-messages', 'chat-interaction'],
   },
   {
@@ -1338,6 +1418,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     section: 'global',
     label: '戳一戳通知',
     aliases: ['戳一戳', '拍一拍', '拍一拍通知', 'notification-poke'],
+    from: ['global'],
+  },
+  {
+    id: 'reaction-notifications',
+    section: 'global',
+    label: '表情回应通知',
+    aliases: ['表情回应', '贴表情', '贴表情通知', '回应通知', 'notification-reaction'],
     from: ['global'],
   },
   {
@@ -1479,7 +1566,8 @@ const SECTION_REDIRECTS: Partial<
   'intent-models': { section: 'enhancement-packs', settingId: 'enhancement-intent' },
   voice: { section: 'recognition' },
   ocr: { section: 'recognition' },
-  tts: { section: 'agentlab', settingId: 'tts-providers' },
+  tts: { section: 'api-providers', settingId: 'tts-providers' },
+  agentlab: { section: 'api-models' },
   help: { section: 'faq' },
   updates: { section: 'version' },
   daemon: { section: 'version', settingId: 'builtin-components' },

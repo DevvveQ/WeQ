@@ -64,14 +64,15 @@ const data: Record<string, unknown> = {
       id: 'fixture',
       name: '合成服务商',
       baseUrl: 'https://fixture.invalid',
-      models: [
-        {
-          id: 'fixture',
-          label: '合成模型',
-          capabilities: ['chat'],
-          reasoningEfforts: ['minimal', 'high'],
-        },
-      ],
+    },
+  ],
+  listAgentLabModels: [
+    {
+      id: 'fixture',
+      providerId: 'fixture',
+      label: '合成模型',
+      capabilities: ['chat'],
+      thinking: { mode: 'reasoning_effort', levels: ['minimal', 'high'] },
     },
   ],
   getAssistantConversation: turns,

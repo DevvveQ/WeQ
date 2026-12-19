@@ -20,6 +20,11 @@ import { GrayTipFileRecvMessage } from '../../components/GrayTipFileRecvMessage'
 import { GrayTipTempSessionMessage } from '../../components/GrayTipTempSessionMessage';
 import { GroupCallEndedMessage } from '../../components/GroupCallEndedMessage';
 import { EmptyMessageTip } from '../../components/EmptyMessageTip';
+import { ReactionEventTip, type ReactionEventTipData } from '../../components/ReactionEventTip';
+import {
+  InputStatusEventTip,
+  type InputStatusEventTipData,
+} from '../../components/InputStatusEventTip';
 import type { EmptyMessageKind } from '@weq/service';
 import { QqDynamic } from '../../components/QqDynamic';
 import { qqDynamicElementProps } from '../../components/QqDynamic.shared';
@@ -27,7 +32,7 @@ import { SystemMessageContent } from '../../components/MessageProvenance';
 import type { ReactionInteraction } from '../../components/SetEmojiReactions';
 import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { VirtualConversationBadge } from '../../components/VirtualConversationAvatar';
-import { type GrayTipMatch, grayTipOf } from './messageRow.shared';
+import { type GrayTipMatch, grayTipOf, isAntiRecallInterceptTip } from './messageRow.shared';
 import type { MessageGroupPosition } from './chatTimelineModel';
 
 /**
@@ -107,6 +112,17 @@ export function GrayTipLine({
           user={user}
         />
       );
+    case 'reactionEvent':
+      return (
+        <ReactionEventTip
+          data={gt.el.data as unknown as ReactionEventTipData}
+          message={message}
+          conversation={conversation}
+          user={user}
+        />
+      );
+    case 'inputStatusEvent':
+      return <InputStatusEventTip data={gt.el.data as unknown as InputStatusEventTipData} />;
     case 'qqDynamic': {
       const d = (gt.el.data ?? {}) as Record<string, unknown>;
       return (
@@ -213,7 +229,7 @@ export const MessageRow = memo(function MessageRow({
   textResult?: ReactNode;
   textResultRevision?: unknown;
   grayTipClassName?: string;
-}): ReactElement {
+}): ReactElement | null {
   recordMessageCounter('rowRenders');
   const reactions = useMemo(
     () =>
@@ -235,6 +251,8 @@ export const MessageRow = memo(function MessageRow({
     ],
   );
   const gt = grayTipOf(message);
+  // 触发器补进的「已拦截」灰条只服务本机 QQ；WeQ 原消息已有撤回标记，不再重复显示。
+  if (isAntiRecallInterceptTip(message)) return null;
   if (gt) {
     return (
       // 右鍵菜单与普通消息同一入口（聊天区靠它弹「复制 / 删除 / 多选」），

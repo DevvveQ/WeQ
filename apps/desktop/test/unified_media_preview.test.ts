@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MediaPreview, type PreviewMedia } from '../src/renderer/src/components/MediaPreview';
+import { MediaPreviewShell } from '../src/renderer/src/components/MediaPreviewShell';
 import { mergePreviewMedia } from '../src/renderer/src/components/MediaPreview.shared';
 import { ChatMediaGallery } from '../src/renderer/src/components/ChatMediaGallery';
 import {
@@ -14,11 +15,14 @@ import {
   useChatMediaOpen,
 } from '../src/renderer/src/components/ChatMediaGallery.shared';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
+import { chatImageGridAt } from '../src/renderer/src/lib/chatMediaSize';
+import { MessageImageContext } from '../src/renderer/src/lib/messageImageContext';
 import { MarketFaceLightbox } from '../src/renderer/src/components/MarketFaceLightbox';
 import { openMarketFaceLightbox } from '../src/renderer/src/state/marketFaceLightbox';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import {
   closeMediaPreview,
+  listenPreviewWindowHeader,
   openMediaPreview,
   usePreviews,
 } from '../src/renderer/src/components/mediaPreviewStore.shared';
@@ -34,6 +38,7 @@ import { QzoneVideoGrid } from '../src/renderer/src/views/QzoneVideoGrid';
 
 const mocks = vi.hoisted(() => ({
   ocr: vi.fn(),
+  cancelOcr: vi.fn(),
   page: vi.fn(),
   bound: false,
   configId: 'fixture-a',
@@ -63,6 +68,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
     },
     account: {
       mediaPreviewPage: { query: mocks.page },
+      cancelOcr: { mutate: mocks.cancelOcr },
       qzone: { exportVideos: { mutate: mocks.exportVideos } },
       transfers: { continuePreviewDownload: { mutate: mocks.continueOriginal } },
     },
@@ -94,6 +100,8 @@ beforeEach(() => {
   mocks.bound = false;
   mocks.configId = 'fixture-a';
   mocks.page.mockReset();
+  mocks.ocr.mockReset();
+  mocks.cancelOcr.mockReset().mockResolvedValue({ cancelled: true });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('IntersectionObserver', undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
@@ -188,60 +196,68 @@ it('聊天灯箱命中本地原图时不显示下载，缺失时可从缩略图�
   const moved = { ...pic, data: { ...pic.data, localPath: '/synthetic/moved.png' } };
   const chat = galleryMedia([{ msgId: '4', sendTime: 1, elements: [pic, moved] }]);
   const transfers = new TransferActivity();
-  act(() =>
-    root.render(
-      h(
-        TransferActivityContext.Provider,
-        { value: transfers },
-        h(MediaPreview, { items: chat, onClose: vi.fn() }),
+  acceptPreferences(
+    { revision: 0, values: { autoDownloadPreviewOriginal: false }, records: {} },
+    false,
+  );
+  try {
+    act(() =>
+      root.render(
+        h(
+          TransferActivityContext.Provider,
+          { value: transfers },
+          h(MediaPreview, { items: chat, onClose: vi.fn() }),
+        ),
       ),
-    ),
-  );
-  const request = () => new URL(document.querySelector('img')!.src).searchParams;
-  const fail = () => act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
-  const viewOriginal = () =>
-    [...document.querySelectorAll('button')].find((item) =>
-      /(?:查看|重试)原图/.test(item.textContent ?? ''),
     );
-  expect(request().get('localOnly')).toBe('1');
-  load();
-  expect(viewOriginal()).toBeUndefined();
-  act(() => button('下一项媒体').click());
-  expect(request().get('path')).toBe('/synthetic/moved.png');
-  fail();
-  expect(request().get('localOnly')).toBe('1');
-  expect(viewOriginal()).toBeUndefined();
-  fail();
-  load();
-  expect(request().get('preview')).toBe('1');
-  expect(viewOriginal()?.textContent).toBe('查看原图（0.19 MiB）');
-  await act(async () => viewOriginal()!.click());
-  const pending = () => document.querySelectorAll('img')[1]!;
-  expect(new URL(pending().src).searchParams.get('v')).toBe('original');
-  expect(new URL(pending().src).searchParams.get('pageId')).toBe(previewPageId);
-  const id = new URL(pending().src).searchParams.get('transferId')!;
-  act(() => transfers.replace([{ id, direction: 'download', phase: 'download', paused: true }]));
-  expect(document.body.textContent).toContain('原图下载已暂停');
-  const resume = [...document.querySelectorAll('button')].find(
-    (item) => item.textContent === '继续下载',
-  );
-  await act(async () => resume!.click());
-  expect(mocks.continueOriginal).toHaveBeenLastCalledWith({ id });
-  expect(new URL(pending().src).searchParams.has('localOnly')).toBe(false);
-  expect(request().get('preview')).toBe('1');
-  const unreadable = pending();
-  unreadable.decode = async () => {
-    throw new Error('test decode error');
-  };
-  await act(async () => unreadable.dispatchEvent(new Event('load')));
-  expect(request().get('preview')).toBe('1');
-  await act(async () => viewOriginal()!.click());
-  const original = pending();
-  original.decode = async () => {};
-  await act(async () => original.dispatchEvent(new Event('load')));
-  expect(document.querySelector('img')).toBe(original);
-  expect(request().get('v')).toBe('original');
-  expect(viewOriginal()).toBeUndefined();
+    const request = () => new URL(document.querySelector('img')!.src).searchParams;
+    const fail = () => act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    const viewOriginal = () =>
+      [...document.querySelectorAll('button')].find((item) =>
+        /(?:查看|重试)原图/.test(item.textContent ?? ''),
+      );
+    expect(request().get('localOnly')).toBe('1');
+    load();
+    expect(viewOriginal()).toBeUndefined();
+    act(() => button('下一项媒体').click());
+    expect(request().get('path')).toBe('/synthetic/moved.png');
+    fail();
+    expect(request().get('localOnly')).toBe('1');
+    expect(viewOriginal()).toBeUndefined();
+    fail();
+    load();
+    expect(request().get('preview')).toBe('1');
+    expect(viewOriginal()?.textContent).toBe('查看原图（0.19 MiB）');
+    await act(async () => viewOriginal()!.click());
+    const pending = () => document.querySelectorAll('img')[1]!;
+    expect(new URL(pending().src).searchParams.get('v')).toBe('original');
+    expect(new URL(pending().src).searchParams.get('pageId')).toBe(previewPageId);
+    const id = new URL(pending().src).searchParams.get('transferId')!;
+    act(() => transfers.replace([{ id, direction: 'download', phase: 'download', paused: true }]));
+    expect(document.body.textContent).toContain('原图下载已暂停');
+    const resume = [...document.querySelectorAll('button')].find(
+      (item) => item.textContent === '继续下载',
+    );
+    await act(async () => resume!.click());
+    expect(mocks.continueOriginal).toHaveBeenLastCalledWith({ id });
+    expect(new URL(pending().src).searchParams.has('localOnly')).toBe(false);
+    expect(request().get('preview')).toBe('1');
+    const unreadable = pending();
+    unreadable.decode = async () => {
+      throw new Error('test decode error');
+    };
+    await act(async () => unreadable.dispatchEvent(new Event('load')));
+    expect(request().get('preview')).toBe('1');
+    await act(async () => viewOriginal()!.click());
+    const original = pending();
+    original.decode = async () => {};
+    await act(async () => original.dispatchEvent(new Event('load')));
+    expect(document.querySelector('img')).toBe(original);
+    expect(request().get('v')).toBe('original');
+    expect(viewOriginal()).toBeUndefined();
+  } finally {
+    act(() => acceptPreferences({ revision: 0, values: {}, records: {} }, false));
+  }
 });
 it('自动原图遵循省流量，显示字节进度并等到解码成功才替换缩略图', async () => {
   const previous = useDataSaver.getState().enabled;
@@ -296,6 +312,86 @@ it('自动原图遵循省流量，显示字节进度并等到解码成功才替�
   } finally {
     act(() => {
       acceptPreferences({ revision: 2, values: {}, records: {} }, false);
+      useDataSaver.setState({ enabled: previous });
+    });
+  }
+});
+it('默认自动获取原图受 5 MiB 上限约束，超限保留手动入口且设为 0 不限', async () => {
+  const previous = useDataSaver.getState().enabled;
+  const fiveMiB = 5 * 1024 * 1024;
+  const chat = galleryMedia([
+    {
+      msgId: '5',
+      sendTime: 1,
+      elements: [
+        { type: 'pic', data: { fileToken: 'over', fileSize: fiveMiB + 1 } },
+        { type: 'pic', data: { fileToken: 'exact', fileSize: fiveMiB } },
+      ],
+    },
+  ]);
+  try {
+    act(() => {
+      useDataSaver.setState({ enabled: false });
+      acceptPreferences({ revision: 3, values: {}, records: {} }, false);
+      root.render(h(MediaPreview, { items: chat, onClose: vi.fn() }));
+    });
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+    const manual = [...document.querySelectorAll('button')].find((item) =>
+      (item.textContent ?? '').includes('查看原图'),
+    );
+    expect(manual).toBeDefined();
+
+    // 刚好等于上限时仍自动获取。
+    act(() => button('下一项媒体').click());
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(2);
+    expect(new URL(document.querySelectorAll('img')[1]!.src).searchParams.get('autoOriginal')).toBe(
+      '1',
+    );
+
+    // 设为 0（不限大小）后，超限项也自动获取。
+    act(() => button('上一项媒体').click());
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+    act(() =>
+      acceptPreferences(
+        { revision: 4, values: { autoDownloadPreviewOriginalMaxMiB: 0 }, records: {} },
+        false,
+      ),
+    );
+    expect(document.querySelectorAll('img')).toHaveLength(2);
+    expect(new URL(document.querySelectorAll('img')[1]!.src).searchParams.get('autoOriginal')).toBe(
+      '1',
+    );
+
+    // 手动入口仍可在默认超限场景发起非 autoOriginal 请求。
+    act(() => {
+      root.render(null);
+      acceptPreferences(
+        { revision: 5, values: { autoDownloadPreviewOriginalMaxMiB: 5 }, records: {} },
+        false,
+      );
+    });
+    act(() => {
+      root.render(h(MediaPreview, { items: chat, initialIndex: 0, onClose: vi.fn() }));
+    });
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    const retryManual = [...document.querySelectorAll('button')].find((item) =>
+      (item.textContent ?? '').includes('查看原图'),
+    );
+    expect(retryManual).toBeDefined();
+    await act(async () => retryManual!.click());
+    const fetched = new URL(document.querySelectorAll('img')[1]!.src).searchParams;
+    expect(fetched.get('v')).toBe('original');
+    expect(fetched.has('autoOriginal')).toBe(false);
+  } finally {
+    act(() => {
+      acceptPreferences({ revision: 6, values: {}, records: {} }, false);
       useDataSaver.setState({ enabled: previous });
     });
   }
@@ -623,7 +719,11 @@ it('迟到OCR不能覆盖下一张图片', async () => {
   await act(async () =>
     [...document.querySelectorAll('button')].find((item) => item.textContent === 'OCR')!.click(),
   );
+  const { requestId } = mocks.ocr.mock.lastCall![0];
+  expect(requestId).toEqual(expect.any(String));
+  expect(mocks.cancelOcr).not.toHaveBeenCalled();
   key('ArrowRight');
+  expect(mocks.cancelOcr.mock.calls).toEqual([[{ requestId }]]);
   await act(async () =>
     finish({
       blocks: [{ text: '不该出现', rect: { x: 0, y: 0, width: 10, height: 10 } }],
@@ -720,6 +820,87 @@ it('聊天预览按需生成，打开后跟随消息更新，关闭后停止计�
   expect(host.textContent).toBe('3:0');
 });
 
+it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文件', async () => {
+  const pic = { type: 'pic', data: { fileToken: 'pic', fileName: 'ordinary.png' } };
+  const file = {
+    type: 'file',
+    data: {
+      fileToken: 'file-token',
+      fileName: 'sample.png',
+      fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    },
+  };
+  const missing = { type: 'file', data: { fileToken: 'missing', fileName: 'missing.png' } };
+  expect(chatImageGridAt([pic, file, missing], 0)).toEqual({ end: 2, count: 2, columns: 2 });
+  expect(chatImageGridAt([missing, file], 0)).toBeUndefined();
+  const items = galleryMedia(
+    [{ msgId: '4', sendTime: 1, elements: [pic, file, missing, pic] }],
+    '42',
+    'group',
+  );
+  expect(items.map(({ key, kind }) => [key, kind])).toEqual([
+    ['4:0', 'image'],
+    ['4:1', 'image'],
+    ['4:2', 'image'],
+  ]);
+  expect(new URL(items[1]!.src).searchParams.get('path')).toBe(
+    '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  );
+  expect(items[1]!.saveSource).toMatchObject({
+    kind: 'chat-file',
+    msgId: '4',
+    name: 'sample.png',
+    token: 'file-token',
+    conv: '42',
+  });
+  expect(items[1]!.saveLabel).toBe('保存原文件');
+  expect(items[1]!.originalImage?.cachedSrc).toContain('weq-media://file?');
+  expect(new URL(items[1]!.originalImage!.cachedSrc).searchParams.get('localOnly')).toBe('1');
+  expect(items[1]!.originalImage?.src).toContain('weq-media://file?');
+  expect(items[1]!.ocr).toMatchObject({
+    peerType: 'group',
+    fileToken: 'file-token',
+    localOnly: true,
+    fileImage: {
+      fileName: 'sample.png',
+      fileThumbLocalPath: '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    },
+  });
+  await act(async () =>
+    root.render(
+      h(
+        ChatMediaGallery,
+        {
+          messages: [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }],
+          conv: '42',
+          kind: 'group',
+        },
+        h(
+          MessageImageContext.Provider,
+          { value: true },
+          h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+        ),
+      ),
+    ),
+  );
+  expect(host.querySelectorAll('.qq-image-grid-tile')).toHaveLength(3);
+  expect(
+    host.querySelector('[aria-label="查看图片：sample.png"] img')?.getAttribute('src'),
+  ).toContain('sample_750.jpg');
+  expect(host.querySelectorAll('.qq-media-image')).toHaveLength(3);
+  const fileButton = host.querySelector<HTMLButtonElement>('[aria-label="查看图片：sample.png"]')!;
+  act(() => fileButton.querySelector('img')!.dispatchEvent(new Event('load')));
+  act(() => fileButton.click());
+  const preview = usePreviews.getState().sessions.get(document);
+  expect(preview?.initialKey).toBe('4:1');
+  expect(preview?.items).toHaveLength(3);
+  expect(preview?.items[1]?.saveSource).toMatchObject({
+    kind: 'chat-file',
+    msgId: '4',
+    token: 'file-token',
+  });
+  act(() => closeMediaPreview(document));
+});
 it('MOV 附件沿用行内视频和同一组预览，保存仍使用原始聊天文件', async () => {
   const mov = { type: 'file', data: { fileToken: 'movie', fileName: 'clip.MOV' } };
   const pic = { type: 'pic', data: { fileToken: 'picture', fileName: 'same.png' } };
@@ -970,13 +1151,176 @@ it('同一消息的连续图片组成网格，按原媒体位置打开并继续�
   expect(document.querySelector('.weq-unified-preview img')?.getAttribute('alt')).toBe('last.png');
 });
 
+it('独立图片窗口的文件名栏不依赖 React 上下文，其他文档仍保留内联顶栏', () => {
+  const popup = new HappyWindow();
+  popup.document.body.classList.add('weq-image-preview-window');
+  const updated = vi.fn();
+  const stop = listenPreviewWindowHeader(popup.document, updated);
+  try {
+    act(() =>
+      root.render(
+        h(
+          MediaPreviewShell,
+          {
+            ownerDocument: popup.document,
+            title: '独立图片',
+            count: '2 / 3',
+            onClose: vi.fn(),
+          },
+          '图片',
+        ),
+      ),
+    );
+    expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
+    expect(popup.document.title).toBe('独立图片 · 2 / 3');
+    expect(updated).toHaveBeenLastCalledWith({ title: '独立图片', count: '2 / 3' });
+    act(() =>
+      root.render(
+        h(
+          MediaPreviewShell,
+          {
+            ownerDocument: popup.document,
+            title: '下一张',
+            count: '3 / 3',
+            onClose: vi.fn(),
+          },
+          '图片',
+        ),
+      ),
+    );
+    expect(popup.document.title).toBe('下一张 · 3 / 3');
+    expect(updated).toHaveBeenLastCalledWith({ title: '下一张', count: '3 / 3' });
+    act(() =>
+      root.render(
+        h(
+          MediaPreviewShell,
+          {
+            title: '内联图片',
+            count: '1 / 1',
+            onClose: vi.fn(),
+          },
+          '图片',
+        ),
+      ),
+    );
+    expect(document.querySelector('.weq-preview-title')?.textContent).toBe('内联图片');
+    expect(document.querySelector('.weq-preview-count')?.textContent).toBe('1 / 1');
+    expect(updated).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    popup.close();
+  }
+});
+
+it('桌面各入口的直接预览统一到独立窗，视频可单独打开且关闭回调只触发一次', async () => {
+  const popup = new HappyWindow();
+  vi.stubGlobal('electron', { ipcRenderer: { send: vi.fn() } });
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  const close = vi.fn();
+  const selected = vi.fn();
+  const scene = (active = true, label = '业务详情') =>
+    h(
+      'div',
+      null,
+      h(MediaPreviewHost),
+      h(MediaPreview, {
+        items: [items[1]!],
+        active,
+        label,
+        onClose: close,
+        onSelectionChange: selected,
+        renderActions: () => h('button', { type: 'button' }, label),
+      }),
+    );
+  await act(async () => root.render(scene()));
+  try {
+    await vi.waitFor(() => expect(popup.document.querySelector('video')).not.toBeNull());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-weq-media-preview]')).toBeNull();
+    expect(popup.document.querySelector('.weq-preview-header')).toBeNull();
+    expect(popup.document.title).toBe('视频B · 1 / 1');
+    expect(popup.document.body.textContent).toContain('业务详情');
+    expect(selected).toHaveBeenCalledWith('b');
+    await act(async () => root.render(scene(true, '更新后的业务详情')));
+    expect(popup.document.body.textContent).toContain('更新后的业务详情');
+    expect(open).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      popup.document.querySelector<HTMLButtonElement>('[aria-label="关闭预览"]')?.click(),
+    );
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => closeMediaPreview(document));
+    expect(close).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(scene(false)));
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => closeMediaPreview(document));
+    await Promise.resolve();
+    popup.close();
+  }
+});
+
+it('直接入口在业务页面隐藏时关闭独立窗，再打开保留当前项，并把子工具窗作为开窗失败的回退目标', async () => {
+  const origin = new HappyWindow();
+  const popup = new HappyWindow();
+  vi.stubGlobal('electron', { ipcRenderer: { send: vi.fn() } });
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+  const nativeClose = vi.spyOn(popup, 'close');
+  const close = vi.fn();
+  const scene = (active: boolean) =>
+    h(
+      'div',
+      null,
+      h(MediaPreviewHost),
+      h(MediaPreview, {
+        items,
+        initialKey: 'a',
+        active,
+        ownerDocument: origin.document,
+        onClose: close,
+      }),
+    );
+  await act(async () => root.render(scene(true)));
+  try {
+    await vi.waitFor(() =>
+      expect(popup.document.querySelector('[data-weq-media-preview]')).not.toBeNull(),
+    );
+    await act(async () =>
+      popup.document.querySelector<HTMLButtonElement>('[aria-label="下一项媒体"]')!.click(),
+    );
+    expect(popup.document.title).toBe('视频B · 2 / 3');
+    await act(async () => root.render(scene(false)));
+    expect(nativeClose).toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    const next = new HappyWindow();
+    open.mockReturnValue(next as unknown as Window);
+    await act(async () => root.render(scene(true)));
+    await vi.waitFor(() => expect(next.document.title).toBe('视频B · 2 / 3'));
+    expect(next.document.querySelector('.weq-preview-header')).toBeNull();
+    await act(async () => root.render(scene(false)));
+    open.mockReturnValue(null);
+    await act(async () => root.render(scene(true)));
+    await vi.waitFor(() =>
+      expect(origin.document.querySelector('[data-weq-media-preview]')).not.toBeNull(),
+    );
+    expect(origin.document.querySelector('.weq-preview-header')).not.toBeNull();
+    expect(origin.document.querySelector('.weq-preview-title')?.textContent).toBe('视频B');
+    expect(document.querySelector('[data-weq-media-preview]')).toBeNull();
+  } finally {
+    act(() => closeMediaPreview(document));
+    await Promise.resolve();
+    popup.close();
+    origin.close();
+  }
+});
+
 it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步到系统标题栏，进入时聚焦容器并同步输入模态', async () => {
   const popup = new HappyWindow();
   vi.stubGlobal('electron', { ipcRenderer: { send: vi.fn() } });
   vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
   await act(async () => root.render(h(MediaPreviewHost)));
+  let handle: ReturnType<typeof openMediaPreview>;
   await act(async () => {
-    openMediaPreview({ items, hasOlder: true, hasNewer: true });
+    handle = openMediaPreview({ items, hasOlder: true, hasNewer: true });
   });
   try {
     await vi.waitFor(() => {
@@ -1004,6 +1348,12 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
       '2 / 3',
     );
 
+    await act(async () => handle.update([...items]));
+    expect(popup.document.title).toBe('视频B · 2 / 3');
+    expect(popup.document.querySelector('.weq-image-preview-window-title')?.textContent).toBe(
+      '视频B',
+    );
+
     const style = document.createElement('style');
     style.textContent = ':root {}';
     document.head.append(style);
@@ -1017,4 +1367,60 @@ it('独立预览窗去掉内部重复标题栏并将图片名称与数量同步�
     await Promise.resolve();
     popup.close();
   }
+});
+
+it('缺少 QQ 缩略图声明的文件只开独立补图，不占下一张普通图片的画廊位置', async () => {
+  const pic = { type: 'pic', data: { fileToken: 'pic', fileName: 'ordinary.png' } };
+  const file = { type: 'file', data: { fileToken: 'file-token', fileName: 'sample.png' } };
+  const messages = [{ msgId: '4', sendTime: 1, elements: [pic, file, pic] }];
+  await act(async () =>
+    root.render(
+      h(
+        ChatMediaGallery,
+        { messages, conv: '42', kind: 'group' },
+        h(
+          MessageImageContext.Provider,
+          { value: true },
+          h(QqMessageContent, { elements: [pic, file, pic], msgId: '4', sendTimeMs: 1000 }),
+        ),
+      ),
+    ),
+  );
+  const button = host.querySelector<HTMLButtonElement>('[aria-label="查看图片：sample.png"]')!;
+  const image = button.querySelector('img')!;
+  expect(new URL(image.src).hostname).toBe('filethumb');
+  act(() => image.dispatchEvent(new Event('load')));
+  act(() => button.click());
+  const preview = usePreviews.getState().sessions.get(document);
+  expect(preview?.items).toHaveLength(1);
+  expect(preview?.items[0]?.src).toContain('filethumb');
+  expect(preview?.items[0]?.originalImage?.cachedSrc).toContain('localOnly=1');
+  expect(preview?.items[0]?.ocr).toMatchObject({
+    localOnly: true,
+    fileToken: 'file-token',
+    fileImage: { fileName: 'sample.png' },
+  });
+  expect(preview?.items[0]?.saveSource).toMatchObject({ kind: 'chat-file', token: 'file-token' });
+  act(() => closeMediaPreview(document));
+
+  const tokenless = galleryMedia(
+    [
+      {
+        msgId: '5',
+        sendTime: 1,
+        elements: [
+          {
+            type: 'file',
+            data: {
+              fileName: 'local-only.png',
+              fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/local_750.jpg',
+            },
+          },
+        ],
+      },
+    ],
+    '42',
+    'group',
+  );
+  expect(tokenless[0]?.originalImage).toBeUndefined();
 });

@@ -214,9 +214,11 @@ describe('设置归位后的实际页面', () => {
       f.render('resource-loading');
       expect(f.body().querySelector('[aria-label="优先直连 QQ 加载图片"]')).not.toBeNull();
       expect(f.body().textContent).toContain('缺失时代取并缓存');
-      f.render('agentlab');
-      expect(f.body().textContent).toContain('已保存的服务商');
+      f.render('api-providers');
+      expect(f.body().textContent).toContain('API 供应商');
       expect(f.body().textContent).not.toContain('已保存的 provider');
+      f.render('api-models');
+      expect(f.body().textContent).toContain('API 模型');
     } finally {
       f.close();
     }
@@ -342,11 +344,11 @@ describe('设置归位后的实际页面', () => {
       f.close();
     }
   });
-  it('旧 TTS 页面直接定位 API 页内语音分区，不打开编辑弹窗', () => {
+  it('旧 TTS 页面直接定位 API 供应商页内语音分区，不打开编辑弹窗', () => {
     const f = mount('tts');
     try {
       expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
-        'API 配置',
+        'API 供应商',
       );
       expect(
         f.body().querySelector<HTMLElement>('[data-search-highlight]')?.dataset.settingId,
@@ -372,7 +374,8 @@ describe('设置归位后的实际页面', () => {
       expect(appLock.textContent).toContain('WeQ 验证器');
       expect(appLock.querySelector('[aria-label="启用应用锁"]')).not.toBeNull();
       expect(appLock.querySelector('button')?.closest('.weq-set-card')).toBe(appLock);
-      expect(f.body().querySelectorAll('.weq-set-card')).toHaveLength(2);
+      expect(f.body().querySelectorAll('.weq-set-card')).toHaveLength(3);
+      expect(f.body().textContent).toContain('AI 隐私');
       f.render('backup');
       expect(f.onOpenMaintenance).not.toHaveBeenCalled();
     } finally {
@@ -481,6 +484,8 @@ describe('设置归位后的实际页面', () => {
         '播放小表情动画',
         '合并连续发言',
         '显示无正文消息',
+        '显示他人表情回应动态',
+        '显示私聊输入状态动态',
         '语音消息自动转文字',
         '文本消息自动渲染为 Markdown',
         '链接预览卡片',
@@ -496,7 +501,7 @@ describe('设置归位后的实际页面', () => {
         [...display.querySelectorAll('[aria-label="群消息发送者"] button')].map(
           (node) => node.textContent,
         ),
-      ).toEqual(['昵称或备注', '等级', '头衔或身份']);
+      ).toEqual(['发送者名称', '等级', '头衔与身份']);
       expect(
         [...display.querySelectorAll('[aria-label="消息元数据"] button')].map(
           (node) => node.textContent,
@@ -777,7 +782,7 @@ describe('设置归位后的实际页面', () => {
     }
   });
   it('设置不提供独立的好友克隆页及克隆创建入口', () => {
-    const f = mount('agentlab');
+    const f = mount('api-models');
     try {
       expect(
         [...f.host.querySelectorAll('.weq-settings-nav-item')].map((item) => item.textContent),
@@ -1050,7 +1055,7 @@ describe('设置归位后的实际页面', () => {
           .querySelector('[data-setting-id="damage-reminder"]')
           ?.getAttribute('data-search-highlight'),
       ).toBe('true');
-      expect(f.body().textContent).toContain('应用与任务');
+      expect(f.body().textContent).toContain('应用与状态');
       expect(f.body().textContent).not.toContain('其他提醒');
       expect(
         f.body().querySelector('[aria-label="数据库异常提醒：应用内横幅通知"]'),

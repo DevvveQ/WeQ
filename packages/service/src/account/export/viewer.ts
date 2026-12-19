@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { listExportBaselines } from './baseline';
 import { mediaRelPath } from './element_text';
+import { isChatImageFileCandidate } from '../message_filter';
 import { MFACE_SUBDIR, SYSFACE_SUBDIR } from './sysface_export';
 import { object as archiveObject } from './archive';
 import { compressedArchiveView, streamArchiveViewerValues } from './archive_viewer';
@@ -26,6 +27,8 @@ export interface ExportViewerPart {
   type: 'text' | 'image' | 'audio' | 'video' | 'file' | 'forward';
   text: string;
   path?: string;
+  /** 文件原件按图片预览，失败仍保留文件动作。 */
+  fileImage?: boolean;
   messages?: ExportViewerMessage[];
 }
 export interface ExportViewerSource {
@@ -208,6 +211,10 @@ function message(
           type,
           text: text(label || scalar(data.faceText) || `[${el.type}]`),
           path: path && path.length <= 4096 ? path : undefined,
+          ...(el.type === 'file' &&
+          isChatImageFileCandidate({ type: 'file', data: { fileName: label } })
+            ? { fileImage: true }
+            : {}),
         });
       } else {
         parts.push({

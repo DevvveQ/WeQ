@@ -1,5 +1,6 @@
 import { NumericText } from './NumericText';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { Database, X } from 'lucide-react';
 import { Modal } from './Dialog';
 import { useDialog } from './Dialog.shared';
 import {
@@ -52,6 +53,7 @@ export function RemoteDataCacheDialog() {
 }
 
 function CacheDialog({ onClose }: { onClose: () => void }) {
+  const titleId = useId();
   const [status, setStatus] = useState<RemoteDataCacheStatus>();
   const [limit, setLimit] = useState('');
   const [busy, setBusy] = useState(true);
@@ -114,55 +116,71 @@ function CacheDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal title="本机缓存" width={420} onClose={onClose}>
-      <div className="weq-dialog-body">
-        {status ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (changed && validLimit && !busy) void saveLimit();
-            }}
-          >
-            <p>
-              <NumericText>{`当前电脑的业务缓存已用 ${(status.bytes / cacheMiB).toFixed(1)} MiB。`}</NumericText>
-            </p>
-            <label>
-              缓存上限（MiB）
-              <input
-                className="weq-set-input"
-                type="number"
-                min={16}
-                max={4096}
-                step={1}
-                value={limit}
-                disabled={busy}
-                onChange={(event) => setLimit(event.target.value)}
-              />
-            </label>
-            <p>超出上限时优先清理最久未使用的数据。网页代码由版本更新单独管理。</p>
-            <div className="weq-dialog-actions">
-              <button
-                type="button"
-                className="weq-set-btn"
-                data-danger="solid"
-                disabled={busy}
-                onClick={() => void clear()}
-              >
-                清除业务缓存
-              </button>
-              <button
-                type="submit"
-                className="weq-set-btn weq-set-btn-primary"
-                disabled={busy || !changed || !validLimit}
-              >
-                保存上限
-              </button>
-            </div>
-          </form>
-        ) : busy ? (
-          <p>正在读取本机缓存…</p>
-        ) : null}
-        {notice ? <p role="status">{notice}</p> : null}
+    <Modal labelledBy={titleId} width={420} onClose={onClose}>
+      <div className="weq-dialog">
+        <div className="weq-dialog-head">
+          <span className="weq-dialog-icon">
+            <Database size={18} strokeWidth={1.85} aria-hidden />
+          </span>
+          <h3 id={titleId} className="weq-dialog-title">
+            本机缓存
+          </h3>
+          <button type="button" className="weq-dialog-x" aria-label="关闭" onClick={onClose}>
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+        <div className="weq-dialog-body">
+          {status ? (
+            <form
+              style={{ display: 'grid', gap: 10 }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (changed && validLimit && !busy) void saveLimit();
+              }}
+            >
+              <p style={{ margin: 0 }}>
+                <NumericText>{`当前电脑的业务缓存已用 ${(status.bytes / cacheMiB).toFixed(1)} MiB。`}</NumericText>
+              </p>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span>缓存上限（MiB）</span>
+                <input
+                  className="weq-set-input"
+                  type="number"
+                  min={16}
+                  max={4096}
+                  step={1}
+                  value={limit}
+                  disabled={busy}
+                  onChange={(event) => setLimit(event.target.value)}
+                />
+              </label>
+              <p style={{ margin: 0 }}>
+                超出上限时优先清理最久未使用的数据。网页代码由版本更新单独管理。
+              </p>
+              <div className="weq-dialog-actions">
+                <button
+                  type="button"
+                  className="weq-set-btn"
+                  data-danger="solid"
+                  disabled={busy}
+                  onClick={() => void clear()}
+                >
+                  清除业务缓存
+                </button>
+                <button
+                  type="submit"
+                  className="weq-set-btn weq-set-btn-primary"
+                  disabled={busy || !changed || !validLimit}
+                >
+                  保存上限
+                </button>
+              </div>
+            </form>
+          ) : busy ? (
+            <p>正在读取本机缓存…</p>
+          ) : null}
+          {notice ? <p role="status">{notice}</p> : null}
+        </div>
       </div>
     </Modal>
   );

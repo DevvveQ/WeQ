@@ -78,7 +78,8 @@ import { OverviewSettingsSection } from './settings/OverviewSettingsSection';
 import {
   LazyAccountBasicsSection,
   LazyAccountEnvExport,
-  LazyAgentLabSection,
+  LazyApiProvidersSection,
+  LazyApiModelsSection,
   LazyAntiRecallDialog,
   LazyAssistantSection,
   LazyBackupSection,
@@ -95,6 +96,7 @@ import {
   LazyHelpSection,
   LazyHomeSettingsSection,
   LazyIntentSenseSection,
+  LazyGroupEventsSection,
   LazyInteractionProfileSection,
   LazyLogPerformanceSettings,
   LazyLoginAccountPanel,
@@ -107,11 +109,13 @@ import {
   LazyRecognitionSettingsSection,
   LazyRemoteSection,
   LazyReplySuggestionsSection,
+  LazyAiPrivacySection,
   LazyResourceManagementSection,
   LazyReverseTool,
   LazySignerStatusCard,
   LazySsePushSection,
   LazyStartupSection,
+  LazyImageProvidersCard,
   LazyTtsProvidersCard,
   LazyUsagePanel,
   LazyVersionSection,
@@ -163,16 +167,20 @@ const SETTINGS_PAGE_RENDERERS: Record<
   recognition: () => <LazyRecognitionSettingsSection />,
   'weq-assistant': () => <LazyWeqAssistantSettingsSection />,
   'reply-suggestions': () => <LazyReplySuggestionsSection />,
+  'ai-privacy': () => <LazyAiPrivacySection />,
   'intent-sense': () => <LazyIntentSenseSection />,
+  'group-events': () => <LazyGroupEventsSection />,
   'interaction-profile': () => <LazyInteractionProfileSection />,
-  agentlab: () => (
+  'api-providers': () => (
     <>
-      <LazyAgentLabSection />
+      <LazyApiProvidersSection />
       <div className="weq-set">
         <LazyTtsProvidersCard />
+        <LazyImageProvidersCard />
       </div>
     </>
   ),
+  'api-models': () => <LazyApiModelsSection />,
   'model-usage': (_, target) => (
     <ModelUsageSection initialPeriod={target?.apiUsagePeriod} key={target?.apiUsagePeriod} />
   ),
@@ -744,9 +752,10 @@ function AppearanceSection({
             <Card resetId="message-send-font" icon={<Type size={15} />}>
               <Row
                 settingId="default-message-font"
+                desc="仅群聊使用。私聊不支持发送个性字体。"
                 control={
                   <SegmentedControl<'plain' | 'account'>
-                    label="默认使用的字体"
+                    label="群聊默认使用的字体"
                     value={settings.data?.defaultMessageFont ?? null}
                     disabled={!settings.data || setDefaultMessageFont.isLoading}
                     onChange={(font) => setDefaultMessageFont.mutate({ font })}

@@ -17,8 +17,9 @@
  *   20011  signature       (TEXT)
  *   20014  gender          (INTEGER; 1=男 2=女 0=未知 255=保密)
  *   20057  customStatus    (BLOB/Protobuf)
- *   20070  intimacy        (INTEGER)
+ *   20070  intimacy        (INTEGER; 密友值 / kU64FriendScore)
  *   20072  extRelation     (BLOB/Protobuf)
+ *   20083  intimacyScore   (INTEGER; 亲密度 / kU64IntimacyScore, 搜索排序权重)
  *   21000  extInfo         (BLOB/Protobuf; 最大列, 七个 2200x 分块)
  *   24103  age             (INTEGER)
  *   24104  sigUpdateTime   (INTEGER)
@@ -133,6 +134,8 @@ export interface UserProfile {
   remark: string;
   signature: string;
   intimacy: number;
+  /** 20083 列：QQ 内部亲密度分（kU64IntimacyScore，用于搜索排序权重）。 */
+  intimacyScore?: number;
   age: number;
   sigUpdateTime: number;
   isFriend: boolean;
@@ -187,6 +190,7 @@ const PROFILE_COLUMN_IDS = [
   '24103',
   '24104',
   '21000',
+  '20083',
 ];
 const SELECT_COLUMNS = PROFILE_COLUMN_IDS.map((id) => `"${id}"`).join(',');
 
@@ -446,7 +450,7 @@ export class ProfileInfoDb {
 
   /**
    * List ALL friends (the authoritative buddy_list) joined with their profile
-   * intimacy, ordered 亲密度高→低. Single paginated query backing the "好友亲密度
+   * intimacy, ordered 密友值高→低. Single paginated query backing the "好友密友值
    * 排行" lightbox (infinite-scroll). buddy_list and profile_info_v6 share one
    * db file, so this is a plain JOIN — every friend is included, even those with
    * 0/unknown intimacy (COALESCE sorts them to the bottom). Tie-break by uid so
@@ -552,8 +556,9 @@ function rowToProfile(row: SqlRow): UserProfile {
   const ageRaw = row[14];
   const sigUpdateTimeRaw = row[15];
 
-  const friendshipKnown = row[17] !== null && row[17] !== undefined;
-  const isFriend = friendshipKnown && Number(row[17]) === 1;
+  const intimacyScoreRaw = row[17];
+  const friendshipKnown = row[18] !== null && row[18] !== undefined;
+  const isFriend = friendshipKnown && Number(row[18]) === 1;
 
   let gender = 0;
   const genderNum = genderRaw !== null && genderRaw !== undefined ? Number(genderRaw) : 0;
@@ -602,6 +607,7 @@ function rowToProfile(row: SqlRow): UserProfile {
     signature: String(row[9] ?? ''),
     gender,
     intimacy: Number(intimacyRaw ?? 0),
+    intimacyScore: Number(intimacyScoreRaw ?? 0),
     age: Number(ageRaw ?? 0),
     sigUpdateTime: Number(sigUpdateTimeRaw ?? 0),
     isFriend,

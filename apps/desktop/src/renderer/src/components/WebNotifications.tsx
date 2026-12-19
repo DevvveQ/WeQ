@@ -8,12 +8,14 @@ import { browserNoticeChannel } from '../lib/browserNotifications';
 import {
   claimMessageBanner,
   dismissMailNotificationSystem,
+  isViewingNotificationTarget,
   notificationEnabled,
 } from '../lib/notificationPolicy';
 import { useToast } from './Toast.shared';
 import { notificationSource } from '../lib/notificationNavigation.shared';
 import { IS_WEB } from '../lib/target.shared';
 import {
+  MAIL_NOTICE,
   mailNotificationKey,
   PRIVATE_MESSAGE_NOTICE,
   PRIVATE_RECALL_NOTICE,
@@ -50,15 +52,27 @@ export function WebNotifications() {
           }
           const event = notice.kind;
           if (event === 'message') return;
+          if (
+            event === 'mail'
+              ? isViewingNotificationTarget('mail')
+              : notice.target &&
+                isViewingNotificationTarget(
+                  'messages',
+                  `${notice.target.kind}:${notice.target.conv}`,
+                )
+          )
+            return;
           const hide = useAppLock.getState().locked || preferenceValue('privacyMode');
           const { banner, ...baseNotice } = notice;
           const systemCopy =
-            !hide || event === 'mail'
-              ? baseNotice
-              : {
-                  ...baseNotice,
-                  ...(event === 'recall' ? PRIVATE_RECALL_NOTICE : PRIVATE_MESSAGE_NOTICE),
-                };
+            event === 'mail'
+              ? { ...baseNotice, ...MAIL_NOTICE }
+              : !hide
+                ? baseNotice
+                : {
+                    ...baseNotice,
+                    ...(event === 'recall' ? PRIVATE_RECALL_NOTICE : PRIVATE_MESSAGE_NOTICE),
+                  };
           const bannerCopy = !hide && banner ? banner : systemCopy;
           const recallKey =
             event === 'recall' && notice.target?.msgId

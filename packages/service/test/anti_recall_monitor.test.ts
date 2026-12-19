@@ -49,13 +49,14 @@ function fixture(
   withArchive = false,
   enabled = true,
   withPreferences = false,
+  configPatch: Record<string, unknown> = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'weq-recall-monitor-'));
   roots.push(root);
   const path = join(root, 'msg.db');
   fixtureDb(path).exec(`CREATE TABLE weq_recall_log (
     msgid INTEGER PRIMARY KEY, conv TEXT, table_kind TEXT, sender_uid TEXT, revoke_uid TEXT,
-    orig_seq INTEGER, recall_ts INTEGER);`);
+    orig_seq INTEGER, recall_ts INTEGER, orig_body BLOB);`);
   const config = join(root, 'config.json');
   writeFileSync(
     config,
@@ -65,6 +66,7 @@ function fixture(
       targets: [],
       notifyEnabled: !notificationsEnabled,
       notifyTargets: notificationsEnabled ? [] : ['group:123456'],
+      ...configPatch,
     }),
   );
   const nt = createSqliteStub();
@@ -119,6 +121,25 @@ afterEach(() => {
   closeAllFixtureDbs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   state.tasks.length = 0;
+});
+
+it('缺少灰条与本人自撤开关的配置默认开启，明确保存的关闭保持不变', () => {
+  expect(fixture().service.statusSnapshot()).toMatchObject({
+    recallTip: true,
+    exemptSelfRecall: true,
+  });
+  expect(fixture(undefined, false, true, true).service.statusSnapshot()).toMatchObject({
+    recallTip: true,
+    exemptSelfRecall: true,
+  });
+  const explicitOff = fixture(undefined, false, true, true, {
+    recallTip: false,
+    exemptSelfRecall: false,
+  });
+  expect(explicitOff.service.statusSnapshot()).toMatchObject({
+    recallTip: false,
+    exemptSelfRecall: false,
+  });
 });
 
 it('连续落库只触发一次补查，停止监听会取消冷却期内的补查', async () => {
@@ -177,7 +198,7 @@ it('统一渠道开启但名单为空不通知；选择后以渠道为准而非�
   f.service.startMonitor();
   await turn();
   const insert = fixtureDb(f.path).prepare(
-    "INSERT INTO weq_recall_log VALUES (?, '123456', 'group', 'u_sender', 'u_revoker', ?, 1)",
+    "INSERT INTO weq_recall_log VALUES (?, '123456', 'group', 'u_sender', 'u_revoker', ?, 1, NULL)",
   );
   expect((await f.service.getStatus()).notifyEnabled).toBe(true);
   insert.run(1, 1);
@@ -213,16 +234,16 @@ it('撤回监听交付晚到的小 ID 和同秒插入的记录，历史及重复
   const f = fixture();
   const old = 9007199254740993n;
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (${old},'123456','group','u_sender','u_revoker',1,1)`);
+    (${old},'123456','group','u_sender','u_revoker',1,1,NULL)`);
   f.service.startMonitor();
   await turn();
   await poll();
   expect(f.notify).not.toHaveBeenCalled();
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (${old - 1n},'123456','group','u_sender','u_revoker',2,2)`);
+    (${old - 1n},'123456','group','u_sender','u_revoker',2,2,NULL)`);
   await poll();
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (${old - 2n},'123456','group','u_sender','u_revoker',3,2)`);
+    (${old - 2n},'123456','group','u_sender','u_revoker',3,2,NULL)`);
   await poll();
   await poll();
   expect(f.notify.mock.calls.map(([event]) => event.msgId)).toEqual([
@@ -359,10 +380,10 @@ it('监听未启动时更新配置不额外读取通知基线，启动后才建�
 it('撤回状态、列表和目录只借用账号连接，仍保留数据线合并与空会话过滤', async () => {
   const f = fixture();
   fixtureDb(f.path).exec(`INSERT INTO weq_recall_log VALUES
-    (1,'u_peer','c2c','u_sender','u_revoker',1,10),
-    (2,'u_peer','dataline','u_sender','u_revoker',2,20),
-    (3,'123456','group','u_sender','u_revoker',3,30),
-    (4,'','group','u_sender','u_revoker',4,40)`);
+    (1,'u_peer','c2c','u_sender','u_revoker',1,10,NULL),
+    (2,'u_peer','dataline','u_sender','u_revoker',2,20,NULL),
+    (3,'123456','group','u_sender','u_revoker',3,30,NULL),
+    (4,'','group','u_sender','u_revoker',4,40,NULL)`);
   expect((await f.service.getStatus()).installed).toEqual([]);
   expect((await f.service.listRecalls('c2c', 'u_peer')).map((row) => row.msgid)).toEqual([
     '2',
@@ -480,6 +501,48 @@ it('QQ 运行时确实改动触发器才提示重启，QQ 换进程后自然消�
   });
 });
 
+it('切换会重写触发器的选项时，应用期间不闪现设置不一致提醒', async () => {
+  const { service, path } = fixture();
+  fixtureDb(path).exec(`CREATE TABLE group_msg_table (id INTEGER);
+    CREATE TABLE c2c_msg_table (id INTEGER);
+    CREATE TABLE dataline_msg_table (id INTEGER);`);
+  await service.applyTriggers('install');
+  expect(service.statusSnapshot()).toMatchObject({
+    applying: false,
+    triggerNotice: null,
+    databaseRules: { state: 'installed' },
+  });
+
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const original = AntiRecallDb.prototype.reconcile;
+  const reconcile = vi
+    .spyOn(AntiRecallDb.prototype, 'reconcile')
+    .mockImplementation(async function (this: AntiRecallDb, ...args) {
+      entered.resolve(undefined);
+      await release.promise;
+      return original.apply(this, args);
+    });
+  const pending = service.applyTriggers('install', service.statusSnapshot().triggerRevision, false);
+  await entered.promise;
+  expect(service.statusSnapshot()).toMatchObject({
+    applying: true,
+    recallTip: false,
+    databaseRules: { state: 'mismatch' },
+    triggerNotice: null,
+  });
+  expect(await service.getTriggerNotice()).toBeNull();
+  release.resolve(undefined);
+  await pending;
+  expect(service.statusSnapshot()).toMatchObject({
+    applying: false,
+    recallTip: false,
+    databaseRules: { state: 'installed' },
+    triggerNotice: null,
+  });
+  reconcile.mockRestore();
+});
+
 it('恢复设置的移除确认绑定到原触发器，账号关闭后也只移除已确认的规则', async () => {
   const { service, nt, path } = fixture(undefined, false, false);
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
@@ -507,4 +570,19 @@ it('恢复设置的移除确认绑定到原触发器，账号关闭后也只移�
   expect(
     fixtureDb(path).prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all(),
   ).toContainEqual({ name: 'unrelated' });
+});
+
+it('防撤回关闭或不在保护范围时不触发撤回通知', async () => {
+  const f = fixture(() => true, false, false, false, {
+    mode: 'selected',
+    targets: [],
+    notifyTargets: ['group:123456'],
+  });
+  f.service.startMonitor();
+  await turn();
+  fixtureDb(f.path).exec(
+    "INSERT INTO weq_recall_log VALUES (10,'123456','group','u_sender','u_revoker',1,10,NULL)",
+  );
+  await poll();
+  expect(f.notify).not.toHaveBeenCalled();
 });

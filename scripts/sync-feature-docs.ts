@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import {
   FEATURE_CATALOG_VERSION,
   FEATURE_DOMAINS,

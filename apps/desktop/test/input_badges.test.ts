@@ -7,16 +7,16 @@ import { createTemplateDemoData } from './support/templateDemoData';
 import { expect, it, vi } from 'vitest';
 import { useInputBadges } from '../src/renderer/src/hooks/useInputBadges';
 import { useQqLiveBusiness } from '../src/renderer/src/hooks/useQqLiveBusiness';
+import type { InputStatusBadgeStateWire, InputStatusEventWire } from '../src/shared/input_status';
 import type { QqLiveBusinessBatch } from '../src/shared/qq_live_business';
 
 const live = vi.hoisted(() => ({
   emit: (_batch: QqLiveBusinessBatch) => {},
-  invalidate: vi.fn(),
   query: {},
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
-    useUtils: () => ({ account: { inputStatus: { history: { invalidate: live.invalidate } } } }),
+    useUtils: () => ({}),
   },
   client: {
     account: {
@@ -34,24 +34,39 @@ vi.mock('@tanstack/react-query', async (importActual) => ({
   useQueryClient: () => live.query,
 }));
 
-it('会话内不亮输入红点，会话外实时亮点且超时清除，已记录提示可留到查看或收信', async () => {
+it('输入红点解绑单会话记录开关，默认留存并支持从持久化状态恢复与上报已读', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   const root = createRoot(document.createElement('div'));
+  const onSeen = vi.fn();
+  const onRecordEvent = vi.fn<(event: InputStatusEventWire) => void>();
   let badges: ReturnType<typeof useInputBadges>;
+  let typing: string | undefined;
   let contacts = new Map([['u_peer', { senderUid: 'u_peer', sendTime: '1', msgSeq: '1' }]]);
+  let restored: InputStatusBadgeStateWire[] | undefined = [
+    { uid: 'u_restored', unseenAt: Math.max(1_000, Date.now() - 60_000) },
+  ];
   const binding = { expectedAccountUin: '123', expectedAccountConfigId: 'source' };
-  function View({ scope }: { scope: string }) {
-    badges = useInputBadges(scope, contacts, 'u_current');
-    useQqLiveBusiness(binding, 'u_current', 'u_me', () => {}, badges.record);
+  function View({ scope, peer = 'u_current' }: { scope: string; peer?: string }) {
+    badges = useInputBadges(scope, contacts, peer, restored, onSeen);
+    typing = useQqLiveBusiness(
+      binding,
+      peer,
+      'u_me',
+      () => {},
+      badges.record,
+      undefined,
+      onRecordEvent,
+    );
     return null;
   }
-  const render = (scope: string) => act(async () => root.render(createElement(View, { scope })));
-  const fire = (uid: string, recorded?: boolean, speaking = false, delay = 6000) =>
+  const render = (scope: string, peer = 'u_current') =>
+    act(async () => root.render(createElement(View, { scope, peer })));
+  const fire = (uid: string, speaking = false, delay = 6000, record?: InputStatusEventWire) =>
     act(() =>
       live.emit({
-        events: [{ kind: 'input-status', uid, recorded, speaking, expiresAt: Date.now() + delay }],
+        events: [{ kind: 'input-status', uid, speaking, expiresAt: Date.now() + delay, record }],
       }),
     );
   const advance = (ms: number) =>
@@ -61,38 +76,92 @@ it('会话内不亮输入红点，会话外实时亮点且超时清除，已记�
   const label = (uid: string) => badges.conversations.get(uid);
   try {
     await render('one');
+    expect(label('u_restored')).toBe('对方曾输入，尚未收到消息');
+    // 切换并聚焦到恢复红点的会话时立即清除并通知主进程
+    await render('one', 'u_restored');
+    expect(label('u_restored')).toBeUndefined();
+    expect(onSeen).toHaveBeenCalledWith('u_restored', restored[0]!.unseenAt);
+
+    await render('one', 'u_current');
+    onSeen.mockClear();
     fire('u_me');
-    fire('u_voice', false, true);
-    fire('u_expired', false, false, -1);
+    fire('u_voice', true);
+    fire('u_expired', false, -1);
     expect(badges!.conversations.size).toBe(0);
-    fire('u_current');
+
+    const record: InputStatusEventWire = {
+      id: 1,
+      uid: 'u_current',
+      at: Date.now(),
+      endedAt: Date.now(),
+      sampleCount: 1,
+      stopped: false,
+    };
+    fire('u_current', false, 6000, record);
+    expect(onRecordEvent).toHaveBeenCalledWith(record);
     expect(label('u_current')).toBeUndefined();
-    expect(live.invalidate).not.toHaveBeenCalled();
-    fire('u_peer');
+    expect(typing).toBe('对方正在输入…');
+    expect(onSeen).toHaveBeenCalledWith('u_current', expect.any(Number));
+
+    act(() =>
+      live.emit({
+        events: [
+          {
+            kind: 'input-status',
+            uid: 'u_current',
+            speaking: false,
+            stopped: true,
+            expiresAt: Date.now(),
+          },
+        ],
+      }),
+    );
+    expect(typing).toBeUndefined();
+
+    // 会话外实时输入携带主进程 record.endedAt（晚于秒级截断的推送时间），清除时必须上报主机精确时间
+    onSeen.mockClear();
+    const hostEndedAt = Date.now() + 500;
+    const peerRecord: InputStatusEventWire = {
+      id: 2,
+      uid: 'u_peer',
+      at: hostEndedAt,
+      endedAt: hostEndedAt,
+      sampleCount: 1,
+      stopped: false,
+    };
+    fire('u_peer', false, 6000, peerRecord);
     expect(label('u_peer')).toBe('对方正在输入');
-    advance(4000);
-    fire('u_peer');
-    advance(2100);
+    act(() =>
+      live.emit({
+        events: [
+          {
+            kind: 'input-status',
+            uid: 'u_peer',
+            speaking: false,
+            stopped: true,
+            expiresAt: Date.now() - 1000,
+          },
+        ],
+      }),
+    );
     expect(label('u_peer')).toBe('对方正在输入');
-    advance(4000);
-    expect(label('u_peer')).toBeUndefined();
-    focus.mockReturnValue(false);
-    act(() => {
-      window.dispatchEvent(new Event('blur'));
-    });
-    fire('u_current', true);
-    fire('u_peer', true);
-    fire('u_temporary');
-    expect(label('u_current')).toBe('对方正在输入');
-    advance(6100);
-    expect(label('u_current')).toContain('曾输入');
-    expect(label('u_temporary')).toBeUndefined();
-    focus.mockReturnValue(true);
-    act(() => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    expect(label('u_current')).toBeUndefined();
+    act(() =>
+      live.emit({
+        events: [
+          {
+            kind: 'input-status',
+            uid: 'u_peer',
+            speaking: false,
+            stopped: true,
+            expiresAt: Date.now(),
+          },
+        ],
+      }),
+    );
     expect(label('u_peer')).toContain('曾输入');
+
+    // 收到对方新消息后清除并通知主进程
+    onSeen.mockClear();
     contacts = new Map([
       [
         'u_peer',
@@ -101,11 +170,26 @@ it('会话内不亮输入红点，会话外实时亮点且超时清除，已记�
     ]);
     await render('one');
     expect(label('u_peer')).toBeUndefined();
-    fire('u_current', true);
-    expect(label('u_current')).toBeUndefined();
+    expect(onSeen).toHaveBeenCalledWith('u_peer', hostEndedAt);
+
+    // 窗口失焦时当前会话也会留存，聚焦后清除
+    focus.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    fire('u_current');
+    expect(label('u_current')).toBe('对方正在输入');
     advance(6100);
+    expect(label('u_current')).toContain('曾输入');
+    focus.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
     expect(label('u_current')).toBeUndefined();
-    fire('u_peer', true);
+
+    // 切换作用域后清空旧红点
+    restored = [];
+    fire('u_peer');
     await render('two');
     expect(badges!.conversations.size).toBe(0);
     await render('');

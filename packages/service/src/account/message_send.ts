@@ -191,6 +191,7 @@ export interface SendTextParams {
  * 「群号 / 声线 / 文字」，没有第二步。
  */
 export interface SendAiVoiceParams {
+  beforeSend?: (command?: string) => void;
   /** 目标**群号**（AI 声聊只支持群聊；私聊会把 uin 当群号查不到）。 */
   groupId: string | number;
   /** 声线 id（目录里的 `lucy-voice-*`；服务端按 id 查声线，不存在则报错）。 */
@@ -217,6 +218,7 @@ export interface SendAiVoiceOutcome {
 }
 
 export interface SendMediaParams {
+  beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   targetId: string | number;
   random?: number;
@@ -258,7 +260,7 @@ export interface SendMediaParams {
 }
 
 export interface SendElementsParams {
-  beforeSend?: () => void;
+  beforeSend?: (command?: string) => void;
   /** 宿主暂存由调用方持有读取租期，可以直接保留同一个磁盘文件。 */
   isStagedSource?: (path: string) => boolean;
   onUploadProgress?: MediaSendContext['onUploadProgress'];
@@ -274,7 +276,7 @@ export interface SendElementsParams {
   voiceTranscript?: string;
   /** 随这条消息一起带出的装扮；⚠️ 服务端不收，见 SendDress。缺省不带。 */
   dress?: SendDress;
-  /** 群聊的发送快照；null 表示本次按普通字体发送。私聊由服务端解析默认字体。 */
+  /** 群聊的发送快照；null 表示本次按普通字体发送。私聊不发送个性字体。 */
   preparedChatFont?: PreparedChatFont | null;
 }
 
@@ -314,6 +316,7 @@ function applyComposerFontSize(
 
 /** 任意 ark 卡片（`{ kind:'ark', arkData }` 元素）的发送参数。 */
 export interface SendArkCardParams {
+  beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   /** 群号 / QQ 号（或 uid）。 */
   targetId: string | number;
@@ -325,6 +328,7 @@ export interface SendArkCardParams {
 
 /** 推荐好友 / 推荐群的发送参数。 */
 export interface SendContactCardParams {
+  beforeSend?: (command?: string) => void;
   /** 卡片发到哪。 */
   peerType: SendPeerType;
   /** 发送目标：群号 / 对方 QQ 号。 */
@@ -372,6 +376,7 @@ export interface SendContactCardOutcome {
 
 /** 位置卡片的发送参数。 */
 export interface SendLocationCardParams {
+  beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   targetId: string | number;
   /** 详细地址（街道）—— 卡片正文里那行小字。 */
@@ -435,7 +440,7 @@ export interface SendForwardNodeInput {
 
 /** 发「合并转发 / 聊天记录」的参数。 */
 export interface SendForwardMessageParams {
-  beforeSend?: () => void;
+  beforeSend?: (command?: string) => void;
   peerType: SendPeerType;
   /** 群号（群聊）或 QQ 号 / uid（私聊）。 */
   targetId: string | number;
@@ -484,7 +489,7 @@ export interface SendFileParams {
   folderId?: string;
   /** 是否将桌面源文件路径记入已发文件映射；临时暂存路径应传 false。 */
   rememberLocalPath?: boolean;
-  beforeSend?: () => void;
+  beforeSend?: (command?: string) => void;
   onProgress?: (confirmed: number, total: number) => void;
   onUploaded?: () => void;
 }
@@ -1089,7 +1094,8 @@ export class MessageSendService {
         fontId: selected,
         fontId2Raw: encodeSelectedDressFont(selected, size && size !== 'none' ? 2 : 1),
       };
-    const fontId = this.sendWithQqFont() ? this.readCurrentFontId() : undefined;
+    const fontId =
+      scene === 'group' && this.sendWithQqFont() ? this.readCurrentFontId() : undefined;
     return fontId === undefined ? undefined : { fontId };
   }
 
@@ -1370,7 +1376,12 @@ export class MessageSendService {
     if (!text.trim()) throw new Error('AI 声聊的合成文字不能为空。');
 
     const pid = this.resolvePid();
-    const result = await SendAiVoice.invoke(this.nt, pid, { groupCode, voiceId, text });
+    params.beforeSend?.();
+    const result = await SendAiVoice.invoke(guardedNative(this.nt, params.beforeSend), pid, {
+      groupCode,
+      voiceId,
+      text,
+    });
     const info = result.audio?.node?.fileInfo;
     const ok = SendAiVoice.isOk(result);
     if (ok) this.recordConfirmed('group', groupText);
@@ -1465,6 +1476,7 @@ export class MessageSendService {
       ...(params.tempGroupCode !== undefined ? { tempGroupCode: params.tempGroupCode } : {}),
       elements: [element],
       random: params.random,
+      beforeSend: params.beforeSend,
       ...(params.kind === 'record' && params.voiceTranscript
         ? { voiceTranscript: params.voiceTranscript }
         : {}),
@@ -1487,20 +1499,24 @@ export class MessageSendService {
     if (device && params.tempGroupCode !== undefined)
       throw new Error('设备会话不能使用群临时会话路由');
     if (device) {
-      const result = await sendDatalineFile(this.nt, this.resolvePid(), {
-        target: {
-          selfUin: Number(this.selfUin()),
-          selfUid: this.session.selfUid ?? '',
-          deviceUid,
-          terminalType: device === 'pc' ? 1 : device === 'phone' ? 2 : 3,
+      const result = await sendDatalineFile(
+        guardedNative(this.nt, params.beforeSend),
+        this.resolvePid(),
+        {
+          target: {
+            selfUin: Number(this.selfUin()),
+            selfUid: this.session.selfUid ?? '',
+            deviceUid,
+            terminalType: device === 'pc' ? 1 : device === 'phone' ? 2 : 3,
+          },
+          filePath,
+          ...(params.fileName?.trim() ? { fileName: params.fileName.trim() } : {}),
+          beforeSend: params.beforeSend,
+          onProgress: params.onProgress,
+          onUploaded: params.onUploaded,
+          log: (message) => logger.info(message, { event: 'device-file-upload' }),
         },
-        filePath,
-        ...(params.fileName?.trim() ? { fileName: params.fileName.trim() } : {}),
-        beforeSend: params.beforeSend,
-        onProgress: params.onProgress,
-        onUploaded: params.onUploaded,
-        log: (message) => logger.info(message, { event: 'device-file-upload' }),
-      });
+      );
       logger.info(
         result.fastUpload
           ? `设备文件秒传命中（未上传字节）: ${result.fileName}`
@@ -1611,7 +1627,7 @@ export class MessageSendService {
     const fileName = params.fileName?.trim();
 
     if (target.scene === 'group') {
-      const result = await sendGroupFile(this.nt, pid, {
+      const result = await sendGroupFile(guardedNative(this.nt, params.beforeSend), pid, {
         groupId: target.uin,
         filePath,
         selfUin,
@@ -1683,7 +1699,7 @@ export class MessageSendService {
       );
     }
 
-    const result = await sendPrivateFile(this.nt, pid, {
+    const result = await sendPrivateFile(guardedNative(this.nt, params.beforeSend), pid, {
       userUid: target.uid,
       selfUid,
       filePath,
@@ -1812,7 +1828,7 @@ export class MessageSendService {
     targetId: string;
     tempGroupCode?: GroupTempSource;
     source: ForwardFileSource;
-    beforeSend: () => void;
+    beforeSend: (command?: string) => void;
   }): Promise<ForwardedFile> {
     this.assertWritable();
     const groupTemp =
@@ -1850,7 +1866,7 @@ export class MessageSendService {
     targetId: string;
     tempGroupCode?: GroupTempSource;
     file: ForwardedFile;
-    beforeSend: () => void;
+    beforeSend: (command?: string) => void;
   }) {
     this.assertWritable();
     const groupTemp =
@@ -2030,7 +2046,9 @@ export class MessageSendService {
     const dressFontControlsFont = this.sendWithDressFontEnabled(target.scene);
     const useFont =
       !device &&
-      (prepared !== undefined ? prepared !== null : this.sendWithQqFont() || dressFontControlsFont);
+      (prepared !== undefined
+        ? prepared !== null
+        : groupFont && (this.sendWithQqFont() || dressFontControlsFont));
     const hasText = elements.some((element) => element.kind === 'text' || element.kind === 'at');
     const size =
       groupFont && prepared === undefined && hasText ? this.composerFontSize() : undefined;
@@ -2100,7 +2118,7 @@ export class MessageSendService {
       ...(needUpload
         ? {
             media: {
-              nt: this.nt,
+              nt: guardedNative(this.nt, params.beforeSend),
               pid,
               uin: this.selfUin(),
               // 闪照的老式上传（`LongConn.OffPicUp`）要带自己的 uid，其它媒体用不到。
@@ -2108,8 +2126,18 @@ export class MessageSendService {
               // 上传链路（会话节点 / 每块 highway 回帧）写进账号日志：真机排查
               // 「上传成功但收端说过期」时，这是唯一能看到服务端态度的地方。
               log: (message: string) => logger.info(message, { event: 'media-upload' }),
-              onUploadProgress: params.onUploadProgress,
-              onUploaded: params.onUploaded,
+              onUploadProgress: params.beforeSend
+                ? (progress) => {
+                    params.beforeSend?.();
+                    params.onUploadProgress?.(progress);
+                  }
+                : params.onUploadProgress,
+              onUploaded: params.beforeSend
+                ? () => {
+                    params.beforeSend?.();
+                    params.onUploaded?.();
+                  }
+                : params.onUploaded,
             },
           }
         : {}),
@@ -2135,7 +2163,7 @@ export class MessageSendService {
       );
     }
     const outcome = toOutcome(receipt, target, uploads);
-    if (outcome.ok && currentFontId !== undefined && fontRaw === undefined) {
+    if (outcome.ok && groupFont && currentFontId !== undefined && fontRaw === undefined) {
       outcome.hint = '消息已发送；尚未同步到当前字体的可靠原值，本次按普通字体发送。';
     }
     const sequence = target.peerType === 'group' ? receipt.groupSequence : receipt.privateSequence;
@@ -2228,6 +2256,7 @@ export class MessageSendService {
    */
   async sendArkCard(params: SendArkCardParams): Promise<SendMessageOutcome> {
     return this.sendElements({
+      beforeSend: params.beforeSend,
       peerType: params.peerType,
       targetId: params.targetId,
       ...(params.tempGroupCode !== undefined ? { tempGroupCode: params.tempGroupCode } : {}),
@@ -2250,7 +2279,7 @@ export class MessageSendService {
         throw new Error('设备会话不能使用群临时会话路由');
       this.resolveGroupTempTarget(params.targetId, params.tempGroupCode);
       const pid = this.resolvePid();
-      const arkJson = await getContactArk(this.nt, pid, {
+      const arkJson = await getContactArk(guardedNative(this.nt, params.beforeSend), pid, {
         kind: params.kind,
         contactId: params.contactId,
         ...(phoneNumber ? { phoneNumber } : {}),
@@ -2262,6 +2291,7 @@ export class MessageSendService {
         );
       }
       const outcome = await this.sendElements({
+        beforeSend: params.beforeSend,
         peerType: params.peerType,
         targetId: params.targetId,
         tempGroupCode: params.tempGroupCode,
@@ -2293,7 +2323,7 @@ export class MessageSendService {
     const target = this.resolveTarget(params.targetId, params.peerType, false);
     await this.checkGroupTarget(target);
     const pid = this.resolvePid();
-    const result = await sendContactArk(this.nt, pid, {
+    const result = await sendContactArk(guardedNative(this.nt, params.beforeSend), pid, {
       peerType: target.peerType,
       targetId: target.uin,
       kind: params.kind,
@@ -2346,7 +2376,7 @@ export class MessageSendService {
     const target = this.resolveTarget(params.targetId, params.peerType, false);
     await this.checkGroupTarget(target);
     const pid = this.resolvePid();
-    const reply = await SendLocationArk.invoke(this.nt, pid, {
+    const reply = await SendLocationArk.invoke(guardedNative(this.nt, params.beforeSend), pid, {
       targetUin: target.uin,
       peerType: target.scene === 'group' ? 1 : 0,
       address,
@@ -2435,6 +2465,7 @@ export class MessageSendService {
       selfUid: selfUid ?? '',
       nodes: this.withForwardImageFallback(params.nodes) as ProtocolSendForwardParams['nodes'],
       log: (message: string) => logger.info(message, { event: 'forward-upload' }),
+      beforeSend: params.beforeSend,
     };
     const upload = await protocolSendForward(
       guardedNative(this.nt, params.beforeSend),
@@ -2734,16 +2765,16 @@ export function buildMediaElement(params: SendMediaParams): SendElement {
 /** 多步发送在每次原生发包前复核调用方绑定的账号。 */
 function guardedNative(
   nt: Pick<NtHelperBinding, 'sendPacket' | 'sendOidbPacket'>,
-  beforeSend?: () => void,
+  beforeSend?: (command?: string) => void,
 ): Pick<NtHelperBinding, 'sendPacket' | 'sendOidbPacket'> {
   if (!beforeSend) return nt;
   return {
     sendPacket: (...args) => {
-      beforeSend();
+      beforeSend(args[1]);
       return nt.sendPacket(...args);
     },
     sendOidbPacket: (...args) => {
-      beforeSend();
+      beforeSend(`OidbSvcTrpcTcp.0x${args[1].toString(16)}_${args[2]}`);
       return nt.sendOidbPacket(...args);
     },
   };

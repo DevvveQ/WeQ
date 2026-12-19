@@ -13,7 +13,8 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { networkFetch } from '@weq/network';
 import { getHost } from '@weq/service';
-import { decodeQrFromRgba, flattenAlphaOnWhite, type QrDecodeResult } from '../shared/qr_decode';
+import type { QrDecodeResult } from '../shared/qr_decode';
+import { decodeQrFromRgba } from './qr_decode_engine';
 import { handleAvatarRequest } from './avatar_protocol';
 import { readResponseBytes, waitWithSignal } from './bounded_response';
 import { imageRgba, QR_DECODE_MAX_SIDE } from './image_processor';
@@ -67,8 +68,11 @@ function rgbToRgba(rgb: Uint8Array, width: number, height: number): Uint8Clamped
   return rgba;
 }
 
-/** 从图片原始字节解码并识别二维码。 */
-export async function decodeQrFromImageBytes(bytes: Uint8Array): Promise<QrDecodeResult> {
+/** 从图片原始字节解码并识别二维码与条码。 */
+export async function decodeQrFromImageBytes(
+  bytes: Uint8Array,
+  options: { signal?: AbortSignal } = {},
+): Promise<QrDecodeResult> {
   if (!bytes.byteLength) throw new Error('图片内容为空');
   if (bytes.byteLength > IMAGE_MAX_BYTES) throw new Error('图片超过大小上限');
 
@@ -79,16 +83,34 @@ export async function decodeQrFromImageBytes(bytes: Uint8Array): Promise<QrDecod
       decoded.data.byteOffset,
       decoded.data.byteLength,
     );
-    return decodeQrFromRgba(flattenAlphaOnWhite(rgba), decoded.width, decoded.height);
+    return await decodeQrFromRgba(rgba, decoded.width, decoded.height, {
+      signal: options.signal,
+    });
   } catch (error) {
     if (process.versions.electron) {
       const fallback = decodeImageBytes(Buffer.from(bytes));
       if (fallback) {
         const rgba = rgbToRgba(fallback.data, fallback.width, fallback.height);
-        return decodeQrFromRgba(rgba, fallback.width, fallback.height);
+        return await decodeQrFromRgba(rgba, fallback.width, fallback.height, {
+          signal: options.signal,
+        });
       }
     }
     throw new Error(`图片解码失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function forceLocalOnlyUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw, 'http://weq.local');
+    const isMedia = parsed.protocol === 'weq-media:' || parsed.pathname.startsWith('/_media/');
+    if (!isMedia) return raw;
+    parsed.searchParams.delete('intent');
+    parsed.searchParams.delete('autoOriginal');
+    parsed.searchParams.set('localOnly', '1');
+    return parsed.protocol === 'weq-media:' ? parsed.href : `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return raw;
   }
 }
 
@@ -96,7 +118,8 @@ async function readQrImageBytes(
   src: string,
   signal: AbortSignal,
   allowLocalPath: boolean,
-): Promise<Buffer> {
+  localOnly: boolean,
+): Promise<Buffer | null> {
   signal.throwIfAborted();
   if (src.startsWith('data:')) {
     const comma = src.indexOf(',');
@@ -109,9 +132,11 @@ async function readQrImageBytes(
     return bytes;
   }
 
-  const protocolUrl = toLocalProtocolUrl(src);
+  const effectiveSrc = localOnly ? forceLocalOnlyUrl(src) : src;
+  const protocolUrl = toLocalProtocolUrl(effectiveSrc);
   if (protocolUrl) {
     const parsed = new URL(protocolUrl);
+    if (localOnly && parsed.protocol === 'weq-avatar:') return null;
     const request = new Request(parsed, { signal });
     const work =
       parsed.protocol === 'weq-media:'
@@ -128,6 +153,7 @@ async function readQrImageBytes(
     const response = await waitWithSignal(work, signal);
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
+      if (localOnly && (response.status === 404 || response.status === 204)) return null;
       throw new Error(`读取图片失败（HTTP ${response.status}）`);
     }
     return readResponseBytes(response, IMAGE_MAX_BYTES, signal);
@@ -148,6 +174,7 @@ async function readQrImageBytes(
   }
 
   if (/^https?:\/\//i.test(src)) {
+    if (localOnly) return null;
     const parsed = new URL(src);
     if (parsed.username || parsed.password) throw new Error('图片地址无效');
     const host = getHost();
@@ -174,7 +201,7 @@ async function readQrImageBytes(
 /** 从图片 URL 或本机路径识别二维码（默认拒绝直接传入任意本机路径，MCP/本机入口显式开启）。 */
 export async function decodeQrFromImageSource(
   src: string,
-  options: { signal?: AbortSignal; allowLocalPath?: boolean } = {},
+  options: { signal?: AbortSignal; allowLocalPath?: boolean; localOnly?: boolean } = {},
 ): Promise<QrDecodeResult> {
   const controller = new AbortController();
   const abort = () => controller.abort(options.signal?.reason);
@@ -182,9 +209,17 @@ export async function decodeQrFromImageSource(
   if (options.signal?.aborted) abort();
   const timer = setTimeout(() => controller.abort(new Error('读取图片超时，请稍后重试')), 30_000);
   try {
-    const bytes = await readQrImageBytes(src, controller.signal, options.allowLocalPath === true);
+    const bytes = await readQrImageBytes(
+      src,
+      controller.signal,
+      options.allowLocalPath === true,
+      options.localOnly === true,
+    );
+    if (!bytes) {
+      return { codes: [], imageWidth: 0, imageHeight: 0, skipped: true };
+    }
     controller.signal.throwIfAborted();
-    return await decodeQrFromImageBytes(bytes);
+    return await decodeQrFromImageBytes(bytes, { signal: controller.signal });
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', abort);

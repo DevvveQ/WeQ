@@ -136,6 +136,19 @@ const ORDER_OLDEST_FIRST = `ORDER BY "40003" ASC, "40050" ASC, "40001" ASC`;
  */
 const SENDER_UID_SQL = `("40020" != '' AND "40020" NOT GLOB '[0-9]*')`;
 
+/** 排除 QQ 客户端缺陷写入的 `40027 = 0` / `40021 = '0'` 脏分区。 */
+export const VALID_GROUP_PARTITION_SQL = `("40027" IS NOT NULL AND CAST("40027" AS TEXT) NOT IN ('', '0'))`;
+
+/** 群聊 `total_seq` 同步水位占位空壳指纹（使用 SELECT_COLUMNS 既有列，NULL 安全且无需额外 pragma 探测）。 */
+export const GROUP_SYNC_PLACEHOLDER_SQL = `(COALESCE("40011", 0) = 1 AND COALESCE("40012", 0) = 1 AND "40800" IS NULL)`;
+export const NOT_GROUP_SYNC_PLACEHOLDER_SQL = `("40800" IS NOT NULL OR COALESCE("40011", 0) != 1 OR COALESCE("40012", 0) != 1)`;
+
+/** 检查 `group_msg_table` 是否包含占位指纹所需列（兼容仅建部分列的精简测试夹具）。 */
+export async function hasGroupSyncPlaceholderColumns(qq: QqDb): Promise<boolean> {
+  const columns = await qq.tableColumns('group_msg_table');
+  return columns.has('40011') && columns.has('40012') && columns.has('40800');
+}
+
 /** 与 {@link SENDER_UID_SQL} 同口径的 JS 侧判定。 */
 export function isSenderUid(uid: string | null | undefined): boolean {
   return typeof uid === 'string' && uid !== '' && !/^\d/.test(uid);
@@ -216,6 +229,10 @@ export class GroupMsgDb {
     return this.senderNameIndex?.pending ?? false;
   }
 
+  private async syncPlaceholderExcludeSql(): Promise<string> {
+    return (await hasGroupSyncPlaceholderColumns(this.qq)) ? NOT_GROUP_SYNC_PLACEHOLDER_SQL : '';
+  }
+
   private async messageFields(): Promise<string> {
     const columns = await this.qq.tableColumns('group_msg_table');
     return [
@@ -257,8 +274,16 @@ export class GroupMsgDb {
     }));
   }
 
-  calendar(targetGroupCode: string, bounds?: Required<MessageBounds>) {
-    return queryMessageDays(this.qq, 'group_msg_table', '"40027"=?', targetGroupCode, bounds);
+  async calendar(targetGroupCode: string, bounds?: Required<MessageBounds>) {
+    const exclude = await this.syncPlaceholderExcludeSql();
+    return queryMessageDays(
+      this.qq,
+      'group_msg_table',
+      '"40027"=?',
+      targetGroupCode,
+      bounds,
+      exclude || undefined,
+    );
   }
 
   async browse(
@@ -294,7 +319,8 @@ export class GroupMsgDb {
     return rows.map((row) => browseRow(row, timeIndex, bodyIndex, rowToGroupMsg));
   }
 
-  boundary(targetGroupCode: string, newest: boolean, bounds?: MessageBounds) {
+  async boundary(targetGroupCode: string, newest: boolean, bounds?: MessageBounds) {
+    const exclude = await this.syncPlaceholderExcludeSql();
     return queryMessageBoundary(
       this.qq,
       'group_msg_table',
@@ -302,14 +328,20 @@ export class GroupMsgDb {
       targetGroupCode,
       newest,
       bounds,
+      exclude || undefined,
     );
   }
 
   /** Newest N messages in one group, newest-first (DESC by seq). */
-  async listLatest(targetGroupCode: string, limit = 50): Promise<GroupMsg[]> {
+  async listLatest(
+    targetGroupCode: string,
+    limit = 50,
+    includeSyncPlaceholders = false,
+  ): Promise<GroupMsg[]> {
+    const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table
-        WHERE "40027" = ?
+        WHERE "40027" = ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
       [targetGroupCode, BigInt(limit)],
@@ -317,7 +349,12 @@ export class GroupMsgDb {
     return rows.map(rowToGroupMsg);
   }
 
-  async listNewestHistory(targetGroupCode: string, limit: number, before?: HistoryCursor) {
+  async listNewestHistory(
+    targetGroupCode: string,
+    limit: number,
+    before?: HistoryCursor,
+    includeSyncPlaceholders = false,
+  ) {
     const rows = await newestHistoryPage(
       this.qq,
       'group_msg_table',
@@ -325,6 +362,7 @@ export class GroupMsgDb {
       { clause: '"40027"=?', value: targetGroupCode },
       limit,
       before,
+      includeSyncPlaceholders ? undefined : NOT_GROUP_SYNC_PLACEHOLDER_SQL,
     );
     return rows.map(rowToGroupMsg);
   }
@@ -338,12 +376,15 @@ export class GroupMsgDb {
       max: bigint;
       descending: boolean;
       limit: number;
+      includeSyncPlaceholders?: boolean;
     },
   ): Promise<GroupMsg[]> {
     const cursor = nativeHistoryCursor(options.cursor, options.descending);
     const direction = options.descending ? 'DESC' : 'ASC';
+    const exclude = options.includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table WHERE "40027" = ? AND "40003" BETWEEN ? AND ?
+       ${exclude ? `AND ${exclude}` : ''}
        ${cursor ? `AND ("40003","40050","40001") ${options.descending ? '<' : '>'} (?,?,?)` : ''}
        ORDER BY "40003" ${direction}, "40050" ${direction}, "40001" ${direction} LIMIT ?`,
       [
@@ -358,10 +399,16 @@ export class GroupMsgDb {
   }
 
   /** The page of messages just older than `beforeSeq` (exclusive), newest-first. */
-  async listBefore(targetGroupCode: string, beforeSeq: bigint, limit = 50): Promise<GroupMsg[]> {
+  async listBefore(
+    targetGroupCode: string,
+    beforeSeq: bigint,
+    limit = 50,
+    includeSyncPlaceholders = false,
+  ): Promise<GroupMsg[]> {
+    const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table
-        WHERE "40027" = ? AND "40003" < ?
+        WHERE "40027" = ? AND "40003" < ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
       [targetGroupCode, beforeSeq, BigInt(limit)],
@@ -370,10 +417,16 @@ export class GroupMsgDb {
   }
 
   /** The page of messages just newer than `afterSeq` (exclusive), oldest-first. */
-  async listAfter(targetGroupCode: string, afterSeq: bigint, limit = 50): Promise<GroupMsg[]> {
+  async listAfter(
+    targetGroupCode: string,
+    afterSeq: bigint,
+    limit = 50,
+    includeSyncPlaceholders = false,
+  ): Promise<GroupMsg[]> {
+    const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
       `SELECT ${wantsRecordedGroupSenderNames() ? await this.messageFields() : SELECT_COLUMNS} FROM group_msg_table
-        WHERE "40027" = ? AND "40003" > ?
+        WHERE "40027" = ? AND "40003" > ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_OLDEST_FIRST}
         LIMIT ?`,
       [targetGroupCode, afterSeq, BigInt(limit)],
@@ -393,7 +446,7 @@ export class GroupMsgDb {
     startTime?: number,
     endTime?: number,
   ): Promise<GroupMsg[]> {
-    const conditions: string[] = [`"40027" = ?`, `"40003" > ?`];
+    const conditions: string[] = [`"40027" = ?`, `"40003" > ?`, NOT_GROUP_SYNC_PLACEHOLDER_SQL];
     const params: SqlValue[] = [targetGroupCode, afterSeq];
     if (startTime != null && startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -442,10 +495,16 @@ export class GroupMsgDb {
    * "re-read the currently-loaded window" query — picks up new tail messages
    * plus in-place edits (recall / sticker reactions) within the window.
    */
-  async listFrom(targetGroupCode: string, sinceSeq: bigint, limit = 500): Promise<GroupMsg[]> {
+  async listFrom(
+    targetGroupCode: string,
+    sinceSeq: bigint,
+    limit = 500,
+    includeSyncPlaceholders = false,
+  ): Promise<GroupMsg[]> {
+    const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table
-        WHERE "40027" = ? AND "40003" >= ?
+        WHERE "40027" = ? AND "40003" >= ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
       [targetGroupCode, sinceSeq, BigInt(limit)],
@@ -457,6 +516,7 @@ export class GroupMsgDb {
   async listRecent(limit = 50, offset = 0): Promise<GroupMsg[]> {
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+        WHERE ${VALID_GROUP_PARTITION_SQL} AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}
         ORDER BY "40001" DESC
         LIMIT ? OFFSET ?`,
       [BigInt(limit), BigInt(offset)],
@@ -481,10 +541,12 @@ export class GroupMsgDb {
     opts: { startTime?: number; endTime?: number } = {},
   ): Promise<SeqWindow> {
     const { startTime, endTime } = opts;
+    const exclude = await this.syncPlaceholderExcludeSql();
+    const extra = exclude ? ` AND ${exclude}` : '';
     if (startTime == null && endTime == null) {
       const rows = await this.qq.query(
         `SELECT DISTINCT "40003" FROM group_msg_table
-          WHERE "40027" = ? AND "40003" > 0
+          WHERE "40027" = ? AND "40003" > 0${extra}
           ORDER BY "40003" DESC`,
         [targetGroupCode],
       );
@@ -492,7 +554,7 @@ export class GroupMsgDb {
     }
     const rows = await this.qq.query(
       `SELECT "40003", "40050" FROM group_msg_table
-        WHERE "40027" = ? AND "40003" > 0
+        WHERE "40027" = ? AND "40003" > 0${extra}
         ORDER BY "40003" DESC`,
       [targetGroupCode],
     );
@@ -570,7 +632,7 @@ export class GroupMsgDb {
     const hi = opts.hi ?? (await this.maxSeq(targetGroupCode));
     if (hi <= afterSeq) return;
     const sql = `SELECT "40003", ${wantsRecordedGroupSenderNames() ? await this.messageFields() : SELECT_COLUMNS} FROM group_msg_table
-        WHERE "40027" = ? AND "40003" > ? AND "40003" <= ?
+        WHERE "40027" = ? AND "40003" > ? AND "40003" <= ? AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}
         ORDER BY "40003" ASC`;
     for await (const rows of this.qq.scanWindows(
       sql,
@@ -628,7 +690,7 @@ export class GroupMsgDb {
   async listSinceRowId(sinceRowId: bigint, limit = 500): Promise<GroupMsg[]> {
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table
-        WHERE rowid > ?
+        WHERE rowid > ? AND ${VALID_GROUP_PARTITION_SQL} AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}
         ORDER BY rowid ASC
         LIMIT ?`,
       [sinceRowId, BigInt(limit)],
@@ -746,7 +808,7 @@ export class GroupMsgDb {
     const placeholders = seqs.map(() => '?').join(',');
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table
-        WHERE "40027" = ? AND "40003" IN (${placeholders})
+        WHERE "40027" = ? AND "40003" IN (${placeholders}) AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}
         ${ORDER_NEWEST_FIRST}`,
       [targetGroupCode, ...seqs],
     );
@@ -767,6 +829,70 @@ export class GroupMsgDb {
       msgSeq: toBigint(msgSeq).toString(),
       setEmojiList: decodeEmoji(reactions),
     }));
+  }
+
+  /** 只在显式定位时扫描当前群的原始正文；返回含 token 的 ARK 候选，身份由上层校验。 */
+  async findArkMessages(groupCode: string, token: string): Promise<GroupMsg[]> {
+    if (token.length < 8 || token.length > 128) return [];
+    const needle = Buffer.from(token, 'utf8');
+    const matches: GroupMsg[] = [];
+    const maxPages = 20;
+    const collect = (rows: SqlRow[]) => {
+      const candidates = rows.map(rowToGroupMsg);
+      for (const candidate of candidates) {
+        if (
+          candidate.elements.some(
+            (element) => element.kind === 'ark' && element.arkData.includes(token),
+          )
+        )
+          matches.push(candidate);
+      }
+      return candidates;
+    };
+    // 常规序号行沿 (40027, 40003) 复合索引倒序扫描，避免 COALESCE 破坏索引排序。
+    let before: { msgSeq: bigint; sendTime: bigint; msgId: bigint } | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const rows = await this.qq.query(
+        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+          WHERE "40027" = ? AND "40003" > 0 AND instr("40800", ?) > 0
+          ${before ? 'AND ("40003", "40050", "40001") < (?, ?, ?)' : ''}
+          ${ORDER_NEWEST_FIRST} LIMIT 50`,
+        [groupCode, needle, ...(before ? [before.msgSeq, before.sendTime, before.msgId] : [])],
+      );
+      if (!rows.length) break;
+      const candidates = collect(rows);
+      if (rows.length < 50) break;
+      const last = candidates.at(-1)!;
+      const next = { msgSeq: last.msgSeq, sendTime: last.sendTime, msgId: last.msgId };
+      if (
+        before &&
+        before.msgSeq === next.msgSeq &&
+        before.sendTime === next.sendTime &&
+        before.msgId === next.msgId
+      )
+        break;
+      before = next;
+    }
+    // 补查无有效序号（0 或 NULL）的本地行，保留历史公告样本的命中能力。
+    let unseqBefore: { sendTime: bigint; msgId: bigint } | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const rows = await this.qq.query(
+        `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+          WHERE "40027" = ? AND ("40003" = 0 OR "40003" IS NULL) AND instr("40800", ?) > 0
+          ${unseqBefore ? 'AND ("40050", "40001") < (?, ?)' : ''}
+          ORDER BY "40050" DESC, "40001" DESC LIMIT 50`,
+        [groupCode, needle, ...(unseqBefore ? [unseqBefore.sendTime, unseqBefore.msgId] : [])],
+      );
+      if (!rows.length) break;
+      const candidates = collect(rows);
+      if (rows.length < 50) break;
+      const last = candidates.at(-1)!;
+      const next = { sendTime: last.sendTime, msgId: last.msgId };
+      if (unseqBefore && unseqBefore.sendTime === next.sendTime && unseqBefore.msgId === next.msgId)
+        break;
+      unseqBefore = next;
+    }
+    return matches;
   }
 
   /** 按文件 ID 查原消息；先筛原始正文，再校验元素，避免同名文件和文本误命中。 */
@@ -817,7 +943,7 @@ export class GroupMsgDb {
   async listDeletedByConv(targetGroupCode: string, limit = 200): Promise<GroupMsg[]> {
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM group_msg_table
-        WHERE "40027" = ? AND "40011" = 1 AND "40012" = 1
+        WHERE "40027" = ? AND "40011" = 1 AND "40012" = 1 AND "40800" IS NOT NULL
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
       [targetGroupCode, BigInt(limit)],
@@ -825,13 +951,16 @@ export class GroupMsgDb {
     return rows.map(rowToGroupMsg);
   }
 
-  listDeletedRefs(groupCode: string, limit: number, before?: { time: number; id?: string }) {
+  async listDeletedRefs(groupCode: string, limit: number, before?: { time: number; id?: string }) {
+    const columns = await this.qq.tableColumns('group_msg_table');
+    const extra = columns.has('40800') ? '"40800" IS NOT NULL' : undefined;
     return listDeletedRefs(
       this.qq,
       'group_msg_table',
       { clause: '"40027" = ?', value: groupCode },
       limit,
       before,
+      extra,
     );
   }
 
@@ -853,7 +982,10 @@ export class GroupMsgDb {
    * to derive the first available year, then cached by the caller.
    */
   async oldestSendTime(): Promise<bigint | null> {
-    const rows = await this.qq.query(`SELECT MIN("40050") FROM group_msg_table WHERE "40050" > 0`);
+    const exclude = await this.syncPlaceholderExcludeSql();
+    const rows = await this.qq.query(
+      `SELECT MIN("40050") FROM group_msg_table WHERE "40050" > 0 AND ${VALID_GROUP_PARTITION_SQL}${exclude ? ` AND ${exclude}` : ''}`,
+    );
     const value = rows[0]?.[0];
     return value == null ? null : toBigint(value);
   }
@@ -871,9 +1003,10 @@ export class GroupMsgDb {
    * 名册顺序与聊天时间无关。只扫 40027 / 40050 两列。
    */
   async lastSendTimes(): Promise<Map<string, number>> {
+    const exclude = await this.syncPlaceholderExcludeSql();
     const rows = await this.qq.query(
       `SELECT "40027", MAX("40050") FROM group_msg_table
-       WHERE "40027" IS NOT NULL AND "40027" != '' AND "40050" > 0
+       WHERE ${VALID_GROUP_PARTITION_SQL} AND "40050" > 0${exclude ? ` AND ${exclude}` : ''}
        GROUP BY "40027"`,
     );
     const times = new Map<string, number>();
@@ -929,7 +1062,13 @@ export class GroupMsgDb {
    * 复用已有时间索引按年跳转；无索引时短分页，不筛发送方向。
    */
   async yearsWithMessages(): Promise<number[]> {
-    return queryMessageYears(this.qq, 'group_msg_table');
+    const columns = await this.qq.tableColumns('group_msg_table');
+    const parts: string[] = [];
+    if (columns.has('40027')) parts.push(VALID_GROUP_PARTITION_SQL);
+    if (columns.has('40011') && columns.has('40012') && columns.has('40800')) {
+      parts.push(NOT_GROUP_SYNC_PLACEHOLDER_SQL);
+    }
+    return queryMessageYears(this.qq, 'group_msg_table', parts.join(' AND ') || undefined);
   }
 
   /**
@@ -1162,11 +1301,7 @@ export class GroupMsgDb {
     startTime?: number;
     endTime?: number;
   }): Promise<string[]> {
-    const conditions: string[] = [
-      `"40050" > 0`,
-      `"40027" IS NOT NULL AND "40027" != ''`,
-      `length("40800") > 0`,
-    ];
+    const conditions: string[] = [`"40050" > 0`, VALID_GROUP_PARTITION_SQL, `length("40800") > 0`];
     const params: SqlValue[] = [];
     this.appendTimeWindow(conditions, params, opts);
     const rows = await this.qq.query(
@@ -1207,7 +1342,9 @@ export class GroupMsgDb {
   async countByDirection(
     opts: { startTime?: number; endTime?: number } = {},
   ): Promise<{ sent: number; received: number }> {
-    const conditions: string[] = [];
+    const conditions: string[] = [VALID_GROUP_PARTITION_SQL];
+    const exclude = await this.syncPlaceholderExcludeSql();
+    if (exclude) conditions.push(exclude);
     const whereParams: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1259,6 +1396,8 @@ export class GroupMsgDb {
 
     const placeholders = groupCodes.map(() => '?').join(',');
     const conditions: string[] = [`"40027" IN (${placeholders})`];
+    const exclude = await this.syncPlaceholderExcludeSql();
+    if (exclude) conditions.push(exclude);
     const whereParams: SqlValue[] = [...groupCodes];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1439,6 +1578,8 @@ export class GroupMsgDb {
     if (groupCodes.length === 0) return [];
     const placeholders = groupCodes.map(() => '?').join(',');
     const conditions = [`"40027" IN (${placeholders})`];
+    const exclude = await this.syncPlaceholderExcludeSql();
+    if (exclude) conditions.push(exclude);
     const whereParams: SqlValue[] = [...groupCodes];
     if (opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1489,6 +1630,8 @@ export class GroupMsgDb {
     if (groupCodes.length === 0) return {};
     const placeholders = groupCodes.map(() => '?').join(',');
     const conditions = [`"40027" IN (${placeholders})`];
+    const exclude = await this.syncPlaceholderExcludeSql();
+    if (exclude) conditions.push(exclude);
     const params: SqlValue[] = [...groupCodes];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1540,7 +1683,8 @@ export class GroupMsgDb {
         : null;
     const timeIndex = await this.qq.findIndexPrefix('group_msg_table', ['40050']);
     const index = timeIndex ? ` INDEXED BY "${timeIndex.replaceAll('"', '""')}"` : '';
-    const whereClause = `"40050" >= ? AND "40050" < ? AND "40027" IS NOT NULL AND "40027" != ''`;
+    const exclude = await this.syncPlaceholderExcludeSql();
+    const whereClause = `"40050" >= ? AND "40050" < ? AND ${VALID_GROUP_PARTITION_SQL}${exclude ? ` AND ${exclude}` : ''}`;
     const mineValue: SqlValue[] = mineExpr
       ? [opts.senderUid ?? (opts.selfUin !== undefined ? opts.selfUin : 0n)]
       : [];
@@ -1608,6 +1752,8 @@ function weekStartDate(seconds: number): string {
 }
 
 function rowToGroupMsg(row: SqlRow): GroupMsg {
+  const msgType = toBigint(row[8]);
+  const subType = toBigint(row[9]);
   const message: GroupMsg = {
     msgId: toBigint(row[0]),
     senderUid: toStr(row[1]),
@@ -1617,10 +1763,11 @@ function rowToGroupMsg(row: SqlRow): GroupMsg {
     elements: decodeBody(row[5], row[8], row[9]),
     setEmojiList: decodeEmoji(row[6]),
     msgSeq: toBigint(row[7]),
-    msgType: toBigint(row[8]),
-    subType: toBigint(row[9]),
+    msgType,
+    subType,
     decoration: decodeDress(row[10]),
     msgRandom: toBigint(row[11]),
+    ...(row[5] == null && msgType === 1n && subType === 1n ? { syncPlaceholder: true } : {}),
   };
   if (row.length > SELECT_COLUMN_NAMES.length) {
     const sender = senderNameAtTime(row[12], row[13]);

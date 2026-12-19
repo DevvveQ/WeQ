@@ -8,6 +8,7 @@ export const DEFAULT_API_MODEL_LABELS = {
   chat: '默认聊天模型',
   vision: '默认视觉模型',
   embedding: '默认向量模型',
+  image: '默认生图模型',
 } as const;
 
 type DefaultModelQuery = (

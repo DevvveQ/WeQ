@@ -1,9 +1,11 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { OperationError } from '../common/operation_error';
 import type { Buddy, Category } from '@weq/db';
 import type { ContactMetricsService } from './contact_metrics';
 import { SelfProfileDisplayService } from './profile_display';
 import { ProfileInteractionWrites } from './profile_interactions';
 import {
+  BATTERY_STATUS,
   ClearFriendRemark,
   DeleteFriend,
   FetchStrangerRemarks,
@@ -35,7 +37,10 @@ import {
   UpdateFriendCategories,
   DeleteFriendCategory,
   SetSelfProfile,
+  SetBusinessInfo,
   SetOnlineStatus,
+  SyncBusinessInfo,
+  WEATHER_STATUS,
   setSelfAvatar,
   setGroupAvatar,
   type PacketNative,
@@ -43,6 +48,8 @@ import {
   type GroupMessagePolicy,
   type SelfProfilePatch,
   type SetOnlineStatusParams,
+  type BatteryStatusDetails,
+  type WeatherStatusDetails,
 } from '@weqbot/protocol';
 
 export interface AccountWriteIdentity {
@@ -67,10 +74,24 @@ export interface AccountWriteOutcome {
   state: 'confirmed' | 'accepted' | 'unconfirmed' | 'unchanged';
 }
 
+export type OnlineStatusWriteParams = SetOnlineStatusParams & {
+  details?:
+    | { kind: 'battery'; value: BatteryStatusDetails }
+    | { kind: 'weather'; value: WeatherStatusDetails };
+};
+
 const ONLINE_PERSON_CACHE_MS = 5 * 60_000;
 const ONLINE_PERSON_ERROR_COOLDOWN_MS = 60_000;
 const ONLINE_PERSON_CACHE_LIMIT = 200;
 const STRANGER_REMARKS_CACHE_MS = 30_000;
+const APPROVED_FRIEND_ROSTER_RETRY_DELAYS_MS = [300, 600, 1000, 1500] as const;
+
+class FriendNotInRosterError extends Error {
+  constructor() {
+    super('部分目标已不是好友，请刷新后重试');
+    this.name = 'FriendNotInRosterError';
+  }
+}
 
 export interface OnlinePersonResult extends Awaited<ReturnType<typeof FetchUserProfile.invoke>> {
   robotCandidate: boolean;
@@ -102,6 +123,7 @@ export class AccountWriteService {
     promise: Promise<Map<string, StrangerRemarkItem>>;
   };
   private strangerRemarksVersion = 0;
+  private writingOnlineStatus = false;
   constructor(
     private readonly nt: PacketNative,
     private readonly identity: AccountWriteIdentity,
@@ -678,6 +700,34 @@ export class AccountWriteService {
     return this.manageFriendCategories({ type: 'move', uids: [uid], categoryId });
   }
 
+  /**
+   * 审批刚提交后本地 buddy_list 可能尚未同步，直接按云端名册核对并在短时缺席时有限次重读。
+   */
+  async friendCategoryFromCloud(
+    uid: string,
+    categoryId: number,
+    options: { beforeAttempt?: () => void; retryDelaysMs?: readonly number[] } = {},
+  ): Promise<AccountWriteOutcome> {
+    const pid = this.resolvePid();
+    const delays = options.retryDelaysMs ?? APPROVED_FRIEND_ROSTER_RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      options.beforeAttempt?.();
+      this.assertCurrentPid(pid);
+      try {
+        return await this.manageFriendCategories({ type: 'move', uids: [uid], categoryId });
+      } catch (error) {
+        if (!(error instanceof FriendNotInRosterError) || attempt >= delays.length) {
+          throw error instanceof FriendNotInRosterError
+            ? new Error('云端好友名册暂未同步到该好友，请刷新后重试', { cause: error })
+            : error;
+        }
+        options.beforeAttempt?.();
+        this.assertCurrentPid(pid);
+        await wait(delays[attempt]);
+      }
+    }
+  }
+
   async manageFriendCategories(
     operation:
       | { type: 'create'; name: string }
@@ -743,7 +793,7 @@ export class AccountWriteService {
         operation.type === 'move'
           ? [...new Set(operation.uids)].map((uid) => {
               const friend = byUid.get(uid);
-              if (!friend) throw new Error('部分目标已不是好友，请刷新后重试');
+              if (!friend) throw new FriendNotInRosterError();
               return friend;
             })
           : before.friends.filter((row) => row.categoryId === operation.id);
@@ -830,9 +880,43 @@ export class AccountWriteService {
     return { state: 'accepted' };
   }
 
-  async onlineStatus(params: SetOnlineStatusParams): Promise<AccountWriteOutcome> {
-    await SetOnlineStatus.invoke(this.nt, this.resolvePid(), params);
-    return { state: 'accepted' };
+  async onlineStatus(
+    { details, ...params }: OnlineStatusWriteParams,
+    assertCurrentAccount?: () => void,
+  ): Promise<AccountWriteOutcome> {
+    if (this.writingOnlineStatus) throw new Error('在线状态正在保存，请稍后再试');
+    const pid = this.resolvePid();
+    if (details) {
+      const extStatus = details.kind === 'battery' ? BATTERY_STATUS : WEATHER_STATUS;
+      if (params.status !== 10 || params.extStatus !== extStatus || params.custom)
+        throw new Error('状态详情与所选在线状态不匹配');
+      if (details.kind === 'battery') SyncBusinessInfo.serialize(details.value);
+      else SetBusinessInfo.serialize(details.value);
+    }
+    this.writingOnlineStatus = true;
+    try {
+      await SetOnlineStatus.invoke(this.nt, pid, {
+        ...params,
+        ...(details?.kind === 'battery' ? { batteryStatus: details.value.percent } : {}),
+      });
+      if (details) {
+        try {
+          assertCurrentAccount?.();
+          this.assertCurrentPid(pid);
+          if (details.kind === 'battery')
+            await SyncBusinessInfo.invoke(this.nt, pid, details.value);
+          else await SetBusinessInfo.invoke(this.nt, pid, details.value);
+        } catch (cause) {
+          throw new Error(
+            `QQ 已受理状态切换，详情提交未完成：${cause instanceof Error ? cause.message : String(cause)}`,
+            { cause },
+          );
+        }
+      }
+      return { state: 'accepted' };
+    } finally {
+      this.writingOnlineStatus = false;
+    }
   }
 
   async selfAvatar(source: string): Promise<AccountWriteOutcome> {

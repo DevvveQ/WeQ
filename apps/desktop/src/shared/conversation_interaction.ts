@@ -2,9 +2,11 @@ export interface ConversationInteraction {
   kind: 'c2c' | 'group';
   conv: string;
   msgId: string;
-  action: 'poke' | 'recall' | 'seqless';
+  action: 'poke' | 'recall' | 'seqless' | 'reaction';
   bannerPending?: true;
   storedWithoutSeq?: true;
+  /** 表情回应所指向的原消息序号（用于直达目标消息时同步消掉互动红点）。 */
+  targetSeq?: string;
 }
 
 export interface ConversationInteractionSnapshot {

@@ -1,6 +1,6 @@
-import { createContext } from 'react';
 import { create } from 'zustand';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
+import { IS_ELECTRON } from '../lib/target.shared';
 import type { MediaPreviewOptions } from './mediaPreviewTypes';
 
 export type PreviewWindowHeaderState = {
@@ -8,9 +8,29 @@ export type PreviewWindowHeaderState = {
   count?: string;
 };
 
-export const MediaPreviewWindowHeaderContext = createContext<
-  ((next: PreviewWindowHeaderState) => void) | null
->(null);
+const previewWindowHeaderEvent = 'weq-image-preview-window-header';
+
+export function isImagePreviewWindow(owner: Document): boolean {
+  return owner.body.classList.contains('weq-image-preview-window');
+}
+
+export function publishPreviewWindowHeader(owner: Document, header: PreviewWindowHeaderState) {
+  owner.title = formatPreviewWindowTitle(header.title, header.count);
+  const Event = owner.defaultView?.CustomEvent ?? CustomEvent;
+  owner.dispatchEvent(
+    new Event<PreviewWindowHeaderState>(previewWindowHeaderEvent, { detail: header }),
+  );
+}
+
+export function listenPreviewWindowHeader(
+  owner: Document,
+  listener: (header: PreviewWindowHeaderState) => void,
+): () => void {
+  const update = (event: Event) =>
+    listener((event as CustomEvent<PreviewWindowHeaderState>).detail);
+  owner.addEventListener(previewWindowHeaderEvent, update);
+  return () => owner.removeEventListener(previewWindowHeaderEvent, update);
+}
 
 export function formatPreviewWindowTitle(title: string, count?: string): string {
   const trimmedTitle = title.trim();
@@ -33,14 +53,18 @@ export function initialPreviewWindowHeader(session?: PreviewSession): PreviewWin
 }
 
 type OpenMediaPreviewOptions = Omit<MediaPreviewOptions, 'onClose'> & { onClose?: () => void };
-export type PreviewSession = MediaPreviewOptions & { id: number; detached: boolean };
-export type PreviewComponent = typeof import('./MediaPreview').MediaPreview;
+export type PreviewSession = MediaPreviewOptions & {
+  id: number;
+  detached: boolean;
+  originDocument: Document;
+};
+export type PreviewComponent = typeof import('./MediaPreview').MediaPreviewContent;
 export let loadedPreview: PreviewComponent | undefined;
 let pendingPreview: Promise<PreviewComponent> | undefined;
 export function loadPreview() {
   pendingPreview ??= import('./MediaPreview')
     .then((module) => {
-      loadedPreview = module.MediaPreview;
+      loadedPreview = module.MediaPreviewContent;
       return loadedPreview;
     })
     .catch((error: unknown) => {
@@ -62,18 +86,30 @@ const previewSessions: ReturnType<typeof createPreviewSessions> =
 if (hotData) hotData.mediaPreviewSessions = previewSessions;
 export const usePreviews = previewSessions.store;
 
-export function closeMediaPreview(owner: Document, id?: number) {
+export function canDetachMediaPreview(): boolean {
+  return IS_ELECTRON && typeof window !== 'undefined' && Boolean(window.electron?.ipcRenderer);
+}
+
+function previewOwner(owner: Document): Document {
+  if (owner === document) return owner;
+  const main = usePreviews.getState().sessions.get(document);
+  return main?.detached && main.originDocument === owner ? document : owner;
+}
+
+export function closeMediaPreview(owner: Document, id?: number, notify = true) {
+  owner = previewOwner(owner);
   const sessions = new Map(usePreviews.getState().sessions);
   const current = sessions.get(owner);
   if (!current || (id !== undefined && current.id !== id)) return;
   sessions.delete(owner);
   usePreviews.setState({ sessions });
-  current.onClose();
+  if (notify) current.onClose();
 }
 
 export function openMediaPreview(options: OpenMediaPreviewOptions) {
   void loadPreview().catch(() => {});
-  const owner = options.ownerDocument ?? document;
+  const origin = options.ownerDocument ?? document;
+  const owner = canDetachMediaPreview() && options.active !== false ? document : origin;
   const existing = usePreviews.getState().sessions.get(owner);
   if (
     existing &&
@@ -86,8 +122,11 @@ export function openMediaPreview(options: OpenMediaPreviewOptions) {
     options.items[0]?.key === existing.items[0]?.key &&
     options.items[0]?.src === existing.items[0]?.src &&
     options.items[0]?.kind === existing.items[0]?.kind
-  )
-    return previewHandle(owner, existing.id);
+  ) {
+    const handle = previewHandle(owner, existing.id);
+    if (existing.originDocument !== origin) handle.update({ originDocument: origin });
+    return handle;
+  }
   closeMediaPreview(owner);
   const id = ++previewSessions.sequence;
   const sessions = new Map(usePreviews.getState().sessions);
@@ -97,7 +136,8 @@ export function openMediaPreview(options: OpenMediaPreviewOptions) {
   sessions.set(owner, {
     ...options,
     // 打开时确定窗口归属，翻页、刷新列表和切换到视频都不迁移预览。
-    detached: owner === document && first?.kind === 'image' && options.active !== false,
+    detached:
+      owner === document && Boolean(first) && options.active !== false && canDetachMediaPreview(),
     items: options.items.map((item) =>
       item.saveSource !== undefined || item.load || item.originalImage
         ? item
@@ -110,6 +150,7 @@ export function openMediaPreview(options: OpenMediaPreviewOptions) {
     ),
     onClose: options.onClose ?? (() => {}),
     ownerDocument: owner,
+    originDocument: origin,
     id,
   });
   usePreviews.setState({ sessions });
@@ -119,11 +160,23 @@ export function openMediaPreview(options: OpenMediaPreviewOptions) {
 function previewHandle(owner: Document, id: number) {
   return {
     close: () => closeMediaPreview(owner, id),
-    update: (items: MediaPreviewOptions['items']) => {
+    dispose: () => closeMediaPreview(owner, id, false),
+    update: (options: MediaPreviewOptions['items'] | Partial<PreviewSession>) => {
       const current = usePreviews.getState().sessions.get(owner);
       if (current?.id !== id) return;
       const next = new Map(usePreviews.getState().sessions);
-      next.set(owner, { ...current, items });
+      const patch = Array.isArray(options) ? { items: options } : options;
+      next.set(owner, {
+        ...current,
+        ...patch,
+        ownerDocument: owner,
+        ...(current.detached &&
+        !Array.isArray(options) &&
+        options.ownerDocument &&
+        options.ownerDocument !== owner
+          ? { originDocument: options.ownerDocument }
+          : {}),
+      });
       usePreviews.setState({ sessions: next });
     },
   };

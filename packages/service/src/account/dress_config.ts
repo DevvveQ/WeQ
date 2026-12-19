@@ -49,6 +49,15 @@ export interface WidgetMeta {
   previewUrl?: string;
 }
 
+/** 重装同一款时只补非空字段，不用缺省的名称 / 预览图覆盖已记下的商城元数据。 */
+function mergeDressMeta(previous: FontMeta | undefined, next: FontMeta): FontMeta {
+  return {
+    ...previous,
+    ...(next.name ? { name: next.name } : {}),
+    ...(next.previewUrl ? { previewUrl: next.previewUrl } : {}),
+  };
+}
+
 /** 本地装扮配置，不包含各账号真实的 QQ 装扮。 */
 export interface DressConfig {
   /** 本地覆盖选择版本；旧版自动启用的装扮不沿用。 */
@@ -180,7 +189,7 @@ export class DressConfigService {
       cfg.installedBubbles.push(itemId);
     }
     if (meta) {
-      cfg.bubbleMeta[itemId] = meta;
+      cfg.bubbleMeta[itemId] = mergeDressMeta(cfg.bubbleMeta[itemId], meta);
     }
     this.write(cfg);
   }
@@ -194,7 +203,7 @@ export class DressConfigService {
       cfg.installedFonts.push(itemId);
     }
     if (meta) {
-      cfg.fontMeta[itemId] = meta;
+      cfg.fontMeta[itemId] = mergeDressMeta(cfg.fontMeta[itemId], meta);
     }
     this.write(cfg);
   }
@@ -208,7 +217,7 @@ export class DressConfigService {
       cfg.installedWidgets.push(itemId);
     }
     if (meta) {
-      cfg.widgetMeta[itemId] = meta;
+      cfg.widgetMeta[itemId] = mergeDressMeta(cfg.widgetMeta[itemId], meta);
     }
     this.write(cfg);
   }

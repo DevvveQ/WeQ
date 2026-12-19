@@ -39,6 +39,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getDevelopmentFeatures: { useQuery: () => ({ data: { dressTools: false } }) },
       getSettings: { useQuery: () => ({ data: undefined }) },
       listAgentLabProviders: { useQuery: () => ({ data: [] }) },
+      listAgentLabModels: { useQuery: () => ({ data: [] }) },
       synthesizeSpeech: { useMutation: () => ({ mutateAsync: vi.fn(), isLoading: false }) },
       getAgentLabDefaultModel: { useQuery: () => ({ data: { ref: null, available: false } }) },
     },

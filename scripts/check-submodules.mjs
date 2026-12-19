@@ -5,12 +5,37 @@ import { tmpdir } from 'node:os';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const REPOSITORY_ENV_KEYS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_SHALLOW_FILE',
+  'GIT_GRAFT_FILE',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_REPLACE_REF_BASE',
+];
+
+/**
+ * 去掉调用方（尤其是 Git hook）注入的仓库环境变量，避免 `-C 临时目录`
+ * 的临时仓库操作被 GIT_DIR 重定向回当前仓库。
+ */
+export function repositoryFreeGitEnv(env = process.env) {
+  const next = { ...env, GIT_TERMINAL_PROMPT: '0' };
+  for (const key of REPOSITORY_ENV_KEYS) delete next[key];
+  return next;
+}
+
 function runGit(directory, ...args) {
   return execFileSync('git', ['-C', directory, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 120_000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: repositoryFreeGitEnv(),
   }).trim();
 }
 

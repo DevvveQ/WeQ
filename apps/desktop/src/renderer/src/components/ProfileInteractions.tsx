@@ -332,7 +332,7 @@ export function SignatureInteractions({
         <textarea
           ref={composerRef}
           aria-label="签名评论"
-          placeholder={reply ? `回复 ${name(reply.fromUin, reply.fromName)}` : '写评论'}
+          placeholder={reply ? '写回复' : '写评论'}
           maxLength={4096}
           rows={2}
           value={content}
@@ -510,7 +510,7 @@ export function QuestionInteractions({
         >
           <div className="weq-qzn-interaction">
             <ProfileLikeList users={first?.likeUsers ?? []} total={likeCount} />
-            {status}
+            {!expanded ? status : null}
           </div>
         </QzoneLikesPopover>
         <QzoneCommentToggle

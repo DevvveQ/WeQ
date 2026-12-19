@@ -22,16 +22,17 @@ function VoiceAction({
     <MessageMenuButton
       type="button"
       title={
-        voice.busy ? '正在转写语音' : voice.available ? label : '需要 QQ 在线或可用的本地语音模型'
+        voice.busy ? '取消语音转写' : voice.available ? label : '需要 QQ 在线或可用的本地语音模型'
       }
-      disabled={!voice.available || voice.busy}
+      disabled={voice.busy ? false : !voice.available}
       onClick={() => {
-        voice.run();
+        if (voice.busy) voice.cancel();
+        else voice.run();
         onClose?.();
       }}
     >
       {voice.busy ? <Loader2 size={17} className="weq-spin" /> : <Captions size={17} />}
-      <span>{voice.busy ? '转写中' : label}</span>
+      <span>{voice.busy ? '取消转写' : label}</span>
     </MessageMenuButton>
   );
 }

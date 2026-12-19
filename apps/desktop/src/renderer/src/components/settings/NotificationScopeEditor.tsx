@@ -44,7 +44,7 @@ export function NotificationScopeEditor({
   useClientPreferences((state) => state.tick);
   const hasAccount = Boolean(useViewState((state) => state.openedUin));
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<NotificationScopeMode>(event === 'recall' ? 'selected' : 'all');
+  const [mode, setMode] = useState<NotificationScopeMode>('all');
   const [selected, setSelected] = useState(new Set<string>());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -145,6 +145,19 @@ export function NotificationScopeEditor({
     setError('');
     setOpen(true);
   };
+  const scopeSummary = !hasAccount
+    ? '打开账号后设置'
+    : !isAccountStateReady()
+      ? '读取中…'
+      : savedMode === 'all'
+        ? '全部'
+        : savedMode === 'nonGroupAssistant'
+          ? '非群助手'
+          : savedMode === 'nonMuted'
+            ? '非免打扰'
+            : savedTargets.length > 0
+              ? `已选 ${savedTargets.length} 个`
+              : '未选会话';
   return (
     <>
       {triggerVariant === 'button' ? (
@@ -160,13 +173,14 @@ export function NotificationScopeEditor({
       ) : (
         <button
           type="button"
-          className="weq-set-iconbtn"
-          title="选择提醒会话"
+          className="weq-notification-scope-chip"
+          title={hasAccount ? `选择提醒会话（当前：${scopeSummary}）` : '打开账号后可设置提醒会话'}
           aria-label={`${NOTIFICATION_LABELS[event]}：选择提醒会话`}
           disabled={disabled || !hasAccount || !isAccountStateReady()}
           onClick={openEditor}
         >
-          <SlidersHorizontal size={14} aria-hidden />
+          <SlidersHorizontal size={12} aria-hidden />
+          <span>{scopeSummary}</span>
         </button>
       )}
       {open && (

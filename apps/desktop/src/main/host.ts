@@ -27,7 +27,7 @@ import {
   conversationNotificationIcon,
   conversationNotificationOptions,
 } from './conversation_notification_icon';
-import { globalClientState } from './ipc/routers/client_state';
+import { isNotificationPrivacyHidden } from './notification_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
 import { systemNotifications } from './system_notifications';
 
@@ -238,7 +238,7 @@ export const electronHost: HostBridge = {
           pending.cancel();
           return;
         }
-        if (globalClientState().snapshot().values.privacyMode === true) {
+        if (isNotificationPrivacyHidden()) {
           pending.commit(
             conversationNotificationOptions(meta?.privateNotice ?? PRIVATE_MESSAGE_NOTICE),
             handleClick,

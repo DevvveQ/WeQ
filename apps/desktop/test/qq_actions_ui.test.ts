@@ -64,6 +64,9 @@ const state = vi.hoisted(() => ({
   refreshAdvanced: vi.fn(async () => {}),
   refreshPeerStats: vi.fn(async () => {}),
   lookupNotice: vi.fn(),
+  locateBulletin: vi.fn(),
+  refreshCategories: vi.fn(async () => {}),
+  refreshPermissions: vi.fn(async () => {}),
   data: {} as Record<string, unknown>,
 }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
@@ -154,7 +157,10 @@ vi.mock('../src/renderer/src/trpc/client', () => {
         getGroupMembersByUins: { query: async () => [] },
         getProfilesByUids: { query: async () => [] },
         getProfileByUin: { query: async () => null },
-        searchTargets: { group: { query: state.lookupNotice } },
+        searchTargets: {
+          group: { query: state.lookupNotice },
+          groupBulletinMessage: { query: state.locateBulletin },
+        },
         listGroupAlbumMedia: { query: async () => [] },
         pickSendFile: { mutate: state.picker },
         sendFile: {
@@ -196,11 +202,11 @@ vi.mock('../src/renderer/src/trpc/client', () => {
             }),
           }),
         },
-        setTypingStatusHidden: {
+        setTypingStatusAllowed: {
           useMutation: () => ({
-            mutateAsync: async ({ hidden }: { hidden: TypingStatusSettings['hidden'] }) => {
+            mutateAsync: async ({ allowed }: { allowed: TypingStatusSettings['allowed'] }) => {
               if (state.data.typingSaveError) throw new Error('合成保存失败');
-              return { ...(state.data.typingStatus as TypingStatusSettings), hidden };
+              return { ...(state.data.typingStatus as TypingStatusSettings), allowed };
             },
           }),
         },
@@ -219,9 +225,13 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           dressup: { peerStats: { invalidate: state.refreshPeerStats } },
           listBuddyRequests: { invalidate: async () => {} },
           listGroupNotifies: { invalidate: async () => {} },
+          listCategories: { invalidate: state.refreshCategories },
+          listBuddies: { invalidate: async () => {} },
+          getProfile: { invalidate: async () => {} },
           qqActions: {
             requests: { invalidate: async () => {} },
             requestInbox: { invalidate: async () => {} },
+            qzoneFriendPermissionList: { invalidate: state.refreshPermissions },
             groupReadTools: { invalidate: state.refreshSigns },
             todoList: { invalidate: state.refreshTodos },
           },
@@ -237,6 +247,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           useQuery: () => ({ data: { uin: '10001', configId: state.configId } }),
         },
         getProfile: { useQuery: () => ({ data: null }) },
+        listCategories: { useQuery: () => ({ data: state.data.categories }) },
         qqActions: Object.fromEntries(
           reads.map((name) => [
             name,
@@ -298,14 +309,15 @@ function fixture(render: () => ReactNode) {
   const update = () =>
     act(() => root.render(h(QueryClientProvider, { client: queryClient }, render())));
   update();
-  cleanups.push(() => {
+  const unmount = () => {
     act(() => root.unmount());
     queryClient.clear();
     host.remove();
-  });
+  };
+  cleanups.push(unmount);
   const button = (label: string) =>
     host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-  return { host, update, button };
+  return { host, update, button, unmount };
 }
 function value(host: HTMLElement, label: string, next: string) {
   const node = host.querySelector<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>(
@@ -347,8 +359,14 @@ beforeEach(() => {
   state.refreshAdvanced.mockClear();
   state.refreshPeerStats.mockClear();
   state.lookupNotice.mockReset();
+  state.locateBulletin.mockReset();
+  state.refreshCategories.mockClear();
   state.data = {
-    typingStatus: { mode: 'off', hidden: [] },
+    categories: [
+      { id: 0, name: '默认分组', buddyCount: 0 },
+      { id: 7, name: '朋友', buddyCount: 0 },
+    ],
+    typingStatus: { mode: 'off', allowed: [] },
     groupPermissions: { canManage: true, role: 'admin', selfUin: '10001' },
     albumPermissions: {
       create: true,
@@ -907,7 +925,7 @@ describe('QQ 主动操作的实际界面', () => {
       }),
     );
   });
-  it('输入状态默认展示：输入框不再有开关按钮，有输入时自动广播', async () => {
+  it('输入状态默认不发送：输入框不再有开关按钮，输入时不广播', async () => {
     const editor = createRef<HTMLDivElement>();
     const f = fixture(() =>
       h(
@@ -920,14 +938,11 @@ describe('QQ 主动操作的实际界面', () => {
     expect(f.host.querySelector('.weq-qq-typing-toggle')).toBeNull();
     expect(f.host.textContent).not.toContain('发送正在输入状态');
     await act(async () => editor.current!.dispatchEvent(new Event('input', { bubbles: true })));
-    expect(state.mutate).toHaveBeenCalledWith(
-      'inputStatus',
-      expect.objectContaining({ uid: 'u_friend', eventType: 1 }),
-    );
+    expect(state.mutate).not.toHaveBeenCalled();
   });
-  it('永久隐藏时不再广播输入状态，也不渲染开关按钮', async () => {
+  it('永久全选时广播输入状态，也不渲染开关按钮', async () => {
     const editor = createRef<HTMLDivElement>();
-    state.data.typingStatus = { mode: 'all', hidden: [] };
+    state.data.typingStatus = { mode: 'all', allowed: [] };
     const f = fixture(() =>
       h(
         'div',
@@ -937,8 +952,14 @@ describe('QQ 主动操作的实际界面', () => {
       ),
     );
     expect(f.host.querySelector('button')).toBeNull();
-    await act(async () => editor.current!.dispatchEvent(new Event('input', { bubbles: true })));
-    expect(state.mutate).not.toHaveBeenCalled();
+    await act(async () => {
+      editor.current!.textContent = '正文';
+      editor.current!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(state.mutate).toHaveBeenCalledWith(
+      'inputStatus',
+      expect.objectContaining({ uid: 'u_friend', eventType: 1 }),
+    );
   });
   const file = {
     fileId: 'file-a',
@@ -1569,6 +1590,38 @@ describe('QQ 主动操作的实际界面', () => {
       scroll.mockRestore();
     }
   });
+  it('本地历史公告可定位原消息；普通成员也能打开，缺失不猜序号', async () => {
+    state.data.groupPermissions = { canManage: false };
+    state.available = false;
+    const fid = 'e260293a000000001e99d56a5d700600';
+    const bulletin = {
+      fid,
+      publisherUid: 'u_fixture',
+      textContent: '历史公告',
+      ctime: '',
+      msgTime: '',
+    };
+    const locate = vi.fn();
+    const f = fixture(() =>
+      h(GroupNoticeActions, { groupId: 123, bulletins: [bulletin], onLocate: locate }),
+    );
+    act(() => f.button('公告操作 ' + fid).click());
+    expect(menuButton('删除公告')).toBeUndefined();
+    const pending = Promise.withResolvers<{ msgId: string; msgSeq: string }>();
+    state.locateBulletin.mockReturnValueOnce(pending.promise);
+    act(() => menuButton('定位原消息').click());
+    expect(f.host.querySelector('[role="status"]')?.textContent).toContain('正在查找原消息');
+    await act(async () => pending.resolve({ msgId: '123456', msgSeq: '42' }));
+    expect(state.locateBulletin).toHaveBeenCalledWith(
+      expect.objectContaining({ groupCode: '123', noticeId: fid }),
+    );
+    expect(locate).toHaveBeenCalledWith('42', '123456');
+    act(() => f.button('公告操作 ' + fid).click());
+    state.locateBulletin.mockResolvedValueOnce(null);
+    await act(async () => menuButton('定位原消息').click());
+    expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('未找到原消息');
+    expect(locate).toHaveBeenCalledTimes(1);
+  });
   it('公告按 ID 在正文旁提供菜单，不重复渲染管理清单，删除保持原目标', async () => {
     state.data.notices = [
       {
@@ -1831,6 +1884,106 @@ describe('QQ 主动操作的实际界面', () => {
     expect(feedback).not.toBeNull();
     expect(feedback!.closest('.notice-request-actions')).not.toBeNull();
   });
+  it('普通与可疑好友审批复用分组选择和空间权限开关，拒绝不传后置选项', async () => {
+    const operation = {
+      kind: 'friend' as const,
+      token: 'u_peer',
+      uid: 'u_peer',
+      uin: '',
+      groupId: '',
+      name: '申请人',
+      groupName: '',
+      message: '',
+    };
+    const f = fixture(() => h(RequestActions, { operation }));
+    expect(f.button('审批后好友分组').textContent).toContain('不指定分组');
+    value(f.host, '审批后好友分组', '7');
+    await act(async () => textButton(f.host, '不让 ta 看我的空间').click());
+    await act(async () => f.button('同意申请').click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      'request',
+      expect.objectContaining({
+        kind: 'friend',
+        approve: true,
+        categoryId: 7,
+        qzonePermissions: ['blocked'],
+      }),
+    );
+    expect(state.refreshCategories).toHaveBeenCalled();
+    expect(state.refreshPermissions).toHaveBeenCalled();
+
+    const reject = fixture(() => h(RequestActions, { operation }));
+    value(reject.host, '审批后好友分组', '7');
+    await act(async () => textButton(reject.host, '不看 ta 的空间').click());
+    await act(async () => reject.button('拒绝申请').click());
+    expect(state.mutate).toHaveBeenLastCalledWith(
+      'request',
+      expect.not.objectContaining({ categoryId: 7 }),
+    );
+    expect(state.mutate).toHaveBeenLastCalledWith(
+      'request',
+      expect.not.objectContaining({ qzonePermissions: ['hidden'] }),
+    );
+
+    const doubt = fixture(() =>
+      h(RequestActions, { operation: { ...operation, kind: 'doubtFriend' } }),
+    );
+    value(doubt.host, '审批后好友分组', '7');
+    await act(async () => textButton(doubt.host, '不看 ta 的空间').click());
+    await act(async () => doubt.button('同意申请').click());
+    expect(state.mutate).toHaveBeenLastCalledWith(
+      'request',
+      expect.objectContaining({
+        kind: 'doubtFriend',
+        approve: true,
+        categoryId: 7,
+        qzonePermissions: ['hidden'],
+      }),
+    );
+  });
+  it('审批后分组或空间权限未确认时保留明确提示、刷新列表且隐藏重复同意入口', async () => {
+    const operation = {
+      kind: 'friend' as const,
+      token: 'u_peer',
+      uid: 'u_peer',
+      uin: '',
+      groupId: '',
+      name: '申请人',
+      groupName: '',
+      message: '',
+    };
+    state.mutate.mockRejectedValueOnce(
+      new Error(
+        '好友申请已提交，分组未确认：目标不是当前账号的好友。请刷新好友后在资料中设置分组，不要重复同意申请。',
+      ),
+    );
+    const f = fixture(() => h(RequestActions, { operation }));
+    value(f.host, '审批后好友分组', '0');
+    await act(async () => f.button('同意申请').click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      'request',
+      expect.objectContaining({ approve: true, categoryId: 0 }),
+    );
+    expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('不要重复同意申请');
+    expect(f.button('同意申请')).toBeNull();
+    expect(f.button('拒绝申请')).toBeNull();
+
+    state.refreshPermissions.mockClear();
+    state.mutate.mockRejectedValueOnce(
+      new Error(
+        '好友申请已提交，空间权限未确认：不让 ta 看我的空间：暂未获取对方 QQ 号。请刷新好友后在资料或好友权限中单独设置，不要重复同意申请。',
+      ),
+    );
+    const permFail = fixture(() => h(RequestActions, { operation }));
+    await act(async () => textButton(permFail.host, '不让 ta 看我的空间').click());
+    await act(async () => permFail.button('同意申请').click());
+    expect(permFail.host.querySelector('[role="alert"]')?.textContent).toContain(
+      '好友申请已提交，空间权限未确认',
+    );
+    expect(permFail.button('同意申请')).toBeNull();
+    expect(permFail.button('拒绝申请')).toBeNull();
+    expect(state.refreshPermissions).toHaveBeenCalled();
+  });
   it('好友操作位于对应卡片内，自己发出的申请只读', () => {
     const user = {
       id: 'u_peer',
@@ -2057,6 +2210,55 @@ describe('QQ 主动操作的实际界面', () => {
     } finally {
       errors.mockRestore();
     }
+  });
+  it('分类删除成功后旧目录缓存仍返回该项时先隐藏，确认已消失后允许外部重新添加', async () => {
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 37 };
+    state.data.groupSelectedTags = [];
+    state.data.tags = [{ name: '待删目录项' }];
+    const f = fixture(() => h(GroupActions, { groupId: 123 }));
+    expect(textButton(f.host, '待删目录项')).not.toBeNull();
+    await act(async () => f.button('删除分类标签「待删目录项」').click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      'groupSettings',
+      expect.objectContaining({ action: 'deleteTag', category: 37, tag: '待删目录项' }),
+    );
+    expect(textButton(f.host, '待删目录项')).toBeUndefined();
+    state.data.tags = [];
+    f.update();
+    state.data.tags = [{ name: '待删目录项' }];
+    f.update();
+    expect(textButton(f.host, '待删目录项')).not.toBeNull();
+  });
+  it('同名目录项的删除隐藏按分类隔离，切回旧分类仍保留已删状态', async () => {
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 37 };
+    state.data.groupSelectedTags = [];
+    state.data.tags = [{ name: '同名目录项' }];
+    const f = fixture(() => h(GroupActions, { groupId: 123 }));
+    await act(async () => f.button('删除分类标签「同名目录项」').click());
+    expect(textButton(f.host, '同名目录项')).toBeUndefined();
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 36 };
+    f.update();
+    expect(textButton(f.host, '同名目录项')).not.toBeNull();
+    await act(async () => f.button('删除分类标签「同名目录项」').click());
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 37 };
+    f.update();
+    expect(textButton(f.host, '同名目录项')).toBeUndefined();
+    // 关闭重开面板时，旧缓存未刷新仍保持隐藏；切到其他数据源不误藏，确认消失后恢复。
+    f.unmount();
+    const reopened = fixture(() => h(GroupActions, { groupId: 123 }));
+    expect(textButton(reopened.host, '同名目录项')).toBeUndefined();
+    const prevConfigId = state.configId;
+    state.configId = 'other-source';
+    reopened.update();
+    expect(textButton(reopened.host, '同名目录项')).not.toBeNull();
+    state.configId = prevConfigId;
+    reopened.update();
+    expect(textButton(reopened.host, '同名目录项')).toBeUndefined();
+    state.data.tags = [];
+    reopened.update();
+    state.data.tags = [{ name: '同名目录项' }];
+    reopened.update();
+    expect(textButton(reopened.host, '同名目录项')).not.toBeNull();
   });
   it('群分类从真实群资料选择，未返回分类不默认为 0 或允许写入', async () => {
     const f = fixture(() => h(GroupActions, { groupId: 123 }));

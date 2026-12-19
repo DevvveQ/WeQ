@@ -150,3 +150,48 @@ it('旧版转发只携带缩略图 MD5 时按散列查本地封面，不挪用�
   expect(params.get('cover')).toBe('a'.repeat(32));
   expect(params.get('token')).toBe('');
 });
+
+it('封面请求可带原始消息与会话上下文，主进程据此按原片场景现签', async () => {
+  const { videoCoverUrl } = await import('../src/renderer/src/lib/resourceUrl');
+  const url = new URL(
+    videoCoverUrl(
+      {
+        videoToken: 'cover-tok',
+        fileToken: 'video-tok',
+        fileName: 'clip.mp4',
+        coverFileName: 'clip_0.png',
+      },
+      1000,
+      false,
+      {
+        msgId: '42',
+        conv: '123456',
+        scene: 'group',
+        fwdMsgId: '7',
+        fwdKind: 'group',
+        fwdResId: 'res',
+      },
+    ),
+  );
+  expect(Object.fromEntries(url.searchParams)).toMatchObject({
+    t: '1000',
+    name: 'clip.mp4',
+    v: 'thumb',
+    token: 'cover-tok',
+    cover: 'clip_0.png',
+    msgId: '42',
+    conv: '123456',
+    scene: 'group',
+    fwdMsgId: '7',
+    fwdKind: 'group',
+    fwdResId: 'res',
+  });
+});
+
+it('无上下文时封面 URL 不带消息字段，保持旧转发链路兼容', async () => {
+  const { videoCoverUrl } = await import('../src/renderer/src/lib/resourceUrl');
+  const url = new URL(videoCoverUrl({ videoToken: 'cover-tok', fileName: 'clip.mp4' }, 1));
+  expect(url.searchParams.get('token')).toBe('cover-tok');
+  expect(url.searchParams.has('msgId')).toBe(false);
+  expect(url.searchParams.has('scene')).toBe(false);
+});

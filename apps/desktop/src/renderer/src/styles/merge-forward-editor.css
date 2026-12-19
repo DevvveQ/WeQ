@@ -1437,7 +1437,7 @@ html[data-theme='dark'] .weq-mf-preview {
   display: flex;
   align-items: center;
   min-height: 66px;
-  padding: 0.7rem 0.8rem;
+  padding: 16px 15px 15px;
   overflow: hidden;
   border: 1px solid var(--weq-border-subtle);
   border-radius: 12px;

@@ -1,6 +1,32 @@
 export { AGENTLAB_PROVIDER_CATALOG, findCatalogEntry } from './catalog';
 export { detectModelCapabilities, type CapabilityProbeResult } from './capability_probe';
-export { detectModelReasoning, type ReasoningProbeResult } from './capability_probe';
+export {
+  detectModelReasoning,
+  probeThinkingFormat,
+  type ReasoningProbeResult,
+  type ThinkingProbeAttempt,
+  type ThinkingProbeResponse,
+} from './capability_probe';
+export {
+  applyThinkingParameters,
+  deriveThinkingFromMetadata,
+  endpointThinkingLevel,
+  hasThinkingLevels,
+  isToggleOnlyMode,
+  metadataReasoningControls,
+  metadataThinkingLevels,
+  normalizeThinkingConfig,
+  PRESET_THINKING_LEVELS,
+  resolveThinkingLevel,
+  stripThinkingParameters,
+  THINKING_MODE_LABELS,
+  THINKING_MODES,
+  THINKING_OFF,
+  THINKING_ON,
+  THINKING_PARAMETER_KEYS,
+  thinkingLevelLabel,
+  thinkingParameterKeys,
+} from './thinking';
 export { modelEndpointIdentity } from './model_identity';
 export {
   deriveModelBudgets,
@@ -16,10 +42,17 @@ export {
   assertEmbeddingModelIdentity,
 } from './model_selection';
 export {
+  normalizeModelCapabilities,
+  normalizeModelConfig,
   normalizeProviderConfig,
+  normalizeThinking,
+  validateModelConfig,
   validateProviderConfig,
   modelsWithCapability,
   resolveEndpoint,
+  migrateLegacyModel,
+  migrateLegacyAgentLab,
+  type LegacyProviderModel,
 } from './provider';
 export {
   resolveModelsEndpoint,
@@ -150,6 +183,7 @@ export {
 } from './api_usage';
 export {
   isUnsupportedTemperature,
+  isUnsupportedReasoningEffort,
   isUnsupportedResponseFormat,
   downgradeResponseFormat,
 } from './temperature_fallback';
@@ -158,5 +192,20 @@ export { normalizeCloneGeneration } from './generation';
 export type { AgentLabGenerationConfig } from './generation';
 export { ConversationContextCompactor, estimateContextTokens } from './conversation_context';
 export * from './images';
+export {
+  IMAGE_PROVIDER_CATALOG,
+  getImageProviderCatalogEntry,
+  imageGenerationBaseUrl,
+  legacyImageProviderId,
+  normalizeImageProviderVendor,
+  normalizeImageProviders,
+  resolveImageProviderEndpoint,
+  validateImageProviderConfig,
+  requestImageGeneration,
+  type GeneratedImage,
+  type ImageProviderCatalogEntry,
+  type ImageProviderConfig,
+  type ImageProviderVendor,
+} from './image_generation';
 export { ImageRecognitionRequests } from './image_requests';
 export { imageDescriptionCache } from './image_cache';

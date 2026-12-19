@@ -478,10 +478,6 @@ export function GroupFileExportLightbox({
           disabled={submitting}
         />
         <footer className="weq-exp-dialog-foot">
-          <span className="weq-exp-dialog-foot-note">
-            已选 <span className="weq-number weq-number-inherit">{selection.size}</span> 个文件
-            {totalSize > 0 ? <NumericText>{` · ${formatSize(totalSize)}`}</NumericText> : ''}
-          </span>
           <button type="button" className="weq-exp-btn" onClick={onClose}>
             {submitting ? '关闭' : '取消'}
           </button>

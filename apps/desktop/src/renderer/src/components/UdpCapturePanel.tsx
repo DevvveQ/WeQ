@@ -458,9 +458,6 @@ export function UdpCapturePanel(): ReactElement {
           {session ? <NumericText>{`${session.iface}:${session.port}`}</NumericText> : '未连接'}
         </span>
         <span className="weq-udp-metrics">
-          <span title="列表只保留最近 4000 条；完整记录持续写入本地 pcapng 文件">
-            列表 <span className="weq-number weq-number-inherit">{frames.length}</span>
-          </span>
           {dropped > 0 ? (
             <span title="环形缓冲淘汰：取帧太慢，数据被更新的帧挤掉了（不是网络丢包）">
               缓冲溢出 <span className="weq-number weq-number-inherit">{dropped}</span>
@@ -578,9 +575,7 @@ export function UdpCapturePanel(): ReactElement {
       ) : null}
       {kernelLost > 0 ? (
         <div className="weq-udp-warn is-error">
-          <strong>
-            内核丢包 <span className="weq-number weq-number-inherit">{kernelLost}</span> 条
-          </strong>
+          <strong>内核丢包</strong>
           <span>
             这部分数据真的没了（BPF 环形缓冲或暂存队列满）。通常是包率过高，
             可以试着只抓一个方向或缩短抓包时长。
@@ -589,9 +584,7 @@ export function UdpCapturePanel(): ReactElement {
       ) : null}
       {dropped > 0 ? (
         <div className="weq-udp-warn">
-          <strong>
-            缓冲溢出 <span className="weq-number weq-number-inherit">{dropped}</span> 条
-          </strong>
+          <strong>缓冲溢出</strong>
           <span>
             取帧速度跟不上包率，旧数据被新数据挤掉了（<b>不是网络丢包</b>）。 前端只保留最近{' '}
             <span className="weq-number weq-number-inherit">{MAX_FRAMES}</span>{' '}

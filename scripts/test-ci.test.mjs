@@ -122,12 +122,7 @@ test('类型缓存按平台和编译配置区分，命中缓存也不能跳过�
   const cache = steps.find((step) => step.uses?.startsWith('actions/cache@'));
   assert.ok(cache);
   const paths = cache.with.path.trim().split('\n');
-  assert.deepEqual(paths, [
-    'apps/desktop/out/types-node/*.tsbuildinfo',
-    'apps/desktop/out/types-web/*.tsbuildinfo',
-    'apps/web/*.tsbuildinfo',
-    'packages/*/*.tsbuildinfo',
-  ]);
+  assert.deepEqual(paths, ['apps/web/*.tsbuildinfo', 'packages/*/*.tsbuildinfo']);
   const prefix = cache.with['restore-keys'].trim();
   assert.equal(cache.with.key, `${prefix}\${{ github.sha }}`);
   for (const field of ['runner.os', 'runner.arch']) {
@@ -168,8 +163,9 @@ test('实际 tsc 增量信息不会掩盖依赖修改、删除或编译选项引
       resolve(root, 'consumer.ts'),
       "import { value } from './dependency';\nconst n: number = value;",
     );
+    const tscBin = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url));
     const compile = () =>
-      spawnSync(process.execPath, [desktopRequire.resolve('typescript/bin/tsc'), '-p', root], {
+      spawnSync(process.execPath, [tscBin, '-p', root], {
         encoding: 'utf8',
       });
     assert.equal(compile().status, 0);

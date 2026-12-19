@@ -27,7 +27,11 @@ describe('服务端图片二维码识别（imageWorker + sharp 解码链路）',
     ]);
   });
 
-  it('默认拒绝未开启 allowLocalPath 的任意本机路径请求', async () => {
+  it('默认拒绝未开启 allowLocalPath 的任意本机路径请求，localOnly 跳过远程 HTTP 图片', async () => {
     await expect(decodeQrFromImageSource('/etc/hosts')).rejects.toThrow('暂不支持读取该图片地址');
+    const skipped = await decodeQrFromImageSource('https://example.invalid/remote.png', {
+      localOnly: true,
+    });
+    expect(skipped).toEqual({ codes: [], imageWidth: 0, imageHeight: 0, skipped: true });
   });
 });

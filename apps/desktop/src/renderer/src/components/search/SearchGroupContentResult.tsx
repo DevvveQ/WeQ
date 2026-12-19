@@ -15,7 +15,7 @@ export function SearchGroupContentResult({
     expectedAccountConfigId: string;
   };
   onClose: () => void;
-  onJump: (groupCode: string, seq: number) => void;
+  onJump: (groupCode: string, seq?: string, msgId?: string) => void;
 }) {
   const input = {
     ...target,
@@ -34,6 +34,7 @@ export function SearchGroupContentResult({
         bulletins={[query.data.bulletin]}
         initialNoticeId={input.id}
         onClose={onClose}
+        onLocate={(seq, msgId) => onJump(target.groupCode, seq, msgId)}
       />
     );
   if (query.data?.kind === 'essence') {
@@ -59,7 +60,7 @@ export function SearchGroupContentResult({
           },
         ]}
         onClose={onClose}
-        onJumpToMessage={(seq) => onJump(target.groupCode, seq)}
+        onJumpToMessage={(seq) => onJump(target.groupCode, String(seq))}
       />
     );
   }

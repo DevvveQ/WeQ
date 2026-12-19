@@ -3,14 +3,14 @@ import { createPortal } from 'react-dom';
 import { Minus, RefreshCw, Square, X } from 'lucide-react';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
 import { useToolWindow } from '../hooks/useCompositionWindow';
-import { IS_ELECTRON } from '../lib/target.shared';
 import { RenderDocumentContext } from '../lib/renderDocument';
 import { MediaPreviewShell } from './MediaPreviewShell';
 import { LoadingIndicator } from './LoadingIndicator';
 import { ToastHost } from './Toast';
 import '../styles/window-controls.css';
 import {
-  MediaPreviewWindowHeaderContext,
+  canDetachMediaPreview,
+  listenPreviewWindowHeader,
   initialPreviewWindowHeader,
   usePreviews,
   type PreviewComponent,
@@ -28,12 +28,19 @@ export function MediaPreviewHost() {
   const [windowHeader, setWindowHeader] = useState<PreviewWindowHeaderState>(() =>
     initialPreviewWindowHeader(main),
   );
+  const headerSession = useRef(main?.id);
   const updateWindowHeader = useCallback((next: PreviewWindowHeaderState) => {
     setWindowHeader((current) =>
       current.title === next.title && current.count === next.count ? current : next,
     );
   }, []);
   useLayoutEffect(() => {
+    if (!imageWindow || imageWindow === document) return;
+    return listenPreviewWindowHeader(imageWindow, updateWindowHeader);
+  }, [imageWindow, updateWindowHeader]);
+  useLayoutEffect(() => {
+    if (headerSession.current === main?.id) return;
+    headerSession.current = main?.id;
     setWindowHeader(initialPreviewWindowHeader(main));
   }, [main]);
   const [Preview, setPreview] = useState<PreviewComponent | undefined>(() => loadedPreview);
@@ -67,56 +74,54 @@ export function MediaPreviewHost() {
   return (
     <>
       {[...sessions.values()].map((session) => {
-        const target = session === main ? imageWindow : session.ownerDocument;
+        const target = session === main ? imageWindow : session.originDocument;
         if (!target) return null;
-        const standaloneWindow = session === main && target !== document;
+        const standaloneWindow = session === main && target !== session.originDocument;
         const loadingHeader = initialPreviewWindowHeader(session);
         return (
           <RenderDocumentContext.Provider key={session.id} value={target}>
-            <MediaPreviewWindowHeaderContext.Provider
-              value={standaloneWindow ? updateWindowHeader : null}
-            >
-              {standaloneWindow ? (
-                <ImagePreviewWindowHeader
-                  ownerDocument={target}
-                  title={windowHeader.title}
-                  count={windowHeader.count}
-                />
-              ) : null}
-              {target !== document ? <ToastHost ownerDocument={target} /> : null}
-              {Preview ? (
-                <Preview
-                  key={session.id}
-                  {...session}
-                  ownerDocument={target}
-                  onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
-                />
-              ) : (
-                <MediaPreviewShell
-                  key={session.id}
-                  title={loadingHeader.title}
-                  count={loadingHeader.count}
-                  active={session.active}
-                  ownerDocument={target}
-                  onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
-                >
-                  <div className="weq-panel-loading" role={failed ? 'alert' : 'status'}>
-                    {failed ? (
-                      <button
-                        type="button"
-                        className="weq-set-btn"
-                        onClick={() => setRetry((value) => value + 1)}
-                      >
-                        <RefreshCw size={16} aria-hidden />
-                        重新加载预览
-                      </button>
-                    ) : (
-                      <LoadingIndicator />
-                    )}
-                  </div>
-                </MediaPreviewShell>
-              )}
-            </MediaPreviewWindowHeaderContext.Provider>
+            {standaloneWindow ? (
+              <ImagePreviewWindowHeader
+                ownerDocument={target}
+                title={windowHeader.title}
+                count={windowHeader.count}
+              />
+            ) : null}
+            {target !== document ? <ToastHost ownerDocument={target} /> : null}
+            {Preview ? (
+              <Preview
+                key={session.id}
+                {...session}
+                ownerDocument={target}
+                standaloneWindow={standaloneWindow}
+                onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
+              />
+            ) : (
+              <MediaPreviewShell
+                key={session.id}
+                title={loadingHeader.title}
+                count={loadingHeader.count}
+                active={session.active}
+                ownerDocument={target}
+                standaloneWindow={standaloneWindow}
+                onClose={() => closeMediaPreview(session.ownerDocument!, session.id)}
+              >
+                <div className="weq-panel-loading" role={failed ? 'alert' : 'status'}>
+                  {failed ? (
+                    <button
+                      type="button"
+                      className="weq-set-btn"
+                      onClick={() => setRetry((value) => value + 1)}
+                    >
+                      <RefreshCw size={16} aria-hidden />
+                      重新加载预览
+                    </button>
+                  ) : (
+                    <LoadingIndicator />
+                  )}
+                </div>
+              </MediaPreviewShell>
+            )}
           </RenderDocumentContext.Provider>
         );
       })}
@@ -130,8 +135,7 @@ function useImageWindow(session?: PreviewSession) {
     ...IMAGE_PREVIEW_WINDOW,
     bodyClass: 'weq-image-preview-window',
   });
-  const id =
-    IS_ELECTRON && window.electron?.ipcRenderer && session?.detached ? session.id : undefined;
+  const id = canDetachMediaPreview() && session?.detached ? session.id : undefined;
   const requested = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (id === undefined) {
@@ -145,7 +149,7 @@ function useImageWindow(session?: PreviewSession) {
       closeMediaPreview(document, id);
     }
   }, [id, popup, fallback, open, close]);
-  if (id === undefined || fallback) return document;
+  if (id === undefined || fallback) return session?.originDocument ?? document;
   return popup && !popup.closed ? popup.document : null;
 }
 

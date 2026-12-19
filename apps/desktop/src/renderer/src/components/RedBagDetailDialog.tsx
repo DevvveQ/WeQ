@@ -37,6 +37,7 @@ import { useToast } from './Toast.shared';
 import { redbagSkinUrl, resourceUrl } from '../lib/resourceUrl';
 import { useOverlayLayer } from '../lib/overlayStack';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
+import { ChatAvatarMenuContext } from '../lib/chatNavigation';
 import { type RedBagDetailTarget, useRedBagStore } from './RedBagDetailDialog.shared';
 
 export interface RedBagClaimWire {
@@ -428,6 +429,10 @@ export function RedBagDetailHost(): ReactElement | null {
   const target = useRedBagStore((s) => s.target);
   const close = useRedBagStore((s) => s.close);
   if (!target) return null;
-  return <RedBagDetailDialog target={target} onClose={close} />;
+  return (
+    <ChatAvatarMenuContext.Provider value={target.avatarMenuContext ?? null}>
+      <RedBagDetailDialog target={target} onClose={close} />
+    </ChatAvatarMenuContext.Provider>
+  );
 }
 export type { RedBagDetailTarget } from './RedBagDetailDialog.shared';

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ReactionLikersPanel } from '../src/renderer/src/components/ReactionLikersPanel';
+import { ChatAvatarMenuContext } from '../src/renderer/src/lib/chatNavigation';
 import { ProfileNavigationContext } from '../src/renderer/src/lib/profileNavigation';
 
 const rpc = vi.hoisted(() => ({ query: vi.fn(), next: vi.fn() }));
@@ -43,6 +44,7 @@ afterEach(() => {
 function fixture() {
   const open = vi.fn();
   const close = vi.fn();
+  const openAvatarMenu = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -51,18 +53,22 @@ function fixture() {
       h(
         ProfileNavigationContext.Provider,
         { value: open },
-        h(ReactionLikersPanel, {
-          anchor: { x: 100, y: 100 },
-          groupId: '12345',
-          sequence: 42,
-          emojiId: '76',
-          emojiLabel: '赞',
-          icon: h('span', null, '赞'),
-          setNum: 1,
-          onPointerEnter: vi.fn(),
-          onPointerLeave: vi.fn(),
-          onClose: close,
-        }),
+        h(
+          ChatAvatarMenuContext.Provider,
+          { value: openAvatarMenu },
+          h(ReactionLikersPanel, {
+            anchor: { x: 100, y: 100 },
+            groupId: '12345',
+            sequence: 42,
+            emojiId: '76',
+            emojiLabel: '赞',
+            icon: h('span', null, '赞'),
+            setNum: 1,
+            onPointerEnter: vi.fn(),
+            onPointerLeave: vi.fn(),
+            onClose: close,
+          }),
+        ),
       ),
     ),
   );
@@ -70,7 +76,8 @@ function fixture() {
     act(() => root.unmount());
     host.remove();
   });
-  return { panel: document.querySelector<HTMLElement>('.reaction-likers')!, open, close };
+  const panels = document.querySelectorAll<HTMLElement>('.reaction-likers');
+  return { panel: panels[panels.length - 1]!, open, close, openAvatarMenu };
 }
 
 describe('贴表情名单', () => {
@@ -150,4 +157,37 @@ describe('贴表情名单', () => {
     );
     expect(rpc.next).toHaveBeenCalledOnce();
   });
+
+  it('非分页态不在底部重复人数，分页态保留滚动提示', () => {
+    const { panel } = fixture();
+    expect(panel.querySelector('.reaction-likers-foot')).toBeNull();
+    expect(panel.textContent).not.toContain('共 1 人');
+
+    rpc.query.mockReturnValue({
+      data: { pages: [{ items: [person] }] },
+      hasNextPage: true,
+      fetchNextPage: rpc.next,
+    });
+    const { panel: paged } = fixture();
+    expect(paged.querySelector('.reaction-likers-foot')?.textContent).toBe('滚动查看更多');
+  });
+});
+
+it('右键回应人头像打开聊天头像菜单', () => {
+  const { panel, openAvatarMenu } = fixture();
+  const button = panel.querySelector<HTMLButtonElement>('[aria-label="查看 群名片 的名片"]')!;
+  expect(button).not.toBeNull();
+  const event = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 120,
+    clientY: 140,
+  });
+  act(() => button.dispatchEvent(event));
+  expect(openAvatarMenu).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ id: 'u_peer', identityValue: '10001', displayName: '群名片' }),
+    undefined,
+  );
+  expect(event.defaultPrevented).toBe(true);
 });

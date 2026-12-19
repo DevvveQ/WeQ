@@ -226,8 +226,100 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
  * 这时整块连标题一起隐藏，避免名片 / 资料页出现「只有小标题、下面什么都没有」的空段；
  * 行数据到达后 :has 重新命中，分区自然回来。不支持 :has 的宿主退回旧行为（保留标题）。
  */
-.weq-profile-section-block--fields:not(:has(.weq-profile-row-slot > *)) {
+.weq-profile-section-block--fields:not(:has(.weq-profile-row-slot > *, > .weq-profile-disclosure)) {
   display: none;
+}
+
+/* ---------- 折叠分区（历史称呼 / 匿问我答等） ---------- */
+
+.weq-profile-disclosure {
+  margin-top: 16px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-profile-disclosure:first-child {
+  margin-top: 0;
+  border-top: 0;
+}
+
+/* 嵌在字段分区内（如名片「群内资料」）时按前后真实非空节点补分隔线，避免空槽干扰或出现悬空分割线。 */
+.weq-profile-section-block--fields > .weq-profile-disclosure {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.weq-profile-section-block--fields > .weq-profile-row-slot:not(:empty) ~ .weq-profile-disclosure {
+  margin-top: 8px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+
+.weq-profile-section-block--fields
+  > .weq-profile-disclosure:has(~ .weq-profile-row-slot:not(:empty)) {
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--weq-border-subtle);
+}
+
+.weq-profile-disclosure-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weq-profile-disclosure-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.5;
+}
+
+.weq-profile-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.weq-profile-disclosure-trigger > svg {
+  flex: none;
+  color: var(--weq-fg-secondary);
+  transition: transform 160ms ease-out;
+}
+
+.weq-profile-disclosure-trigger[aria-expanded='true']:not([aria-haspopup='dialog']) > svg {
+  transform: rotate(180deg);
+}
+
+.weq-profile-disclosure-trigger:hover {
+  color: var(--weq-accent-effective);
+}
+
+.weq-profile-disclosure-trigger:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 3px;
+}
+
+.weq-profile-disclosure-body {
+  padding-bottom: 12px;
+}
+
+.weq-profile-disclosure-body[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-profile-disclosure-trigger > svg {
+    transition: none;
+  }
 }
 
 /* ---------- 唯一行模型 ---------- */

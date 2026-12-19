@@ -53,6 +53,7 @@ vi.mock('../src/renderer/src/trpc/client', async (importOriginal) => ({
           useQuery: () => ({
             data: {
               friendUids: [],
+              nonFriendCount: 0,
               addedUids: [],
               pendingUids: [],
               rosterComplete: true,
@@ -336,11 +337,33 @@ describe('群资料面板', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['更多成员操作']);
     expect(buttons.every((button) => !button.textContent?.trim())).toBe(true);
     act(() => buttons[0].click());
-    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
+    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(4);
+    expect(document.querySelector('[role="menuitem"][title="非好友成员"]')).not.toBeNull();
     act(() =>
       document.querySelector<HTMLButtonElement>('[role="menuitem"][title="已退群的成员"]')!.click(),
     );
     expect(open).toHaveBeenCalledOnce();
+  });
+  it('筛选菜单可按好友关系切换全部、好友与非好友', () => {
+    const onChange = vi.fn();
+    mountPanel(undefined, undefined, {
+      memberFilter: {
+        relationship: 'nonfriend',
+        onChange,
+        friendsReady: true,
+        total: 3,
+        rosterComplete: true,
+      },
+    });
+    expect(document.querySelector('header strong')?.textContent).toBe('非好友成员 3');
+    const trigger = document.querySelector<HTMLButtonElement>('.group-info-filter-button')!;
+    expect(trigger.hasAttribute('data-active')).toBe(true);
+    act(() => trigger.click());
+    const friendTab = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((btn) => btn.textContent === '好友')!;
+    act(() => friendTab.click());
+    expect(onChange).toHaveBeenCalledWith('friend');
   });
   it('群内字段排在联系人字段之前，排序菜单可关闭群主和管理员置顶', () => {
     const onSort = vi.fn();
@@ -506,16 +529,35 @@ describe('群资料面板', () => {
     expect(open).toHaveBeenCalledOnce();
     expect(open).toHaveBeenLastCalledWith(entry);
   });
-  it('群资料栏把打卡入口收进更多菜单，点击只打开页面，不直接写入', () => {
-    const open = vi.fn();
-    mountPanel(undefined, open);
-    const more = document.querySelector<HTMLButtonElement>('.weq-group-content-actions button')!;
-    expect(more.textContent).toBe('更多');
-    act(() => more.click());
-    const entry = document.querySelector<HTMLButtonElement>('[role="menuitem"][title="群打卡"]')!;
-    expect(entry.textContent).toBe('群打卡');
-    act(() => entry.click());
-    expect(open).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenLastCalledWith(more);
+  it('群侧栏直接平铺五个原生群内容入口，打卡点击只打开页面不直接写入', () => {
+    const openSign = vi.fn();
+    const openEvents = vi.fn();
+    mountPanel(undefined, openSign, {
+      onOpenEssence: vi.fn(),
+      onOpenAlbums: vi.fn(),
+      onOpenFiles: vi.fn(),
+      onOpenLuckyWord: vi.fn(),
+      onOpenGroupEvents: openEvents,
+    });
+    const buttons = [
+      ...document.querySelectorAll<HTMLButtonElement>('.weq-group-content-actions button'),
+    ];
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      '精华',
+      '相册',
+      '文件',
+      '打卡',
+      '幸运词',
+    ]);
+    act(() => buttons[3]!.click());
+    expect(openSign).toHaveBeenCalledOnce();
+    expect(openSign).toHaveBeenLastCalledWith(buttons[3]);
+
+    const card = document.querySelector<HTMLElement>('.weq-group-weq-card')!;
+    expect(card.textContent).toContain('群聊事件');
+    expect(card.textContent).not.toContain('WeQ');
+    expect(card.querySelector('[role="switch"]')).toBeNull();
+    act(() => card.querySelector<HTMLButtonElement>('.weq-group-weq-card-main')!.click());
+    expect(openEvents).toHaveBeenCalledOnce();
   });
 });

@@ -157,6 +157,7 @@ import {
 } from './qzone_detail';
 import { fetchQzoneRelated, fetchQzoneMemories } from './qzone_recall';
 import { getSpecialCare } from './special_care';
+import { setCustomDeviceName as requestSetCustomDeviceName } from '@weqbot/protocol';
 import { fetchVipInfo } from './vip_info';
 import type { VipInfo } from '../vip';
 import { QzoneMediaTypesService } from '../qzone_media_types';
@@ -168,6 +169,12 @@ import {
   type QzoneFriendPermission,
 } from './qzone_friend_permissions';
 import { getSelfDress, type SelfDress } from './self_dress';
+import {
+  fetchFriendLuckyWords,
+  fetchFriendLuckyWordCatalog,
+  equipFriendLuckyWord,
+  drawFriendLuckyWord,
+} from '@weqbot/protocol';
 import { getFriendMutualMark, type FriendMutualMark } from './friend_mutualmark';
 import { getDressRank, searchDress, type DressAppId, type DressMallItem } from './dress_mall';
 import {
@@ -204,6 +211,7 @@ const TI_DOMAIN = 'ti.qq.com';
 
 export class WebQueryService {
   private readonly creds: WebCredentialProvider;
+  private readonly uin: string;
   private readonly mediaTypes?: QzoneMediaTypesService;
   private readonly qzoneNameCache = new Map<string, { name: string; at: number }>();
   private archiveCapabilities?: {
@@ -225,6 +233,7 @@ export class WebQueryService {
     onSeedInvalidated?: (domain: string) => void,
     credentialOptions?: WebCredentialProviderOptions,
   ) {
+    this.uin = session.context.uin;
     this.creds = new WebCredentialProvider(
       nt,
       session.context.uin,
@@ -386,6 +395,16 @@ export class WebQueryService {
     return withRetry(this.creds, VIP_DOMAIN, (c) => getSelfDress(c));
   }
 
+  /** 设置自定义在线设备名称；写入不走换票重放，beforeSend 在 HTTP 发出前执行。 */
+  async setCustomDeviceName(
+    display: { description: string; modelShow: string },
+    beforeSend?: () => void,
+  ): Promise<void> {
+    const cred = await this.creds.forDomain(VIP_DOMAIN);
+    beforeSend?.();
+    await requestSetCustomDeviceName(cred, { ...display, uin: this.uin });
+  }
+
   /**
    * 查本账号的会员身份（VIP / SVIP / 大会员 + 年费 + 等级）。
    * 不是会员返回 null；票据失效抛 `WebAuthError`，由 withRetry 换票重试一次。
@@ -450,6 +469,26 @@ export class WebQueryService {
   /** 查 `targetUin` 与你之间的互动标识(任务进度/关系标识),按 ti.qq.com 域取 skey/pskey。 */
   async getFriendMutualMark(targetUin: string): Promise<FriendMutualMark> {
     return withRetry(this.creds, TI_DOMAIN, (c) => getFriendMutualMark(c, targetUin));
+  }
+
+  getFriendLuckyWords(friendUin: string) {
+    return withRetry(this.creds, TI_DOMAIN, (c) => fetchFriendLuckyWords(c, friendUin));
+  }
+
+  getFriendLuckyWordCatalog(friendUin: string) {
+    return withRetry(this.creds, TI_DOMAIN, (c) => fetchFriendLuckyWordCatalog(c, friendUin));
+  }
+
+  async equipFriendLuckyWord(friendUin: string, wordId: string, beforeSend: () => void) {
+    const cred = await this.creds.forDomain(TI_DOMAIN);
+    beforeSend();
+    await equipFriendLuckyWord(cred, friendUin, wordId);
+  }
+
+  async drawFriendLuckyWord(friendUin: string, beforeSend: () => void) {
+    const cred = await this.creds.forDomain(TI_DOMAIN);
+    beforeSend();
+    return drawFriendLuckyWord(cred, friendUin);
   }
 
   /** 装扮商城排行榜。 */

@@ -19,14 +19,15 @@ const data: Record<string, unknown> = {
     {
       id: 'fixture',
       name: '合成服务商',
-      models: [
-        {
-          id: 'fixture-model',
-          label: '合成模型',
-          capabilities: ['chat'],
-          reasoningEfforts: ['low', 'high'],
-        },
-      ],
+    },
+  ],
+  listAgentLabModels: [
+    {
+      id: 'fixture-model',
+      providerId: 'fixture',
+      label: '合成模型',
+      capabilities: ['chat'],
+      thinking: { mode: 'reasoning_effort', levels: ['low', 'high'] },
     },
   ],
   overview: {

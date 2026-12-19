@@ -103,6 +103,8 @@ it('输入状态与戳一戳均受统一通知开关约束，无序号与群聊�
     body: '测试联系人戳了戳你',
     private: false,
   };
+  expect(await api.notify(pokeNotice)).toBe(false);
+  f.policy.poke.system = true;
   expect(await api.notify(pokeNotice)).toBe(true);
   expect(f.notify).toHaveBeenCalledTimes(2);
   expect(f.notify.mock.calls[1]?.[0].body).toBe(pokeNotice.body);
@@ -235,4 +237,34 @@ it('代理提醒和落库后的提醒共用宿主去重，两端提交也只发�
     msgId: event.anchorId,
   });
   expect(await first.consume(binding)).toEqual(shownNotice);
+});
+
+it('会话摘要更新跳过群消息一次性去重，普通按序号的群提醒仍会被去重', async () => {
+  const api = createMessageNotificationsRouter(() => {}).createCaller({});
+  f.policy = normalizeNotificationEvents(undefined);
+  f.policy.groupMessage.system = true;
+  const base = {
+    ...binding,
+    messageId: 'digest:1',
+    anchorId: '7',
+    kind: 'group' as const,
+    conv: 'route-digest-group',
+    seq: '701',
+    title: '测试群 · 共 2 条新消息',
+    body: '正文',
+    reasons: ['groupMessage' as const],
+    private: false,
+    dismissKey: 'digest:key',
+    skipGroupClaim: true,
+  };
+  expect(await api.notify(base)).toBe(true);
+  expect(
+    await api.notify({ ...base, messageId: 'digest:2', title: '测试群 · 共 3 条新消息' }),
+  ).toBe(true);
+  expect(f.notify).toHaveBeenCalledTimes(2);
+
+  const { skipGroupClaim: _skip, dismissKey: _key, messageId: _id, ...normal } = base;
+  expect(await api.notify({ ...normal, messageId: 'normal:701' })).toBe(true);
+  expect(await api.notify({ ...normal, messageId: 'normal:701b' })).toBe(true);
+  expect(f.notify).toHaveBeenCalledTimes(3);
 });

@@ -148,12 +148,20 @@ it('公共请求层自动注入 reasoning_effort、支持 lowest 最低档并在
   vi.stubGlobal('fetch', calls);
 
   await requestApiJson(
-    { ...endpoint, reasoningEffort: 'lowest', reasoningEfforts: ['low', 'medium', 'high'] },
+    {
+      ...endpoint,
+      reasoningEffort: 'lowest',
+      thinking: { mode: 'reasoning_effort', levels: ['low', 'medium', 'high'] },
+    },
     '/chat/completions',
     { method: 'POST', body: JSON.stringify({ model: endpoint.model, messages: [] }) },
   );
   await requestApiJson(
-    { ...endpoint, reasoningEffort: 'lowest', reasoningEfforts: ['none', 'low', 'medium'] },
+    {
+      ...endpoint,
+      reasoningEffort: 'lowest',
+      thinking: { mode: 'reasoning_effort', levels: ['none', 'low', 'medium'] },
+    },
     '/chat/completions',
     { method: 'POST', body: JSON.stringify({ model: endpoint.model, messages: [] }) },
   );

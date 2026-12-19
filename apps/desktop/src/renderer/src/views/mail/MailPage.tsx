@@ -1335,14 +1335,21 @@ export function MailPage({
                     <h2 data-privacy-sensitive>{detail.subject || '无主题'}</h2>
                     <div data-privacy-sensitive>
                       <strong>{detail.sender.name || detail.sender.email}</strong>
-                      <span>{detail.sender.name ? detail.sender.email : ''}</span>
+                      {detail.sender.name &&
+                      detail.sender.name.trim().toLowerCase() !==
+                        detail.sender.email.trim().toLowerCase() ? (
+                        <span>{detail.sender.email}</span>
+                      ) : null}
                     </div>
-                    <AnimatedDetails data-privacy-sensitive>
-                      <summary>收件人：{addressText(detail.to) || selfEmail}</summary>
-                      <p>收件人：{addressText(detail.to) || selfEmail}</p>
-                      {detail.cc.length ? <p>抄送：{addressText(detail.cc)}</p> : null}
-                      {detail.bcc.length ? <p>密送：{addressText(detail.bcc)}</p> : null}
-                    </AnimatedDetails>
+                    {detail.cc.length || detail.bcc.length ? (
+                      <AnimatedDetails data-privacy-sensitive>
+                        <summary>收件人：{addressText(detail.to) || selfEmail}</summary>
+                        {detail.cc.length ? <p>抄送：{addressText(detail.cc)}</p> : null}
+                        {detail.bcc.length ? <p>密送：{addressText(detail.bcc)}</p> : null}
+                      </AnimatedDetails>
+                    ) : (
+                      <p data-privacy-sensitive>收件人：{addressText(detail.to) || selfEmail}</p>
+                    )}
                     <TimeLabel value={detail.time * 1000} />
                   </header>
                   {detail.thread ? (

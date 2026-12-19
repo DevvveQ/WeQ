@@ -23,6 +23,7 @@ import {
   SmilePlus,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import { MessageMenuFeedbackContext } from '../../lib/messageMenuFeedback';
 import { NumericText } from '../../components/NumericText';
@@ -86,6 +87,7 @@ type Props = {
   replyBlockedReason?: string | null;
   onRepeat?: (message: Message) => void;
   repeatBlockedReason?: string | null;
+  onCancelOutgoing?: (message: Message) => void;
   onRecall?: (message: Message) => void;
   recallBlockedReason?: string | null;
   onAddToComposition?: (message: Message) => void;
@@ -512,11 +514,6 @@ export function MessageContextMenu(props: Props) {
                     ) : null}
                   </div>
                   <div className="message-menu-slot">
-                    {media?.kind === 'pic' ? (
-                      <ImageQrMenuAction target={media} onClose={onClose} />
-                    ) : null}
-                  </div>
-                  <div className="message-menu-slot">
                     {['pic', 'emoji', 'mface'].includes(media?.kind ?? '')
                       ? props.favoriteEmojiAction
                       : null}
@@ -544,6 +541,12 @@ export function MessageContextMenu(props: Props) {
                   {render([action('details', '查看详情', <FileSearch {...icon} />, openDetails)])}
                   <div className="message-menu-slot">{props.intentAction}</div>
                   <div className="message-menu-slot">{props.translationAction}</div>
+                  {/* 二维码入口依赖异步本地探测，置于组尾避免显隐时把前面固定项整体挤位。 */}
+                  <div className="message-menu-slot">
+                    {media?.kind === 'pic' || (media?.kind === 'file' && media.url) ? (
+                      <ImageQrMenuAction target={media} onClose={onClose} />
+                    ) : null}
+                  </div>
                 </div>
                 <div className="message-menu-group" role="group" aria-label="群操作">
                   <div className="message-menu-slot">{props.essenceAction}</div>
@@ -551,15 +554,27 @@ export function MessageContextMenu(props: Props) {
                 </div>
                 <div className="message-menu-group" role="group" aria-label="撤回与删除">
                   {render([
-                    action(
-                      'recall',
-                      '撤回',
-                      <Undo2 {...icon} />,
-                      call(props.onRecall),
-                      props.recallBlockedReason,
-                      Boolean(props.onRecall),
-                      true,
-                    ),
+                    props.onCancelOutgoing
+                      ? action(
+                          'cancel-outgoing',
+                          state.message.outgoingUpload && state.message.optimistic === 'sent'
+                            ? '停止上传'
+                            : '取消发送',
+                          <X {...icon} />,
+                          call(props.onCancelOutgoing),
+                          null,
+                          true,
+                          true,
+                        )
+                      : action(
+                          'recall',
+                          '撤回',
+                          <Undo2 {...icon} />,
+                          call(props.onRecall),
+                          props.recallBlockedReason,
+                          Boolean(props.onRecall),
+                          true,
+                        ),
                     action(
                       'delete',
                       props.deleteLabel ?? '本地删除',

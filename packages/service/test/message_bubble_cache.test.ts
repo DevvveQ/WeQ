@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PNG } from 'pngjs';
@@ -7,6 +7,7 @@ import type { TrpcNative } from '@weqbot/protocol';
 import type { NtHelperBinding } from '@weq/native';
 import { DressSharedCache } from '../src/account/dress_shared_cache';
 import { BUBBLE_GEOMETRY_VERSION } from '../src/account/bubble_skin';
+import { clearDressSharedFiles } from '../src/bootstrap/storage_cleanup';
 import { buildZip } from '../src/common/zip';
 import { ninePatch } from './support/nine_patch';
 
@@ -186,6 +187,93 @@ it('旧动画包的独立配置优先，不在时用 ZIP 内配置纠正已缓�
       zoomPoint: [68, 56],
     });
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('同款气泡并发安装合并为一次下载，超限包直接拒装不反复重试', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-bubble-dedup-'));
+  const png = ninePatch(128, 112, [64, 72], [52, 60]);
+  const staticZip = buildZip([{ name: 'aio_user_bg_nor.9.png', data: png }]);
+  const fetch = vi.fn(async (url: string) => {
+    if (url.includes('/3002/'))
+      return new Response(null, {
+        status: 200,
+        headers: { 'content-length': String(64 * 1024 * 1024) },
+      });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return new Response(new Uint8Array(staticZip));
+  });
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const native = {
+      queryDressResourceUrl: (_kind: string, id: string, part: string) =>
+        part === 'static.zip' ? { url: `https://cdn.invalid/${id}/${part}` } : null,
+    } as NtHelperBinding;
+    const cacheA = new DressSharedCache({} as TrpcNative, native, dir, () => 0);
+    const cacheB = new DressSharedCache({} as TrpcNative, native, dir, () => 0);
+    const [a, b] = await Promise.all([cacheA.installBubble(3001), cacheB.installBubble(3001)]);
+    expect(a?.itemId).toBe(3001);
+    expect(b?.itemId).toBe(3001);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    expect(await cacheA.installBubble(3002)).toBeNull();
+    // 超过安全阀时不走 downloadUrlToFile 的 4 次重试。
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('清理共享装扮目录立即失效内存气泡，并阻止在途安装回填', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'weq-bubble-clear-'));
+  const png = ninePatch(128, 112, [64, 72], [52, 60]);
+  const staticZip = buildZip([{ name: 'aio_user_bg_nor.9.png', data: png }]);
+  let releaseDownload: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseDownload = done;
+        });
+        return new Response(new Uint8Array(staticZip));
+      }),
+    );
+  });
+  try {
+    mkdirSync(join(dir, 'bubbles'), { recursive: true });
+    writeFileSync(join(dir, 'bubbles/4001.png'), png);
+    writeFileSync(
+      join(dir, 'bubbles/4001.json'),
+      JSON.stringify({
+        slice: { left: 64, right: 56, top: 52, bottom: 52 },
+        imageSize: { w: 128, h: 112 },
+        textColor: '#516196',
+        geometryVersion: BUBBLE_GEOMETRY_VERSION,
+      }),
+    );
+    const native = {
+      queryDressResourceUrl: (_kind: string, id: string, part: string) =>
+        part === 'static.zip' ? { url: `https://cdn.invalid/${id}/${part}` } : null,
+    } as NtHelperBinding;
+    const cache = new DressSharedCache({} as TrpcNative, native, dir, () => 0);
+    await cache.prepareMessageRendering();
+    expect(cache.messageBubble(4001)).toBeDefined();
+
+    const installing = cache.installBubble(4002);
+    await started;
+    await clearDressSharedFiles(dir, true);
+    expect(cache.messageBubble(4001)).toBeUndefined();
+
+    releaseDownload?.();
+    expect(await installing).toBeNull();
+    expect(cache.messageBubble(4002)).toBeUndefined();
+    expect(existsSync(join(dir, 'bubbles/4002.json'))).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
     rmSync(dir, { recursive: true, force: true });
   }
 });

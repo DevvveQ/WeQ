@@ -16,17 +16,19 @@
 .weq-msg-dismiss-unsent {
   display: inline-flex;
   align-items: center;
+  box-sizing: border-box;
+  min-height: var(--weq-msg-chip-height, 22px);
   gap: 3px;
   padding: 1px 7px;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--weq-msg-chip-font-size, 11px);
   font-weight: 500;
-  line-height: 1.6;
+  line-height: var(--weq-msg-chip-line-height, 1.4);
   letter-spacing: 0.01em;
-  color: color-mix(in srgb, #e0a800 82%, var(--weq-fg-muted));
+  color: color-mix(in srgb, #b45309 86%, var(--weq-fg-primary));
   background: transparent;
-  border: 1px solid color-mix(in srgb, #e0a800 26%, transparent);
-  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, #d97706 28%, transparent);
+  border-radius: var(--weq-msg-status-radius, 6px);
   cursor: pointer;
   user-select: none;
 }

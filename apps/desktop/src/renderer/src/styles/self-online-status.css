@@ -138,12 +138,183 @@ html[data-density='compact'] .weq-contact-self-status-row {
 .weq-self-status-dialog .weq-field-options {
   font-size: inherit;
 }
+.weq-status-details {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 9px;
+  background: var(--weq-bg-elevated);
+}
+.weq-status-details-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--weq-fg-primary);
+}
+.weq-status-details-icon {
+  display: grid;
+  flex: 0 0 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, var(--weq-bg-surface));
+}
+.weq-self-status-form .weq-status-battery-number {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.weq-status-battery-number input {
+  width: 58px;
+}
+.weq-status-battery-range {
+  width: 100%;
+}
+.weq-status-charging {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--weq-border-subtle);
+}
+.weq-status-charging > span,
+.weq-status-weather-preview-text > span,
+.weq-status-weather-grid label > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.weq-status-weather-preview-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.weq-status-weather-preview-text > strong {
+  font-size: 14px;
+}
+.weq-status-weather-preview-text > span {
+  color: var(--weq-fg-secondary);
+}
+.weq-status-weather-preview-text svg {
+  flex-shrink: 0;
+}
+.weq-status-weather-degree {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.weq-status-weather-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.weq-status-weather-fetch {
+  align-self: end;
+  justify-content: center;
+  min-height: 30px;
+}
+.weq-status-details textarea.weq-qq-write-input {
+  min-height: 44px;
+}
+.weq-status-weather-error {
+  margin: 0;
+  color: var(--weq-fg-secondary);
+}
 .weq-self-status-form footer {
   display: flex;
   justify-content: flex-end;
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
+}
+.weq-status-pages {
+  display: flex;
+  padding: 3px;
+  gap: 4px;
+  margin-bottom: 12px;
+  background: var(--weq-bg-elevated);
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+}
+.weq-status-pages button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.weq-status-pages button:hover {
+  color: var(--weq-fg-primary);
+}
+.weq-status-pages button[aria-pressed='true'] {
+  background: var(--weq-bg-surface);
+  border-color: var(--weq-border-subtle);
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+  font-weight: 600;
+}
+.weq-status-pages button:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+}
+.weq-status-device .weq-status-details-preview {
+  padding: 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--weq-accent-effective) 7%, var(--weq-bg-surface));
+  overflow-wrap: anywhere;
+}
+.weq-status-device small {
+  display: block;
+  font-size: 11px;
+  color: var(--weq-fg-secondary);
+}
+.weq-status-device strong {
+  font-size: 14px;
+}
+.weq-modal.weq-status-window {
+  padding: 16px;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  font-size: 13px;
+  color: var(--weq-fg-primary);
+  background: var(--weq-bg-surface);
+  border-radius: 16px;
+}
+.weq-status-window header,
+.weq-status-window h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.weq-status-window header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.weq-status-window h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.weq-status-window h2 svg {
+  color: var(--weq-accent-ink, var(--weq-accent-effective));
+}
+.weq-status-window footer {
+  gap: 8px;
+}
+.weq-self-status-form [role='alert'] {
+  color: var(--weq-danger-ink, var(--weq-fg-secondary));
+  overflow-wrap: anywhere;
 }
 .weq-self-status-error {
   display: flex;
@@ -160,6 +331,11 @@ html[data-density='compact'] .weq-contact-self-status-row {
     min-height: 40px;
   }
   .weq-self-status-form .weq-qq-write-custom-line > :is(input, button) {
+    min-height: 40px;
+  }
+  .weq-status-details :is(.weq-qq-write-input, .weq-status-weather-fetch),
+  .weq-status-pages button,
+  .weq-status-device input.weq-qq-write-input {
     min-height: 40px;
   }
 }

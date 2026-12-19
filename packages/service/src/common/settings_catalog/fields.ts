@@ -83,15 +83,16 @@ export const APP_SETTING_FIELDS = (
     ['message-content', 'showMsgDecoration', 'message-bubble', '消息装饰'],
     ['message-content', 'showMessageBubble', 'message-bubble', '消息气泡'],
     ['message-content', 'showMessageFont', 'message-font', '消息字体'],
-    ['message-send-font', 'defaultMessageFont', 'default-message-font', '默认使用的字体'],
+    ['message-send-font', 'defaultMessageFont', 'default-message-font', '群聊默认使用的字体'],
     ['message-content', 'renderTextMarkdown', 'text-markdown', 'Markdown 文本'],
     ['message-content', 'linkPreview', 'link-preview', '链接预览'],
     ['chat-memory', 'chatImageCacheMiB', 'chat-image-cache', '图片预览内存预算'],
     ['chat-memory', 'chatMessagePrewarmMiB', 'chat-message-prewarm', '完整消息预热内存预算'],
     ['call-connection', 'callDisableP2P', 'call-p2p', '禁用 P2P'],
-    ['qzone-person', 'qzonePersonClickAction', 'qzone-person-click', '人物入口'],
+    ['qzone-person', 'qzonePersonClickAction', 'qzone-person-click', '点击他人昵称或头像时'],
     ['qzone-person', 'qzoneNamePriority', 'qzone-name-priority', '人物名称显示'],
-    ['qzone-forward', 'qzoneForwardQuotePrevious', 'qzone-forward', '引用上一人文案'],
+    ['ai-privacy-policy', 'aiPrivacy', 'ai-privacy-names', 'AI 隐私'],
+    ['qzone-forward', 'qzoneForwardQuotePrevious', 'qzone-forward', '转发时引用上一人文案'],
     ['qzone-pagination', 'qzonePagination', 'qzone-pagination', '在线翻页限速'],
     [
       'qzone-public-refresh',
@@ -99,7 +100,7 @@ export const APP_SETTING_FIELDS = (
       'qzone-public-refresh',
       '自动刷新冷却期',
     ],
-    ['realtime', 'realtimeEnabled', 'realtime-enabled', '数据库监听'],
+    ['realtime', 'realtimeEnabled', 'realtime-enabled', '启用数据库监听'],
     ['attach', 'qqCapabilityMode', 'auto-full-mode', 'QQ 能力档位'],
     ['attach', 'ptLoginCredentialsEnabled', 'pt-login-credentials', '低档位 pt_login 凭据'],
     ['qq-signing', 'qqSigningMode', 'qq-signing-mode', '签名方式'],
@@ -138,13 +139,19 @@ export const CLIENT_SETTING_FIELDS = (
     ['theme-font', 'specialNumberFont', 'special-number-font', '数字字体'],
     ['privacy-mode', 'privacyMode', 'privacy-mode', '隐私模式'],
     ['privacy-mode', 'capturePrivacy', 'privacy-menu-capture', '截图临时隐私模式'],
-    ['web-notifications', 'webNotifications', 'web-notifications', '网页通知'],
+    ['web-notifications', 'webNotifications', 'web-notifications', '浏览器通知授权'],
     ['toast', 'toastDirection', 'toast-direction', '横幅排列方向'],
     [
       'chat-image-preview',
       'autoDownloadPreviewOriginal',
       'auto-download-preview-original',
       '预览时自动获取原图',
+    ],
+    [
+      'chat-image-preview',
+      'autoDownloadPreviewOriginalMaxMiB',
+      'auto-download-preview-original-max-mib',
+      '自动获取原图大小上限',
     ],
     [
       'conversation-order',
@@ -172,6 +179,13 @@ export const CLIENT_SETTING_FIELDS = (
     ['quote-replies', 'swipeToQuote', 'swipe-to-quote', '左滑引用消息'],
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
     ['message-content', 'showEmptyMessages', 'show-empty-messages', '显示无正文消息'],
+    ['message-content', 'showReactionEvents', 'show-reaction-events', '显示他人表情回应动态'],
+    [
+      'message-content',
+      'showInputStatusEvents',
+      'show-input-status-events',
+      '显示私聊输入状态动态',
+    ],
     ['message-content', 'animateInlineFaces', 'animate-inline-faces', '播放小表情动画'],
     ['message-content', 'showGroupMemberName', 'group-message-name', '显示群消息发送者名称'],
     ['message-content', 'showGroupMemberLevel', 'group-message-level', '显示群成员等级'],
@@ -300,27 +314,27 @@ const INTENT_GROUPS = {
 } as const satisfies Partial<Record<SettingsResetCardId, readonly (keyof IntentSenseConfig)[]>>;
 const intentIdentities: Partial<Record<keyof IntentSenseConfig, readonly [string, string]>> = {
   enabled: ['intent-enabled', '启用意图感知'],
-  analysisMode: ['intent-mode', '分析模式'],
-  engine: ['intent-engine', '分析引擎'],
-  providerRef: ['intent-api-model', '分析模型'],
-  analysisReasoningEffort: ['intent-api-effort', '分析思考强度'],
+  analysisMode: ['intent-mode', '意图感知模式'],
+  engine: ['intent-engine', '意图感知运行方式'],
+  providerRef: ['intent-api-model', '意图感知 API 模型'],
+  analysisReasoningEffort: ['intent-api-effort', '意图感知思考强度'],
   persistentDisplay: ['intent-persistent-display', '常驻显示'],
   hoverDisplay: ['intent-hover-display', '悬停显示'],
   loadingAnimation: ['intent-loading-animation', '自动分析时显示胶囊动画'],
   analyzeAfterSelf: ['intent-after-self', '自己发送后分析'],
   suggestionsEnabled: ['suggestions-enabled', '启用推荐回复'],
-  suggestionMode: ['suggestions-mode', '推荐模式'],
-  suggestionProviderRef: ['suggestions-model', '推荐模型'],
-  suggestionReasoningEffort: ['suggestions-effort', '推荐思考强度'],
-  suggestAfterSelf: ['suggestions-after-self', '自己发送后推荐'],
+  suggestionMode: ['suggestions-mode', '推荐回复模式'],
+  suggestionProviderRef: ['suggestions-model', '推荐回复 API 模型'],
+  suggestionReasoningEffort: ['suggestions-effort', '推荐回复思考强度'],
+  suggestAfterSelf: ['suggestions-after-self', '自己发送后推荐回复'],
   suggestionFallbackEnabled: ['suggestions-fallback-enabled', '启用回退内容'],
   suggestionFallbackTexts: ['suggestions-fallback-texts', '回退内容列表'],
   profileEnabled: ['profile-enabled', '启用互动画像'],
-  profileMode: ['profile-mode', '画像模式'],
-  profileEngine: ['profile-engine', '画像引擎'],
-  profileProviderRef: ['profile-api-model', '画像模型'],
-  profileReasoningEffort: ['profile-api-effort', '画像思考强度'],
-  profileLocalModelId: ['profile-local-model', '画像本地模型'],
+  profileMode: ['profile-mode', '互动画像模式'],
+  profileEngine: ['profile-engine', '互动画像运行方式'],
+  profileProviderRef: ['profile-api-model', '互动画像 API 模型'],
+  profileReasoningEffort: ['profile-api-effort', '互动画像思考强度'],
+  profileLocalModelId: ['profile-local-model', '互动画像本地模型资源'],
 };
 export const INTENT_SETTING_FIELDS = Object.entries(INTENT_GROUPS).flatMap(([card, keys]) =>
   keys.map((key) => {
@@ -363,32 +377,55 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('app-lock', 'enabled', 'app-lock', '启用应用锁', 'runtime'),
   field('app-lock', 'method', 'unlock-method', '解锁方式', 'runtime'),
   field('message-content', 'autoTranscribe', 'auto-transcribe-voice', '语音自动转文字', 'runtime'),
-  field('typing', 'mode', 'typing-status', '隐藏正在输入状态', 'runtime'),
-  field('typing', 'selection', 'typing-status', '隐藏正在输入状态的会话选择', 'runtime', {
+  field('typing', 'mode', 'typing-status', '发送正在输入状态', 'runtime'),
+  field('typing', 'selection', 'typing-status', '发送正在输入状态的会话选择', 'runtime', {
     scope: '当前账号',
   }),
-  field('call-content', 'mode', 'call-mode', '录制内容', 'runtime'),
-  field('call-content', 'systemAudio', 'call-system-audio', '电脑声音', 'runtime', {
+  field('call-content', 'mode', 'call-mode', '录音来源', 'runtime'),
+  field('call-content', 'systemAudio', 'call-system-audio', '同时录电脑声音', 'runtime', {
     remoteUnsupported: true,
   }),
   field('call-directory', 'dir', 'call-directory', '通话录音目录', 'runtime', { directory: true }),
   field('call-trace', 'udpTrace', 'call-udp-trace', '记录 UDP 流量', 'runtime'),
   field('api-default', 'model', 'llm-default-model', '默认聊天模型', 'runtime'),
   field('api-default', 'vision-model', 'llm-default-vision-model', '默认视觉模型', 'runtime'),
+  field('api-default', 'vision-effort', 'llm-default-vision-effort', '图片解读思考强度', 'runtime'),
   field('api-default', 'embedding-model', 'llm-default-embedding-model', '默认向量模型', 'runtime'),
   field('api-default', 'context-window', 'llm-default-context-window', '默认上下文窗口', 'runtime'),
   field('api-default', 'max-output', 'llm-default-max-output', '默认最大输出', 'runtime'),
+  field(
+    'group-events-model',
+    'textProviderRef',
+    'group-events-text-model',
+    '群聊事件文本模型',
+    'runtime',
+  ),
+  field(
+    'group-events-model',
+    'imageProviderId',
+    'group-events-image-model',
+    '群聊事件生图模型',
+    'runtime',
+  ),
+  field('group-events-model', 'comicStyle', 'group-events-style', '默认漫画风格', 'runtime'),
+  field(
+    'group-events-model',
+    'customStylePrompt',
+    'group-events-custom-style',
+    '自定义漫画风格描述',
+    'runtime',
+  ),
   field('assistant-config', 'config', 'weq-assistant-default-model', '助手生成与执行', 'runtime'),
   field('assistant-images', 'mode', 'ai-images-assistant', '图片处理偏好', 'runtime'),
   field('intent-basic', 'imageMode', 'ai-images-intent', '图片处理偏好', 'runtime'),
-  field('intent-basic', 'localResource', 'intent-model-resources', '本地意图模型资源', 'runtime'),
+  field('intent-basic', 'localResource', 'intent-model-resources', '意图模型资源', 'runtime'),
   field('suggestion-basic', 'imageMode', 'ai-images-suggestions', '图片处理偏好', 'runtime'),
   field('profile-basic', 'imageMode', 'ai-images-profile', '图片处理偏好', 'runtime'),
   field('performance-recording', 'mode', 'performance-monitor', '性能记录档位', 'runtime'),
   field('logs', 'nativeDebug', 'native-debug-log', '原生调试日志', 'runtime', { scope: '此设备' }),
   field('voice-online', 'priority', 'voice-recognition-priority', '语音转写优先使用', 'runtime'),
   field('ocr-online', 'priority', 'ocr-recognition-priority', '图片文字识别优先使用', 'runtime'),
-  field('voice-online', 'concurrency', 'voice-online-concurrency', '转录并发', 'runtime'),
+  field('voice-online', 'concurrency', 'voice-online-concurrency', '转写并发', 'runtime'),
   field('ocr-online', 'concurrency', 'ocr-online-concurrency', '识别并发', 'runtime'),
   field('ocr-online', 'prefilter', 'ocr-prefilter-enabled', 'OCR 前先筛图', 'runtime'),
   field(
@@ -417,7 +454,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('auto-enter', 'account', 'auto-enter-account', '默认进入账号', 'runtime'),
   field('data-saver', 'temporary', 'data-saver', '临时省流量设置', 'runtime'),
   field('data-saver', 'preferences', 'data-saver', '省流量模式与行为', 'runtime'),
-  field('rkey', 'enabled', 'external-rkey', '外部 RKEY 启用目标', 'runtime'),
+  field('rkey', 'enabled', 'external-rkey', '外部 rKey 服务器', 'runtime'),
   field('mcp', 'enabled', 'mcp-enabled', 'MCP 服务', 'runtime', { stopsService: true }),
   // OneBot 配置按账号存，重置的是当前账号那一份（见 settings_reset）。
   field('onebot', 'config', 'onebot-config', 'OneBot 网络连接', 'runtime', {
@@ -448,8 +485,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
     desktopOnly: true,
   }),
   field('navigation-badges', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
-  field('mail', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
-  field('mail', 'poll-interval', 'mail-poll-interval', '邮箱查询间隔', 'runtime'),
+  field('mail', 'poll-interval', 'mail-poll-interval', '邮件查询间隔', 'runtime'),
   ...SCOPED_NOTIFICATION_EVENTS.map((event) =>
     field(
       'notification-scopes',
@@ -458,10 +494,12 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
         ? 'recall-notifications'
         : event === 'poke'
           ? 'poke-notifications'
-          : event === 'inputStatus'
-            ? 'input-status-notifications'
-            : `notification-${event}`,
-      `${NOTIFICATION_LABELS[event]}提醒会话`,
+          : event === 'reaction'
+            ? 'reaction-notifications'
+            : event === 'inputStatus'
+              ? 'input-status-notifications'
+              : `notification-${event}`,
+      event === 'recall' ? '撤回提醒会话范围' : `${NOTIFICATION_LABELS[event]}提醒会话`,
       'runtime',
       {
         scope: '当前账号',
@@ -473,14 +511,6 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('recall-scope', 'targets', 'anti-recall', '防撤回会话选择', 'runtime', {
     scope: '当前账号',
   }),
-  field(
-    'recall-notifications',
-    'notify-targets',
-    'recall-notifications',
-    '撤回通知会话选择',
-    'runtime',
-    { scope: '当前账号' },
-  ),
   field('external-chatpic', 'enabled', 'external-chatpic', '外部安卓图片缓存', 'runtime'),
   field('external-chatpic', 'dir', 'external-chatpic', '外部安卓图片目录', 'runtime', {
     directory: true,

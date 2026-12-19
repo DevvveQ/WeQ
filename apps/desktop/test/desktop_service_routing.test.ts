@@ -1022,3 +1022,234 @@ it('多账号令牌在仅有一个已打开窗口时自动选中该账号，静�
     worker.close();
   }
 });
+
+it('MCP 401 区分缺少/格式错误的 Authorization 与未知令牌，并带机器可读原因', async () => {
+  const worker = await fixture();
+  const token = 'c'.repeat(64);
+  const gateway = new DesktopMcpGateway(worker.routes, (id) =>
+    id === mcpCredentialId(token) ? ['101'] : undefined,
+  );
+  await gateway.configure({ port: 0, token });
+  const url = `http://127.0.0.1:${gateway.boundPort}/mcp`;
+  const body = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'auth-fixture', version: '1' },
+    },
+  });
+  const post = (authorization?: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        ...(authorization === undefined ? {} : { Authorization: authorization }),
+      },
+      body,
+    });
+  try {
+    for (const [authorization, reason, text] of [
+      [undefined, 'auth_header_missing', 'Authorization'],
+      ['', 'auth_header_missing', 'Authorization'],
+      ['Bearer short', 'auth_header_invalid', 'Bearer <MCP 令牌>'],
+      ['not-bearer', 'auth_header_invalid', 'Bearer <MCP 令牌>'],
+      [`Bearer ${'d'.repeat(64)}`, 'token_unknown', '令牌'],
+    ] as const) {
+      const response = await post(authorization);
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toBe('Bearer');
+      const error = (await response.json()).error as {
+        message: string;
+        data?: { reason?: string };
+      };
+      expect(error.data?.reason).toBe(reason);
+      expect(error.message).toContain(text);
+    }
+    expect((await post(`Bearer ${token}`)).status).toBe(200);
+  } finally {
+    await gateway.stop();
+    worker.close();
+  }
+});
+
+it('MCP 会话满额时淘汰最久未活动者，空闲超过 TTL 自动回收', async () => {
+  const worker = await fixture();
+  const tokens = ['c', 'd', 'e'].map((char) => char.repeat(64));
+  const credentials = new Map(tokens.map((token) => [mcpCredentialId(token), ['101']] as const));
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  const gateway = new DesktopMcpGateway(
+    worker.routes,
+    (credential) => credentials.get(credential),
+    undefined,
+    { sessionTtlMs: 60_000, maxSessions: 2, maxSessionsPerCredential: 1 },
+  );
+  await gateway.configure({ port: 0, token: tokens[0]! });
+  const url = `http://127.0.0.1:${gateway.boundPort}/mcp`;
+  const initializeBody = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'session-limit-fixture', version: '1' },
+    },
+  });
+  const initialize = async (token: string): Promise<string> => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: initializeBody,
+    });
+    expect(response.status).toBe(200);
+    const sessionId = response.headers.get('mcp-session-id');
+    expect(sessionId).toBeTruthy();
+    await response.text();
+    return sessionId!;
+  };
+  const ping = (token: string, sessionId: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'Mcp-Session-Id': sessionId,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+  const internals = gateway as unknown as {
+    sessions: Map<string, { inFlightPosts: number }>;
+  };
+  try {
+    const a = await initialize(tokens[0]!);
+    now.mockReturnValue(1_800_000_000_000 + 1_000);
+    const b = await initialize(tokens[1]!);
+    now.mockReturnValue(1_800_000_000_000 + 2_000);
+    const c = await initialize(tokens[2]!);
+    expect(internals.sessions.size).toBe(2);
+
+    const aExpired = await ping(tokens[0]!, a);
+    expect(aExpired.status).toBe(404);
+    expect(((await aExpired.json()) as { error: { data: { code: string } } }).error.data.code).toBe(
+      'MCP_SESSION_EXPIRED',
+    );
+    expect((await ping(tokens[1]!, b)).status).toBe(200);
+    expect((await ping(tokens[2]!, c)).status).toBe(200);
+
+    now.mockReturnValue(1_800_000_000_000 + 2_000 + 60_001);
+    const d = await initialize(tokens[0]!);
+    expect(internals.sessions.size).toBe(1);
+    expect((await ping(tokens[1]!, b)).status).toBe(404);
+    expect((await ping(tokens[2]!, c)).status).toBe(404);
+    expect((await ping(tokens[0]!, d)).status).toBe(200);
+  } finally {
+    now.mockRestore();
+    await gateway.stop();
+    worker.close();
+  }
+});
+
+it('MCP 令牌限额先于全局上限，所有会话都在处理请求时返回 MCP_SESSION_LIMIT', async () => {
+  const worker = await fixture();
+  const tokens = ['c', 'd', 'e'].map((char) => char.repeat(64));
+  const credentials = new Map(tokens.map((token) => [mcpCredentialId(token), ['101']] as const));
+  const gateway = new DesktopMcpGateway(
+    worker.routes,
+    (credential) => credentials.get(credential),
+    undefined,
+    { sessionTtlMs: 60_000, maxSessions: 2, maxSessionsPerCredential: 1 },
+  );
+  await gateway.configure({ port: 0, token: tokens[0]! });
+  const url = `http://127.0.0.1:${gateway.boundPort}/mcp`;
+  const initializeBody = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'session-limit-fixture', version: '1' },
+    },
+  });
+  const postInitialize = (token: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: initializeBody,
+    });
+  const initialize = async (token: string): Promise<string> => {
+    const response = await postInitialize(token);
+    expect(response.status).toBe(200);
+    const sessionId = response.headers.get('mcp-session-id');
+    expect(sessionId).toBeTruthy();
+    await response.text();
+    return sessionId!;
+  };
+  const ping = (token: string, sessionId: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'Mcp-Session-Id': sessionId,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+  const internals = gateway as unknown as {
+    sessions: Map<string, { inFlightPosts: number }>;
+  };
+  try {
+    const a = await initialize(tokens[0]!);
+    internals.sessions.get(a)!.inFlightPosts = 1;
+    const ownLimited = await postInitialize(tokens[0]!);
+    expect(ownLimited.status).toBe(429);
+    const ownError = (await ownLimited.json()) as {
+      error: { message: string; data?: Record<string, unknown> };
+    };
+    expect(ownError.error.data).toMatchObject({
+      code: 'MCP_SESSION_LIMIT',
+      scope: 'credential',
+      limit: 1,
+    });
+    expect(ownError.error.message).toContain('关闭闲置的 MCP 客户端');
+
+    const b = await initialize(tokens[1]!);
+    expect(internals.sessions.size).toBe(2);
+    internals.sessions.get(b)!.inFlightPosts = 1;
+    const gatewayLimited = await postInitialize(tokens[2]!);
+    expect(gatewayLimited.status).toBe(429);
+    const gatewayError = (await gatewayLimited.json()) as {
+      error: { message: string; data?: Record<string, unknown> };
+    };
+    expect(gatewayError.error.data).toMatchObject({
+      code: 'MCP_SESSION_LIMIT',
+      scope: 'gateway',
+      limit: 2,
+    });
+    expect(internals.sessions.size).toBe(2);
+
+    for (const session of internals.sessions.values()) session.inFlightPosts = 0;
+    const c = await initialize(tokens[2]!);
+    expect(internals.sessions.size).toBe(2);
+    expect((await ping(tokens[0]!, a)).status).toBe(404);
+    expect((await ping(tokens[1]!, b)).status).toBe(200);
+    expect((await ping(tokens[2]!, c)).status).toBe(200);
+  } finally {
+    await gateway.stop();
+    worker.close();
+  }
+});

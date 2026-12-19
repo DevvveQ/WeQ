@@ -14,6 +14,7 @@ import { OperationError } from '@weq/service';
 import { z } from 'zod/v3';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
+import { outgoingGuard, outgoingProcedure } from '../outgoing_receipts';
 import { requireQqOnlineForAlbum } from '../../account_resource_exports';
 
 /** 梗图 CDN 白名单：只认这个前缀，杜绝把任意 URL 交给发送链路。 */
@@ -62,7 +63,7 @@ export const memeSuggestRouter = router({
    * `source` 直接给 CDN URL：协议层 `readMediaSource` 对 http(s) URL 有界下载，
    * 主进程不必把图片读进内存，也不需要在本地落盘。
    */
-  send: procedure
+  send: outgoingProcedure
     .input(
       z.object({
         peerType: z.enum(['c2c', 'group']),
@@ -82,6 +83,10 @@ export const memeSuggestRouter = router({
         targetId: input.targetId,
         ...(input.tempGroupCode !== undefined ? { tempGroupCode: input.tempGroupCode } : {}),
         kind: 'image',
+        beforeSend: (command?: string) => {
+          outgoingGuard(input.outgoingId)(command);
+          if (requireServices() !== services) throw new Error('账号已切换，未继续发送。');
+        },
         source: url,
         subType: 1,
         summary: '[动画表情]',

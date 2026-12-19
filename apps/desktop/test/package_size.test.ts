@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-ast';
 import { describe, expect, it, vi } from 'vitest';
 
 // `trimDesktopPackage` 在签名前会校验包内的 remote-network 辅助程序（发布期

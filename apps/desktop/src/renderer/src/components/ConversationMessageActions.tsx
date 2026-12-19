@@ -1,11 +1,11 @@
 import {
   BarChart3,
   Bug,
+  Clapperboard,
   CirclePlus,
   Ellipsis,
   ListFilter,
   ListRestart,
-  Keyboard,
   ListX,
   MessageSquareText,
   MoreHorizontal,
@@ -27,6 +27,7 @@ import {
 } from '../lib/conversationActions';
 import { ConversationDirectoryContext } from '../lib/conversationDirectory';
 import { ContactWorkspaceNavigationContext, contactPortraitTarget } from '../lib/profileNavigation';
+import { GroupResourceNavigationContext } from '../lib/conversationSettingsNavigation';
 import { displayUserName } from '../im-template/template/user';
 import { useRequestContentExport } from '../state/contentSelection.shared';
 import { useTabActive } from './RetainedTabs.shared';
@@ -34,6 +35,7 @@ import { ConversationActionsMenu, type ConversationMenuAction } from './Conversa
 import { useRemoteShellAvailable } from './RemoteShellMenus.shared';
 import '../styles/conversation-actions.css';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
+import { trpc } from '../trpc/client';
 
 const ExportIcon = FEATURE_ICONS.export;
 const BackfillIcon = FEATURE_ICONS.backfill;
@@ -41,7 +43,6 @@ const BackfillIcon = FEATURE_ICONS.backfill;
 export function ConversationMessageActions({
   conversation,
   onRoaming,
-  onInputHistory,
   onDeleted,
   onRecalled,
   onAdd,
@@ -55,10 +56,10 @@ export function ConversationMessageActions({
   settingsLabel = '会话设置',
   onBug,
   bugOnline = false,
+  onGroupEvents,
 }: {
   conversation: Conversation;
   onRoaming?: (conversation: Conversation) => void;
-  onInputHistory?: () => void;
   onDeleted?: (conversation: Conversation) => void;
   onRecalled?: (conversation: Conversation) => void;
   onAdd?: (conversation: Conversation) => void;
@@ -72,9 +73,11 @@ export function ConversationMessageActions({
   settingsLabel?: string;
   onBug?: () => void;
   bugOnline?: boolean;
+  onGroupEvents?: () => void;
 }) {
   const directory = useContext(ConversationDirectoryContext);
   const openWorkspace = useContext(ContactWorkspaceNavigationContext);
+  const openResource = useContext(GroupResourceNavigationContext);
   const requestExport = useRequestContentExport();
   const sourceLabel = conversationSourceLabel(conversation);
   const generated = Boolean(sourceLabel);
@@ -84,6 +87,14 @@ export function ConversationMessageActions({
     compact && showPortrait && conversation.type === 'direct' ? conversation.otherUser : null;
   const active = useTabActive();
   const remoteShell = useRemoteShellAvailable();
+  // 群聊事件入口只在群聊、非虚拟会话且传入打开回调时查询；测试桩未提供该路由时静默隐藏。
+  const groupEventsState = trpc.account.groupEvents?.getGroupSettings?.useQuery(
+    { groupId: conversation.type === 'group' ? conversation.id : '' },
+    {
+      enabled: active && !generated && conversation.type === 'group' && Boolean(onGroupEvents),
+      refetchOnWindowFocus: false,
+    },
+  );
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [menu, setMenu] = useState<{
     anchor: HTMLButtonElement;
@@ -108,12 +119,6 @@ export function ConversationMessageActions({
     ...(onDeleted && !generated
       ? [{ label: '已删除消息', icon: <ListX size={16} />, action: () => onDeleted(conversation) }]
       : []),
-    ...(onInputHistory &&
-    !generated &&
-    conversation.type === 'direct' &&
-    conversation.id.startsWith('u_')
-      ? [{ label: '输入状态记录', icon: <Keyboard size={16} />, action: onInputHistory }]
-      : []),
     ...(dismissJumpActions?.map(({ label, action }) => ({
       label,
       icon: <X size={16} />,
@@ -133,6 +138,14 @@ export function ConversationMessageActions({
         ]
       : []),
   ];
+  const peer =
+    conversation.type === 'direct' && !generated && conversation.id.startsWith('u_')
+      ? conversation.otherUser
+      : null;
+  const luckyPeer =
+    peer && !(peer.friendshipKnown && !peer.isFriend) && /^[1-9]\d{4,11}$/.test(peer.identityValue)
+      ? peer
+      : null;
   const tools: ConversationMenuAction[] = [
     ...(target && onRoaming && !generated
       ? [
@@ -143,12 +156,39 @@ export function ConversationMessageActions({
           },
         ]
       : []),
+    ...(luckyPeer
+      ? [
+          {
+            label: '幸运词',
+            icon: <Sparkles size={16} />,
+            action: () => {
+              openResource?.({
+                kind: 'friend-lucky-word',
+                groupCode: luckyPeer.identityValue,
+                groupName: displayUserName(luckyPeer),
+              });
+            },
+          },
+        ]
+      : []),
     ...(!generated && directory?.onAnalyze && conversationAnalysisTarget(conversation)
       ? [
           {
             label: '会话分析',
             icon: <BarChart3 size={16} />,
             action: () => directory?.onAnalyze?.(conversation),
+          },
+        ]
+      : []),
+    ...(conversation.type === 'group' &&
+    !generated &&
+    onGroupEvents &&
+    groupEventsState?.data?.settings.enabled
+      ? [
+          {
+            label: '群聊事件分析',
+            icon: <Clapperboard size={16} />,
+            action: onGroupEvents,
           },
         ]
       : []),

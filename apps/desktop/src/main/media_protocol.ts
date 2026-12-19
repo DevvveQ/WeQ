@@ -50,19 +50,19 @@ import { flashCoverResponse } from './flash_cover';
 import { avatarResponse } from './avatar_response';
 import { aiImageAssetPath } from './ai_images';
 import { viewerMedia } from './export_viewer';
-import { fileResponse as streamFile, mediaDownloadName } from './file_response';
+import { fileResponse as streamFile, mediaDownloadName, mimeOf } from './file_response';
 import { withCors } from './protocol_response';
 import { decorationImageResponse } from './decoration_image_response';
 import { chatImageResponse } from './chat_image_response';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  PRIVATE_VIDEO_RKEY_TYPE,
-  GROUP_VIDEO_RKEY_TYPE,
   PRIVATE_PTT_RKEY_TYPE,
   GROUP_PTT_RKEY_TYPE,
   managedMediaDownload as downloadUrlToFile,
+  sniffImageExt,
   resolveChatpicFile,
   developmentDressToolsEnabled,
   mediaSignature,
@@ -73,28 +73,32 @@ import {
   type MediaElement,
 } from '@weq/service';
 import { getAppContext, type AccountServices } from './context/app_context';
+import { onAccountClosing } from './context/account_runtime';
 import { autoOcrController } from './ocr/auto_ocr';
 import { fullModeAllowed } from './context/full_mode';
 import { resolveResource } from './resource';
 import { redPackSkinField, resourceSkinCover } from './redpack_catalog';
 import { CallRecordingStore, recordingsRootFor } from './call_recording_store';
 import { videoPreviewResponse } from './video_preview_response';
+import { discardVideoAssemblies } from './video_preview_assembly';
 import { videoPreviewSource } from './video_preview_source';
 import {
   elementFileMeta,
   resolveRecordedChatFile,
   resolveSavedMediaFile,
 } from './message_media_local';
-import { isMovFileName } from '@weq/service/message-filter';
+import { isMovFileName, isChatImageFileCandidate } from '@weq/service/message-filter';
+import { cachedChatFileThumbnail, chatFileThumbnailCacheIdentity } from './chat_file_thumbnail';
 import { taskMessageSourceInput } from './task_message_source';
 import { observeDownload, transferIdInput } from './ipc/routers/transfer_progress';
 
-/** rkey types accepted when downloading the video COVER (thumb only; the
- *  original mp4 now goes through OIDB). ptt tries rkey first and falls back
- *  to OIDB when the local Ptt file is missing. */
-const VIDEO_RKEY_TYPES = [PRIVATE_VIDEO_RKEY_TYPE, GROUP_VIDEO_RKEY_TYPE];
+/** rkey types accepted when downloading voice; ptt tries rkey first and falls
+ *  back to OIDB when the local Ptt file is missing. */
 const PTT_RKEY_TYPES = [PRIVATE_PTT_RKEY_TYPE, GROUP_PTT_RKEY_TYPE];
 const mediaBinding = new AsyncLocalStorage<() => void>();
+onAccountClosing(() => {
+  void discardVideoAssemblies();
+});
 
 /** Stable cache path for an OIDB-downloaded original by its fileToken. */
 function oidbCachePath(cacheDir: string, token: string, ext: string): string {
@@ -224,6 +228,8 @@ export async function findMediaElement(
   mediaBinding.getStore()?.();
   const services = getAppContext().services;
   if (!services) return null;
+  const matchesToken = (el: { fileToken?: string; videoToken?: string }): boolean =>
+    el.fileToken === token || (kind === 'video' && el.videoToken === token);
   if (fwdMsgId || fwdKind || fwdResId) {
     if (/^[1-9]\d{0,19}$/.test(msgId) && (token || /^\d{1,20}$/.test(fwdMsgId))) {
       const el = (await services.msgs
@@ -236,7 +242,8 @@ export async function findMediaElement(
         )
         .catch(() => null)) as MediaElement | null;
       mediaBinding.getStore()?.();
-      if (el && (!token || token === el.fileToken)) return { element: el, conv: null };
+      if (el && (!token || matchesToken(el as { fileToken?: string; videoToken?: string })))
+        return { element: el, conv: null };
     }
     const cached =
       fwdResId && token
@@ -261,7 +268,10 @@ export async function findMediaElement(
       (e.kind === kind || (kind === 'video' && e.kind === 'bubbleVideo')) &&
       (fileName === undefined || (e as { fileName?: string }).fileName === fileName),
   );
-  const el = matches.find((e) => (e as { fileToken?: string }).fileToken === token) ?? matches[0];
+  const el =
+    matches.find((e) =>
+      matchesToken(e as unknown as { fileToken?: string; videoToken?: string }),
+    ) ?? matches[0];
   if (!el) return null;
   return { element: el as unknown as MediaElement, conv: raw.kind };
 }
@@ -315,6 +325,83 @@ function fileResponse(path: string): Promise<Response> {
 /** 按内容寻址或只读不变的本地媒体（如商城表情、收藏表情），允许各端强缓存并在过期后 304 复验。 */
 function cachedMediaFileResponse(path: string): Promise<Response> {
   return streamFile(path, currentRequest.getStore(), { maxAge: 86400, private: true });
+}
+
+const MAX_FILE_IMAGE_PREVIEW_BYTES = 32 * 1024 * 1024;
+
+function deferredMediaResponse(): Response {
+  return new Response('省流量模式：点击加载', {
+    status: 409,
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-WeQ-Media-State': 'deferred',
+      'Access-Control-Expose-Headers': 'X-WeQ-Media-State',
+    },
+  });
+}
+
+async function detectFileImageMime(
+  handle: Awaited<ReturnType<typeof open>>,
+): Promise<string | null> {
+  const head = Buffer.alloc(32);
+  const { bytesRead } = await handle.read(head, 0, head.length, 0);
+  const sample = head.subarray(0, bytesRead);
+  const image = sniffImageExt(sample);
+  if (image) return mimeOf(`image${image}`);
+  if (bytesRead >= 12 && sample.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = sample.toString('ascii', 8, 12);
+    if (brand === 'avif' || brand === 'avis') return 'image/avif';
+    if (['heic', 'heix', 'hevc', 'hevx'].includes(brand)) return 'image/heic';
+    if (brand === 'mif1' || brand === 'msf1') return 'image/heif';
+  }
+  return null;
+}
+
+async function fileImageOriginalResponse(path: string, request: Request): Promise<Response | null> {
+  const handle = await open(path, 'r').catch(() => null);
+  if (!handle) return null;
+  let transferred = false;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_FILE_IMAGE_PREVIEW_BYTES) return null;
+    const type = await detectFileImageMime(handle);
+    if (!type?.startsWith('image/') || type === 'image/svg+xml') return null;
+    const { Readable } = await import('node:stream');
+    // 复用同一文件描述符完成大小、魔数校验与流式读取，避免校验后路径被替换。
+    const rangeHeader = request.headers.get('range');
+    const match = rangeHeader ? /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim()) : null;
+    const start = match ? Number(match[1]) : 0;
+    const end =
+      match && match[2] !== '' ? Math.min(Number(match[2]), info.size - 1) : info.size - 1;
+    if (
+      match &&
+      (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= info.size)
+    )
+      return null;
+    const stream = handle.createReadStream({
+      start,
+      end,
+      autoClose: true,
+    });
+    transferred = true;
+    const headers = new Headers({
+      'Content-Type': type,
+      'Content-Length': String(end - start + 1),
+      'Accept-Ranges': 'bytes',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'no-store',
+    });
+    if (match) headers.set('Content-Range', `bytes ${start}-${end}/${info.size}`);
+    return new Response(Readable.toWeb(stream) as ReadableStream, {
+      status: match ? 206 : 200,
+      headers,
+    });
+  } catch {
+    return null;
+  } finally {
+    if (!transferred) await handle.close().catch(() => {});
+  }
 }
 
 function movPlaybackResponse(response: Response): Response {
@@ -882,7 +969,8 @@ export async function handleMediaRequest(
         ? 'interactive'
         : (kind === 'avatar' && query.get('v') === 'small') ||
             (kind === 'pic' && query.get('v') === 'thumb') ||
-            (kind === 'video' && query.get('v') === 'thumb')
+            (kind === 'video' && query.get('v') === 'thumb') ||
+            kind === 'filethumb'
           ? 'thumbnail'
           : 'prefetch';
     const serve = () =>
@@ -898,7 +986,13 @@ export async function handleMediaRequest(
                 ? 'video-cover'
                 : kind === 'mface' || (kind === 'pic' && query.get('recv') === '1')
                   ? 'emoji'
-                  : kind === 'pic'
+                  : kind === 'pic' ||
+                      kind === 'filethumb' ||
+                      (kind === 'file' &&
+                        isChatImageFileCandidate({
+                          type: 'file',
+                          data: { fileName: query.get('name') ?? '' },
+                        }))
                     ? 'image'
                     : kind.startsWith('dress') || kind === 'qqshow' || kind === 'redbag'
                       ? 'dress'
@@ -1200,21 +1294,16 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               : picType === 'emoji'
                 ? cachedMediaFileResponse(path)
                 : fileResponse(path);
-          if (deferred)
-            return new Response('省流量模式：点击加载', {
-              status: 409,
-              headers: {
-                'Cache-Control': 'no-store',
-                'X-WeQ-Media-State': 'deferred',
-                'Access-Control-Expose-Headers': 'X-WeQ-Media-State',
-              },
-            });
+          if (deferred) return deferredMediaResponse();
           return path ? await respond(path) : notFound('pic not found');
         }
         case 'file':
         case 'video': {
           const attachment = kind === 'file';
-          if (attachment && !isMovFileName(name)) return notFound('unsupported file preview');
+          const imageFile =
+            attachment && isChatImageFileCandidate({ type: 'file', data: { fileName: name } });
+          if (attachment && !isMovFileName(name) && !imageFile)
+            return notFound('unsupported file preview');
           // ?v=thumb → cover image (rkey is fine for covers); otherwise →
           // original mp4, completed via OIDB (rkey doesn't work for video
           // originals, so it's intentionally not attempted).
@@ -1228,12 +1317,101 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               if (thumb) return fileResponse(thumb);
             }
             if (!token) return notFound('video cover not found');
-            const dl = await services.mediaDownload.download(token, {
-              ext: '.jpg',
-              rkeyTypes: VIDEO_RKEY_TYPES,
-            });
-            mediaBinding.getStore()?.();
-            return dl ? fileResponse(dl) : notFound('video cover not found');
+            const coverMsgId = q.get('msgId') ?? '';
+            const coverConv = q.get('conv') ?? '';
+            const coverPeerUid = q.get('peerUid') ?? '';
+            const coverFwdMsgId = q.get('fwdMsgId') ?? '';
+            const coverFwdKind = forwardCacheKindInput.safeParse(q.get('fwdKind')).data;
+            const coverFwdResId = q.get('fwdResId') ?? undefined;
+            const coverGroupId = Number(coverConv) || 0;
+            const accountServices = services;
+            const configId = accountServices.accountConfig?.getRecord()?.configId;
+            const checkCover = () => {
+              request.signal.throwIfAborted();
+              mediaBinding.getStore()?.();
+              if (
+                getAppContext().services !== accountServices ||
+                accountServices.accountConfig?.getRecord()?.configId !== configId
+              )
+                throw new Error('账号数据源已切换');
+            };
+            checkCover();
+            const boot = getAppContext().bootstrap;
+            if (!boot) return notFound('video cover cache unavailable');
+            const coverCacheDir = join(boot.userConfig.cacheDir('media'), 'video-cover');
+            const coverCachePath = oidbCachePath(coverCacheDir, token, '.jpg');
+            if (existsSync(coverCachePath)) {
+              const cachedResponse = await fileResponse(coverCachePath);
+              checkCover();
+              return cachedResponse;
+            }
+            // 封面不是独立文件，而是视频 NTV2 富媒体记录的 files[1] 子文件：
+            // 用 videoToken 走与原片同一组 OIDB 命令，节点 subType=100 / type=1。
+            const found = coverMsgId
+              ? await findMediaElement(
+                  coverMsgId,
+                  'video',
+                  token,
+                  coverFwdMsgId,
+                  coverFwdKind,
+                  coverFwdResId,
+                )
+              : null;
+            checkCover();
+            const element =
+              found?.element ??
+              ({ kind: 'video', fileToken: '', videoToken: token } as MediaElement);
+            const coverScene = q.get('scene');
+            const convKind: 'group' | 'c2c' =
+              found?.conv ??
+              (coverScene === 'group'
+                ? 'group'
+                : coverScene === 'c2c'
+                  ? 'c2c'
+                  : /^\d+$/.test(coverConv)
+                    ? 'group'
+                    : 'c2c');
+            const peerUid =
+              convKind === 'group'
+                ? undefined
+                : await resolveC2cPeerUid(
+                    accountServices,
+                    coverConv,
+                    coverMsgId,
+                    Boolean(coverFwdMsgId || coverFwdKind || coverFwdResId),
+                    coverPeerUid,
+                  );
+            checkCover();
+            let coverUrl: string | null = null;
+            try {
+              const options = peerUid ? { peerUid } : undefined;
+              coverUrl =
+                found?.conv === null
+                  ? await accountServices.mediaUrl.resolveVideoCoverUrlUnknownScene(
+                      coverGroupId,
+                      element,
+                      options,
+                    )
+                  : await accountServices.mediaUrl.resolveVideoCoverUrl(
+                      convKind,
+                      coverGroupId,
+                      element,
+                      options,
+                    );
+            } catch (error) {
+              console.error('[media] video cover OIDB resolve failed:', error);
+              return notFound('video cover not found');
+            }
+            checkCover();
+            if (!coverUrl) return notFound('video cover not found');
+            const coverDownload = await bounded(
+              downloadUrlToFile(coverUrl, coverCachePath, { reportActivity: false }),
+              request.signal,
+            );
+            checkCover();
+            return coverDownload.ok
+              ? fileResponse(coverCachePath)
+              : notFound('video cover not found');
           }
           if (!attachment) {
             const { source } = await services.fileSearch.findFile(tMs, name, 'video');
@@ -1293,6 +1471,61 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               (await resolveRecordedChatFile(services, chatSource, file, { exact: true })) ??
               (await resolveSavedMediaFile(services, chatSource, elementFileMeta(file.element)));
             checkPlayback();
+            if (imageFile) {
+              if (local) {
+                const response = await fileImageOriginalResponse(local.path, request);
+                if (response) return response;
+              }
+              const boot = getAppContext().bootstrap;
+              const cachePath = boot
+                ? oidbCachePath(
+                    join(boot.userConfig.cacheDir('media'), 'file-orig'),
+                    JSON.stringify([
+                      'file-orig',
+                      scope,
+                      msgId,
+                      groupId,
+                      fwdMsgId,
+                      fwdKind,
+                      fwdResId,
+                      token,
+                      name,
+                    ]),
+                    '.img',
+                  )
+                : null;
+              if (cachePath && existsSync(cachePath)) {
+                const response = await fileImageOriginalResponse(cachePath, request);
+                if (response) return response;
+              }
+              if (q.get('localOnly') === '1') return notFound('file original not cached');
+              if (q.get('autoOriginal') === '1' && networkScope.getStore()?.restricted)
+                return deferredMediaResponse();
+              if (!boot || !cachePath) return notFound('file image cache unavailable');
+              if (file.element.fileSize && file.element.fileSize > MAX_FILE_IMAGE_PREVIEW_BYTES)
+                return notFound('file image too large for preview');
+              const signed = await bounded(
+                file.conv === null
+                  ? accountServices.mediaUrl.resolveFileUrlUnknownScene(groupId, file.element, name)
+                  : accountServices.mediaUrl.resolveFileUrl(file.conv, groupId, file.element, name),
+                request.signal,
+              ).catch(() => '');
+              checkPlayback();
+              if (!signed) return notFound('file image url unavailable');
+              const downloaded = await downloadUrlToFile(signed, cachePath, {
+                signal: request.signal,
+                expectedKind: 'image',
+                maxBytes: MAX_FILE_IMAGE_PREVIEW_BYTES,
+                attempts: 1,
+                reportActivity: false,
+              });
+              checkPlayback();
+              if (!downloaded.ok) return notFound('file image download failed');
+              return (
+                (await fileImageOriginalResponse(cachePath, request)) ??
+                notFound('file image invalid')
+              );
+            }
             if (local) return movPlaybackResponse(await fileResponse(local.path));
           }
           // 本地缺片时现签 URL 并按播放器 Range 流式读取；完整收取后才发布缓存。
@@ -1392,6 +1625,79 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
           checkPlayback();
           signed.invalidate();
           return await play(videoPreviewSource(accountServices, key, sign).url);
+        }
+        case 'filethumb': {
+          const msgId = q.get('msgId') ?? '';
+          const token = q.get('token') ?? '';
+          const name = q.get('name') ?? '';
+          const conv = q.get('conv') ?? '';
+          const fwdMsgId = q.get('fwdMsgId') ?? '';
+          const fwdKind = forwardCacheKindInput.safeParse(q.get('fwdKind')).data;
+          const fwdResId = q.get('fwdResId') ?? undefined;
+          if (!msgId || !token || !name)
+            return notFound('file thumbnail needs message, token and name');
+          const accountServices = services;
+          const bootstrap = getAppContext().bootstrap;
+          if (!bootstrap) return notFound('file thumbnail cache unavailable');
+          const check = () => {
+            mediaBinding.getStore()?.();
+            if (getAppContext().services !== accountServices) throw new Error('账号数据源已切换');
+          };
+          const found = await findMediaElement(
+            msgId,
+            'file',
+            token,
+            fwdMsgId,
+            fwdKind,
+            fwdResId,
+            name,
+          );
+          check();
+          if (
+            !found ||
+            found.element.fileToken !== token ||
+            found.element.fileName !== name ||
+            !isChatImageFileCandidate({ type: 'file', data: { fileName: name } })
+          )
+            return notFound('file image not found');
+          const groupId = Number(conv) || 0;
+          const scope = networkScope.getStore();
+          const offlineOnly =
+            q.get('localOnly') === '1' ||
+            (Boolean(scope?.restricted) &&
+              scope?.intent !== 'interactive' &&
+              transferBehavior().dataSaverImageLoading === 'none');
+          const path = await cachedChatFileThumbnail({
+            cacheDir: bootstrap.userConfig.cacheDir('media'),
+            identity: chatFileThumbnailCacheIdentity({
+              accountUin: getAppContext().account?.context.uin,
+              msgId,
+              fileToken: token,
+              fileName: name,
+              fwdMsgId,
+              fwdKind,
+              fwdResId,
+            }),
+            signal: request.signal,
+            check,
+            offlineOnly,
+            resolveUrl: () =>
+              found.conv === null
+                ? accountServices.mediaUrl.resolveFileThumbnailUrlUnknownScene(
+                    groupId,
+                    found.element,
+                    name,
+                  )
+                : accountServices.mediaUrl.resolveFileThumbnailUrl(
+                    found.conv,
+                    groupId,
+                    found.element,
+                    name,
+                  ),
+          });
+          return path
+            ? streamFile(path, request, { sniffMediaType: true })
+            : notFound('file thumbnail not found');
         }
         case 'ptt': {
           const silk = await resolveVoiceSilk(services, {

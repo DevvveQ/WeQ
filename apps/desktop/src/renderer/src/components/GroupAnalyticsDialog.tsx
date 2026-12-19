@@ -351,7 +351,7 @@ export function GroupAnalyticsDialog({
    */
   const renderSections = (forExport: boolean) => (
     <div className="ga-overview">
-      {/* Hero：群头像 + 名字 + 口径概览 */}
+      {/* Hero：群头像 + 口径概览 */}
       <div className="ga-ov-hero">
         <GroupProfileIdentity
           code={groupCode}
@@ -360,17 +360,9 @@ export function GroupAnalyticsDialog({
           enabled={!forExport && !exportMode}
         >
           <Avatar name={groupName} avatarUrl={avatarUrl ?? null} seed={groupCode} />
-          <strong data-privacy-sensitive>{groupName}</strong>
         </GroupProfileIdentity>
         <div className="ga-ov-hero-info">
-          <span>
-            {dateRange ? `${dateRange.from} — ${dateRange.to}` : '暂无聊天记录'}
-            {overview ? (
-              <NumericText>{` · 共 ${formatNumber(overview.total)} 条消息`}</NumericText>
-            ) : (
-              ''
-            )}
-          </span>
+          <span>{dateRange ? `${dateRange.from} — ${dateRange.to}` : '暂无聊天记录'}</span>
           <div className="ga-ov-hero-chips">
             {memberCount ? (
               <span className="ga-ov-chip">
@@ -560,7 +552,7 @@ export function GroupAnalyticsDialog({
           活跃时段
           {overview?.peak ? (
             <small>
-              高峰 <span className="weq-number weq-number-inherit">{overview.peak.hour}</span>:00 ·{' '}
+              高峰{' '}
               <span className="weq-number weq-number-inherit">
                 {formatNumber(overview.peak.count)}
               </span>{' '}

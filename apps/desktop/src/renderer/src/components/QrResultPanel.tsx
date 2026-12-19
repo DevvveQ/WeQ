@@ -1,5 +1,5 @@
 /**
- * 二维码识别结果面板 —— 图片预览里识别完二维码后浮出的可拖动窗口，样式与交互沿用 OCR 面板。
+ * 二维码与条码识别结果面板 —— 图片预览里识别完后浮出的可拖动窗口，样式与交互沿用 OCR 面板。
  */
 
 import {
@@ -10,8 +10,18 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import { Check, Copy, ExternalLink, QrCode, Wifi, X } from 'lucide-react';
-import type { DecodedQrCode } from '../../../shared/qr_decode';
+import {
+  Check,
+  Contact,
+  Copy,
+  ExternalLink,
+  MapPin,
+  MessageSquare,
+  QrCode,
+  Wifi,
+  X,
+} from 'lucide-react';
+import { qrFormatLabel, type DecodedQrCode } from '../../../shared/qr_decode';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { openLink } from '../lib/linkify';
 import { useOverlayLayer } from '../lib/overlayStack';
@@ -26,8 +36,12 @@ const PANEL_WIDTH = 340;
 const KIND_LABELS: Record<DecodedQrCode['kind'], string> = {
   url: '链接',
   wifi: 'Wi-Fi',
+  vcard: '名片',
+  sms: '短信',
+  geo: '位置',
   mailto: '邮箱',
   tel: '电话',
+  app: '应用链接',
   text: '文本',
 };
 
@@ -139,16 +153,25 @@ export function QrResultPanel({
 
       <div className="weq-ocr-panel-body">
         {codes.map((code, index) => {
-          const rowKey = `${code.bounds.x},${code.bounds.y},${code.bounds.width},${code.bounds.height}|${code.data}`;
+          const rowKey = `${code.bounds.x},${code.bounds.y},${code.bounds.width},${code.bounds.height}|${code.format ?? ''}|${code.data}`;
           const copyKey = `row:${rowKey}`;
           const passwordKey = `wifi:${rowKey}`;
+          const showFormat =
+            code.format && code.format !== 'QRCode' && code.format !== 'QRCodeModel2';
+          const kindLabel = code.app ? code.app.appName : KIND_LABELS[code.kind];
           return (
             <div className="weq-qr-item" key={rowKey}>
               <div className="weq-qr-item-head">
                 <span className="weq-qr-item-kind">
                   {code.kind === 'wifi' ? <Wifi size={12} aria-hidden /> : null}
-                  {KIND_LABELS[code.kind]}
+                  {code.kind === 'vcard' ? <Contact size={12} aria-hidden /> : null}
+                  {code.kind === 'sms' ? <MessageSquare size={12} aria-hidden /> : null}
+                  {code.kind === 'geo' ? <MapPin size={12} aria-hidden /> : null}
+                  {kindLabel}
                   {codes.length > 1 ? ` ${index + 1}` : ''}
+                  {showFormat ? (
+                    <span className="weq-qr-item-format">{qrFormatLabel(code.format)}</span>
+                  ) : null}
                 </span>
                 <div className="weq-qr-item-actions">
                   {code.url ? (
@@ -200,6 +223,24 @@ export function QrResultPanel({
                   <div>网络：{code.wifi.ssid}</div>
                   {code.wifi.password ? <div>密码：{code.wifi.password}</div> : <div>无密码</div>}
                   {code.wifi.security ? <div>加密：{code.wifi.security}</div> : null}
+                </div>
+              ) : code.contact ? (
+                <div className="weq-qr-wifi-meta">
+                  <div>姓名：{code.contact.name}</div>
+                  {code.contact.org ? <div>组织：{code.contact.org}</div> : null}
+                  {code.contact.phone ? <div>电话：{code.contact.phone}</div> : null}
+                  {code.contact.email ? <div>邮箱：{code.contact.email}</div> : null}
+                </div>
+              ) : code.sms ? (
+                <div className="weq-qr-wifi-meta">
+                  <div>号码：{code.sms.phone}</div>
+                  {code.sms.body ? <div>内容：{code.sms.body}</div> : null}
+                </div>
+              ) : code.geo ? (
+                <div className="weq-qr-wifi-meta">
+                  <div>
+                    坐标：{code.geo.lat}, {code.geo.lng}
+                  </div>
                 </div>
               ) : (
                 <div className="weq-ocr-row-text weq-qr-item-text">{code.data}</div>

@@ -361,6 +361,33 @@ try {
         .getByRole('textbox', { name: '自定义状态文字', exact: true })
         .fill('尚未保存的状态');
       if (output) await page.screenshot({ path: resolve(output, `${width}-${theme}-status.png`) });
+      const extendedStatus = statusDialog.getByRole('combobox', { name: '扩展在线状态' });
+      await chooseFormOption(extendedStatus, '1000');
+      await statusDialog.getByRole('spinbutton', { name: '电量百分比' }).fill('42');
+      await statusDialog.getByRole('switch', { name: '正在充电' }).click();
+      assert.equal(await statusDialog.getByRole('slider', { name: '调整电量' }).inputValue(), '42');
+      if (output)
+        await page.screenshot({ path: resolve(output, `${width}-${theme}-status-battery.png`) });
+      await chooseFormOption(extendedStatus, '1030');
+      await chooseFormOption(statusDialog.getByRole('combobox', { name: '天气省份' }), '51');
+      await chooseFormOption(statusDialog.getByRole('combobox', { name: '天气城市' }), '5101');
+      await chooseFormOption(statusDialog.getByRole('combobox', { name: '天气区县' }), '510117');
+      await statusDialog.getByRole('button', { name: '填入实况' }).click();
+      assert.equal(
+        await statusDialog.getByRole('textbox', { name: '天气名称' }).inputValue(),
+        '雾',
+      );
+      assert.equal(
+        await statusDialog.getByRole('spinbutton', { name: '天气温度' }).inputValue(),
+        '4',
+      );
+      assert.equal(
+        await statusDialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 2),
+        true,
+        `${width}/${theme}: 天气表单不溢出`,
+      );
+      if (output)
+        await page.screenshot({ path: resolve(output, `${width}-${theme}-status-weather.png`) });
       await page.getByRole('button', { name: '关闭在线状态', exact: true }).click();
       await statusTrigger.click();
       assert.equal(

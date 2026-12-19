@@ -176,7 +176,9 @@ function toastTtl(
 }
 
 const messageEvents = new Set<NotificationEvent>(
-  NOTIFICATION_GROUPS.filter(({ id }) => id !== 'app').flatMap(({ events }) => [...events]),
+  NOTIFICATION_GROUPS.filter(
+    ({ id }) => id === 'ordinary' || id === 'important' || id === 'activity',
+  ).flatMap(({ events }) => [...events]),
 );
 
 function defaultDurationKind(
@@ -194,6 +196,28 @@ function defaultDurationKind(
 
 // 退场动画结束后仍保留关闭状态，直到当前进度结束或来源重新允许提示。
 const manuallyDismissedProgress = new Map<string, number>();
+
+type MessageNotificationReadRow = {
+  chatType: number;
+  uid: string;
+  readSeq?: string;
+  readError?: boolean;
+  viewedReplySeqs?: readonly string[];
+};
+
+const messageNotificationReadListeners = new Set<
+  (binding: MessageBannerBinding, rows: readonly MessageNotificationReadRow[]) => void
+>();
+
+/** 消息通知的已读扣减由通知 hook 订阅；横幅和系统通知共用同一组已读行。 */
+export function subscribeMessageNotificationRead(
+  listener: (binding: MessageBannerBinding, rows: readonly MessageNotificationReadRow[]) => void,
+): () => void {
+  messageNotificationReadListeners.add(listener);
+  return () => {
+    messageNotificationReadListeners.delete(listener);
+  };
+}
 
 const toastStore = create<ToastStore>((set, get) => ({
   account: undefined,
@@ -346,6 +370,7 @@ const toastStore = create<ToastStore>((set, get) => ({
         'keyword',
         'recall',
         'poke',
+        'reaction',
         'inputStatus',
         'mail',
       ].includes(toast.event)
@@ -447,6 +472,13 @@ const toastStore = create<ToastStore>((set, get) => ({
     if (ids.length) set({ leaving: [...state.leaving, ...ids] });
   },
   dismissReadMessages(binding, rows) {
+    for (const listener of [...messageNotificationReadListeners]) {
+      try {
+        listener(binding, rows);
+      } catch (error) {
+        console.warn('[message-notifications] 已读通知更新失败', error);
+      }
+    }
     dismissReadNotificationSystem(binding, rows);
     const state = get();
     const banners = state.toasts.filter(

@@ -49,6 +49,8 @@ export interface IntentSenseContextValue {
   getFailure?: (msgId: string) => string | undefined;
   /** 悬停未命中时单条触发（带去重：同一消息本会话只发一次）。 */
   requestAnalysis: (msgId: string) => void;
+  /** 取消当前消息的单条分析请求；未提供时组件隐藏取消入口。 */
+  cancelAnalysis?: (msgId: string) => void;
   /** 当前回复目标；最新有效消息来自自己时为空。 */
   latestPeerMsgId: string | null;
   /** 最新可分析文本（包含自己），作为常驻胶囊与增量分析目标。 */

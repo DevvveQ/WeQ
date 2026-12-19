@@ -29,22 +29,32 @@ export function RetainedSettingsPage({
   );
   const { section, item, settingId } = target;
   const request = JSON.stringify([target, revision, recordId]);
+  const appliedRef = useRef<string | null>(applied);
+  const lastPageSnapshot = useRef<string | null>(applied);
+  if (lastPageSnapshot.current !== applied) {
+    lastPageSnapshot.current = applied;
+    appliedRef.current = applied;
+  }
   useEffect(() => {
     if (!active || !root.current || section !== pageId || (!item && !settingId && !recordId))
       return;
-    if (applied !== request)
+    const shouldNavigate = appliedRef.current !== request;
+    if (shouldNavigate)
       root.current.dispatchEvent(new Event('weq-page-navigation', { bubbles: true }));
     return revealSetting(
       root.current,
       { item, settingId, recordId },
       {
-        navigate: applied !== request,
+        navigate: shouldNavigate,
         onLocated: () => {
-          if (applied !== request) setApplied(request);
+          if (appliedRef.current !== request) {
+            appliedRef.current = request;
+            setApplied(request);
+          }
         },
       },
     );
-  }, [active, section, item, settingId, pageId, applied, request, setApplied, recordId]);
+  }, [active, section, item, settingId, pageId, request, setApplied, recordId]);
   return (
     <div
       hidden={!active}

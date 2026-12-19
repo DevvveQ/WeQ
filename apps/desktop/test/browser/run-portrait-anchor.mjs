@@ -72,22 +72,74 @@ try {
       }, theme);
       await page.getByRole('button', { name: '打开互动画像', exact: true }).click();
       await page.locator('[data-profile-anchor="portrait"]').waitFor();
-      const position = await page.locator('[data-profile-anchor="portrait"]').evaluate((node) => {
-        const body = node.closest('.weq-profile-workspace-body');
-        const bounds = node.getBoundingClientRect();
-        const viewport = body.getBoundingClientRect();
-        return {
-          top: bounds.top,
-          viewportTop: viewport.top,
-          viewportBottom: viewport.bottom,
-          scrollTop: body.scrollTop,
-        };
+      const readPosition = () =>
+        page.locator('[data-profile-anchor="portrait"]').evaluate((node) => {
+          const body = node.closest('.weq-profile-workspace-body');
+          const bounds = node.getBoundingClientRect();
+          const viewport = body.getBoundingClientRect();
+          const paddingTop = Number.parseFloat(getComputedStyle(body).paddingTop) || 0;
+          return {
+            top: bounds.top,
+            viewportTop: viewport.top,
+            viewportBottom: viewport.bottom,
+            paddingTop,
+            clientTop: body.clientTop,
+            scrollTop: body.scrollTop,
+            maxScrollTop: Math.max(0, body.scrollHeight - body.clientHeight),
+          };
+        });
+      const assertAligned = (label, position) => {
+        const targetLine = position.viewportTop + position.clientTop + position.paddingTop;
+        const atBottomClamp = Math.abs(position.scrollTop - position.maxScrollTop) <= 2;
+        assert.ok(position.scrollTop > 0, JSON.stringify({ label, width, theme, position }));
+        assert.ok(
+          Math.abs(position.top - targetLine) <= 2 ||
+            (atBottomClamp &&
+              position.top >= position.viewportTop &&
+              position.top < position.viewportBottom - 40),
+          JSON.stringify({ label, width, theme, position, targetLine }),
+        );
+      };
+      assertAligned('initial', await readPosition());
+      // 模拟上方异步区块（资料对比 / 互动标识）大幅撑高、下方画像同步展开
+      await page.evaluate(() => {
+        const target = document.querySelector('[data-profile-anchor="portrait"]');
+        const filler = document.createElement('div');
+        filler.style.height = '900px';
+        filler.dataset.qaAsyncFiller = 'true';
+        target.parentElement.insertBefore(filler, target);
+        const tail = document.createElement('div');
+        tail.style.height = '700px';
+        target.append(tail);
       });
-      assert.ok(position.scrollTop > 0, JSON.stringify({ width, theme, position }));
-      assert.ok(
-        position.top >= position.viewportTop && position.top < position.viewportBottom - 40,
-        JSON.stringify({ width, theme, position }),
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
+      assertAligned('after-async-growth', await readPosition());
+      // 模拟用户滚回顶部后再点「打开互动画像」，应重新定位
+      await page.evaluate(() => {
+        const body = document.querySelector('.weq-profile-workspace-body');
+        body.dispatchEvent(new Event('wheel', { bubbles: true }));
+        body.scrollTop = 0;
+      });
+      await page.getByRole('button', { name: '打开互动画像', exact: true }).click();
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      assertAligned('repeat-click', await readPosition());
+      // 模拟用户主动滚轮离开后上方再次增高，不应抢回滚动条
+      await page.evaluate(() => {
+        const body = document.querySelector('.weq-profile-workspace-body');
+        body.dispatchEvent(new Event('wheel', { bubbles: true }));
+        body.scrollTop = 0;
+        const filler = document.querySelector('[data-qa-async-filler]');
+        filler.style.height = '1300px';
+      });
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      const afterUserScroll = await readPosition();
+      assert.equal(afterUserScroll.scrollTop, 0, JSON.stringify({ width, theme, afterUserScroll }));
       if (output)
         await page.screenshot({ path: resolve(output, `${width}-${theme}-portrait-anchor.png`) });
     }

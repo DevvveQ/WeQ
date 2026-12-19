@@ -105,6 +105,42 @@ describe('统一消息纯文本', () => {
     cyclic.data.origElements = [cyclic];
     expect(plainContentText([cyclic]).length).toBeLessThan(500);
   });
+  it('灰条 JSON 文本和明确纯文本在 TXT 与复制里一致，无正文才回退', () => {
+    const tipJson = JSON.stringify({
+      items: [
+        { type: 'url', txt: '甲的消息', jp: 'https://private.invalid' },
+        { type: 'nor', txt: '被设为了' },
+        { type: 'url', txt: '精华消息' },
+      ],
+    });
+    expect(plainContentText([{ type: 'grayTipPoke', data: { tipJson } }])).toBe(
+      '甲的消息被设为了精华消息',
+    );
+    expect(
+      plainContentText([{ type: 'grayTipPoke', data: { tipJson, grayTipPlainText: '明确正文' } }]),
+    ).toBe('明确正文');
+    expect(plainContentText([{ type: 'grayTipPoke', data: { tipJson: '{broken' } }])).toBe(
+      '[戳一戳]',
+    );
+  });
+  it('群事件结构化正文用于 TXT 和复制，未知事件仍回退', () => {
+    expect(
+      plainContentText([
+        {
+          type: 'grayTipGroup',
+          data: { groupTipType: 5, user1Nick: '甲', groupTipGroupName: '新群名' },
+        },
+      ]),
+    ).toBe('甲 修改群名为 新群名');
+    expect(plainContentText([{ type: 'grayTipGroup', data: { groupTipType: 999 } }])).toBe(
+      '[群提示]',
+    );
+    expect(
+      plainContentText([
+        { type: 'grayTipXml', data: { grayTipXmlContent: '<gtip><nor>系统正文</nor></gtip>' } },
+      ]),
+    ).toBe('系统正文');
+  });
   it('将 QQ 文本里的裸 \\r 和 \\r\\n 归一化为 \\n', () => {
     expect(
       plainContentText([

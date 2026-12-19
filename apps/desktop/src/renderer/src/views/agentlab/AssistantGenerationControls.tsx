@@ -99,7 +99,6 @@ export function AssistantGenerationControls(props: AssistantGenerationProps) {
     <div className="weq-assistant-generation-tools">
       <EffortSlider
         key={effortSlider.resetKey}
-        inherited={effortSlider.inherited}
         levels={effortSlider.levels}
         value={effortSlider.value}
         disabled={effortSlider.disabled}

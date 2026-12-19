@@ -54,6 +54,7 @@ export class FlashTransferService {
     thumbPath?: string;
     /** 在发消息前准备本地预览，避免接收回显比发送回执更早。 */
     beforePublish?: (filesetUuid: string) => Promise<void>;
+    beforeSend?: (command?: string) => void;
     uploader: FlashUploaderInfo;
     onUpload?: (
       filesetUuid: string,
@@ -62,19 +63,34 @@ export class FlashTransferService {
       total: number | undefined,
       shareUrl: string,
     ) => void;
-  }): Promise<{ filesetUuid: string; shareUrl: string; uploaded: Promise<void> }> {
+  }): Promise<{
+    filesetUuid: string;
+    shareUrl: string;
+    uploaded: Promise<void>;
+    uploadPending?: boolean;
+  }> {
     if (params.tempGroupCode !== undefined && String(params.tempGroupCode).trim() !== '') {
       throw new Error('群临时会话暂不支持发送闪传。');
     }
     const pid = this.resolvePid();
-    const pending = await createFlashFileset(this.nt, pid, params.files, {
+    const nt = params.beforeSend
+      ? {
+          sendOidbPacket: (...args: Parameters<typeof this.nt.sendOidbPacket>) => {
+            params.beforeSend?.();
+            return this.nt.sendOidbPacket(...args);
+          },
+        }
+      : this.nt;
+    params.beforeSend?.();
+    const pending = await createFlashFileset(nt, pid, params.files, {
       ...(params.name?.trim() ? { name: params.name.trim() } : {}),
       ...(params.thumbPath ? { thumbPath: params.thumbPath } : {}),
       uploader: params.uploader,
     });
 
     // 先登记清单、上传封面，避免接收端首次拉取时只有占位图。
-    await stageFlashFileset(this.nt, pid, pending);
+    params.beforeSend?.();
+    await stageFlashFileset(nt, pid, pending);
 
     const { filesetUuid, shareUrl } = pending;
     const groupId = params.peerType === 'group' ? Number(params.targetId.trim()) : undefined;
@@ -84,24 +100,36 @@ export class FlashTransferService {
     const recipient =
       groupId === undefined ? { targetUid: this.resolveUid(params.targetId) } : { groupId };
     const send = async () => {
+      params.beforeSend?.();
       await params.beforePublish?.(filesetUuid);
-      return SendFlashMsg.invoke(this.nt, pid, { filesetUuid, ...recipient });
+      params.beforeSend?.('OidbSvcTrpcTcp.0x93d7_1');
+      return SendFlashMsg.invoke(nt, pid, { filesetUuid, ...recipient });
     };
     const upload = async () => {
+      params.beforeSend?.();
       params.onUpload?.(filesetUuid, 'preparing', undefined, undefined, shareUrl);
       try {
-        await uploadFlashMainFiles(this.nt, pid, pending, (received, total) =>
+        await uploadFlashMainFiles(nt, pid, pending, (received, total) => {
+          params.beforeSend?.();
           params.onUpload?.(
             filesetUuid,
             total ? 'upload' : 'confirming',
             received,
             total,
             shareUrl,
-          ),
-        );
+          );
+        });
         params.onUpload?.(filesetUuid, 'done', undefined, undefined, shareUrl);
       } catch (error) {
-        params.onUpload?.(filesetUuid, 'failed', undefined, undefined, shareUrl);
+        const cancelled =
+          error instanceof Error && (error.name === 'AbortError' || error.message === '已取消发送');
+        params.onUpload?.(
+          filesetUuid,
+          cancelled ? 'done' : 'failed',
+          undefined,
+          undefined,
+          shareUrl,
+        );
         throw error;
       }
     };
@@ -110,10 +138,12 @@ export class FlashTransferService {
     if (pending.items.length === 1 && pending.items[0]?.formatCode === 26) {
       await upload();
       await send();
-      return { filesetUuid, shareUrl, uploaded: Promise.resolve() };
+      return { filesetUuid, shareUrl, uploaded: Promise.resolve(), uploadPending: false };
     }
     await send();
     const uploaded = upload().catch((error: unknown) => {
+      if (error instanceof Error && (error.name === 'AbortError' || error.message === '已取消发送'))
+        return;
       logger.error('flash upload failed in background', {
         event: 'flash-upload-failed',
         filesetUuid: pending.filesetUuid,
@@ -121,7 +151,7 @@ export class FlashTransferService {
       });
     });
 
-    return { filesetUuid, shareUrl, uploaded };
+    return { filesetUuid, shareUrl, uploaded, uploadPending: true };
   }
 
   /** 分享已有文件集；与 Android 的转发入口相同，不下载、重传或自行拼 Markdown。 */
@@ -130,7 +160,7 @@ export class FlashTransferService {
     targetId: string;
     fileSetId: string;
     tempGroupCode?: string | number;
-    beforeSend?: () => void;
+    beforeSend?: (command?: string) => void;
   }): Promise<{ ok: true; fileSetId: string }> {
     const fileSetId = params.fileSetId.trim();
     if (!fileSetId) throw new Error('闪传卡片缺少文件集身份。');
@@ -144,11 +174,11 @@ export class FlashTransferService {
       if (!Number.isSafeInteger(groupId) || groupId <= 0) {
         throw new Error(`群号不合法：${params.targetId}`);
       }
-      params.beforeSend?.();
+      params.beforeSend?.('OidbSvcTrpcTcp.0x93d7_1');
       await SendFlashMsg.invoke(this.nt, pid, { filesetUuid: fileSetId, groupId });
     } else {
       const targetUid = this.resolveUid(params.targetId);
-      params.beforeSend?.();
+      params.beforeSend?.('OidbSvcTrpcTcp.0x93d7_1');
       await SendFlashMsg.invoke(this.nt, pid, {
         filesetUuid: fileSetId,
         targetUid,
@@ -191,7 +221,12 @@ export class FlashTransferService {
     files: FlashUploadItem[];
     options: FlashUploadOptions;
     groupId: number;
-  }): Promise<{ filesetUuid: string; shareUrl: string; uploaded: Promise<void> }> {
+  }): Promise<{
+    filesetUuid: string;
+    shareUrl: string;
+    uploaded: Promise<void>;
+    uploadPending?: boolean;
+  }> {
     // 与通用路径同一套时序（只差目标固定成群）。
     return this.sendFlashTransfer({
       files: params.files,
@@ -214,6 +249,7 @@ export class FlashTransferService {
    * 901501(`rule type not match appid`)。调用方不要再当它是 void。
    */
   async sendTuwenArk(params: {
+    beforeSend?: (command?: string) => void;
     /** 私聊 = 对方 QQ 号（peerType 0）；群聊 = 群号（peerType 1）。 */
     targetId: number;
     /** 0 = 私聊（C2C），1 = 群聊。 */
@@ -225,6 +261,7 @@ export class FlashTransferService {
     /** 会话列表外显文案；缺省 `[分享]`（与 SnowLuma / 群反馈卡片一致）。 */
     summary?: string;
   }): Promise<SendTuwenArkResult> {
+    params.beforeSend?.('OidbSvcTrpcTcp.0xdc2_34');
     return SendTuwenArk.invoke(this.nt, this.resolvePid(), {
       targetId: params.targetId,
       peerType: params.peerType,

@@ -16,6 +16,7 @@ import { NumericText } from './NumericText';
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw, Users } from 'lucide-react';
+import { formatDateTime } from '@weq/time';
 import { trpc } from '../trpc/client';
 import { cn } from '../lib/utils';
 import { QqAvatar } from './QqAvatar';
@@ -75,7 +76,12 @@ export function ReactionLikersPanel({
   const panelRef = useRef<HTMLDivElement | null>(null);
   useSurfaceRemovalFade(panelRef);
   const layer = useOverlayLayer(true);
-  useSurfaceOutside(panelRef, onClose, true, { anchor: anchorElement });
+  useSurfaceOutside(panelRef, onClose, true, {
+    anchor: anchorElement,
+    // 从名单头像打开的菜单叠在面板之上；菜单里的指针按下不能作用于本面板。
+    ignorePress: (_event, target) =>
+      target instanceof Element && Boolean(target.closest('.avatar-context-menu')),
+  });
   useSurfaceEscape(panelRef, onClose, true, false);
   const selfProfile = trpc.account.getSelfProfile.useQuery();
   const selfUin = selfProfile.data?.uin ? String(selfProfile.data.uin) : '';
@@ -98,17 +104,27 @@ export function ReactionLikersPanel({
     },
   );
 
-  // 分页拍平 + 按 uin 去重（服务端分页理论上不重叠，这里只是兜底）。
+  // 分页拍平 + 按 uin 去重，已知实时时间的按时间从新到旧排在前面，无时间的保持原顺序跟在后面。
   const users = useMemo(() => {
     const seen = new Set<string>();
-    const out: NonNullable<typeof query.data>['pages'][number]['items'] = [];
+    const out: Array<
+      NonNullable<typeof query.data>['pages'][number]['items'][number] & { _order: number }
+    > = [];
     for (const page of query.data?.pages ?? []) {
       for (const user of page.items) {
         if (seen.has(user.uin)) continue;
         seen.add(user.uin);
-        out.push(user);
+        out.push({ ...user, _order: out.length });
       }
     }
+    out.sort((a, b) => {
+      const ta = a.reactedAt ?? 0;
+      const tb = b.reactedAt ?? 0;
+      if (ta > 0 && tb > 0 && ta !== tb) return tb - ta;
+      if (ta > 0 && tb <= 0) return -1;
+      if (tb > 0 && ta <= 0) return 1;
+      return a._order - b._order;
+    });
     return out;
   }, [query.data]);
 
@@ -213,6 +229,7 @@ export function ReactionLikersPanel({
                 >
                   <ProfileAvatar
                     className="weq-identity-link reaction-likers-identity"
+                    contextMenuAnchor={anchorElement ?? undefined}
                     target={{
                       identity: user.uid || user.uin,
                       uin: user.uin,
@@ -236,15 +253,23 @@ export function ReactionLikersPanel({
                       ) : null}
                     </span>
                   </ProfileAvatar>
-                  {isSelf ? <span className={cn('reaction-likers-tag')}>我</span> : null}
+                  <span className={cn('reaction-likers-right')}>
+                    {user.reactedAt ? (
+                      <span
+                        className={cn('reaction-likers-time')}
+                        title={formatDateTime(new Date(user.reactedAt * 1000), 'second')}
+                      >
+                        <NumericText>{formatReactionTime(user.reactedAt)}</NumericText>
+                      </span>
+                    ) : null}
+                    {isSelf ? <span className={cn('reaction-likers-tag')}>我</span> : null}
+                  </span>
                 </div>
               );
             })}
             {query.isFetchingNextPage ? <SkeletonRows rows={2} /> : null}
           </div>
-          <div className={cn('reaction-likers-foot')}>
-            {hasMore ? '滚动查看更多' : <NumericText>{`共 ${users.length} 人`}</NumericText>}
-          </div>
+          {hasMore ? <div className={cn('reaction-likers-foot')}>滚动查看更多</div> : null}
         </>
       )}
     </div>,
@@ -267,6 +292,15 @@ function SkeletonRows({ rows = SKELETON_KEYS.length }: { rows?: number }) {
       ))}
     </>
   );
+}
+
+function formatReactionTime(sec: number): string {
+  const date = new Date(sec * 1000);
+  const full = formatDateTime(date, 'second');
+  const today = formatDateTime(new Date(), 'second');
+  if (full.slice(0, 10) === today.slice(0, 10)) return full.slice(11, 19);
+  if (full.slice(0, 4) === today.slice(0, 4)) return full.slice(5, 16);
+  return full.slice(0, 16);
 }
 
 /** tRPC 的错误形状不稳定，统一抠出一句能读的话。 */

@@ -89,7 +89,7 @@ describe('联系人亲密关系', () => {
     expect(intimateRelationOf(contact(id, id))).toBe(relationMeta(id));
   });
 
-  it('不把预设选项、空壳、搭子、未知关系或亲密度当成已建立的亲密关系', () => {
+  it('不把预设选项、空壳、搭子、未知关系或密友值当成已建立的亲密关系', () => {
     for (const displayId of [undefined, 0, 81, 82, 101, 999]) {
       expect(
         intimateRelationOf({ ...contact(1, displayId, [1, 2, 3, 26]), intimacy: 9999 }),

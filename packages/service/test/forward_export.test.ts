@@ -682,3 +682,89 @@ it('HTML 导出将裸 \\r 和 \\r\\n 文本换行转为 <br>', async () => {
   const html = readFileSync(outputPath, 'utf8');
   expect(html).toContain('A. 第一项<br>B. 第二项<br>C. 第三项');
 });
+
+it('HTML 导出复用文件原件预览图片，保留下载并区分缺失原件及普通文件', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-html-file-image-'));
+  roots.push(root);
+  const outputPath = join(root, 'messages.html');
+  const file = (fileName: string, extra = {}): RenderElement => ({
+    type: 'file',
+    data: { fileName, filePath: '', fileSize: 1234, fileToken: 'file-token', ...extra },
+  });
+  const elements: RenderElement[] = [
+    file('sample.png', { imgWidth: 1900, imgHeight: 2600 }),
+    file('not-a-picture.pdf'),
+    file(''),
+    {
+      type: 'onlineFile',
+      data: { fileName: 'online.png', filePath: '', fileSize: 1234, fileToken: 'file-token' },
+    } as RenderElement,
+  ];
+  const rows: RenderGroupMsg[] = [
+    { msgId: 1n, msgSeq: 1n, sendTime: 1n, senderUid: 'u_peer', senderUin: 123n, elements },
+  ] as RenderGroupMsg[];
+  const msgs = {
+    getC2cAfter: async () => rows,
+    getC2cSeqlessAfterRowId: async () => [],
+    listForward: async () => [],
+  } as unknown as MsgService;
+  const opts = { kind: 'c2c' as const, conv: 'u_peer', name: '会话', outputPath };
+  const htmlRows = (): string => {
+    const html = readFileSync(outputPath, 'utf8');
+    const payload = html.match(
+      /<script type="application\/json" id="log-data">([\s\S]*?)<\/script>/,
+    )?.[1];
+    if (!payload) throw new Error('缺少 HTML 消息数据');
+    return (JSON.parse(payload) as { h: string }[]).map((row) => row.h).join('');
+  };
+  await exportToHtml(msgs, opts);
+  const noMedia = htmlRows();
+  expect(noMedia).not.toContain('<img');
+  expect(noMedia).toContain('<span class="file ph">📎 sample.png');
+  expect(noMedia).toContain('<span class="file ph">📎 文件');
+
+  await exportToHtml(msgs, { ...opts, withMediaPaths: true });
+  const html = htmlRows();
+  expect(html).toContain('<span class="pic-wrap"><img class="media"');
+  expect(html).toContain('style="width:min(205px,100%);aspect-ratio:auto 1900/2600"');
+  expect(html).toContain('src="media/file/sample.png" alt="sample.png" onerror="this.remove()"');
+  expect(html).toContain('<a class="file" href="media/file/sample.png" download>📎 sample.png');
+  expect(html).toContain('<a class="file" href="media/file/not-a-picture.pdf" download>');
+  expect(html).toContain('<a class="file" href="media/file/online.png" download>');
+  expect(html).toContain('<span class="file ph">📎 文件');
+  expect(html.match(/<img /g)).toHaveLength(1);
+  expect(elements[0]?.type).toBe('file');
+});
+
+it('HTML 导出灰条按正文显示并转义，不输出跳转地址', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-html-gray-tip-'));
+  roots.push(root);
+  const outputPath = join(root, 'messages.html');
+  const tipJson = JSON.stringify({
+    items: [
+      { type: 'url', txt: '甲的消息', jp: 'mqqapi://private?token=hidden' },
+      { type: 'nor', txt: '被设为了' },
+      { type: 'url', txt: '精华消息 <测试>', jp: 'https://private.invalid' },
+    ],
+  });
+  const rows = [
+    {
+      msgId: 1n,
+      msgSeq: 1n,
+      sendTime: 1n,
+      senderUid: 'u_peer',
+      senderUin: 123n,
+      elements: [{ type: 'grayTipPoke', data: { tipJson } }],
+    },
+  ] as RenderGroupMsg[];
+  const msgs = {
+    getC2cAfter: async () => rows,
+    getC2cSeqlessAfterRowId: async () => [],
+    listForward: async () => [],
+  } as unknown as MsgService;
+  await exportToHtml(msgs, { kind: 'c2c', conv: 'u_peer', name: '会话', outputPath });
+  const html = readFileSync(outputPath, 'utf8');
+  expect(html).toContain('甲的消息被设为了精华消息 &lt;测试&gt;');
+  expect(html).not.toContain('private.invalid');
+  expect(html).not.toContain('mqqapi://private');
+});

@@ -3,6 +3,7 @@ import type { DressConversationEntry, DressConversationSlot, DressMallItem } fro
 import { type client, trpc } from '../trpc/client';
 import { accountBinding } from '../lib/clientPreferences';
 import { useAppDialog } from '../lib/dialogUtils';
+import { keepElementAnchored } from '../lib/anchorScroll';
 import { pickAccountFile } from '../lib/accountFilePicker';
 import { IS_WEB } from '../lib/target.shared';
 import { dressUrl } from '../lib/resourceUrl';
@@ -439,7 +440,8 @@ export function ConversationDressSettings({
   const loaded = Boolean(state.data);
   const showCallBackground = tools && kind === 'c2c';
   useLayoutEffect(() => {
-    if (loaded) initialRow.current?.scrollIntoView?.({ block: 'nearest' });
+    if (!loaded || !initialRow.current) return;
+    return keepElementAnchored({ getTarget: () => initialRow.current, block: 'nearest' });
   }, [loaded, initialSlot, showCallBackground]);
   const target = { ...binding.current, kind, conv, title: title.trim().slice(0, 256) || conv };
   const conversationKey = `${kind}:${conv}`;

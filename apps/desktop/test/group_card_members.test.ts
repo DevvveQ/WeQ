@@ -70,7 +70,11 @@ afterEach(() => {
   });
   vi.unstubAllGlobals();
 });
-function fixture(kind: 'members' | 'friends' = 'members', complete = true, conversation = group) {
+function fixture(
+  kind: 'members' | 'friends' | 'nonfriends' = 'members',
+  complete = true,
+  conversation = group,
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -195,28 +199,68 @@ it.each([
   expect(host.querySelector('.member-display-name')?.textContent).toBe('');
 });
 
-it('好友名单继续读取空候选页，按原始页推进游标并按 UID 或 QQ 号识别好友', async () => {
+it('好友与非好友名单复用统一成员接口，并按关系切换空态文案', async () => {
   const { host, render } = fixture('friends');
-  mock.list.mockImplementation(async ({ offset }) =>
-    offset === 0
-      ? Array.from({ length: 100 }, (_, i) => wire(i + 1))
-      : [wire(101), wire(102), { ...wire(103), memberFlag: 1 }],
-  );
+  mock.ordered.mockResolvedValue({
+    total: 2,
+    rosterComplete: true,
+    members: [
+      { member: wire(101), nick: '昵称101', displayName: '昵称101', sortDetail: null },
+      { member: wire(102), nick: '昵称102', displayName: '昵称102', sortDetail: null },
+    ],
+  });
   render();
-  await until(() => host.querySelectorAll('li').length === 2);
-  expect(mock.list.mock.calls.map(([input]) => input.offset)).toEqual([0, 100]);
-  expect([...host.querySelectorAll('strong')].map((node) => node.textContent)).toEqual([
-    '昵称101',
-    '昵称102',
-  ]);
-  expect(host.textContent).not.toContain('暂无本地群内好友记录');
-});
-it('好友目录未齐时不把成员列表当成好友列表，也不显示假的空名单', () => {
-  const { host, render } = fixture('friends', false);
-  render();
+  await until(() => host.querySelectorAll('.group-info-member-row').length === 2);
+  expect(mock.ordered).toHaveBeenCalledWith({
+    expectedAccountUin: '10001',
+    expectedAccountConfigId: 'source-a',
+    groupCode: '12345',
+    keyword: '',
+    relationship: 'friend',
+    sort: 'displayName',
+    descending: false,
+    prioritizeAdmins: true,
+    limit: 100,
+    offset: 0,
+  });
   expect(mock.list).not.toHaveBeenCalled();
-  expect(host.textContent).toContain('好友名单尚未就绪');
-  expect(host.textContent).not.toContain('暂无本地');
+  expect(
+    [...host.querySelectorAll('.member-display-name')].map((node) => node.textContent),
+  ).toEqual(['昵称101', '昵称102']);
+  expect(host.textContent).toContain('群内好友 2');
+});
+it('非好友名单空态区分完整与不完整名册', async () => {
+  const full = fixture('nonfriends');
+  mock.ordered.mockResolvedValue({
+    total: 0,
+    rosterComplete: true,
+    members: [],
+  });
+  full.render();
+  await until(() => Boolean(full.host.textContent?.includes('当前群内没有非好友')));
+  expect(mock.ordered).toHaveBeenCalledWith(expect.objectContaining({ relationship: 'nonfriend' }));
+  expect(full.host.textContent).toContain('非好友成员 0');
+
+  const partial = fixture('nonfriends');
+  mock.ordered.mockResolvedValue({
+    total: 0,
+    rosterComplete: false,
+    members: [],
+  });
+  partial.render();
+  await until(() => Boolean(partial.host.textContent?.includes('已读取的成员中没有非好友')));
+  expect(partial.host.textContent).toContain('非好友成员 0+');
+});
+it('好友目录未齐时不把成员列表当成好友或非好友列表，也不显示假的空名单', () => {
+  for (const kind of ['friends', 'nonfriends'] as const) {
+    const { host, render } = fixture(kind, false);
+    render();
+    expect(mock.ordered).not.toHaveBeenCalled();
+    expect(mock.list).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('好友名单尚未就绪');
+    expect(host.textContent).not.toContain('当前群内没有');
+    expect(host.textContent).not.toContain('已读取的成员中没有');
+  }
 });
 it('读取失败提供重试，成功后恢复名单', async () => {
   const { host, render } = fixture();
@@ -265,23 +309,39 @@ it.each(['friends'] as const)(
   '%s 名单优先备注、其次昵称，空白值跳过且永不回退群昵称',
   async (kind) => {
     const { host, render, open } = fixture(kind);
-    mock.list.mockResolvedValue([wire(101), { ...wire(102), nick: '  ' }]);
-    mock.profiles.mockResolvedValue([
-      { uid: 'u_101', remark: '  好友备注  ', nick: '资料昵称101' },
-      { uid: 'u_102', remark: '  ', nick: '  资料昵称102  ' },
-    ]);
-    render();
-    await until(() => host.querySelectorAll('li').length === 2);
-    expect([...host.querySelectorAll('strong')].map((node) => node.textContent)).toEqual([
-      '好友备注',
-      '资料昵称102',
-    ]);
-    expect(mock.profiles).toHaveBeenCalledWith({
-      expectedAccountUin: '10001',
-      expectedAccountConfigId: 'source-a',
-      uids: ['u_101', 'u_102'],
+    mock.ordered.mockResolvedValue({
+      total: 3,
+      rosterComplete: true,
+      members: [
+        {
+          member: wire(101),
+          remark: '  好友备注  ',
+          nick: '资料昵称101',
+          displayName: '好友备注',
+          sortDetail: null,
+        },
+        {
+          member: { ...wire(102), nick: '  ' },
+          remark: '  ',
+          nick: '  资料昵称102  ',
+          displayName: '资料昵称102',
+          sortDetail: null,
+        },
+        {
+          member: { ...wire(103), card: '仅群昵称', nick: '  ' },
+          remark: '  ',
+          nick: '  ',
+          displayName: '',
+          sortDetail: null,
+        },
+      ],
     });
-    const button = host.querySelector('li button') as HTMLButtonElement;
+    render();
+    await until(() => host.querySelectorAll('.group-info-member-row').length === 3);
+    expect(
+      [...host.querySelectorAll('.member-display-name')].map((node) => node.textContent),
+    ).toEqual(['好友备注', '资料昵称102', '']);
+    const button = host.querySelector('.group-info-member-row') as HTMLElement;
     expect(button.title).toBe('查看 好友备注 的资料');
     expect(button.getAttribute('aria-label')).toBe(button.title);
     act(() => button.click());
@@ -300,13 +360,24 @@ it('会话侧栏的名称函数仍优先群昵称，再依次回退备注、昵�
   expect(displayGroupMemberName('', '', '', '20001')).toBe('20001');
 });
 
-it('批量资料读取失败时可重试，不退回群昵称', async () => {
+it('好友名单读取失败时可重试，不退回群昵称', async () => {
   const { host, render } = fixture('friends');
-  mock.list.mockResolvedValue([wire(101)]);
-  mock.profiles.mockRejectedValueOnce(new Error('资料读取失败'));
+  mock.ordered.mockRejectedValueOnce(new Error('资料读取失败')).mockResolvedValue({
+    total: 1,
+    rosterComplete: true,
+    members: [
+      {
+        member: wire(101),
+        remark: '',
+        nick: '昵称101',
+        displayName: '昵称101',
+        sortDetail: null,
+      },
+    ],
+  });
   render();
-  await until(() => Boolean(host.querySelector('[role="alert"]')));
-  expect(host.querySelector('li')).toBeNull();
-  act(() => (host.querySelector('[role="alert"] button') as HTMLButtonElement).click());
-  await until(() => host.querySelector('strong')?.textContent === '昵称101');
+  await until(() => Boolean(host.querySelector('.group-info-member-error')));
+  expect(host.querySelector('.group-info-member-row')).toBeNull();
+  act(() => (host.querySelector('.group-info-member-error button') as HTMLButtonElement).click());
+  await until(() => host.querySelector('.member-display-name')?.textContent === '昵称101');
 });

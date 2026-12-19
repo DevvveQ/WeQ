@@ -9,6 +9,23 @@ import type {
   TypingStatusSettings,
 } from '@weq/service';
 
+export function typingStatusEnabled(
+  settings: TypingStatusSettings | undefined,
+  binding: { expectedAccountUin: string; expectedAccountConfigId: string } | null | undefined,
+  uid: string,
+): boolean {
+  return Boolean(
+    settings?.mode === 'all' ||
+      (settings?.mode === 'selected' &&
+        settings.allowed.some(
+          (item) =>
+            item.accountUin === binding?.expectedAccountUin &&
+            item.accountConfigId === binding?.expectedAccountConfigId &&
+            item.uid === uid,
+        )),
+  );
+}
+
 /** 设置页与输入框共用缓存，保存成功后立即同步所有已挂载的广播逻辑。 */
 export function useTypingStatusSettings() {
   const notificationToast = useToastApi();
@@ -19,10 +36,10 @@ export function useTypingStatusSettings() {
     refetchOnMount: 'always',
   });
   const modes = trpc.bootstrap.setTypingStatusMode.useMutation();
-  const hidden = trpc.bootstrap.setTypingStatusHidden.useMutation();
+  const allowed = trpc.bootstrap.setTypingStatusAllowed.useMutation();
   const utils = trpc.useUtils();
   const saving = useRef(false);
-  const busy = modes.isLoading || hidden.isLoading;
+  const busy = modes.isLoading || allowed.isLoading;
   async function save(action: () => Promise<TypingStatusSettings>) {
     if (saving.current) return;
     saving.current = true;
@@ -55,9 +72,9 @@ export function useTypingStatusSettings() {
     busy,
     disabled: !query.data || query.isError || busy,
     setMode: (mode: TypingStatusMode) => save(() => modes.mutateAsync({ mode })),
-    setHidden: (
-      hiddenList: TypingStatusConversation[],
+    setAllowed: (
+      allowedList: TypingStatusConversation[],
       binding?: { expectedAccountUin: string; expectedAccountConfigId: string },
-    ) => save(() => hidden.mutateAsync({ hidden: hiddenList, ...binding })),
+    ) => save(() => allowed.mutateAsync({ allowed: allowedList, ...binding })),
   };
 }

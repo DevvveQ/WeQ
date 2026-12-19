@@ -19,7 +19,11 @@ import {
   useAnnouncementPresentation,
 } from '../lib/announcementPresentation';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
-import { useNotificationPolicy } from '../lib/notificationPolicy';
+import {
+  dismissNotificationSystem,
+  publishNotificationSystem,
+  useNotificationPolicy,
+} from '../lib/notificationPolicy';
 import { ReminderDot } from './ReminderBadge';
 import { useToast } from './Toast.shared';
 import '../styles/announcements.css';
@@ -40,9 +44,13 @@ export function AnnouncementCenter({
   const [selection, setSelection] = useState<{ id?: string } | null>(null);
   const locked = useAppLock((state) => state.locked);
   const locallyDismissed = useRef<string | null>(null);
-  const allowed = useNotificationPolicy(
+  const bannerAllowed = useNotificationPolicy(
     (state) => state.ready && state.events.officialAnnouncement.banner,
   );
+  const systemAllowed = useNotificationPolicy(
+    (state) => state.ready && state.events.officialAnnouncement.system,
+  );
+  const allowed = bannerAllowed || systemAllowed;
   const showBadge = useClientPreferences(() => preferenceValue('showOfficialAnnouncementBadge'));
   const utils = trpc.useUtils();
   const query = trpc.announcements.list.useQuery(undefined, {
@@ -84,22 +92,38 @@ export function AnnouncementCenter({
       toast.resolve(bannerKey);
       return;
     }
-    toast.push({
-      appWide: true,
-      event: 'officialAnnouncement',
-      key: bannerKey,
-      durationKind: 'long',
-      title,
-      summary: summary === title ? undefined : summary,
-      action: { label: '查看公告', icon: 'open', run: () => open(reminderId) },
-      onManualDismiss: () => {
-        locallyDismissed.current = reminderId;
-        void client.announcements.dismissBanner
-          .mutate(reminderId)
-          .catch((error: unknown) => console.warn('[announcements] 关闭提醒未同步', error));
-      },
-      system: false,
-    });
+    if (bannerAllowed) {
+      toast.push({
+        appWide: true,
+        event: 'officialAnnouncement',
+        key: bannerKey,
+        durationKind: 'long',
+        title,
+        summary: summary === title ? undefined : summary,
+        action: { label: '查看公告', icon: 'open', run: () => open(reminderId) },
+        onManualDismiss: () => {
+          locallyDismissed.current = reminderId;
+          void client.announcements.dismissBanner
+            .mutate(reminderId)
+            .catch((error: unknown) => console.warn('[announcements] 关闭提醒未同步', error));
+        },
+        system: false,
+      });
+    } else {
+      toast.resolve(bannerKey, { system: false });
+    }
+    if (systemAllowed) {
+      publishNotificationSystem(
+        'officialAnnouncement',
+        title,
+        summary === title ? '' : (summary ?? ''),
+        () => open(reminderId),
+        JSON.stringify([bannerKey, reminderId, title]).slice(0, 512),
+        { dismissKey: bannerKey, containsPrivateContent: false },
+      );
+    } else {
+      dismissNotificationSystem(bannerKey);
+    }
     const timer = setTimeout(
       () => {
         toast.resolve(bannerKey);
@@ -108,7 +132,7 @@ export function AnnouncementCenter({
       Math.min(remaining, 2_147_483_647),
     );
     return () => clearTimeout(timer);
-  }, [expiresAt, open, reminderId, summary, title, utils]);
+  }, [bannerAllowed, expiresAt, open, reminderId, summary, systemAllowed, title, utils]);
 
   return (
     <OpenAnnouncement.Provider value={open}>

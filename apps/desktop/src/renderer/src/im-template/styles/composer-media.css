@@ -2603,25 +2603,6 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
   border-bottom-color: rgba(251, 228, 181, 0.55);
 }
 
-.redpacket-preview-meta {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.redpacket-preview-amount {
-  color: var(--weq-fg-primary, #111111);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.redpacket-preview-count {
-  color: var(--weq-fg-muted, #858585);
-  font-size: 11.5px;
-}
-
 .redpacket-cover-hint {
   margin: 0;
   color: color-mix(in srgb, var(--weq-fg-muted, #858585) 82%, transparent);
@@ -2722,10 +2703,6 @@ html[data-theme='dark'] .redpacket-step {
   .redpacket-cover-hint {
     font-size: 9.5px;
   }
-
-  .redpacket-preview-amount {
-    font-size: 13px;
-  }
 }
 
 /* 再窄一档（窄窗 / 分栏）就把封面横过来放到参数下面。 */
@@ -2736,9 +2713,7 @@ html[data-theme='dark'] .redpacket-step {
 
   .redpacket-preview {
     grid-template-columns: 84px minmax(0, 1fr);
-    grid-template-areas:
-      'cover meta'
-      'cover hint';
+    grid-template-areas: 'cover hint';
     align-items: center;
     justify-items: start;
     column-gap: 12px;
@@ -2748,11 +2723,6 @@ html[data-theme='dark'] .redpacket-step {
 
   .redpacket-cover {
     grid-area: cover;
-  }
-
-  .redpacket-preview-meta {
-    grid-area: meta;
-    justify-content: flex-start;
   }
 
   .redpacket-cover-hint {
