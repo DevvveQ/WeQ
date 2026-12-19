@@ -5848,6 +5848,43 @@ html[data-theme='dark'] .weq-echo {
   gap: 9px;
 }
 
+.weq-report-page-status.is-cancelled {
+  gap: 10px;
+}
+
+.weq-report-page-status.is-cancelled .weq-report-page-status-title {
+  color: var(--rp-ink-soft);
+  font-family: var(--rp-sans);
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+
+.weq-report-page-status .weq-report-page-cancel {
+  padding: 5px 14px;
+  border: 1px solid var(--rp-hair);
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--rp-ink-soft);
+  transition:
+    border-color 180ms ease,
+    color 180ms ease,
+    background-color 180ms ease;
+}
+
+.weq-report-page-status .weq-report-page-cancel:hover {
+  border-color: var(--rp-accent);
+  border-bottom-color: var(--rp-accent);
+  color: var(--rp-ink);
+  background: color-mix(in srgb, var(--rp-accent) 8%, transparent);
+  gap: 8px;
+}
+
+.weq-report-page-status .weq-report-page-cancel:focus-visible {
+  outline: 2px solid var(--rp-accent);
+  outline-offset: 2px;
+}
+
 .weq-report-page-ring {
   position: relative;
   width: 116px;

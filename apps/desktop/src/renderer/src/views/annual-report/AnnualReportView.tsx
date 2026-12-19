@@ -41,7 +41,11 @@ import { scheduleBackgroundLoad } from '../../lib/backgroundLoad';
 import type { ExportSlide } from './exportHtml';
 import type { AnalysisScope } from '../analysis/model';
 
-type PageState = { status: 'idle' | 'loading' | 'ok' | 'error'; data?: unknown; error?: string };
+type PageState = {
+  status: 'idle' | 'loading' | 'ok' | 'error' | 'cancelled';
+  data?: unknown;
+  error?: string;
+};
 type CachedReportPage =
   | { version: string; status: 'ok'; data: unknown }
   | { version: string; status: 'unavailable' };
@@ -53,6 +57,14 @@ const SLIDE_EXIT_MS = 360;
 const EMPTY_PAGES: ReportManifest['pages'] = [];
 const IDLE_PAGE: PageState = { status: 'idle' };
 const EMPTY_SLIDES: ExportSlide[] = [];
+
+function isAbortError(error: unknown) {
+  return (
+    error instanceof Error &&
+    (error.name === 'AbortError' || error.message === 'This operation was aborted')
+  );
+}
+
 const ReportPageContent = memo(function ReportPageContent({
   page,
   data,
@@ -118,48 +130,88 @@ function ReportPageLoading({
   readyCount,
   total,
   queued,
+  cancelled,
+  cancellable,
+  onCancel,
+  onRetry,
 }: {
   page: ReportManifest['pages'][number];
   order: number;
   readyCount: number;
   total: number;
   queued: boolean;
+  cancelled: boolean;
+  cancellable: boolean;
+  onCancel: () => void;
+  onRetry: () => void;
 }): ReactElement {
+  const [delayElapsed, setDelayElapsed] = useState(false);
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - (total > 0 ? readyCount / total : 0));
+  useEffect(() => {
+    if (cancelled || !cancellable || queued) {
+      setDelayElapsed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDelayElapsed(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [cancelled, cancellable, queued]);
   return (
-    <div className="weq-report-page-status is-progress" role="status" aria-live="polite">
-      <div
-        className="weq-report-page-ring"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={total}
-        aria-valuenow={readyCount}
-        aria-label="年度报告统计进度"
-        aria-valuetext={`已完成 ${readyCount} / ${total} 页`}
-      >
-        <svg viewBox="0 0 104 104" aria-hidden>
-          <circle className="weq-report-page-ring-track" cx="52" cy="52" r={radius} />
-          <circle
-            className="weq-report-page-ring-bar"
-            cx="52"
-            cy="52"
-            r={radius}
-            strokeDasharray={circumference}
-            strokeDashoffset={dashOffset}
-            transform="rotate(-90 52 52)"
-          />
-        </svg>
-        <span className="weq-report-page-ring-count weq-number">
-          {readyCount}
-          <small>/{total}</small>
-        </span>
-      </div>
-      <p className="weq-report-page-status-title">
-        {queued ? '排队等待统计' : '正在整理'}第 {order} 页 · {page.title}
-      </p>
-      {!queued && <p className="weq-report-page-status-desc">{computationDescription(page.id)}</p>}
+    <div
+      className={`weq-report-page-status${cancelled ? ' is-cancelled' : ' is-progress'}`}
+      role="status"
+      aria-live="polite"
+    >
+      {cancelled ? (
+        <>
+          <p className="weq-report-page-status-title">已取消本页统计</p>
+          <button type="button" className="weq-report-page-cancel" onClick={onRetry}>
+            <RefreshCw size={14} aria-hidden />
+            重新计算
+          </button>
+        </>
+      ) : (
+        <>
+          <div
+            className="weq-report-page-ring"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={readyCount}
+            aria-label="年度报告统计进度"
+            aria-valuetext={`已完成 ${readyCount} / ${total} 页`}
+          >
+            <svg viewBox="0 0 104 104" aria-hidden>
+              <circle className="weq-report-page-ring-track" cx="52" cy="52" r={radius} />
+              <circle
+                className="weq-report-page-ring-bar"
+                cx="52"
+                cy="52"
+                r={radius}
+                strokeDasharray={circumference}
+                strokeDashoffset={dashOffset}
+                transform="rotate(-90 52 52)"
+              />
+            </svg>
+            <span className="weq-report-page-ring-count weq-number">
+              {readyCount}
+              <small>/{total}</small>
+            </span>
+          </div>
+          <p className="weq-report-page-status-title">
+            {queued ? '排队等待统计' : '正在整理'}第 {order} 页 · {page.title}
+          </p>
+          {!queued && (
+            <p className="weq-report-page-status-desc">{computationDescription(page.id)}</p>
+          )}
+          {!queued && cancellable && delayElapsed ? (
+            <button type="button" className="weq-report-page-cancel" onClick={onCancel}>
+              取消计算
+            </button>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -323,7 +375,9 @@ function ReportDeckView({
   const appliedDeckKeyRef = useRef(deckKey);
   const generationRef = useRef(0);
   const fontRequest = useRef(0);
-  const inFlight = useRef(new Map<string, Promise<void>>());
+  const inFlight = useRef(
+    new Map<string, { requestId: string; promise: Promise<void>; cancellable: boolean }>(),
+  );
   const reduceMotion = usePrefersReducedMotion();
   /** 全屏播放的宿主：元素级全屏请求打在报告根节点上，应用自己的标题栏与图标栏留在外面。 */
   const rootRef = useRef<HTMLDivElement>(null);
@@ -503,26 +557,38 @@ function ReportDeckView({
     [entry, pageCache, cacheKey],
   );
 
-  /** 加载一页；成功/失败都 resolve，让顺序队列继续往下走。 */
+  /** 加载一页；成功、失败、取消都 resolve，让顺序队列继续往下走。 */
   const loadPage = useCallback(
-    async (pageId: string): Promise<void> => {
+    async (pageId: string, cancellable = false): Promise<void> => {
       const currentGeneration = generationRef.current;
       const pending = inFlight.current.get(pageId);
-      if (pending) return pending;
-      let work!: Promise<void>;
+      if (pending) {
+        if (!cancellable) return pending.promise;
+        // 后台预取同页时用户来到了这一页：沿用同一次计算，但把取消权交给
+        // 当前可见页，之后离开时仍可安全取消。
+        pending.cancellable = true;
+        return pending.promise;
+      }
+      const requestId = crypto.randomUUID();
+      const entry = { requestId, promise: undefined as unknown as Promise<void>, cancellable };
       const clearInFlight = () => {
-        if (inFlight.current.get(pageId) === work) inFlight.current.delete(pageId);
+        if (inFlight.current.get(pageId) === entry) inFlight.current.delete(pageId);
       };
-      work = (async () => {
+      const work = (async () => {
         setStates((current) => ({ ...current, [pageId]: { status: 'loading' } }));
         try {
           const result = await client.account.annualReport.getPageData.query({
             year,
             pageId,
+            requestId,
             ...scope,
           });
-          clearInFlight();
           if (generationRef.current !== currentGeneration) return;
+          clearInFlight();
+          if (result.status === 'error' && result.error?.code === 'CANCELLED') {
+            setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
+            return;
+          }
           if (result.status === 'ok') {
             cachePageResult(pageId, { status: 'ok', data: result.data });
             setStates((current) => ({ ...current, [pageId]: { status: 'ok', data: result.data } }));
@@ -536,8 +602,12 @@ function ReportDeckView({
             }));
           }
         } catch (error) {
-          clearInFlight();
           if (generationRef.current !== currentGeneration) return;
+          clearInFlight();
+          if (isAbortError(error)) {
+            setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
+            return;
+          }
           setStates((current) => ({
             ...current,
             [pageId]: {
@@ -549,7 +619,8 @@ function ReportDeckView({
           clearInFlight();
         }
       })();
-      inFlight.current.set(pageId, work);
+      entry.promise = work;
+      inFlight.current.set(pageId, entry);
       await work;
     },
     [year, dropUnavailablePage, scope, cachePageResult],
@@ -586,6 +657,26 @@ function ReportDeckView({
   }, [leaving, navigation]);
 
   const currentStatus = currentPage ? states[currentPage.id]?.status : undefined;
+  const cancelPage = useCallback((pageId: string) => {
+    const pending = inFlight.current.get(pageId);
+    if (!pending) return;
+    inFlight.current.delete(pageId);
+    setStates((current) => ({ ...current, [pageId]: { status: 'cancelled' } }));
+    void client.account.annualReport.cancelPageData
+      .mutate({ requestId: pending.requestId })
+      .catch(() => undefined);
+  }, []);
+
+  // 只取消明确离开的当前任务；后台预取相邻页不带 cancellable，不跟着翻页误杀。
+  const previousVisiblePage = useRef<string | undefined>(currentSlide);
+  useEffect(() => {
+    const previous = previousVisiblePage.current;
+    previousVisiblePage.current = currentSlide;
+    if (!tabActive || !previous || previous === currentSlide || previous === ENTRY_SLIDE) return;
+    const pending = inFlight.current.get(previous);
+    if (pending?.cancellable) cancelPage(previous);
+  }, [cancelPage, currentSlide, tabActive]);
+
   useLayoutEffect(() => {
     if (!tabActive || !currentSlide || (currentStatus !== 'ok' && !onEntry)) return;
     const slide = rootRef.current?.querySelector<HTMLElement>(
@@ -604,7 +695,7 @@ function ReportDeckView({
     const qzone = pages.find((page) => page.id === 'qzone' && isIdle(page.id));
 
     if (currentPage && isIdle(currentPage.id) && (currentPage.id === 'qzone' || !localBusy)) {
-      void loadPage(currentPage.id);
+      void loadPage(currentPage.id, true);
       return;
     }
     const next = localBusy ? (!nextLocal ? qzone : undefined) : (nextLocal ?? qzone);
@@ -796,13 +887,19 @@ function ReportDeckView({
                   : undefined
               }
             >
-              {state.status === 'loading' || state.status === 'idle' ? (
+              {state.status === 'loading' ||
+              state.status === 'idle' ||
+              state.status === 'cancelled' ? (
                 <ReportPageLoading
                   page={page}
                   order={pageIndex + 1}
                   readyCount={readyCount}
                   total={pages.length}
                   queued={state.status === 'idle'}
+                  cancelled={state.status === 'cancelled'}
+                  cancellable={state.status === 'loading' && current}
+                  onCancel={() => cancelPage(page.id)}
+                  onRetry={() => retryPage(page.id)}
                 />
               ) : null}
               {state.status === 'error' ? (

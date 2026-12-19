@@ -23,6 +23,16 @@ import type { BackgroundTaskScope } from '../../../shared/background_task';
 /** 说说一次最多带 9 张图 —— 超出的页数在 router 层直接拒绝。 */
 const QZONE_MAX_IMAGES = 9;
 
+type PageDataTask = {
+  controller: AbortController;
+  task: Promise<Awaited<ReturnType<AccountServices['annualReport']['getPageData']>>>;
+};
+
+/** 单页请求只取消自己；任务完成后按 requestId 清理，避免影响同页其他请求。 */
+const pageDataTasks = new Map<string, PageDataTask>();
+/** 每个空间分享任务独立取消；进入发表阶段后先撤下按钮再丢弃控制器。 */
+const qzoneShareControllers = new Map<string, AbortController>();
+
 function requireServices(expected?: {
   expectedAccountUin?: string;
   expectedAccountConfigId?: string;
@@ -228,6 +238,17 @@ function continueShareAction(id: string, scope: BackgroundTaskScope, request: Sh
   };
 }
 
+function cancelShareAction(id: string, controller: AbortController) {
+  return {
+    id: 'cancel',
+    label: '取消',
+    run: () => {
+      controller.abort();
+      backgroundTasks.update(id, { statusLabel: '正在取消分享' });
+    },
+  };
+}
+
 export function retryQzoneShare(id: string, scope: BackgroundTaskScope, raw: unknown) {
   const request = qzoneShareRequest.parse(raw);
   if (
@@ -253,6 +274,8 @@ export function retryQzoneShare(id: string, scope: BackgroundTaskScope, raw: unk
 
 async function executeQzoneShare(id: string, services: AccountServices, initial: ShareRequest) {
   let input = initial;
+  const controller = new AbortController();
+  qzoneShareControllers.set(id, controller);
   const scope = { uin: input.expectedAccountUin, configId: input.expectedAccountConfigId };
   const archive = taskArchiveStore(requirePlatform().appDataRoot(), scope.configId);
   const archiveId = `background:host:${id}`;
@@ -271,6 +294,7 @@ async function executeQzoneShare(id: string, services: AccountServices, initial:
     commit(input);
     archive.update({ [archiveId]: null });
     if (input.richvals.length < input.slideIndexes.length) {
+      controller.signal.throwIfAborted();
       const html = await readFile(source, 'utf8');
       // 分享者信息：昵称 + 头像字节（主进程直接读本地头像缓存，离线也能画）。
       const profile = await services.profile.getSelfProfile();
@@ -288,22 +312,32 @@ async function executeQzoneShare(id: string, services: AccountServices, initial:
       }
 
       // 1. 逐页截图（一页一图），叠上头像行与署名声。
+      controller.signal.throwIfAborted();
+      backgroundTasks.update(id, { statusLabel: '正在生成分享图片' });
+      backgroundTasks.setActions(id, [cancelShareAction(id, controller)]);
       const pngs = await getHost().renderHtmlToSlidesPng(html, {
         indexes: input.slideIndexes,
         overlayHtml: buildShareOverlay(nick, avatar),
       });
+      controller.signal.throwIfAborted();
       if (pngs.length !== input.slideIndexes.length) throw new Error('生成的分享图片数量不完整。');
       for (let index = input.richvals.length; index < pngs.length; index++) {
         checkScope();
+        controller.signal.throwIfAborted();
+        backgroundTasks.setActions(id, [cancelShareAction(id, controller)]);
         backgroundTasks.update(id, { statusLabel: `正在上传图片 ${index + 1} / ${pngs.length}` });
         commit({ ...input, phase: 'uploading' });
         const uploaded = await services.webQuery.uploadQzoneImage(pngs[index]!.toString('base64'));
         if (!uploaded.richval) throw new Error('图片上传回执不完整。');
         commit({ ...input, phase: 'ready', richvals: [...input.richvals, uploaded.richval] });
+        controller.signal.throwIfAborted();
       }
     }
     checkScope();
-    backgroundTasks.update(id, { statusLabel: '正在发表说说' });
+    controller.signal.throwIfAborted();
+    // 进入发表阶段就没有可安全中断的窗口了：先撤下取消入口，再提交请求。
+    backgroundTasks.setActions(id, []);
+    backgroundTasks.update(id, { statusLabel: '正在发表说说（暂不可取消）' });
     commit({ ...input, phase: 'publishing' });
     const published = await services.webQuery.publishQzone(
       input.content,
@@ -316,23 +350,44 @@ async function executeQzoneShare(id: string, services: AccountServices, initial:
     });
     save({ phase: 'finished' });
   } catch (error) {
-    const unknown = input.phase !== 'ready';
-    backgroundTasks.finish(id, unknown ? 'failed' : 'paused', {
-      note: taskError(error),
-      needsConfirmation: unknown,
-      statusLabel:
-        input.phase === 'uploading'
-          ? '图片上传结果待核对'
-          : unknown
-            ? '分享结果待核对'
-            : '等待继续分享',
-    });
-    if (!unknown) backgroundTasks.setActions(id, [continueShareAction(id, scope, input)]);
-    try {
-      save(input);
-    } catch (failure) {
-      console.warn('[年度报告] 回执保存失败', failure);
+    if (controller.signal.aborted && input.phase !== 'publishing') {
+      const request: ShareRequest = { ...input, phase: 'ready' };
+      commit(request);
+      backgroundTasks.setActions(id, []);
+      backgroundTasks.finish(id, 'cancelled', {
+        statusLabel: '已取消分享',
+        note:
+          request.richvals.length > 0
+            ? `已取消分享，已上传的 ${request.richvals.length} 张图片可继续使用。`
+            : '已取消分享，尚未上传图片。',
+      });
+      backgroundTasks.setActions(id, [continueShareAction(id, scope, request)]);
+      try {
+        save(request);
+      } catch (failure) {
+        console.warn('[年度报告] 回执保存失败', failure);
+      }
+    } else {
+      const unknown = input.phase !== 'ready';
+      backgroundTasks.finish(id, unknown ? 'failed' : 'paused', {
+        note: taskError(error),
+        needsConfirmation: unknown,
+        statusLabel:
+          input.phase === 'uploading'
+            ? '图片上传结果待核对'
+            : unknown
+              ? '分享结果待核对'
+              : '等待继续分享',
+      });
+      if (!unknown) backgroundTasks.setActions(id, [continueShareAction(id, scope, input)]);
+      try {
+        save(input);
+      } catch (failure) {
+        console.warn('[年度报告] 回执保存失败', failure);
+      }
     }
+  } finally {
+    if (qzoneShareControllers.get(id) === controller) qzoneShareControllers.delete(id);
   }
   const task = backgroundTasks.snapshot().find((row) => row.id === id);
   if (task?.status === 'completed') {
@@ -396,11 +451,44 @@ export const annualReportRouter = router({
   /** Compute one page in the main process; failures stay isolated to this page. */
   getPageData: procedure
     .input(
-      z.object({ year: z.number().int().min(0), pageId: z.string().min(1), ...reportIdentity }),
+      z.object({
+        year: z.number().int().min(0),
+        pageId: z.string().min(1),
+        requestId: z.string().min(1).max(128).optional(),
+        ...reportIdentity,
+      }),
     )
-    .query(({ input }) =>
-      requireServices(input).annualReport.getPageData(input.year, input.pageId),
-    ),
+    .query(({ input }) => {
+      const report = requireServices(input).annualReport;
+      if (!input.requestId) return report.getPageData(input.year, input.pageId);
+      const existing = pageDataTasks.get(input.requestId);
+      if (existing) return existing.task;
+      const controller = new AbortController();
+      const task = report.getPageData(input.year, input.pageId, {
+        signal: controller.signal,
+      });
+      const entry: PageDataTask = { controller, task };
+      pageDataTasks.set(input.requestId, entry);
+      void task.then(
+        () => {
+          if (pageDataTasks.get(input.requestId!) === entry) pageDataTasks.delete(input.requestId!);
+        },
+        () => {
+          if (pageDataTasks.get(input.requestId!) === entry) pageDataTasks.delete(input.requestId!);
+        },
+      );
+      return task;
+    }),
+
+  /** 取消一个正在计算的单页请求；已结束或未知的 requestId 幂等返回 false。 */
+  cancelPageData: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => {
+      const entry = pageDataTasks.get(input.requestId);
+      if (!entry) return { cancelled: false };
+      entry.controller.abort();
+      return { cancelled: true };
+    }),
 
   /**
    * 批量解析装扮资源，给「最喜欢的装扮」页预热。
