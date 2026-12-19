@@ -153,6 +153,11 @@ vi.mock('../src/renderer/src/hooks/useVoiceTranscription', () => ({
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
+    backgroundTasks: {
+      onTaskPage: {
+        subscribe: () => ({ unsubscribe: () => {} }),
+      },
+    },
     taskArchive: { change: { mutate: state.archive } },
     account: {
       listGroupFiles: { query: state.files },
@@ -184,7 +189,14 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({}),
     bootstrap: {
-      getSettings: { useQuery: () => ({ data: { voiceTranscribe: { modelId: state.model } } }) },
+      getSettings: {
+        useQuery: () => ({
+          data: {
+            voiceTranscribe: { modelId: state.model },
+            ocr: { autoMode: 'off', autoIncludeStickers: false },
+          },
+        }),
+      },
     },
     account: {
       getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: state.configId } }) },
@@ -1286,10 +1298,17 @@ it('文件消息图片复用本地缩略图预览并提供原文件保存', asyn
     await vi.dynamicImportSettled();
   });
   expect(document.querySelector('[aria-label="保存原文件"]')).not.toBeNull();
-  expect(document.querySelector<HTMLImageElement>('.weq-lightbox-image')?.src).toContain(
-    'sample_750.jpg',
-  );
-  expect(document.querySelector('[aria-label="识别图片文字"]')).toBeNull();
+  const cachedOriginal = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
+  expect(new URL(cachedOriginal.src).hostname).toBe('file');
+  expect(new URL(cachedOriginal.src).searchParams.get('localOnly')).toBe('1');
+  await act(async () => cachedOriginal.dispatchEvent(new Event('error')));
+  const fallbackThumb = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
+  expect(fallbackThumb.src).toContain('sample_750.jpg');
+  await act(async () => fallbackThumb.dispatchEvent(new Event('load')));
+  expect(document.querySelector('.weq-lightbox-original')?.textContent).toContain('查看原图');
+  expect(
+    document.querySelector<HTMLButtonElement>('.weq-lightbox-action[title*="本地"]'),
+  ).not.toBeNull();
   act(() => document.querySelector<HTMLButtonElement>('.weq-lightbox-close')?.click());
 });
 it('文件消息图片缺少或加载失败的缩略图回到原文件卡，不请求 pic 路径', async () => {
@@ -1319,7 +1338,9 @@ it('文件消息图片缺少或加载失败的缩略图回到原文件卡，不�
   );
 });
 
-it('省流量不自动加载图片时，缺少本机缩略图的文件直接保留文件卡', async () => {
+it('省流量不自动加载图片时，缺少本机缩略图的文件只查本地缓存，未命中回到文件卡', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const prior = useDataSaver.getState();
   useDataSaver.setState({
     enabled: true,
@@ -1334,6 +1355,10 @@ it('省流量不自动加载图片时，缺少本机缩略图的文件直接保�
         msgId: '41',
       }),
     );
+    const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+    expect(new URL(img.src).hostname).toBe('filethumb');
+    expect(new URL(img.src).searchParams.get('localOnly')).toBe('1');
+    await act(async () => img.dispatchEvent(new Event('error')));
     expect(view.host.querySelector('.qq-media-file')).not.toBeNull();
     expect(view.host.querySelector('.qq-media-image')).toBeNull();
   } finally {

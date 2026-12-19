@@ -15,6 +15,8 @@ import { databaseRequestSignal } from '@weq/db';
 import { serialize } from 'node:v8';
 import { CONVERSATION_RECORD_TYPES, MESSAGE_CATEGORIES, OperationError } from '@weq/service';
 import { MESSAGE_REGEX_MAX_LENGTH } from '@weq/service/regex-search-pattern';
+import { chatFileThumbnailCacheKey } from '@weq/service/file-image';
+import { chatImageFileLocalPath } from '@weq/service/message-filter';
 import { qqActionUnavailable } from '../../../shared/qq_action_availability';
 import { MsgType } from '@weq/codec/proto/msg/40900';
 
@@ -7372,16 +7374,23 @@ export const accountRouter = router({
     });
   }),
 
-  /** 聊天图片识别先复用缓存，新识别按全局偏好回退。 */
+  /** 文件图片只走本地 OCR，与 MCP / AI 助手共用同一 64 位缓存身份。 */
   ocrChatImage: procedure
     .input(
       z.object({
         peerType: z.enum(['c2c', 'group']),
-        fileToken: z.string().min(1),
-        width: z.number().int().positive(),
-        height: z.number().int().positive(),
+        fileToken: z.string(),
+        width: z.number().int().nonnegative(),
+        height: z.number().int().nonnegative(),
         md5: z.string().optional(),
         fileSize: z.number().int().nonnegative().optional(),
+        localOnly: z.boolean().optional(),
+        fileImage: z
+          .object({
+            fileName: z.string(),
+            fileThumbLocalPath: z.string().max(4096).optional(),
+          })
+          .optional(),
         /** 灯箱正在显示的图片地址（本地模型那条腿取图用）。 */
         src: z.string().optional(),
         originalSrc: z.string().optional(),
@@ -7390,10 +7399,35 @@ export const accountRouter = router({
     )
     .mutation(async ({ input }): Promise<ChatOcrLightboxResult> => {
       const services = requireServices();
+      const fileImage = Boolean(input.localOnly || input.fileImage);
+      const declaredFileThumb = input.fileImage
+        ? (chatImageFileLocalPath({
+            type: 'file',
+            data: {
+              fileName: input.fileImage.fileName,
+              fileThumbLocalPath: input.fileImage.fileThumbLocalPath,
+            },
+          }) ?? '')
+        : '';
+      if (fileImage) {
+        if (input.fileImage && !input.fileImage.fileName.trim())
+          throw new Error('缺少文件图片名称');
+        if (!input.fileToken && !declaredFileThumb) throw new Error('缺少文件图片定位信息');
+      } else if (!input.fileToken || input.width <= 0 || input.height <= 0) {
+        throw new Error('图片识别需要有效的 fileToken 与尺寸');
+      }
+      const cacheIdentity = input.fileImage
+        ? chatFileThumbnailCacheKey(
+            String(getAppContext().account?.context?.uin ?? ''),
+            input.fileToken,
+            input.fileImage.fileName,
+            declaredFileThumb,
+          )
+        : (input.md5 ?? '');
       const local = resolveLocalOcrModel();
-      const online = canOcrOnline(services);
+      const online = !fileImage && canOcrOnline(services);
       // 第一次识别可直接复用导出或 MCP 的结果；「重新识别」明确跳过旧结果。
-      const cacheKey = input.md5 ? ocrResultCache().keyFor(input.md5) : null;
+      const cacheKey = cacheIdentity ? ocrResultCache().keyFor(cacheIdentity) : null;
       if (cacheKey && !input.refresh) {
         const hit = await ocrResultCache()
           .getText(cacheKey)
@@ -7417,13 +7451,15 @@ export const accountRouter = router({
         // 平台能力优先：没有引擎的机器（如 macOS Intel）只能走在线，别劝人家去下模型。
         throw new Error(
           localOcrBlocker() ??
-            '识别文字需要在线 QQ，或先在「设置 → 模型与识别 → 图片识别」里下好本地识别模型。',
+            (fileImage
+              ? '文件图片仅支持本地 OCR，请先在「设置 → 模型与识别 → 图片识别」里下好本地识别模型。'
+              : '识别文字需要在线 QQ，或先在「设置 → 模型与识别 → 图片识别」里下好本地识别模型。'),
         );
       }
 
       const recognizeOnline = async () => {
         const result = await services.chatImageOcr.recognize(input);
-        await cacheOcrText(input.md5, 'oidb', {
+        await cacheOcrText(cacheIdentity, 'oidb', {
           text: result.blocks.map((block) => block.text).join('\n'),
           blocks: result.blocks,
           imageWidth: result.imageWidth,
@@ -7434,8 +7470,17 @@ export const accountRouter = router({
         return { ...result, source: 'oidb' as const };
       };
       const recognizeLocal = async (model: NonNullable<typeof local>) => {
-        const result = await recognizeOcrLocally(input, model, services);
-        await cacheOcrText(input.md5, `local:${result.modelId}`, {
+        const src =
+          fileImage && input.src
+            ? ((await import('../../protocol_asset_url')).toProtocolAssetUrl(input.src) ??
+              input.src)
+            : input.src;
+        const result = await recognizeOcrLocally(
+          { ...input, src, originalSrc: fileImage ? undefined : input.originalSrc },
+          model,
+          services,
+        );
+        await cacheOcrText(cacheIdentity, `local:${result.modelId}`, {
           text: result.blocks.map((block) => block.text).join('\n'),
           blocks: result.blocks,
           imageWidth: result.imageWidth,
@@ -7466,16 +7511,43 @@ export const accountRouter = router({
    * 「QQ 离线 + 没下本地模型 + 服务端副本已过期」的图本来只能置灰，但只要**以前**识别过
    * （灯箱、导出、MCP 哪一条都算），结果就还在本机 —— 这时按钮照样能点，直接给缓存。
    */
-  ocrCacheLookup: procedure.input(z.object({ md5: z.string().min(1) })).query(async ({ input }) => {
-    const cache = ocrResultCache();
-    const key = cache.keyFor(input.md5);
-    if (!key)
-      return { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
-    const hit = await cache.getText(key).catch(() => null);
-    return hit
-      ? { hit: true, source: hit.source, at: hit.at }
-      : { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
-  }),
+  ocrCacheLookup: procedure
+    .input(
+      z.object({
+        md5: z.string().optional(),
+        fileToken: z.string().optional(),
+        fileImage: z
+          .object({
+            fileName: z.string(),
+            fileThumbLocalPath: z.string().max(4096).optional(),
+          })
+          .optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const cache = ocrResultCache();
+      const identity = input.fileImage
+        ? chatFileThumbnailCacheKey(
+            String(getAppContext().account?.context?.uin ?? ''),
+            input.fileToken ?? '',
+            input.fileImage.fileName,
+            chatImageFileLocalPath({
+              type: 'file',
+              data: {
+                fileName: input.fileImage.fileName,
+                fileThumbLocalPath: input.fileImage.fileThumbLocalPath,
+              },
+            }) ?? '',
+          )
+        : (input.md5 ?? '');
+      const key = identity ? cache.keyFor(identity) : null;
+      if (!key)
+        return { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
+      const hit = await cache.getText(key).catch(() => null);
+      return hit
+        ? { hit: true, source: hit.source, at: hit.at }
+        : { hit: false, source: null as 'oidb' | 'local' | null, at: null as number | null };
+    }),
 
   /** 预览触发的静默自动 OCR：不弹窗、不阻塞，按全局自动 OCR 配置入队并写入共享缓存。 */
   ocrChatImageAuto: procedure

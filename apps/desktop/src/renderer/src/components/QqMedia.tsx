@@ -50,6 +50,7 @@ import { openMediaPreview } from './mediaPreviewStore.shared';
 
 import {
   chatBlobImageSaveSource,
+  chatFileImagePreviewMeta,
   chatFileSaveSource,
   chatImageLocalPath,
   chatImagePreviewSources,
@@ -927,6 +928,7 @@ export function QqFileImage({
   const token = str(data, 'fileToken');
   const limited = useDataSaver((state) => state.enabled);
   const imageLoading = useDataSaver((state) => state.behavior.dataSaverImageLoading);
+  const localOnly = limited && imageLoading === 'none';
   const identity = JSON.stringify([
     path,
     msgId,
@@ -935,21 +937,21 @@ export function QqFileImage({
     fwd?.fwdMsgId,
     fwd?.fwdKind,
     fwd?.fwdResId,
+    localOnly,
   ]);
-  const canFetch = Boolean(
-    token && (!limited || imageLoading !== 'none') && (/^\d+$/.test(msgId) || fwd?.fwdResId),
-  );
-  const auto = canFetch
-    ? mediaUrl('filethumb', {
-        msgId,
-        token,
-        name,
-        ...(conv ? { conv } : {}),
-        ...(fwd?.fwdMsgId ? { fwdMsgId: fwd.fwdMsgId } : {}),
-        ...(fwd?.fwdKind ? { fwdKind: fwd.fwdKind } : {}),
-        ...(fwd?.fwdResId ? { fwdResId: fwd.fwdResId } : {}),
-      })
-    : '';
+  const auto =
+    token && (/^\d+$/.test(msgId) || fwd?.fwdResId)
+      ? mediaUrl('filethumb', {
+          msgId,
+          token,
+          name,
+          ...(conv ? { conv } : {}),
+          ...(fwd?.fwdMsgId ? { fwdMsgId: fwd.fwdMsgId } : {}),
+          ...(fwd?.fwdKind ? { fwdKind: fwd.fwdKind } : {}),
+          ...(fwd?.fwdResId ? { fwdResId: fwd.fwdResId } : {}),
+          ...(localOnly ? { localOnly: 1 } : {}),
+        })
+      : '';
   const local = path ? localFileUrl(path) : '';
   const src = local && fallbackIdentity !== identity ? local : auto;
   const previewSize = useMediaPreviewSize('pic', data, src || identity);
@@ -957,10 +959,8 @@ export function QqFileImage({
     return (
       fallback ?? <QqFile data={data} sendTimeMs={sendTimeMs} msgId={msgId} conv={conv} fwd={fwd} />
     );
-  const saveSource =
-    /^\d+$/.test(msgId) || (fwd?.fwdResId && token)
-      ? chatFileSaveSource({ msgId, name, token, conv, ...fwd })
-      : undefined;
+  const meta = chatFileImagePreviewMeta(data, { msgId, conv, ...fwd }, conv ? 'group' : 'c2c');
+  const fallbackSources = src === local && auto ? [auto] : undefined;
   return (
     <span
       className="qq-media-image-preview-wrap"
@@ -974,16 +974,23 @@ export function QqFileImage({
         onKeyDown={mediaKeyDown}
         onClick={(event) => {
           if (readySource !== src) return;
-          if (path && galleryOpen?.(previewKey, event.currentTarget.ownerDocument, { src })) return;
+          if (
+            path &&
+            galleryOpen?.(previewKey, event.currentTarget.ownerDocument, {
+              src,
+              ...(fallbackSources ? { fallbackSources } : {}),
+            })
+          )
+            return;
           openMediaPreview({
             items: [
               {
                 key: src,
                 kind: 'image',
                 src,
+                ...(fallbackSources ? { fallbackSources } : {}),
                 title: name || '[图片]',
-                saveSource,
-                ...(saveSource ? { saveLabel: '保存原文件' } : {}),
+                ...meta,
                 messageSource,
               },
             ],
@@ -993,6 +1000,8 @@ export function QqFileImage({
       >
         <ShimmerImage
           suspendOffscreen
+          reuseRemoteCache
+          mediaLoading
           className="qq-media-image"
           style={gridTile ? undefined : previewSize.size}
           width={previewSize.size.width}

@@ -758,7 +758,18 @@ it('文件图片与普通图片共用网格和画廊顺序，保存仍取原文�
     conv: '42',
   });
   expect(items[1]!.saveLabel).toBe('保存原文件');
-  expect(items[1]!.ocr).toBeNull();
+  expect(items[1]!.originalImage?.cachedSrc).toContain('weq-media://file?');
+  expect(new URL(items[1]!.originalImage!.cachedSrc).searchParams.get('localOnly')).toBe('1');
+  expect(items[1]!.originalImage?.src).toContain('weq-media://file?');
+  expect(items[1]!.ocr).toMatchObject({
+    peerType: 'group',
+    fileToken: 'file-token',
+    localOnly: true,
+    fileImage: {
+      fileName: 'sample.png',
+      fileThumbLocalPath: '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    },
+  });
   await act(async () =>
     root.render(
       h(
@@ -1287,6 +1298,33 @@ it('缺少 QQ 缩略图声明的文件只开独立补图，不占下一张普通
   const preview = usePreviews.getState().sessions.get(document);
   expect(preview?.items).toHaveLength(1);
   expect(preview?.items[0]?.src).toContain('filethumb');
+  expect(preview?.items[0]?.originalImage?.cachedSrc).toContain('localOnly=1');
+  expect(preview?.items[0]?.ocr).toMatchObject({
+    localOnly: true,
+    fileToken: 'file-token',
+    fileImage: { fileName: 'sample.png' },
+  });
   expect(preview?.items[0]?.saveSource).toMatchObject({ kind: 'chat-file', token: 'file-token' });
   act(() => closeMediaPreview(document));
+
+  const tokenless = galleryMedia(
+    [
+      {
+        msgId: '5',
+        sendTime: 1,
+        elements: [
+          {
+            type: 'file',
+            data: {
+              fileName: 'local-only.png',
+              fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/local_750.jpg',
+            },
+          },
+        ],
+      },
+    ],
+    '42',
+    'group',
+  );
+  expect(tokenless[0]?.originalImage).toBeUndefined();
 });

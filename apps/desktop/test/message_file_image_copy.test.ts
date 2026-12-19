@@ -61,4 +61,16 @@ describe('文件图片复制', () => {
       )?.copyImageUrl,
     ).toBeUndefined();
   });
+
+  it('已声明本机缩略图失效并回退加载后，识别二维码 URL 取实际已加载地址', () => {
+    const { ready, image } = fixture();
+    ready.dataset.fileImageReady = 'true';
+    const declared = {
+      ...message,
+      qqElements: [
+        { ...file, data: { ...file.data, fileThumbLocalPath: '::NTOSFull::/synthetic/stale.jpg' } },
+      ],
+    };
+    expect(messageMediaTarget(declared, image)?.url).toBe(image.currentSrc || image.src);
+  });
 });

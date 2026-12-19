@@ -46,9 +46,15 @@ export function usePreviewOcr(
     refetchInterval: context ? 5000 : false,
   });
   const cache = trpc.account.ocrCacheLookup.useQuery(
-    { md5: context?.md5 ?? '' },
+    context?.fileImage
+      ? {
+          md5: context.md5,
+          fileToken: context.fileToken,
+          fileImage: context.fileImage,
+        }
+      : { md5: context?.md5 ?? '' },
     {
-      enabled: Boolean(context?.md5),
+      enabled: Boolean(context?.md5 || context?.fileImage),
       staleTime: 4000,
       refetchOnWindowFocus: true,
     },
@@ -60,10 +66,10 @@ export function usePreviewOcr(
   });
   const autoMutation = trpc.account.ocrChatImageAuto?.useMutation?.();
   const autoTriggeredKey = useRef<string | null>(null);
-  const autoMode = settings?.data?.ocr.autoMode ?? 'off';
-  const autoIncludeStickers = settings?.data?.ocr.autoIncludeStickers ?? false;
+  const autoMode = settings?.data?.ocr?.autoMode ?? 'off';
+  const autoIncludeStickers = settings?.data?.ocr?.autoIncludeStickers ?? false;
   useEffect(() => {
-    if (!context || !autoMutation || autoMode === 'off') return;
+    if (!context || context.localOnly || !autoMutation || autoMode === 'off') return;
     if (context.isSticker && !autoIncludeStickers) return;
     const key = `${context.fileToken}:${context.md5 ?? ''}:${originalSrc ?? src}`;
     if (autoTriggeredKey.current === key) return;
@@ -82,9 +88,11 @@ export function usePreviewOcr(
     });
   }, [autoIncludeStickers, autoMode, autoMutation, context, originalSrc, src]);
   const state = access.data;
+  const localOnly = context?.localOnly === true;
   const expired = Boolean(context?.expiresAt && context.expiresAt < Date.now());
   const online = Boolean(
-    state?.qqOnline &&
+    !localOnly &&
+      state?.qqOnline &&
       state.attachEnabled &&
       state.hasA2 &&
       state.hasD2 &&
@@ -98,8 +106,13 @@ export function usePreviewOcr(
     cache.data?.hit && !result
       ? '读取已有识别结果'
       : online || state?.ocrLocalModelId
-        ? '识别图片里的文字'
-        : state?.ocrLocalBlocker || '需要在线 QQ 或可用的本地识别模型';
+        ? localOnly
+          ? '使用本地模型识别图片里的文字'
+          : '识别图片里的文字'
+        : state?.ocrLocalBlocker ||
+          (localOnly
+            ? '文件图片仅支持本地 OCR（需先下载本地识别模型）'
+            : '需要在线 QQ 或可用的本地识别模型');
   async function run() {
     if (!context || busy || !canRun) return;
     const request = ++generation.current;
@@ -108,7 +121,7 @@ export function usePreviewOcr(
       const value = await mutation.mutateAsync({
         ...context,
         src,
-        originalSrc,
+        originalSrc: localOnly ? undefined : originalSrc,
         refresh: result !== null,
       });
       if (request !== generation.current) return;
@@ -181,7 +194,13 @@ export function usePreviewOcr(
           <button
             className="weq-lightbox-action"
             type="button"
-            title={result && !canRun ? '重新识别需要在线 QQ 或可用的本地识别模型' : hint}
+            title={
+              result && !canRun
+                ? localOnly
+                  ? '重新识别需要可用的本地识别模型'
+                  : '重新识别需要在线 QQ 或可用的本地识别模型'
+                : hint
+            }
             disabled={!ready || !canRun || busy}
             onClick={() => void run()}
           >

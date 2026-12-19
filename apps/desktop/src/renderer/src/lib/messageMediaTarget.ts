@@ -101,9 +101,9 @@ export function messageMediaTarget(
     `${{ pic: '图片', emoji: '表情', mface: '表情', video: '视频', ptt: '语音', file: '文件' }[kind]} ${elements.indexOf(element) + 1}`;
   const url =
     kind === 'file'
-      ? fileThumbLocalPath
-        ? localFileUrl(fileThumbLocalPath)
-        : loadedFileImage?.currentSrc || loadedFileImage?.src || undefined
+      ? loadedFileImage?.currentSrc ||
+        loadedFileImage?.src ||
+        (fileThumbLocalPath ? localFileUrl(fileThumbLocalPath) : undefined)
       : kind === 'mface'
         ? mediaUrl('mface', { pack, hash })
         : localPath

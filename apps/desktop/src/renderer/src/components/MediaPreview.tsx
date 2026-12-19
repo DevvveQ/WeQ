@@ -718,7 +718,7 @@ function MediaPreviewItemBody({
               </button>
             ) : null}
             {item.saveSource !== null &&
-            (!original || ready) &&
+            (!original || ready || item.saveSource?.kind === 'chat-file') &&
             ((!waiting &&
               (!item.load || resolvedItem || detailError) &&
               source &&
@@ -728,21 +728,23 @@ function MediaPreviewItemBody({
                 key={`${item.key}:${source}`}
                 messageSource={item.messageSource}
                 source={
-                  originalSource || !item.saveSource
-                    ? {
-                        kind: 'url',
-                        url: originalSource ?? resolvedItem?.saveSrc ?? source,
-                        name: item.title,
-                        mediaKind: savingPreviewImage ? 'image' : current.kind,
-                        progressTarget: item.progressTarget,
-                      }
-                    : item.saveSource.kind === 'url'
+                  item.saveSource?.kind === 'chat-file'
+                    ? item.saveSource
+                    : originalSource || !item.saveSource
                       ? {
-                          ...item.saveSource,
-                          mediaKind: item.saveSource.mediaKind ?? current.kind,
-                          progressTarget: item.progressTarget ?? item.saveSource.progressTarget,
+                          kind: 'url',
+                          url: originalSource ?? resolvedItem?.saveSrc ?? source,
+                          name: item.title,
+                          mediaKind: savingPreviewImage ? 'image' : current.kind,
+                          progressTarget: item.progressTarget,
                         }
-                      : item.saveSource
+                      : item.saveSource.kind === 'url'
+                        ? {
+                            ...item.saveSource,
+                            mediaKind: item.saveSource.mediaKind ?? current.kind,
+                            progressTarget: item.progressTarget ?? item.saveSource.progressTarget,
+                          }
+                        : item.saveSource
                 }
                 className="weq-lightbox-action"
                 label={

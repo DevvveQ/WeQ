@@ -50,12 +50,13 @@ import { flashCoverResponse } from './flash_cover';
 import { avatarResponse } from './avatar_response';
 import { aiImageAssetPath } from './ai_images';
 import { viewerMedia } from './export_viewer';
-import { fileResponse as streamFile, mediaDownloadName } from './file_response';
+import { fileResponse as streamFile, mediaDownloadName, mimeOf } from './file_response';
 import { withCors } from './protocol_response';
 import { decorationImageResponse } from './decoration_image_response';
 import { chatImageResponse } from './chat_image_response';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   PRIVATE_VIDEO_RKEY_TYPE,
@@ -63,6 +64,7 @@ import {
   PRIVATE_PTT_RKEY_TYPE,
   GROUP_PTT_RKEY_TYPE,
   managedMediaDownload as downloadUrlToFile,
+  sniffImageExt,
   resolveChatpicFile,
   developmentDressToolsEnabled,
   mediaSignature,
@@ -316,6 +318,83 @@ function fileResponse(path: string): Promise<Response> {
 /** 按内容寻址或只读不变的本地媒体（如商城表情、收藏表情），允许各端强缓存并在过期后 304 复验。 */
 function cachedMediaFileResponse(path: string): Promise<Response> {
   return streamFile(path, currentRequest.getStore(), { maxAge: 86400, private: true });
+}
+
+const MAX_FILE_IMAGE_PREVIEW_BYTES = 32 * 1024 * 1024;
+
+function deferredMediaResponse(): Response {
+  return new Response('省流量模式：点击加载', {
+    status: 409,
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-WeQ-Media-State': 'deferred',
+      'Access-Control-Expose-Headers': 'X-WeQ-Media-State',
+    },
+  });
+}
+
+async function detectFileImageMime(
+  handle: Awaited<ReturnType<typeof open>>,
+): Promise<string | null> {
+  const head = Buffer.alloc(32);
+  const { bytesRead } = await handle.read(head, 0, head.length, 0);
+  const sample = head.subarray(0, bytesRead);
+  const image = sniffImageExt(sample);
+  if (image) return mimeOf(`image${image}`);
+  if (bytesRead >= 12 && sample.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = sample.toString('ascii', 8, 12);
+    if (brand === 'avif' || brand === 'avis') return 'image/avif';
+    if (['heic', 'heix', 'hevc', 'hevx'].includes(brand)) return 'image/heic';
+    if (brand === 'mif1' || brand === 'msf1') return 'image/heif';
+  }
+  return null;
+}
+
+async function fileImageOriginalResponse(path: string, request: Request): Promise<Response | null> {
+  const handle = await open(path, 'r').catch(() => null);
+  if (!handle) return null;
+  let transferred = false;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_FILE_IMAGE_PREVIEW_BYTES) return null;
+    const type = await detectFileImageMime(handle);
+    if (!type?.startsWith('image/') || type === 'image/svg+xml') return null;
+    const { Readable } = await import('node:stream');
+    // 复用同一文件描述符完成大小、魔数校验与流式读取，避免校验后路径被替换。
+    const rangeHeader = request.headers.get('range');
+    const match = rangeHeader ? /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim()) : null;
+    const start = match ? Number(match[1]) : 0;
+    const end =
+      match && match[2] !== '' ? Math.min(Number(match[2]), info.size - 1) : info.size - 1;
+    if (
+      match &&
+      (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= info.size)
+    )
+      return null;
+    const stream = handle.createReadStream({
+      start,
+      end,
+      autoClose: true,
+    });
+    transferred = true;
+    const headers = new Headers({
+      'Content-Type': type,
+      'Content-Length': String(end - start + 1),
+      'Accept-Ranges': 'bytes',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'no-store',
+    });
+    if (match) headers.set('Content-Range', `bytes ${start}-${end}/${info.size}`);
+    return new Response(Readable.toWeb(stream) as ReadableStream, {
+      status: match ? 206 : 200,
+      headers,
+    });
+  } catch {
+    return null;
+  } finally {
+    if (!transferred) await handle.close().catch(() => {});
+  }
 }
 
 function movPlaybackResponse(response: Response): Response {
@@ -900,7 +979,13 @@ export async function handleMediaRequest(
                 ? 'video-cover'
                 : kind === 'mface' || (kind === 'pic' && query.get('recv') === '1')
                   ? 'emoji'
-                  : kind === 'pic' || kind === 'filethumb'
+                  : kind === 'pic' ||
+                      kind === 'filethumb' ||
+                      (kind === 'file' &&
+                        isChatImageFileCandidate({
+                          type: 'file',
+                          data: { fileName: query.get('name') ?? '' },
+                        }))
                     ? 'image'
                     : kind.startsWith('dress') || kind === 'qqshow' || kind === 'redbag'
                       ? 'dress'
@@ -1202,21 +1287,16 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               : picType === 'emoji'
                 ? cachedMediaFileResponse(path)
                 : fileResponse(path);
-          if (deferred)
-            return new Response('省流量模式：点击加载', {
-              status: 409,
-              headers: {
-                'Cache-Control': 'no-store',
-                'X-WeQ-Media-State': 'deferred',
-                'Access-Control-Expose-Headers': 'X-WeQ-Media-State',
-              },
-            });
+          if (deferred) return deferredMediaResponse();
           return path ? await respond(path) : notFound('pic not found');
         }
         case 'file':
         case 'video': {
           const attachment = kind === 'file';
-          if (attachment && !isMovFileName(name)) return notFound('unsupported file preview');
+          const imageFile =
+            attachment && isChatImageFileCandidate({ type: 'file', data: { fileName: name } });
+          if (attachment && !isMovFileName(name) && !imageFile)
+            return notFound('unsupported file preview');
           // ?v=thumb → cover image (rkey is fine for covers); otherwise →
           // original mp4, completed via OIDB (rkey doesn't work for video
           // originals, so it's intentionally not attempted).
@@ -1295,6 +1375,61 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               (await resolveRecordedChatFile(services, chatSource, file, { exact: true })) ??
               (await resolveSavedMediaFile(services, chatSource, elementFileMeta(file.element)));
             checkPlayback();
+            if (imageFile) {
+              if (local) {
+                const response = await fileImageOriginalResponse(local.path, request);
+                if (response) return response;
+              }
+              const boot = getAppContext().bootstrap;
+              const cachePath = boot
+                ? oidbCachePath(
+                    join(boot.userConfig.cacheDir('media'), 'file-orig'),
+                    JSON.stringify([
+                      'file-orig',
+                      scope,
+                      msgId,
+                      groupId,
+                      fwdMsgId,
+                      fwdKind,
+                      fwdResId,
+                      token,
+                      name,
+                    ]),
+                    '.img',
+                  )
+                : null;
+              if (cachePath && existsSync(cachePath)) {
+                const response = await fileImageOriginalResponse(cachePath, request);
+                if (response) return response;
+              }
+              if (q.get('localOnly') === '1') return notFound('file original not cached');
+              if (q.get('autoOriginal') === '1' && networkScope.getStore()?.restricted)
+                return deferredMediaResponse();
+              if (!boot || !cachePath) return notFound('file image cache unavailable');
+              if (file.element.fileSize && file.element.fileSize > MAX_FILE_IMAGE_PREVIEW_BYTES)
+                return notFound('file image too large for preview');
+              const signed = await bounded(
+                file.conv === null
+                  ? accountServices.mediaUrl.resolveFileUrlUnknownScene(groupId, file.element, name)
+                  : accountServices.mediaUrl.resolveFileUrl(file.conv, groupId, file.element, name),
+                request.signal,
+              ).catch(() => '');
+              checkPlayback();
+              if (!signed) return notFound('file image url unavailable');
+              const downloaded = await downloadUrlToFile(signed, cachePath, {
+                signal: request.signal,
+                expectedKind: 'image',
+                maxBytes: MAX_FILE_IMAGE_PREVIEW_BYTES,
+                attempts: 1,
+                reportActivity: false,
+              });
+              checkPlayback();
+              if (!downloaded.ok) return notFound('file image download failed');
+              return (
+                (await fileImageOriginalResponse(cachePath, request)) ??
+                notFound('file image invalid')
+              );
+            }
             if (local) return movPlaybackResponse(await fileResponse(local.path));
           }
           // 本地缺片时现签 URL 并按播放器 Range 流式读取；完整收取后才发布缓存。
@@ -1430,6 +1565,12 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
           )
             return notFound('file image not found');
           const groupId = Number(conv) || 0;
+          const scope = networkScope.getStore();
+          const offlineOnly =
+            q.get('localOnly') === '1' ||
+            (Boolean(scope?.restricted) &&
+              scope?.intent !== 'interactive' &&
+              transferBehavior().dataSaverImageLoading === 'none');
           const path = await cachedChatFileThumbnail({
             cacheDir: bootstrap.userConfig.cacheDir('media'),
             identity: chatFileThumbnailCacheIdentity({
@@ -1443,6 +1584,7 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             }),
             signal: request.signal,
             check,
+            offlineOnly,
             resolveUrl: () =>
               found.conv === null
                 ? accountServices.mediaUrl.resolveFileThumbnailUrlUnknownScene(
@@ -1457,7 +1599,9 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
                     name,
                   ),
           });
-          return path ? fileResponse(path) : notFound('file thumbnail not found');
+          return path
+            ? streamFile(path, request, { sniffMediaType: true })
+            : notFound('file thumbnail not found');
         }
         case 'ptt': {
           const silk = await resolveVoiceSilk(services, {
