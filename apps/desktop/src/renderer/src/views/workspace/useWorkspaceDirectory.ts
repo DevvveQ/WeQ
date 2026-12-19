@@ -949,9 +949,9 @@ export function useWorkspaceDirectory({
   const contactRequests = useMemo(
     () =>
       ((buddyRequests.data ?? []) as BuddyRequestWire[]).map((request) =>
-        buddyRequestToContactRequest(request, profileByUid),
+        buddyRequestToContactRequest(request, profileByUid, groupNameByCode),
       ),
-    [buddyRequests.data, profileByUid],
+    [buddyRequests.data, profileByUid, groupNameByCode],
   );
   const groupRequests = useMemo(
     () =>

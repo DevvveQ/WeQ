@@ -498,6 +498,8 @@ export type ContactRequest = {
   direction: 'incoming' | 'outgoing';
   status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'unknown';
   message: string | null;
+  source?: string | null;
+  sourceGroup?: { id: string; name: string } | null;
   createdAt: string;
   respondedAt: string | null;
   user: User;

@@ -3506,6 +3506,27 @@ function MainWorkspace(): ReactElement {
     const notice = groupRequests.find((item) => groupNoticeReadId(item) === id);
     return notice && groupNoticeCopy(notice);
   });
+  const openNoticeGroupProfile = useStableCallback(
+    (group: { code: string; name: string }, anchor: HTMLButtonElement) => {
+      const known = contactDirectoryConversations.find(
+        (item) => item.type === 'group' && item.id === group.code,
+      );
+      setMemberCard(null);
+      setNumberGroupCard({
+        accountUin: openedUin,
+        conversation:
+          known?.type === 'group'
+            ? known
+            : sharedGroupConversation({
+                code: group.code,
+                name: group.name || group.code,
+                avatar: avatarFromGroupCode(group.code) ?? '',
+              }),
+        detailsKnown: known?.type === 'group',
+        anchor,
+      });
+    },
+  );
   const friendNoticeCount = useAccountNoticeUnread(
     noticeAccountKey,
     'friend',
@@ -13334,6 +13355,7 @@ function MainWorkspace(): ReactElement {
                         onOpenProfile={(member, anchor) =>
                           setMemberCard({ member, anchor, groupContext: null })
                         }
+                        onOpenGroupProfile={openNoticeGroupProfile}
                       />
                     ) : shell.view === 'contacts' && shell.contactNotice === 'group' ? (
                       <GroupNoticeDialog
@@ -13349,25 +13371,7 @@ function MainWorkspace(): ReactElement {
                         onOpenProfile={(member, anchor, group) =>
                           setMemberCard({ member, anchor, groupContext: group ?? null })
                         }
-                        onOpenGroupProfile={(group, anchor) => {
-                          const known = contactDirectoryConversations.find(
-                            (item) => item.type === 'group' && item.id === group.code,
-                          );
-                          setMemberCard(null);
-                          setNumberGroupCard({
-                            accountUin: openedUin,
-                            conversation:
-                              known?.type === 'group'
-                                ? known
-                                : sharedGroupConversation({
-                                    code: group.code,
-                                    name: group.name || group.code,
-                                    avatar: avatarFromGroupCode(group.code) ?? '',
-                                  }),
-                            detailsKnown: known?.type === 'group',
-                            anchor,
-                          });
-                        }}
+                        onOpenGroupProfile={openNoticeGroupProfile}
                       />
                     ) : shell.view === 'annual' ? (
                       <Suspense fallback={workspaceLoading}>
