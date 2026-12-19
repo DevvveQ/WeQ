@@ -6461,6 +6461,10 @@ function ChatPaneContent({
   const contextRecallInfo = activeContextMenu
     ? recallAvailability(activeContextMenu.message)
     : null;
+  const typingUid =
+    conversation.type === 'direct' && !restrictedSource && !dataLine && !groupTemp
+      ? conversation.otherUser.id
+      : undefined;
   const voicePanelActive =
     voiceOpen &&
     tabActive &&
@@ -8165,10 +8169,10 @@ function ChatPaneContent({
                 <CirclePlus size={28} />
               </button>
             ) : null}
-            {conversation.type === 'direct' && !restrictedSource && !dataLine && !groupTemp && (
+            {typingUid && (
               <TypingStatus
                 key={conversation.id}
-                uid={conversation.otherUser.id}
+                uid={typingUid}
                 editors={[composerEditorRef, expandedComposerEditorRef]}
               />
             )}
@@ -8265,6 +8269,7 @@ function ChatPaneContent({
               key={conversation.id}
               conversationId={conversation.id}
               conversationLabel={chatHeaderTitle(conversation)}
+              typingUid={typingUid}
               text={voiceComposer?.text ?? ''}
               onTextChange={setSpeechDraftText}
               onUseTranscriptDraft={applyTranscriptToEmptyDraft}

@@ -4,7 +4,7 @@ import { MessageMenuButton } from '../MessageMenuButton';
 import { client, trpc } from '../../trpc/client';
 import type { Conversation, Message } from '../../im-template/template/types';
 import { useQQWriteSession } from '../../hooks/useQQWriteSession';
-import { useTypingStatusSettings } from '../../hooks/useTypingStatusSettings';
+import { typingStatusEnabled, useTypingStatusSettings } from '../../hooks/useTypingStatusSettings';
 import { serializeComposer } from '../../im-template/template/composer.shared';
 import { QQ_INPUT_STATUS } from '../../../../shared/qq_live_business';
 import { ActionFeedback } from './shared';
@@ -101,19 +101,10 @@ export function TypingStatus({
   const accountUin = session.binding?.expectedAccountUin;
   const accountConfigId = session.binding?.expectedAccountConfigId;
   const settings = preferences.query.data;
-  const allowedHere =
-    settings?.mode === 'selected' &&
-    settings.allowed.some(
-      (item) =>
-        item.accountUin === accountUin &&
-        item.accountConfigId === accountConfigId &&
-        item.uid === uid,
-    );
   const enabled =
     !preferences.query.isError &&
     !preferences.disabled &&
-    !!settings &&
-    (settings.mode === 'all' || allowedHere);
+    typingStatusEnabled(settings, session.binding, uid);
   const latest = useRef(session);
   latest.current = session;
   const identity = `${accountUin}:${accountConfigId}:${uid}`;

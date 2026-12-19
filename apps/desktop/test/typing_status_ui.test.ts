@@ -2,6 +2,7 @@ import { act, createElement, createRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TypingStatus } from '../src/renderer/src/components/qq-actions/ChatActions';
+import { VoiceTypingStatus } from '../src/renderer/src/components/qq-actions/VoiceTypingStatus';
 import type { TypingStatusSettings } from '@weq/service';
 
 const session = vi.hoisted(() => ({
@@ -279,4 +280,92 @@ describe('私聊正在输入状态广播', () => {
       host.remove();
     }
   });
+});
+
+it('语音输入仅在实际录音满一秒后广播，暂停发送停止且不重复', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  session.preferences = { mode: 'all', allowed: [] };
+  session.run.mockImplementation(
+    async (task: (binding: typeof session.binding) => Promise<unknown>) => task(session.binding),
+  );
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (recording: boolean) =>
+    act(async () => root.render(createElement(VoiceTypingStatus, { uid: 'u_peer', recording })));
+  const advance = (ms: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(ms);
+    });
+  try {
+    await render(false);
+    await advance(1500);
+    expect(session.send).not.toHaveBeenCalled();
+    await render(true);
+    await advance(999);
+    expect(session.send).not.toHaveBeenCalled();
+    await advance(1);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3]);
+    await advance(5000);
+    expect(session.send).toHaveBeenCalledOnce();
+    await render(false);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3, 2]);
+    await render(true);
+    await advance(400);
+    await render(false);
+    await advance(1000);
+    expect(session.send).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it('语音输入遵循同一发送范围，忙时等待；录音结束前未发送的不再补发', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  session.preferences = {
+    mode: 'selected',
+    allowed: [{ accountUin: '10000', accountConfigId: 'test', uid: 'u_peer', name: '好友' }],
+  };
+  session.run.mockImplementation(
+    async (task: (binding: typeof session.binding) => Promise<unknown>) => task(session.binding),
+  );
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (uid: string, recording: boolean) =>
+    act(async () => root.render(createElement(VoiceTypingStatus, { uid, recording })));
+  const advance = (ms: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(ms);
+    });
+  try {
+    await render('u_other', true);
+    await advance(1000);
+    expect(session.send).not.toHaveBeenCalled();
+    session.busy = true;
+    await render('u_peer', true);
+    await advance(1000);
+    expect(session.send).not.toHaveBeenCalled();
+    session.busy = false;
+    await render('u_peer', true);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3]);
+    session.busy = true;
+    await render('u_peer', true);
+    await render('u_peer', false);
+    expect(session.send).toHaveBeenCalledOnce();
+    session.busy = false;
+    await render('u_peer', false);
+    expect(session.send.mock.calls.map(([args]) => args.eventType)).toEqual([3, 2]);
+    session.busy = true;
+    await render('u_peer', true);
+    await advance(1000);
+    await render('u_peer', false);
+    session.busy = false;
+    await render('u_peer', false);
+    expect(session.send).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });

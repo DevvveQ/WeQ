@@ -9,6 +9,23 @@ import type {
   TypingStatusSettings,
 } from '@weq/service';
 
+export function typingStatusEnabled(
+  settings: TypingStatusSettings | undefined,
+  binding: { expectedAccountUin: string; expectedAccountConfigId: string } | null | undefined,
+  uid: string,
+): boolean {
+  return Boolean(
+    settings?.mode === 'all' ||
+      (settings?.mode === 'selected' &&
+        settings.allowed.some(
+          (item) =>
+            item.accountUin === binding?.expectedAccountUin &&
+            item.accountConfigId === binding?.expectedAccountConfigId &&
+            item.uid === uid,
+        )),
+  );
+}
+
 /** 设置页与输入框共用缓存，保存成功后立即同步所有已挂载的广播逻辑。 */
 export function useTypingStatusSettings() {
   const notificationToast = useToastApi();
