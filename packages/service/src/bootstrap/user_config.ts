@@ -1201,6 +1201,8 @@ export interface AppSettings {
   qzonePersonClickAction: 'profile' | 'space';
   /** QQ 空间人物名称在备注和昵称之间的显示优先级。 */
   qzoneNamePriority: 'remark' | 'nickname';
+  /** 发给外部 AI 模型时的称呼优先级与匿名脱敏策略。 */
+  aiPrivacy: AiPrivacySettings;
   /** 通话录音（设置 → 通话与录音，通话窗口的录音抽屉共用同一份）。 */
   callRecording: CallRecordingConfig;
   /**
@@ -1517,11 +1519,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   qzoneForwardQuotePrevious: false,
   qzonePersonClickAction: 'space',
   qzoneNamePriority: 'remark',
+  aiPrivacy: { ...DEFAULT_AI_PRIVACY_SETTINGS },
   // 默认双方混音；电脑声音默认不录（Linux / Windows 都要多占一路采集）。
   callRecording: { mode: 'mixed', systemAudio: false, dir: null, udpTrace: false },
   // 默认允许 P2P 直连；禁用是排障开关，见 AppSettings.callDisableP2P。
   callDisableP2P: false,
 };
+
+import {
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  normalizeAiPrivacySettings,
+  type AiPrivacySettings,
+} from '../common/ai_privacy';
+export {
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  normalizeAiPrivacySettings,
+  type AiGroupNamePriority,
+  type AiPrivacySettings,
+} from '../common/ai_privacy';
 
 export interface UserConfig {
   desktopPreferencesSeeded?: boolean;
@@ -2522,6 +2537,7 @@ export class UserConfigService {
       qzoneForwardQuotePrevious: s?.qzoneForwardQuotePrevious === true,
       qzonePersonClickAction: s?.qzonePersonClickAction === 'profile' ? 'profile' : 'space',
       qzoneNamePriority: s?.qzoneNamePriority === 'nickname' ? 'nickname' : d.qzoneNamePriority,
+      aiPrivacy: normalizeAiPrivacySettings(s?.aiPrivacy, d.aiPrivacy),
       callRecording: normalizeCallRecording(s?.callRecording, d.callRecording),
       callDisableP2P: typeof s?.callDisableP2P === 'boolean' ? s.callDisableP2P : d.callDisableP2P,
       linkPreview: {
@@ -2816,6 +2832,7 @@ export class UserConfigService {
         patch.qzoneNamePriority === 'remark' || patch.qzoneNamePriority === 'nickname'
           ? patch.qzoneNamePriority
           : current.qzoneNamePriority,
+      aiPrivacy: normalizeAiPrivacySettings(patch.aiPrivacy, current.aiPrivacy),
       callRecording: normalizeCallRecording(
         { ...current.callRecording, ...patch.callRecording },
         current.callRecording,

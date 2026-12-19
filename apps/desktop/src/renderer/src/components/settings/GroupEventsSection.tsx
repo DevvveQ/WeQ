@@ -7,6 +7,7 @@ import { useTabActive } from '../RetainedTabs.shared';
 import { FormSelect } from '../FormSelect';
 import { ApiModelSelect } from './ApiModelSelect';
 import { Card, QueryError, Row, SectionHeader } from './controls';
+import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 
 /** 设置 → AI → 群聊事件：默认文本模型、生图模型与默认漫画风格。 */
 export function GroupEventsSection() {
@@ -159,8 +160,7 @@ export function GroupEventsSection() {
       </Card>
       <Card title="使用说明" icon={<BookImage size={15} strokeWidth={1.8} />}>
         <p className="weq-set-note">
-          群聊事件按群在「会话设置 →
-          群聊事件」中单独开启，默认关闭。开启后，外部模型会收到该群最近消息的文本片段与参与者昵称（匿名漫画会先替换称呼）；自动整理与自动生成漫画可能产生
+          群聊事件按群在「会话设置 → 群聊事件」中单独开启，默认关闭。自动整理与自动生成漫画可能产生
           API 费用。
         </p>
         <p className="weq-set-note">
@@ -171,6 +171,11 @@ export function GroupEventsSection() {
           <Palette size={13} aria-hidden />{' '}
           事件与漫画按账号和群分别保存；关闭开关后保留历史，可重新开启查看。
         </p>
+        <Row
+          label="称呼与匿名规则"
+          desc="发给外部模型的称呼优先级、备注许可与默认匿名统一在「AI 隐私」中配置。"
+          control={<AiPrivacySettingsLink />}
+        />
       </Card>
     </div>
   );

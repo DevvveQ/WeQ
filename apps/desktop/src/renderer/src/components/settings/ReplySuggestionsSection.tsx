@@ -6,6 +6,7 @@ import { AiFeatureSettingsLayout } from './AiFeatureSettingsLayout';
 import { IntentTuningPanel } from './IntentTuningPanel';
 import { useAiFeatureSettings } from './useAiFeatureSettings';
 import { SuggestionFallbackPanel } from './SuggestionFallbackPanel';
+import { AiPrivacySettingsLink } from './AiPrivacySettingsLink';
 
 export function ReplySuggestionsSection() {
   const settings = useAiFeatureSettings('推荐回复');
@@ -103,6 +104,13 @@ export function ReplySuggestionsSection() {
             group="suggestions"
             beforeCache={<SuggestionFallbackPanel settings={settings} />}
           />
+          <Card title="称呼与隐私">
+            <Row
+              label="发送给模型的称呼"
+              desc="称呼优先级与好友备注许可在「AI 隐私」中统一设置。"
+              control={<AiPrivacySettingsLink />}
+            />
+          </Card>
         </>
       )}
     </AiFeatureSettingsLayout>

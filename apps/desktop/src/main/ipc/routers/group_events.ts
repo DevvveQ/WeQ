@@ -94,6 +94,7 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
     groupOverrides: {},
     textConfigured: available(config.textProviderRef),
     imageConfigured: imageAvailable(config.imageProviderId),
+    comicDefaultAnonymous: boot.userConfig.getSettings().aiPrivacy.comicDefaultAnonymous,
   };
 }
 

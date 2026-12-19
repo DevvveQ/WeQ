@@ -82,6 +82,7 @@ export const APP_SETTINGS_RESET_POLICY = {
   qzoneForwardQuotePrevious: 'preference',
   qzonePersonClickAction: 'preference',
   qzoneNamePriority: 'preference',
+  aiPrivacy: 'preference',
   callRecording: 'preference',
   callDisableP2P: 'preference',
 } as const satisfies Record<

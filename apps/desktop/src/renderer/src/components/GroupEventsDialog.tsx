@@ -346,6 +346,7 @@ export function GroupEventsDialog({
     if (statusQuery.data && !styleInitialized) {
       setStyle(statusQuery.data.comicStyle);
       setCustomStyle(statusQuery.data.customStylePrompt);
+      setAnonymous(statusQuery.data.comicDefaultAnonymous === true);
       setStyleInitialized(true);
     }
   }, [statusQuery.data, styleInitialized]);

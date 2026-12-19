@@ -20,17 +20,13 @@ import type { SuggestionMessage } from './intent_suggestion_prompt';
 import { segmentWords } from './text_segment';
 import { extractJsonBlock } from './intent_json';
 import { automaticAiRestricted } from '../common/transfer_policy';
+import { redactSecrets } from '../common/ai_privacy';
 import { getLogger, logErrorContext } from '../common/logger';
 
 const logger = getLogger().child({ scope: 'interaction-profile' });
 
 function sanitizeText(value: unknown, limit = 80): string {
-  return String(value ?? '')
-    .replace(/Bearer\s+\S+/gi, '[已脱敏]')
-    .replace(/api[_-]?key\s*[=:]\s*\S+/gi, '[已脱敏]')
-    .replace(/(?:sk|ghp|gho|AIza)[-_][^\s，。；,;)）]+/gi, '[已脱敏]')
-    .replace(/(\/\/)[^/\s@]+@/g, '$1[已脱敏]@')
-    .replace(/([?&](?:key|token|access_token|api_key|secret)=)[^&\s]+/gi, '$1[已脱敏]')
+  return redactSecrets(String(value ?? ''))
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, limit);

@@ -52,6 +52,11 @@ import {
 import type { EndpointResolver } from './assistant';
 import { JsonStore, readJsonFile, writeJsonFileAtomic } from '../common/json_store';
 import { automaticAiRestricted, watchTransferPolicy } from '../common/transfer_policy';
+import {
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  resolveAiDisplayName,
+  type AiPrivacySettings,
+} from '../common/ai_privacy';
 import type { PreferencePersistence } from '../common/shared_preferences';
 import { InteractionProfileService } from './interaction_profile';
 import { extractJsonBlock } from './intent_json';
@@ -742,6 +747,8 @@ export interface IntentSenseOptions {
   gapHistory?: Pick<GapHistoryService, 'cachedTimeline'>;
   msgs?: Pick<MsgService, 'searchMessageStates'>;
   deletedMsgs?: Pick<DeletedMsgStore, 'isDeletedCached'>;
+  /** 读取全局 AI 隐私策略（称呼优先级与好友备注许可）。 */
+  getAiPrivacy?: () => AiPrivacySettings;
 }
 
 /** ensureAnalysis 的执行统计。 */
@@ -3226,6 +3233,10 @@ export class IntentSenseService {
 
   // ── 消息读取（内部）─────────────────────────────────────────────────────
 
+  private aiPrivacy(): AiPrivacySettings {
+    return this.opts.getAiPrivacy ? this.opts.getAiPrivacy() : DEFAULT_AI_PRIVACY_SETTINGS;
+  }
+
   /** 只查这批消息及 @ 涉及的本地资料，缺失时仍以消息自带身份生成上下文。 */
   private async suggestionGroupName(
     kind: IntentConversationKind,
@@ -3234,7 +3245,10 @@ export class IntentSenseService {
     if (kind !== 'group') return undefined;
     try {
       const detail = await this.session.groupDetail?.getDetail(BigInt(conv));
-      const name = detail?.remark?.trim() || detail?.groupName?.trim();
+      const allowRemark = this.aiPrivacy().allowRemark;
+      const name = allowRemark
+        ? detail?.remark?.trim() || detail?.groupName?.trim()
+        : detail?.groupName?.trim();
       return name || undefined;
     } catch (error) {
       logger.debug('intent-sense suggestion group name lookup failed', logErrorContext(error));
@@ -3299,17 +3313,56 @@ export class IntentSenseService {
         : Promise.resolve([]),
     ]);
     const members = groupLists.flat();
-    // 名称优先级：好友备注 > 群名片 > 昵称（后写入覆盖先写入）。
-    return [
-      ...members.map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.nick || undefined })),
-      ...profiles.map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.nick || undefined })),
-      ...members
-        .filter((p) => p.card)
-        .map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.card })),
-      ...profiles
-        .filter((p) => p.remark)
-        .map((p) => ({ uid: p.uid, uin: String(p.uin), name: p.remark })),
-    ];
+    const policy = this.aiPrivacy();
+    interface MergedPerson {
+      uid?: string;
+      uin?: string;
+      card?: string;
+      nick?: string;
+      remark?: string;
+    }
+    const entries: MergedPerson[] = [];
+    const byUid = new Map<string, MergedPerson>();
+    const byUin = new Map<string, MergedPerson>();
+    const ensureEntry = (uidRaw: string | undefined, uinRaw: string | undefined) => {
+      const uid = uidRaw?.trim() || '';
+      const uin = uinRaw && /^[1-9]\d*$/.test(uinRaw) ? uinRaw : '';
+      const byNumber = uin ? byUin.get(uin) : undefined;
+      let entry =
+        (uid ? byUid.get(uid) : undefined) ??
+        (!uid || !byNumber?.uid || byNumber.uid === uid ? byNumber : undefined);
+      if (!entry) {
+        entry = {};
+        entries.push(entry);
+      }
+      if (uid) {
+        entry.uid = uid;
+        byUid.set(uid, entry);
+      }
+      if (uin) {
+        entry.uin = uin;
+        byUin.set(uin, entry);
+      }
+      return entry;
+    };
+    for (const m of members) {
+      const entry = ensureEntry(m.uid, String(m.uin));
+      if (m.nick?.trim()) entry.nick = m.nick.trim();
+      if (m.card?.trim()) entry.card = m.card.trim();
+    }
+    for (const p of profiles) {
+      const entry = ensureEntry(p.uid, String(p.uin));
+      if (p.nick?.trim() && !entry.nick) entry.nick = p.nick.trim();
+      if (p.remark?.trim()) entry.remark = p.remark.trim();
+    }
+    return entries.map((entry) => {
+      const name = resolveAiDisplayName(entry, policy, 'suggestions');
+      return {
+        ...(entry.uid ? { uid: entry.uid } : {}),
+        ...(entry.uin ? { uin: entry.uin } : {}),
+        ...(name ? { name } : {}),
+      };
+    });
   }
 
   private async prepareImageRows(

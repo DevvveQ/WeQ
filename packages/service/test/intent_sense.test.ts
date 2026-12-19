@@ -3912,7 +3912,7 @@ describe('IntentSenseService', () => {
     expect(secondUser.startsWith(firstPrefix)).toBe(true);
   });
 
-  it('群聊补全群名与窗口外引用发言人，好友备注优先于群普通昵称，上文为 0 时仍保留未送达记录', async () => {
+  it('群聊默认不发送群备注与好友备注，按全局 AI 隐私策略切换备注与昵称优先级，上文为 0 时仍保留未送达记录', async () => {
     const msgs = [
       {
         msgId: 10n,
@@ -3958,19 +3958,40 @@ describe('IntentSenseService', () => {
         return Response.json({ choices: [{ message: { content: '{"replies":["好的"]}' } }] });
       }),
     );
+    let policy = {
+      groupNamePriority: 'card' as 'card' | 'nickname',
+      allowRemark: false,
+      allowRemarkInGroupEvents: false,
+      comicDefaultAnonymous: false,
+      anonymizeGroupEvents: false,
+    };
     const svc = new IntentSenseService(session, dir, {
       resolveEndpoint: () => ({ baseUrl: 'http://fixture', apiKey: 'k', model: 'm' }),
+      getAiPrivacy: () => policy,
     });
     await svc.setConfig({
       suggestionsEnabled: true,
       suggestionContextMessages: 0,
     });
+
     await svc.getSuggestions('group', '123', { unsentMessages: [[1_760_000_005, true]] });
-    const context = JSON.parse(capturedUser);
+    let context = JSON.parse(capturedUser);
+    expect(context.conversationName).toBe('项目研发群');
+    expect(context.messages[0].senderName).toBe('群名片小李');
+    expect(context.messages[0].references[0].senderName).toBe('王助教');
+    expect(context.unsentMessages).toEqual([{ sentAt: expect.any(String), status: 'send_failed' }]);
+
+    policy = { ...policy, groupNamePriority: 'nickname' };
+    await svc.getSuggestions('group', '123', { refresh: true });
+    context = JSON.parse(capturedUser);
+    expect(context.messages[0].senderName).toBe('小李');
+
+    policy = { ...policy, allowRemark: true };
+    await svc.getSuggestions('group', '123', { refresh: true });
+    context = JSON.parse(capturedUser);
     expect(context.conversationName).toBe('核心研发群');
     expect(context.messages[0].senderName).toBe('李导师');
     expect(context.messages[0].references[0].senderName).toBe('王助教');
-    expect(context.unsentMessages).toEqual([{ sentAt: expect.any(String), status: 'send_failed' }]);
   });
 
   it('新消息到来时不中途停止在途推荐请求，等旧请求自然完成后再串行续跑最新消息', async () => {

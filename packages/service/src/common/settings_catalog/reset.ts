@@ -49,6 +49,7 @@ export const SETTINGS_RESET_CARDS = [
   ['qzone', 'qzone-public-refresh', '空友爱看'],
   ['mail', 'mail', '邮箱提醒'],
   ['api-models', 'api-default', '默认模型与容量'],
+  ['ai-privacy', 'ai-privacy-policy', '称呼与匿名策略'],
   ['weq-assistant', 'assistant-config', '助手生成与执行'],
   ['weq-assistant', 'assistant-images', '图片处理'],
   ['intent-sense', 'intent-basic', '功能与模型'],

@@ -92,6 +92,9 @@ const weqAssistantSettings = createLazySection(() =>
 const replySuggestions = createLazySection(() =>
   import('./ReplySuggestionsSection').then((m) => m.ReplySuggestionsSection),
 );
+const aiPrivacy = createLazySection(() =>
+  import('./AiPrivacySection').then((m) => m.AiPrivacySection),
+);
 const recognitionSettings = createLazySection(() =>
   import('./RecognitionSettingsSection').then((m) => m.RecognitionSettingsSection),
 );
@@ -176,6 +179,7 @@ export const LazyGroupEventsSection = groupEvents.Component;
 export const LazyInteractionProfileSection = interactionProfile.Component;
 export const LazyWeqAssistantSettingsSection = weqAssistantSettings.Component;
 export const LazyReplySuggestionsSection = replySuggestions.Component;
+export const LazyAiPrivacySection = aiPrivacy.Component;
 export const LazyRecognitionSettingsSection = recognitionSettings.Component;
 export const LazyEnhancementPacksSection = enhancementPacks.Component;
 export const LazyMcpServerSection = mcpServer.Component;
@@ -214,6 +218,7 @@ const PAGE_PRELOADERS: Partial<Record<SettingsPageId, ReadonlyArray<() => Promis
   recognition: [recognitionSettings.preload],
   'weq-assistant': [weqAssistantSettings.preload],
   'reply-suggestions': [replySuggestions.preload],
+  'ai-privacy': [aiPrivacy.preload],
   'intent-sense': [intentSense.preload],
   'group-events': [groupEvents.preload],
   'interaction-profile': [interactionProfile.preload],

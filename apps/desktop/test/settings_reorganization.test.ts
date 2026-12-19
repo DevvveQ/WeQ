@@ -374,7 +374,8 @@ describe('设置归位后的实际页面', () => {
       expect(appLock.textContent).toContain('WeQ 验证器');
       expect(appLock.querySelector('[aria-label="启用应用锁"]')).not.toBeNull();
       expect(appLock.querySelector('button')?.closest('.weq-set-card')).toBe(appLock);
-      expect(f.body().querySelectorAll('.weq-set-card')).toHaveLength(2);
+      expect(f.body().querySelectorAll('.weq-set-card')).toHaveLength(3);
+      expect(f.body().textContent).toContain('AI 隐私');
       f.render('backup');
       expect(f.onOpenMaintenance).not.toHaveBeenCalled();
     } finally {

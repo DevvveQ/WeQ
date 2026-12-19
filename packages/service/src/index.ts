@@ -71,14 +71,26 @@ export type { EmptyMessageKind } from './common/empty_message';
 export {
   UserConfigService,
   DEFAULT_APP_SETTINGS,
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  normalizeAiPrivacySettings,
   COMPOSER_FONT_SIZES,
   MAX_LOG_RETENTION_DAYS,
 } from './bootstrap/user_config';
+export {
+  shouldUseRemarkForAi,
+  resolveAiDisplayName,
+  redactSecrets,
+  sanitizeAiOutboundText,
+  buildAliasAnonymizer,
+} from './common/ai_privacy';
+export type { AiNameScope } from './common/ai_privacy';
 export type {
   UserConfig,
   AutoEnterTarget,
   AppSettings,
   AppSettingsPatch,
+  AiGroupNamePriority,
+  AiPrivacySettings,
   ComposerFontChoice,
   ComposerFontSize,
   ComposerFontSettings,

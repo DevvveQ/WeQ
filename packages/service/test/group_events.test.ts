@@ -1448,3 +1448,102 @@ it('漫游缓存独立按时间读取，包含原库以外的消息并去重', a
     '3',
   ]);
 });
+
+describe('AI 隐私策略接入群聊事件与漫画', () => {
+  it('按全局策略切换群昵称/备注，开启事件脱敏后对模型隐藏称呼并在本地还原', async () => {
+    const nowSec = Math.floor(nowMs / 1000);
+    const harness = makeHarness({
+      messages: [
+        msg(GROUP_A, 1, 'u_alice', '小艾和私密备注艾说好了，去 https://example.com', nowSec - 600),
+      ],
+      members: [{ uid: 'u_alice', card: '小艾', nick: 'Alice' }],
+    });
+    (harness.session as unknown as Record<string, unknown>).profileInfo = {
+      profilesByUids: vi.fn(async () => [{ uid: 'u_alice', nick: 'Alice', remark: '私密备注艾' }]),
+    };
+    const capturedPayloads: Array<Record<string, unknown>> = [];
+    harness.setAnalysisHandler((payload) => {
+      capturedPayloads.push(payload);
+      const participants = payload.participants as Array<{ code: string; name: string }>;
+      const messages = payload.messages as Array<{ code: string; text: string }>;
+      return {
+        events: [
+          {
+            existingEventId: null,
+            title: `${participants[0]!.name} 讨论方案`,
+            progress: `${participants[0]!.name} 发起讨论`,
+            conclusion: '',
+            messageCodes: [messages[0]!.code],
+            participantCodes: [participants[0]!.code],
+          },
+        ],
+        quotes: [
+          {
+            content: `${participants[0]!.name} 的金句`,
+            reason: `来自 ${participants[0]!.name}`,
+            messageCode: messages[0]!.code,
+          },
+        ],
+      };
+    });
+    const service = new GroupEventsService(harness.session, dir, {
+      now: () => nowMs,
+      getAiPrivacy: () => ({
+        groupNamePriority: 'nickname',
+        allowRemark: true,
+        allowRemarkInGroupEvents: true,
+        comicDefaultAnonymous: true,
+        anonymizeGroupEvents: true,
+      }),
+      resolveEndpoint: () => ({
+        baseUrl: 'https://text.invalid/v1',
+        apiKey: 'synthetic',
+        model: 'text-model',
+        feature: 'group-events-analysis',
+      }),
+      resolveImageEndpoint: () => ({
+        baseUrl: 'https://image.invalid/v1',
+        apiKey: 'synthetic',
+        model: 'image-model',
+        feature: 'group-comic-image',
+      }),
+    });
+    await configureModels(service);
+    expect(service.getStatus().comicDefaultAnonymous).toBe(true);
+
+    await service.setGroupSettings(GROUP_A, {
+      enabled: true,
+      autoAnalyze: true,
+      autoComic: true,
+      collectQuotes: true,
+    });
+    await service.whenIdle(GROUP_A);
+
+    // 发给事件分析模型的文本和参与者列表均不包含真实群名片、昵称或备注。
+    const sentText = JSON.stringify(capturedPayloads[0]);
+    expect(sentText).not.toContain('小艾');
+    expect(sentText).not.toContain('Alice');
+    expect(sentText).not.toContain('私密备注艾');
+    expect(sentText).not.toContain('https://example.com');
+    expect(sentText).toContain('成员1');
+
+    // 本地落盘还原为按策略解析的备注名。
+    const state = service.getGroupState(GROUP_A);
+    expect(state.events[0]?.title).toBe('私密备注艾 讨论方案');
+    expect(state.events[0]?.participants[0]?.name).toBe('私密备注艾');
+    expect(state.quotes[0]?.content).toBe('私密备注艾 的金句');
+    expect(state.quotes[0]?.reason).toBe('来自 私密备注艾');
+
+    // 自动漫画同步遵循 comicDefaultAnonymous，且分镜请求中不含备注。
+    expect(state.comics).toHaveLength(1);
+    expect(state.comics[0]?.anonymous).toBe(true);
+    const storyboardCall = harness.calls.find(
+      (call) =>
+        call.url.endsWith('/chat/completions') &&
+        !String(call.body.messages).includes('existingEventId'),
+    );
+    expect(JSON.stringify(storyboardCall?.body)).not.toContain('私密备注艾');
+    expect(JSON.stringify(storyboardCall?.body)).not.toContain('小艾');
+    expect(JSON.stringify(storyboardCall?.body)).not.toContain('Alice');
+  });
+});

@@ -33,6 +33,14 @@ import {
   type StructuredResponseFormat,
 } from '@weq/agentlab';
 import { JsonStore } from '../common/json_store';
+import {
+  DEFAULT_AI_PRIVACY_SETTINGS,
+  buildAliasAnonymizer,
+  resolveAiDisplayName,
+  sanitizeAiOutboundText,
+  shouldUseRemarkForAi,
+  type AiPrivacySettings,
+} from '../common/ai_privacy';
 import { mergeRoamingTimeline, timelineRowKey, type TimelineRow } from '../common/roaming_timeline';
 import type { PreferencePersistence } from '../common/shared_preferences';
 import type { GapFetchedMessage, GapHistoryService } from './gap_history';
@@ -120,6 +128,7 @@ export interface GroupEventsStatus extends GroupEventsGlobalConfig {
   groupOverrides: Record<string, GroupSettings>;
   textConfigured: boolean;
   imageConfigured: boolean;
+  comicDefaultAnonymous?: boolean;
 }
 
 export interface GroupEventEvidence {
@@ -359,6 +368,8 @@ export interface GroupEventsOptions {
   /** 按生图服务商配置 ID 解析端点（AppSettings.imageProviders）。 */
   resolveImageEndpoint?: (providerId: string) => AgentLabEndpoint;
   gapHistory?: Pick<GapHistoryService, 'cachedTimeline' | 'groupEventPage'>;
+  /** 读取全局 AI 隐私策略（称呼优先级、备注许可、默认匿名与事件脱敏）。 */
+  getAiPrivacy?: () => AiPrivacySettings;
   /** 仅测试注入可控时钟。 */
   now?: () => number;
 }
@@ -860,6 +871,10 @@ export class GroupEventsService {
     return this.opts.now ? this.opts.now() : Date.now();
   }
 
+  private aiPrivacy(): AiPrivacySettings {
+    return this.opts.getAiPrivacy ? this.opts.getAiPrivacy() : DEFAULT_AI_PRIVACY_SETTINGS;
+  }
+
   // ── 配置 ──────────────────────────────────────────────────────────────
 
   private get config(): GroupEventsConfig {
@@ -894,6 +909,7 @@ export class GroupEventsService {
       groupOverrides: { ...this.config.groupOverrides },
       textConfigured: Boolean(this.textEndpoint()),
       imageConfigured: Boolean(this.imageEndpoint()),
+      comicDefaultAnonymous: this.aiPrivacy().comicDefaultAnonymous,
     };
   }
 
@@ -1468,6 +1484,7 @@ export class GroupEventsService {
         signal.throwIfAborted();
         const batch = batches[index]!;
         const result = await this.analyzeBatch(
+          groupId,
           batch,
           working,
           workingQuotes,
@@ -1668,7 +1685,10 @@ export class GroupEventsService {
     const unique = [...new Set(uids.filter(Boolean))];
     const result = new Map<string, MemberIdentity>();
     if (!unique.length) return result;
+    const policy = this.aiPrivacy();
+    const useRemark = shouldUseRemarkForAi(policy, 'groupEvents');
     let members: Array<{ uid: string; card?: string; nick?: string }> = [];
+    let profiles: Array<{ uid: string; nick?: string; remark?: string }> = [];
     try {
       const db = (
         this.session as unknown as {
@@ -1689,17 +1709,47 @@ export class GroupEventsService {
         ...logErrorContext(error),
       });
     }
-    for (const member of members) {
-      const card = typeof member.card === 'string' ? member.card.trim() : '';
-      const nick = typeof member.nick === 'string' ? member.nick.trim() : '';
-      const name = card || nick || `成员${sha1(member.uid).slice(0, 4)}`;
-      const aliases = [...new Set([card, nick, name].filter(Boolean))];
-      result.set(member.uid, { name, aliases });
+    if (useRemark) {
+      try {
+        const profileInfo = (
+          this.session as unknown as {
+            profileInfo?: {
+              profilesByUids?: (
+                ids: string[],
+              ) => Promise<Array<{ uid: string; nick?: string; remark?: string }>>;
+            };
+          }
+        ).profileInfo;
+        if (profileInfo?.profilesByUids) {
+          profiles = (await profileInfo.profilesByUids(unique)) ?? [];
+        }
+      } catch (error) {
+        logger.debug('group-events profile lookup failed', {
+          event: 'group-events-profile-failed',
+          ...logErrorContext(error),
+        });
+      }
     }
+    const memberByUid = new Map(members.map((member) => [member.uid, member]));
+    const profileByUid = new Map(profiles.map((profile) => [profile.uid, profile]));
     for (const uid of unique) {
-      if (result.has(uid)) continue;
+      const member = memberByUid.get(uid);
+      const profile = profileByUid.get(uid);
       const fallback = `成员${sha1(uid).slice(0, 4)}`;
-      result.set(uid, { name: fallback, aliases: [fallback] });
+      if (!member && !profile) {
+        result.set(uid, { name: fallback, aliases: [fallback] });
+        continue;
+      }
+      const card = typeof member?.card === 'string' ? member.card.trim() : '';
+      const nick =
+        (typeof member?.nick === 'string' ? member.nick.trim() : '') ||
+        (typeof profile?.nick === 'string' ? profile.nick.trim() : '');
+      const remark = useRemark && typeof profile?.remark === 'string' ? profile.remark.trim() : '';
+      const name = resolveAiDisplayName({ card, nick, remark, fallback }, policy, 'groupEvents');
+      const aliases = [
+        ...new Set([card, nick, ...(useRemark ? [remark] : []), name].filter(Boolean)),
+      ];
+      result.set(uid, { name, aliases });
     }
     return result;
   }
@@ -1897,6 +1947,7 @@ export class GroupEventsService {
   }
 
   private async analyzeBatch(
+    groupId: string,
     batch: GroupEventMessage[],
     working: GroupEvent[],
     workingQuotes: GroupQuote[],
@@ -1910,6 +1961,8 @@ export class GroupEventsService {
     createdIds: string[];
     updatedIds: string[];
   }> {
+    const policy = this.aiPrivacy();
+    const anonymizeEvents = policy.anonymizeGroupEvents;
     const nameByCode = new Map<string, string>();
     const codeByUid = new Map<string, string>();
     for (const message of batch) {
@@ -1928,23 +1981,76 @@ export class GroupEventsService {
       .filter((event) => event.endTime >= recentWindowStart && event.endTime <= batch[0]!.time)
       .sort((a, b) => b.endTime - a.endTime)
       .slice(0, 12);
+
+    let anonLabelByUid: Map<string, string> | null = null;
+    let realNameByLabel: Map<string, string> | null = null;
+    let sanitizeForModel: ((text: string) => string) | null = null;
+    if (anonymizeEvents) {
+      const uids = [
+        ...new Set([
+          ...batch.map((m) => m.senderUid),
+          ...recentEvents.flatMap((event) => event.participants.map((p) => p.uid)),
+        ]),
+      ];
+      const identities = await this.resolveMemberIdentities(groupId, uids);
+      anonLabelByUid = new Map();
+      realNameByLabel = new Map();
+      const aliasToLabel = new Map<string, string>();
+      const registerAlias = (raw: string, label: string) => {
+        const trimmed = raw.trim();
+        if (!trimmed) return;
+        aliasToLabel.set(
+          trimmed,
+          aliasToLabel.has(trimmed) && aliasToLabel.get(trimmed) !== label ? '成员' : label,
+        );
+      };
+      let nextIndex = 1;
+      const ensureLabel = (uid: string, fallbackName?: string) => {
+        const existing = anonLabelByUid!.get(uid);
+        if (existing) return existing;
+        const label = `成员${nextIndex}`;
+        nextIndex += 1;
+        anonLabelByUid!.set(uid, label);
+        realNameByLabel!.set(label, identities.get(uid)?.name ?? fallbackName ?? label);
+        return label;
+      };
+      for (const message of batch) ensureLabel(message.senderUid, message.senderName);
+      for (const event of recentEvents) {
+        for (const p of event.participants) {
+          const label = ensureLabel(p.uid, p.name);
+          registerAlias(p.name, label);
+        }
+      }
+      for (const [uid, identity] of identities) {
+        const label = ensureLabel(uid, identity.name);
+        for (const alias of identity.aliases) registerAlias(alias, label);
+      }
+      const anonymize = buildAliasAnonymizer(aliasToLabel);
+      sanitizeForModel = (text: string) => anonymize(sanitizeAiOutboundText(text));
+    }
+
     const existingPayload = recentEvents.map((event) => ({
       id: event.id,
-      title: event.title,
+      title: sanitizeForModel ? sanitizeForModel(event.title) : event.title,
       startTime: event.startTime,
       endTime: event.endTime,
-      progress: event.progress,
-      conclusion: event.conclusion,
-      participants: event.participants.map((p) => p.name),
+      progress: sanitizeForModel ? sanitizeForModel(event.progress) : event.progress,
+      conclusion: sanitizeForModel ? sanitizeForModel(event.conclusion) : event.conclusion,
+      participants: event.participants.map((p) =>
+        anonLabelByUid ? (anonLabelByUid.get(p.uid) ?? '成员') : p.name,
+      ),
     }));
     const payload = {
       range: { from: spec.from, to: spec.to },
-      participants: [...nameByCode].map(([code, name]) => ({ code, name })),
+      participants: [...codeByUid].map(([uid, code]) => ({
+        code,
+        name: anonLabelByUid ? (anonLabelByUid.get(uid) ?? '成员') : nameByCode.get(code)!,
+      })),
       messages: batch.map((message, index) => ({
         code: `m${index + 1}`,
         time: message.time,
         sender: codeByUid.get(message.senderUid),
-        text: message.text,
+        text: sanitizeForModel ? sanitizeForModel(message.text) : message.text,
       })),
       existingEvents: existingPayload,
       collectQuotes,
@@ -1971,8 +2077,10 @@ export class GroupEventsService {
       signal,
       ANALYSIS_TIMEOUT_MS,
     );
-    const items = this.validateBatchEvents(raw, messageByCode, nameByCode);
-    const quoteItems = collectQuotes ? this.validateBatchQuotes(raw, messageByCode) : [];
+    const items = this.validateBatchEvents(raw, messageByCode, nameByCode, realNameByLabel);
+    const quoteItems = collectQuotes
+      ? this.validateBatchQuotes(raw, messageByCode, realNameByLabel)
+      : [];
     const eventsResult = this.applyBatchEvents(working, items, {
       messageByCode,
       existing: recentEvents,
@@ -1985,6 +2093,7 @@ export class GroupEventsService {
     raw: unknown,
     messageByCode: Map<string, GroupEventMessage>,
     nameByCode: Map<string, string>,
+    realNameByLabel: ReadonlyMap<string, string> | null = null,
   ): BatchEventInput[] {
     if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { events?: unknown }).events)) {
       throw new Error('模型返回结构无效');
@@ -1993,10 +2102,17 @@ export class GroupEventsService {
     if (list.length > MAX_EVENTS_PER_BATCH) throw new Error('模型返回的事件数量超过上限');
     const out: BatchEventInput[] = [];
     // 代号每批重新分配，只能在合并事件前按本批映射还原。
+    const restoreLabels = (text: string) =>
+      realNameByLabel
+        ? text.replace(/成员\d+/g, (label) => realNameByLabel.get(label) ?? label)
+        : text;
     const eventText = (value: unknown, max: number) =>
-      clampText(value, max)
-        .replace(/\bu\d+\b/gi, (code) => nameByCode.get(code.toLowerCase()) ?? code)
-        .slice(0, max);
+      restoreLabels(
+        clampText(value, max).replace(
+          /\bu\d+\b/gi,
+          (code) => nameByCode.get(code.toLowerCase()) ?? code,
+        ),
+      ).slice(0, max);
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
       const r = item as Record<string, unknown>;
@@ -2046,6 +2162,7 @@ export class GroupEventsService {
   private validateBatchQuotes(
     raw: unknown,
     messageByCode: Map<string, GroupEventMessage>,
+    realNameByLabel: ReadonlyMap<string, string> | null = null,
   ): BatchQuoteInput[] {
     if (!raw || typeof raw !== 'object') return [];
     const rawList = (raw as { quotes?: unknown }).quotes;
@@ -2053,14 +2170,19 @@ export class GroupEventsService {
     if (rawList.length > MAX_QUOTES_PER_BATCH * 2) {
       throw new Error('模型返回的经典发言数量超过上限');
     }
+    const restoreLabels = (text: string, max: number) =>
+      (realNameByLabel
+        ? text.replace(/成员\d+/g, (label) => realNameByLabel.get(label) ?? label)
+        : text
+      ).slice(0, max);
     const out: BatchQuoteInput[] = [];
     const seen = new Set<string>();
     for (const item of rawList) {
       if (out.length >= MAX_QUOTES_PER_BATCH) break;
       if (!item || typeof item !== 'object') continue;
       const r = item as Record<string, unknown>;
-      const content = clampText(r.content, MAX_QUOTE_CONTENT);
-      const reason = clampText(r.reason, MAX_QUOTE_REASON);
+      const content = restoreLabels(clampText(r.content, MAX_QUOTE_CONTENT), MAX_QUOTE_CONTENT);
+      const reason = restoreLabels(clampText(r.reason, MAX_QUOTE_REASON), MAX_QUOTE_REASON);
       const messageCode = typeof r.messageCode === 'string' ? r.messageCode.trim() : '';
       if (!content || !reason) continue;
       const message = messageByCode.get(messageCode);
@@ -2447,21 +2569,14 @@ export class GroupEventsService {
           const label = code ?? '成员';
           aliasToCode.set(
             trimmed,
-            aliasToCode.has(trimmed) && aliasToCode.get(trimmed) !== label ? '成员' : label,
+            aliasToCode.has(trimmed) && aliasToLabelDiff(aliasToCode.get(trimmed), label)
+              ? '成员'
+              : label,
           );
         }
       }
     }
-    const aliases = [...aliasToCode.keys()].sort((a, b) => b.length - a.length);
-    return (text: string): string => {
-      let out = text;
-      for (const alias of aliases) {
-        out = out.split(alias).join(aliasToCode.get(alias)!);
-      }
-      out = out.replace(/@[^\s@，。,.!！?？：:；;]{1,16}/g, '@成员');
-      out = out.replace(/\b\d{5,12}\b/g, '[号码]');
-      return out;
-    };
+    return buildAliasAnonymizer(aliasToCode);
   }
 
   private resolveStyle(
@@ -2560,7 +2675,7 @@ export class GroupEventsService {
       );
     }
     const textEndpoint = this.textEndpoint();
-    const anonymous = req.anonymous === true;
+    const anonymous = req.anonymous ?? this.aiPrivacy().comicDefaultAnonymous;
     const extraPrompt = clampText(req.extraPrompt, MAX_EXTRA_PROMPT);
     const preparedResult = await this.prepareComicInternal(groupId, {
       from: req.from,
@@ -2581,10 +2696,7 @@ export class GroupEventsService {
     });
     const anonymize = anonymous ? this.buildAnonymizer(identities, characters) : null;
     const sanitize = (text: string): string => {
-      const clean = text
-        .replace(/https?:\/\/[^\s，。！？]+/gi, '[链接]')
-        .replace(/u_[a-z0-9_-]+/gi, '[成员]')
-        .replace(/\d{5,}/g, '[号码]');
+      const clean = sanitizeAiOutboundText(text);
       return anonymize ? anonymize(clean) : clean;
     };
     const styleInfo = {
@@ -2983,7 +3095,7 @@ export class GroupEventsService {
           to: snapshot.to,
           eventIds,
           style: this.config.comicStyle,
-          anonymous: false,
+          anonymous: this.aiPrivacy().comicDefaultAnonymous,
           autoKey,
         },
         this.activeJobs.get(groupId)?.controller.signal,
@@ -3001,6 +3113,10 @@ export class GroupEventsService {
       return { skippedReason: 'failed' };
     }
   }
+}
+
+function aliasToLabelDiff(existing: string | undefined, next: string): boolean {
+  return existing !== next;
 }
 
 function compareSeq(left: string, right: string): number {

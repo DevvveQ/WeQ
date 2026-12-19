@@ -151,6 +151,19 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (value === 'remark') return '备注优先';
     if (value === 'nickname') return '昵称优先';
   }
+  if (id === 'ai-privacy-policy:aiPrivacy' && value && typeof value === 'object') {
+    const p = value as {
+      groupNamePriority?: string;
+      allowRemark?: boolean;
+      comicDefaultAnonymous?: boolean;
+      anonymizeGroupEvents?: boolean;
+    };
+    const parts = [p.groupNamePriority === 'nickname' ? 'QQ 昵称优先' : '群名片优先'];
+    parts.push(p.allowRemark ? '允许备注' : '不发送备注');
+    if (p.comicDefaultAnonymous) parts.push('漫画默认匿名');
+    if (p.anonymizeGroupEvents) parts.push('事件整理替换称呼');
+    return parts.join(' · ');
+  }
   if (id === 'onebot:config' && typeof value === 'number') return `${value} 个启用的连接`;
   if (selections.has(id) && Array.isArray(value))
     return value.length ? `已选择 ${value.length} 个会话` : '未选择会话';

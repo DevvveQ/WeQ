@@ -73,6 +73,7 @@ export const SETTINGS_PAGE_ICONS = {
   logs: Activity,
   diagnostics: ScanSearch,
   'model-usage': ChartNoAxesCombined,
+  'ai-privacy': ShieldCheck,
   recognition: ScanText,
   'api-providers': Server,
   'api-models': Box,

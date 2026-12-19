@@ -91,6 +91,7 @@ export const APP_SETTING_FIELDS = (
     ['call-connection', 'callDisableP2P', 'call-p2p', '禁用 P2P'],
     ['qzone-person', 'qzonePersonClickAction', 'qzone-person-click', '人物入口'],
     ['qzone-person', 'qzoneNamePriority', 'qzone-name-priority', '人物名称显示'],
+    ['ai-privacy-policy', 'aiPrivacy', 'ai-privacy-names', 'AI 隐私'],
     ['qzone-forward', 'qzoneForwardQuotePrevious', 'qzone-forward', '引用上一人文案'],
     ['qzone-pagination', 'qzonePagination', 'qzone-pagination', '在线翻页限速'],
     [

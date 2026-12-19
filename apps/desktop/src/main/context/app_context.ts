@@ -3110,6 +3110,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             gapHistory,
             msgs,
             deletedMsgs,
+            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },
         ),
         groupEvents: new GroupEventsService(
@@ -3125,6 +3126,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             resolveEndpoint: resolveAgentEndpoint,
             resolveImageEndpoint,
             gapHistory,
+            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },
         ),
         avatarResource: new AvatarResourceService(session, platform),
@@ -4205,6 +4207,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             gapHistory,
             msgs,
             deletedMsgs,
+            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },
         ),
         groupEvents: new GroupEventsService(
@@ -4220,6 +4223,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             resolveEndpoint: resolveAgentEndpoint,
             resolveImageEndpoint,
             gapHistory,
+            getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },
         ),
         avatarResource: new AvatarResourceService(session, staticPlatform),

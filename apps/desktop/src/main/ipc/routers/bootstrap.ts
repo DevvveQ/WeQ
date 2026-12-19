@@ -1701,6 +1701,20 @@ export const bootstrapRouter = router({
         .qzoneNamePriority;
     }),
 
+  setAiPrivacy: procedure
+    .input(
+      z.object({
+        groupNamePriority: z.enum(['card', 'nickname']).optional(),
+        allowRemark: z.boolean().optional(),
+        allowRemarkInGroupEvents: z.boolean().optional(),
+        comicDefaultAnonymous: z.boolean().optional(),
+        anonymizeGroupEvents: z.boolean().optional(),
+      }),
+    )
+    .mutation(({ input }) => {
+      return requireBootstrap().userConfig.setSettings({ aiPrivacy: input }).aiPrivacy;
+    }),
+
   setQzonePagination: procedure
     .input(
       z.object({

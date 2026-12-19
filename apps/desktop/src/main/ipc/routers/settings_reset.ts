@@ -144,6 +144,7 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     qzonePersonClickAction: () =>
       b.setQzonePersonClickAction({ action: defaults.qzonePersonClickAction }),
     qzoneNamePriority: () => b.setQzoneNamePriority({ priority: defaults.qzoneNamePriority }),
+    aiPrivacy: () => b.setAiPrivacy(defaults.aiPrivacy),
     qzoneForwardQuotePrevious: () =>
       b.setQzoneForwardQuotePrevious({ enabled: defaults.qzoneForwardQuotePrevious }),
     qzonePagination: () => b.setQzonePagination(defaults.qzonePagination),

@@ -1,6 +1,11 @@
 import { INTENT_TUNING, INTENT_TUNING_KEYS, type IntentTuningKey } from '../intent_context';
 
-type AiPage = 'intent-sense' | 'group-events' | 'reply-suggestions' | 'interaction-profile';
+type AiPage =
+  | 'ai-privacy'
+  | 'intent-sense'
+  | 'group-events'
+  | 'reply-suggestions'
+  | 'interaction-profile';
 interface AiSetting {
   id: string;
   section: AiPage;
@@ -14,6 +19,18 @@ export function intentTuningSettingId(key: IntentTuningKey): string {
 
 /** 名称、稳定定位与业务参数使用同一份公开目录，不包含配置值或账号数据。 */
 export const AI_SETTING_ITEMS: readonly AiSetting[] = [
+  {
+    id: 'ai-privacy-names',
+    section: 'ai-privacy',
+    label: '人物称呼',
+    aliases: ['群名片优先', 'QQ 昵称优先', '好友备注', '发送备注', 'AI 隐私', '昵称优先级'],
+  },
+  {
+    id: 'ai-privacy-anonymize',
+    section: 'ai-privacy',
+    label: '匿名与脱敏',
+    aliases: ['默认匿名', '匿名漫画', '替换称呼', '群聊事件脱敏', '脱敏'],
+  },
   { id: 'intent-enabled', section: 'intent-sense', label: '启用意图感知' },
   { id: 'intent-mode', section: 'intent-sense', label: '意图感知模式', aliases: ['自动', '手动'] },
   {
