@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(87);
+    expect(items).toHaveLength(88);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -325,7 +325,15 @@ describe('设置预设', () => {
       qid: true,
       sports: true,
       groupTitle: true,
+      intimacy: true,
+      intimacyScore: true,
     });
+    // 长期约定：极客预设覆盖全部默认关闭的名片与群资料字段，应用后仅保留测试前手动关闭的共同项 signature。
+    expect(
+      Object.entries(result.contactCard.visible)
+        .filter(([, enabled]) => !enabled)
+        .map(([key]) => key),
+    ).toEqual(['signature']);
     expect(result.contactCard.order).toEqual(source.contactCard.order);
     expect(result.modelResources).toEqual(source.modelResources);
     expect(result.notificationEvents).toMatchObject({
