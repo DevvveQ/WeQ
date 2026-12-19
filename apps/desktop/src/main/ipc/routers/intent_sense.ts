@@ -64,6 +64,7 @@ export function isIntentModelDownloading(): boolean {
 }
 
 const kindSchema = z.enum(['c2c', 'group']);
+const requestIdSchema = z.string().min(1).max(128).optional();
 const forwardImageUrl = z
   .string()
   .max(4096)
@@ -280,6 +281,11 @@ export const intentSenseFeatureProcedures = {
       requireServices().intentSense.ensureAnalysis(input.kind, input.conv, input.limit),
     ),
 
+  /** 停止当前会话的批量补分析；已落盘结果保留，画像补分析不受影响。 */
+  stopAnalysis: procedure
+    .input(z.object({ kind: kindSchema, conv: z.string().min(1) }))
+    .mutation(({ input }) => requireServices().intentSense.stopAnalysis(input.kind, input.conv)),
+
   /** 批量读分析缓存（一次 IPC，页面点亮全部已分析消息）。 */
   getMessageAnalyses: procedure
     .input(
@@ -304,6 +310,7 @@ export const intentSenseFeatureProcedures = {
         conv: z.string().min(1),
         msgId: z.string().min(1),
         manual: z.boolean().optional(),
+        requestId: requestIdSchema,
         ...optionalAccountBinding,
       }),
     )
@@ -316,6 +323,7 @@ export const intentSenseFeatureProcedures = {
         input.msgId,
         {
           manual: input.manual,
+          requestId: input.requestId,
         },
       );
       assertAccountBinding(input);
@@ -328,6 +336,7 @@ export const intentSenseFeatureProcedures = {
         expectedAccountUin: z.string().min(1),
         expectedAccountConfigId: z.string().min(1),
         msgId: z.string().min(1).max(128),
+        requestId: requestIdSchema,
         kind: kindSchema,
         conv: z.string().max(64),
         rows: z
@@ -371,6 +380,7 @@ export const intentSenseFeatureProcedures = {
         input.msgId,
         input.rows,
         input,
+        input.requestId,
       );
       assertAccountBinding(input);
       if (services !== requireServices()) throw new Error('账号已切换，请重新分析。');
@@ -393,6 +403,16 @@ export const intentSenseFeatureProcedures = {
         manual: input.manual,
       }),
     ),
+
+  /** 取消当前正在进行的一次画像计算；旧缓存画像保持不动。 */
+  cancelProfile: procedure
+    .input(z.object({ peerUid: z.string().min(1) }))
+    .mutation(({ input }) => requireServices().intentSense.cancelProfile(input.peerUid)),
+
+  /** 按前端 requestId 取消单条或合并转发意图分析。 */
+  cancelAnalysisRequest: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => requireServices().intentSense.cancelAnalysisRequest(input.requestId)),
 
   /** 读取本会话逐轮回复历史及实际输入末条的定位信息。 */
   getSuggestionHistory: procedure

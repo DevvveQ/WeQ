@@ -175,7 +175,7 @@ it('重复打开不会多占引用，换图后释放旧预览但不释放仍属�
   expect(revoke).toHaveBeenCalledWith('blob:next-image');
 });
 
-it('QQ 回读的本机路径在灯箱中失效后，先试原图缓存再试缩略图', async () => {
+it('QQ 回读的本机路径失效后，先试原图缓存再试缩略图并自动获取原图', async () => {
   await mount({
     fileName: 'image.png',
     filePath: '::NTOSFull::/synthetic/nt_data/Pic/image.png',
@@ -191,13 +191,28 @@ it('QQ 回读的本机路径在灯箱中失效后，先试原图缓存再试缩�
   expect(cached.get('v')).toBe('original');
   expect(cached.get('localOnly')).toBe('1');
   expect(cached.get('token')).toBe('readback-token');
-  expect(document.body.textContent).not.toContain('查看原图');
+  expect(document.querySelector('.weq-lightbox-original')).toBeNull();
+  expect(document.querySelector('[aria-label="正在下载原图"]')).toBeNull();
   await act(async () => {
     preview().dispatchEvent(new Event('error'));
     await vi.dynamicImportSettled();
   });
-  expect(new URL(preview().src).searchParams.get('v')).toBe('thumb');
-  expect(document.body.textContent).toContain('查看原图');
+  const thumbnail = preview();
+  expect(new URL(thumbnail.src).searchParams.get('v')).toBe('thumb');
+  const original = document.querySelector<HTMLImageElement>('img.weq-lightbox-image[alt=""]')!;
+  const params = new URL(original.src).searchParams;
+  expect(params.get('v')).toBe('original');
+  expect(params.get('token')).toBe('readback-token');
+  expect(params.has('localOnly')).toBe(false);
+  expect(params.get('autoOriginal')).toBe('1');
+  expect(document.querySelector('[aria-label="正在下载原图"]')).not.toBeNull();
+  expect(document.querySelector('.weq-lightbox-original')).toBeNull();
+  await act(async () => {
+    original.dispatchEvent(new Event('error'));
+    await vi.dynamicImportSettled();
+  });
+  expect(preview()).toBe(thumbnail);
+  expect(document.querySelector('.weq-lightbox-original')?.textContent).toBe('重试原图');
 });
 
 it('占位图片失败后换成真实消息时重新取图，不继承旧的缺图状态', async () => {

@@ -10,6 +10,7 @@ const rpc = vi.hoisted(() => ({
   overview: vi.fn(),
   login: vi.fn(),
   scan: vi.fn(),
+  cancel: vi.fn(),
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
 }));
@@ -20,6 +21,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       overview: { query: rpc.overview },
       loginAccountsOverview: { query: rpc.login },
       scanKey: { query: rpc.scan },
+      cancelKeyScan: { mutate: rpc.cancel },
       onKeyScanProgress: { subscribe: rpc.subscribe },
     },
   },
@@ -60,6 +62,7 @@ beforeEach(() => {
     dataRoot: null,
   });
   rpc.scan.mockReset();
+  rpc.cancel.mockReset().mockResolvedValue({ cancelled: true });
   rpc.unsubscribe.mockReset();
   rpc.subscribe.mockReset().mockReturnValue({ unsubscribe: rpc.unsubscribe });
 });
@@ -154,4 +157,75 @@ it('卸载密钥扫描工具释放进度订阅，迟到扫描结果不恢复旧�
   expect(rpc.unsubscribe).toHaveBeenCalledOnce();
   await act(async () => finish({ success: true, key: 'synthetic-late-secret' }));
   expect(document.body.textContent).not.toContain('synthetic-late-secret');
+});
+
+it('取消扫描后进入取消中并忽略迟到进度，完成后展示中性取消态和重新扫描', async () => {
+  let finish = (_value: { success: boolean; cancelled?: boolean; key?: string }) => {};
+  rpc.scan.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  let onData:
+    | ((p: { uin: string; phase: string; percent: number; message: string }) => void)
+    | undefined;
+  rpc.subscribe.mockImplementation((_input: unknown, handlers: { onData: typeof onData }) => {
+    onData = handlers.onData;
+    return { unsubscribe: rpc.unsubscribe };
+  });
+  const view = await mount(
+    h(WonderfulToolsDialog, {
+      open: true,
+      initialTool: 'key-scan',
+      tools: ['key-scan'],
+      onClose() {},
+    }),
+  );
+  act(() => view.host.querySelector<HTMLButtonElement>('.weq-wtools-card')!.click());
+  expect(view.host.querySelector('.weq-wtools-scan-cancel')?.textContent).toContain('取消');
+
+  act(() => view.host.querySelector<HTMLButtonElement>('.weq-wtools-scan-cancel')!.click());
+  await vi.waitFor(() => expect(rpc.cancel).toHaveBeenCalledOnce());
+  const requestId = rpc.cancel.mock.calls[0]?.[0]?.requestId as string;
+  expect(rpc.scan).toHaveBeenCalledWith({ uin: '10001', requestId });
+  const cancelButton = view.host.querySelector<HTMLButtonElement>('.weq-wtools-scan-cancel')!;
+  expect(cancelButton.disabled).toBe(true);
+  expect(cancelButton.textContent).toContain('取消中');
+  act(() => onData?.({ uin: '10001', phase: 'strong', percent: 99, message: '迟到进度' }));
+  expect(view.host.textContent).not.toContain('迟到进度');
+
+  await act(async () => finish({ success: false, cancelled: true }));
+  expect(view.host.textContent).toContain('已取消扫描');
+  expect(view.host.querySelector('.weq-wtools-result-err')).toBeNull();
+  const rescan = view.host.querySelector<HTMLButtonElement>('.weq-wtools-rescan');
+  expect(rescan?.textContent).toContain('重新扫描');
+
+  rpc.scan.mockReturnValueOnce(new Promise(() => {}));
+  act(() => rescan!.click());
+  expect(rpc.scan).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector('.weq-wtools-result-cancelled')).toBeNull();
+});
+
+it('关闭仍在扫描的结果弹窗时调用取消并忽略迟到结果', async () => {
+  let finish = (_value: { success: boolean; key?: string }) => {};
+  rpc.scan.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const view = await mount(
+    h(WonderfulToolsDialog, {
+      open: true,
+      initialTool: 'key-scan',
+      tools: ['key-scan'],
+      onClose() {},
+    }),
+  );
+  act(() => view.host.querySelector<HTMLButtonElement>('.weq-wtools-card')!.click());
+  act(() => view.host.querySelector<HTMLButtonElement>('.weq-wtools-result-close')!.click());
+  await vi.waitFor(() => expect(rpc.cancel).toHaveBeenCalledOnce());
+  const requestId = rpc.cancel.mock.calls[0]?.[0]?.requestId as string;
+  expect(rpc.scan).toHaveBeenCalledWith({ uin: '10001', requestId });
+  await act(async () => finish({ success: true, key: 'synthetic-late-after-close' }));
+  expect(document.body.textContent).not.toContain('synthetic-late-after-close');
 });

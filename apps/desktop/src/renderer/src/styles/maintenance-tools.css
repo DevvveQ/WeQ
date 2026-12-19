@@ -458,6 +458,35 @@
   font-variant-numeric: tabular-nums;
   color: #2f7dda;
 }
+.weq-wtools-scan-cancel {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  background: transparent;
+  color: #5d6773;
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.weq-wtools-scan-cancel:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.05);
+  color: #2f3742;
+}
+.weq-wtools-scan-cancel:focus-visible {
+  background: rgba(0, 0, 0, 0.05);
+  color: #2f3742;
+  outline: 2px solid var(--weq-accent-effective, #2f7dda);
+  outline-offset: 2px;
+}
+.weq-wtools-scan-cancel:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
 .weq-wtools-scan-track {
   height: 6px;
   overflow: hidden;
@@ -502,6 +531,41 @@
 .weq-wtools-result-err-badge {
   color: #c9534d;
   background: color-mix(in srgb, #c9534d 11%, transparent);
+}
+.weq-wtools-result-cancelled {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.weq-wtools-result-cancelled-badge {
+  padding: 2px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #77664a;
+  background: color-mix(in srgb, #b58a4b 14%, transparent);
+}
+.weq-wtools-rescan {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 8px;
+  background: transparent;
+  color: #2f3742;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.weq-wtools-rescan:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+.weq-wtools-rescan:focus-visible {
+  background: rgba(0, 0, 0, 0.05);
+  outline: 2px solid var(--weq-accent-effective, #2f7dda);
+  outline-offset: 2px;
 }
 
 .weq-wtools-key-row {
@@ -718,6 +782,27 @@ html[data-theme='dark'] .weq-wtools-scan-track {
 }
 html[data-theme='dark'] .weq-wtools-scan-hint {
   color: #7b8794;
+}
+html[data-theme='dark'] .weq-wtools-scan-cancel {
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #aab6c4;
+}
+html[data-theme='dark'] .weq-wtools-scan-cancel:hover:not(:disabled),
+html[data-theme='dark'] .weq-wtools-scan-cancel:focus-visible {
+  background: rgba(255, 255, 255, 0.07);
+  color: #edf2f7;
+}
+html[data-theme='dark'] .weq-wtools-result-cancelled-badge {
+  color: #d4b98a;
+  background: color-mix(in srgb, #b58a4b 20%, transparent);
+}
+html[data-theme='dark'] .weq-wtools-rescan {
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #d8e0e8;
+}
+html[data-theme='dark'] .weq-wtools-rescan:hover,
+html[data-theme='dark'] .weq-wtools-rescan:focus-visible {
+  background: rgba(255, 255, 255, 0.07);
 }
 html[data-theme='dark'] .weq-wtools-result-err p {
   color: #e06c5f;

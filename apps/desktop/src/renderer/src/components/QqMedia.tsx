@@ -1570,20 +1570,21 @@ export function QqVoice({
           <button
             type="button"
             className="qq-voice-transcribe-btn"
-            title={canExpand ? '展开转文字结果' : '转文字'}
+            title={transcribe.busy ? '取消语音转写' : canExpand ? '展开转文字结果' : '转文字'}
+            aria-label={transcribe.busy ? '取消语音转写' : canExpand ? '展开转文字结果' : '转文字'}
             onClick={(event) => {
               event.stopPropagation();
-              if (canExpand) transcribe.setCollapsed(false);
+              if (transcribe.busy) transcribe.cancel();
+              else if (canExpand) transcribe.setCollapsed(false);
               else transcribe.run();
             }}
-            disabled={transcribe.busy}
           >
             {transcribe.busy ? (
               <Loader2 size={13} strokeWidth={2} className="weq-spin" aria-hidden />
             ) : (
               <FileText size={13} strokeWidth={2} aria-hidden />
             )}
-            <span>{transcribe.busy ? '转写中' : transcribeLabel}</span>
+            <span>{transcribe.busy ? '取消' : transcribeLabel}</span>
           </button>
         ) : null}
       </div>

@@ -106,6 +106,8 @@ export class InteractionProfileService {
   private profileRevision = 0;
   private profileApiCooldownUntil = 0;
   private readonly inFlight = new Map<string, Promise<IntentProfile | null>>();
+  private readonly controllers = new Map<string, AbortController>();
+  private readonly cancelledProfiles = new Map<string, number>();
   private readonly cached = new Map<string, IntentProfile | null>();
   private readonly cacheListeners = new Set<() => void>();
   private readonly progressListeners = new Set<(e: IntentProfileProgress) => void>();
@@ -123,7 +125,12 @@ export class InteractionProfileService {
 
   private publishProgress(next: IntentProfileProgress): void {
     if (next.revision !== this.profileRevision) return;
-    if (next.stage === 'done' || next.stage === 'empty' || next.stage === 'failed') {
+    if (
+      next.stage === 'done' ||
+      next.stage === 'empty' ||
+      next.stage === 'failed' ||
+      next.stage === 'cancelled'
+    ) {
       this.activeProgress.delete(next.peerUid);
     } else {
       this.activeProgress.set(next.peerUid, next);
@@ -164,6 +171,7 @@ export class InteractionProfileService {
         automatic: boolean,
         isCurrent: () => boolean,
         onFillProgress?: (p: { completed: number; failed: number; note?: string }) => void,
+        signal?: AbortSignal,
       ) => Promise<void>;
     },
   ) {}
@@ -173,10 +181,24 @@ export class InteractionProfileService {
   invalidate(): void {
     this.profileRevision++;
     this.profileApiCooldownUntil = 0;
+    for (const controller of this.controllers.values()) {
+      controller.abort(new Error('互动画像设置已更改，请重新读取'));
+    }
+    this.controllers.clear();
+    this.cancelledProfiles.clear();
     this.inFlight.clear();
     this.cached.clear();
     this.activeProgress.clear();
     for (const listener of this.cacheListeners) listener();
+  }
+  cancelProfile(peerUid: string): boolean {
+    const controller = this.controllers.get(peerUid);
+    if (!controller || controller.signal.aborted) return false;
+    controller.abort(new DOMException('用户已取消互动画像', 'AbortError'));
+    return true;
+  }
+  wasCancelled(peerUid: string): boolean {
+    return this.cancelledProfiles.get(peerUid) === this.profileRevision;
   }
   cachedSummaries() {
     if (!this.config.profileEnabled) return [];
@@ -190,12 +212,14 @@ export class InteractionProfileService {
   private async inferHints(
     peerTexts: string[],
     reused: ReadonlyMap<number, NonNullable<ProfileHints['emotions']>[number]>,
+    signal?: AbortSignal,
   ): Promise<{
     hints: ProfileHints | null;
     status: 'ok' | 'skipped' | 'fallback';
     reason?: string;
   }> {
     const revision = this.profileRevision;
+    signal?.throwIfAborted();
     if (!this.config.profileEnabled) return { hints: null, status: 'skipped' };
     const mode = this.config.profileEngine;
     if (mode === 'heuristic') return { hints: null, status: 'skipped' };
@@ -212,11 +236,14 @@ export class InteractionProfileService {
       }
       try {
         const dims = await port.inferMbti(peerTexts);
+        signal?.throwIfAborted();
         const emotions: NonNullable<ProfileHints['emotions']> = [];
         for (const [index, text] of peerTexts.entries()) {
           if (revision !== this.profileRevision) return { hints: null, status: 'skipped' };
+          signal?.throwIfAborted();
           if (reused.has(index)) continue;
           const result = await port.analyze(text);
+          signal?.throwIfAborted();
           if (result && Number.isFinite(result.sentiment) && Number.isFinite(result.intensity)) {
             emotions.push({
               index,
@@ -237,6 +264,7 @@ export class InteractionProfileService {
           reason: '本地模型未返回有效结果，已改用统计估算',
         };
       } catch (error) {
+        if (signal?.aborted) throw error;
         if (revision !== this.profileRevision) return { hints: null, status: 'skipped' };
         warnFailure(
           'interaction-profile local inference failed',
@@ -311,9 +339,15 @@ export class InteractionProfileService {
               { role: 'user', content: sample },
             ],
           }),
-          signal: AbortSignal.timeout(this.config.profileApiTimeoutSeconds * 1000),
+          signal: signal
+            ? AbortSignal.any([
+                AbortSignal.timeout(this.config.profileApiTimeoutSeconds * 1000),
+                signal,
+              ])
+            : AbortSignal.timeout(this.config.profileApiTimeoutSeconds * 1000),
         },
       );
+      signal?.throwIfAborted();
       const parsed = extractJsonBlock(
         pickMessageText(body.choices?.[0]?.message),
       ) as ProfileHints | null;
@@ -359,6 +393,7 @@ export class InteractionProfileService {
       }
       return { hints: { ...hints, engine: 'api' }, status: 'ok' };
     } catch (error) {
+      if (signal?.aborted) throw error;
       if (revision !== this.profileRevision) return { hints: null, status: 'skipped' };
       this.profileApiCooldownUntil = Date.now() + this.config.profileApiCooldownSeconds * 1000;
       warnFailure('interaction-profile api request failed', 'intent-profile-api-failed', error);
@@ -386,9 +421,12 @@ export class InteractionProfileService {
     const existing = this.inFlight.get(peerUid);
     if (existing) return existing;
     const revision = this.profileRevision;
-    const task = this.computeProfile(peerUid, options?.automatic)
+    const controller = new AbortController();
+    this.controllers.set(peerUid, controller);
+    this.cancelledProfiles.delete(peerUid);
+    const task = this.computeProfile(peerUid, options?.automatic, controller.signal)
       .then((result) => {
-        if (revision === this.profileRevision) {
+        if (revision === this.profileRevision && !controller.signal.aborted) {
           this.cached.delete(peerUid);
           this.cached.set(peerUid, result);
           if (this.cached.size > 100) this.cached.delete(this.cached.keys().next().value!);
@@ -398,13 +436,19 @@ export class InteractionProfileService {
       })
       .finally(() => {
         if (this.inFlight.get(peerUid) === task) this.inFlight.delete(peerUid);
+        if (this.controllers.get(peerUid) === controller) this.controllers.delete(peerUid);
       });
     this.inFlight.set(peerUid, task);
     return task;
   }
 
-  private async computeProfile(peerUid: string, automatic = true): Promise<IntentProfile | null> {
+  private async computeProfile(
+    peerUid: string,
+    automatic = true,
+    signal?: AbortSignal,
+  ): Promise<IntentProfile | null> {
     const revision = this.profileRevision;
+    signal?.throwIfAborted();
     const startedAt = Date.now();
     const manual = !automatic;
     const requestedEngine = this.config.profileEngine;
@@ -426,6 +470,7 @@ export class InteractionProfileService {
     let initialReused = 0;
     let finalReused = 0;
     let filledSamples = 0;
+    let readEmotionCount: (() => number) | null = null;
     let fillFailed = 0;
     let hintsStatus: IntentProfileDiagnostics['hintsStatus'] = 'skipped';
     let fallbackReason: string | undefined;
@@ -480,6 +525,7 @@ export class InteractionProfileService {
         }
         return reused;
       };
+      readEmotionCount = () => readEmotions().size;
       let reused = readEmotions();
       initialReused = reused.size;
       finalReused = initialReused;
@@ -508,6 +554,7 @@ export class InteractionProfileService {
         ? this.inferHints(
             samples.map((row) => row.text),
             reused,
+            signal,
           )
         : Promise.resolve({
             hints: null as ProfileHints | null,
@@ -531,9 +578,11 @@ export class InteractionProfileService {
                 ...(p.note ? { note: sanitizeText(p.note, 80) } : {}),
               });
             },
+            signal,
           )
         : undefined;
       const [inferenceResult] = await Promise.all([inference, fillPromise]);
+      signal?.throwIfAborted();
       const { hints, status, reason } = inferenceResult;
       hintsStatus = status;
       fallbackReason = reason;
@@ -804,6 +853,23 @@ export class InteractionProfileService {
         diagnostics,
       };
     } catch (error) {
+      if (signal?.aborted) {
+        const reason = signal.reason;
+        if (reason instanceof Error && reason.name !== 'AbortError') throw reason;
+        const currentReused = readEmotionCount?.() ?? finalReused;
+        const cached = Math.max(0, currentReused - initialReused);
+        publish({
+          stage: 'cancelled',
+          messagesLoaded,
+          samplesTotal,
+          reusedSamples: currentReused,
+          filledSamples: cached,
+          fillCompleted: cached + fillFailed,
+          fillFailed,
+        });
+        this.cancelledProfiles.set(peerUid, revision);
+        return this.cached.get(peerUid) ?? null;
+      }
       if (revision === this.profileRevision) {
         publish({
           stage: 'failed',

@@ -101,6 +101,10 @@ import {
 
 const logger = getLogger().child({ scope: 'intent-sense' });
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 export type { SuggestionUnsentMessage } from './intent_suggestion_prompt';
 
 // ── 分类体系 ────────────────────────────────────────────────────────────────
@@ -279,7 +283,8 @@ export type IntentProfileStage =
   | 'scoring'
   | 'done'
   | 'empty'
-  | 'failed';
+  | 'failed'
+  | 'cancelled';
 
 export interface IntentProfileProgress {
   peerUid: string;
@@ -295,6 +300,8 @@ export interface IntentProfileProgress {
   missingSamples?: number;
   fillCompleted?: number;
   fillFailed?: number;
+  /** 本轮取消前新写入缓存的样本数，用于取消态提示。 */
+  filledSamples?: number;
   hintsState?: 'pending' | 'ok' | 'skipped' | 'fallback' | 'failed';
   note?: string;
   error?: string;
@@ -760,7 +767,7 @@ export interface EnsureStats {
   failed: number;
   /** 本次读取快照的最新消息；客户端可补齐旧在途批次之后到达的目标。 */
   latestMsgId?: string;
-  skipped?: 'disabled' | 'config-changed' | 'data-saver';
+  skipped?: 'disabled' | 'config-changed' | 'data-saver' | 'cancelled';
   error?: string;
 }
 
@@ -880,6 +887,10 @@ export class IntentSenseService {
   private readonly analysisStores = new Map<string, JsonStore<CacheFile>>();
   /** 每会话在途 ensureAnalysis（去重并发）。 */
   private readonly inFlight = new Map<string, Promise<EnsureStats>>();
+  /** 会话批量补分析的独立控制器；画像补分析使用单独集合，互不中止。 */
+  private readonly analysisControllers = new Map<string, AbortController>();
+  /** 单条/转发分析按调用方 requestId 取消，不影响其他会话或批次。 */
+  private readonly requestControllers = new Map<string, AbortController>();
   /** 画像与会话补齐串行读取同一份缓存，后到的批次只处理剩余缺项。 */
   private readonly analysisBatchTails = new Map<string, Promise<EnsureStats>>();
   private readonly analyzedListeners = new Set<(e: IntentAnalyzedEvent) => void>();
@@ -1390,11 +1401,24 @@ export class IntentSenseService {
     const key = `${conversationKey(kind, conv)}:${revision}`;
     const running = this.inFlight.get(key);
     if (running) return running;
+    const controller = new AbortController();
+    this.analysisControllers.set(key, controller);
     const task = this.queueAnalysisBatch(kind, conv, revision, () =>
-      this.runEnsure(kind, conv, limit, revision),
-    ).finally(() => this.inFlight.delete(key));
+      this.runEnsure(kind, conv, limit, revision, undefined, controller.signal),
+    ).finally(() => {
+      if (this.inFlight.get(key) === task) this.inFlight.delete(key);
+      if (this.analysisControllers.get(key) === controller) this.analysisControllers.delete(key);
+    });
     this.inFlight.set(key, task);
     return task;
+  }
+
+  stopAnalysis(kind: IntentConversationKind, conv: string): boolean {
+    const key = `${conversationKey(kind, conv)}:${this.analysisRevision}`;
+    const controller = this.analysisControllers.get(key);
+    if (!controller || controller.signal.aborted) return false;
+    controller.abort(new DOMException('用户已停止批量分析', 'AbortError'));
+    return true;
   }
 
   private async fillProfileAnalyses(
@@ -1403,9 +1427,11 @@ export class IntentSenseService {
     automatic: boolean,
     isCurrent: () => boolean,
     onFillProgress?: (p: { completed: number; failed: number; note?: string }) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     const allowed = () =>
       isCurrent() &&
+      !signal?.aborted &&
       this.effectiveFor('c2c', peerUid) &&
       !(automatic && (this.config.analysisMode === 'manual' || automaticAiRestricted()));
     if (!allowed()) {
@@ -1424,11 +1450,18 @@ export class IntentSenseService {
     });
     try {
       await this.queueAnalysisBatch('c2c', peerUid, revision, () =>
-        this.runEnsure('c2c', peerUid, this.config.profileMessages, revision, {
-          targets,
-          automatic,
-          allowed,
-        }),
+        this.runEnsure(
+          'c2c',
+          peerUid,
+          this.config.profileMessages,
+          revision,
+          {
+            targets,
+            automatic,
+            allowed,
+          },
+          signal,
+        ),
       );
     } finally {
       off();
@@ -1468,9 +1501,39 @@ export class IntentSenseService {
     kind: IntentConversationKind,
     conv: string,
     msgId: string,
-    options?: { manual?: boolean },
+    options?: { manual?: boolean; requestId?: string },
+  ): Promise<IntentSenseResult | null> {
+    const requestId = options?.requestId;
+    const controller = requestId ? new AbortController() : undefined;
+    if (requestId) this.requestControllers.set(requestId, controller!);
+    try {
+      return await this.analyzeMessageWithSignal(kind, conv, msgId, options, controller?.signal);
+    } finally {
+      if (requestId && this.requestControllers.get(requestId) === controller)
+        this.requestControllers.delete(requestId);
+    }
+  }
+
+  cancelProfile(peerUid: string): boolean {
+    return this.profileService.cancelProfile(peerUid);
+  }
+
+  cancelAnalysisRequest(requestId: string): boolean {
+    const controller = this.requestControllers.get(requestId);
+    if (!controller || controller.signal.aborted) return false;
+    controller.abort(new DOMException('用户已取消意图分析', 'AbortError'));
+    return true;
+  }
+
+  private async analyzeMessageWithSignal(
+    kind: IntentConversationKind,
+    conv: string,
+    msgId: string,
+    options: { manual?: boolean; requestId?: string } | undefined,
+    signal?: AbortSignal,
   ): Promise<IntentSenseResult | null> {
     this.syncDefaultModels();
+    signal?.throwIfAborted();
     if (!this.effectiveFor(kind, conv)) return null;
     if (this.config.analysisMode === 'manual' && !options?.manual) return null;
     const revision = this.analysisRevision;
@@ -1490,6 +1553,7 @@ export class IntentSenseService {
 
     // 优先从最近窗口定位该消息，以便一并拿到前序对话上下文；若不在近期窗口则回退按 ID 单查。
     const recent = await this.loadMessages(kind, conv, Math.max(60, contextMessages + 1));
+    signal?.throwIfAborted();
     const idx = recent.findIndex((r) => r.msgId === msgId);
     let row: SenseRow | undefined;
     let context: IntentImageTurn[] = [];
@@ -1499,12 +1563,14 @@ export class IntentSenseService {
         kind,
         conv,
         'intent',
-        { automatic },
+        { automatic, signal },
       );
+      signal?.throwIfAborted();
       row = selected.at(-1);
       context = extractContextBefore(selected, selected.length - 1, contextMessages, this.config);
     } else {
       const rows = await this.loadMessages(kind, conv, 1, [msgId], undefined, 'intent', automatic);
+      signal?.throwIfAborted();
       row = rows[0];
       const roaming = /^roaming:(?:(?:native|protocol):)?([1-9]\d*):-?\d+$/.exec(msgId);
       if (row && roaming && contextMessages > 0) {
@@ -1515,13 +1581,15 @@ export class IntentSenseService {
           undefined,
           BigInt(roaming[1]!),
         );
+        signal?.throwIfAborted();
         const selected = await this.prepareImageRows(
           before.slice(-contextMessages),
           kind,
           conv,
           'intent',
-          { automatic },
+          { automatic, signal },
         );
+        signal?.throwIfAborted();
         context = extractContextBefore(
           [...selected, row],
           selected.length,
@@ -1535,7 +1603,8 @@ export class IntentSenseService {
     this.syncDefaultModels();
     if (revision !== this.analysisRevision || blocked()) return null;
 
-    const result = await this.analyzePrepared(kind, row, context, revision);
+    const result = await this.analyzePrepared(kind, row, context, revision, signal);
+    signal?.throwIfAborted();
     if (result) {
       this.storeResults(kind, conv, [result]);
       this.emitAnalyzed({ kind, conv, results: [result] });
@@ -1553,8 +1622,31 @@ export class IntentSenseService {
       images?: SuggestionElement[];
     }[],
     source?: { kind: IntentConversationKind; conv: string },
+    requestId?: string,
+  ): Promise<IntentSenseResult | null> {
+    const controller = requestId ? new AbortController() : undefined;
+    if (requestId) this.requestControllers.set(requestId, controller!);
+    try {
+      return await this.analyzeForwardMessageWithSignal(msgId, rows, source, controller?.signal);
+    } finally {
+      if (requestId && this.requestControllers.get(requestId) === controller)
+        this.requestControllers.delete(requestId);
+    }
+  }
+
+  private async analyzeForwardMessageWithSignal(
+    msgId: string,
+    rows: readonly {
+      sender: string;
+      sendTime: number;
+      text: string;
+      images?: SuggestionElement[];
+    }[],
+    source: { kind: IntentConversationKind; conv: string } | undefined,
+    signal?: AbortSignal,
   ): Promise<IntentSenseResult | null> {
     const status = this.getStatus();
+    signal?.throwIfAborted();
     if (!status.enabled || !(status.engine === 'local' ? status.localReady : status.apiConfigured))
       return null;
     const target = rows.at(-1);
@@ -1576,6 +1668,7 @@ export class IntentSenseService {
       source && rows.some((row) => row.images?.length)
         ? await this.prepareImageRows(turns, source.kind, source.conv, 'intent')
         : turns;
+    signal?.throwIfAborted();
     const selected = prepared.at(-1);
     this.syncDefaultModels();
     if (revision !== this.analysisRevision || !selected?.text) return null;
@@ -1585,7 +1678,13 @@ export class IntentSenseService {
       this.effectiveAnalysisContextMessages(),
       this.config,
     );
-    return this.analyzePrepared(source?.kind ?? 'c2c', { ...selected, msgId }, context, revision);
+    return this.analyzePrepared(
+      source?.kind ?? 'c2c',
+      { ...selected, msgId },
+      context,
+      revision,
+      signal,
+    );
   }
 
   private async analyzePrepared(
@@ -1593,7 +1692,9 @@ export class IntentSenseService {
     row: IntentAnalysisRow,
     context: IntentImageTurn[],
     revision: number,
+    signal?: AbortSignal,
   ): Promise<IntentSenseResult | null> {
+    signal?.throwIfAborted();
     let result: IntentSenseResult | null = null;
     if (this.config.engine === 'local') {
       result = await this.analyzeOne(row, context);
@@ -1613,7 +1714,8 @@ export class IntentSenseService {
           analyzedAt: Date.now(),
         };
       } else {
-        const batchOut = await this.analyzeBatchViaApi(kind, [{ ...row, context }]);
+        const batchOut = await this.analyzeBatchViaApi(kind, [{ ...row, context }], signal);
+        signal?.throwIfAborted();
         this.syncDefaultModels();
         if (revision !== this.analysisRevision) return null;
         if (batchOut !== null) {
@@ -1653,18 +1755,26 @@ export class IntentSenseService {
       automatic: boolean;
       allowed: () => boolean;
     },
+    signal?: AbortSignal,
   ): Promise<EnsureStats> {
     const contextMessages = this.effectiveAnalysisContextMessages();
     const automatic = selection?.automatic ?? true;
     const current = () => {
       this.syncDefaultModels();
       return (
+        !signal?.aborted &&
         revision === this.analysisRevision &&
         !(automatic && this.config.engine === 'api' && automaticAiRestricted()) &&
         (!selection || selection.allowed())
       );
     };
-    if (!current()) return { cached: 0, analyzed: 0, failed: 0, skipped: 'config-changed' };
+    const skipped = (): EnsureStats => ({
+      cached: 0,
+      analyzed: 0,
+      failed: 0,
+      skipped: signal?.aborted ? 'cancelled' : 'config-changed',
+    });
+    if (!current()) return skipped();
     const cache = this.cacheFor(kind, conv);
     // 当用户切换到 api 引擎且未处于熔断期时，之前由 local 引擎产生的缓存不视为最终命中，允许升级重算为 api 结果
     const known = new Set(
@@ -1692,7 +1802,7 @@ export class IntentSenseService {
       selection ? undefined : 'intent',
       automatic,
     );
-    if (!current()) return { cached: 0, analyzed: 0, failed: 0, skipped: 'config-changed' };
+    if (!current()) return skipped();
     if (!selection && rows.at(-1)?.mine && !this.config.analyzeAfterSelf)
       return { cached: 0, analyzed: 0, failed: 0, skipped: 'disabled' };
     const startIndex = Math.max(0, rows.length - limit);
@@ -1716,9 +1826,9 @@ export class IntentSenseService {
         kind,
         conv,
         'intent',
-        { automatic },
+        { automatic, signal },
       );
-      if (!current()) return { cached: 0, analyzed: 0, failed: 0, skipped: 'config-changed' };
+      if (!current()) return skipped();
       ordered.forEach((index, i) => {
         rows[index] = prepared[i]!;
       });
@@ -1777,7 +1887,12 @@ export class IntentSenseService {
           }
         } finally {
           // 配置切换清理过的旧 store 不能再写回；仅改范围/开关时保留已完成的有效结果。
-          if (dirty && this.analysisStores.get(conversationKey(kind, conv)) === cache) cache.save();
+          if (
+            dirty &&
+            (!signal?.aborted || selection) &&
+            this.analysisStores.get(conversationKey(kind, conv)) === cache
+          )
+            cache.save();
         }
       };
 
@@ -1816,7 +1931,7 @@ export class IntentSenseService {
           let apiResults: IntentSenseResult[] | null = [];
           if (apiSlice.length > 0) {
             const batchInput = apiSlice.map(({ row, context }) => ({ ...row, context }));
-            apiResults = await this.analyzeBatchViaApi(kind, batchInput);
+            apiResults = await this.analyzeBatchViaApi(kind, batchInput, signal);
             if (!current()) break;
           }
 
@@ -1855,7 +1970,9 @@ export class IntentSenseService {
       peerAnalyzed,
       failed,
       latestMsgId: rows.at(-1)?.msgId,
-      ...(!current() ? { skipped: 'config-changed' as const } : {}),
+      ...(!current()
+        ? { skipped: signal?.aborted ? ('cancelled' as const) : ('config-changed' as const) }
+        : {}),
     };
   }
 
@@ -1972,7 +2089,9 @@ export class IntentSenseService {
   private async analyzeBatchViaApi(
     kind: IntentConversationKind,
     batch: Array<IntentAnalysisRow & { context: IntentImageTurn[] }>,
+    signal?: AbortSignal,
   ): Promise<IntentSenseResult[] | null> {
+    signal?.throwIfAborted();
     const revision = this.analysisRevision;
     const endpoint = this.endpoint();
     if (!endpoint) return null;
@@ -2004,6 +2123,7 @@ export class IntentSenseService {
         this.session.forwardMsgs,
         hydrationBudgetsFromModel(endpoint.requestProperties?.contextWindowTokens),
       );
+      signal?.throwIfAborted();
       hydratedBatch = batch.map((row) => ({
         ...row,
         text: formatHydratedRowForTextPrompt(row.text, hydrated.hydrations.get(row.msgId)),
@@ -2058,7 +2178,12 @@ export class IntentSenseService {
       'intensity 0-100（情绪强度），sentiment -100..100（消极到积极），confidence 0..1。' +
       '若正文包含图片编号，对应输入中同编号的图片，请结合图片内容理解该消息。' +
       '只输出 JSON：{"results":[{"i":序号,"reason":"简短一句语境依据","intent":"...","emotion":"...","intensity":0,"sentiment":0,"confidence":0}]}，不要输出其它内容。';
-    const signal = AbortSignal.timeout(this.effectiveApiTimeoutSeconds(endpoint) * 1000);
+    const requestSignal = signal
+      ? AbortSignal.any([
+          AbortSignal.timeout(this.effectiveApiTimeoutSeconds(endpoint) * 1000),
+          signal,
+        ])
+      : AbortSignal.timeout(this.effectiveApiTimeoutSeconds(endpoint) * 1000);
     const newest = messages.toReversed();
     const imageOrder = new Set([
       ...newest.map((message) => message.turn),
@@ -2076,10 +2201,11 @@ export class IntentSenseService {
         if (!input) continue;
         const prepared = await this.prepareIntentImages(
           input,
-          signal,
+          requestSignal,
           direct ? endpoint : undefined,
           budget,
         );
+        requestSignal.throwIfAborted();
         if (!prepared) continue;
         resolvedTexts.set(index, prepared.text);
         if (prepared.directImages?.length) {
@@ -2123,7 +2249,7 @@ export class IntentSenseService {
               { role: 'user', content: imageRequestContent(userContent, images) },
             ],
           }),
-          signal,
+          signal: requestSignal,
         },
       );
     };
@@ -2134,7 +2260,7 @@ export class IntentSenseService {
       } catch (error) {
         if (
           !attachedTurns.size ||
-          signal.aborted ||
+          requestSignal.aborted ||
           revision !== this.analysisRevision ||
           !isImageInputRejected(error)
         )
@@ -2177,6 +2303,8 @@ export class IntentSenseService {
       }
       return out;
     } catch (error) {
+      if (signal?.aborted || isAbortError(error)) return null;
+      if (requestSignal.aborted) return null;
       if (revision !== this.analysisRevision) return null;
       this.apiCooldownUntil = Date.now() + this.config.apiCooldownSeconds * 1000;
       const errMsg = error instanceof Error ? error.message : String(error);
@@ -2212,6 +2340,7 @@ export class IntentSenseService {
       (automatic && this.config.profileEngine === 'api' && automaticAiRestricted());
     return this.profileService.getProfile(peerUid, { cachedOnly, automatic }).then((result) => {
       this.syncDefaultModels();
+      if (this.profileService.wasCancelled(peerUid)) return result;
       if (revision !== this.profileRevision) throw new Error('默认画像模型已更改，请重新读取');
       return result;
     });

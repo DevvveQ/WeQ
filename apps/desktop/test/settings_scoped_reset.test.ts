@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  applyPendingWeqBackupRestore,
   DEFAULT_APP_SETTINGS,
   DEFAULT_INTENT_SENSE_CONFIG,
   mergeAssistantConfig,
   UserConfigService,
+  WeqBackupService,
 } from '@weq/service';
 import type { AppSettings, HostBridge } from '@weq/service';
 import { SETTINGS_RESET_CARDS, resetCards } from '../src/shared/settings_reset';
@@ -428,6 +430,23 @@ describe('设置预设', () => {
       preference: 'dark',
       privacyMode: true,
     });
+  });
+
+  it('恢复全局默认设置后匹配「亲切」预设，无需再勾选本机启动与保存设置', async () => {
+    const api = rawCaller();
+    const preview = await api.previewPreset('geek');
+    await api.applyPreset({ preset: 'geek', revision: preview.revision });
+    expect(await api.presetMatch()).toBe('geek');
+    expect(config.getSetting('startupPage')).toBe('home');
+
+    const backup = new WeqBackupService(root, config);
+    backup.stageDefaults(undefined, { groups: [] });
+    expect(applyPendingWeqBackupRestore(root, config.cacheBaseDir())?.status).toBe('applied');
+    config.reload();
+
+    expect(config.getSetting('startupPage')).toBe('messages');
+    expect((await api.previewPreset('friendly')).items).toEqual([]);
+    expect(await api.presetMatch()).toBe('friendly');
   });
 });
 

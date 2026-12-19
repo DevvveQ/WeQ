@@ -39,6 +39,7 @@ export function ChatMainContent({
   activeConversation,
   messages,
   peerTyping,
+  peerTypingAction,
   composerActions,
   messageRenderers,
   profileActions: _profileActions,
@@ -156,6 +157,7 @@ export function ChatMainContent({
   | 'user'
   | 'messages'
   | 'peerTyping'
+  | 'peerTypingAction'
   | 'composerActions'
   | 'messageRenderers'
   | 'loadError'
@@ -368,6 +370,7 @@ export function ChatMainContent({
   return (
     <ChatPane
       peerTyping={peerTyping}
+      peerTypingAction={peerTypingAction}
       user={user}
       conversation={activeConversation}
       messages={messages}

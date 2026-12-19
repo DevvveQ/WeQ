@@ -171,7 +171,7 @@ export function globalSettingsDefaults(
         if (current?.[key] !== undefined)
           Object.assign(result, { [key]: structuredClone(current[key]) });
     };
-    if (!groups.has('startup')) retain(['startupPage', 'windowCloseBehavior', 'exportSaveMode']);
+    if (!groups.has('startup')) retain(['windowCloseBehavior', 'exportSaveMode']);
     if (!groups.has('accountPreferences'))
       retain(['qqCapabilityMode', 'ptLoginCredentialsEnabled', 'qqSigningMode', 'typingStatus']);
     for (const key of ['mcp', 'oneBotByUin', 'ssePush'] as const)

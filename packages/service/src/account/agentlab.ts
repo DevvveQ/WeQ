@@ -368,6 +368,13 @@ export class AgentLabService extends EventEmitter {
     return () => this.cloneEvents.off(key, listener);
   }
 
+  /** 停止指定克隆单聊或群聊当前在途回复与排队发言，保留已发出的消息。 */
+  stopCloneReply(target: CloneConversationTarget): boolean {
+    const interruptedWindow = this.replyWindow.interrupt(target);
+    const interruptedRuns = this.conversationRuns.interrupt(target);
+    return interruptedWindow || interruptedRuns;
+  }
+
   /** 保存每条原始输入，只有尚未发出的回复能被后续输入替换。 */
   submitCloneMessage(
     input: CloneMessageInput,

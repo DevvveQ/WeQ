@@ -155,6 +155,34 @@ html[data-theme='dark'] .weq-ocr-cover {
   letter-spacing: 0.02em;
 }
 
+.weq-ocr-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  border-radius: 999px;
+  background: rgba(12, 16, 24, 0.62);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.weq-ocr-cancel-btn:hover {
+  background: rgba(24, 30, 44, 0.82);
+  border-color: rgba(255, 255, 255, 0.56);
+}
+
+.weq-ocr-cancel-btn:focus-visible {
+  outline: 2px solid var(--weq-accent-effective, #4c8dff);
+  outline-offset: 2px;
+}
+
 @keyframes weq-ocr-spin {
   to {
     transform: rotate(360deg);

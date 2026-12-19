@@ -144,6 +144,18 @@ export class CloneConversationRuns {
     return done;
   }
 
+  interrupt(target: CloneConversationTarget): boolean {
+    const bucket = this.runs.get(this.key(target));
+    if (!bucket?.size) return false;
+    let interrupted = false;
+    for (const run of bucket) {
+      if (run.controller.signal.aborted) continue;
+      run.controller.abort(new DOMException('克隆对话已停止', 'AbortError'));
+      interrupted = true;
+    }
+    return interrupted;
+  }
+
   async stopAndDelete<T>(
     target: CloneConversationTarget,
     remove: () => T | Promise<T>,
@@ -190,8 +202,11 @@ export class CloneReplyWindow {
     return this.active.get(`${target.kind}:${target.id}`)?.typing ?? false;
   }
 
-  interrupt(target: CloneConversationTarget) {
-    this.active.get(`${target.kind}:${target.id}`)?.controller.abort();
+  interrupt(target: CloneConversationTarget): boolean {
+    const current = this.active.get(`${target.kind}:${target.id}`);
+    if (!current || current.controller.signal.aborted) return false;
+    current.controller.abort(new DOMException('克隆对话已停止', 'AbortError'));
+    return true;
   }
 
   respond(
