@@ -7,8 +7,8 @@
  * 引擎增强），画像为启发式推断 —— 底部固定一行「仅供娱乐参考」。
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { BrainCircuit, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { AlertTriangle, BrainCircuit, RefreshCw, X } from 'lucide-react';
 import type { IntentProfileProgress, IntentProfileStage } from '@weq/service';
 import { client, trpc } from '../../trpc/client';
 import { useAutomaticAiRestricted } from '../../lib/dataSaver';
@@ -33,6 +33,7 @@ const STAGE_LABELS: Record<IntentProfileStage, string> = {
   scoring: '汇总画像指标',
   done: '画像已生成',
   empty: '无可分析消息',
+  cancelled: '已取消生成',
   failed: '画像生成失败',
 };
 const ENGINE_LABELS: Record<IntentProfileProgress['engine'], string> = {
@@ -74,9 +75,15 @@ function ProfileSkeleton() {
 function ProfileProgress({
   progress,
   elapsedSeconds,
+  cancelling,
+  cancelError,
+  onCancel,
 }: {
   progress: IntentProfileProgress | null;
   elapsedSeconds: number;
+  cancelling: boolean;
+  cancelError: string;
+  onCancel: () => void;
 }) {
   const stage = progress?.stage ?? 'loading_messages';
   const engine = progress?.engine ?? 'heuristic';
@@ -102,6 +109,16 @@ function ProfileProgress({
         <span className="weq-int-profile-elapsed weq-number weq-number-inherit">
           已等待 {elapsedSeconds}s
         </span>
+        <button
+          type="button"
+          className="weq-set-btn weq-int-profile-cancel"
+          disabled={cancelling}
+          aria-busy={cancelling}
+          onClick={onCancel}
+        >
+          <X size={12} aria-hidden />
+          {cancelling ? '取消中…' : '取消'}
+        </button>
       </div>
       <div className="weq-int-profile-progress-detail">
         {typeof progress?.messagesLoaded === 'number' ? (
@@ -133,6 +150,11 @@ function ProfileProgress({
         </div>
       ) : null}
       {progress?.note ? <p className="weq-int-profile-progress-note">{progress.note}</p> : null}
+      {cancelError ? (
+        <p className="weq-int-profile-progress-note is-error" role="alert">
+          取消失败：{cancelError}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -222,6 +244,13 @@ export function IntentProfileDialog({
   const active = useTabActive();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const [cancelledState, setCancelledState] = useState<{
+    key: string;
+    filledSamples: number;
+    dismissed: boolean;
+  } | null>(null);
   const [progress, setProgress] = useState<IntentProfileProgress | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const progressRef = useRef<IntentProfileProgress | null>(null);
@@ -231,13 +260,24 @@ export function IntentProfileDialog({
   const restricted = useAutomaticAiRestricted();
   const paused = restricted && status.data?.profileEngine === 'api';
   const utils = trpc.useUtils();
-  const profileTarget = { peerUid, revision: status.data?.profileRevision };
+  const profileRevision = status.data?.profileRevision;
+  const profileTarget = useMemo(
+    () => ({ peerUid, revision: profileRevision }),
+    [peerUid, profileRevision],
+  );
+  const targetKey = `${peerUid}:${profileRevision ?? ''}`;
+  const targetKeyRef = useRef(targetKey);
+  targetKeyRef.current = targetKey;
+  const cancelledHere = cancelledState?.key === targetKey ? cancelledState : null;
   const manualProfile = status.data?.profileMode === 'manual';
-  const activeProfileTarget = manualProfile ? { ...profileTarget, manual: true } : profileTarget;
+  const activeProfileTarget = useMemo(
+    () => (manualProfile ? { ...profileTarget, manual: true } : profileTarget),
+    [manualProfile, profileTarget],
+  );
   const profile = trpc.account.intentSense.getProfile.useQuery(
     paused ? { ...profileTarget, cachedOnly: true } : activeProfileTarget,
     {
-      enabled: active && Boolean(peerUid),
+      enabled: active && Boolean(peerUid) && !cancelledHere,
       refetchOnWindowFocus: false,
       staleTime: (status.data?.profileCacheSeconds ?? 60) * 1000,
       retry: false,
@@ -250,7 +290,6 @@ export function IntentProfileDialog({
   busyRef.current = busy;
   const wasBusyRef = useRef(false);
   const lastProfileRef = useRef<IntentProfileProgress | null>(null);
-  const profileRevision = status.data?.profileRevision;
 
   const subscriptionInput = useMemo(() => ({ peerUid }), [peerUid]);
   trpc.account.intentSense.onProfileProgress?.useSubscription?.(subscriptionInput, {
@@ -271,8 +310,65 @@ export function IntentProfileDialog({
       if (last && next.startedAt < last.startedAt) return;
       lastProfileRef.current = next;
       setProgress(next);
+      if (next.stage === 'cancelled') {
+        setCancelling(false);
+        setCancelError('');
+        setRefreshing(false);
+        setCancelledState({
+          key: targetKeyRef.current,
+          filledSamples: Math.max(0, next.filledSamples ?? 0),
+          dismissed: false,
+        });
+      }
     },
   });
+
+  const handleCancel = useCallback(async () => {
+    if (cancelling) return;
+    setCancelling(true);
+    setCancelError('');
+    try {
+      const cancelled = await client.account.intentSense.cancelProfile.mutate({ peerUid });
+      if (!cancelled && !busyRef.current) setCancelling(false);
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : String(error));
+      setCancelling(false);
+    }
+  }, [cancelling, peerUid]);
+
+  const handleClose = useCallback(() => {
+    if (!embedded && busyRef.current) {
+      void client.account.intentSense.cancelProfile.mutate({ peerUid }).catch(() => undefined);
+    }
+    onClose();
+  }, [embedded, onClose, peerUid]);
+
+  const triggerManualRefresh = useCallback(async () => {
+    setCancelledState(null);
+    setCancelling(false);
+    setCancelError('');
+    setProgress(null);
+    lastProfileRef.current = null;
+    setRefreshing(true);
+    setRefreshError('');
+    const isCancelledNow = () =>
+      (lastProfileRef.current as IntentProfileProgress | null)?.stage === 'cancelled';
+    try {
+      const result = await client.account.intentSense.getProfile.query({
+        ...profileTarget,
+        manual: true,
+      });
+      if (isCancelledNow()) return;
+      utils.account.intentSense.getProfile.setData(profileTarget, result);
+      if (manualProfile) utils.account.intentSense.getProfile.setData(activeProfileTarget, result);
+      utils.account.intentSense.getProfile.setData({ ...profileTarget, cachedOnly: true }, result);
+    } catch (error) {
+      if (isCancelledNow()) return;
+      setRefreshError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [activeProfileTarget, manualProfile, profileTarget, utils]);
 
   useEffect(() => {
     if (!busy) {
@@ -301,6 +397,9 @@ export function IntentProfileDialog({
     progressRef.current = null;
     setElapsedSeconds(0);
     startedAtRef.current = null;
+    setCancelling(false);
+    setCancelError('');
+    setCancelledState(null);
   }, [peerUid]);
 
   useEffect(() => {
@@ -345,29 +444,9 @@ export function IntentProfileDialog({
             className="icon-button"
             title="重新计算"
             aria-label="重新计算"
-            disabled={refreshing || profile.isFetching || profile.isLoading}
-            aria-busy={refreshing || profile.isFetching || profile.isLoading}
-            onClick={async () => {
-              setRefreshing(true);
-              setRefreshError('');
-              try {
-                const result = await client.account.intentSense.getProfile.query({
-                  ...profileTarget,
-                  manual: true,
-                });
-                utils.account.intentSense.getProfile.setData(profileTarget, result);
-                if (manualProfile)
-                  utils.account.intentSense.getProfile.setData(activeProfileTarget, result);
-                utils.account.intentSense.getProfile.setData(
-                  { ...profileTarget, cachedOnly: true },
-                  result,
-                );
-              } catch (error) {
-                setRefreshError(error instanceof Error ? error.message : String(error));
-              } finally {
-                setRefreshing(false);
-              }
-            }}
+            disabled={busy}
+            aria-busy={busy}
+            onClick={() => void triggerManualRefresh()}
           >
             <RefreshCw size={16} className={refreshing ? 'weq-spin' : undefined} />
           </button>
@@ -377,7 +456,7 @@ export function IntentProfileDialog({
               type="button"
               title="关闭"
               aria-label="关闭"
-              onClick={onClose}
+              onClick={handleClose}
             >
               <X size={18} />
             </button>
@@ -385,19 +464,63 @@ export function IntentProfileDialog({
         </span>
       </header>
       <div className="group-keyword-body" aria-busy={profile.isFetching || refreshing}>
-        {busy && progress?.stage !== 'empty' ? (
-          <ProfileProgress progress={progress} elapsedSeconds={elapsedSeconds} />
+        {busy && progress?.stage !== 'empty' && progress?.stage !== 'cancelled' ? (
+          <ProfileProgress
+            progress={progress}
+            elapsedSeconds={elapsedSeconds}
+            cancelling={cancelling}
+            cancelError={cancelError}
+            onCancel={() => void handleCancel()}
+          />
         ) : null}
-        {profile.error || refreshError ? (
+        {!busy && cancelledHere && !cancelledHere.dismissed ? (
+          <div className="weq-int-profile-progress is-cancelled" role="status" aria-live="polite">
+            <div className="weq-int-profile-progress-head">
+              <AlertTriangle size={14} className="weq-int-profile-cancelled-icon" aria-hidden />
+              <strong>
+                {data ? '已取消更新' : '已取消生成'}
+                {cancelledHere.filledSamples > 0
+                  ? ` · 已缓存 ${cancelledHere.filledSamples} 条情绪`
+                  : ''}
+                {data ? '，保留上次结果' : ''}
+              </strong>
+              <div className="weq-int-profile-cancelled-actions">
+                <button
+                  type="button"
+                  className="weq-set-btn"
+                  onClick={() => void triggerManualRefresh()}
+                >
+                  <RefreshCw size={12} aria-hidden />
+                  {data ? '重新计算' : '重新生成'}
+                </button>
+                {data ? (
+                  <button
+                    type="button"
+                    className="icon-button weq-int-profile-dismiss"
+                    title="收起提示"
+                    aria-label="收起提示"
+                    onClick={() =>
+                      setCancelledState((prev) => (prev ? { ...prev, dismissed: true } : prev))
+                    }
+                  >
+                    <X size={14} aria-hidden />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {!cancelledHere && (profile.error || refreshError) ? (
           <p className="weq-int-note" role="alert">
             {data ? '画像更新失败，保留上次结果' : '画像读取失败'}：
             {refreshError || profile.error?.message}
             。可重新计算。
           </p>
         ) : null}
-        {!data && profile.isLoading ? (
+        {!data && profile.isLoading && !cancelledHere ? (
           <ProfileSkeleton />
-        ) : !data && (profile.error || refreshError) ? null : !data ? (
+        ) : !data && cancelledHere ? null : !data &&
+          (profile.error || refreshError) ? null : !data ? (
           <p className="weq-int-note" role="status">
             {paused
               ? '省流量模式已暂停自动生成，仍可手动计算。'
@@ -516,7 +639,7 @@ export function IntentProfileDialog({
     <OverlayLayer
       presentation="modal"
       className="weq-int-profile-layer"
-      onClose={onClose}
+      onClose={handleClose}
       role="presentation"
     >
       {content}

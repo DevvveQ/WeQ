@@ -227,6 +227,7 @@ export function MessageIntentSense({
   const popoverRef = useRef<HTMLDivElement>(null);
   const tooltipId = useId();
   const [anchor, setAnchor] = useState<ReturnType<typeof intentPopoverPosition> | null>(null);
+  const [interactive, setInteractive] = useState(false);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -297,6 +298,7 @@ export function MessageIntentSense({
         if (shouldSuppress(null) || !hasAnalyzableText()) return;
         const rect = bubble.getBoundingClientRect();
         const view = ownerDocument.defaultView;
+        setInteractive(false);
         setAnchor(
           intentPopoverPosition(
             rect,
@@ -366,6 +368,7 @@ export function MessageIntentSense({
       if (closeTimer.current) clearTimeout(closeTimer.current);
       openTimer.current = closeTimer.current = null;
       setAnchor(null);
+      setInteractive(false);
     },
     showPopover,
   );
@@ -457,6 +460,7 @@ export function MessageIntentSense({
     const bubble = bubbleRef.current;
     if (!bubble || !hoverActive) return;
     const view = ownerDocument.defaultView;
+    setInteractive(true);
     setAnchor(
       intentPopoverPosition(
         bubble.getBoundingClientRect(),
@@ -505,7 +509,12 @@ export function MessageIntentSense({
               aria-label="消息意图与情绪"
               aria-describedby={showPopover ? tooltipId : undefined}
               onFocus={openDetails}
-              onBlur={() => setAnchor(null)}
+              onClick={pending && ctx?.cancelAnalysis ? openDetails : undefined}
+              onBlur={(event) => {
+                if (popoverRef.current?.contains(event.relatedTarget as Node | null)) return;
+                setAnchor(null);
+                setInteractive(false);
+              }}
             >
               {chips}
             </span>
@@ -526,7 +535,11 @@ export function MessageIntentSense({
           aria-label="消息意图与情绪"
           aria-describedby={showPopover ? tooltipId : undefined}
           onFocus={openDetails}
-          onBlur={() => setAnchor(null)}
+          onBlur={(event) => {
+            if (popoverRef.current?.contains(event.relatedTarget as Node | null)) return;
+            setAnchor(null);
+            setInteractive(false);
+          }}
         >
           <Info size={14} />
         </span>
@@ -539,7 +552,7 @@ export function MessageIntentSense({
               ref={popoverRef}
               data-weq-escape-surface
               id={tooltipId}
-              className="weq-intent-popover"
+              className={`weq-intent-popover${interactive ? ' is-interactive' : ''}`}
               style={{
                 top: anchor.top,
                 left: anchor.left,
@@ -547,7 +560,7 @@ export function MessageIntentSense({
                 maxHeight: anchor.maxHeight,
                 zIndex: layer,
               }}
-              role="tooltip"
+              role={interactive ? 'dialog' : 'tooltip'}
             >
               {result ? (
                 <>
@@ -599,6 +612,20 @@ export function MessageIntentSense({
                 >
                   {failure ? <Info size={12} /> : <Loader2 size={12} className="weq-spin" />}
                   <span>{failure ? '分析失败' : '正在分析…'}</span>
+                  {pending && interactive && ctx?.cancelAnalysis ? (
+                    <button
+                      type="button"
+                      className="weq-intent-popover-cancel"
+                      aria-label="取消分析"
+                      onClick={() => {
+                        ctx.cancelAnalysis?.(msgId);
+                        setAnchor(null);
+                        setInteractive(false);
+                      }}
+                    >
+                      取消
+                    </button>
+                  ) : null}
                 </div>
               )}
             </div>,
