@@ -66,6 +66,7 @@ interface AccountRow {
 
 interface ScanResultWire {
   success: boolean;
+  cancelled?: boolean;
   key?: string;
   keyContextHex?: string;
   error?: string;
@@ -108,6 +109,14 @@ function humanTime(sec: number): string {
   } catch {
     return String(sec);
   }
+}
+
+/** 每次点击扫描生成独立请求号，取消/关闭清理时按它精确中止主进程状态。 */
+function createScanRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `key-scan-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 /** 每行渲染的字节数（经典 hexdump 宽度）。 */
@@ -326,8 +335,23 @@ export function WonderfulToolsDialog({
   const [copied, setCopied] = useState(false);
   /** 扫描的两阶段进度；还没有收到任何进度事件时为 null（显示不确定进度）。 */
   const [scanProgress, setScanProgress] = useState<ScanProgressView | null>(null);
+  /** 已点「取消」：停止接收进度并禁用按钮，直到主进程返回结果。 */
+  const [scanCancelling, setScanCancelling] = useState(false);
+  const scanCancellingRef = useRef(false);
+  const scanRequestId = useRef<string | null>(null);
   const scanSubRef = useRef<{ unsubscribe: () => void } | null>(null);
   const scanRun = useRef(0);
+
+  const setCancelling = useCallback((value: boolean): void => {
+    scanCancellingRef.current = value;
+    setScanCancelling(value);
+  }, []);
+
+  const cancelActiveScan = useCallback((requestId: string): void => {
+    void client.wonderfulTools.cancelKeyScan.mutate({ requestId }).catch(() => {
+      // 清理是尽力而为：后台扫描结束后路由会自行释放登记，不阻塞界面收尾。
+    });
+  }, []);
 
   // —— 其它设备密钥 ——
   const [otherDbPath, setOtherDbPath] = useState<string | null>(null);
@@ -371,6 +395,10 @@ export function WonderfulToolsDialog({
   }, [open, activity.enabled]);
 
   const closeResult = useCallback(() => {
+    if (scanRequestId.current) {
+      cancelActiveScan(scanRequestId.current);
+    }
+    scanRequestId.current = null;
     scanRun.current += 1;
     scanSubRef.current?.unsubscribe();
     scanSubRef.current = null;
@@ -379,16 +407,21 @@ export function WonderfulToolsDialog({
     setResult(null);
     setCopied(false);
     setScanProgress(null);
-  }, []);
+    setCancelling(false);
+  }, [cancelActiveScan, setCancelling]);
 
   useEffect(() => {
     if (!activity.enabled) closeResult();
     return () => {
+      if (scanRequestId.current) {
+        cancelActiveScan(scanRequestId.current);
+        scanRequestId.current = null;
+      }
       scanRun.current += 1;
       scanSubRef.current?.unsubscribe();
       scanSubRef.current = null;
     };
-  }, [activity.enabled, closeResult]);
+  }, [activity.enabled, closeResult, cancelActiveScan]);
 
   const loadAccounts = useCallback(async () => {
     if (!readEnabled.current) return;
@@ -419,6 +452,8 @@ export function WonderfulToolsDialog({
       setScanningUin(null);
       setScanTarget(null);
       setScanProgress(null);
+      setCancelling(false);
+      scanRequestId.current = null;
       setOtherDbPath(null);
       setHeaderHex(null);
       setSaltInfo(null);
@@ -428,7 +463,7 @@ export function WonderfulToolsDialog({
       setOtherResult(null);
       setOtherCopied(false);
     }
-  }, [open, selectedTool]);
+  }, [open, selectedTool, setCancelling]);
 
   useEffect(() => {
     if (
@@ -444,9 +479,13 @@ export function WonderfulToolsDialog({
   }, [activity.enabled, activity.revision, activeTool, scanningUin, fetchingKey, loadAccounts]);
 
   async function scanAccount(acc: AccountRow): Promise<void> {
+    if (scanningUin) return;
+    const requestId = createScanRequestId();
     const run = ++scanRun.current;
+    scanRequestId.current = requestId;
     setScanTarget(acc);
     setScanningUin(acc.uin);
+    setCancelling(false);
     setResult(null);
     setScanProgress(null);
     // 挂上进度订阅：主进程会把所有扫描的进度推给所有人，按 uin 过滤自己这次。
@@ -454,7 +493,7 @@ export function WonderfulToolsDialog({
     scanSubRef.current?.unsubscribe();
     scanSubRef.current = client.wonderfulTools.onKeyScanProgress.subscribe(undefined, {
       onData: (p) => {
-        if (run !== scanRun.current || p.uin !== acc.uin) return;
+        if (run !== scanRun.current || p.uin !== acc.uin || scanCancellingRef.current) return;
         setScanProgress({ phase: p.phase, percent: p.percent, message: p.message });
       },
       onError: () => {
@@ -462,7 +501,7 @@ export function WonderfulToolsDialog({
       },
     });
     try {
-      const r = await client.wonderfulTools.scanKey.query({ uin: acc.uin });
+      const r = await client.wonderfulTools.scanKey.query({ uin: acc.uin, requestId });
       if (run !== scanRun.current) return;
       setResult({ ...r, uin: acc.uin, name: acc.userName || acc.uin, pid: acc.pid });
     } catch (e) {
@@ -476,10 +515,25 @@ export function WonderfulToolsDialog({
       });
     } finally {
       if (run === scanRun.current) {
+        scanRequestId.current = null;
         setScanningUin(null);
+        setCancelling(false);
         scanSubRef.current?.unsubscribe();
         scanSubRef.current = null;
       }
+    }
+  }
+
+  async function requestCancelScan(): Promise<void> {
+    if (!scanningUin || scanCancelling || !scanRequestId.current) return;
+    const requestId = scanRequestId.current;
+    setCancelling(true);
+    try {
+      await client.wonderfulTools.cancelKeyScan.mutate({ requestId });
+    } catch {
+      if (scanRequestId.current !== requestId) return;
+      // 取消失败时回到正常扫描态，保留进度订阅并等原扫描自然收尾。
+      setCancelling(false);
     }
   }
 
@@ -982,6 +1036,22 @@ export function WonderfulToolsDialog({
                             %
                           </span>
                         ) : null}
+                        <button
+                          type="button"
+                          className="weq-wtools-scan-cancel"
+                          onClick={() => void requestCancelScan()}
+                          disabled={scanCancelling}
+                          aria-busy={scanCancelling}
+                        >
+                          {scanCancelling ? (
+                            '取消中…'
+                          ) : (
+                            <>
+                              <X size={12} strokeWidth={2} aria-hidden />
+                              取消
+                            </>
+                          )}
+                        </button>
                       </div>
                       <div className="weq-wtools-scan-track">
                         <div
@@ -1015,6 +1085,20 @@ export function WonderfulToolsDialog({
                           <KeyContextDump contextHex={result.keyContextHex} keyText={result.key} />
                         ) : null}
                       </>
+                    ) : result.cancelled ? (
+                      <div className="weq-wtools-result-cancelled">
+                        <span className="weq-wtools-result-cancelled-badge">已取消扫描</span>
+                        <button
+                          type="button"
+                          className="weq-wtools-rescan"
+                          onClick={() => {
+                            if (scanTarget) void scanAccount(scanTarget);
+                          }}
+                        >
+                          <RefreshCw size={14} strokeWidth={1.9} />
+                          重新扫描
+                        </button>
+                      </div>
                     ) : (
                       <div className="weq-wtools-result-err">
                         <span className="weq-wtools-result-err-badge">扫描未成功</span>
