@@ -9,9 +9,10 @@ import { activateProfile, type ProfileShortcut } from '../../lib/profileClick';
  * 布局组件。已知常见卡精确渲染，未知/长尾卡走 generic（带槽位值，仍优于纯猜；再无
  * 槽位则退回启发式，保证不白屏）。
  *
- * 八个特例保留独立分支（不走通用槽位）：
+ * 以下特例保留独立分支（不走通用槽位）：
  *   - 群公告 com.tencent.mannounce：title/text 为 base64、无图片素材。
  *   - 群活动 com.tencent.activity.md：带状态标签 + 按钮。
+ *   - 群 PK com.tencent.votepk.pk.md：只读显示选项，不新增投票或跳转。
  *   - 公众号订阅消息 com.tencent.public.subscribe.standard (message)：appIcon+appName + infoItem 字段对 + operation 按钮。
  *   - QQ邮箱 com.tencent.template.public (mail)：title/subTitle/content 三段式显示。
  *   - plainText 通知 com.tencent.template.public (plainText)：头像昵称 + 标题摘要 + details 纯值列表 + operations 按钮。
@@ -834,6 +835,41 @@ function ArkActivity({ p }: { p: ArkPayload }): ReactElement {
   );
 }
 
+// ---- 群 PK 卡片 (com.tencent.votepk.pk.md) --------------------------------
+
+/** 只展示真实卡片选项；QQ 的 mqqapi 投票入口不在此处新增。 */
+function ArkVotePk({ p, prompt }: { p: ArkPayload; prompt: string }): ReactElement {
+  const title = s(p, 'title') || prompt;
+  const seen = new Map<string, number>();
+  const options = Array.isArray(p.options)
+    ? p.options.flatMap((option: unknown) => {
+        if (!option || typeof option !== 'object' || Array.isArray(option)) return [];
+        const row = option as ArkPayload;
+        const text = s(row, 'text').trim();
+        if (!text) return [];
+        const id = typeof row.id === 'string' || typeof row.id === 'number' ? String(row.id) : '';
+        const base = id ? 'id:' + id : 'text:' + text;
+        const occurrence = seen.get(base) ?? 0;
+        seen.set(base, occurrence + 1);
+        return [{ text, key: base + ':' + occurrence }];
+      })
+    : [];
+  return (
+    <ArkShell footer={<ArkFooter source={s(p, 'tag')} />}>
+      {title ? <div className="weq-ark-title">{title}</div> : null}
+      {options.length ? (
+        <div role="list" aria-label="PK 选项">
+          {options.map(({ text, key }) => (
+            <div key={key} className="weq-ark-desc" role="listitem">
+              {text}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </ArkShell>
+  );
+}
+
 // ---- 群公告 (com.tencent.mannounce) --------------------------------------
 
 /**
@@ -1058,6 +1094,7 @@ function ArkCardBody({ data }: { data: ArkData | null }): ReactElement | null {
 
   // 特例2：群报名/活动。
   if (app === 'com.tencent.activity.md') return <ArkActivity p={p} />;
+  if (app === 'com.tencent.votepk.pk.md') return <ArkVotePk p={p} prompt={prompt} />;
 
   // 特例2.5：公众号订阅消息 (com.tencent.public.subscribe.standard / view: message)。
   if (app === 'com.tencent.public.subscribe.standard' && firstKey === 'message') {
