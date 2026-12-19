@@ -136,6 +136,7 @@ const messageMediaInput = resourceSourceInput.extend({
     md5: z.string(),
     sha1: z.string().optional(),
     fileSize: z.number().nonnegative().optional(),
+    fileThumbLocalPath: z.string().max(4096).optional(),
     msgId: z.string(),
     conv: z.string(),
     fwdMsgId: z.string().optional(),
@@ -222,8 +223,8 @@ export const mediaResourceRouter = router({
       const selected = location
         ? locations.find(({ kind, key }) => kind === location.kind && key === location.key)
         : (locations.find((item) => item.kind === 'local' && item.available) ??
-          locations.find((item) => item.available));
-      if (!selected?.available) {
+          locations.find((item) => item.kind !== 'thumbnail' && item.available));
+      if (!selected?.available || selected.kind === 'thumbnail') {
         if (location) throw new Error('本地文件已移动或删除，请重新保存');
         return false;
       }

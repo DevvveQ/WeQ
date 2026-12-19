@@ -41,6 +41,7 @@ export interface MediaElement {
   fileToken: string;
   fileName?: string;
   filePath?: string;
+  fileThumbLocalPath?: string;
   fileSize?: number;
   /** Lowercase hex md5 (preferred over md5Bytes when present). */
   md5?: string;
@@ -95,6 +96,7 @@ export function mediaElementFromRenderElement(el: { type: string; data?: unknown
     fileToken: s('fileToken'),
     fileName: s('fileName'),
     filePath: s('filePath'),
+    ...(s('fileThumbLocalPath') ? { fileThumbLocalPath: s('fileThumbLocalPath') } : {}),
     fileSize: n('fileSize'),
     imgWidth: n('imgWidth'),
     imgHeight: n('imgHeight'),

@@ -114,3 +114,21 @@ it('菜单打开后路径变化，不把同类的另一份文件当作原定位�
   ).rejects.toThrow('文件定位位置已更新');
   expect(state.reveal).not.toHaveBeenCalled();
 });
+
+it('打开文件不能把缩略图当成原文件，菜单仍可单独定位它', async () => {
+  const target = { ...input.target, kind: 'file' as const, name: 'sample.png' };
+  const thumbnail = {
+    kind: 'thumbnail' as const,
+    key: 'thumb',
+    path: '/synthetic/thumb.jpg',
+    available: true,
+  };
+  state.resolve.mockResolvedValue([thumbnail]);
+  expect(await api().openMessageFile({ ...input, target })).toBe(false);
+  await expect(api().openMessageFile({ ...input, target, location: thumbnail })).rejects.toThrow(
+    '本地文件已移动或删除',
+  );
+  await api().revealMessageMedia({ ...input, target, location: thumbnail });
+  expect(state.reveal).toHaveBeenCalledWith('/synthetic/thumb.jpg');
+  expect(state.open).not.toHaveBeenCalled();
+});

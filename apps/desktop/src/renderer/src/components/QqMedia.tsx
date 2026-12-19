@@ -1088,6 +1088,9 @@ export function QqFile({
       md5,
       ...(sha1 ? { sha1 } : {}),
       ...(size > 0 ? { fileSize: size } : {}),
+      ...(chatImageFileLocalPath({ type: 'file', data })
+        ? { fileThumbLocalPath: chatImageFileLocalPath({ type: 'file', data }) }
+        : {}),
       msgId: source.kind === 'chat-file' ? source.msgId : effectiveMsgId,
       conv: effectiveConv,
       ...(source.kind === 'chat-file'
@@ -1111,7 +1114,7 @@ export function QqFile({
   );
   const local =
     locations.data?.find((location) => location.kind === 'local' && location.available) ??
-    locations.data?.find((location) => location.available);
+    locations.data?.find((location) => location.kind !== 'thumbnail' && location.available);
   const opensFile = canOpenHere && Boolean(previewPath || local);
   const transfer = useTransferProgress(active ? mediaTransferTarget(source) : undefined);
   const [busy, setBusy] = useState(false);

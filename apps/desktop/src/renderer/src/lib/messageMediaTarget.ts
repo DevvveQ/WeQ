@@ -7,6 +7,7 @@ import { messageFavoriteEmojiUrl } from './messageFavoriteEmoji';
 import { flashPicUrl } from './cdn';
 import type { ForwardCarrier } from '../state/messageContext';
 import { cleanNtPath } from '../components/mergeForward/model';
+import { chatImageFileLocalPath } from '@weq/service/message-filter';
 
 type ElementData = { type?: string; data?: Record<string, unknown> };
 const kinds = new Set(['pic', 'video', 'bubbleVideo', 'ptt', 'file', 'mface']);
@@ -47,6 +48,7 @@ export function messageMediaTarget(
   const data = element.data ?? {};
   const name = String(data.fileName ?? '');
   const token = String(data.fileToken ?? '');
+  const fileThumbLocalPath = chatImageFileLocalPath(element);
   const t = Date.parse(message.createdAt) || 0;
   const kind =
     element.type === 'bubbleVideo'
@@ -112,6 +114,7 @@ export function messageMediaTarget(
     md5,
     ...(sha1 ? { sha1 } : {}),
     ...(fileSize !== undefined ? { fileSize } : {}),
+    ...(fileThumbLocalPath ? { fileThumbLocalPath } : {}),
     msgId,
     conv,
     ...locator,

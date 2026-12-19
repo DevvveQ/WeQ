@@ -8,6 +8,7 @@ export type MessageMediaTarget = {
   md5: string;
   sha1?: string;
   fileSize?: number;
+  fileThumbLocalPath?: string;
   msgId: string;
   conv: string;
   fwdMsgId?: string;

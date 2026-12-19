@@ -2,6 +2,7 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountServices } from '../src/main/context/app_context';
 import type { MessageMediaTarget } from '../src/shared/message_media';
@@ -308,4 +309,62 @@ it('只下载过视频封面时不显示视频缓存入口，语音任务 WAV �
   expect(await messageMediaLocations(taskDeps as unknown as AccountServices, selected)).toEqual([
     expect.objectContaining({ kind: 'transcoded', path: wav }),
   ]);
+});
+
+it('文件图片菜单定位已验证的本机缩略图，不把通用文件图标当缩略图', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-file-image-'));
+  const thumb = join(state.root, 'thumb.jpg');
+  await writeFile(thumb, 'fixture');
+  const deps = services();
+  deps.fileResource.resolveLocalFile.mockResolvedValue(thumb);
+  const selected = {
+    ...target('file'),
+    name: 'sample.png',
+    fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  };
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path: thumb, available: true }),
+  ]);
+  expect(deps.fileResource.resolveLocalFile).toHaveBeenCalledWith(
+    '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+  );
+  expect(deps.mediaDownload.download).not.toHaveBeenCalled();
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      name: 'sample.txt',
+    }),
+  ).toEqual([]);
+});
+it('文件图片只定位已验证的本机缓存，缺失不下载；原消息 ID 和 token 必须匹配', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-menu-file-image-cache-'));
+  const selected = { ...target('file'), name: 'sample.png' };
+  const deps = services();
+  const cacheDir = join(state.root, 'cache', 'media', 'file-thumb');
+  await mkdir(cacheDir, { recursive: true });
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([
+        '10000',
+        selected.msgId,
+        selected.token,
+        selected.name,
+        undefined,
+        undefined,
+        undefined,
+      ]),
+    )
+    .digest('hex');
+  const path = join(cacheDir, key + '.jpg');
+  await writeFile(path, 'fixture');
+  expect(await messageMediaLocations(deps as unknown as AccountServices, selected)).toEqual([
+    expect.objectContaining({ kind: 'thumbnail', path, available: true }),
+  ]);
+  expect(
+    await messageMediaLocations(deps as unknown as AccountServices, {
+      ...selected,
+      token: 'different',
+    }),
+  ).toEqual([]);
+  expect(deps.mediaDownload.download).not.toHaveBeenCalled();
 });

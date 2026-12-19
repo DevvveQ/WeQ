@@ -2,6 +2,8 @@ import { stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { ExportTask, MediaElement } from '@weq/service';
+import { chatImageFileLocalPath, isChatImageFileCandidate } from '@weq/service/message-filter';
+import { cachedChatFileThumbnail } from './chat_file_thumbnail';
 import type { AccountServices } from './context/app_context';
 import { getAppContext } from './context/app_context';
 import type {
@@ -640,6 +642,73 @@ export async function messageMediaLocations(
         resolved.cached ||
         (sub !== null && sub !== '..' && !sub.startsWith(`..${sep}`) && !isAbsolute(sub));
       add(cached ? 'cache' : 'local', path);
+    }
+    const image = isChatImageFileCandidate({ type: 'file', data: { fileName: target.name } });
+    if (image) {
+      if (
+        !foundFileElement &&
+        !target.fileThumbLocalPath &&
+        /^\d+$/.test(target.msgId) &&
+        target.token &&
+        context.services === services
+      ) {
+        foundFileElement =
+          (await findMediaElement(
+            target.msgId,
+            'file',
+            target.token,
+            target.fwdMsgId,
+            target.fwdKind,
+            target.fwdResId,
+            target.name,
+          ).catch(() => null)) ?? undefined;
+      }
+      const matched =
+        foundFileElement?.element?.fileToken === target.token &&
+        foundFileElement?.element?.fileName === target.name;
+      const declared =
+        target.fileThumbLocalPath ||
+        (matched ? (foundFileElement?.element?.fileThumbLocalPath ?? '') : '');
+      const path = chatImageFileLocalPath({
+        type: 'file',
+        data: { fileName: target.name, fileThumbLocalPath: declared },
+      });
+      const local = path
+        ? await services.fileResource.resolveLocalFile(path).catch(() => null)
+        : null;
+      if (local) add('thumbnail', local);
+      else if (target.msgId && target.token) {
+        const cacheDir = context.bootstrap?.userConfig.cacheDir('media');
+        const accountUin = services.accountConfig.getRecord()?.uin ?? context.account?.context.uin;
+        if (cacheDir) {
+          const identities = [
+            [
+              accountUin,
+              target.msgId,
+              target.token,
+              target.name,
+              target.fwdMsgId,
+              target.fwdKind,
+              target.fwdResId,
+            ],
+            [accountUin, target.msgId, target.token, target.name],
+          ];
+          for (const identity of identities) {
+            const path = await cachedChatFileThumbnail({
+              cacheDir,
+              identity,
+              offlineOnly: true,
+              signal: AbortSignal.timeout(1000),
+              check: () => {},
+              resolveUrl: async () => '',
+            }).catch(() => null);
+            if (path) {
+              add('thumbnail', path);
+              break;
+            }
+          }
+        }
+      }
     }
     // 按文件名找到的缓存可定位核对，但不能直接当成该消息的文件打开。
     if (target.fwdKind || target.fwdMsgId || target.fwdResId || exactFile) {
