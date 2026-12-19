@@ -6,7 +6,7 @@ import { snapshotSelectiveSettings } from '../src/bootstrap/backup_selective';
 import { validateSharedPreferences } from '../src/bootstrap/backup_settings';
 import { SHARED_PREFERENCE_DEFINITIONS } from '../src/common/shared_preferences';
 import { DEFAULT_INTENT_SENSE_CONFIG } from '../src/account/intent_sense';
-import { preferenceDefaults } from '../src/common/client_preferences';
+import { preferenceDefaults, validatePreferencePatch } from '../src/common/client_preferences';
 import {
   SETTINGS_CATALOG,
   SETTINGS_FIELDS,
@@ -215,5 +215,18 @@ describe('设置统一注册表', () => {
       groups: ['services'],
     });
     expect(clearServices.externalRkey).toEqual(DEFAULT_APP_SETTINGS.externalRkey);
+  });
+
+  it('预览自动获取原图默认开启且大小上限校验合法整数与 0', () => {
+    expect(preferenceDefaults.autoDownloadPreviewOriginal).toBe(true);
+    expect(preferenceDefaults.autoDownloadPreviewOriginalMaxMiB).toBe(5);
+    for (const valid of [0, 5, 1048576])
+      expect(() =>
+        validatePreferencePatch({ autoDownloadPreviewOriginalMaxMiB: valid }),
+      ).not.toThrow();
+    for (const invalid of [-1, 1.5, 1048577, '5', null])
+      expect(() => validatePreferencePatch({ autoDownloadPreviewOriginalMaxMiB: invalid })).toThrow(
+        'autoDownloadPreviewOriginalMaxMiB',
+      );
   });
 });

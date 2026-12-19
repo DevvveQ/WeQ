@@ -10,6 +10,7 @@ import { mediaTransferTarget, type ActiveTransfer } from '../src/shared/transfer
 import { QqFile, QqFileImage, QqVoice } from '../src/renderer/src/components/QqMedia';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
 import { useDataSaver } from '../src/renderer/src/lib/dataSaver';
+import { acceptPreferences } from '../src/renderer/src/lib/clientPreferences';
 import { GroupFileDialog } from '../src/renderer/src/components/GroupFileDialog';
 import { MediaPreviewHost } from '../src/renderer/src/components/mediaPreviewStore';
 import { openMediaPreview } from '../src/renderer/src/components/mediaPreviewStore.shared';
@@ -1271,49 +1272,57 @@ it.each([false, true])(
 it('文件消息图片复用本地缩略图预览并提供原文件保存', async () => {
   vi.stubGlobal('IntersectionObserver', undefined);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const data = {
-    fileName: 'sample.png',
-    fileToken: 'fixture-token',
-    fileSize: 42,
-    subType: 1,
-    imgWidth: 1900,
-    imgHeight: 2600,
-    fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
-  };
-  const view = await mount(
-    h(
-      'div',
-      null,
-      h(MediaPreviewHost),
-      h(QqMessageContent, { elements: [{ type: 'file', data }], sendTimeMs: 1, msgId: '41' }),
-    ),
+  acceptPreferences(
+    { revision: 1, values: { autoDownloadPreviewOriginal: false }, records: {} },
+    false,
   );
-  const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
-  expect(img.style.width).toBe('200px');
-  expect(img.style.height).toBe('274px');
-  expect(img.style.objectFit).toBe('');
-  expect(new URL(img.src).searchParams.get('path')).toBe(
-    '/synthetic/nt_data/File/Thumb/sample_750.jpg',
-  );
-  expect(view.host.querySelector('.qq-media-file')).toBeNull();
-  await act(async () => img.dispatchEvent(new Event('load')));
-  await act(async () => {
-    view.host.querySelector<HTMLButtonElement>('.qq-media-wrap')!.click();
-    await vi.dynamicImportSettled();
-  });
-  expect(document.querySelector('[aria-label="保存原文件"]')).not.toBeNull();
-  const cachedOriginal = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
-  expect(new URL(cachedOriginal.src).hostname).toBe('file');
-  expect(new URL(cachedOriginal.src).searchParams.get('localOnly')).toBe('1');
-  await act(async () => cachedOriginal.dispatchEvent(new Event('error')));
-  const fallbackThumb = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
-  expect(fallbackThumb.src).toContain('sample_750.jpg');
-  await act(async () => fallbackThumb.dispatchEvent(new Event('load')));
-  expect(document.querySelector('.weq-lightbox-original')?.textContent).toContain('查看原图');
-  expect(
-    document.querySelector<HTMLButtonElement>('.weq-lightbox-action[title*="本地"]'),
-  ).not.toBeNull();
-  act(() => document.querySelector<HTMLButtonElement>('.weq-lightbox-close')?.click());
+  try {
+    const data = {
+      fileName: 'sample.png',
+      fileToken: 'fixture-token',
+      fileSize: 42,
+      subType: 1,
+      imgWidth: 1900,
+      imgHeight: 2600,
+      fileThumbLocalPath: '::NTOSFull::/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    };
+    const view = await mount(
+      h(
+        'div',
+        null,
+        h(MediaPreviewHost),
+        h(QqMessageContent, { elements: [{ type: 'file', data }], sendTimeMs: 1, msgId: '41' }),
+      ),
+    );
+    const img = view.host.querySelector<HTMLImageElement>('.qq-media-image')!;
+    expect(img.style.width).toBe('200px');
+    expect(img.style.height).toBe('274px');
+    expect(img.style.objectFit).toBe('');
+    expect(new URL(img.src).searchParams.get('path')).toBe(
+      '/synthetic/nt_data/File/Thumb/sample_750.jpg',
+    );
+    expect(view.host.querySelector('.qq-media-file')).toBeNull();
+    await act(async () => img.dispatchEvent(new Event('load')));
+    await act(async () => {
+      view.host.querySelector<HTMLButtonElement>('.qq-media-wrap')!.click();
+      await vi.dynamicImportSettled();
+    });
+    expect(document.querySelector('[aria-label="保存原文件"]')).not.toBeNull();
+    const cachedOriginal = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
+    expect(new URL(cachedOriginal.src).hostname).toBe('file');
+    expect(new URL(cachedOriginal.src).searchParams.get('localOnly')).toBe('1');
+    await act(async () => cachedOriginal.dispatchEvent(new Event('error')));
+    const fallbackThumb = document.querySelector<HTMLImageElement>('.weq-lightbox-image')!;
+    expect(fallbackThumb.src).toContain('sample_750.jpg');
+    await act(async () => fallbackThumb.dispatchEvent(new Event('load')));
+    expect(document.querySelector('.weq-lightbox-original')?.textContent).toContain('查看原图');
+    expect(
+      document.querySelector<HTMLButtonElement>('.weq-lightbox-action[title*="本地"]'),
+    ).not.toBeNull();
+    act(() => document.querySelector<HTMLButtonElement>('.weq-lightbox-close')?.click());
+  } finally {
+    act(() => acceptPreferences({ revision: 2, values: {}, records: {} }, false));
+  }
 });
 it('文件消息图片缺少或加载失败的缩略图回到原文件卡，不请求 pic 路径', async () => {
   vi.stubGlobal('IntersectionObserver', undefined);

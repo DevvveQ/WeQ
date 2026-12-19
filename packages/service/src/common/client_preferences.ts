@@ -43,7 +43,8 @@ export const preferenceDefaults = {
   ...dataSaverBehaviorDefaults,
   ...menuPreferenceDefaults,
   dataSaverMode: 'auto' as import('./data_saver').DataSaverMode,
-  autoDownloadPreviewOriginal: false,
+  autoDownloadPreviewOriginal: true,
+  autoDownloadPreviewOriginalMaxMiB: 5,
   contactOrder: {} as Record<string, unknown>,
   preference: 'system',
   privacyMode: false,
@@ -215,6 +216,9 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'dataSaverLargeMiB')
       valid =
         typeof entry === 'number' && Number.isInteger(entry) && entry >= 1 && entry <= 1048576;
+    else if (key === 'autoDownloadPreviewOriginalMaxMiB')
+      valid =
+        typeof entry === 'number' && Number.isInteger(entry) && entry >= 0 && entry <= 1048576;
     else if (key === 'preference') valid = ['system', 'light', 'dark'].includes(String(entry));
     else if (key === 'accent')
       valid = typeof entry === 'string' && (entry === '' || /^#[\da-f]{6}$/i.test(entry));

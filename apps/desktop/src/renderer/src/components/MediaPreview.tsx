@@ -390,6 +390,9 @@ function MediaPreviewItemBody({
   const originalRequest = request?.key === item.key ? request : undefined;
   const originalProgress = useTransferProgress(originalRequest?.id);
   const autoOriginal = useClientPreferences(() => preferenceValue('autoDownloadPreviewOriginal'));
+  const autoOriginalMaxMiB = useClientPreferences(() =>
+    preferenceValue('autoDownloadPreviewOriginalMaxMiB'),
+  );
   const dataSaver = useDataSaver((state) => state.enabled);
   const resolvedItem = !showingStaticPhoto && resolved?.key === item.key ? resolved : undefined;
   const current = resolvedItem ?? item;
@@ -550,12 +553,25 @@ function MediaPreviewItemBody({
     [],
   );
   const canFetchOriginal = Boolean(original && sourceIndex >= localOriginals.length);
+  const autoOriginalWithinLimit =
+    autoOriginalMaxMiB === 0 ||
+    !original?.bytes ||
+    original.bytes <= autoOriginalMaxMiB * 1024 * 1024;
   useEffect(() => {
-    if (active && autoOriginal && !dataSaver && canFetchOriginal && !originalRequest && original)
+    if (
+      active &&
+      autoOriginal &&
+      autoOriginalWithinLimit &&
+      !dataSaver &&
+      canFetchOriginal &&
+      !originalRequest &&
+      original
+    )
       startOriginal(item.key, original.src, true);
   }, [
     active,
     autoOriginal,
+    autoOriginalWithinLimit,
     dataSaver,
     canFetchOriginal,
     originalRequest,

@@ -47,6 +47,14 @@ describe('恢复默认设置的可读预览', () => {
     expect(formatResetValue(null, 'api-default:vision-model')).toBe('未设置默认视觉模型');
     expect(formatResetValue(null, 'api-default:embedding-model')).toBe('未设置默认向量模型');
   });
+  it('预览自动获取原图大小上限将 0 展示为不限大小', () => {
+    expect(formatResetValue(0, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(
+      '不限大小',
+    );
+    expect(formatResetValue(5, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(
+      '5 MiB',
+    );
+  });
   it('省流量卡片按中文设置名展示实际变化，不输出内部字段', () => {
     const defaults = {
       dataSaverMode: 'auto',

@@ -1331,6 +1331,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['resource-loading'],
   },
   {
+    id: 'auto-download-preview-original-max-mib',
+    section: 'resource-loading',
+    label: '自动获取原图大小上限',
+    aliases: ['原图大小上限', '预览原图大小', '自动下载原图阈值'],
+    from: ['resource-loading'],
+  },
+  {
     id: 'data-saver',
     section: 'data-saver',
     label: '启用方式与行为',

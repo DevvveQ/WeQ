@@ -1020,20 +1020,25 @@ describe('分级恢复默认', () => {
   });
   it('聊天图片预览和省流量模式各自恢复默认', async () => {
     state.settings.sharedPreferences.client = {
-      autoDownloadPreviewOriginal: true,
+      autoDownloadPreviewOriginal: false,
+      autoDownloadPreviewOriginalMaxMiB: 12,
       dataSaverMode: 'always',
     };
     const api = caller();
     const page = 'resource-loading';
     const preview = await api.preview({ page, card: 'chat-image-preview' });
-    expect(preview.items).toMatchObject([{ current: true, defaultValue: false }]);
+    expect(preview.items).toMatchObject([
+      { current: false, defaultValue: true },
+      { current: 12, defaultValue: 5 },
+    ]);
     await api.restore({ page, source: null });
-    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(false);
+    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(true);
+    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginalMaxMiB).toBe(5);
     expect(state.settings.sharedPreferences.client.dataSaverMode).toBe('always');
-    state.settings.sharedPreferences.client.autoDownloadPreviewOriginal = true;
+    state.settings.sharedPreferences.client.autoDownloadPreviewOriginal = false;
     await api.restore({ page: 'data-saver', source: null });
     expect(state.settings.sharedPreferences.client.dataSaverMode).toBe('auto');
-    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(true);
+    expect(state.settings.sharedPreferences.client.autoDownloadPreviewOriginal).toBe(false);
   });
   it('整页覆盖全部登记配置，自定义目录默认保留，显式选择才还原路径', async () => {
     state.settings.callRecording = {

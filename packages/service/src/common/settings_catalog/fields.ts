@@ -148,6 +148,12 @@ export const CLIENT_SETTING_FIELDS = (
       '预览时自动获取原图',
     ],
     [
+      'chat-image-preview',
+      'autoDownloadPreviewOriginalMaxMiB',
+      'auto-download-preview-original-max-mib',
+      '自动获取原图大小上限',
+    ],
+    [
       'conversation-order',
       'keepConversationPositionOnHover',
       'keep-conversation-position-on-hover',

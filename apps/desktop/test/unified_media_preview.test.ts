@@ -192,60 +192,68 @@ it('聊天灯箱命中本地原图时不显示下载，缺失时可从缩略图�
   const moved = { ...pic, data: { ...pic.data, localPath: '/synthetic/moved.png' } };
   const chat = galleryMedia([{ msgId: '4', sendTime: 1, elements: [pic, moved] }]);
   const transfers = new TransferActivity();
-  act(() =>
-    root.render(
-      h(
-        TransferActivityContext.Provider,
-        { value: transfers },
-        h(MediaPreview, { items: chat, onClose: vi.fn() }),
+  acceptPreferences(
+    { revision: 0, values: { autoDownloadPreviewOriginal: false }, records: {} },
+    false,
+  );
+  try {
+    act(() =>
+      root.render(
+        h(
+          TransferActivityContext.Provider,
+          { value: transfers },
+          h(MediaPreview, { items: chat, onClose: vi.fn() }),
+        ),
       ),
-    ),
-  );
-  const request = () => new URL(document.querySelector('img')!.src).searchParams;
-  const fail = () => act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
-  const viewOriginal = () =>
-    [...document.querySelectorAll('button')].find((item) =>
-      /(?:查看|重试)原图/.test(item.textContent ?? ''),
     );
-  expect(request().get('localOnly')).toBe('1');
-  load();
-  expect(viewOriginal()).toBeUndefined();
-  act(() => button('下一项媒体').click());
-  expect(request().get('path')).toBe('/synthetic/moved.png');
-  fail();
-  expect(request().get('localOnly')).toBe('1');
-  expect(viewOriginal()).toBeUndefined();
-  fail();
-  load();
-  expect(request().get('preview')).toBe('1');
-  expect(viewOriginal()?.textContent).toBe('查看原图（0.19 MiB）');
-  await act(async () => viewOriginal()!.click());
-  const pending = () => document.querySelectorAll('img')[1]!;
-  expect(new URL(pending().src).searchParams.get('v')).toBe('original');
-  expect(new URL(pending().src).searchParams.get('pageId')).toBe(previewPageId);
-  const id = new URL(pending().src).searchParams.get('transferId')!;
-  act(() => transfers.replace([{ id, direction: 'download', phase: 'download', paused: true }]));
-  expect(document.body.textContent).toContain('原图下载已暂停');
-  const resume = [...document.querySelectorAll('button')].find(
-    (item) => item.textContent === '继续下载',
-  );
-  await act(async () => resume!.click());
-  expect(mocks.continueOriginal).toHaveBeenLastCalledWith({ id });
-  expect(new URL(pending().src).searchParams.has('localOnly')).toBe(false);
-  expect(request().get('preview')).toBe('1');
-  const unreadable = pending();
-  unreadable.decode = async () => {
-    throw new Error('test decode error');
-  };
-  await act(async () => unreadable.dispatchEvent(new Event('load')));
-  expect(request().get('preview')).toBe('1');
-  await act(async () => viewOriginal()!.click());
-  const original = pending();
-  original.decode = async () => {};
-  await act(async () => original.dispatchEvent(new Event('load')));
-  expect(document.querySelector('img')).toBe(original);
-  expect(request().get('v')).toBe('original');
-  expect(viewOriginal()).toBeUndefined();
+    const request = () => new URL(document.querySelector('img')!.src).searchParams;
+    const fail = () => act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    const viewOriginal = () =>
+      [...document.querySelectorAll('button')].find((item) =>
+        /(?:查看|重试)原图/.test(item.textContent ?? ''),
+      );
+    expect(request().get('localOnly')).toBe('1');
+    load();
+    expect(viewOriginal()).toBeUndefined();
+    act(() => button('下一项媒体').click());
+    expect(request().get('path')).toBe('/synthetic/moved.png');
+    fail();
+    expect(request().get('localOnly')).toBe('1');
+    expect(viewOriginal()).toBeUndefined();
+    fail();
+    load();
+    expect(request().get('preview')).toBe('1');
+    expect(viewOriginal()?.textContent).toBe('查看原图（0.19 MiB）');
+    await act(async () => viewOriginal()!.click());
+    const pending = () => document.querySelectorAll('img')[1]!;
+    expect(new URL(pending().src).searchParams.get('v')).toBe('original');
+    expect(new URL(pending().src).searchParams.get('pageId')).toBe(previewPageId);
+    const id = new URL(pending().src).searchParams.get('transferId')!;
+    act(() => transfers.replace([{ id, direction: 'download', phase: 'download', paused: true }]));
+    expect(document.body.textContent).toContain('原图下载已暂停');
+    const resume = [...document.querySelectorAll('button')].find(
+      (item) => item.textContent === '继续下载',
+    );
+    await act(async () => resume!.click());
+    expect(mocks.continueOriginal).toHaveBeenLastCalledWith({ id });
+    expect(new URL(pending().src).searchParams.has('localOnly')).toBe(false);
+    expect(request().get('preview')).toBe('1');
+    const unreadable = pending();
+    unreadable.decode = async () => {
+      throw new Error('test decode error');
+    };
+    await act(async () => unreadable.dispatchEvent(new Event('load')));
+    expect(request().get('preview')).toBe('1');
+    await act(async () => viewOriginal()!.click());
+    const original = pending();
+    original.decode = async () => {};
+    await act(async () => original.dispatchEvent(new Event('load')));
+    expect(document.querySelector('img')).toBe(original);
+    expect(request().get('v')).toBe('original');
+    expect(viewOriginal()).toBeUndefined();
+  } finally {
+    act(() => acceptPreferences({ revision: 0, values: {}, records: {} }, false));
+  }
 });
 it('自动原图遵循省流量，显示字节进度并等到解码成功才替换缩略图', async () => {
   const previous = useDataSaver.getState().enabled;
@@ -300,6 +308,86 @@ it('自动原图遵循省流量，显示字节进度并等到解码成功才替�
   } finally {
     act(() => {
       acceptPreferences({ revision: 2, values: {}, records: {} }, false);
+      useDataSaver.setState({ enabled: previous });
+    });
+  }
+});
+it('默认自动获取原图受 5 MiB 上限约束，超限保留手动入口且设为 0 不限', async () => {
+  const previous = useDataSaver.getState().enabled;
+  const fiveMiB = 5 * 1024 * 1024;
+  const chat = galleryMedia([
+    {
+      msgId: '5',
+      sendTime: 1,
+      elements: [
+        { type: 'pic', data: { fileToken: 'over', fileSize: fiveMiB + 1 } },
+        { type: 'pic', data: { fileToken: 'exact', fileSize: fiveMiB } },
+      ],
+    },
+  ]);
+  try {
+    act(() => {
+      useDataSaver.setState({ enabled: false });
+      acceptPreferences({ revision: 3, values: {}, records: {} }, false);
+      root.render(h(MediaPreview, { items: chat, onClose: vi.fn() }));
+    });
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+    const manual = [...document.querySelectorAll('button')].find((item) =>
+      (item.textContent ?? '').includes('查看原图'),
+    );
+    expect(manual).toBeDefined();
+
+    // 刚好等于上限时仍自动获取。
+    act(() => button('下一项媒体').click());
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(2);
+    expect(new URL(document.querySelectorAll('img')[1]!.src).searchParams.get('autoOriginal')).toBe(
+      '1',
+    );
+
+    // 设为 0（不限大小）后，超限项也自动获取。
+    act(() => button('上一项媒体').click());
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+    act(() =>
+      acceptPreferences(
+        { revision: 4, values: { autoDownloadPreviewOriginalMaxMiB: 0 }, records: {} },
+        false,
+      ),
+    );
+    expect(document.querySelectorAll('img')).toHaveLength(2);
+    expect(new URL(document.querySelectorAll('img')[1]!.src).searchParams.get('autoOriginal')).toBe(
+      '1',
+    );
+
+    // 手动入口仍可在默认超限场景发起非 autoOriginal 请求。
+    act(() => {
+      root.render(null);
+      acceptPreferences(
+        { revision: 5, values: { autoDownloadPreviewOriginalMaxMiB: 5 }, records: {} },
+        false,
+      );
+    });
+    act(() => {
+      root.render(h(MediaPreview, { items: chat, initialIndex: 0, onClose: vi.fn() }));
+    });
+    act(() => document.querySelector('img')!.dispatchEvent(new Event('error')));
+    load();
+    const retryManual = [...document.querySelectorAll('button')].find((item) =>
+      (item.textContent ?? '').includes('查看原图'),
+    );
+    expect(retryManual).toBeDefined();
+    await act(async () => retryManual!.click());
+    const fetched = new URL(document.querySelectorAll('img')[1]!.src).searchParams;
+    expect(fetched.get('v')).toBe('original');
+    expect(fetched.has('autoOriginal')).toBe(false);
+  } finally {
+    act(() => {
+      acceptPreferences({ revision: 6, values: {}, records: {} }, false);
       useDataSaver.setState({ enabled: previous });
     });
   }
