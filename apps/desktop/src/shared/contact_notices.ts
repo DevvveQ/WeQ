@@ -1,3 +1,5 @@
+export const BUDDY_APPROVAL_CATEGORY_UNCONFIRMED = '好友申请已提交，分组未确认';
+
 export type ContactNoticeKind = 'friend' | 'group' | 'buddy';
 
 export type NoticeOperationWire = {

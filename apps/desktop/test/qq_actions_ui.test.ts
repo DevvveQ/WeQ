@@ -64,6 +64,7 @@ const state = vi.hoisted(() => ({
   refreshAdvanced: vi.fn(async () => {}),
   refreshPeerStats: vi.fn(async () => {}),
   lookupNotice: vi.fn(),
+  refreshCategories: vi.fn(async () => {}),
   data: {} as Record<string, unknown>,
 }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
@@ -219,6 +220,9 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           dressup: { peerStats: { invalidate: state.refreshPeerStats } },
           listBuddyRequests: { invalidate: async () => {} },
           listGroupNotifies: { invalidate: async () => {} },
+          listCategories: { invalidate: state.refreshCategories },
+          listBuddies: { invalidate: async () => {} },
+          getProfile: { invalidate: async () => {} },
           qqActions: {
             requests: { invalidate: async () => {} },
             requestInbox: { invalidate: async () => {} },
@@ -237,6 +241,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           useQuery: () => ({ data: { uin: '10001', configId: state.configId } }),
         },
         getProfile: { useQuery: () => ({ data: null }) },
+        listCategories: { useQuery: () => ({ data: state.data.categories }) },
         qqActions: Object.fromEntries(
           reads.map((name) => [
             name,
@@ -347,7 +352,12 @@ beforeEach(() => {
   state.refreshAdvanced.mockClear();
   state.refreshPeerStats.mockClear();
   state.lookupNotice.mockReset();
+  state.refreshCategories.mockClear();
   state.data = {
+    categories: [
+      { id: 0, name: '默认分组', buddyCount: 0 },
+      { id: 7, name: '朋友', buddyCount: 0 },
+    ],
     typingStatus: { mode: 'off', allowed: [] },
     groupPermissions: { canManage: true, role: 'admin', selfUin: '10001' },
     albumPermissions: {
@@ -1833,6 +1843,70 @@ describe('QQ 主动操作的实际界面', () => {
     const feedback = f.host.querySelector('[role="status"]');
     expect(feedback).not.toBeNull();
     expect(feedback!.closest('.notice-request-actions')).not.toBeNull();
+  });
+  it('普通好友审批复用分组选择，拒绝和可疑申请不传分组', async () => {
+    const operation = {
+      kind: 'friend' as const,
+      token: 'u_peer',
+      uid: 'u_peer',
+      uin: '',
+      groupId: '',
+      name: '申请人',
+      groupName: '',
+      message: '',
+    };
+    const f = fixture(() => h(RequestActions, { operation }));
+    expect(f.button('审批后好友分组').textContent).toContain('不指定分组');
+    value(f.host, '审批后好友分组', '7');
+    await act(async () => f.button('同意申请').click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      'request',
+      expect.objectContaining({ kind: 'friend', approve: true, categoryId: 7 }),
+    );
+    expect(state.refreshCategories).toHaveBeenCalled();
+    const reject = fixture(() => h(RequestActions, { operation }));
+    value(reject.host, '审批后好友分组', '7');
+    await act(async () => reject.button('拒绝申请').click());
+    expect(state.mutate).toHaveBeenLastCalledWith(
+      'request',
+      expect.not.objectContaining({ categoryId: 7 }),
+    );
+    const doubt = fixture(() =>
+      h(RequestActions, { operation: { ...operation, kind: 'doubtFriend' } }),
+    );
+    expect(doubt.host.querySelector('[aria-label="审批后好友分组"]')).toBeNull();
+    await act(async () => doubt.button('同意申请').click());
+    expect(state.mutate).toHaveBeenLastCalledWith(
+      'request',
+      expect.not.objectContaining({ categoryId: 7 }),
+    );
+  });
+  it('审批分组失败保留明确提示且不再显示重复同意入口', async () => {
+    const operation = {
+      kind: 'friend' as const,
+      token: 'u_peer',
+      uid: 'u_peer',
+      uin: '',
+      groupId: '',
+      name: '申请人',
+      groupName: '',
+      message: '',
+    };
+    state.mutate.mockRejectedValueOnce(
+      new Error(
+        '好友申请已提交，分组未确认：目标不是当前账号的好友。请刷新好友后在资料中设置分组，不要重复同意申请。',
+      ),
+    );
+    const f = fixture(() => h(RequestActions, { operation }));
+    value(f.host, '审批后好友分组', '0');
+    await act(async () => f.button('同意申请').click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      'request',
+      expect.objectContaining({ approve: true, categoryId: 0 }),
+    );
+    expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('不要重复同意申请');
+    expect(f.button('同意申请')).toBeNull();
+    expect(f.button('拒绝申请')).toBeNull();
   });
   it('好友操作位于对应卡片内，自己发出的申请只读', () => {
     const user = {

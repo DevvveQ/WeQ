@@ -45,7 +45,11 @@ import {
 } from '../../favorite_import_resume';
 import { readFavoriteEmojiMedia } from './favorite_emoji_media';
 import { runResumableExport } from '../../resumable_exports';
-import { groupNoticeSequenceId, type NoticeOperationWire } from '../../../shared/contact_notices';
+import {
+  BUDDY_APPROVAL_CATEGORY_UNCONFIRMED,
+  groupNoticeSequenceId,
+  type NoticeOperationWire,
+} from '../../../shared/contact_notices';
 import { sameGroupTags } from '../../../shared/group_tags';
 import { qqActionUnavailable } from '../../../shared/qq_action_availability';
 import { albumMediaDeleteAllowed, qqResourceOwnedBy } from '@weq/service/qq-permissions';
@@ -1747,7 +1751,7 @@ export function createQQActionsRouter(
                 current();
                 const reason = error instanceof Error ? error.message : String(error);
                 throw new Error(
-                  `好友申请已提交，分组未确认：${reason}。请刷新好友后在资料中设置分组，不要重复同意申请。`,
+                  `${BUDDY_APPROVAL_CATEGORY_UNCONFIRMED}：${reason}。请刷新好友后在资料中设置分组，不要重复同意申请。`,
                 );
               }
               return;

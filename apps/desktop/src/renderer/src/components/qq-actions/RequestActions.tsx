@@ -4,6 +4,8 @@ import { Check, X } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
 import type { NoticeOperation } from '../../lib/contactNotice';
 import { ActionFeedback } from './shared';
+import { FormSelect } from '../FormSelect';
+import { BUDDY_APPROVAL_CATEGORY_UNCONFIRMED } from '../../../../shared/contact_notices';
 import { useQQAction } from './shared.shared';
 
 /** 处理后的回执沿用审核区容器，避免在通知网格中落入头像列。 */
@@ -13,9 +15,30 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
   const queryClient = useQueryClient();
   const [handled, setHandled] = useState(false);
   const [reason, setReason] = useState('');
+  const [category, setCategory] = useState('');
+  const [categoryError, setCategoryError] = useState('');
+  const normalFriend = operation.kind === 'friend' && !operation.groupId;
+  const categories = trpc.account.listCategories.useQuery(undefined, {
+    enabled: normalFriend && a.available,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const options = categories.data
+    ? [
+        categories.data.find((row) => row.id === 0) ?? { id: 0, name: '默认分组', sortOrder: 0 },
+        ...categories.data.filter((row) => row.id !== 0),
+      ].sort((left, right) =>
+        left.id === 0
+          ? -1
+          : right.id === 0
+            ? 1
+            : (left.sortOrder ?? Infinity) - (right.sortOrder ?? Infinity),
+      )
+    : [];
+  const active = !handled && !categoryError;
   return (
     <div className="notice-request-actions">
-      {!handled && operation.groupId && (
+      {active && operation.groupId && (
         <input
           aria-label="拒绝理由"
           placeholder="拒绝理由（可选）"
@@ -24,7 +47,23 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
           onChange={(e) => setReason(e.target.value)}
         />
       )}
-      {!handled && (
+      {active && normalFriend && categories.data && (
+        <FormSelect
+          className="notice-request-category weq-set-select"
+          aria-label="审批后好友分组"
+          value={category}
+          disabled={a.disabled}
+          onChange={(event) => setCategory(event.target.value)}
+        >
+          <option value="">不指定分组</option>
+          {options.map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.name || `分组 ${row.id}`}
+            </option>
+          ))}
+        </FormSelect>
+      )}
+      {active && (
         <div className="notice-request-buttons">
           {[true, false].map((approve) => (
             <button
@@ -35,14 +74,29 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
               disabled={a.disabled}
               onClick={() =>
                 void a.perform(
-                  (b) =>
-                    client.account.qqActions.request.mutate({
-                      ...b,
-                      kind: operation.kind,
-                      token: operation.token,
-                      approve,
-                      reason,
-                    }),
+                  async (b) => {
+                    try {
+                      return await client.account.qqActions.request.mutate({
+                        ...b,
+                        kind: operation.kind,
+                        token: operation.token,
+                        approve,
+                        reason,
+                        ...(normalFriend && approve && category !== ''
+                          ? { categoryId: Number(category) }
+                          : {}),
+                      });
+                    } catch (error) {
+                      const message = error instanceof Error ? error.message : String(error);
+                      if (
+                        normalFriend &&
+                        approve &&
+                        message.startsWith(BUDDY_APPROVAL_CATEGORY_UNCONFIRMED)
+                      )
+                        setCategoryError(message);
+                      throw error;
+                    }
+                  },
                   async () => {
                     setHandled(true);
                     await (operation.groupId
@@ -55,6 +109,7 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
                       ...(!operation.groupId && approve
                         ? [
                             utils.account.listBuddies.invalidate(),
+                            ...(normalFriend ? [utils.account.listCategories.invalidate()] : []),
                             ...(operation.uid
                               ? [
                                   utils.account.getProfile.invalidate({ uid: operation.uid }),
@@ -110,6 +165,11 @@ export function RequestActions({ operation }: { operation: NoticeOperation }) {
             </button>
           ))}
         </div>
+      )}
+      {categoryError && (
+        <p className="weq-qq-write-result" role="alert">
+          {categoryError}
+        </p>
       )}
       <ActionFeedback action={a} />
     </div>

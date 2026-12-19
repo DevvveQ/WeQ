@@ -301,6 +301,11 @@ html[data-theme] .weq-notice-dialog.weq-notice-panel {
   font-size: 12px;
 }
 
+.notice-request-category {
+  flex: 1 1 120px;
+  max-width: 180px;
+}
+
 .notice-request-buttons {
   display: flex;
   flex: none;
