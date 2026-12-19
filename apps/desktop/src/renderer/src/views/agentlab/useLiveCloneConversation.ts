@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AiImageOutcome } from '@weq/agentlab';
 import type { CloneConversationEvent } from '@weq/service';
 import { useToast } from '../../components/Toast.shared';
@@ -31,9 +31,25 @@ export function useLiveCloneConversation<
   const binding = useSyncExternalStore(subscribeBinding, accountBinding);
   const utils = trpc.useUtils();
   const [typing, setTyping] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const stoppedTimer = useRef<number | undefined>(undefined);
   const [changes, setChanges] = useState(new Map<string, T & LiveCloneDelivery>());
   const confirmed = useRef(new Map<string, boolean>());
   const reported = useRef(new Set<string>());
+  const clearStopped = useCallback(() => {
+    window.clearTimeout(stoppedTimer.current);
+    stoppedTimer.current = undefined;
+    setStopped(false);
+  }, []);
+  useEffect(() => {
+    setStopping(false);
+    clearStopped();
+    return () => {
+      window.clearTimeout(stoppedTimer.current);
+      stoppedTimer.current = undefined;
+    };
+  }, [kind, id, clearStopped]);
   const refresh = (reset = false) => {
     if (kind === 'persona') {
       if (reset) utils.account.getAgentLabConversation.setData({ personaId: id }, []);
@@ -48,6 +64,8 @@ export function useLiveCloneConversation<
   const record = (event: CloneConversationEvent) => {
     if (event.kind === 'typing') {
       setTyping(event.typing);
+      if (event.typing) clearStopped();
+      else setStopping(false);
       return;
     }
     if (event.kind === 'cleared') {
@@ -109,6 +127,7 @@ export function useLiveCloneConversation<
     mentions?: string[],
   ) {
     if (!binding) throw new Error('账号尚未就绪');
+    clearStopped();
     const requestId = newOutgoingRequestId();
     confirmed.current.set(requestId, false);
     const local: T & LiveCloneDelivery = {
@@ -159,5 +178,40 @@ export function useLiveCloneConversation<
     }
   }
 
-  return { history, send, typing: active && Boolean(binding) && typing, ready: Boolean(binding) };
+  async function stop(): Promise<void> {
+    if (!binding || stopping) return;
+    setStopping(true);
+    try {
+      const result = await client.account.stopCloneReply.mutate({ ...binding, kind, id });
+      if (accountBinding() !== binding) return;
+      setTyping(false);
+      if (result.stopped) {
+        clearStopped();
+        setStopped(true);
+        stoppedTimer.current = window.setTimeout(() => {
+          stoppedTimer.current = undefined;
+          setStopped(false);
+        }, 4000);
+      }
+    } catch (error) {
+      if (accountBinding() !== binding) return;
+      useToast.getState().push({
+        tone: 'error',
+        title: '停止回复失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      if (accountBinding() === binding) setStopping(false);
+    }
+  }
+
+  return {
+    history,
+    send,
+    stop,
+    typing: active && Boolean(binding) && typing,
+    stopping: active && Boolean(binding) && stopping,
+    stopped: active && Boolean(binding) && stopped,
+    ready: Boolean(binding),
+  };
 }

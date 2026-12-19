@@ -98,8 +98,8 @@ export type GapFetchResult =
     }
   | {
       ok: false;
-      /** offline = 没有在线 QQ / 完全离线模式；error = 其它。 */
-      reason: 'offline' | 'error';
+      /** offline = 没有在线 QQ / 完全离线模式；cancelled = 调用方主动取消；error = 其它。 */
+      reason: 'offline' | 'error' | 'cancelled';
       unknown?: boolean;
       message: string;
       networkRequested?: boolean;
@@ -651,6 +651,15 @@ export class GapHistoryService {
         networkDurationMs,
       };
     } catch (error) {
+      if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          reason: 'cancelled',
+          message: '已取消拉取',
+          networkRequested,
+          networkDurationMs,
+        };
+      }
       const message = error instanceof Error ? error.message : String(error);
       // 这条路径以前完全不打日志：降级成功时前端/MCP 只会看到「这条缺口没补上」，
       // 排查时没有任何线索。现在至少留下窗口与原因。

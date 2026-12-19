@@ -579,6 +579,7 @@ export type ChatPaneProps = {
   /** 数据源适配扩展入口，不替换聊天页面、输入区或消息列表。 */
   headerActions?: React.ReactNode;
   peerTyping?: string;
+  peerTypingAction?: React.ReactNode;
   settingsLabel?: string;
   jumpRequest?: { messageId: string; revision: number };
   sendBlockedReason?: string;
@@ -942,6 +943,7 @@ function ChatPaneContent({
   knownEmptySeqs,
   headerActions,
   peerTyping,
+  peerTypingAction,
   settingsLabel = '会话设置',
   jumpRequest,
   sendBlockedReason,
@@ -6936,8 +6938,9 @@ function ChatPaneContent({
         }
         status={
           peerTyping ? (
-            <span className="weq-online-status" role="status">
-              {peerTyping}
+            <span className="weq-online-status weq-online-status-typing" role="status">
+              <span>{peerTyping}</span>
+              {peerTypingAction}
             </span>
           ) : !restrictedSource && !dataLine && conversation.type === 'direct' ? (
             <OnlineStatus
@@ -6952,8 +6955,9 @@ function ChatPaneContent({
         }
         mobileStatus={
           peerTyping ? (
-            <span className="weq-online-status" role="status">
-              {peerTyping}
+            <span className="weq-online-status weq-online-status-typing" role="status">
+              <span>{peerTyping}</span>
+              {peerTypingAction}
             </span>
           ) : !restrictedSource && !dataLine && conversation.type === 'direct' ? (
             <OnlineStatus

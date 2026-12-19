@@ -2395,6 +2395,7 @@ function MainWorkspace(): ReactElement {
   const dismissUnsentOutgoing = useDismissUnsentOutgoing(applyOutgoingRemoval, refreshAfterRemoval);
   const gapFetchCursors = useRef(new Map<string, number>());
   const gapFetchQueue = useRef(Promise.resolve());
+  const activeGapRequest = useRef<{ convId: string; requestId: string } | null>(null);
   const automaticGapAttempts = useRef(new Set<string>());
   /** 乐观条目持有的本地预览 blob（目前只有闪照）；条目被真消息收掉时释放。 */
   const optimisticBlobs = useRef(new Map<string, string>());
@@ -2816,16 +2817,27 @@ function MainWorkspace(): ReactElement {
         // Bound each click to eight empty windows; unresolved gaps remain visible.
         for (let page = 0; page < 8; page += 1) {
           if (!current()) return;
-          const result = await client.account.fetchGapMessages.query({
-            ...binding,
-            kind,
-            conv,
-            startSeq: start,
-            endSeq: end,
-          });
+          const requestId =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `gap-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          activeGapRequest.current = { convId: gap.conversation.id, requestId };
+          const result = await client.account.fetchGapMessages
+            .query({
+              ...binding,
+              kind,
+              conv,
+              startSeq: start,
+              endSeq: end,
+              requestId,
+            })
+            .finally(() => {
+              if (activeGapRequest.current?.requestId === requestId)
+                activeGapRequest.current = null;
+            });
           if (!current()) return;
           if (!result.ok) {
-            notify({ tone: 'warning', message: result.message });
+            if (result.reason !== 'cancelled') notify({ tone: 'warning', message: result.message });
             return;
           }
           if (result.nextStartSeq !== null) gapFetchCursors.current.set(key, result.nextStartSeq);
@@ -3590,6 +3602,24 @@ function MainWorkspace(): ReactElement {
       ? deletedConversationsById.get(shell.activeConversationId)
       : undefined);
   const selectedUid = selectedConversation?.id ?? '';
+  useEffect(() => {
+    const active = activeGapRequest.current;
+    if (!active || active.convId === selectedUid) return;
+    activeGapRequest.current = null;
+    void client.account.cancelGapFetch
+      .mutate({ requestId: active.requestId })
+      .catch(() => undefined);
+  }, [selectedUid]);
+  useEffect(() => {
+    return () => {
+      const active = activeGapRequest.current;
+      if (!active) return;
+      activeGapRequest.current = null;
+      void client.account.cancelGapFetch
+        .mutate({ requestId: active.requestId })
+        .catch(() => undefined);
+    };
+  }, []);
 
   // 进入已启用群时检查是否到期；服务端自行判断开关与 24 小时间隔。
   useEffect(() => {
@@ -11853,6 +11883,8 @@ function MainWorkspace(): ReactElement {
     hiddenIds?: ReadonlySet<string>;
     loading: boolean;
     loadingMore: boolean;
+    cancelled?: boolean;
+    moreCancelled?: boolean;
     error: string | null;
     hasMore: boolean;
   } | null>(null);
@@ -11881,6 +11913,22 @@ function MainWorkspace(): ReactElement {
     privatePreviewGroup,
     visibleConversationIds,
   ]);
+  const cancelPrivatePreview = () => {
+    previewRequest.current++;
+    setPrivatePreview((current) =>
+      current && current.scope === messageScope && current.loading
+        ? { ...current, loading: false, cancelled: true, error: null }
+        : current,
+    );
+  };
+  const cancelPrivatePreviewMore = () => {
+    previewRequest.current++;
+    setPrivatePreview((current) =>
+      current && current.scope === messageScope && current.loadingMore
+        ? { ...current, loadingMore: false, moreCancelled: true, error: null }
+        : current,
+    );
+  };
   const closePrivatePreview = () => {
     previewRequest.current++;
     anchoredPreviewTrigger.current = undefined;
@@ -11979,6 +12027,8 @@ function MainWorkspace(): ReactElement {
       rows: [],
       loading: true,
       loadingMore: false,
+      cancelled: false,
+      moreCancelled: false,
       error: null,
       hasMore: false,
     });
@@ -12053,7 +12103,7 @@ function MainWorkspace(): ReactElement {
     const request = previewRequest.current;
     const first = snapshot.rows[0];
     if (!first && !snapshot.sender) return;
-    setPrivatePreview({ ...snapshot, loadingMore: true, error: null });
+    setPrivatePreview({ ...snapshot, loadingMore: true, moreCancelled: false, error: null });
     try {
       const target = convFetchKey(snapshot.conversation);
       const page = await readProfilePreviewPage({
@@ -12330,11 +12380,15 @@ function MainWorkspace(): ReactElement {
         renderers={messageRenderers}
         loading={privatePreview.loading}
         loadingMore={privatePreview.loadingMore}
+        cancelled={privatePreview.cancelled}
+        moreCancelled={privatePreview.moreCancelled}
         error={privatePreview.rows.length ? null : privatePreview.error}
         hasMore={privatePreview.hasMore}
         moreFailed={Boolean(privatePreview.error)}
         totalCount={privatePreview.rows.length}
         onLoadMore={() => void loadPrivatePreview()}
+        onCancel={cancelPrivatePreview}
+        onCancelMore={cancelPrivatePreviewMore}
         onRetry={() =>
           void previewConversation(
             privatePreview.conversation,

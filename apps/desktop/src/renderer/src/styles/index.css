@@ -14422,7 +14422,26 @@ html[data-theme='dark'] .weq-graytip-band {
 .weq-gap-footer-spin {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.weq-gap-footer-cancel {
+  padding: 2px 8px;
+  border: 1px solid var(--weq-border-strong);
+  border-radius: 6px;
+  background: var(--weq-bg-surface);
+  color: var(--weq-fg-primary);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.weq-gap-footer-cancel:hover {
+  background: var(--muted);
+}
+.weq-gap-footer-cancel:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: 2px;
 }
 .weq-gap-footer-retry {
   display: inline-flex;
