@@ -3960,7 +3960,7 @@ describe('IntentSenseService', () => {
     );
     let policy = {
       groupNamePriority: 'card' as 'card' | 'nickname',
-      allowRemark: false,
+      allowRemarkInSuggestions: false,
       allowRemarkInGroupEvents: false,
       comicDefaultAnonymous: false,
       anonymizeGroupEvents: false,
@@ -3986,7 +3986,7 @@ describe('IntentSenseService', () => {
     context = JSON.parse(capturedUser);
     expect(context.messages[0].senderName).toBe('小李');
 
-    policy = { ...policy, allowRemark: true };
+    policy = { ...policy, allowRemarkInSuggestions: true };
     await svc.getSuggestions('group', '123', { refresh: true });
     context = JSON.parse(capturedUser);
     expect(context.conversationName).toBe('核心研发群');

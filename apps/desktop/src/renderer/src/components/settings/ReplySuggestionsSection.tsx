@@ -107,7 +107,7 @@ export function ReplySuggestionsSection() {
           <Card title="称呼与隐私">
             <Row
               label="发送给模型的称呼"
-              desc="称呼优先级与好友备注许可在「AI 隐私」中统一设置。"
+              desc="称呼优先级与是否使用备注在「AI 隐私」中统一设置。"
               control={<AiPrivacySettingsLink />}
             />
           </Card>

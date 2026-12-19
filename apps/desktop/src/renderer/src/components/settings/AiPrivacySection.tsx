@@ -44,31 +44,29 @@ export function AiPrivacySection() {
           }
         />
         <Row
-          label="允许发送好友备注"
-          desc="开启后好友备注优先于群名片和昵称发送给外部模型，可能出现在推荐回复或事件摘要中。"
+          label="推荐回复使用备注"
+          desc="开启后，好友备注和群备注优先于群名片与 QQ 昵称发送给外部模型。"
           control={
             <Toggle
-              label="允许发送好友备注"
-              checked={policy?.allowRemark === true}
+              label="推荐回复使用备注"
+              checked={policy?.allowRemarkInSuggestions === true}
               disabled={disabled}
-              onChange={(allowRemark) => patch({ allowRemark })}
+              onChange={(allowRemarkInSuggestions) => patch({ allowRemarkInSuggestions })}
             />
           }
         />
-        {policy?.allowRemark ? (
-          <Row
-            label="群聊事件与漫画也使用好友备注"
-            desc="关闭时，群聊事件摘要与漫画仅使用群名片或 QQ 昵称，避免截图或分享时带出私有备注。"
-            control={
-              <Toggle
-                label="群聊事件与漫画也使用好友备注"
-                checked={policy.allowRemarkInGroupEvents === true}
-                disabled={disabled}
-                onChange={(allowRemarkInGroupEvents) => patch({ allowRemarkInGroupEvents })}
-              />
-            }
-          />
-        ) : null}
+        <Row
+          label="群聊事件与漫画使用备注"
+          desc="开启后，群聊事件摘要与漫画优先使用好友备注；关闭可避免截图或分享时带出私有备注。"
+          control={
+            <Toggle
+              label="群聊事件与漫画使用备注"
+              checked={policy?.allowRemarkInGroupEvents === true}
+              disabled={disabled}
+              onChange={(allowRemarkInGroupEvents) => patch({ allowRemarkInGroupEvents })}
+            />
+          }
+        />
         {policy ? (
           <p className="weq-set-note">
             示例：群名片「{sample.card}」· 备注「{sample.remark}」· 昵称「{sample.nick}」→{' '}

@@ -1705,7 +1705,7 @@ export const bootstrapRouter = router({
     .input(
       z.object({
         groupNamePriority: z.enum(['card', 'nickname']).optional(),
-        allowRemark: z.boolean().optional(),
+        allowRemarkInSuggestions: z.boolean().optional(),
         allowRemarkInGroupEvents: z.boolean().optional(),
         comicDefaultAnonymous: z.boolean().optional(),
         anonymizeGroupEvents: z.boolean().optional(),

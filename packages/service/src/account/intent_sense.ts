@@ -55,6 +55,7 @@ import { automaticAiRestricted, watchTransferPolicy } from '../common/transfer_p
 import {
   DEFAULT_AI_PRIVACY_SETTINGS,
   resolveAiDisplayName,
+  shouldUseRemarkForAi,
   type AiPrivacySettings,
 } from '../common/ai_privacy';
 import type { PreferencePersistence } from '../common/shared_preferences';
@@ -747,7 +748,7 @@ export interface IntentSenseOptions {
   gapHistory?: Pick<GapHistoryService, 'cachedTimeline'>;
   msgs?: Pick<MsgService, 'searchMessageStates'>;
   deletedMsgs?: Pick<DeletedMsgStore, 'isDeletedCached'>;
-  /** 读取全局 AI 隐私策略（称呼优先级与好友备注许可）。 */
+  /** 读取全局 AI 隐私策略（称呼优先级与备注许可）。 */
   getAiPrivacy?: () => AiPrivacySettings;
 }
 
@@ -3245,7 +3246,7 @@ export class IntentSenseService {
     if (kind !== 'group') return undefined;
     try {
       const detail = await this.session.groupDetail?.getDetail(BigInt(conv));
-      const allowRemark = this.aiPrivacy().allowRemark;
+      const allowRemark = shouldUseRemarkForAi(this.aiPrivacy(), 'suggestions');
       const name = allowRemark
         ? detail?.remark?.trim() || detail?.groupName?.trim()
         : detail?.groupName?.trim();

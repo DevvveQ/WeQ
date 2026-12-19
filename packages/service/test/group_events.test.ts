@@ -1490,7 +1490,7 @@ describe('AI 隐私策略接入群聊事件与漫画', () => {
       now: () => nowMs,
       getAiPrivacy: () => ({
         groupNamePriority: 'nickname',
-        allowRemark: true,
+        allowRemarkInSuggestions: true,
         allowRemarkInGroupEvents: true,
         comicDefaultAnonymous: true,
         anonymizeGroupEvents: true,

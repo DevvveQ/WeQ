@@ -1,5 +1,5 @@
 /**
- * AI 隐私策略：统一管理发给外部模型的人物称呼优先级、好友备注许可与匿名脱敏规则。
+ * AI 隐私策略：统一管理发给外部模型的人物称呼优先级、备注使用与匿名脱敏规则。
  *
  * 零原生依赖，可同时供 `@weq/service`（配置、推荐回复、群聊事件、互动画像）与 `@weq/service/ai-privacy`（前端展示）复用。
  */
@@ -9,9 +9,9 @@ export type AiGroupNamePriority = 'card' | 'nickname';
 export interface AiPrivacySettings {
   /** 群聊成员传给外部模型时优先使用的公开名称。 */
   groupNamePriority: AiGroupNamePriority;
-  /** 是否允许向外部模型发送好友备注（默认关闭）。 */
-  allowRemark: boolean;
-  /** 开启 allowRemark 后，群聊事件与漫画是否也使用好友备注（默认关闭）。 */
+  /** 推荐回复是否使用好友备注与群备注（默认关闭）。 */
+  allowRemarkInSuggestions: boolean;
+  /** 群聊事件与漫画是否使用好友备注（默认关闭）。 */
   allowRemarkInGroupEvents: boolean;
   /** 生成漫画时默认启用匿名模式，同时作为手动弹窗初值与自动生成漫画默认值（默认关闭）。 */
   comicDefaultAnonymous: boolean;
@@ -19,29 +19,45 @@ export interface AiPrivacySettings {
   anonymizeGroupEvents: boolean;
 }
 
+export type AiPrivacySettingsInput = Partial<AiPrivacySettings> & {
+  /** 兼容旧版配置迁移：原父开关同时控制推荐回复与是否允许群聊事件子项生效。 */
+  allowRemark?: boolean;
+};
+
 export const DEFAULT_AI_PRIVACY_SETTINGS: AiPrivacySettings = {
   groupNamePriority: 'card',
-  allowRemark: false,
+  allowRemarkInSuggestions: false,
   allowRemarkInGroupEvents: false,
   comicDefaultAnonymous: false,
   anonymizeGroupEvents: false,
 };
 
 export function normalizeAiPrivacySettings(
-  value?: Partial<AiPrivacySettings> | null,
+  value?: AiPrivacySettingsInput | null,
   fallback: AiPrivacySettings = DEFAULT_AI_PRIVACY_SETTINGS,
 ): AiPrivacySettings {
   const priority =
     value?.groupNamePriority === 'nickname' || value?.groupNamePriority === 'card'
       ? value.groupNamePriority
       : fallback.groupNamePriority;
+  const hasNewSuggestions = typeof value?.allowRemarkInSuggestions === 'boolean';
+  const hasLegacyAllowRemark = typeof value?.allowRemark === 'boolean';
+  const allowRemarkInSuggestions = hasNewSuggestions
+    ? (value.allowRemarkInSuggestions ?? fallback.allowRemarkInSuggestions)
+    : hasLegacyAllowRemark
+      ? (value.allowRemark ?? fallback.allowRemarkInSuggestions)
+      : fallback.allowRemarkInSuggestions;
+  const rawGroupEvents =
+    typeof value?.allowRemarkInGroupEvents === 'boolean'
+      ? value.allowRemarkInGroupEvents
+      : fallback.allowRemarkInGroupEvents;
+  // 旧配置里 allowRemark=false 时子项实际未生效；迁移时保持关闭，避免升级后意外外发备注。
+  const allowRemarkInGroupEvents =
+    !hasNewSuggestions && hasLegacyAllowRemark && !value.allowRemark ? false : rawGroupEvents;
   return {
     groupNamePriority: priority,
-    allowRemark: typeof value?.allowRemark === 'boolean' ? value.allowRemark : fallback.allowRemark,
-    allowRemarkInGroupEvents:
-      typeof value?.allowRemarkInGroupEvents === 'boolean'
-        ? value.allowRemarkInGroupEvents
-        : fallback.allowRemarkInGroupEvents,
+    allowRemarkInSuggestions,
+    allowRemarkInGroupEvents,
     comicDefaultAnonymous:
       typeof value?.comicDefaultAnonymous === 'boolean'
         ? value.comicDefaultAnonymous
@@ -56,11 +72,12 @@ export function normalizeAiPrivacySettings(
 export type AiNameScope = 'suggestions' | 'groupEvents';
 
 export function shouldUseRemarkForAi(
-  policy: Pick<AiPrivacySettings, 'allowRemark' | 'allowRemarkInGroupEvents'>,
+  policy: Pick<AiPrivacySettings, 'allowRemarkInSuggestions' | 'allowRemarkInGroupEvents'>,
   scope: AiNameScope,
 ): boolean {
-  if (!policy.allowRemark) return false;
-  return scope === 'groupEvents' ? policy.allowRemarkInGroupEvents : true;
+  return scope === 'groupEvents'
+    ? policy.allowRemarkInGroupEvents
+    : policy.allowRemarkInSuggestions;
 }
 
 export function resolveAiDisplayName(
@@ -70,7 +87,10 @@ export function resolveAiDisplayName(
     remark?: string | null;
     fallback?: string;
   },
-  policy: Pick<AiPrivacySettings, 'groupNamePriority' | 'allowRemark' | 'allowRemarkInGroupEvents'>,
+  policy: Pick<
+    AiPrivacySettings,
+    'groupNamePriority' | 'allowRemarkInSuggestions' | 'allowRemarkInGroupEvents'
+  >,
   scope: AiNameScope,
 ): string {
   const card = typeof input.card === 'string' ? input.card.trim() : '';
