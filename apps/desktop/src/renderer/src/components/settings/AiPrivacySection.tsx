@@ -1,5 +1,5 @@
 import { EyeOff, Info, UserRound } from 'lucide-react';
-import { resolveAiDisplayName, type AiPrivacySettings } from '@weq/service';
+import { resolveAiDisplayName, type AiPrivacySettings } from '@weq/service/ai-privacy';
 import { SegmentedControl } from '../SegmentedControl';
 import { trpc } from '../../trpc/client';
 import { Card, Row, SectionHeader, Toggle } from './controls';

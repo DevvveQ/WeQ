@@ -44,6 +44,7 @@ import {
   TextCursorInput,
   Users,
   UsersRound,
+  VenetianMask,
 } from 'lucide-react';
 import { FEATURE_ICONS, MAINTENANCE_TOOL_ICONS } from '../../lib/featureIcons.shared';
 import type { FeatureIcon } from '../../lib/featureIcons';
@@ -73,7 +74,7 @@ export const SETTINGS_PAGE_ICONS = {
   logs: Activity,
   diagnostics: ScanSearch,
   'model-usage': ChartNoAxesCombined,
-  'ai-privacy': ShieldCheck,
+  'ai-privacy': VenetianMask,
   recognition: ScanText,
   'api-providers': Server,
   'api-models': Box,

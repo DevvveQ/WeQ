@@ -1,7 +1,7 @@
 /**
  * AI 隐私策略：统一管理发给外部模型的人物称呼优先级、好友备注许可与匿名脱敏规则。
  *
- * 零原生依赖，可同时供 `@weq/service`（配置、推荐回复、群聊事件、互动画像）与前端展示复用。
+ * 零原生依赖，可同时供 `@weq/service`（配置、推荐回复、群聊事件、互动画像）与 `@weq/service/ai-privacy`（前端展示）复用。
  */
 
 export type AiGroupNamePriority = 'card' | 'nickname';
