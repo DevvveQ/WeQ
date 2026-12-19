@@ -331,6 +331,11 @@ export type GroupConversation = ConversationBase & {
      * 供聊天窗口给对应消息打「精华」角标。
      */
     essenceSeqs?: string[];
+    /**
+     * 该群当前待办消息的 msgSeq → 状态（合并本地横幅缓存、在线列表与已完成历史）。
+     * 供聊天窗口在原消息下方显示「待办 / 已完成的待办」胶囊。
+     */
+    todoStates?: Record<string, 'active' | 'completed'>;
     levelConfigs?: Array<{
       level: number;
       name: string;

@@ -189,7 +189,7 @@ export function IntentChips({ result }: { result: IntentAnalysis }) {
   const IntentIcon = intent.icon;
   return (
     <>
-      <IntentPill icon={<IntentIcon size={11} strokeWidth={2.2} />} label={intent.label} />
+      <IntentPill icon={<IntentIcon size={12} strokeWidth={2.2} />} label={intent.label} />
       <IntentPill
         icon={<span className="weq-intent-emotion-dot" aria-hidden />}
         label={emotionLabel(result.emotion)}

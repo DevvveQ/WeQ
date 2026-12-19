@@ -1,3 +1,27 @@
+/* 消息下方胶囊与状态条的统一尺寸和中性底色基准。 */
+:root {
+  --weq-msg-chip-height: 22px;
+  --weq-msg-chip-font-size: 11px;
+  --weq-msg-chip-line-height: 1.4;
+  --weq-msg-chip-padding-x: 8px;
+  --weq-msg-chip-gap: 4px;
+  --weq-msg-chip-radius: 999px;
+  --weq-msg-status-radius: 6px;
+  --weq-msg-chip-bg: color-mix(in srgb, var(--weq-fg-muted) 9%, transparent);
+  --weq-msg-chip-border: color-mix(in srgb, var(--weq-fg-muted) 18%, transparent);
+  --weq-msg-todo-tone: #0f766e;
+  --weq-msg-todo-bg: color-mix(in srgb, #0f766e 9%, var(--weq-bg-surface));
+  --weq-msg-todo-border: color-mix(in srgb, #0f766e 26%, var(--weq-bg-surface));
+}
+
+html[data-theme='dark'] {
+  --weq-msg-chip-bg: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
+  --weq-msg-chip-border: color-mix(in srgb, var(--weq-fg-primary) 18%, transparent);
+  --weq-msg-todo-tone: #5eead4;
+  --weq-msg-todo-bg: color-mix(in srgb, #5eead4 12%, transparent);
+  --weq-msg-todo-border: color-mix(in srgb, #5eead4 30%, transparent);
+}
+
 /* 气泡与附加内容之间的间距不受连续发言设置影响。 */
 .message-bubble,
 .qq-voice-wrap {
@@ -24,6 +48,27 @@
 
 .message-line.mine .weq-message-chip-row {
   justify-self: end;
+}
+
+.weq-msg-meta-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.message-line.mine .weq-msg-meta-chips {
+  justify-content: flex-end;
+}
+
+.weq-msg-meta-chips > .msg-reactions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  max-width: 100%;
+}
+
+.message-line.mine .weq-msg-meta-chips > .msg-reactions {
+  justify-content: flex-end;
 }
 
 /* 让前置间距也参与展开动画。 */

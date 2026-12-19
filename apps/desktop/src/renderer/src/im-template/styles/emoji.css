@@ -734,20 +734,23 @@ html[data-theme='dark'] .emoji-panel {
 .msg-reaction {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 1px 7px 1px 5px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.05);
-  font-size: 12px;
-  line-height: 18px;
+  box-sizing: border-box;
+  height: var(--weq-msg-chip-height, 22px);
+  gap: var(--weq-msg-chip-gap, 4px);
+  padding: 0 7px 0 4px;
+  border: 1px solid var(--weq-msg-chip-border, rgba(0, 0, 0, 0.08));
+  border-radius: var(--weq-msg-chip-radius, 999px);
+  background: var(--weq-msg-chip-bg, rgba(0, 0, 0, 0.05));
+  font-size: var(--weq-msg-chip-font-size, 11px);
+  font-weight: 500;
+  line-height: 1;
   user-select: none;
 }
 
 /* A reaction the logged-in account set itself. */
 .msg-reaction.is-self {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 50%, transparent);
-  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 46%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 14%, transparent);
 }
 
 .msg-reaction .face-emoji {
@@ -762,7 +765,11 @@ html[data-theme='dark'] .emoji-panel {
 }
 
 .msg-reaction.is-self .msg-reaction-count {
-  color: color-mix(in srgb, var(--weq-accent-effective) 82%, #0f2d4c);
+  color: color-mix(in srgb, var(--weq-accent-effective) 82%, var(--weq-fg-primary, #0f2d4c));
+}
+
+html[data-theme='dark'] .msg-reaction.is-self .msg-reaction-count {
+  color: color-mix(in srgb, var(--weq-accent-effective) 78%, var(--weq-fg-primary, #ffffff));
 }
 
 .msg-reaction-raw {

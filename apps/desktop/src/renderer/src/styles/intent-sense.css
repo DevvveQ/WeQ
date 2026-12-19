@@ -35,8 +35,8 @@ html[data-theme='dark'] {
 .weq-intent-chips {
   display: inline-flex;
   user-select: none;
-  min-height: 22px;
-  min-width: 110px;
+  min-height: var(--weq-msg-chip-height, 22px);
+  min-width: 118px;
 }
 
 @keyframes weq-intent-pop {
@@ -52,20 +52,20 @@ html[data-theme='dark'] {
 
 .weq-intent-pill {
   display: inline-grid;
-  grid-template-columns: 11px auto;
+  grid-template-columns: 12px auto;
   align-items: center;
   justify-content: center;
   justify-items: center;
   box-sizing: border-box;
-  width: 52px;
-  height: 22px;
+  width: 56px;
+  height: var(--weq-msg-chip-height, 22px);
   flex-shrink: 0;
-  gap: 3px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 10px;
+  gap: var(--weq-msg-chip-gap, 4px);
+  padding: 0 7px;
+  border-radius: var(--weq-msg-chip-radius, 999px);
+  font-size: var(--weq-msg-chip-font-size, 11px);
   font-weight: 500;
-  line-height: 1.7;
+  line-height: 1;
   letter-spacing: 0;
   white-space: nowrap;
   border: 1px solid transparent;

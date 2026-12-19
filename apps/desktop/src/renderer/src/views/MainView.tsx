@@ -356,6 +356,14 @@ import { messageTemplateContext } from '../lib/messageTemplateContext';
 import { useRecentContactHeadRefresh } from '../hooks/useRecentContactHeadRefresh';
 import { useRecentContactTargets } from '../hooks/useRecentContactTargets';
 import { useQQReadActivity } from '../hooks/useQQAutoRefresh';
+import {
+  GROUP_TODO_HISTORY_CHANGED,
+  groupTodoHistoryKey,
+  groupTodoStates,
+  mergeGroupTodoHistory,
+  mergeGroupTodoSources,
+  readGroupTodoHistory,
+} from '../lib/groupTodoHistory';
 import { useProfileResolver } from '../hooks/useProfileResolver';
 import { useCloneTaskRefresh } from '../hooks/useCloneTaskRefresh';
 import { useGeneratedReplyNotifications } from '../hooks/useGeneratedReplyNotifications';
@@ -4921,6 +4929,67 @@ function MainWorkspace(): ReactElement {
     messagesTabActive,
     setTimeout,
   ]);
+  const selectedGroupId =
+    isGroup && /^[1-9]\d*$/.test(selectedUid) && Number.isSafeInteger(Number(selectedUid))
+      ? Number(selectedUid)
+      : 0;
+  const todoBinding = pinSession.binding;
+  const todoHistoryKey =
+    todoBinding && selectedGroupId > 0
+      ? groupTodoHistoryKey(
+          todoBinding.expectedAccountUin,
+          todoBinding.expectedAccountConfigId,
+          selectedGroupId,
+        )
+      : '';
+  const [todoHistoryRevision, setTodoHistoryRevision] = useState(0);
+  useEffect(() => {
+    if (!todoHistoryKey) return;
+    const refresh = () => setTodoHistoryRevision((n) => n + 1);
+    window.addEventListener('weq-shared-account-state', refresh);
+    window.addEventListener(GROUP_TODO_HISTORY_CHANGED, refresh);
+    return () => {
+      window.removeEventListener('weq-shared-account-state', refresh);
+      window.removeEventListener(GROUP_TODO_HISTORY_CHANGED, refresh);
+    };
+  }, [todoHistoryKey]);
+  const groupTodoLocalActivity = useQQReadActivity(
+    Boolean(groupExtrasReady && todoBinding && selectedGroupId > 0),
+    { onlineOnly: false },
+  );
+  const groupTodoOnlineActivity = useQQReadActivity(
+    Boolean(groupExtrasReady && todoBinding && selectedGroupId > 0 && pinSession.available),
+  );
+  const groupTodoInput = useMemo(
+    () => ({
+      expectedAccountUin: todoBinding?.expectedAccountUin ?? '',
+      expectedAccountConfigId: todoBinding?.expectedAccountConfigId ?? '',
+      groupId: selectedGroupId,
+    }),
+    [todoBinding, selectedGroupId],
+  );
+  const groupLocalTodos = trpc.account.qqActions.todoLocalList.useQuery(groupTodoInput, {
+    enabled: groupTodoLocalActivity.enabled,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+  });
+  const groupOnlineTodos = trpc.account.qqActions.todoList.useQuery(groupTodoInput, {
+    enabled: groupTodoOnlineActivity.enabled,
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const groupTodoStatesMap = useMemo(() => {
+    if (!todoHistoryKey) return undefined;
+    void todoHistoryRevision;
+    const completed = readGroupTodoHistory(todoHistoryKey);
+    const merged = mergeGroupTodoHistory(
+      mergeGroupTodoSources(groupLocalTodos.data ?? [], groupOnlineTodos.data ?? []),
+      completed,
+    );
+    const states = groupTodoStates(merged);
+    return Object.keys(states).length > 0 ? states : undefined;
+  }, [todoHistoryKey, todoHistoryRevision, groupLocalTodos.data, groupOnlineTodos.data]);
   const groupLevelInfo = trpc.account.getGroupMemberLevelInfo.useQuery(
     { groupCode: selectedUid },
     { enabled: groupExtrasReady },
@@ -6196,6 +6265,7 @@ function MainWorkspace(): ReactElement {
         }),
         // 该群全部当前为精华的 msgSeq（本地数据库，用于消息右下角「精华」角标）。
         essenceSeqs: effectiveEssenceSeqs,
+        todoStates: groupTodoStatesMap,
         levelConfigs: (groupLevelInfo.data?.levelConfigs ?? []).map((item) => ({
           level: item.level,
           name: item.levelName,
@@ -6224,6 +6294,7 @@ function MainWorkspace(): ReactElement {
     groupBulletins.data,
     groupDetail.data,
     effectiveEssenceSeqs,
+    groupTodoStatesMap,
     groupLevelInfo.data,
     groupExt.data,
     user,
@@ -11890,6 +11961,8 @@ function MainWorkspace(): ReactElement {
           selectedUid === conversation.id
             ? effectiveEssenceSeqs
             : (previewEssence.data ?? conversation.group.essenceSeqs),
+        todoStates:
+          selectedUid === conversation.id ? groupTodoStatesMap : conversation.group.todoStates,
       },
     };
   }, [
@@ -11900,6 +11973,7 @@ function MainWorkspace(): ReactElement {
     mapGroupMemberWire,
     profileByUid,
     effectiveEssenceSeqs,
+    groupTodoStatesMap,
     previewEssence.data,
   ]);
 
