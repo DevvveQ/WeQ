@@ -2472,6 +2472,10 @@ function findMediaInCache(
   token: string,
   depth = 0,
 ): Element | null {
+  const matchesToken = (e: Element): boolean => {
+    const el = e as { fileToken?: string; videoToken?: string };
+    return el.fileToken === token || (mediaKind === 'video' && el.videoToken === token);
+  };
   const byId = walkCache(
     records,
     mediaKind,
@@ -2479,14 +2483,12 @@ function findMediaInCache(
     (rec) => rec.msgId != null && BigInt(rec.msgId) === subMsgId,
   );
   if (byId) {
-    const hit = token
-      ? byId.find((e) => (e as { fileToken?: string }).fileToken === token)
-      : byId[0];
+    const hit = token ? byId.find(matchesToken) : byId[0];
     if (hit) return hit;
   }
   if (!token) return null;
   const anywhere = walkCache(records, mediaKind, depth, () => true);
-  return anywhere?.find((e) => (e as { fileToken?: string }).fileToken === token) ?? null;
+  return anywhere?.find(matchesToken) ?? null;
 }
 
 /** Collect every media element of `mediaKind` from records passing `accept`. */

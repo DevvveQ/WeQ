@@ -63,13 +63,7 @@ import { useRenderDocument, resourceForRenderDocument } from '../lib/renderDocum
 import { openMarketFaceLightbox } from '../state/marketFaceLightbox';
 import { ShimmerImage } from './ShimmerImage';
 import { IS_ELECTRON } from '../lib/target.shared';
-import {
-  cdnImageUrl,
-  cdnVideoCoverUrl,
-  flashPicUrl,
-  remoteChatThumbnailUrl,
-  useCdn,
-} from '@renderer/lib/cdn';
+import { cdnImageUrl, flashPicUrl, remoteChatThumbnailUrl, useCdn } from '@renderer/lib/cdn';
 import { useMediaSave } from './MediaSaveControls.shared';
 import type { MediaSaveSource } from '../../../shared/media_save';
 import { chatFileForwardInput } from '../../../shared/chat_file_forward';
@@ -584,7 +578,6 @@ export function QqVideo({
   }, [playing, videoBroken, attempt]);
   const name = str(data, 'fileName');
   // Cover is fetched with videoToken; the original mp4 with fileToken.
-  const coverToken = str(data, 'videoToken');
   const fileToken = str(data, 'fileToken');
   const progressTarget =
     attachment?.progressTarget ?? messageTransferTarget('video', msgId, fileToken, name, fwd);
@@ -592,11 +585,14 @@ export function QqVideo({
   const h = num(data, 'videoHeight');
   const duration = num(data, 'videoDuration');
 
-  // 封面同图片：CDN 直链优先，失败落回代理。原片不参与——那要 OIDB 现签 URL。
-  const cdn = useCdn();
-  const [coverCdnFailed, setCoverCdnFailed] = useState(false);
-  const coverCdn = cdn.remote ? null : cdnVideoCoverUrl(cdn, conv !== '', coverToken);
-  const proxyCover = videoCoverUrl(data, sendTimeMs, browse);
+  // 视频封面和原片一样要 OIDB 现签：主进程用 videoToken 走 NTV2 封面节点取回并缓存。
+  const proxyCover = videoCoverUrl(data, sendTimeMs, browse, {
+    msgId,
+    conv,
+    scene: conv ? 'group' : 'c2c',
+    ...(fwd ? { fwdMsgId: fwd.fwdMsgId, fwdKind: fwd.fwdKind } : {}),
+    ...(fwd?.fwdResId ? { fwdResId: fwd.fwdResId } : {}),
+  });
   // 本地视频的 blob 地址只能交给播放器；海报用单独提取的首帧。
   const localPath = str(data, 'localPath');
   const thumbLocalPath = str(data, 'thumbLocalPath');
@@ -614,9 +610,7 @@ export function QqVideo({
   );
   // 视频气泡填满已有的 120×120 圆形容器。
   const style: CSSProperties = bubble ? { width: '100%', height: '100%' } : previewSize.size;
-  const coverSrc = attachment
-    ? undefined
-    : localCoverSrc || (!coverCdnFailed && coverCdn) || proxyCover;
+  const coverSrc = attachment ? undefined : localCoverSrc || proxyCover;
   useEffect(() => setPosterBroken(false), [coverSrc]);
 
   // Original couldn't be located locally or downloaded → missing placeholder.
@@ -796,8 +790,7 @@ export function QqVideo({
               if (!w || !h) previewSize.remember(naturalWidth, naturalHeight);
             }}
             onError={() => {
-              if (coverSrc === coverCdn) setCoverCdnFailed(true);
-              else setPosterBroken(true);
+              setPosterBroken(true);
             }}
           />
         )}

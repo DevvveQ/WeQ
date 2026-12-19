@@ -469,7 +469,10 @@ export class GapHistoryService {
     const matches = gap.elements.filter((el) => el.type === kind);
     const el =
       (token
-        ? matches.find((m) => (m.data as { fileToken?: unknown } | undefined)?.fileToken === token)
+        ? matches.find((m) => {
+            const data = m.data as { fileToken?: unknown; videoToken?: unknown } | undefined;
+            return data?.fileToken === token || (kind === 'video' && data?.videoToken === token);
+          })
         : undefined) ?? matches[0];
     if (!el) return null;
     return { element: mediaElementFromRenderElement(el), conv: gap.kind };

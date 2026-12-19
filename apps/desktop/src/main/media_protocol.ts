@@ -59,8 +59,6 @@ import { existsSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  PRIVATE_VIDEO_RKEY_TYPE,
-  GROUP_VIDEO_RKEY_TYPE,
   PRIVATE_PTT_RKEY_TYPE,
   GROUP_PTT_RKEY_TYPE,
   managedMediaDownload as downloadUrlToFile,
@@ -94,10 +92,8 @@ import { cachedChatFileThumbnail, chatFileThumbnailCacheIdentity } from './chat_
 import { taskMessageSourceInput } from './task_message_source';
 import { observeDownload, transferIdInput } from './ipc/routers/transfer_progress';
 
-/** rkey types accepted when downloading the video COVER (thumb only; the
- *  original mp4 now goes through OIDB). ptt tries rkey first and falls back
- *  to OIDB when the local Ptt file is missing. */
-const VIDEO_RKEY_TYPES = [PRIVATE_VIDEO_RKEY_TYPE, GROUP_VIDEO_RKEY_TYPE];
+/** rkey types accepted when downloading voice; ptt tries rkey first and falls
+ *  back to OIDB when the local Ptt file is missing. */
 const PTT_RKEY_TYPES = [PRIVATE_PTT_RKEY_TYPE, GROUP_PTT_RKEY_TYPE];
 const mediaBinding = new AsyncLocalStorage<() => void>();
 onAccountClosing(() => {
@@ -232,6 +228,8 @@ export async function findMediaElement(
   mediaBinding.getStore()?.();
   const services = getAppContext().services;
   if (!services) return null;
+  const matchesToken = (el: { fileToken?: string; videoToken?: string }): boolean =>
+    el.fileToken === token || (kind === 'video' && el.videoToken === token);
   if (fwdMsgId || fwdKind || fwdResId) {
     if (/^[1-9]\d{0,19}$/.test(msgId) && (token || /^\d{1,20}$/.test(fwdMsgId))) {
       const el = (await services.msgs
@@ -244,7 +242,8 @@ export async function findMediaElement(
         )
         .catch(() => null)) as MediaElement | null;
       mediaBinding.getStore()?.();
-      if (el && (!token || token === el.fileToken)) return { element: el, conv: null };
+      if (el && (!token || matchesToken(el as { fileToken?: string; videoToken?: string })))
+        return { element: el, conv: null };
     }
     const cached =
       fwdResId && token
@@ -269,7 +268,10 @@ export async function findMediaElement(
       (e.kind === kind || (kind === 'video' && e.kind === 'bubbleVideo')) &&
       (fileName === undefined || (e as { fileName?: string }).fileName === fileName),
   );
-  const el = matches.find((e) => (e as { fileToken?: string }).fileToken === token) ?? matches[0];
+  const el =
+    matches.find((e) =>
+      matchesToken(e as unknown as { fileToken?: string; videoToken?: string }),
+    ) ?? matches[0];
   if (!el) return null;
   return { element: el as unknown as MediaElement, conv: raw.kind };
 }
@@ -1315,12 +1317,101 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
               if (thumb) return fileResponse(thumb);
             }
             if (!token) return notFound('video cover not found');
-            const dl = await services.mediaDownload.download(token, {
-              ext: '.jpg',
-              rkeyTypes: VIDEO_RKEY_TYPES,
-            });
-            mediaBinding.getStore()?.();
-            return dl ? fileResponse(dl) : notFound('video cover not found');
+            const coverMsgId = q.get('msgId') ?? '';
+            const coverConv = q.get('conv') ?? '';
+            const coverPeerUid = q.get('peerUid') ?? '';
+            const coverFwdMsgId = q.get('fwdMsgId') ?? '';
+            const coverFwdKind = forwardCacheKindInput.safeParse(q.get('fwdKind')).data;
+            const coverFwdResId = q.get('fwdResId') ?? undefined;
+            const coverGroupId = Number(coverConv) || 0;
+            const accountServices = services;
+            const configId = accountServices.accountConfig?.getRecord()?.configId;
+            const checkCover = () => {
+              request.signal.throwIfAborted();
+              mediaBinding.getStore()?.();
+              if (
+                getAppContext().services !== accountServices ||
+                accountServices.accountConfig?.getRecord()?.configId !== configId
+              )
+                throw new Error('账号数据源已切换');
+            };
+            checkCover();
+            const boot = getAppContext().bootstrap;
+            if (!boot) return notFound('video cover cache unavailable');
+            const coverCacheDir = join(boot.userConfig.cacheDir('media'), 'video-cover');
+            const coverCachePath = oidbCachePath(coverCacheDir, token, '.jpg');
+            if (existsSync(coverCachePath)) {
+              const cachedResponse = await fileResponse(coverCachePath);
+              checkCover();
+              return cachedResponse;
+            }
+            // 封面不是独立文件，而是视频 NTV2 富媒体记录的 files[1] 子文件：
+            // 用 videoToken 走与原片同一组 OIDB 命令，节点 subType=100 / type=1。
+            const found = coverMsgId
+              ? await findMediaElement(
+                  coverMsgId,
+                  'video',
+                  token,
+                  coverFwdMsgId,
+                  coverFwdKind,
+                  coverFwdResId,
+                )
+              : null;
+            checkCover();
+            const element =
+              found?.element ??
+              ({ kind: 'video', fileToken: '', videoToken: token } as MediaElement);
+            const coverScene = q.get('scene');
+            const convKind: 'group' | 'c2c' =
+              found?.conv ??
+              (coverScene === 'group'
+                ? 'group'
+                : coverScene === 'c2c'
+                  ? 'c2c'
+                  : /^\d+$/.test(coverConv)
+                    ? 'group'
+                    : 'c2c');
+            const peerUid =
+              convKind === 'group'
+                ? undefined
+                : await resolveC2cPeerUid(
+                    accountServices,
+                    coverConv,
+                    coverMsgId,
+                    Boolean(coverFwdMsgId || coverFwdKind || coverFwdResId),
+                    coverPeerUid,
+                  );
+            checkCover();
+            let coverUrl: string | null = null;
+            try {
+              const options = peerUid ? { peerUid } : undefined;
+              coverUrl =
+                found?.conv === null
+                  ? await accountServices.mediaUrl.resolveVideoCoverUrlUnknownScene(
+                      coverGroupId,
+                      element,
+                      options,
+                    )
+                  : await accountServices.mediaUrl.resolveVideoCoverUrl(
+                      convKind,
+                      coverGroupId,
+                      element,
+                      options,
+                    );
+            } catch (error) {
+              console.error('[media] video cover OIDB resolve failed:', error);
+              return notFound('video cover not found');
+            }
+            checkCover();
+            if (!coverUrl) return notFound('video cover not found');
+            const coverDownload = await bounded(
+              downloadUrlToFile(coverUrl, coverCachePath, { reportActivity: false }),
+              request.signal,
+            );
+            checkCover();
+            return coverDownload.ok
+              ? fileResponse(coverCachePath)
+              : notFound('video cover not found');
           }
           if (!attachment) {
             const { source } = await services.fileSearch.findFile(tMs, name, 'video');
