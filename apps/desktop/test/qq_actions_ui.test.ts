@@ -2061,6 +2061,39 @@ describe('QQ 主动操作的实际界面', () => {
       errors.mockRestore();
     }
   });
+  it('分类删除成功后旧目录缓存仍返回该项时先隐藏，确认已消失后允许外部重新添加', async () => {
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 37 };
+    state.data.groupSelectedTags = [];
+    state.data.tags = [{ name: '待删目录项' }];
+    const f = fixture(() => h(GroupActions, { groupId: 123 }));
+    expect(textButton(f.host, '待删目录项')).not.toBeNull();
+    await act(async () => f.button('删除分类标签「待删目录项」').click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      'groupSettings',
+      expect.objectContaining({ action: 'deleteTag', category: 37, tag: '待删目录项' }),
+    );
+    expect(textButton(f.host, '待删目录项')).toBeUndefined();
+    state.data.tags = [];
+    f.update();
+    state.data.tags = [{ name: '待删目录项' }];
+    f.update();
+    expect(textButton(f.host, '待删目录项')).not.toBeNull();
+  });
+  it('同名目录项的删除隐藏按分类隔离，切回旧分类仍保留已删状态', async () => {
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 37 };
+    state.data.groupSelectedTags = [];
+    state.data.tags = [{ name: '同名目录项' }];
+    const f = fixture(() => h(GroupActions, { groupId: 123 }));
+    await act(async () => f.button('删除分类标签「同名目录项」').click());
+    expect(textButton(f.host, '同名目录项')).toBeUndefined();
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 36 };
+    f.update();
+    expect(textButton(f.host, '同名目录项')).not.toBeNull();
+    await act(async () => f.button('删除分类标签「同名目录项」').click());
+    state.data.groupJoinSettings = { groupId: 123, categoryId: 37 };
+    f.update();
+    expect(textButton(f.host, '同名目录项')).toBeUndefined();
+  });
   it('群分类从真实群资料选择，未返回分类不默认为 0 或允许写入', async () => {
     const f = fixture(() => h(GroupActions, { groupId: 123 }));
     expect(f.host.querySelector('input[aria-label="群分类编号"]')).toBeNull();

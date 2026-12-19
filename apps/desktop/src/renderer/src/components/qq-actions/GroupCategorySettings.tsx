@@ -1,5 +1,5 @@
 import { Check, Plus, Tags, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GROUP_SELECTED_TAG_LIMIT } from '@weqbot/protocol/group-tags';
 import { sameGroupTags } from '../../../../shared/group_tags';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
@@ -46,6 +46,7 @@ export function GroupCategorySettings({
   const [tag, setTag] = useState('');
   const [draft, setDraft] = useState<{ before: string[]; tags: string[] } | null>(null);
   const [created, setCreated] = useState<{ category: number; names: string[] } | null>(null);
+  const [removed, setRemoved] = useState<Record<number, string[]>>({});
   const groupRefresh = useQQAutoRefresh(action.available);
   const info = trpc.account.qqActions.groupJoinSettings.useQuery(
     { ...action.binding!, groupId },
@@ -69,7 +70,22 @@ export function GroupCategorySettings({
   const changed = draft !== null && !sameGroupTags(draft.before, draft.tags);
   const full = selected.length >= GROUP_SELECTED_TAG_LIMIT;
   const tagCounts = new Map<string, number>();
-  for (const item of tags.data ?? []) tagCounts.set(item.name, (tagCounts.get(item.name) ?? 0) + 1);
+  const removedNames = new Set(category === null ? [] : (removed[category] ?? []));
+  for (const item of tags.data ?? []) {
+    if (!removedNames.has(item.name)) tagCounts.set(item.name, (tagCounts.get(item.name) ?? 0) + 1);
+  }
+  useEffect(() => {
+    if (category === null || !removed[category] || !tags.data || tags.error) return;
+    const listed = new Set(tags.data.map((item) => item.name));
+    const names = removed[category].filter((name) => listed.has(name));
+    if (names.length === removed[category].length) return;
+    setRemoved((previous) => {
+      const next = { ...previous };
+      if (names.length) next[category] = names;
+      else delete next[category];
+      return next;
+    });
+  }, [category, removed, tags.data, tags.error]);
   if (created && created.category === category) {
     for (const name of created.names) if (!tagCounts.has(name)) tagCounts.set(name, 1);
   }
@@ -117,6 +133,17 @@ export function GroupCategorySettings({
     );
     if (!updated) return;
     select(name, kind === 'addTag');
+    setRemoved((previous) => {
+      const names = previous[category] ?? [];
+      const next =
+        kind === 'deleteTag'
+          ? [...new Set([...names, name])]
+          : names.filter((item) => item !== name);
+      const result = { ...previous };
+      if (next.length) result[category] = next;
+      else delete result[category];
+      return result;
+    });
     setCreated((previous) => {
       const current = previous?.category === category ? previous.names : [];
       return {
