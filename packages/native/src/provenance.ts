@@ -440,7 +440,7 @@ export function verifyAddonBeforeRequire(
   ntHelperPath: string,
   nativeRoot: string,
   opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; arch?: string } = {},
-): void {
+): { sealActive: boolean } {
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
   const arch = opts.arch ?? process.arch;
@@ -516,6 +516,7 @@ export function verifyAddonBeforeRequire(
       `nt_helper initialization failed: [${InitStatus.Tampered}] Missing trusted native hash or seal`,
     );
   }
+  return { sealActive: sealVerdict.active };
 }
 
 function resolvePackagedPinnedSha256(platform: string, arch: string): string | null {

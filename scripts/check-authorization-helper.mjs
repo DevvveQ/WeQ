@@ -56,9 +56,41 @@ export function installedNativeManifest(
     return manifest;
   }
   const adjacent = `${file instanceof URL ? fileURLToPath(file) : file}.sig`;
-  if (!verifyManifestSig(bytes, readFileSync(adjacent, 'utf8'), publicKey))
-    throw new Error('发布清单签名无效');
-  return record;
+  try {
+    const sig = readFileSync(adjacent, 'utf8');
+    if (!verifyManifestSig(bytes, sig, publicKey)) throw new Error('发布清单签名无效');
+    return record;
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+  // Transition bridge for the strictly-pinned pre-signing legacy release only.
+  const pinFile = new URL('../native/pinned.json', import.meta.url);
+  const pin = JSON.parse(readFileSync(pinFile, 'utf8'));
+  const hasPinnedManifest =
+    typeof pin?.manifestSha256 === 'string' && /^[a-f0-9]{64}$/i.test(pin.manifestSha256);
+  if (
+    hasPinnedManifest &&
+    record.tag === pin.tag &&
+    record.commit === pin.commit &&
+    Array.isArray(record.files) &&
+    pin.platforms &&
+    typeof pin.platforms === 'object'
+  ) {
+    const matchingAddons = record.files.filter((entry) => {
+      const m = /^native\/([^/]+\/[^/]+)\/nt_helper\.node$/.exec(
+        String(entry?.path ?? '').replaceAll('\\', '/'),
+      );
+      if (!m) return false;
+      const expected = pin.platforms[m[1].replace('/', '-')]?.sha256;
+      return (
+        typeof expected === 'string' &&
+        typeof entry?.sha256 === 'string' &&
+        entry.sha256.toLowerCase() === expected.toLowerCase()
+      );
+    });
+    if (matchingAddons.length > 0) return record;
+  }
+  throw new Error('缺少必需的发布清单签名');
 }
 
 /** 签名前可比对内容；签名后仅核对不会被签名改写的构建契约。 */

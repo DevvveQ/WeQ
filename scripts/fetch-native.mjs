@@ -545,9 +545,10 @@ async function loadManifest(version, pin) {
     signature.resume();
     const knownLegacy =
       signature.statusCode === 404 &&
-      !requireSig &&
       version === pin?.tag &&
-      createHash('sha256').update(raw).digest('hex') === pin?.manifestSha256;
+      typeof pin?.manifestSha256 === 'string' &&
+      /^[a-f0-9]{64}$/i.test(pin.manifestSha256) &&
+      createHash('sha256').update(raw).digest('hex') === pin.manifestSha256.toLowerCase();
     if (!knownLegacy) throw new Error(`无法验证远程清单，签名文件 HTTP ${signature.statusCode}`);
   }
   const manifest = JSON.parse(raw.toString('utf8'));

@@ -156,13 +156,13 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   const ntHelperPath = join(platformRoot, 'nt_helper.node');
   logVerbose('[loadNative] nt_helper path:', ntHelperPath);
   assertExists(ntHelperPath, 'nt_helper.node');
-  verifyAddonBeforeRequire(ntHelperPath, nativeRoot);
+  const { sealActive } = verifyAddonBeforeRequire(ntHelperPath, nativeRoot);
   logVerbose('[loadNative] nt_helper.node provenance verified, attempting to require...');
 
   let ntHelper: NtHelperBinding;
   try {
     const binding = requireFromHere(ntHelperPath) as NtHelperBinding;
-    authenticateNativeHost(binding, isPackagedElectronRuntime());
+    authenticateNativeHost(binding, isPackagedElectronRuntime() && sealActive);
     ntHelper = withProcessTransport(binding);
     logToFile('[loadNative] nt_helper.node loaded successfully');
   } catch (err) {
