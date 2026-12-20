@@ -95,6 +95,7 @@ interface CaptureSupportWire {
   available: boolean;
   backend: string;
   elevated: boolean;
+  longTermAuthorized?: boolean;
   hint: string;
   platform: string;
 }
@@ -1043,7 +1044,7 @@ export function CapturePanel({
   };
 
   const supportWarn = support && !support.available;
-  const needsElevation = support?.available && !support.elevated;
+  const needsElevation = support?.available && !support.elevated && !support.longTermAuthorized;
   const noKey = Boolean(session) && !session?.hasD2Key;
   const primaryLabel = busy ? '正在开启…' : running ? '暂停' : session ? '继续' : '开始抓包';
 
