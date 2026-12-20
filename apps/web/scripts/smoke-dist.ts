@@ -9,7 +9,8 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -57,6 +58,17 @@ const target = currentTarget();
 const runtimeSource = readRuntimeSource(resolve(here, '../../..'));
 const [platform, arch] = target.split('-');
 check(existsSync(join(dist, 'native', platform!, arch!)), `native/${platform}/${arch} shipped`);
+const nativePin = join(dist, 'native', 'pinned.json');
+const nativeAddon = join(dist, 'native', platform!, arch!, 'nt_helper.node');
+const pinnedSha = existsSync(nativePin)
+  ? JSON.parse(readFileSync(nativePin, 'utf8')).platforms?.[target]?.sha256
+  : undefined;
+check(
+  typeof pinnedSha === 'string' &&
+    existsSync(nativeAddon) &&
+    createHash('sha256').update(readFileSync(nativeAddon)).digest('hex') === pinnedSha,
+  'packaged native matches the pinned SHA-256',
+);
 
 check(!existsSync(join(dist, 'resources', 'daemon')), 'no independent daemon shipped');
 
@@ -260,13 +272,16 @@ try {
     `post-auth tRPC confirms server runs Node ${process.versions.node}`,
   );
 
-  const intent = await (
-    await fetch(`${base}/trpc/account.intentSense.getStatus`, { headers: { cookie } })
-  ).json();
+  const intentResponse = await fetch(`${base}/trpc/account.intentSense.getStatus`, {
+    headers: { cookie },
+  });
+  const intent = await intentResponse.json();
   check(
-    intent?.result?.data?.json?.localAvailable === true,
+    intentResponse.ok && intent?.result?.data?.json?.localAvailable === true,
     'standalone Web registers local intent engine',
   );
+  if (!intentResponse.ok || intent?.result?.data?.json?.localAvailable !== true)
+    console.error(`intent status HTTP ${intentResponse.status}: ${JSON.stringify(intent)}`);
 
   const shell = await (await fetch(base, { headers: { accept: 'text/html', cookie } })).text();
   check(shell.includes('/assets/'), 'post-auth → SPA shell');

@@ -124,6 +124,8 @@ if (!existsSync(nativeSrc)) {
 rmSync(join(dist, 'native'), { recursive: true, force: true });
 mkdirSync(dirname(join(dist, 'native', nativeRelPath)), { recursive: true });
 cpSync(nativeSrc, join(dist, 'native', nativeRelPath), { recursive: true });
+// 独立 Web 走普通 Node，原生加载器需要仓库固定的哈希校验无封印的旧构建。
+cpSync(join(NATIVE_SRC, 'pinned.json'), join(dist, 'native', 'pinned.json'));
 
 // resources/ — brand assets etc. read at runtime.
 if (existsSync(RESOURCES_SRC)) {

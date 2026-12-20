@@ -45,6 +45,7 @@ for (const entry of [
   'check-node.cjs',
   'public',
   'native',
+  'native/pinned.json',
   'resources',
   'node_modules',
   'package.json',
