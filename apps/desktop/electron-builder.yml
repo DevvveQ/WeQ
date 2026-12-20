@@ -37,6 +37,8 @@ files:
   - "!node_modules/@receptron/laya/**"
   - "!node_modules/@huggingface/tokenizers/**"
 extraResources:
+  - from: ../../native/pinned.json
+    to: native-pinned.json
   - from: out/main/qqSyncWorker.mjs
     to: out/main/qqSyncWorker.mjs
   - from: out/main/analysisReportsWorker.mjs

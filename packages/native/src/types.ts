@@ -821,6 +821,8 @@ export interface NtHelperBinding {
   readQqUnreadCounts?(options: QqUnreadReadOptions): Promise<QqUnreadSnapshot>;
   clearQqUnreadCache?(pid?: number): number;
   // --- init / health ---
+  beginHostAuth?(publicKey: Buffer): Buffer | null;
+  authenticateHost?(nonce: Buffer, signature: Buffer): boolean;
   getInitStatus(): InitStatus;
   /**
    * Build time / validity window reported by the binary. Absent on older

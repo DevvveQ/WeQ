@@ -36,3 +36,13 @@ export { isOnPrivateFuseMount } from './linux/fuse_mounts';
 export * from './types';
 export { resolveAppidFromMajorAsync } from './client_metadata';
 export { convertNativeFont } from './font';
+export {
+  NINEBIRD_ROOT_PUBKEY_HEX,
+  assertCleanHostEnvironment,
+  isPackagedElectronRuntime,
+  validateNativeDirOverride,
+  verifyAddonBeforeRequire,
+  verifyEmbeddedNbpSeal,
+  verifyManifestSignatureBuffer,
+  verifyP256Signature,
+} from './provenance';
