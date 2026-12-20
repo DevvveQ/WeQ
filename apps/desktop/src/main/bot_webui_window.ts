@@ -11,6 +11,7 @@ import { networkFetch } from '@weq/network';
  */
 import { BrowserWindow } from 'electron';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
+import { floatingWindowTypeOption } from './linux_window_backend';
 
 /** 探活：GET <url> 判断 bot 的 WebUI 是否在跑（3s 超时）。 */
 export async function probeBotWebUi(url: string): Promise<boolean> {
@@ -40,6 +41,7 @@ export async function openBotWebUiWindow(
     title: botName ? `${botName} · 控制台` : '克隆体 · 控制台',
     autoHideMenuBar: true,
     ...windowDecorationOptions(),
+    ...floatingWindowTypeOption(),
     backgroundColor: '#0f1216',
     webPreferences: {
       sandbox: true,

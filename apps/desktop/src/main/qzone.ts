@@ -24,6 +24,7 @@ import { BrowserWindow, nativeTheme, session } from 'electron';
 import { accountConfigId, getLogger, logErrorContext } from '@weq/service';
 import { getAppContext } from './context/app_context';
 import { windowDecorationOptions, installWindowControls } from './window_controls';
+import { floatingWindowTypeOption } from './linux_window_backend';
 
 /** Domain the Qzone skey / p_skey are minted for (hook fetch arguments). */
 const QZONE_PSKEY_DOMAIN = 'qzone.qq.com';
@@ -134,6 +135,7 @@ async function openQzoneWindow(): Promise<void> {
     title: 'QQ 空间',
     autoHideMenuBar: true,
     ...windowDecorationOptions(),
+    ...floatingWindowTypeOption(),
     backgroundColor: '#ffffff',
     webPreferences: {
       // Per-account, on-disk cookie jar — the whole point of the feature.
@@ -155,7 +157,10 @@ async function openQzoneWindow(): Promise<void> {
   // shares this partition and its cookies land in the same per-account jar.
   win.webContents.setWindowOpenHandler(() => ({
     action: 'allow',
-    overrideBrowserWindowOptions: windowDecorationOptions(),
+    overrideBrowserWindowOptions: {
+      ...windowDecorationOptions(),
+      ...floatingWindowTypeOption(),
+    },
   }));
   win.webContents.on('did-create-window', (child, details) =>
     installWindowControls(child, details.options.frame === false),

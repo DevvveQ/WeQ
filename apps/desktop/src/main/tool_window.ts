@@ -155,6 +155,7 @@ export function applicationToolPopupOptions(
       frame: true,
       ...windowDecorationOptions(),
       autoHideMenuBar: true,
+      ...floatingWindowTypeOption(),
       webPreferences: {
         preload: undefined,
         nodeIntegration: false,
