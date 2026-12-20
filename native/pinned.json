@@ -4,5 +4,23 @@
   "builtAt": "2026-12-18T19:58:51.000Z",
   "expiresAt": "2027-02-16T19:58:51.000Z",
   "pinnedAt": "2026-12-18",
+  "manifestSha256": "31c58b5ee68aa840e5f0c643241ce6d82d79586c3ce680318e1e3a929a058627",
+  "platforms": {
+    "win32-x64": {
+      "sha256": "9570ae1719cb300d89c46f2045eb82251a8190dfb276e67c5fcfab238316ef6a"
+    },
+    "linux-x64": {
+      "sha256": "1bd949164f980a104b387e521bf59d27a58b03504f7ee506a9bc8a19e1efd1f4"
+    },
+    "linux-arm64": {
+      "sha256": "3c4de46db752c3c8ad0430eaff2d191a266855c694a35f91bb0df68e187ac221"
+    },
+    "darwin-x64": {
+      "sha256": "5fcba6bf62fdf81087559acbce6d711f69c722a391c49c05a8b1dcea969c4759"
+    },
+    "darwin-arm64": {
+      "sha256": "d5ca3958b2ed0361a3cda50dc41d2b7dd266a8397556105d835b5c966d6481a1"
+    }
+  },
   "note": "WeQ 认这一份 native 构建（pnpm native:fetch 默认取它）。升级时对同一明确 tag 使用 --version 验证并 --write-pin，同时更新兼容的 resources/dress/index-manifest.json，提交两份版本锚。"
 }
