@@ -16,6 +16,7 @@ import {
   type RenderGroupMsg,
 } from '@weq/service';
 import { transferRestricted } from '@weq/service/transfer-policy';
+import { probeCaptureBackend } from './capture_session';
 import type { AccountServices, AppContext, TranscribeSilkResult } from './context/app_context';
 import { fullModeAllowed } from './context/full_mode';
 import type { TranscribeResult } from './transcribe/engine';
@@ -58,9 +59,8 @@ function isAbortLikeError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-async function safeProbeCaptureBackend() {
+function safeProbeCaptureBackend() {
   try {
-    const { probeCaptureBackend } = await import('./capture_session');
     return probeCaptureBackend();
   } catch {
     return null;
@@ -106,7 +106,7 @@ export async function runVoiceTranscription(
     checkSource();
     const qqSyncReady = await onlineTranscriber.canUseQqSync(record.uin);
     const borrowed = onlineTranscriber.isArmed() && onlineTranscriber.armedUin() === record.uin;
-    const captureSupport = qqSyncReady || borrowed ? null : await safeProbeCaptureBackend();
+    const captureSupport = qqSyncReady || borrowed ? null : safeProbeCaptureBackend();
     const captureReady = Boolean(
       captureSupport?.available && (allowCaptureElevation || captureSupport.elevated),
     );

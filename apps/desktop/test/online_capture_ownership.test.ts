@@ -52,6 +52,55 @@ const syntheticPushSchema = message([
     ]),
   },
 ]);
+const rawChunkPushSchema = message([
+  { name: 'field1', tag: 1, type: 'uint32' },
+  {
+    name: 'item',
+    tag: 2,
+    type: message([
+      { name: 'msgId', tag: 1, type: 'uint64' },
+      { name: 'totalLen', tag: 4, type: 'uint32' },
+      { name: 'seq', tag: 5, type: 'uint32' },
+      { name: 'offset', tag: 6, type: 'uint32' },
+      { name: 'chunkLen', tag: 7, type: 'uint32' },
+      { name: 'text', tag: 8, type: 'bytes' },
+      { name: 'senderUin', tag: 9, type: 'uint64' },
+      { name: 'receiverUin', tag: 10, type: 'uint64' },
+    ]),
+  },
+]);
+function encodeVoicePushChunk(
+  msgId: bigint,
+  totalLen: number,
+  offset: number,
+  chunk: Uint8Array,
+  seq = 1,
+): Buffer {
+  const msgContent = encode(rawChunkPushSchema, {
+    field1: 1,
+    item: {
+      msgId,
+      totalLen,
+      seq,
+      offset,
+      chunkLen: chunk.length,
+      text: chunk,
+      senderUin: 10002n,
+      receiverUin: 10001n,
+    },
+  });
+  return Buffer.from(
+    encode(syntheticPushSchema, {
+      message: {
+        contentHead: {
+          msgType: PTT_TRANS_PUSH_MSG_TYPE,
+          subType: PTT_TRANS_PUSH_SUB_TYPE,
+        },
+        body: { msgContent },
+      },
+    }),
+  );
+}
 function encodeVoicePush(msgId: bigint, text: string): Buffer {
   const msgContent = encode(PTT_TRANS_PUSH, {
     field1: 1,
@@ -288,4 +337,112 @@ it('免提权模式下若 QQ 同步代理在排队期间断开，拒绝回退到
     ),
   ).rejects.toThrow('免提权');
   expect(f.start).not.toHaveBeenCalled();
+});
+
+it('长语音分片推送支持乱序、重复、跨多字节拆分和早于 ack 到达，残缺分片标记 missing', async () => {
+  const fakeSync = createFakeQqSync();
+  const transcriber = new OnlineVoiceTranscriber(async () => fakeSync.source);
+  const full = Buffer.from('前半段测试内容中间断开后半段收尾', 'utf8');
+  const split = 10;
+  const part1 = full.subarray(0, split);
+  const part2 = full.subarray(split);
+
+  f.send.mockImplementationOnce(async () => {
+    // 乱序 + 重复 + 早于 ack 到达。
+    fakeSync.emit(encodeVoicePushChunk(99005n, full.length, split, part2, 2));
+    fakeSync.emit(encodeVoicePushChunk(99005n, full.length, split, part2, 2));
+    queueMicrotask(() => fakeSync.emit(encodeVoicePushChunk(99005n, full.length, 0, part1, 1)));
+    return Buffer.alloc(0);
+  });
+  const text = await transcriber.transcribeOne(
+    '10001',
+    {
+      fileName: 'chunked.amr',
+      msgId: '99005',
+      senderUin: '10002',
+      peerUin: '20001',
+      isGroup: true,
+      uuid: 'synthetic-chunked',
+      md5: 'e'.repeat(32),
+      duration: 42,
+      size: 1234,
+      format: 1,
+      eventType: 0,
+      fileId: 0,
+    },
+    () => {},
+  );
+  expect(text).toBe('前半段测试内容中间断开后半段收尾');
+  expect(fakeSync.listenerCount()).toBe(0);
+
+  f.send.mockImplementationOnce(async () => {
+    queueMicrotask(() => {
+      fakeSync.emit(encodeVoicePushChunk(99006n, full.length, 0, part1, 1));
+      fakeSync.close();
+    });
+    return Buffer.alloc(0);
+  });
+  await transcriber.arm('10001');
+  const incomplete = await transcriber.transcribeFor('10001')(
+    [
+      {
+        fileName: 'incomplete.amr',
+        msgId: '99006',
+        senderUin: '10002',
+        peerUin: '20001',
+        isGroup: true,
+        uuid: 'synthetic-incomplete',
+        md5: 'f'.repeat(32),
+        duration: 42,
+        size: 1234,
+        format: 1,
+        eventType: 0,
+        fileId: 0,
+      },
+    ],
+    1,
+  );
+  expect(incomplete).toEqual({ texts: {}, missing: ['incomplete.amr'] });
+  expect(fakeSync.listenerCount()).toBe(0);
+});
+
+it('抓包轮询模式同样按 offset 重组分片推送', async () => {
+  const transcriber = new OnlineVoiceTranscriber(async () => null);
+  const full = Buffer.from('抓包第一段内容和抓包第二段内容', 'utf8');
+  const split = 14;
+  const p1 = encodeVoicePushChunk(99007n, full.length, 0, full.subarray(0, split), 1).toString(
+    'hex',
+  );
+  const p2 = encodeVoicePushChunk(99007n, full.length, split, full.subarray(split), 2).toString(
+    'hex',
+  );
+  f.read
+    .mockResolvedValueOnce({ frames: [], nextCursor: 0 })
+    .mockResolvedValueOnce({
+      frames: [{ cmd: 'trpc.msg.olpush.OlPushService.MsgPush', bodyHex: p1 }],
+      nextCursor: 1,
+    })
+    .mockResolvedValueOnce({
+      frames: [{ cmd: 'trpc.msg.olpush.OlPushService.MsgPush', bodyHex: p2 }],
+      nextCursor: 2,
+    });
+  const text = await transcriber.transcribeOne(
+    '10001',
+    {
+      fileName: 'capture-chunked.amr',
+      msgId: '99007',
+      senderUin: '10002',
+      peerUin: '20001',
+      isGroup: true,
+      uuid: 'synthetic-capture-chunked',
+      md5: '1'.repeat(32),
+      duration: 42,
+      size: 1234,
+      format: 1,
+      eventType: 0,
+      fileId: 0,
+    },
+    () => {},
+  );
+  expect(text).toBe('抓包第一段内容和抓包第二段内容');
 });

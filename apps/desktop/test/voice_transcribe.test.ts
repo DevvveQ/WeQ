@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   armedUin: null as string | null,
   captureAvailable: false,
   captureElevated: false,
+  probeCaptureBackend: vi.fn(),
   resolveVoiceSilk: vi.fn(),
   transcribeOne: vi.fn(),
   transcribeSilk: vi.fn(),
@@ -16,10 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/main/capture_session', () => ({
-  probeCaptureBackend: () => ({
-    available: mocks.captureAvailable,
-    elevated: mocks.captureElevated,
-  }),
+  probeCaptureBackend: mocks.probeCaptureBackend,
 }));
 vi.mock('../src/main/online_transcribe', () => ({
   onlineTranscriber: {
@@ -85,6 +83,10 @@ beforeEach(() => {
   mocks.armedUin = null;
   mocks.captureAvailable = false;
   mocks.captureElevated = false;
+  mocks.probeCaptureBackend.mockImplementation(() => ({
+    available: mocks.captureAvailable,
+    elevated: mocks.captureElevated,
+  }));
   mocks.priority = 'local';
   mocks.downloaded = true;
   mocks.resolveVoiceSilk.mockResolvedValue('/synthetic/sample.amr');
@@ -114,6 +116,7 @@ it('免提权模式下拒绝未提权抓包，但在 QQ 同步代理或已提权
     }),
   ).resolves.toMatchObject({ success: false, error: expect.stringContaining('免提权') });
   expect(mocks.transcribeOne).not.toHaveBeenCalled();
+  expect(mocks.probeCaptureBackend).toHaveBeenCalledOnce();
 
   mocks.qqSyncReady = true;
   await expect(
@@ -133,6 +136,7 @@ it('免提权模式下拒绝未提权抓包，但在 QQ 同步代理或已提权
       checkSource: () => {},
     }),
   ).resolves.toMatchObject({ success: true, source: 'qq', text: '在线转写结果' });
+  expect(mocks.probeCaptureBackend).toHaveBeenCalledOnce();
   expect(mocks.transcribeOne).toHaveBeenCalledOnce();
   expect(mocks.transcribeOne).toHaveBeenCalledWith(
     '10001',
@@ -140,6 +144,31 @@ it('免提权模式下拒绝未提权抓包，但在 QQ 同步代理或已提权
     expect.any(Function),
     { allowCaptureElevation: false },
   );
+});
+
+it('抓包探测失败不阻断 QQ 在线就绪判断或本地回退', async () => {
+  const { ctx, services, msg } = makeFixture();
+  mocks.probeCaptureBackend.mockImplementationOnce(() => {
+    throw new Error('抓包探测失败');
+  });
+  mocks.priority = 'qq';
+  const res = await runVoiceTranscription({
+    ctx,
+    services,
+    t: Number(msg.sendTime) * 1000,
+    name: 'sample.amr',
+    token: 'tok-1',
+    msgId: 42n,
+    msgIdStr: '42',
+    conv: '12345',
+    loadOnlineMessage: async () => msg,
+    transcribeLocalFile: mocks.transcribeSilk,
+    checkSource: () => {},
+  });
+  expect(res).toMatchObject({ success: true, source: 'local', text: '本地转写结果' });
+  expect(mocks.probeCaptureBackend).toHaveBeenCalledOnce();
+  expect(mocks.transcribeOne).not.toHaveBeenCalled();
+  expect(mocks.transcribeSilk).toHaveBeenCalledWith('/synthetic/sample.amr');
 });
 
 it('本地转写复用 resolveVoiceSilk 并透传毫秒时间戳与会话定位参数', async () => {
