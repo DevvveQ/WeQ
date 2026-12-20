@@ -1,3 +1,4 @@
+import { signedFixtureEnv, writeSignedManifest } from './test-signed-manifest.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,7 +24,7 @@ test('默认维护仅取 native，旧资源可显式获取，检查不依赖已�
   const manifest = { tag, platforms: { [platform]: meta }, dress: {} };
   for (const kind of ['font', 'bubble', 'widget'])
     manifest.dress[kind] = { asset: `dress-${kind}.dat`, sha256: '0'.repeat(64), size: 32 };
-  await writeFile(join(root, 'manifest.json'), JSON.stringify(manifest));
+  const releaseProof = await writeSignedManifest(root, manifest);
   await mkdir(join(root, 'native', process.platform, process.arch), { recursive: true });
   const path = `native/${process.platform}/${process.arch}/nt_helper.node`;
   await writeFile(join(root, path), bytes);
@@ -32,6 +33,7 @@ test('默认维护仅取 native，旧资源可显式获取，检查不依赖已�
     join(root, 'native/.installed.json'),
     JSON.stringify({
       tag,
+      releaseProof,
       files: [
         { path, sha256: meta.sha256 },
         { path: 'resources/dress/bubble.dat', sha256: '0'.repeat(64) },
@@ -42,7 +44,7 @@ test('默认维护仅取 native，旧资源可显式获取，检查不依赖已�
     execFileSync(
       process.execPath,
       [script, '--root', root, '--from-dir', root, '--version', tag, '--no-authorization', ...args],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: signedFixtureEnv },
     );
   const nativeOnly = run('--dry-run');
   assert(nativeOnly.includes('nt_helper.node'));
