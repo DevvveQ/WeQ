@@ -198,6 +198,7 @@ it('scopes online forward fallback and external voice transcription to the reque
       elements: [{ type: 'text', data: { textContent: 'remote forward' } }],
     },
   ]);
+  const findFile = vi.fn(async () => ({ source: '/synthetic/clip.silk' }));
   fake.transcribeSilk.mockResolvedValue({ ok: true, text: 'fixture transcript' });
   fake.services = {
     accountConfig: { getRecord: () => ({ configId: 'fixture', qqPid: 10, qqOnline: true }) },
@@ -212,7 +213,7 @@ it('scopes online forward fallback and external voice transcription to the reque
       }),
     },
     forwardMsgs: { getGroupForward: async () => [], fetchForExport },
-    fileSearch: { findFile: async () => ({ source: '/synthetic/clip.silk' }) },
+    fileSearch: { findFile },
   };
   const port = await startMcpServer({ port: 0, token: 'synthetic-only' });
   const client = new Client({ name: 'chat-content-fixture', version: '1' });
@@ -244,8 +245,36 @@ it('scopes online forward fallback and external voice transcription to the reque
     });
     expect(fake.transcribeSilk).not.toHaveBeenCalled();
     const voice = await call('transcribe_voice_message', { conv: '12345' });
-    expect(voice).toMatchObject({ ok: true, results: [{ transcript: 'fixture transcript' }] });
+    expect(voice).toMatchObject({
+      ok: true,
+      results: [{ transcript: 'fixture transcript', source: 'local', offline: true }],
+    });
+    expect(findFile).toHaveBeenCalledWith(456_000, 'clip.silk', 'ptt');
     expect(voice.results[0]).not.toHaveProperty('localPath');
+
+    fake.services = {
+      ...fake.services,
+      msgs: {
+        getGroupMessageById: async () => ({
+          targetGroupCode: '12345',
+          sendTime: 456n,
+          elements: [
+            { type: 'ptt', data: { fileName: 'clip.silk', pttTranscript: 'stored transcript' } },
+          ],
+        }),
+      },
+    };
+    fake.transcribeSilk.mockClear();
+    expect(await call('transcribe_voice_message', { conv: '12345' })).toMatchObject({
+      ok: true,
+      results: [{ transcript: 'stored transcript', source: 'stored', cached: true }],
+    });
+    expect(fake.transcribeSilk).not.toHaveBeenCalled();
+    expect(await call('transcribe_voice_message', { conv: '12345', refresh: true })).toMatchObject({
+      ok: true,
+      results: [{ transcript: 'fixture transcript', source: 'local', offline: true }],
+    });
+    expect(fake.transcribeSilk).toHaveBeenCalledOnce();
   } finally {
     await client.close();
   }

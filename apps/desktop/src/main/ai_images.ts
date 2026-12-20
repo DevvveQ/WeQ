@@ -221,7 +221,7 @@ function processor(): AiImageProcessor {
       : pic!.type === 'pic'
         ? { ...pic!.data }
         : {};
-    const sendTime = image.media?.sendTime ?? Number(row!.sendTime);
+    const sendTime = image.media?.sendTime ?? Number(row!.sendTime) * 1000;
     const online = {
       peerType: ref.kind,
       fileToken: String(d.fileToken ?? ''),

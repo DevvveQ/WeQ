@@ -14,6 +14,7 @@ import { OnlineVoiceTranscriber, type QqSyncPushSource } from '../src/main/onlin
 
 const f = vi.hoisted(() => ({
   prepare: vi.fn(),
+  probe: vi.fn(() => ({ available: true, elevated: false })),
   start: vi.fn(),
   stop: vi.fn(),
   read: vi.fn(),
@@ -22,6 +23,7 @@ const f = vi.hoisted(() => ({
 }));
 vi.mock('../src/main/capture_session', () => ({
   prepareCaptureSession: f.prepare,
+  probeCaptureBackend: f.probe,
   startAccountCapture: f.start,
   stopAccountCapture: f.stop,
   takeAccountFrames: f.read,
@@ -259,4 +261,31 @@ it('QQ 同步代理实时推送中途断开时立即结束等待并标记 missin
   expect(result).toEqual({ texts: {}, missing: ['dropped.amr'] });
   expect(transcriber.isArmed()).toBe(false);
   expect(fakeSync.listenerCount()).toBe(0);
+});
+
+it('免提权模式下若 QQ 同步代理在排队期间断开，拒绝回退到需要提权的抓包启动流程', async () => {
+  const transcriber = new OnlineVoiceTranscriber(async () => null);
+  f.probe.mockReturnValue({ available: true, elevated: false });
+  await expect(
+    transcriber.transcribeOne(
+      '10001',
+      {
+        fileName: 'no-elevate.amr',
+        msgId: '99004',
+        senderUin: '10002',
+        peerUin: '20001',
+        isGroup: true,
+        uuid: 'synthetic-no-elevate',
+        md5: 'd'.repeat(32),
+        duration: 2,
+        size: 1234,
+        format: 1,
+        eventType: 0,
+        fileId: 0,
+      },
+      () => {},
+      { allowCaptureElevation: false },
+    ),
+  ).rejects.toThrow('免提权');
+  expect(f.start).not.toHaveBeenCalled();
 });

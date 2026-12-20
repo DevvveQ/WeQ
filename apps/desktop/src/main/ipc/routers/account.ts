@@ -157,7 +157,7 @@ import {
 
 import { onlineTranscriber } from '../../online_transcribe';
 import { probeCaptureBackend } from '../../capture_session';
-import { findChatVoiceRef, toOnlineVoiceRequest } from '@weq/service';
+import { runVoiceTranscription } from '../../voice_transcribe';
 import {
   databasePerformance,
   withDatabasePriority,
@@ -179,7 +179,6 @@ const walletFlag48417Wire = new ProtoMsg(WalletFlag48417Wire);
 const agentLabPersonaId = z.string().regex(AGENTLAB_PERSONA_ID_PATTERN, '克隆 ID 无效');
 import { sampleHitokoto } from '../../hitokoto';
 import type { TranscribeResult } from '../../transcribe/engine';
-import { transferRestricted } from '@weq/service/transfer-policy';
 import { resolveLocalOcrModel, runLocalOcr, type LocalOcrModel } from '../../ocr/local';
 import { resolveResource } from '../../resource';
 import { procedure, router } from '../trpc';
@@ -278,7 +277,6 @@ import {
   COMPOSE_IMAGE_EXTENSIONS,
   getHost,
   tryGetHost,
-  getVoiceModel,
   probeBotWebUi,
   prepareFavoriteEmojiElements,
   checkAccountDatabaseHealth,
@@ -10927,132 +10925,31 @@ export const accountRouter = router({
             if (ctx.services !== services) throw new Error('账号已切换，已停止语音转写。');
             requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
           };
-          const recognizeOnline = async (): Promise<
-            TranscribeResult & { deferred?: boolean; cancelled?: boolean }
-          > => {
-            checkSource();
-            if (input.automatic && transferRestricted()) {
-              return { success: false, deferred: true, error: '省流量模式已暂缓自动转写' };
-            }
-            const record = services.accountConfig.getRecord();
-            const backendReady =
-              probeCaptureBackend().available ||
-              Boolean(record?.uin && (await onlineTranscriber.canUseQqSync(record.uin)));
-            if (
-              !record?.uin ||
-              !record.qqOnline ||
-              !record.qqPid ||
-              !fullModeAllowed(ctx) ||
-              !backendReady
-            )
-              return { success: false, error: 'QQ 在线转写未就绪' };
-            if (msgId === null) return { success: false, error: '此语音可用本地模型转写' };
-            const message = await services.msgs.getChatMessageForVoice(msgId);
-            const ref = message && findChatVoiceRef(message, input.name, input.token);
-            const request = ref && toOnlineVoiceRequest(ref);
-            if (!request) return { success: false, error: '此语音可用本地模型转写' };
-            const text = await onlineTranscriber.transcribeOne(record.uin, request, checkSource);
-            return text === undefined
-              ? { success: false, error: 'QQ 在线转写未返回结果' }
-              : { success: true, text };
-          };
-          const recognizeLocal = async (): Promise<
-            TranscribeResult & { deferred?: boolean; cancelled?: boolean }
-          > => {
-            checkSource();
-            const modelId = boot.userConfig.getLocalModelId('voice');
-            if (!modelId) return { success: false, error: '请先下载本地语音模型' };
-            const model = getVoiceModel(modelId);
-            if (!model) return { success: false, error: '转录模型不存在' };
-
-            const status = boot.voiceTranscribe.getModelStatus(modelId);
-            if (!status?.downloaded) return { success: false, error: '转录模型未下载' };
-
-            // Locate the silk on disk; fall back to an rkey-backed CDN download (same
-            // path the ptt media protocol uses).
-            const { resolveVoiceSilk } = await import('../../media_protocol');
-            const localOnly = Boolean(input.automatic && transferRestricted());
-            const silk = await resolveVoiceSilk(
-              services,
-              {
-                ...input,
-                msgId: input.forward?.carrierId ?? input.msgId,
-                conv: input.forward?.conv ?? '',
-                ...(input.forward
-                  ? {
-                      fwdMsgId: input.msgId,
-                      fwdKind: input.forward.kind,
-                      fwdResId: input.forward.resId,
-                    }
-                  : {}),
-              },
-              checkSource,
-              localOnly,
-            );
-            checkSource();
-            if (!silk)
-              return localOnly
-                ? { success: false, deferred: true, error: '省流量模式已暂缓自动转写' }
-                : { success: false, error: '未找到语音文件' };
-
-            const { decodeSilkToWav16kBuffer } = await import('../../voice');
-            const wav = await decodeSilkToWav16kBuffer(silk);
-            checkSource();
-            if (!wav) return { success: false, error: '语音解码失败' };
-
-            const paths = boot.voiceTranscribe.resolveModelPaths(modelId);
-            if (!paths.model || !paths.tokens) return { success: false, error: '模型文件缺失' };
-
-            const { transcribeWav } = await import('../../transcribe/engine');
-            return transcribeWav(
-              wav,
-              { model: paths.model, tokens: paths.tokens },
-              { engine: model.engine, languages: model.languages, signal },
-            );
-          };
-
-          const order =
-            msgId === null
-              ? (['local'] as const)
-              : boot.userConfig.getSetting('voiceTranscribe').priority === 'qq'
-                ? (['qq', 'local'] as const)
-                : (['local', 'qq'] as const);
-          const errors = [];
-          let deferredError: string | undefined;
-          let source: 'local' | 'qq' = order[0];
-          let result: TranscribeResult & { deferred?: boolean; cancelled?: boolean } = {
-            success: false,
-          };
-          for (const candidate of order) {
-            if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
-            try {
-              checkSource();
-              result = await (candidate === 'qq' ? recognizeOnline() : recognizeLocal());
-            } catch (error) {
-              if (signal?.aborted || isAbortLikeError(error)) {
-                return { success: false, cancelled: true, error: '已取消转写' };
-              }
-              result = {
-                success: false,
-                error: error instanceof Error ? error.message : String(error),
-              };
-            }
-            if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
-            if (result.deferred) {
-              deferredError ??= result.error;
-              continue;
-            }
-            if (result.success) {
-              source = candidate;
-              break;
-            }
-            if (result.error) errors.push(result.error);
+          const result = await runVoiceTranscription({
+            ctx,
+            services,
+            t: input.t,
+            name: input.name,
+            token: input.token,
+            msgId,
+            msgIdStr: input.msgId,
+            conv: input.forward?.conv ?? '',
+            ...(input.forward ? { forward: input.forward } : {}),
+            automatic: input.automatic,
+            allowCaptureElevation: true,
+            loadOnlineMessage:
+              msgId === null ? undefined : () => services.msgs.getChatMessageForVoice(msgId),
+            checkSource,
+            signal,
+          });
+          if (result.cancelled) {
+            return { success: false, cancelled: true, error: result.error ?? '已取消转写' };
           }
-          if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
-          if (!result.success && deferredError) {
-            return { success: false, deferred: true, error: deferredError };
+          if (!result.success && result.deferred) {
+            return { success: false, deferred: true, error: result.error };
           }
-          if (!result.success) return { success: false, error: errors.join('。') || '识别失败' };
+          if (!result.success) return { success: false, error: result.error ?? '识别失败' };
+          const source = result.source ?? 'local';
           const text = result.text ?? '';
           if (ctx.services !== services)
             return { success: false, error: '账号已切换，已停止保存转写' };

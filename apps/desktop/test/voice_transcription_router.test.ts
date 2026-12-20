@@ -71,10 +71,15 @@ vi.mock('../src/main/context/app_context', () => {
   };
 });
 vi.mock('../src/main/capture_session', () => ({
-  probeCaptureBackend: () => ({ available: state.onlineReady }),
+  probeCaptureBackend: () => ({ available: state.onlineReady, elevated: state.onlineReady }),
 }));
 vi.mock('../src/main/online_transcribe', () => ({
-  onlineTranscriber: { transcribeOne: state.transcribeOnline },
+  onlineTranscriber: {
+    canUseQqSync: vi.fn(async () => false),
+    isArmed: () => false,
+    armedUin: () => null,
+    transcribeOne: state.transcribeOnline,
+  },
 }));
 vi.mock('../src/main/voice', () => ({
   decodeSilkToWav16kBuffer: async () => Buffer.from('synthetic-wav'),
@@ -279,6 +284,7 @@ it('手动和自动转写均按优先级交给 QQ 并可回退本地或反向回
     '10001',
     expect.objectContaining({ msgId: '42', peerUin: '10003', fileName: input.name }),
     expect.any(Function),
+    { allowCaptureElevation: true },
   );
   expect(state.infer).not.toHaveBeenCalled();
 

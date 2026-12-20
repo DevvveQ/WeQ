@@ -36,7 +36,7 @@ export function assistantCapabilityGuidance(
   );
   add(
     ['get_message_details', 'transcribe_voice_message'],
-    '语音先读详情中的 transcript，已有转写直接使用；没有时再 transcribe_voice_message。模型或本地语音缺失应如实说明，识别的 emotion 只是模型线索，不是对方真实心理的证明。',
+    '语音先读详情中的 transcript，已有转写直接使用；没有时再 transcribe_voice_message（默认按 WeQ 设置在本地模型与 QQ 在线转写间回退，缺本地缓存时会自动在线补拉）。按返回 source/offline 说明通道；模型或在线转写不可用时如实说明，识别的 emotion 只是模型线索，不是对方真实心理的证明。',
   );
   add(
     ['get_ocr_status', 'ocr_image_text'],

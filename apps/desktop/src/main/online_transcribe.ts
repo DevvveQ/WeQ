@@ -31,6 +31,7 @@ import {
 import { getAppContext, requirePlatform } from './context/app_context';
 import {
   prepareCaptureSession,
+  probeCaptureBackend,
   startAccountCapture,
   isAccountCaptureCurrent,
   stopAccountCapture,
@@ -119,13 +120,14 @@ export class OnlineVoiceTranscriber {
     uin: string,
     request: OnlineTranscribeRequest,
     checkAccount: () => void,
+    opts?: { allowCaptureElevation?: boolean },
   ): Promise<string | undefined> {
     return this.run(async () => {
       checkAccount();
       const borrowed = this.armed?.uin === uin && this.isSessionCurrent(this.armed);
       if (this.isArmed() && !borrowed) throw new Error('另一个语音转写会话仍在运行，请稍后重试。');
       try {
-        if (!borrowed) await this.armSession(uin, checkAccount);
+        if (!borrowed) await this.armSession(uin, checkAccount, opts);
         checkAccount();
         const result = await this.transcribeBatch([request], 1);
         checkAccount();
@@ -160,6 +162,7 @@ export class OnlineVoiceTranscriber {
   private async armSession(
     uin: string,
     checkAccount?: () => void,
+    opts?: { allowCaptureElevation?: boolean },
   ): Promise<{ pid: number; elevated: boolean; hasD2Key: boolean }> {
     checkAccount?.();
     if (this.armed && this.armed.uin === uin && this.isSessionCurrent(this.armed)) {
@@ -194,6 +197,12 @@ export class OnlineVoiceTranscriber {
           transport: 'qq-sync',
         });
         return { pid, elevated: false, hasD2Key: true };
+      }
+    }
+    if (opts?.allowCaptureElevation === false) {
+      const support = probeCaptureBackend();
+      if (!support.available || !support.elevated) {
+        throw new Error('QQ 在线转写未就绪（免提权模式下需连接 QQ 同步代理或已具备抓包权限）');
       }
     }
     const handle = await startAccountCapture(uin);
