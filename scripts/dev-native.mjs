@@ -93,14 +93,37 @@ export async function nativeSourceFingerprint(
     ...Object.keys(env).filter((name) => name.startsWith('CARGO_PROFILE_')),
   ].sort())
     hash.update(`${name}=${env[name] ?? ''}\0`);
-  for (const path of files) {
-    hash.update(`${path}\0`);
+  const hashEntry = async (rootDir, relPath) => {
+    const full = join(rootDir, relPath);
+    hash.update(`${relPath}\0`);
     try {
-      hash.update(await hashFile(join(source, path)));
+      hash.update(await hashFile(full));
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      hash.update('missing');
+      if (error.code === 'ENOENT') {
+        hash.update('missing');
+        return;
+      }
+      if (error.code === 'EISDIR') {
+        // Submodule gitlink (mode 160000): fingerprint its HEAD and working tree files.
+        const head = (
+          await run('git', ['rev-parse', 'HEAD'], { cwd: full, env, capture: true })
+        ).trim();
+        const subListed = await run(
+          'git',
+          ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+          { cwd: full, env, capture: true },
+        );
+        hash.update(`submodule:${head}\0`);
+        for (const subPath of [...new Set(subListed.split('\0').filter(Boolean))].sort()) {
+          await hashEntry(full, subPath);
+        }
+        return;
+      }
+      throw error;
     }
+  };
+  for (const path of files) {
+    await hashEntry(source, path);
   }
   return hash.digest('hex');
 }
