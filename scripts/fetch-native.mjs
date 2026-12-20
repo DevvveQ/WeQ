@@ -1,3 +1,4 @@
+import { verifyManifestSig } from './verify-release-manifest.mjs';
 import * as timeFormat from '../packages/time/src/index.mjs';
 /**
  * 拉取 / 校验 nt_helper 原生产物（5 个平台的 `nt_helper.node` 与权限助手）。
@@ -47,6 +48,7 @@ import * as timeFormat from '../packages/time/src/index.mjs';
  * 环境变量：
  *   NT_HELPER_RELEASE_REPO      发布仓，默认 weq-devs/nt_helper_release
  *   NT_HELPER_RELEASE_BASE_URL  下载前缀（镜像 / 代理），默认 GitHub Releases
+ *   NT_HELPER_REQUIRE_MANIFEST_SIG  默认远程和本地均须验签。设为 0 可读取显式本地夹具或已固定清单哈希的旧版本。
  *   NT_HELPER_VERSION           钉死 tag（等价于 --version；CI 里临时试构建用）
  *   NT_HELPER_RETRIES           单次请求最多尝试几次，默认 8（含第一次）
  *   NT_HELPER_HTTP_TIMEOUT_MS   单次请求无响应多久算超时，默认 60000
@@ -132,14 +134,14 @@ if (has('--help') || has('-h')) {
 
 const checkOnly = has('--check');
 const dryRun = has('--dry-run');
-const doVerify = has('--verify');
+const writePin = has('--write-pin');
+const doVerify = has('--verify') || writePin;
 const dressOnly = has('--dress-only');
 const withDress = !has('--no-dress') && (dressOnly || has('--with-dress'));
 const requireFresh = has('--require-fresh');
 const requireAuthorization = has('--require-authorization');
 const withAuthorization = !has('--no-authorization');
 const wantLatest = has('--latest');
-const writePin = has('--write-pin');
 const explicitVersion = opt('--version') ?? process.env.NT_HELPER_VERSION;
 const fromDirArg = opt('--from-dir');
 const fromDir = fromDirArg ? resolve(fromDirArg) : undefined;
@@ -440,10 +442,9 @@ async function httpGetWithRetry(url, { label = url, redirects = 8 } = {}) {
 
 /** 把响应体整段读成字符串（manifest / latest.json 都很小）。 */
 async function readBody(res) {
-  let text = '';
-  res.setEncoding('utf8');
-  for await (const chunk of res) text += chunk;
-  return text;
+  const chunks = [];
+  for await (const chunk of res) chunks.push(chunk);
+  return Buffer.concat(chunks);
 }
 
 async function download(url, dest, { label, size } = {}) {
@@ -501,11 +502,29 @@ async function downloadOnce(url, dest, { label, size } = {}) {
  *     dress:     { bubble: { asset, sha256, size }, widget: { … }, font: { … } },
  *   }
  */
-async function loadManifest(version) {
+function verifiedManifest(raw, signature, version) {
+  if (!verifyManifestSig(raw, signature, process.env.NINEBIRD_ROOT_PUBKEY_HEX?.trim() || undefined))
+    throw new Error('manifest.json.sig 签名校验失败');
+  const manifest = JSON.parse(raw.toString('utf8'));
+  if (version !== 'latest' && manifest.tag !== version)
+    throw new Error('签名清单的 tag 与请求不符');
+  return { manifest, proof: { manifest: raw.toString('base64'), signature } };
+}
+
+async function loadManifest(version, pin) {
+  const requireSig = process.env.NT_HELPER_REQUIRE_MANIFEST_SIG !== '0';
   if (fromDir) {
     const file = join(fromDir, 'manifest.json');
-    if (!existsSync(file)) throw new Error(`--from-dir 里没有 manifest.json：${file}`);
-    return { manifest: JSON.parse(await readFile(file, 'utf8')), localDir: fromDir };
+    const raw = await readFile(file);
+    const sigFile = `${file}.sig`;
+    if (existsSync(sigFile)) {
+      return {
+        ...verifiedManifest(raw, await readFile(sigFile, 'utf8'), version),
+        localDir: fromDir,
+      };
+    }
+    if (requireSig) throw new Error(`缺少必需的清单签名文件：${sigFile}`);
+    return { manifest: JSON.parse(raw.toString('utf8')), localDir: fromDir };
   }
   const url = manifestUrl(version);
   const res = await httpGetWithRetry(url, { label: `manifest（${version}）` });
@@ -518,7 +537,23 @@ async function loadManifest(version) {
           : `这个 tag 是${PIN} 里锚定的那个：发布仓里没有它？把锚点改成实际存在的 tag（或用 --latest）。`),
     );
   }
-  return { manifest: JSON.parse(await readBody(res)), localDir: undefined };
+  const raw = await readBody(res);
+  const signature = await httpGetWithRetry(`${url}.sig`, { label: 'manifest.json.sig' });
+  if (signature.statusCode === 200) {
+    return verifiedManifest(raw, (await readBody(signature)).toString('utf8'), version);
+  } else {
+    signature.resume();
+    const knownLegacy =
+      signature.statusCode === 404 &&
+      !requireSig &&
+      version === pin?.tag &&
+      createHash('sha256').update(raw).digest('hex') === pin?.manifestSha256;
+    if (!knownLegacy) throw new Error(`无法验证远程清单，签名文件 HTTP ${signature.statusCode}`);
+  }
+  const manifest = JSON.parse(raw.toString('utf8'));
+  if (version !== 'latest' && manifest.tag !== version)
+    throw new Error('签名清单的 tag 与请求不符');
+  return { manifest, localDir: undefined };
 }
 
 function manifestUrl(version) {
@@ -530,12 +565,7 @@ function manifestUrl(version) {
 /** 上游 latest 的 tag；拿不到（离线 / 限流）就返回 `undefined`。 */
 async function fetchLatestTag() {
   try {
-    const res = await httpGetWithRetry(manifestUrl('latest'), { label: '上游 latest' });
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      res.resume();
-      return undefined;
-    }
-    const manifest = JSON.parse(await readBody(res));
+    const { manifest } = await loadManifest('latest');
     return typeof manifest?.tag === 'string' ? manifest.tag : undefined;
   } catch {
     return undefined;
@@ -550,15 +580,25 @@ async function fetchLatestTag() {
  * 之后直接信任这两个字段，不再单独跑一遍去问二进制 —— 有效期天数只在 Rust 里
  * 定义一处，这里只做转抄。
  */
-async function writePinFile(manifest, previous, binaryInfo) {
+async function writePinFile(manifest, previous, binaryInfo, proof) {
   const validity = manifestValidity(manifest, binaryInfo);
   const dest = join(root, PIN);
+  const platformHashes = {};
+  for (const [plat, meta] of Object.entries(manifest.platforms ?? {})) {
+    if (typeof meta?.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(meta.sha256)) {
+      platformHashes[plat] = { sha256: meta.sha256 };
+    }
+  }
   const pin = {
+    manifestSha256: createHash('sha256')
+      .update(Buffer.from(proof.manifest, 'base64'))
+      .digest('hex'),
     tag: manifest.tag,
     ...(manifest.commit ? { commit: manifest.commit } : {}),
     ...(validity.buildAt ? { builtAt: validity.buildAt } : {}),
     ...(validity.expireAt ? { expiresAt: validity.expireAt } : {}),
     pinnedAt: new Date().toISOString().slice(0, 10),
+    ...(Object.keys(platformHashes).length > 0 ? { platforms: platformHashes } : {}),
     note:
       typeof previous?.note === 'string' && previous.note.length > 0
         ? previous.note
@@ -606,7 +646,7 @@ function planFiles(manifest, platforms) {
 
 // ─────────────────────────── 安装 ───────────────────────────
 
-async function install(manifest, files, localDir) {
+async function install(manifest, files, localDir, proof) {
   const staging = await mkdtemp(join(tmpdir(), 'weq-native-'));
   try {
     const total = files.length;
@@ -658,7 +698,7 @@ async function install(manifest, files, localDir) {
     const markerFile = join(staging, '.installed.json');
     await writeFile(
       markerFile,
-      `${JSON.stringify(await createMarker(manifest, files, buildInfo), null, 2)}\n`,
+      `${JSON.stringify(await createMarker(manifest, files, buildInfo, proof), null, 2)}\n`,
     );
     await installNativeFiles({
       root,
@@ -685,7 +725,7 @@ async function install(manifest, files, localDir) {
   }
 }
 
-async function createMarker(manifest, files, buildInfo) {
+async function createMarker(manifest, files, buildInfo, proof) {
   // 同 tag 的多次 fetch（比如后来只补了 --dress-only）要合并，不能把之前的条目冲掉，
   // 否则 --check 会漏检这批文件。换 tag 说明整份换新，旧的条目直接丢掉。
   const previous = await readMarker();
@@ -707,6 +747,7 @@ async function createMarker(manifest, files, buildInfo) {
     buildTime: validity.buildAt ?? manifest.buildTime,
     ...(validity.expireAt ? { expiresAt: validity.expireAt } : {}),
     ...(manifest.authorization ? { authorization: manifest.authorization } : {}),
+    ...(proof ? { releaseProof: proof } : {}),
     fetchedAt: new Date().toISOString(),
     files: [...merged.values()],
   };
@@ -730,7 +771,7 @@ async function readMarker() {
 
 // ─────────────────────────── 校验 ───────────────────────────
 
-async function check(manifest, pin, files) {
+async function check(manifest, pin, files, proof) {
   const validity = manifestValidity(manifest);
   log(
     `远端：${manifest.tag}（commit ${String(manifest.commit ?? '').slice(0, 7)}，` +
@@ -744,6 +785,20 @@ async function check(manifest, pin, files) {
   }
 
   const problems = [];
+  if (proof) {
+    const receipt = marker.releaseProof;
+    if (
+      receipt?.manifest !== proof.manifest ||
+      marker.commit !== manifest.commit ||
+      typeof receipt?.signature !== 'string' ||
+      !verifyManifestSig(
+        Buffer.from(proof.manifest, 'base64'),
+        receipt.signature,
+        process.env.NINEBIRD_ROOT_PUBKEY_HEX?.trim() || undefined,
+      )
+    )
+      problems.push('安装记录缺少与本次发布匹配的有效签名');
+  }
   for (const expected of files) {
     if (
       !(marker.files ?? []).some(
@@ -905,7 +960,9 @@ async function main() {
   else if (pin) log(`版本：${version}（锚定于 ${PIN}）`);
   else log(`⚠ 没有 ${PIN}，这次按 latest 取；建议锚一份，避免代码与 native 悄悄漂开`);
 
-  const { manifest, localDir } = await loadManifest(version);
+  const { manifest, localDir, proof } = await loadManifest(version, pin);
+  if (writePin && (!proof || !platforms.includes(hostTag)))
+    throw new Error('更新版本锚需要已验签的发布清单和本机平台验证');
   if (!manifest?.tag) throw new Error('manifest 里没有 tag 字段，发布仓格式不对？');
 
   const remoteValidity = manifestValidity(manifest);
@@ -923,19 +980,23 @@ async function main() {
   }
 
   const files = planFiles(manifest, platforms);
+  for (const entry of files) {
+    if (!/^[a-f0-9]{64}$/i.test(entry.sha256 ?? ''))
+      throw new Error(`清单缺少有效哈希：${entry.path}`);
+  }
   if (checkOnly) {
-    const checked = await check(manifest, pin, files);
+    const checked = await check(manifest, pin, files, proof);
     if (checked !== 0 || !doVerify) return checked;
     return (await verifyHost(files, manifest)).code;
   }
   log(`来源：${localDir ?? `${releaseRepo}@${manifest.tag}`}`);
   log(`写入：${root}`);
-  const installedBuildInfo = await install(manifest, files, localDir);
+  const installedBuildInfo = await install(manifest, files, localDir, proof);
 
   // 日期取自候选二进制，验证与安装成功后才允许更新版本锚。
   const hostBuildInfo = dryRun ? undefined : installedBuildInfo;
   const validity = manifestValidity(manifest, hostBuildInfo);
-  if (writePin && !dryRun) await writePinFile(manifest, pin, hostBuildInfo);
+  if (writePin && !dryRun) await writePinFile(manifest, pin, hostBuildInfo, proof);
 
   if (!dryRun && isStale(validity)) {
     const text = validityText(validity) ?? '有效期未知';
