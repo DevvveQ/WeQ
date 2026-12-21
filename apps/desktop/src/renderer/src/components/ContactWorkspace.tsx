@@ -35,6 +35,7 @@ export function ContactWorkspace({
   scrollRequest = 0,
   onTabChange,
   onNavigateAway,
+  onNavigate,
 }: {
   contact: Contact;
   identityBody?: ReactNode;
@@ -43,6 +44,7 @@ export function ContactWorkspace({
   scrollRequest?: number;
   onTabChange?: (tab: ContactWorkspaceTab) => void;
   onNavigateAway: () => void;
+  onNavigate?: (action: () => void) => void;
   children?: ReactNode;
 }) {
   const [localTab, setLocalTab] = useState<ContactWorkspaceTab>('profile');
@@ -80,6 +82,7 @@ export function ContactWorkspace({
         technicalDetails={false}
         fields={fields}
         onSection={select}
+        onNavigateToSpace={onNavigate}
       />
     );
   }
@@ -97,10 +100,13 @@ export function ContactWorkspace({
             'constellation',
             'zodiac',
             'bloodType',
+            'relationshipStatus',
             'region',
             'occupation',
             'school',
             'company',
+            'companyRegion',
+            'companyAddress',
             'description',
             'email',
             'level',
@@ -108,6 +114,8 @@ export function ContactWorkspace({
             'privileges',
             'energy',
             'sports',
+            'qzoneName',
+            'qzoneDescription',
             'botDescription',
             'botFeatures',
           ])}

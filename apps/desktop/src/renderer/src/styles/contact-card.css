@@ -944,3 +944,15 @@ html[data-theme='dark'] .weq-profile-dialog.weq-contact-profile-v2 {
     height: 44px;
   }
 }
+.weq-contact-space-text.is-summary {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-contact-space-text .weq-qzn-emoji {
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: text-bottom;
+}

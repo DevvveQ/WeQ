@@ -28,11 +28,22 @@ function BirthRangeValue({ range, includeYear }: { range: BirthRange; includeYea
   );
 }
 
-export function ContactBirthdayRow({ birth }: { birth: ContactBirth }) {
+export function ContactBirthdayRow({
+  birth,
+  fallback,
+}: {
+  birth: ContactBirth;
+  fallback?: string;
+}) {
   const recorded =
     birth.inference === 'none' ? contactBirthdayText(birth) : formatPartialDate(birth);
   const [firstRange] = birth.ranges;
-  if (!recorded && !firstRange) return <ContactRow label="生日" />;
+  if (!recorded && !firstRange)
+    return (
+      <ContactRow label="生日">
+        {fallback ? <NumericText>{fallback}</NumericText> : null}
+      </ContactRow>
+    );
 
   if (!firstRange) {
     return (

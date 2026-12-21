@@ -32,6 +32,9 @@ vi.mock('@renderer/trpc/client', () => ({
   client: {
     account: {
       getProfile: { query: async () => null },
+      qqActions: {
+        qzoneSpaceProfile: { query: async () => ({ name: '', description: '', personal: {} }) },
+      },
       qqWrite: { memberJoinMethod: { query: preferences.joinMethod } },
       getProfileByUin: { query: vi.fn(async () => null) },
       getCardDisplayNames: {

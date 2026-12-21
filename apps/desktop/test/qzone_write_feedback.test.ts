@@ -39,7 +39,7 @@ const state = vi.hoisted(() => ({
   detail: vi.fn(),
   mediaTypes: vi.fn(),
   homeMetadata: vi.fn(),
-  spaceProfile: vi.fn(() => ({})),
+  spaceProfile: vi.fn(),
   albumPage: vi.fn(),
   albumMedia: vi.fn(),
   guestbook: vi.fn(),
@@ -142,7 +142,6 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getAccountConfig: { useQuery: () => ({ data: { uin: '10001', configId: state.configId } }) },
       qqActions: {
         qzoneHome: { useInfiniteQuery: state.homeQuery },
-        qzoneSpaceProfile: { useQuery: state.spaceProfile },
         qzoneTextPostVisibility: { useQuery: state.postVisibility },
       },
     },
@@ -160,6 +159,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         removeQzonePost: { mutate: state.removePost },
         updateQzoneTextPostVisibility: { mutate: state.updatePostVisibility },
         qzoneOrdinaryShare: { mutate: state.share },
+        qzoneSpaceProfile: { query: state.spaceProfile },
       },
       qzone: {
         uploadImage: { mutate: state.uploadImage },
@@ -277,7 +277,7 @@ beforeEach(() => {
   state.homeQuery.mockReset().mockImplementation(() => ({ data: { pages: state.homePages } }));
   state.homeAccess = { available: true, availabilityPending: false };
   state.homeMetadata.mockReset().mockResolvedValue({ postCount: 1, photoCount: 0 });
-  state.spaceProfile.mockReset().mockReturnValue({});
+  state.spaceProfile.mockReset().mockResolvedValue({ name: '', description: '', personal: {} });
   state.albumPage.mockReset().mockResolvedValue({ albums: [], nextOffset: null, total: 0 });
   state.albumMedia.mockReset().mockResolvedValue({ photos: [], totalInAlbum: 0 });
   state.guestbook.mockReset().mockResolvedValue({ items: [], next: null });
@@ -1517,14 +1517,13 @@ it('主页首次读取失败时显示已读日志，重试期间保留日志', a
 });
 
 it('主页内容统计可直接打开对应栏目，照片复用相册入口', async () => {
-  state.spaceProfile.mockReturnValue({
-    data: {
-      name: '合成空间',
-      description: '守望着天空与大海，和你的回忆。\n这一行较长，窄屏也应该完整显示。',
-      personal: {},
-    },
+  state.spaceProfile.mockResolvedValue({
+    name: '合成空间',
+    description: '守望着天空与大海，和你的回忆。\n这一行较长，窄屏也应该完整显示。',
+    personal: {},
   });
   const view = await mount(false, '主页', { timelineOnly: true });
+  await act(async () => vi.waitFor(() => expect(view.host.textContent).toContain('合成空间')));
   capture(view.host, 'home-stat-navigation', '.weq-qzn-home-overview');
   for (const [label, destination] of [
     ['说说', '说说'],

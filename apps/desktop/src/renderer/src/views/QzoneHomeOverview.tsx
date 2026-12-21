@@ -10,7 +10,8 @@ import { ActionFeedback } from '../components/qq-actions/shared';
 import { useQQAction } from '../components/qq-actions/shared.shared';
 import type { QQWriteBinding } from '../hooks/useQQWriteSession';
 import { useQzoneRequests } from '../hooks/useQzoneRequests';
-import { client, trpc } from '../trpc/client';
+import { useQzoneSpaceProfile } from '../hooks/useQzoneSpaceProfile';
+import { client } from '../trpc/client';
 import { LoadingStatus } from './qzoneShared';
 import { QzonePageContext, type QzoneHomeDestination } from './qzoneShared.shared';
 
@@ -70,10 +71,8 @@ export function QzoneHomeOverview({
   const { active, refresh } = useContext(QzonePageContext);
   const enabled = active && available;
   const [dialog, setDialog] = useState<'personal' | 'edit' | null>(null);
-  const profile = trpc.account.qqActions.qzoneSpaceProfile.useQuery(
-    { ...binding, hostUin },
-    { enabled, retry: false, refetchOnWindowFocus: false },
-  );
+  const profile = useQzoneSpaceProfile(binding, hostUin, enabled);
+  const refetchProfile = profile.refetch;
   const { expectedAccountUin: selfUin, expectedAccountConfigId } = binding;
   const queryKey = useMemo(
     () => ['qzone-home-metadata', { selfUin, expectedAccountConfigId, hostUin }] as const,
@@ -102,8 +101,9 @@ export function QzoneHomeOverview({
     } else if (previousRefresh.current !== refresh) {
       previousRefresh.current = refresh;
       void refetch({ cancelRefetch: false });
+      void refetchProfile({ cancelRefetch: false });
     }
-  }, [enabled, queryClient, queryKey, refresh, refetch]);
+  }, [enabled, queryClient, queryKey, refresh, refetch, refetchProfile]);
   const profileData = profile.data;
   const ownerNick = profileData?.personal.nickname;
   useEffect(() => {
@@ -257,10 +257,7 @@ function EditSpaceProfile({
   onClose: () => void;
 }) {
   const action = useQQAction(`qzone-space-profile:${hostUin}`, 'failure-only');
-  const query = trpc.account.qqActions.qzoneSpaceProfile.useQuery(
-    { ...binding, hostUin },
-    { enabled: false },
-  );
+  const query = useQzoneSpaceProfile(binding, hostUin, false);
   const [draft, setDraft] = useState<{ name: string; description: string } | null>(null);
   const profile = draft ?? query.data;
   return (
