@@ -33,11 +33,12 @@ export interface GroupNoticeEntry {
   images: GroupBulletinImage[];
   readNum?: number;
 }
-function localDate(value: string): string {
-  return timeFormat.formatDateTime(value);
-}
-function dateText(time: number): string {
-  return Number.isFinite(time) && time > 0 ? timeFormat.formatDateTime(time) : '';
+function noticeDate(value: string | number): string {
+  if (typeof value === 'string' && !/^[0-9]+$/.test(value)) {
+    return timeFormat.formatDateTime(value);
+  }
+  const seconds = Number(value);
+  return seconds > 0 ? timeFormat.formatUnixTime(seconds) : '';
 }
 export function decodeGroupBulletinText(text: string): string {
   const textarea = document.createElement('textarea');
@@ -65,11 +66,8 @@ export function mergeGroupNotices(
       publisherAvatar: original?.publisherAvatar,
       text: decodeGroupBulletinText(item.text),
       date:
-        Number.isFinite(item.publishTime) && item.publishTime > 0
-          ? dateText(item.publishTime * 1000)
-          : original
-            ? localDate(original.ctime || original.msgTime)
-            : '',
+        noticeDate(item.publishTime) ||
+        (original ? noticeDate(original.ctime) || noticeDate(original.msgTime) : ''),
       images: item.images,
       readNum: item.readNum,
     });
@@ -83,7 +81,7 @@ export function mergeGroupNotices(
       publisherName: item.publisherName,
       publisherAvatar: item.publisherAvatar,
       text: decodeGroupBulletinText(item.textContent),
-      date: localDate(item.ctime || item.msgTime),
+      date: noticeDate(item.ctime) || noticeDate(item.msgTime),
       images: item.images ?? [],
       readNum: item.readNum,
     });

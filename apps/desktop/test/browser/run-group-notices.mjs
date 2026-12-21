@@ -85,14 +85,59 @@ try {
         );
         assert.equal(await page.locator('.group-bulletin-content b').count(), 0);
         assert.deepEqual(
-          await page.locator('.group-bulletin-date > span').allTextContents(),
-          mode === 'history' ? ['历史记录'] : ['2026/10/19', '20 人已读'],
+          await page.locator('.group-bulletin-date > *').allTextContents(),
+          mode === 'history' ? [] : ['2026-10-19 01:00:00', '20 人已读'],
         );
-        assert.ok(!(await page.locator('.group-bulletin-date').textContent()).includes('·'));
-        const image = page.locator('.avatar img');
+        assert.equal(
+          await page.locator('.group-bulletin-date time.weq-qzn-time').count(),
+          mode === 'history' ? 0 : 1,
+        );
+        assert.equal(await page.getByText('历史记录', { exact: true }).count(), 0);
+        assert.equal(
+          await page.locator('.group-bulletin-date').count(),
+          mode === 'history' ? 0 : 1,
+        );
+        const image = page.locator('.group-bulletin-author .weq-avatar-img');
         await image.evaluate((img) => img.decode());
         assert.ok(await image.evaluate((img) => img.naturalWidth > 0 && img.clientWidth > 0));
         assert.ok(decodeURIComponent(await image.getAttribute('src')).includes('nk=10002'));
+        assert.deepEqual(
+          await page.locator('.group-bulletin-post').evaluate((row) => {
+            const avatar = row.querySelector('.weq-avatar-img').getBoundingClientRect();
+            const nameNode = row.querySelector('.group-bulletin-publisher-name');
+            const name = nameNode.getBoundingClientRect();
+            const metaNode = row.querySelector('.group-bulletin-date');
+            const meta = metaNode?.getBoundingClientRect();
+            const bubble = row.querySelector('.message-content').getBoundingClientRect();
+            const infoBottom = meta?.bottom ?? name.bottom;
+            const avatarCenter = avatar.top + avatar.height / 2;
+            const infoCenter = (name.top + infoBottom) / 2;
+            const nameStyle = getComputedStyle(nameNode);
+            return {
+              avatarSize: [Math.round(avatar.width), Math.round(avatar.height)],
+              avatarBeforeName: avatar.right <= name.left,
+              nameAboveMeta: !meta || name.bottom <= meta.top + 0.5,
+              verticallyCentered: Math.abs(avatarCenter - infoCenter) <= 1,
+              bubbleBelowHeader:
+                Math.abs(avatar.left - bubble.left) < 1 &&
+                avatar.bottom <= bubble.top &&
+                infoBottom <= bubble.top,
+              nameFontSize: nameStyle.fontSize,
+              nameFontWeight: nameStyle.fontWeight,
+              metaFontSize: metaNode ? getComputedStyle(metaNode).fontSize : null,
+            };
+          }),
+          {
+            avatarSize: [34, 34],
+            avatarBeforeName: true,
+            nameAboveMeta: true,
+            verticallyCentered: true,
+            bubbleBelowHeader: true,
+            nameFontSize: '13px',
+            nameFontWeight: '600',
+            metaFontSize: mode === 'history' ? null : '11px',
+          },
+        );
         assert.equal(
           await page
             .locator('.group-bulletin-content p')
@@ -100,8 +145,11 @@ try {
           'pre-wrap',
         );
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await page.getByRole('button', { name: '查看 合成发布者 的名片' }).click();
-        assert.equal(await page.locator('body').getAttribute('data-opened-profile'), '10002');
+        for (const selector of ['.group-bulletin-author', '.group-bulletin-publisher-name']) {
+          await page.evaluate(() => delete document.body.dataset.openedProfile);
+          await page.locator(selector).click();
+          assert.equal(await page.locator('body').getAttribute('data-opened-profile'), '10002');
+        }
         if (output)
           await page.screenshot({ path: resolve(output, `${width}-${theme}-${mode}.png`) });
       }

@@ -14997,41 +14997,12 @@ html[data-theme='dark'] .essence-unknown {
   gap: 10px;
 }
 
-.group-bulletin-item.is-current {
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, var(--weq-bg-elevated));
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 25%, var(--weq-border-subtle));
-}
-
-.group-bulletin-layout {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.group-bulletin-layout .avatar {
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.group-bulletin-main {
-  flex: 1;
-  min-width: 0;
-}
-
 .group-bulletin-header {
   display: flex;
   align-items: baseline;
   gap: 8px;
   margin-bottom: 8px;
   flex-wrap: wrap;
-}
-
-.group-bulletin-publisher-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--weq-fg-primary);
 }
 
 .group-bulletin-date {

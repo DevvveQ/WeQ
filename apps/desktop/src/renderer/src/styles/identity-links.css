@@ -118,18 +118,6 @@
   flex: 0 0 auto;
   gap: 0;
 }
-.group-bulletin-layout:has(> .group-bulletin-author) {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 3px 10px;
-}
-.group-bulletin-author {
-  grid-column: 1 / -1;
-  gap: 10px;
-}
-.group-bulletin-main {
-  grid-column: 2;
-}
 .weq-redbag-detail-item:has(.weq-redbag-claim-person) {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto;
