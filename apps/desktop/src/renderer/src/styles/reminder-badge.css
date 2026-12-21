@@ -81,46 +81,51 @@ html .weq-reminder-overlay:not(button) {
 
 /* 实时「正在输入」使用呼吸灯样式，与静态「曾输入」和「有新互动」圆点区分。 */
 html .weq-reminder-dot.row-unread-typing-live {
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-background) 42%, transparent);
-  animation: weq-reminder-typing-breathe 1.8s ease-in-out infinite;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-background) 55%, transparent);
+  animation: weq-reminder-typing-breathe 1.6s ease-in-out infinite;
 }
 
 html .weq-reminder-dot.row-unread-typing-live[data-tone='muted'] {
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-muted-background) 52%, transparent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-muted-background) 62%, transparent);
   animation-name: weq-reminder-typing-breathe-muted;
 }
 
 @keyframes weq-reminder-typing-breathe {
   0%,
   100% {
-    opacity: 0.72;
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-background) 42%, transparent);
+    opacity: 0.22;
+    transform: scale(0.84);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-background) 20%, transparent);
   }
   50% {
     opacity: 1;
-    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--weq-reminder-background) 0%, transparent);
+    transform: scale(1.06);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--weq-reminder-background) 0%, transparent);
   }
 }
 
 @keyframes weq-reminder-typing-breathe-muted {
   0%,
   100% {
-    opacity: 0.68;
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-muted-background) 52%, transparent);
+    opacity: 0.24;
+    transform: scale(0.84);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--weq-reminder-muted-background) 24%, transparent);
   }
   50% {
     opacity: 1;
-    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--weq-reminder-muted-background) 0%, transparent);
+    transform: scale(1.06);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--weq-reminder-muted-background) 0%, transparent);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   html .weq-reminder-dot.row-unread-typing-live {
     animation: none;
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-reminder-background) 28%, transparent);
+    opacity: 1;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-reminder-background) 32%, transparent);
   }
 
   html .weq-reminder-dot.row-unread-typing-live[data-tone='muted'] {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-reminder-muted-background) 38%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-reminder-muted-background) 42%, transparent);
   }
 }
