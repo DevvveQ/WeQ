@@ -1966,7 +1966,36 @@ describe('MessageSendService.sendText（离线集成）', () => {
     };
     expect(common.serviceType).toBe(2);
     expect(common.businessType).toBe(1);
-    expect(Array.from(common.pbElem)).toEqual([0x08, 0x01]);
+    // 按真机抓包写满 10 个字段：type=1、combo=0（38 00）也显式写出。
+    expect(Buffer.from(common.pbElem).toString('hex')).toBe(
+      '08011200180020002a0032003800400048005000',
+    );
+  });
+
+  it('戳一戳互动表情 pokeId=0、combo=0 时 pbElem 仍显式写满 10 个字段', async () => {
+    const native = fakeNative();
+    const svc = new MessageSendService(native as never, fakeSession(), () => 1);
+    const outcome = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: 'u_friend',
+      elements: [{ kind: 'pokeEmoji', pokeId: 0 }],
+    });
+
+    expect(outcome.ok).toBe(true);
+    const body = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
+      messageBody?: { richText?: { elems?: Record<string, unknown>[] } };
+    };
+    const common = body.messageBody?.richText?.elems?.[0]?.commonElem as {
+      serviceType: number;
+      businessType: number;
+      pbElem?: Uint8Array;
+    };
+    expect(common.serviceType).toBe(2);
+    // businessType 与 pokeId 同步；proto3 缺省 0 不写，解码按 0 处理。
+    expect(common.businessType ?? 0).toBe(0);
+    expect(Buffer.from(common.pbElem ?? []).toString('hex')).toBe(
+      '08001200180020002a0032003800400048005000',
+    );
   });
 
   it('空文本当场报错，不发包', async () => {
