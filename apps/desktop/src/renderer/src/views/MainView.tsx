@@ -7674,10 +7674,10 @@ function MainWorkspace(): ReactElement {
           pushLocateToast({
             tone: 'info',
             durationKind: 'success',
-            title: '未找到该条消息',
+            title: '原消息不在本地或已失效',
             detail: anchor
-              ? '该消息可能已被撤回、删除或未同步。已定位到它附近，可在缺口条上点击拉取。'
-              : '该消息可能已被撤回、删除或未同步，当前也没有可定位的附近消息。',
+              ? '已定位到附近，可在缺口条上点击拉取。'
+              : '当前也没有可定位的附近消息。',
           });
         }
         if (anchor) {
@@ -7737,17 +7737,19 @@ function MainWorkspace(): ReactElement {
         );
         if (exact && scrollToMsgId(timelineRowKey(exact))) return true;
       }
-      const notFound = (): void => {
+      const notFound = (anchored = false): void => {
         pushToast({
           tone: 'info',
           durationKind: 'success',
-          title: '未找到该条消息',
+          title: '原消息不在本地或已失效',
           source: notificationSource({
             kind: 'conversation',
             conversationKind: sel.kind === 'group' ? 'group' : 'c2c',
             conv: sel.id,
           }),
-          detail: '该消息可能已被撤回、删除或未同步。已定位到它附近，可在缺口条上点击拉取。',
+          detail: anchored
+            ? '已定位到附近，可在缺口条上点击拉取。'
+            : '该消息可能已被撤回、删除或未同步。',
         });
       };
       const kind: 'group' | 'c2c' = sel.kind === 'group' ? 'group' : 'c2c';
@@ -7757,15 +7759,35 @@ function MainWorkspace(): ReactElement {
         kind === 'group'
           ? (positive(jumpTarget.seq) ?? positive(jumpTarget.index))
           : (positive(jumpTarget.index) ?? positive(jumpTarget.seq));
-      if (kind === 'c2c' && positive(jumpTarget.clientSeq) && !positive(jumpTarget.index)) {
+      const replyMsgId = positive(jumpTarget.replyMsgId);
+      if (
+        kind === 'c2c' &&
+        !positive(jumpTarget.index) &&
+        (positive(jumpTarget.clientSeq) || replyMsgId)
+      ) {
         try {
           rawSeq =
             (await client.account.resolveReplySeq.query({
+              kind: 'c2c',
               conv: sel.id,
-              clientSeq: String(jumpTarget.clientSeq),
+              clientSeq: positive(jumpTarget.clientSeq),
+              replyMsgId,
               senderUid: jumpTarget.senderUid?.trim() || undefined,
               senderUin: positive(jumpTarget.senderUin),
               sendTime: positive(jumpTarget.sendTime),
+            })) ?? undefined;
+        } catch (error) {
+          console.error('[reply-jump] resolution failed', error);
+          rawSeq = undefined;
+        }
+        if (selectionRef.current !== sel) return false;
+      } else if (kind === 'group' && !rawSeq && replyMsgId) {
+        try {
+          rawSeq =
+            (await client.account.resolveReplySeq.query({
+              kind: 'group',
+              conv: sel.id,
+              replyMsgId,
             })) ?? undefined;
         } catch (error) {
           console.error('[reply-jump] resolution failed', error);
@@ -7821,7 +7843,7 @@ function MainWorkspace(): ReactElement {
           // 在已加载范围内却没有这一行 ⇒ 一条被撤回/删除/从未同步的「空消息」。
           // 不把用户丢回原地：滚到最近的邻居，并挂一条「点击拉取」的缺口条，
           // 同时 Toast 说明原因。
-          notFound();
+          notFound(true);
           jumpTarget.onMissing?.();
           setMissingJumpSeq(targetSeq);
           const anchor = nearestBySeq(current, targetSeq);

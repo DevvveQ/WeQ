@@ -44,6 +44,7 @@ import {
   decodeDress,
   emptyDressTally,
   readMessageSendStatuses,
+  readReplySourcePointer,
   reportRowBatches,
   reportSpeechBatches,
   tallyDressFromTable,
@@ -794,6 +795,16 @@ export class GroupMsgDb {
 
   messageSendStatuses(ids: readonly bigint[]) {
     return readMessageSendStatuses(this.qq, 'group_msg_table', ids);
+  }
+
+  readReplySourcePointer(targetGroupCode: string, replyMsgId: bigint) {
+    return readReplySourcePointer(
+      this.qq,
+      'group_msg_table',
+      '"40027" = ?',
+      targetGroupCode,
+      replyMsgId,
+    );
   }
 
   /**

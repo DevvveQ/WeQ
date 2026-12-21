@@ -529,3 +529,95 @@ it('本地库 c2c 引用缺少 origMsgIndex 与 origClientSeq 时，点击引用
     sendTime: 1796234930,
   });
 });
+
+it('引用所在消息带有效 msgId 时透传 replyMsgId 供行级 40850/40851 兜底', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const jump = vi.fn();
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  act(() => {
+    root.render(
+      h(
+        ReplyJumpContext.Provider,
+        { value: jump },
+        h(QqMessageContent, {
+          msgId: '987654321',
+          sendTimeMs: 1796236349000,
+          elements: [
+            {
+              type: 'reply',
+              data: {
+                origMsgSeq: 117,
+                origMsgIndex: 0,
+                origSenderUid: 'u_me',
+                origMsgTime: 0,
+                origElements: [{ type: 'text', data: { textContent: '被引用原文' } }],
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  });
+  act(() => {
+    host.querySelector<HTMLElement>('.qq-reply-quote')!.click();
+  });
+  expect(jump).toHaveBeenCalledWith(
+    expect.objectContaining({
+      clientSeq: 117,
+      replyMsgId: '987654321',
+    }),
+  );
+});
+
+it('引用三个序号字段都为空但带有效 msgId 时仍可点击并透传 replyMsgId', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const jump = vi.fn();
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  act(() => {
+    root.render(
+      h(
+        ReplyJumpContext.Provider,
+        { value: jump },
+        h(QqMessageContent, {
+          msgId: '987654321',
+          sendTimeMs: 1796236349000,
+          elements: [
+            {
+              type: 'reply',
+              data: {
+                origMsgSeq: 0,
+                origMsgIndex: 0,
+                origClientSeq: 0,
+                origElements: [{ type: 'text', data: { textContent: '缺序号引用' } }],
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  });
+  const quote = host.querySelector<HTMLElement>('.qq-reply-quote')!;
+  expect(quote.getAttribute('role')).toBe('button');
+  act(() => quote.click());
+  expect(jump).toHaveBeenCalledWith({
+    seq: 0,
+    index: 0,
+    clientSeq: undefined,
+    senderUid: undefined,
+    senderUin: undefined,
+    sendTime: undefined,
+    replyMsgId: '987654321',
+  });
+});

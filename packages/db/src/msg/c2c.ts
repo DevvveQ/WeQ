@@ -44,6 +44,7 @@ import {
   decodeDress,
   emptyDressTally,
   readMessageSendStatuses,
+  readReplySourcePointer,
   reportRowBatches,
   reportSpeechBatches,
   tallyDressFromTable,
@@ -837,6 +838,11 @@ export class C2cMsgDb {
     const [first, second] = rows;
     if (!first) return;
     return !second || Number(first[1]) > Number(second[1]) ? toBigint(first[0]) : null;
+  }
+
+  readReplySourcePointer(part: C2cPartition, replyMsgId: bigint) {
+    const { clause, value } = partitionWhere(part);
+    return readReplySourcePointer(this.qq, this.table, clause, value, replyMsgId);
   }
 
   /**

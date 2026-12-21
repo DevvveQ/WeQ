@@ -4580,35 +4580,87 @@ export const accountRouter = router({
 
   resolveReplySeq: procedure
     .input(
-      z.object({
-        conv: z.string().min(1),
-        clientSeq: z.string().regex(/^[1-9]\d*$/),
-        senderUid: z.string().min(1).optional(),
-        senderUin: z
-          .string()
-          .regex(/^[1-9]\d*$/)
-          .optional(),
-        sendTime: z
-          .string()
-          .regex(/^[1-9]\d*$/)
-          .optional(),
-      }),
+      z
+        .object({
+          kind: z.enum(['c2c', 'group']).optional(),
+          conv: z.string().min(1),
+          clientSeq: z
+            .string()
+            .regex(/^[1-9]\d*$/)
+            .optional(),
+          replyMsgId: z
+            .string()
+            .regex(/^[1-9]\d{0,19}$/)
+            .optional(),
+          senderUid: z.string().min(1).optional(),
+          senderUin: z
+            .string()
+            .regex(/^[1-9]\d*$/)
+            .optional(),
+          sendTime: z
+            .string()
+            .regex(/^[1-9]\d*$/)
+            .optional(),
+        })
+        .refine((input) => Boolean(input.clientSeq || input.replyMsgId), {
+          message: 'clientSeq or replyMsgId is required',
+        }),
     )
     .query(async ({ input }) => {
       const services = requireServices();
-      const seq = await services.msgs.resolveC2cReplySeq(
+      const kind = input.kind ?? 'c2c';
+      const replyMsgId = input.replyMsgId ? BigInt(input.replyMsgId) : undefined;
+      if (kind === 'group') {
+        if (!replyMsgId) return null;
+        const pointer = await services.msgs.readReplySourcePointer('group', input.conv, replyMsgId);
+        // 群表 40851 恒为 0，只使用 40850 对应群内 40003。
+        return pointer && pointer.sourceClientSeq > 0n ? pointer.sourceClientSeq.toString() : null;
+      }
+      let pointer: Awaited<ReturnType<typeof services.msgs.readReplySourcePointer>> | undefined;
+      const loadPointer = async () => {
+        if (pointer === undefined) {
+          pointer = replyMsgId
+            ? await services.msgs.readReplySourcePointer('c2c', input.conv, replyMsgId)
+            : null;
+        }
+        return pointer;
+      };
+      let clientSeq = input.clientSeq ? BigInt(input.clientSeq) : undefined;
+      let sendTime = input.sendTime ? BigInt(input.sendTime) : undefined;
+      if (!clientSeq) {
+        const row = await loadPointer();
+        if (row && row.sourceClientSeq > 0n) clientSeq = row.sourceClientSeq;
+        if (!sendTime && row && row.sourceSendTime > 0n) sendTime = row.sourceSendTime;
+      }
+      if (!clientSeq) return null;
+      let seq = await services.msgs.resolveC2cReplySeq(
         input.conv,
-        BigInt(input.clientSeq),
+        clientSeq,
         input.senderUin ? BigInt(input.senderUin) : undefined,
-        input.sendTime ? BigInt(input.sendTime) : undefined,
+        sendTime,
         input.senderUid,
       );
+      if ((seq === null || seq === undefined) && !sendTime && replyMsgId) {
+        const row = await loadPointer();
+        if (row && row.sourceSendTime > 0n) {
+          sendTime = row.sourceSendTime;
+          if (seq === null) {
+            seq = await services.msgs.resolveC2cReplySeq(
+              input.conv,
+              clientSeq,
+              input.senderUin ? BigInt(input.senderUin) : undefined,
+              sendTime,
+              input.senderUid,
+            );
+          }
+        }
+      }
       return seq === undefined
         ? services.gapHistory.resolveReplySeq(
             input.conv,
-            input.clientSeq,
+            clientSeq.toString(),
             input.senderUin,
-            input.sendTime,
+            sendTime?.toString(),
             input.senderUid,
           )
         : (seq?.toString() ?? null);

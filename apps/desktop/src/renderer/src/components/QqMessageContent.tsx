@@ -883,13 +883,16 @@ type LocalReply = { senderName?: string; sendTime?: number | string; onJump?: ()
 function ReplyQuote({
   data,
   sendTimeMs,
+  msgId,
   localReply,
 }: {
   data: Record<string, unknown>;
   sendTimeMs: number;
+  msgId?: string;
   localReply?: LocalReply;
 }) {
   const jumpToSeq = useContext(ReplyJumpContext);
+  const replyMsgId = msgId && /^[1-9]\d{0,19}$/.test(msgId) ? msgId : undefined;
   const origElements = Array.isArray(data.origElements)
     ? (data.origElements as RenderElement[])
     : [];
@@ -916,7 +919,7 @@ function ReplyQuote({
     (typeof v === 'number' || typeof v === 'string') && /^\d+$/.test(String(v)) && BigInt(v) > 0n;
   const canJump = localReply
     ? Boolean(localReply.onJump)
-    : isUsable(seq) || isUsable(index) || isUsable(clientSeq);
+    : isUsable(seq) || isUsable(index) || isUsable(clientSeq) || Boolean(replyMsgId);
 
   function handleJump(event: ReactMouseEvent | ReactKeyboardEvent): void {
     event.preventDefault();
@@ -932,6 +935,7 @@ function ReplyQuote({
         senderUid: typeof data.origSenderUid === 'string' ? data.origSenderUid : undefined,
         senderUin: data.origSenderUin as number | string | undefined,
         sendTime: data.origMsgTime as number | string | undefined,
+        ...(replyMsgId ? { replyMsgId } : {}),
       });
   }
 
@@ -1345,6 +1349,7 @@ function QqMessageContentBody({
         <ReplyQuote
           data={replyElement.data ?? {}}
           sendTimeMs={sendTimeMs}
+          msgId={forwardRecord ? undefined : msgId}
           localReply={forwardRecord?.reply}
         />
         {meaningful.length > 0 ? (

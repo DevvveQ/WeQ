@@ -1492,6 +1492,12 @@ export class MsgService {
     );
   }
 
+  readReplySourcePointer(kind: 'c2c' | 'group', conv: string, replyMsgId: bigint) {
+    return kind === 'group'
+      ? this.session.groupMsgs.readReplySourcePointer(conv, replyMsgId)
+      : this.c2cDbFor(conv).readReplySourcePointer(this.c2cPartition(conv), replyMsgId);
+  }
+
   /** Resolve a reply to a local row, never to its embedded quote snapshot. */
   async resolveLocalReplyOriginal(
     kind: 'group' | 'c2c',

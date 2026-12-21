@@ -21,7 +21,7 @@ const cases = [
   ['im-template/template/chatPane.tsx', '请先补全或取消所选消息缺口'],
   ['im-template/template/chatPane.tsx', '闪照只能发送图片'],
   ['im-template/template/chatPane.tsx', '泡泡消息只能发送视频'],
-  ['views/MainView.tsx', '未找到该条消息'],
+  ['views/MainView.tsx', '原消息不在本地或已失效'],
   ['views/MainView.tsx', '未找到该消息位置'],
   ['views/MainView.tsx', '请撤销最近一次标记'],
   ['views/MainView.tsx', '没有选中的会话'],
