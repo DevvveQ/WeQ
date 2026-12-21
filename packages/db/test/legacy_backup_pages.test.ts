@@ -446,19 +446,22 @@ it('称呼时段先显示近期结果，索引分页和重开都不再访问原�
   };
   const config = { ...opts, senderNameIndexPath: `${opts.dbPath}.names.sqlite` };
   const filter = { senderUid: 'u_speaker', limit: 1 };
+  // CI 与其他测试共享 worker，后台扫描不应依赖默认的 1 秒轮询窗口。
+  const polling = { timeout: 10_000 };
   const initial = new GroupMsgDb(binding, config);
   try {
     expect(await initial.senderNamePeriods(filter)).toMatchObject({ rows: [], indexPending: true });
     await expect
-      .poll(() => initial.senderNamePeriods(filter))
+      .poll(() => initial.senderNamePeriods(filter), polling)
       .toMatchObject({
         rows: [{ name: '新昵称', first: { msgId: '9001', groupCode: '888' } }],
         indexPending: true,
       });
-    expect(openedFullRead).toBe(true);
+    await expect.poll(() => openedFullRead, polling).toBe(true);
+    expect((await initial.senderNamePeriods(filter)).indexPending).toBe(true);
     release();
     await expect
-      .poll(async () => (await initial.senderNamePeriods(filter)).indexPending)
+      .poll(async () => (await initial.senderNamePeriods(filter)).indexPending, polling)
       .toBe(false);
     const before = sourceReads;
     expect((await initial.senderNamePeriods({ ...filter, offset: 1 })).rows).toMatchObject([
@@ -485,7 +488,7 @@ it('称呼时段先显示近期结果，索引分页和重开都不再访问原�
   } finally {
     reopened.close();
   }
-});
+}, 15_000);
 
 it('称呼索引局部更新低于最大行号的补录，并保留其他称呼插入造成的间隔', async () => {
   const { sql, nt, opts } = fixture();
