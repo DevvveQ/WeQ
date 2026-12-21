@@ -218,7 +218,7 @@ it.each([
   expect(source.value.getItem('weq.theme-preference')).toBe('dark');
 });
 
-it.each(['qqnt', 'yunli'])('支持单独保存与还原组件风格 %s', (style) => {
+it.each(['qqnt', 'yunli', 'liuli', 's4u', 'starrail'])('支持单独保存与还原组件风格 %s', (style) => {
   expect(() => validatePreferencePatch({ componentStyle: style })).not.toThrow();
   const target = storage();
   applyWeqClientSettings(target.value, { 'weq.theme-component-style': style });

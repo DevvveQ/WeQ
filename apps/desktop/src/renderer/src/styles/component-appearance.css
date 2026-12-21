@@ -598,13 +598,17 @@ html:where([data-weq-layout='single'])[data-density='compact']
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-/* 窄窗口保留两列，宽窗口四种风格放在一行。 */
+/* 窄窗口保留两列，宽窗口按四列排布，多出的预设自动换行。 */
 .weq-style-options:has(> .weq-style-option:nth-child(4)) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 @container (max-width: 535px) {
   .weq-style-options:has(> .weq-style-option:nth-child(4)) > .weq-style-option {
     grid-column: span 2;
+  }
+  .weq-style-options:has(> .weq-style-option:nth-child(4))
+    > .weq-style-option:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 .weq-style-option {
