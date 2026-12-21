@@ -48,9 +48,18 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
     { uid: 'u_restored', unseenAt: Math.max(1_000, Date.now() - 60_000) },
   ];
   let latestPeerMessage: { uid: string; id: string; atMs: number } | undefined;
+  let keepHistory = true;
   const binding = { expectedAccountUin: '123', expectedAccountConfigId: 'source' };
-  function View({ scope, peer = 'u_current' }: { scope: string; peer?: string }) {
-    badges = useInputBadges(scope, contacts, peer, restored, onSeen);
+  function View({
+    scope,
+    peer = 'u_current',
+    history = keepHistory,
+  }: {
+    scope: string;
+    peer?: string;
+    history?: boolean;
+  }) {
+    badges = useInputBadges(scope, contacts, peer, restored, onSeen, history);
     typing = useQqLiveBusiness(
       binding,
       peer,
@@ -63,8 +72,8 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
     );
     return null;
   }
-  const render = (scope: string, peer = 'u_current') =>
-    act(async () => root.render(createElement(View, { scope, peer })));
+  const render = (scope: string, peer = 'u_current', history = keepHistory) =>
+    act(async () => root.render(createElement(View, { scope, peer, history })));
   const fire = (
     uid: string,
     speaking = false,
@@ -215,6 +224,31 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
     fire('u_current');
     await render('one');
     expect(badges!.conversations.size).toBe(0);
+
+    // 关闭灰条（keepHistory=false）时，不恢复历史红点，实时输入结束即消失
+    restored = [{ uid: 'u_restored_off', unseenAt: Math.max(1_000, Date.now() - 30_000) }];
+    keepHistory = false;
+    await render('three', 'u_current', false);
+    expect(label('u_restored_off')).toBeUndefined();
+    fire('u_live_only', false, INPUT_STATUS_MS);
+    expect(label('u_live_only')).toBe('对方正在输入');
+    advance(INPUT_STATUS_MS + 100);
+    expect(label('u_live_only')).toBeUndefined();
+
+    // 从 keepHistory=true 切到 false 时，立刻清除静态「曾输入」红点但保留实时输入
+    keepHistory = true;
+    await render('four', 'u_current', true);
+    fire('u_static', false, INPUT_STATUS_MS);
+    advance(INPUT_STATUS_MS + 100);
+    expect(label('u_static')).toBe('对方曾输入，尚未收到消息');
+    fire('u_still_typing', false, INPUT_STATUS_MS);
+    expect(label('u_still_typing')).toBe('对方正在输入');
+    keepHistory = false;
+    await render('four', 'u_current', false);
+    expect(label('u_static')).toBeUndefined();
+    expect(label('u_still_typing')).toBe('对方正在输入');
+    advance(INPUT_STATUS_MS + 100);
+    expect(label('u_still_typing')).toBeUndefined();
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();

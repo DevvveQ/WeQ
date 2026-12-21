@@ -47,6 +47,7 @@ export function useInputBadges(
   peer: string,
   restored?: readonly InputStatusBadgeStateWire[],
   onSeen?: (uid: string, at: number) => void,
+  keepHistory = true,
 ) {
   const [pending, setPending] = useState<{ scope: string; entries: Pending }>();
   const [focused, setFocused] = useState(
@@ -78,7 +79,23 @@ export function useInputBadges(
   }, [scope, pending]);
 
   useEffect(() => {
-    if (!scope || !restored || hydratedScopeRef.current === scope) return;
+    if (keepHistory) return;
+    hydratedScopeRef.current = '';
+    setPending((current) => {
+      if (!current) return current;
+      let next = current.entries;
+      for (const [uid, entry] of current.entries) {
+        if (!entry.unseen) continue;
+        if (next === current.entries) next = new Map(current.entries);
+        if (entry.until) next.set(uid, { ...entry, unseen: false });
+        else next.delete(uid);
+      }
+      return next === current.entries ? current : { scope: current.scope, entries: next };
+    });
+  }, [keepHistory]);
+
+  useEffect(() => {
+    if (!scope || !keepHistory || !restored || hydratedScopeRef.current === scope) return;
     hydratedScopeRef.current = scope;
     if (!restored.length) return;
     const seenNow: Array<{ uid: string; at: number }> = [];
@@ -107,7 +124,7 @@ export function useInputBadges(
       return changed ? { scope, entries } : current;
     });
     for (const item of seenNow) reportSeen?.(item.uid, item.at);
-  }, [scope, restored, contacts, viewed, reportSeen]);
+  }, [scope, keepHistory, restored, contacts, viewed, reportSeen]);
 
   useEffect(() => {
     if (!pending) return;
@@ -144,11 +161,11 @@ export function useInputBadges(
       for (const [uid, entry] of pending.entries) {
         if (uid === viewed) continue;
         if (entry.until) labels.set(uid, '对方正在输入');
-        else if (entry.unseen) labels.set(uid, '对方曾输入，尚未收到消息');
+        else if (keepHistory && entry.unseen) labels.set(uid, '对方曾输入，尚未收到消息');
       }
     }
     return labels;
-  }, [scope, pending, viewed]);
+  }, [scope, pending, viewed, keepHistory]);
 
   function record(uid: string, expiresAt: number, stopped = false, recordAtMs?: number) {
     if (!scope || !uid || (!stopped && expiresAt <= Date.now())) return;
@@ -167,7 +184,7 @@ export function useInputBadges(
     const eventAtMs = expiresAt - INPUT_STATUS_MS;
     const seenAtMs = recordAtMs !== undefined && recordAtMs > 0 ? recordAtMs : eventAtMs;
     if (uid === viewed) {
-      reportSeen?.(uid, seenAtMs);
+      if (keepHistory) reportSeen?.(uid, seenAtMs);
       return;
     }
     const seq = contacts.get(uid)?.msgSeq;
@@ -180,7 +197,7 @@ export function useInputBadges(
         atMs: Math.max(previous?.atMs ?? 0, seenAtMs),
         seq,
         until: Math.max(previous?.until ?? 0, expiresAt),
-        unseen: true,
+        unseen: keepHistory,
       });
       if (entries.size > 512) entries.delete(entries.keys().next().value!);
       return { scope, entries };

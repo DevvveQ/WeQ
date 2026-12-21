@@ -13,6 +13,7 @@ export const contactCardSettingsKey = (binding: QQWriteBinding | null) =>
 
 const profileKeys = new Set([
   'contact-profile',
+  'contact-online-person',
   'contact-cloud-name',
   'contact-dress',
   'contact-qqshow',
@@ -20,6 +21,7 @@ const profileKeys = new Set([
   'group-profile',
   'group-profile-name',
   'group-profile-joined-at',
+  'group-member-join-method',
 ]);
 
 const profileProcedures = new Set([
@@ -30,8 +32,14 @@ const profileProcedures = new Set([
   'profileExtras.energy',
   'profileExtras.personalityLabels',
   'profileExtras.sports',
+  'profileExtras.similarity',
   'mutualMark.get',
   'qqWrite.commonRelationships',
+  'qqWrite.friendClue',
+  'qqWrite.memberDetails',
+  'qqActions.qzoneSpaceProfile',
+  'qqActions.groupSelectedTags',
+  'groupMemberPreview',
 ]);
 
 export function configureProfileQueries(client: QueryClient) {
@@ -42,7 +50,7 @@ export function configureProfileQueries(client: QueryClient) {
 
 export function isProfileCacheQuery(key: QueryKey, binding: QQWriteBinding) {
   const [path, target, configId] = key;
-  if (path === 'contact-profile')
+  if (path === 'contact-profile' || path === 'contact-online-person')
     return target === binding.expectedAccountUin && configId === binding.expectedAccountConfigId;
 
   const wireKey = target as { type?: string; input?: QQWriteBinding } | undefined;

@@ -4,6 +4,7 @@ import {
   changePreference,
   preferenceValue,
   useClientPreferences,
+  usePreferenceValue,
 } from '../../lib/clientPreferences';
 import { useMobileWebLayout } from '../../hooks/useMobileWebViewport';
 import { trpc } from '../../trpc/client';
@@ -84,6 +85,7 @@ const groups = [
 export function MessageDisplayOptions() {
   const active = useTabActive();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { enabled: active });
+  const showTypingBadge = usePreferenceValue('showTypingBadge', false);
   useClientPreferences((state) => state.tick);
   const renderGroup = (group: (typeof groups)[number]) => (
     <Row
@@ -155,7 +157,11 @@ export function MessageDisplayOptions() {
         <Row
           settingId="show-input-status-events"
           label="显示私聊输入状态动态"
-          desc="完整模式默认在本地记录对方私聊输入时间（不含内容），此项仅控制私聊聊天流中灰条的显示方式。"
+          desc={
+            showTypingBadge
+              ? '完整模式默认在本地记录对方私聊输入时间（不含内容），控制私聊聊天流中灰条的显示；关闭后「正在输入红点」仅提示实时输入，不再保留「曾输入」静止圆点。'
+              : '完整模式默认在本地记录对方私聊输入时间（不含内容），此项仅控制私聊聊天流中灰条的显示方式。'
+          }
           control={<InputStatusDisplayControl />}
         />
       </Card>

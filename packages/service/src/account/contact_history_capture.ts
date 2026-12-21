@@ -16,10 +16,19 @@ type Capture = {
   collection?: boolean;
   fallback?: boolean;
   complete?: boolean;
+  /** 仅原地保留最新快照供离线回退，不追加 versions 或 content 历史链。 */
+  latestOnly?: boolean;
 };
 /** 接入清单只列只读业务方法；写操作仅通过其内部确认回读留存，不缓存写请求。 */
 export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
   { service: 'qqShow.opts', methods: ['fetchShow'], kind: 'friend', source: 'online' },
+  {
+    service: 'peerDress',
+    methods: ['getUsingDress'],
+    kind: 'friend',
+    source: 'online',
+    latestOnly: true,
+  },
   {
     service: 'profile',
     methods: ['getProfile', 'getProfileByUin', 'getBotProfile', 'getBuddy'],
@@ -91,6 +100,13 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
   },
   {
     service: 'profileExtras',
+    methods: ['sports', 'region', 'similarity'],
+    kind: 'friend',
+    source: 'online',
+    latestOnly: true,
+  },
+  {
+    service: 'profileExtras',
     methods: [
       'signatureHistory',
       'signatureLikes',
@@ -129,6 +145,13 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
     kind: 'friend',
     source: 'online',
     self: true,
+  },
+  {
+    service: 'accountWrite',
+    methods: ['onlinePerson'],
+    kind: 'friend',
+    source: 'online',
+    latestOnly: true,
   },
   {
     service: 'accountWrite',
@@ -232,6 +255,13 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
   },
   {
     service: 'webQuery',
+    methods: ['qzoneSpaceProfile'],
+    kind: 'friend',
+    source: 'online',
+    latestOnly: true,
+  },
+  {
+    service: 'webQuery',
     methods: ['getSelfDress', 'getVipInfo', 'getSpecialCare', 'getQzoneFriendPermissionList'],
     kind: 'friend',
     source: 'online',
@@ -293,6 +323,13 @@ export const CONTACT_HISTORY_CAPTURE: readonly Capture[] = [
     methods: ['getAtAllRemain', 'getTodoList', 'joinValidation'],
     kind: 'group',
     source: 'online',
+  },
+  {
+    service: 'groupModeration',
+    methods: ['getSelectedTags'],
+    kind: 'group',
+    source: 'online',
+    latestOnly: true,
   },
 ];
 
@@ -515,7 +552,7 @@ export function installContactHistoryCapture(
             value,
             at: now,
             completeness: wrapperCompleteness,
-            ...(wrapperLatestOnly ? { latestOnly: true } : {}),
+            ...(spec.latestOnly || wrapperLatestOnly ? { latestOnly: true } : {}),
           });
           observations.push(...fanned);
           if (method === 'nicksByUids' && row) {

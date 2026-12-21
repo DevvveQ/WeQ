@@ -236,7 +236,7 @@ export class InputStatusStore {
     return rows.map((row) => ({ uid: String(row.uid), unseenAt: Number(row.unseen_at) }));
   }
 
-  observe(event: InputEvent, now: number): void {
+  observe(event: InputEvent, now: number, recordBadge = true): void {
     if (event.stopped) {
       const state = this.peers.get(event.uid);
       if (state && event.expiresAt >= state.lastEventAt) {
@@ -366,7 +366,7 @@ export class InputStatusStore {
       };
     }
 
-    if (!(eventAtMs > 0 && eventAtMs <= state.lastMessageAt)) {
+    if (recordBadge && !(eventAtMs > 0 && eventAtMs <= state.lastMessageAt)) {
       db.prepare(
         `INSERT INTO badge_state(uid, unseen_at, seen_at) VALUES(?, ?, 0)
          ON CONFLICT(uid) DO UPDATE SET unseen_at = MAX(unseen_at, excluded.unseen_at)`,

@@ -2632,10 +2632,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           const at = Date.now();
           for (const { groupCode, directory } of groups)
             dbEventBus.emit('group-info-changed', { at, groupCode, directory });
+          const clientPrefs = userConfig.getSharedPreference('client');
+          const recordBadge =
+            clientPrefs.showTypingBadge === true &&
+            (clientPrefs.showInputStatusEvents === 'unsent' ||
+              clientPrefs.showInputStatusEvents === 'all');
           for (const event of business) {
             if (event.kind !== 'input-status') continue;
             try {
-              this.services?.inputStatus.observe(event, at);
+              this.services?.inputStatus.observe(event, at, recordBadge);
             } catch (error) {
               console.warn('[input-status] 无法处理输入状态', error);
             }

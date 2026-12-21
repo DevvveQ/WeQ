@@ -243,3 +243,26 @@ it('记录新段前的最新来讯时间与 random 标识，并跳过早于该�
     stopped: true,
   });
 });
+
+it('recordBadge 为 false 时仍记录历史段但不写 badge_state', () => {
+  const peer = 'u_no_badge';
+  const event: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid: peer,
+    speaking: false,
+    expiresAt: 20_000 + INPUT_STATUS_MS,
+  };
+  store.observe(event, 20_000, false);
+  expect(event.recorded).toBe(true);
+  expect(store.listInRange(peer, 0, 50_000)).toHaveLength(1);
+  expect(store.unseenBadges()).toEqual([]);
+
+  const enabled: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid: peer,
+    speaking: false,
+    expiresAt: 60_000 + INPUT_STATUS_MS,
+  };
+  store.observe(enabled, 60_000, true);
+  expect(store.unseenBadges()).toEqual([{ uid: peer, unseenAt: 60_000 }]);
+});

@@ -4724,17 +4724,25 @@ function ChatPaneContent({
   /**
    * 随机表情面板「发送」：把「faceId + 目录三件套 + innerId」编成一枚 face 元素
    * token（superSticker.resultId = innerId），同样走 `extraTokens` 单独成一条消息。
-   * 收端/乐观渲染都会播 `lottie/<faceId>_<innerId>.json` 那个结果片段。
+   * 收端/乐观渲染会播 `lottie/<faceId>_<innerId>.json` 那个结果片段；但新版本协议
+   * 服务器端不再接受指定随机结果，发送后提示用户结果可能无效。
    */
   async function sendRandomFace(draft: RandomFaceDraft) {
     setEmojiOpen(false);
     setPendingQuote(null);
-    await submitMessage({
+    const sent = await submitMessage({
       extraTokens: [randomFaceToken(draft)],
       text: '',
       keepBody: true,
       omitQuote: true,
     });
+    if (sent) {
+      pushToast({
+        tone: 'warning',
+        title: '随机可能无效',
+        summary: '新版本协议服务器端不再接受指定随机结果',
+      });
+    }
   }
 
   /**

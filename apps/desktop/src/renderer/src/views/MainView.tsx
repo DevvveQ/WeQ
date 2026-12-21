@@ -11204,13 +11204,14 @@ function MainWorkspace(): ReactElement {
     foregroundConversation:
       messagesTabActive && !settingsOpen && !dressUpOpen ? selectedUid : undefined,
   });
+  const keepInputBadgeHistory = showTypingBadge && showInputStatusEvents !== 'off';
   const unseenInputBadgesQuery = trpc.account.inputStatus.unseenBadges.useQuery(
     {
       expectedAccountUin: pinSession.binding?.expectedAccountUin ?? '',
       expectedAccountConfigId: pinSession.binding?.expectedAccountConfigId ?? '',
     },
     {
-      enabled: Boolean(showTypingBadge && pinSession.binding),
+      enabled: Boolean(keepInputBadgeHistory && pinSession.binding),
       staleTime: 0,
       cacheTime: 0,
       refetchOnMount: 'always',
@@ -11237,12 +11238,13 @@ function MainWorkspace(): ReactElement {
     viewedDirectUid,
     unseenInputBadgesQuery.data,
     markInputStatusSeen,
+    keepInputBadgeHistory,
   );
   useEffect(() => {
-    if (!showTypingBadge && inputBadges.focused && viewedDirectUid.startsWith('u_')) {
+    if (!keepInputBadgeHistory && inputBadges.focused && viewedDirectUid.startsWith('u_')) {
       markInputStatusSeen(viewedDirectUid, Date.now());
     }
-  }, [showTypingBadge, inputBadges.focused, viewedDirectUid, markInputStatusSeen]);
+  }, [keepInputBadgeHistory, inputBadges.focused, viewedDirectUid, markInputStatusSeen]);
   const viewedConversationKey =
     inputBadges.focused &&
     messagesTabActive &&
