@@ -327,7 +327,6 @@ test('重复启动等候开发版就绪，每次请求只在当前会话新开�
   const options = {
     repo,
     args: ['--', '--enable-dress-tools'],
-    unused: silent,
     dependencies: () => {
       prepares++;
     },

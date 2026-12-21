@@ -13,7 +13,7 @@ import {
   prepareNetwork,
   ProcessLockBusy,
 } from './dev-prepare.mjs';
-import { assertNativeUnused, nativePlatform, prepareNative } from './dev-native.mjs';
+import { nativePlatform, prepareNative } from './dev-native.mjs';
 import { runCommand, startupLog } from './dev-process.mjs';
 import { openRunningDevelopmentWindow } from './dev-window.mjs';
 
@@ -67,7 +67,6 @@ export async function startDevelopment({
   native = prepareNative,
   network = prepareNetwork,
   bot = prepareBot,
-  unused = assertNativeUnused,
   launch = async (args, environment, executable) => {
     const { launchDevElectron } = await import('./prepare-dev-electron.mjs');
     return launchDevElectron(['--', ...args], environment, executable);
@@ -93,8 +92,6 @@ export async function startDevelopment({
   delete childEnv.ELECTRON_OVERRIDE_DIST_PATH;
   const options = { env: childEnv, log, run };
   const started = performance.now();
-  // 在依赖安装与任何替换前检查当前仓库，避免维护仍在使用的开发环境。
-  await unused(repo, options);
   await dependencies(repo, options);
   const executable = await electron(repo, options);
   const nativeResult = await native(repo, config.native, options);

@@ -561,6 +561,59 @@ opt-level = 3
   assert.doesNotMatch(release.stderr, /incremental=|lto=off/);
 });
 
+test('local native 被占用时可复用当前构建，源码变化则仅在旧构建可用时继续', async (t) => {
+  const { root, source, platform } = await sourceFixture(t);
+  await fill(root, platform, 'old');
+  const old = await marker(root, platform, {
+    localBuild: {
+      sourceFingerprint: await nativeSourceFingerprint(source),
+      platform: platform.key,
+      profile: 'weq-dev',
+    },
+  });
+  const record = join(root, 'native/.installed.json');
+  await writeJson(record, old);
+  const busy = new Error('native in use');
+  let occupancyChecks = 0;
+  let verifications = 0;
+  const prepare = () =>
+    prepareNative(
+      root,
+      { mode: 'local', source, jobs: 2 },
+      {
+        platform,
+        log: silent,
+        async unused() {
+          occupancyChecks++;
+          throw busy;
+        },
+        async verify(bundle, repo, flags) {
+          assert.equal(bundle, root);
+          assert.equal(repo, root);
+          assert.equal(flags.local, true);
+          verifications++;
+        },
+        run: async (command, args, options) => {
+          assert.equal(command, 'git', '占用时不编译');
+          return runCommand(command, args, options);
+        },
+      },
+    );
+
+  assert.equal(await prepare(), undefined);
+  assert.equal(occupancyChecks, 0);
+  await writeFile(join(source, 'src/lib.rs'), 'changed while native is in use');
+  assert.deepEqual(await prepare(), { fallback: true });
+  assert.equal(occupancyChecks, 1);
+  assert.equal(verifications, 2);
+  assert.deepEqual(await readJson(record), old);
+  assert.equal(await bundleMatches(root, old, platform), true);
+
+  await writeFile(join(root, nativeFiles(platform)[0]), 'broken');
+  await assert.rejects(prepare(), (error) => error === busy);
+  assert.equal(verifications, 2);
+});
+
 test('local 编译失败复用通过校验的现有构建，不改来源记录，下次启动仍重试编译', async (t) => {
   for (const local of [false, true]) {
     const { root, source, directory, platform } = await sourceFixture(t);
