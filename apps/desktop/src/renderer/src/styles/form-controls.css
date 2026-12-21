@@ -199,7 +199,7 @@ html:root[data-theme][data-component-style] body
   :is(
     input,
     select,
-    .weq-select-trigger,
+    .weq-select-trigger:where(:not(.weq-directory-menu-button)),
     textarea:where(:not(.voice-tts-input, .weq-help-bug-textarea, .weq-group-bug-textarea)),
     .weq-input,
     .weq-set-input,
