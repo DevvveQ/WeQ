@@ -338,7 +338,6 @@ html[data-component-style='starrail'][data-theme]
   body
   :is(.search-box, .weq-input, .weq-set-input, .weq-collection-search):focus-within {
   border-color: var(--weq-accent-ink);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
 }
 
 html[data-component-style='starrail'][data-theme] body .search-box input {
@@ -837,8 +836,16 @@ html[data-component-style='starrail'][data-theme]
     .weq-set-text-field textarea
   ):focus {
   border-color: var(--weq-accent-ink);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
   outline: none;
+}
+
+html[data-component-style='starrail'][data-theme][data-weq-input-modality='keyboard']
+  body
+  :is(.search-box, .weq-input, .weq-set-input, .weq-collection-search):focus-within,
+html[data-component-style='starrail'][data-theme][data-weq-input-modality='keyboard']
+  body
+  :is(.weq-set-select, .weq-select-trigger, .form-field input, .weq-set-text-field textarea):focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
 }
 
 html[data-component-style='starrail'][data-theme]
