@@ -138,6 +138,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         }),
       },
       signerStatus: { useQuery: () => ({ data: undefined }) },
+      restartQq: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
     },
   },
 }));

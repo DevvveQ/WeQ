@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
-import type { Platform, QqSigningMode } from '@weq/platform';
+import { QqRuntimeModulesMissingError, type Platform, type QqSigningMode } from '@weq/platform';
 import type { AccountConfig, AccountConfigService } from '../src/account/user_config';
 import { createCachedAttachHook, type AttachHook } from '../src/bootstrap/attach';
 import { AccountMonitorService } from '../src/account/monitor';
@@ -303,6 +303,7 @@ describe('account monitor authorization and SSO readiness', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(f.monitor.credentialsPending).toBe(false);
     expect(f.monitor.credentialIssue).toEqual({
+      kind: 'authorization-repair',
       title: '长期授权需要修复',
       message: '长期授权需要修复：权限助手接口已更新，请修复后重试。',
     });
@@ -1097,6 +1098,43 @@ describe('account monitor closed-session isolation', () => {
       expect(tickets.rkeys).toHaveBeenCalledTimes(2);
       expect(tickets.clientKey).toHaveBeenCalledTimes(1);
       expect(tickets.dress).toHaveBeenCalledTimes(1);
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('旧 QQ 进程因热更新删除映射模块时停止空转重试，重启换 PID 后自动恢复', async () => {
+    const f = fixture(true);
+    const prepare = vi.fn(async (pid: number) => {
+      if (pid === 42) {
+        const root = '/fixture/qq';
+        throw new QqRuntimeModulesMissingError(
+          `${root}/versions/7.0.5-55173/QQUpdate.app/Contents/Resources/app/wrapper.node`,
+        );
+      }
+    });
+    f.platform.prepareQqRuntimeModules = prepare;
+    f.monitor.start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare).toHaveBeenCalledWith(42);
+      expect(f.monitor.credentialsPending).toBe(false);
+      expect(f.monitor.credentialIssue).toMatchObject({
+        kind: 'qq-restart-required',
+        title: 'QQ 运行模块已失效',
+      });
+
+      // 同一旧 PID 仍在运行：多轮 pidPoll 与退避窗口都不应重复探测已删除模块。
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(prepare).toHaveBeenCalledTimes(1);
+
+      // QQ 重启为新 PID：自动清除提示并重新登记会话。
+      f.setPid(99);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(prepare).toHaveBeenCalledWith(99);
+      expect(f.monitor.credentialIssue).toBeNull();
+      expect(f.nt.setSsoSession).toHaveBeenCalled();
     } finally {
       f.monitor.stop();
     }

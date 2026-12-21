@@ -301,6 +301,18 @@ describe('受限原因按实际能力判定', () => {
       }),
     ).toEqual([{ code: 'authorization', title: issue.title, guidance: issue.message }]);
   });
+  it('QQ 热更新删掉旧模块需重启时映射为 qq-restart，不误标为待提权', () => {
+    const issue = {
+      kind: 'qq-restart-required' as const,
+      title: 'QQ 需要重启以完成更新',
+      message: 'QQ 已在后台更新至 7.0.6-55723，请重启 QQ 后重试。',
+    };
+    expect(
+      restrictionReasons({
+        access: { ...ready, ssoReady: false, credentialsPending: false, credentialsIssue: issue },
+      }),
+    ).toEqual([{ code: 'qq-restart', title: issue.title, guidance: issue.message }]);
+  });
 });
 
 let cleanup = () => {};

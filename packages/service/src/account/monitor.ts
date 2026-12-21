@@ -24,7 +24,7 @@
 import { createHash } from 'node:crypto';
 import type { AccountSession } from '@weq/account';
 import type { SessionMaterial } from '@weq/native';
-import type { Platform } from '@weq/platform';
+import { QqRuntimeModulesMissingError, type Platform } from '@weq/platform';
 import { getGroupJoinEffects } from '@weqbot/protocol';
 import type { AccountConfig, AccountConfigService, ClientKey, DownloadRkey } from './user_config';
 import { rkeyExpiryMs } from './user_config';
@@ -109,6 +109,7 @@ export class AccountMonitorService {
     failures: number;
     nextAt: number;
     cancelled: boolean;
+    pausedUntilRestart?: boolean;
     credentialsPending: boolean;
   } | null = null;
   /** 需要用户处理的凭据问题（目前是长期授权助手需要修复）；不阻塞在线状态轮询。 */
@@ -470,16 +471,22 @@ export class AccountMonitorService {
         } catch (error) {
           if (!this.isCurrent(generation, pid)) return;
           this.deferHarvest(pid, error);
-          this.logger.warn('re-attach after pid change failed (non-fatal)', {
-            event: 'reattach-failed',
-            pid,
-            ...logErrorContext(error),
-          });
+          if (!(error instanceof QqRuntimeModulesMissingError)) {
+            this.logger.warn('re-attach after pid change failed (non-fatal)', {
+              event: 'reattach-failed',
+              pid,
+              ...logErrorContext(error),
+            });
+          }
         }
       }
     }
 
     if (!this.isCurrent(generation, pid)) return;
+    if (this.harvestRetry?.pid === pid && this.harvestRetry.pausedUntilRestart) {
+      this.schedulePidPoll(PID_POLL_MS);
+      return;
+    }
     void this.tryPtLoginCredentials(pid, generation);
     await this.harvestIfStale(pid, generation);
     void this.preloadWebSkey(pid, generation);
@@ -771,7 +778,11 @@ export class AccountMonitorService {
   ): Promise<void> {
     if (!this.isCurrent(generation, pid) || !this.shouldAutoAttach()) return;
     const retry = this.harvestRetry;
-    if (retry?.pid === pid && (retry.cancelled || Date.now() < retry.nextAt)) return;
+    if (
+      retry?.pid === pid &&
+      (retry.cancelled || retry.pausedUntilRestart || Date.now() < retry.nextAt)
+    )
+      return;
     let credentialsReady = false;
     try {
       await this.ensureAttached(pid, generation);
@@ -838,6 +849,7 @@ export class AccountMonitorService {
     } catch (error) {
       if (!this.isCurrent(generation, pid)) return;
       this.deferHarvest(pid, error, !credentialsReady);
+      if (error instanceof QqRuntimeModulesMissingError) return;
       if (error instanceof Error && error.message.startsWith(IDENTITY_INCOMPLETE_SENTINEL)) {
         this.logger.warn('background harvest skipped: session identity incomplete', {
           event: 'harvest-identity-incomplete',
@@ -898,11 +910,27 @@ export class AccountMonitorService {
   private deferHarvest(pid: number, error: unknown, credentialsPending = true): void {
     const failures = (this.harvestRetry?.pid === pid ? this.harvestRetry.failures : 0) + 1;
     const repair = error instanceof CredentialRepairRequiredError;
+    const restartRequired = error instanceof QqRuntimeModulesMissingError;
     if (error instanceof DebugReadUnavailableError) credentialsPending = false;
     if (repair) {
       // 助手存在但需要修复：保留后台重试（修复后能自动恢复），但不再把界面
       // 挂在“正在启用 QQ 在线能力”上，直接把可操作原因交给「在线能力受限」详情。
-      this.credentialIssueState = { title: '长期授权需要修复', message: error.message };
+      this.credentialIssueState = {
+        kind: 'authorization-repair',
+        title: '长期授权需要修复',
+        message: error.message,
+      };
+      credentialsPending = false;
+    } else if (restartRequired) {
+      // 旧版本模块已被热更新清理：同一 PID 继续重试不可能恢复，等 QQ 重启换新 PID。
+      this.credentialIssueState = {
+        kind: 'qq-restart-required',
+        title:
+          error.issue.kind === 'hot-update-restart-required'
+            ? 'QQ 需要重启以完成更新'
+            : 'QQ 运行模块已失效',
+        message: error.message,
+      };
       credentialsPending = false;
     }
     const cancelled =
@@ -914,8 +942,9 @@ export class AccountMonitorService {
     this.harvestRetry = {
       pid,
       failures,
-      nextAt: Date.now() + delayMs,
+      nextAt: restartRequired ? Number.POSITIVE_INFINITY : Date.now() + delayMs,
       cancelled,
+      pausedUntilRestart: restartRequired,
       credentialsPending,
     };
     if (repair) {
@@ -924,6 +953,17 @@ export class AccountMonitorService {
         pid,
         failures,
         retryAt: this.harvestRetry.nextAt,
+        errorMessage: error.message,
+      });
+      return;
+    }
+    if (restartRequired) {
+      this.logger.warn('background harvest paused: QQ restart required after module removal', {
+        event: 'harvest-qq-restart-required',
+        pid,
+        kind: error.issue.kind,
+        runningVersion: error.issue.runningVersion,
+        installedVersion: error.issue.installedVersion,
         errorMessage: error.message,
       });
       return;
@@ -941,7 +981,11 @@ export class AccountMonitorService {
     if (!this.isCurrent(generation, pid) || !this.shouldAutoAttach()) return;
     const rec = this.accountConfig.getRecord();
     const retry = this.harvestRetry;
-    if (retry?.pid === pid && (retry.cancelled || Date.now() < retry.nextAt)) return;
+    if (
+      retry?.pid === pid &&
+      (retry.cancelled || retry.pausedUntilRestart || Date.now() < retry.nextAt)
+    )
+      return;
     const stored = rec?.session;
     // 在线票据尚未过期，也不代表当前 QQ 进程的 SSO 凭据与身份已经可用。
     if (!rec?.uid || !rec.guid || stored?.pid !== pid || !isCompleteSessionMaterial(stored)) {

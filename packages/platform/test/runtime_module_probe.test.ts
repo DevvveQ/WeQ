@@ -1,8 +1,12 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
   createQqRuntimeModuleProbe,
   parseQqRuntimeModules,
 } from '../src/darwin/runtime_module_probe';
+import { QqRuntimeModulesMissingError } from '../src/runtime_modules';
 
 const row = (pid: number, paths: string[]) =>
   `p${pid}\0${paths.map((path) => `ftxt\0n${path}\0`).join('')}\n`;
@@ -29,6 +33,66 @@ it('其他 PID、竞争版本、不完整或无法 canonicalize 的映射不混�
       throw new Error('missing image');
     }),
   ).toThrow('missing image');
+});
+
+it('映射路径因热更新失效（ENOENT）时返回结构化错误，不透传裸 ENOENT', () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-qq-hotupdate-'));
+  try {
+    mkdirSync(join(root, 'versions'), { recursive: true });
+    writeFileSync(
+      join(root, 'versions', 'config.json'),
+      JSON.stringify({ prevVersion: '7.0.5-55173', curVersion: '7.0.6-55723' }),
+    );
+    const oldWrapper = join(
+      root,
+      'versions',
+      '7.0.5-55173',
+      'QQUpdate.app',
+      'Contents',
+      'Resources',
+      'app',
+      'wrapper.node',
+    );
+    const oldMajor = oldWrapper.replace('wrapper.node', 'major.node');
+    const missing = () => {
+      const err = new Error(
+        `ENOENT: no such file or directory, lstat '${oldWrapper}'`,
+      ) as NodeJS.ErrnoException;
+      err.code = 'ENOENT';
+      throw err;
+    };
+    let caught: unknown;
+    try {
+      parseQqRuntimeModules(row(42, [oldWrapper, oldMajor]), 42, missing, () => root);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(QqRuntimeModulesMissingError);
+    expect((caught as QqRuntimeModulesMissingError).issue).toEqual({
+      kind: 'hot-update-restart-required',
+      mappedPath: oldWrapper,
+      runningVersion: '7.0.5-55173',
+      installedVersion: '7.0.6-55723',
+    });
+    expect((caught as Error).message).toContain('7.0.6-55723');
+    expect((caught as Error).message).toContain('7.0.5-55173');
+
+    let withoutConfig: unknown;
+    try {
+      parseQqRuntimeModules(row(42, [oldWrapper, oldMajor]), 42, missing, () => null);
+    } catch (error) {
+      withoutConfig = error;
+    }
+    expect(withoutConfig).toBeInstanceOf(QqRuntimeModulesMissingError);
+    expect((withoutConfig as QqRuntimeModulesMissingError).issue).toEqual({
+      kind: 'mapped-module-missing',
+      mappedPath: oldWrapper,
+      runningVersion: '7.0.5-55173',
+      installedVersion: null,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it('合并同 PID 在途探测，完成或失败后可重新查询', async () => {

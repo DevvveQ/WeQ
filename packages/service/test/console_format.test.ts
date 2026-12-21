@@ -209,6 +209,21 @@ describe('终端可读排版', () => {
     expect(line).not.toContain('fn6');
     expect(line).toContain('更多堆栈见日志文件');
   });
+  it('code 与 errorCode 相同时只打印一次错误码', () => {
+    const line = formatConsoleRecord(
+      'error',
+      '请求未完成',
+      {
+        scope: 'trpc',
+        event: 'request-failed',
+        path: 'bootstrap.signerStatus',
+        code: 'INTERNAL_SERVER_ERROR',
+        errorCode: 'INTERNAL_SERVER_ERROR',
+      },
+      options,
+    );
+    expect(line.match(/错误码 INTERNAL_SERVER_ERROR/g)).toHaveLength(1);
+  });
   it('DEBUG 显示短关联和有界对象摘要，嵌套 Error 保留诊断，凭据仍不展示', () => {
     const context = projectConsoleContext({
       scope: 'startup',
