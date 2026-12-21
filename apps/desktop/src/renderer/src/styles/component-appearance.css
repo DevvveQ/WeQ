@@ -112,7 +112,8 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
       .weq-profile-data-action,
       .weq-profile-section-action,
-      .weq-group-text-action
+      .weq-group-text-action,
+      .notice-avatar-button
     )
   ) {
   border-radius: var(--weq-control-radius, var(--weq-skin-radius));
@@ -148,7 +149,8 @@ html[data-component-style][data-theme]:not([data-component-style='classic']) bod
       html:is([data-component-style='qqnt'], [data-component-style='yunli']) button,
       .weq-profile-data-action,
       .weq-profile-section-action,
-      .weq-group-text-action
+      .weq-group-text-action,
+      .notice-avatar-button
     )
   ) {
   border-style: solid;
@@ -180,7 +182,8 @@ html[data-component-style][data-theme]:not([data-component-style='classic'])
       .weq-set-btn-danger,
       .weq-set-btn-del,
       .weq-set-iconbtn-danger,
-      .weq-qq-inline-keyboard-link
+      .weq-qq-inline-keyboard-link,
+      .notice-avatar-button
     )
   ) {
   border-color: var(--weq-skin-border);

@@ -236,7 +236,7 @@ html:root[data-theme][data-component-style] body
       [type='color'],
       [type='file'],
       [type='hidden'],
-      [type='button'],
+      [type='button']:not(.weq-select-trigger),
       [type='submit'],
       [type='reset'],
       [type='image']
