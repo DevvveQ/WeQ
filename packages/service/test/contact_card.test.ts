@@ -81,6 +81,9 @@ describe('联系人名片偏好', () => {
       'remark',
       'signature',
     ]);
+    expect(
+      value.order.slice(value.order.indexOf('birthday'), value.order.indexOf('occupation')),
+    ).toEqual(['birthday', 'constellation', 'zodiac', 'bloodType', 'region', 'school']);
     expect(value.groupOrder.slice(0, 4)).toEqual([
       'leftGroup',
       'groupNickname',
