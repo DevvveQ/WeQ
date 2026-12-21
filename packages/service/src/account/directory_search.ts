@@ -78,15 +78,24 @@ async function groupDetails(session: AccountSession, codes: string[]) {
   return out;
 }
 
+function compareBigintDesc(a: bigint, b: bigint): number {
+  return a === b ? 0 : b > a ? 1 : -1;
+}
+
 async function recentConversationEvidence(session: AccountSession, uids: string[]) {
   if (!session.recentContacts.getByTargetUids) return null;
-  const rows = new Map<string, { notifyLevel: number; chatType?: string | number }>();
+  const rows = new Map<
+    string,
+    { notifyLevel: number; chatType?: string | number; sendTime?: bigint }
+  >();
   const unique = [...new Set(uids.filter(Boolean))];
   for (let offset = 0; offset < unique.length; offset += 300)
     for (const row of await session.recentContacts.getByTargetUids(
       unique.slice(offset, offset + 300),
-    ))
-      rows.set(row.targetUid, row);
+    )) {
+      const prev = rows.get(row.targetUid);
+      if (!prev || (row.sendTime ?? 0n) > (prev.sendTime ?? 0n)) rows.set(row.targetUid, row);
+    }
   return rows;
 }
 
@@ -94,7 +103,10 @@ async function recentConversationEvidence(session: AccountSession, uids: string[
 function conversationViewForIdentity(
   id: string,
   current: ReadonlySet<string>,
-  recent: ReadonlyMap<string, { notifyLevel: number; chatType?: string | number }> | null,
+  recent: ReadonlyMap<
+    string,
+    { notifyLevel: number; chatType?: string | number; sendTime?: bigint }
+  > | null,
   hidden: ReadonlySet<string>,
   deleted: ReadonlySet<string>,
   groups?: ReadonlyMap<string, { notifyLevel: number }>,
@@ -147,6 +159,19 @@ export async function searchContacts(
   const hiddenContacts = hidden.filter((row) =>
     isContactConversation(toChatTypeNumber(row.chatType) ?? 0),
   );
+  const currentIds = new Set(direct.map((row) => row.targetUid));
+  const buddyByUid = new Map(buddies.map((row) => [row.uid, row]));
+  const buddyByUin = new Map(buddies.map((row) => [row.uin.toString(), row]));
+  // 补齐仅通过资料缓存或群名片命中的好友会话证据（活跃性与最后消息时间），供同分排序对齐 NTQQ。
+  const nonDirectFriendUids: string[] = [];
+  for (const row of cached) {
+    const buddy = buddyByUid.get(row.uid) ?? buddyByUin.get(validUin(row.uin));
+    if (buddy && !currentIds.has(buddy.uid)) nonDirectFriendUids.push(buddy.uid);
+  }
+  for (const row of members.items) {
+    const buddy = buddyByUid.get(row.uid) ?? buddyByUin.get(validUin(row.uin));
+    if (buddy && !currentIds.has(buddy.uid)) nonDirectFriendUids.push(buddy.uid);
+  }
   const [details, people, recent] = await Promise.all([
     groupDetails(
       session,
@@ -158,12 +183,12 @@ export async function searchContacts(
       ...hiddenContacts.map((row) => row.targetUid),
       ...members.items.map((row) => row.uid),
     ]),
-    recentConversationEvidence(
-      session,
-      [...historical, ...hiddenContacts].map((row) => row.targetUid),
-    ),
+    recentConversationEvidence(session, [
+      ...historical.map((row) => row.targetUid),
+      ...hiddenContacts.map((row) => row.targetUid),
+      ...nonDirectFriendUids,
+    ]),
   ]);
-  const currentIds = new Set(direct.map((row) => row.targetUid));
   const hiddenIds = new Set(
     hiddenContacts
       .filter((row) => toChatTypeNumber(row.chatType) === ChatType.KCHATTYPEC2C)
@@ -175,8 +200,19 @@ export async function searchContacts(
       .map((row) => row.targetUid),
   );
   const profileByUid = new Map(people.map((row) => [row.uid, row]));
-  const buddyByUid = new Map(buddies.map((row) => [row.uid, row]));
-  const buddyByUin = new Map(buddies.map((row) => [row.uin.toString(), row]));
+  const cachedIntimacyByUid = new Map<string, number>();
+  for (const row of cached) {
+    const score = row.intimacyScore ?? 0;
+    if (Number.isFinite(score) && score > (cachedIntimacyByUid.get(row.uid) ?? 0))
+      cachedIntimacyByUid.set(row.uid, score);
+  }
+  const lastMsgTimeByUid = new Map<string, bigint>();
+  const recordLastMsgTime = (uid: string, time?: bigint) => {
+    if (!uid || time === undefined || time <= 0n) return;
+    if (time > (lastMsgTimeByUid.get(uid) ?? 0n)) lastMsgTimeByUid.set(uid, time);
+  };
+  for (const row of direct) recordLastMsgTime(row.targetUid, row.sendTime);
+  if (recent) for (const [uid, row] of recent) recordLastMsgTime(uid, row.sendTime);
   const groupNames = new Map(
     details.map((row) => [row.groupCode.toString(), row.groupName || row.remark]),
   );
@@ -249,6 +285,7 @@ export async function searchContacts(
     if (uin) uinByUid.set(row.uid, uin);
   }
   const merged = new Map<string, ContactSearchHit>();
+  const lastMsgTimeByKey = new Map<string, bigint>();
   for (const row of candidates) {
     const profile = profileByUid.get(row.uid);
     const uin = uinByUid.get(row.uid) || validUin(row.uin);
@@ -276,6 +313,10 @@ export async function searchContacts(
       };
       merged.set(key, hit);
     }
+    const rowTime = lastMsgTimeByUid.get(row.uid) ?? 0n;
+    if (rowTime > (lastMsgTimeByKey.get(key) ?? 0n)) lastMsgTimeByKey.set(key, rowTime);
+    const hitTime = lastMsgTimeByUid.get(hit.uid) ?? 0n;
+    if (hitTime > (lastMsgTimeByKey.get(key) ?? 0n)) lastMsgTimeByKey.set(key, hitTime);
     if (friend && !hit.isFriend) {
       hit.uid = buddy?.uid || row.uid;
       hit.nick = profile?.nick || row.nick || hit.nick;
@@ -305,25 +346,44 @@ export async function searchContacts(
     if (row.group && !hit.groups.some((group) => group.groupCode === row.group!.groupCode))
       hit.groups.push(row.group);
   }
-  for (const hit of merged.values()) {
+  const viewByKey = new Map<string, SearchConversationView | undefined>();
+  for (const [key, hit] of merged) {
     const kind = classifyChatType(hit.chatType ?? ChatType.KCHATTYPEC2C);
     if (kind === 'official' || kind === 'service') continue;
     const view = conversationViewForIdentity(hit.uid, currentIds, recent, hiddenIds, deletedIds);
     if (view) hit.conversationView = view;
+    viewByKey.set(key, view);
   }
-  return [...merged.values()]
-    .map((hit) => ({
+  // 同匹配度按简化版 NTQQ ContactV2Sorter 分层回退：
+  // 20083 亲密度（非好友或隐藏/删除/无本地会话时按 0 处理）→ 好友关系 → 最近消息时间 → UID/UIN。
+  const effectiveIntimacy = (key: string, hit: ContactSearchHit): number => {
+    if (!hit.isFriend) return 0;
+    const view = viewByKey.get(key);
+    const active = view === 'regular' || (recent === null && currentIds.has(hit.uid));
+    if (!active) return 0;
+    const raw = profileByUid.get(hit.uid)?.intimacyScore ?? cachedIntimacyByUid.get(hit.uid) ?? 0;
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  };
+  return [...merged.entries()]
+    .map(([key, hit]) => ({
       hit,
       rank: query.rank(
         [hit.uid, hit.uin],
         hit.aliases,
         hit.isFriend || currentIds.has(hit.uid) ? hit.remark || hit.nick : undefined,
       ),
+      intimacyScore: effectiveIntimacy(key, hit),
+      lastMsgTime: lastMsgTimeByKey.get(key) ?? 0n,
     }))
     .filter(({ rank }) => rank > 0)
     .sort(
       (a, b) =>
-        b.rank - a.rank || a.hit.uid.localeCompare(b.hit.uid) || a.hit.uin.localeCompare(b.hit.uin),
+        b.rank - a.rank ||
+        b.intimacyScore - a.intimacyScore ||
+        Number(b.hit.isFriend) - Number(a.hit.isFriend) ||
+        compareBigintDesc(a.lastMsgTime, b.lastMsgTime) ||
+        a.hit.uid.localeCompare(b.hit.uid) ||
+        a.hit.uin.localeCompare(b.hit.uin),
     )
     .map(({ hit, rank }) => (query.pinyin ? { ...hit, matchRank: rank } : hit));
 }

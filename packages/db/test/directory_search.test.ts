@@ -147,3 +147,35 @@ it('拼音只扩大当前好友、群和指定类别的最近会话候选，仍�
     (await f.recent.searchIdentities('xmdx', 'group')).map(({ targetUid }) => targetUid),
   ).toEqual(['20001']);
 });
+
+it('联系人搜索返回 20083 亲密度与最近消息时间，旧表缺少 20083 时回退为 0', async () => {
+  const f = fixture();
+  f.sql.exec(`INSERT INTO buddy_list VALUES ('u_friend',10001);
+    INSERT INTO profile_info_v6 VALUES ('u_friend',10001,'无亲密度列','',NULL);
+    INSERT INTO recent_contact_v3_table VALUES ('u_friend',10001,1,'无亲密度列','','',1700000123);`);
+  expect(await f.profiles.searchContacts('无亲密度列')).toMatchObject([
+    { uid: 'u_friend', isFriend: true, intimacyScore: 0 },
+  ]);
+  expect(await f.recent.searchIdentities('无亲密度列')).toMatchObject([
+    { targetUid: 'u_friend', sendTime: 1700000123n },
+  ]);
+
+  const withScoreRoot = mkdtempSync(join(tmpdir(), 'weq-directory-score-'));
+  try {
+    const dbPath = join(withScoreRoot, 'profile.db');
+    const sql = fixtureDb(dbPath);
+    sql.exec(`CREATE TABLE buddy_list ("1000" TEXT, "1002" INTEGER);
+      CREATE TABLE profile_info_v6 ("1000" TEXT, "1002" INTEGER, "20002" TEXT, "20009" TEXT, "20004" TEXT, "20083" INTEGER);
+      INSERT INTO buddy_list VALUES ('u_scored',10002);
+      INSERT INTO profile_info_v6 VALUES ('u_scored',10002,'有亲密度','',NULL,321),
+        ('u_null',10003,'空亲密度','',NULL,NULL);`);
+    const profiles = new ProfileInfoDb(createSqliteStub(), { dbPath });
+    expect(await profiles.searchContacts('亲密度')).toMatchObject([
+      { uid: 'u_null', isFriend: false, intimacyScore: 0 },
+      { uid: 'u_scored', isFriend: true, intimacyScore: 321 },
+    ]);
+  } finally {
+    closeAllFixtureDbs();
+    rmSync(withScoreRoot, { recursive: true, force: true });
+  }
+});
