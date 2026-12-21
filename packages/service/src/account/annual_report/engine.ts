@@ -1,5 +1,5 @@
 import type { AccountSession } from '@weq/account';
-import { withDatabasePriority, withDatabaseSignal } from '@weq/db';
+import { promoteDatabaseSignal, withDatabasePriority, withDatabaseSignal } from '@weq/db';
 import { AnnualReportCache, ReportPageFiles, reportDatabaseRevision, scopeKey } from './cache';
 import { createReportQueries } from './queries';
 import { AnnualReportWorkerClient } from './worker_client';
@@ -78,6 +78,9 @@ export class AnnualReportService {
   private preferences: AnnualReportPreferences;
   /** Memoized selectable periods; keyed by dataRevision. */
   private availableYearsCache: { key: string; years: number[] } | null = null;
+  /** Map caller AbortSignal to composite requestSignal and linked sub-signals for promotion. */
+  private readonly pageSignals = new Map<AbortSignal, AbortSignal>();
+  private readonly subSignals = new Map<AbortSignal, Set<AbortSignal>>();
 
   constructor(
     private readonly session: AccountSession,
@@ -99,6 +102,14 @@ export class AnnualReportService {
       summarizeLiveDevices: options.summarizeLiveDevices,
       worker: this.worker,
       signal: this.lifetime.signal,
+      onLinkSignal: (parent, child) => {
+        let children = this.subSignals.get(parent);
+        if (!children) {
+          children = new Set();
+          this.subSignals.set(parent, children);
+        }
+        children.add(child);
+      },
     });
     this.preferences = { ...DEFAULT_PREFERENCES, ...options.preferences };
   }
@@ -193,10 +204,22 @@ export class AnnualReportService {
     this.cache.clear();
   }
 
+  /** 把正在进行的后台预取页提权到前台（仅影响尚未执行的 SQL，不抢占 native）。 */
+  promotePageData(signal: AbortSignal): boolean {
+    const requestSignal = this.pageSignals.get(signal);
+    if (!requestSignal || requestSignal.aborted) return false;
+    promoteDatabaseSignal(requestSignal);
+    const children = this.subSignals.get(requestSignal);
+    if (children) {
+      for (const child of children) promoteDatabaseSignal(child);
+    }
+    return true;
+  }
+
   async getPageData(
     year: number,
     pageId: string,
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; priority?: 'foreground' | 'background' } = {},
   ): Promise<ReportPageResult> {
     const requestSignal = options.signal
       ? AbortSignal.any([this.lifetime.signal, options.signal])
@@ -223,16 +246,19 @@ export class AnnualReportService {
     ].join('|');
     const cached = this.cache.getPage(key);
     if (cached) return cached;
-    // 未传请求信号的旧调用仍可合并同页任务；显式请求信号必须独立，取消一笔
-    // 请求不能连带另一笔（例如翻页后重新打开、或正在预取的同一页）。
-    if (!options.signal) {
+    // 未传请求信号的旧调用仍可合并同页任务；显式请求信号或前台优先级必须独立，
+    // 取消一笔请求不能连带另一笔（例如翻页后重新打开、或正在预取的同一页）。
+    if (!options.signal && !options.priority) {
       const running = this.cache.getInFlight(key);
       if (running) return running;
     }
 
+    const callerSignal = options.signal;
+    if (callerSignal) this.pageSignals.set(callerSignal, requestSignal);
+    const dbPriority = options.priority === 'foreground' ? 'interactive' : 'background';
     const request = withDatabaseSignal(requestSignal, () =>
       withDatabasePriority(
-        'background',
+        dbPriority,
         async () => {
           const disk =
             this.disk &&
@@ -272,7 +298,15 @@ export class AnnualReportService {
         requestSignal,
       ),
     );
-    if (!options.signal) {
+    if (callerSignal) {
+      const cleanup = () => {
+        if (this.pageSignals.get(callerSignal) === requestSignal) {
+          this.pageSignals.delete(callerSignal);
+        }
+        this.subSignals.delete(requestSignal);
+      };
+      void request.then(cleanup, cleanup);
+    } else if (!options.priority) {
       this.cache.setInFlight(key, request);
       void request.then(
         () => this.cache.deleteInFlight(key),
@@ -343,8 +377,8 @@ export class AnnualReportService {
   }
 
   /**
-   * Cheap per-page eligibility probe. Results are memoized in memory so a
-   * later `getPageData` on the same page doesn't re-run the database scan.
+   * Cheap per-page eligibility probe. Underlying queries are memoized and ref-counted
+   * in `queries.ts`, so callers never share another request's abort signal or priority here.
    */
   private async checkAvailability(
     year: number,
@@ -352,23 +386,8 @@ export class AnnualReportService {
     signal: AbortSignal,
   ): Promise<PageAvailability> {
     if (!page.availability) return { available: true };
-    const key = [
-      'avail',
-      year,
-      page.manifest.id,
-      page.manifest.version,
-      scopeKey(this.scope),
-      this.dataRevision,
-    ].join('|');
     signal.throwIfAborted();
-    const cached = this.cache.getAvailability(key);
-    if (cached) {
-      const result = await cached;
-      signal.throwIfAborted();
-      return result;
-    }
-    // availability 虽然可以跨页复用，但失败或取消仍要清理，下一次重试才能重算。
-    const running = raceWithSignal(
+    const result = await raceWithSignal(
       withDatabaseSignal(signal, async () =>
         page.availability!({
           year,
@@ -379,16 +398,6 @@ export class AnnualReportService {
       ),
       signal,
     );
-    this.cache.setAvailability(key, running);
-    void running.then(
-      () => {
-        if (this.cache.getAvailability(key) === running) this.cache.deleteAvailability(key);
-      },
-      () => {
-        if (this.cache.getAvailability(key) === running) this.cache.deleteAvailability(key);
-      },
-    );
-    const result = await running;
     signal.throwIfAborted();
     return result;
   }

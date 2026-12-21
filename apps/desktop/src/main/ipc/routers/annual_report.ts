@@ -24,6 +24,7 @@ import type { BackgroundTaskScope } from '../../../shared/background_task';
 const QZONE_MAX_IMAGES = 9;
 
 type PageDataTask = {
+  report: AccountServices['annualReport'];
   controller: AbortController;
   task: Promise<Awaited<ReturnType<AccountServices['annualReport']['getPageData']>>>;
 };
@@ -455,19 +456,25 @@ export const annualReportRouter = router({
         year: z.number().int().min(0),
         pageId: z.string().min(1),
         requestId: z.string().min(1).max(128).optional(),
+        priority: z.enum(['foreground', 'background']).optional(),
         ...reportIdentity,
       }),
     )
     .query(({ input }) => {
       const report = requireServices(input).annualReport;
-      if (!input.requestId) return report.getPageData(input.year, input.pageId);
+      if (!input.requestId) {
+        return input.priority
+          ? report.getPageData(input.year, input.pageId, { priority: input.priority })
+          : report.getPageData(input.year, input.pageId);
+      }
       const existing = pageDataTasks.get(input.requestId);
       if (existing) return existing.task;
       const controller = new AbortController();
       const task = report.getPageData(input.year, input.pageId, {
         signal: controller.signal,
+        ...(input.priority ? { priority: input.priority } : {}),
       });
-      const entry: PageDataTask = { controller, task };
+      const entry: PageDataTask = { report, controller, task };
       pageDataTasks.set(input.requestId, entry);
       void task.then(
         () => {
@@ -478,6 +485,15 @@ export const annualReportRouter = router({
         },
       );
       return task;
+    }),
+
+  /** 将已在途的后台预取请求提权为当前可见页。 */
+  promotePageData: procedure
+    .input(z.object({ requestId: z.string().min(1).max(128) }))
+    .mutation(({ input }) => {
+      const entry = pageDataTasks.get(input.requestId);
+      if (!entry || entry.controller.signal.aborted) return { promoted: false };
+      return { promoted: entry.report.promotePageData(entry.controller.signal) };
     }),
 
   /** 取消一个正在计算的单页请求；已结束或未知的 requestId 幂等返回 false。 */
