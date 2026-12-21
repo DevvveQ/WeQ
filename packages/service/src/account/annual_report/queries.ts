@@ -1,11 +1,14 @@
 import type { AccountSession } from '@weq/account';
 import {
+  emptyClientClusterTally,
   mergeDressTally,
   type C2cInitiationTally,
   type C2cPeerDayTally,
+  type ClientClusterTally,
   type DressTally,
   type SentWeekdayHourlyGrid,
 } from '@weq/db';
+import type { DevicesLiveSummary } from './pages/devices/types';
 import type {
   DressNameResolver,
   ReportQueries,
@@ -48,6 +51,10 @@ export function createReportQueries(
     resolveDressNames?: DressNameResolver;
     resolveEmojiNames?: (faceIds: number[]) => Promise<Record<number, string>>;
     qzone?: ReportQzoneCapability;
+    summarizeLiveDevices?: (
+      startTime: number,
+      endTime: number,
+    ) => Promise<DevicesLiveSummary | null>;
     worker?: AnnualReportWorkerClient;
     signal?: AbortSignal;
   } = {},
@@ -84,6 +91,11 @@ export function createReportQueries(
   >();
   const interactionCache = new Map<string, Promise<import('@weq/db').GroupInteractionTally>>();
   const qzonePostsCache = new Map<string, Promise<ReportQzonePost[]>>();
+  const deviceClusterCache = new Map<
+    string,
+    Promise<{ c2c: ClientClusterTally; group: ClientClusterTally }>
+  >();
+  const liveDeviceCache = new Map<string, Promise<DevicesLiveSummary | null>>();
   let memberSweepCache: Promise<
     Array<{
       groupCode: string;
@@ -617,6 +629,41 @@ export function createReportQueries(
       likeCount(tid: string) {
         if (!options.qzone) return Promise.resolve(null);
         return options.qzone.fetchLikeCount(tid);
+      },
+    },
+    devices: {
+      clusterTally(startTime: number, endTime: number) {
+        const key = `${startTime}:${endTime}`;
+        let running = deviceClusterCache.get(key);
+        if (!running) {
+          const readC2c =
+            typeof session.c2cMsgs.tallyClientClusters === 'function'
+              ? session.c2cMsgs.tallyClientClusters({ startTime, endTime })
+              : Promise.resolve(emptyClientClusterTally());
+          const readGroup =
+            typeof session.groupMsgs.tallyClientClusters === 'function'
+              ? session.groupMsgs.tallyClientClusters({ startTime, endTime })
+              : Promise.resolve(emptyClientClusterTally());
+          running = Promise.all([readC2c, readGroup]).then(([c2c, group]) => ({ c2c, group }));
+          deviceClusterCache.set(key, running);
+          void running.catch(() => {
+            deviceClusterCache.delete(key);
+          });
+        }
+        return running;
+      },
+      liveSummary(startTime: number, endTime: number) {
+        if (!options.summarizeLiveDevices) return Promise.resolve(null);
+        const key = `${startTime}:${endTime}`;
+        let running = liveDeviceCache.get(key);
+        if (!running) {
+          running = options.summarizeLiveDevices(startTime, endTime);
+          liveDeviceCache.set(key, running);
+          void running.catch(() => {
+            liveDeviceCache.delete(key);
+          });
+        }
+        return running;
       },
     },
     meta: {

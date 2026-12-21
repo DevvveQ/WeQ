@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import type {
   AtPageData,
+  DevicesPageData,
   DressPageData,
   EchoPageData,
   EndPageData,
@@ -32,6 +33,7 @@ import { EchoPage } from './pages/EchoPage';
 import { MonthsPage } from './pages/MonthsPage';
 import { MatePage } from './pages/MatePage';
 import { QzoneMemoriesPage } from './pages/QzoneMemoriesPage';
+import { DevicesPage } from './pages/DevicesPage';
 import { UnknownPage } from './pageRegistry';
 
 type RegistryProps = { page: ReportPageManifest; data: unknown; active: boolean };
@@ -82,6 +84,9 @@ const pageRegistry: Record<string, PageRenderer> = {
   ),
   qzone: ({ page, data, active }) => (
     <QzoneMemoriesPage page={page} data={data as QzoneMemoriesPageData} active={active} />
+  ),
+  devices: ({ page, data, active }) => (
+    <DevicesPage page={page} data={data as DevicesPageData} active={active} />
   ),
   end: ({ page, data, active }) => (
     <EndPage page={page} data={data as EndPageData} active={active} />

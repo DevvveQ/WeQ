@@ -299,6 +299,23 @@ export interface DressTally {
   outfits: Record<string, DressOutfitTally>;
 }
 
+/** 离线 `40801` 参考端簇计数（排除机器人后的人类端簇为 android / ios / desktop）。 */
+export interface ClientClusterCounts {
+  android: number;
+  ios: number;
+  desktop: number;
+  bot: number;
+}
+
+export interface PeerClusterTally extends ClientClusterCounts {
+  peerUid: string;
+}
+
+export interface ClientClusterTally {
+  totals: ClientClusterCounts;
+  peers: PeerClusterTally[];
+}
+
 /**
  * The conversation's seq window for a time range, returned by
  * `*MsgDb.listSeqDesc` — powers the export 「消息补全」seq 空窗扫描.

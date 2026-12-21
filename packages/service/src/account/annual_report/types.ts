@@ -4,11 +4,13 @@ import type {
   C2cInitiationTally,
   C2cMsg,
   C2cPeerDayTally,
+  ClientClusterTally,
   DressTally,
   GroupInteractionTally,
   SentSpeechRow,
   SentWeekdayHourlyGrid,
 } from '@weq/db';
+import type { DevicesLiveSummary } from './pages/devices/types';
 
 /** 三类个性装扮。与 `account.dressup.*` 的 kind 取值一致。 */
 export type DressKind = 'bubble' | 'font' | 'widget';
@@ -430,6 +432,14 @@ export type ReportQueries = {
     posts(startTime: number, endTime: number): Promise<ReportQzonePost[]>;
     /** 一条说说的权威点赞数；宿主补拉失败返回 null，页面退回评论口径。 */
     likeCount(tid: string): Promise<number | null>;
+  };
+  /** 常用设备分布 —— 离线 `40801` 端簇聚合 + 可选的完整模式实时构建汇总。 */
+  devices: {
+    clusterTally(
+      startTime: number,
+      endTime: number,
+    ): Promise<{ c2c: ClientClusterTally; group: ClientClusterTally }>;
+    liveSummary(startTime: number, endTime: number): Promise<DevicesLiveSummary | null>;
   };
 };
 

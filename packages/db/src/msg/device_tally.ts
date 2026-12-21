@@ -1,0 +1,136 @@
+import { inferOfflineClientClusterFromBlob, type OfflineClientClusterScope } from '@weq/codec';
+import type { SqlValue } from '@weq/native';
+import type { QqDb } from '../qq_db';
+import type { ClientClusterCounts, ClientClusterTally, PeerClusterTally } from './types';
+
+export function emptyClientClusterCounts(): ClientClusterCounts {
+  return { android: 0, ios: 0, desktop: 0, bot: 0 };
+}
+
+export function emptyClientClusterTally(): ClientClusterTally {
+  return { totals: emptyClientClusterCounts(), peers: [] };
+}
+
+export function mergeClientClusterCounts(
+  parts: readonly ClientClusterCounts[],
+): ClientClusterCounts {
+  const out = emptyClientClusterCounts();
+  for (const part of parts) {
+    out.android += part.android;
+    out.ios += part.ios;
+    out.desktop += part.desktop;
+    out.bot += part.bot;
+  }
+  return out;
+}
+
+function addCluster(
+  counts: ClientClusterCounts,
+  kind: 'android-main' | 'ios-ipad' | 'desktop' | 'bot',
+  delta: number,
+) {
+  if (kind === 'android-main') counts.android += delta;
+  else if (kind === 'ios-ipad') counts.ios += delta;
+  else if (kind === 'desktop') counts.desktop += delta;
+  else counts.bot += delta;
+}
+
+/**
+ * 基于 `GROUP BY` 折叠后的 `40801` BLOB 统计离线参考端簇。
+ *
+ * - 仅统计收到的消息（`40013=0`），避免混入本机或 WeqBot 发包骨架；
+ * - 私聊限 `40011/40012 = 2/1` 并按对端 `40021` 分组，可兼顾好友常用设备画像；
+ * - 群聊限 `2/1` 与 `9/33`，不读取超大 `"40800"` 正文列；
+ * - 缺 `40013` 列的精简夹具或旧库直接返回空结果，避免把本人消息误计为收到。
+ */
+export async function tallyClientClustersFromTable(
+  db: QqDb,
+  table: 'c2c_msg_table' | 'group_msg_table',
+  scope: OfflineClientClusterScope,
+  opts: { startTime?: number; endTime?: number } = {},
+): Promise<ClientClusterTally> {
+  const columns = await db.tableColumns(table);
+  if (
+    !columns.has('40013') ||
+    !columns.has('40011') ||
+    !columns.has('40012') ||
+    !columns.has('40801')
+  ) {
+    return emptyClientClusterTally();
+  }
+
+  const conditions = [
+    `"40013" = 0`,
+    scope === 'c2c'
+      ? `("40011" = 2 AND "40012" = 1)`
+      : `(("40011" = 2 AND "40012" = 1) OR ("40011" = 9 AND "40012" = 33))`,
+    `length("40801") > 0`,
+  ];
+  const params: SqlValue[] = [];
+  if (opts.startTime != null && opts.startTime > 0) {
+    conditions.push(`"40050" >= ?`);
+    params.push(BigInt(opts.startTime));
+  }
+  if (opts.endTime != null && opts.endTime > 0) {
+    conditions.push(`"40050" < ?`);
+    params.push(BigInt(opts.endTime));
+  }
+
+  const filter = conditions.join(' AND ');
+  const cache = new Map<string, 'android-main' | 'ios-ipad' | 'desktop' | 'bot' | null>();
+  const totals = emptyClientClusterCounts();
+  const byPeer = new Map<string, PeerClusterTally>();
+
+  const classifyBlob = (blob: Uint8Array) => {
+    const key = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength).toString('latin1');
+    let hit = cache.get(key);
+    if (hit === undefined) {
+      const msgType = 2;
+      const subType = 1;
+      const inferred = inferOfflineClientClusterFromBlob(scope, blob, msgType, subType, 0);
+      hit = inferred?.kind ?? null;
+      cache.set(key, hit);
+    }
+    return hit;
+  };
+
+  if (scope === 'c2c') {
+    const hasPeer = columns.has('40021');
+    const sql = hasPeer
+      ? `SELECT "40021", "40801", COUNT(*) FROM ${table} WHERE ${filter} GROUP BY "40021", "40801"`
+      : `SELECT '', "40801", COUNT(*) FROM ${table} WHERE ${filter} GROUP BY "40801"`;
+    const rows = await db.query(sql, params);
+    for (const row of rows) {
+      const blob = row[1];
+      const count = Number(row[2] ?? 0);
+      if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
+      const kind = classifyBlob(blob);
+      if (!kind) continue;
+      addCluster(totals, kind, count);
+      if (!hasPeer) continue;
+      const peerUid = typeof row[0] === 'string' ? row[0] : row[0] == null ? '' : String(row[0]);
+      if (!peerUid) continue;
+      let bucket = byPeer.get(peerUid);
+      if (!bucket) {
+        bucket = { peerUid, ...emptyClientClusterCounts() };
+        byPeer.set(peerUid, bucket);
+      }
+      addCluster(bucket, kind, count);
+    }
+    return { totals, peers: [...byPeer.values()] };
+  }
+
+  const rows = await db.query(
+    `SELECT "40801", COUNT(*) FROM ${table} WHERE ${filter} GROUP BY "40801"`,
+    params,
+  );
+  for (const row of rows) {
+    const blob = row[0];
+    const count = Number(row[1] ?? 0);
+    if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
+    const kind = classifyBlob(blob);
+    if (!kind) continue;
+    addCluster(totals, kind, count);
+  }
+  return { totals, peers: [] };
+}

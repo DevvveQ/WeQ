@@ -29,10 +29,12 @@ import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './his
 import { directoryTimePage } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import type { RawSentSpeechRow } from './group_interactions_agg';
+import { tallyClientClustersFromTable } from './device_tally';
 import type {
   C2cInitiationTally,
   C2cMsg,
   C2cPeerDayTally,
+  ClientClusterTally,
   DressTally,
   SentSpeechRow,
   SentWeekdayHourlyGrid,
@@ -1294,6 +1296,16 @@ export class C2cMsgDb {
       params.push(BigInt(opts.endTime));
     }
     return tallyDressFromTable(this.qq, this.table, conditions, params, emptyDressTally());
+  }
+
+  /** 统计收到的私聊纯文本（`40013=0, 2/1`）在 `40801` 参考端簇上的总体与按好友分布。 */
+  async tallyClientClusters(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): Promise<ClientClusterTally> {
+    if (this.table !== 'c2c_msg_table') {
+      return { totals: { android: 0, ios: 0, desktop: 0, bot: 0 }, peers: [] };
+    }
+    return tallyClientClustersFromTable(this.qq, 'c2c_msg_table', 'c2c', opts);
   }
 
   /**

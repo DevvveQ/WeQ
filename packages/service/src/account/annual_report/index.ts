@@ -20,6 +20,7 @@ export {
   monthsPage,
   matePage,
   qzonePage,
+  devicesPage,
   endPage,
 } from './pages';
 export type { OverviewPageData } from './pages/overview/types';
@@ -71,3 +72,11 @@ export type {
   QzoneMemoryHighlight,
   QzoneMemoryMetric,
 } from './pages/qzone/types';
+export type {
+  DeviceClusterKey,
+  DevicesClusterItem,
+  DevicesLiveBuildItem,
+  DevicesLivePlatformItem,
+  DevicesLiveSummary,
+  DevicesPageData,
+} from './pages/devices/types';

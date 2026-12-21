@@ -29,7 +29,9 @@ import {
   type RawInteractionRow,
   type RawSentSpeechRow,
 } from './group_interactions_agg';
+import { tallyClientClustersFromTable } from './device_tally';
 import type {
+  ClientClusterTally,
   DressTally,
   GroupInteractionTally,
   GroupMsg,
@@ -1493,6 +1495,13 @@ export class GroupMsgDb {
       params.push(BigInt(opts.endTime));
     }
     return tallyDressFromTable(this.qq, 'group_msg_table', conditions, params, emptyDressTally());
+  }
+
+  /** 统计收到的群纯文本与引用回复（`40013=0, 2/1 或 9/33`）在合并后 `40801` 参考端簇上的分布。 */
+  async tallyClientClusters(
+    opts: { startTime?: number; endTime?: number } = {},
+  ): Promise<ClientClusterTally> {
+    return tallyClientClustersFromTable(this.qq, 'group_msg_table', 'group', opts);
   }
 
   /**
