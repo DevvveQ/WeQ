@@ -628,10 +628,31 @@ export async function messageMediaLocations(
     return locations;
   }
   if (target.kind === 'file') {
+    const image = isChatImageFileCandidate({ type: 'file', data: { fileName: target.name } });
+    // 原文件和缩略图共用一次消息读取，未找到也不重复查。
+    if (
+      image &&
+      foundFileElement === undefined &&
+      !target.fileThumbLocalPath &&
+      /^\d+$/.test(target.msgId) &&
+      target.token &&
+      context.services === services
+    ) {
+      foundFileElement = await findMediaElement(
+        target.msgId,
+        'file',
+        target.token,
+        target.fwdMsgId,
+        target.fwdKind,
+        target.fwdResId,
+        target.name,
+      ).catch(() => null);
+    }
     const resolved = await resolveRecordedChatFile(
       services,
       { ...target, kind: 'chat-file' },
       foundFileElement,
+      { exact: exactFile },
     );
     if (resolved) {
       const path = resolved.path;
@@ -643,26 +664,7 @@ export async function messageMediaLocations(
         (sub !== null && sub !== '..' && !sub.startsWith(`..${sep}`) && !isAbsolute(sub));
       add(cached ? 'cache' : 'local', path);
     }
-    const image = isChatImageFileCandidate({ type: 'file', data: { fileName: target.name } });
     if (image) {
-      if (
-        !foundFileElement &&
-        !target.fileThumbLocalPath &&
-        /^\d+$/.test(target.msgId) &&
-        target.token &&
-        context.services === services
-      ) {
-        foundFileElement =
-          (await findMediaElement(
-            target.msgId,
-            'file',
-            target.token,
-            target.fwdMsgId,
-            target.fwdKind,
-            target.fwdResId,
-            target.name,
-          ).catch(() => null)) ?? undefined;
-      }
       const matched =
         foundFileElement?.element?.fileToken === target.token &&
         foundFileElement?.element?.fileName === target.name;

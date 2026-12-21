@@ -1116,7 +1116,8 @@ export function QqFile({
     { ...lookup, exactFile: true },
     {
       enabled: checkLocal && active && Boolean(mediaSave.binding),
-      staleTime: 0,
+      // 快速折返复用卡片状态。打开时主进程重新定位，传输结束后主动刷新。
+      staleTime: 15_000,
       refetchOnMount: true,
       refetchOnWindowFocus: true,
       retry: false,
