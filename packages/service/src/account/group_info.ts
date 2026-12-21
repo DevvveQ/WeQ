@@ -441,10 +441,20 @@ export class GroupInfoService {
         muteUntil: row.shutUpTime,
         adminFlag: row.permission === 1 || row.permission === 2 ? 1 : 0,
         memberFlag: 0,
-        // 在线成员协议没有 64022，只能按自动策略展示。
-        titleDisplay: null,
+        titleDisplay: row.titleId ?? null,
         customTitle: row.specialTitle,
         memberLevel: row.level,
+        ...(row.honorIds && row.honorIds.length > 0 ? { honorIds: row.honorIds } : {}),
+        privilege: row.permission,
+        ...(row.specialConcerned !== undefined ? { specialConcerned: row.specialConcerned } : {}),
+        ...(row.specialShield !== undefined ? { specialShield: row.specialShield } : {}),
+        ...(row.globalGroupLevel !== undefined ? { globalGroupLevel: row.globalGroupLevel } : {}),
+        ...(row.globalGroupPoint !== undefined ? { globalGroupPoint: row.globalGroupPoint } : {}),
+        ...(row.specialTitleExpireTime !== undefined
+          ? { specialTitleExpireTime: row.specialTitleExpireTime }
+          : {}),
+        ...(row.autoRemark ? { autoRemark: row.autoRemark } : {}),
+        ...(row.realLevel !== undefined ? { memberRealLevel: row.realLevel } : {}),
       }));
     const result = await this.memberPreviews.read(`${code}:${onlineAllowed}`, {
       local: () =>

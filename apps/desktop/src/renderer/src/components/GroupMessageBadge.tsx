@@ -33,9 +33,10 @@ export function GroupMessageBadge({
     showTitle,
     showLevel,
   });
-  // 等级文字与头衔两路独立：等级开关关掉时不画数字，但策略仍可退回等级头衔。
+  // 等级文字与头衔两路独立：等级开关关掉时不画数字，官方机器人（64022=310）无真实群等级不画 Lv0。
   const level =
     showLevel &&
+    policy.source !== 'bot' &&
     member.memberLevel !== undefined &&
     Number.isSafeInteger(member.memberLevel) &&
     member.memberLevel >= 0

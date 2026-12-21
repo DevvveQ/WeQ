@@ -16,9 +16,10 @@ const base: GroupTitleInput = {
 };
 
 describe('resolveTitleDisplayPolicy（64022 → 展示策略）', () => {
-  it('身份段：300/301 强制角色，332–335 是校园身份', () => {
+  it('身份段：300/301 强制角色，310 官方机器人，332–335 是校园身份', () => {
     expect(resolveTitleDisplayPolicy(300)).toEqual({ source: 'role', role: 'owner' });
     expect(resolveTitleDisplayPolicy(301)).toEqual({ source: 'role', role: 'admin' });
+    expect(resolveTitleDisplayPolicy(310)).toEqual({ source: 'bot' });
     expect(resolveTitleDisplayPolicy(332)).toEqual({ source: 'identity', label: '班主任' });
     expect(resolveTitleDisplayPolicy(333)).toEqual({ source: 'identity', label: '老师' });
     expect(resolveTitleDisplayPolicy(334)).toEqual({ source: 'identity', label: '家长' });
@@ -26,7 +27,7 @@ describe('resolveTitleDisplayPolicy（64022 → 展示策略）', () => {
   });
 
   it('其余 3xx 未识别，只显示等级', () => {
-    for (const value of [304, 305, 306, 307, 310, 315, 316])
+    for (const value of [304, 305, 306, 307, 315, 316])
       expect(resolveTitleDisplayPolicy(value)).toEqual({ source: 'level' });
     // 非整数不可能是真实取值，按未预期值走自动，避免把异常数据当成「强制等级」。
     expect(resolveTitleDisplayPolicy(333.5)).toEqual({ source: 'auto' });
@@ -71,6 +72,27 @@ describe('pickGroupTitle（策略 × 显示开关）', () => {
     expect(
       pickGroupTitle({ ...base, policy: resolveTitleDisplayPolicy(301), customTitle: '组长' }),
     ).toEqual({ text: '管理员', tone: 'admin' });
+  });
+
+  it('310 官方机器人显示中性低饱和微标，即使带管理员角色或等级名也不争色、不回退等级', () => {
+    expect(
+      pickGroupTitle({
+        ...base,
+        role: 'admin',
+        policy: resolveTitleDisplayPolicy(310),
+        customTitle: '忽略专属',
+        levelName: 'Lv5',
+      }),
+    ).toEqual({ text: '机器人', tone: 'neutral' });
+    expect(
+      pickGroupTitle({
+        ...base,
+        role: 'admin',
+        policy: resolveTitleDisplayPolicy(310),
+        levelName: 'Lv5',
+        showTitle: false,
+      }),
+    ).toBeNull();
   });
 
   it('332–335 显示身份并忽略专属头衔', () => {

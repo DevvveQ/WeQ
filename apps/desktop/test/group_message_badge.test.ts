@@ -133,6 +133,24 @@ describe('群消息头衔固定展示', () => {
     expect(adminIdentity?.classList.contains('admin')).toBe(true);
   });
 
+  it('64022=310 官方机器人渲染为中性微标，即使带管理员角色和等级名也不带 Lv 且受头衔开关控制', () => {
+    const bot = render({
+      role: 'admin',
+      customTitle: '专属',
+      memberLevel: 5,
+      levelName: '活跃',
+      titleDisplay: 310,
+    });
+    expect(bot?.textContent).toBe('机器人');
+    expect(bot?.classList.contains('neutral')).toBe(true);
+    expect(
+      render(
+        { role: 'admin', memberLevel: 5, levelName: '活跃', titleDisplay: 310 },
+        { showTitle: false },
+      ),
+    ).toBeNull();
+  });
+
   it('64022 校园身份段显示身份标签并忽略专属头衔', () => {
     const member = { customTitle: '专属头衔', memberLevel: 3, levelName: 'Lv3' };
     for (const [value, label] of [

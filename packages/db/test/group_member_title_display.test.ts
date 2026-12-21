@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GroupMemberDb } from '@weq/db';
+import { GroupMemberDb, GROUP_HONOR_NAMES, decodeMemberHonorIds } from '@weq/db';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
 
 const GROUP = 777n;
@@ -99,5 +99,44 @@ describe('GroupMemberDb 读取 64022（头衔展示配置）', () => {
 
     const byUin = await db.getMembersByUins(GROUP, [302n]);
     expect(byUin.map((member) => member.titleDisplay)).toEqual([10315]);
+  });
+
+  it('解码 64004 群荣誉 PB 并带出全局群等级/积分、到期时间、备注与特别关注/屏蔽', async () => {
+    open(`
+      CREATE TABLE group_detail_info_ver1 ("60001" INTEGER, "60002" TEXT);
+      CREATE TABLE group_member3 (
+        "60001" INTEGER, "1000" TEXT, "1002" INTEGER,
+        "64003" TEXT, "20002" TEXT, "64007" INTEGER, "64008" INTEGER, "64009" INTEGER,
+        "64010" INTEGER, "64016" INTEGER, "64022" INTEGER, "64023" TEXT, "64035" INTEGER,
+        "64004" BLOB, "64017" INTEGER, "64018" INTEGER, "64031" INTEGER,
+        "64020" INTEGER, "64021" INTEGER, "64024" INTEGER, "64029" TEXT, "64034" INTEGER
+      );
+      INSERT INTO group_member3 VALUES
+        (777,'u_honor',401,'名片','昵称',100,200,0,1,0,10315,'专属',100,X'080308011064',2,2,1,8,3028,4294967295,'好友备注',99),
+        (777,'u_bot',402,'','Q群管家',100,0,0,0,0,310,'',NULL,NULL,0,1,1,9,6000,0,'',NULL);
+    `);
+
+    const members = await db.listMembersInGroup(GROUP, 10, 0);
+    const byUid = new Map(members.map((member) => [member.uid, member]));
+
+    expect(byUid.get('u_honor')).toMatchObject({
+      honorIds: [3, 1],
+      privilege: 2,
+      specialConcerned: 2,
+      specialShield: 1,
+      globalGroupLevel: 8,
+      globalGroupPoint: 3028,
+      specialTitleExpireTime: 4294967295,
+      autoRemark: '好友备注',
+      memberRealLevel: 99,
+    });
+    expect(byUid.get('u_bot')?.titleDisplay).toBe(310);
+    expect(byUid.get('u_bot')?.honorIds).toBeUndefined();
+    expect(byUid.get('u_bot')?.autoRemark).toBeUndefined();
+    expect(GROUP_HONOR_NAMES[1]).toBe('龙王');
+    expect(GROUP_HONOR_NAMES[3]).toBe('群聊炽焰');
+    expect(decodeMemberHonorIds(Buffer.from('0802080e100f', 'hex'))).toEqual([2, 14]);
+    expect(decodeMemberHonorIds(Buffer.from('1001', 'hex'))).toEqual([]);
+    expect(decodeMemberHonorIds(null)).toEqual([]);
   });
 });

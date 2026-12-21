@@ -1,24 +1,45 @@
 /**
  * `group_member3` — Group membership records.
  *
- * Column map:
- *   64003  card            (TEXT) - Group-specific nickname
- *   20002  nick            (TEXT) - Global QQ nickname
- *   60001  groupCode       (INTEGER)
- *   1000   uid             (TEXT) - NT UID
- *   1002   uin             (INTEGER) - QQ Number
- *   64007  joinTime        (INTEGER)
- *   64008  lastSpeakTime   (INTEGER)
- *   64009  muteUntil       (INTEGER) - Last forbidden release timestamp
- *   64010  adminFlag       (INTEGER) - 0: member, 1: admin
- *   64015  field64015      (INTEGER)
- *   64016  memberFlag      (INTEGER) - 0 or NULL: active member, 1: left
- *   64022  titleDisplay    (INTEGER) - 成员头衔展示策略，见下方说明
- *   64023  customTitle     (TEXT) - Custom title/rank
- *   64035  memberLevel     (INTEGER)
+ * Column map（经 macOS `wrapper.node` 与 `0xFE7_3` / `0x899` 对齐）：
+ *   60001  groupCode               (INTEGER)
+ *   1000   uid                     (TEXT)    - NT UID
+ *   1002   uin                     (INTEGER) - QQ Number
+ *   20002  nick                    (TEXT)    - Global QQ nickname
+ *   64002  memberCardType          (INTEGER)
+ *   64003  card                    (TEXT)    - Group-specific nickname (MemberCardName)
+ *   64004  memberHonor             (BLOB)    - `0xFE7_3` tag 12 原样 PB：`tag 1` 群荣誉 ID 列表、`tag 2` 群等级
+ *   64005  memberShowFlag          (INTEGER) - 群级展示开关
+ *   64006  memberShowNewFlag       (INTEGER) - 群级展示开关（新）
+ *   64007  joinTime                (INTEGER) - MemberJoinTime
+ *   64008  lastSpeakTime           (INTEGER) - MemberLastSpeakTime
+ *   64009  muteUntil               (INTEGER) - MemberShutUpTime
+ *   64010  adminFlag               (INTEGER) - MemberFlag (`0xFE7_3` tag 103)
+ *   64011  memberFlagEx            (INTEGER) - MemberFlagEx（按群活跃/互动位掩码，非违规标记）
+ *   64012  memberMobileFlag        (INTEGER) - MemberMobileFlag（非违规标记）
+ *   64013  memberFlagEx2           (INTEGER) - MemberFlagEx2
+ *   64015  memberUpdateTime        (INTEGER) - 毫秒级缓存刷新时间戳
+ *   64016  memberFlag              (INTEGER) - DeleteFlag (0 or NULL: active member, 1: left)
+ *   64017  privilege               (INTEGER) - MemberPrivilege (1: owner, 2: admin, 0: member)
+ *   64018  specialConcerned        (INTEGER) - SpecialConcerned (1: default, 2: 群内特别关注)
+ *   64020  globalGroupLevel        (INTEGER) - 全局群等级 (0..11)
+ *   64021  globalGroupPoint        (INTEGER) - 全局群积分
+ *   64022  titleDisplay            (INTEGER) - memberTitleId，见下方说明
+ *   64023  customTitle             (TEXT)    - memberSpecialTitle
+ *   64024  specialTitleExpireTime  (INTEGER) - 专属头衔到期时间戳 (0 / 4294967295 永久)
+ *   64025  userShowFlag            (INTEGER) - userShowFlag
+ *   64026  userShowFlagNew         (INTEGER) - userShowFlagNew
+ *   64027  mssVipType              (INTEGER) - mssVipType
+ *   64028  bigClubFlag             (INTEGER) - bigClubFlag
+ *   64029  autoRemark              (TEXT)    - 好友备注（无备注回落昵称快照）
+ *   64030  creditLevel             (INTEGER) - creditLevel
+ *   64031  specialShield           (INTEGER) - SpecialShield（群内屏蔽发言）
+ *   64034  memberRealLevel         (INTEGER) - 真实群等级
+ *   64035  memberLevel             (INTEGER) - 展示群等级（官方机器人 310 为 NULL）
  *
  * `64022` 是 QQ 自己的「这个人在群里该显示哪类头衔」配置：
  *   - `300`/`301` 强制显示群主 / 管理员，忽略专属头衔；
+ *   - `310` 是官方机器人（如 Q 群管家 / 小冰），中性微标展示；
  *   - `332`–`335` 是校园身份（班主任 / 老师 / 家长 / 学生），同样忽略专属头衔；
  *   - 其余 `3xx` 未识别，行为上等同「只显示等级头衔」；
  *   - `10000` 以上（`10315` 是默认值）与缺失值走自动：专属 > 群主/管理员 > 等级。
@@ -30,6 +51,83 @@ import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq
 import { createPinyinMatcher } from '@weq/codec/pinyin-search';
 import { QqDb } from '../qq_db';
 import { measureMessageWork, withDatabaseReadBudget } from '../query_schedule';
+
+/** 官方默认群荣誉 ID 名称表（对照 Android 9.3.90 `troop.honor.config.b`）。 */
+export const GROUP_HONOR_NAMES: Readonly<Record<number, string>> = {
+  1: '龙王',
+  2: '群聊之火',
+  3: '群聊炽焰',
+  6: '快乐源泉',
+  7: '学术新星',
+  8: '顶尖学霸',
+  9: '至尊学神',
+  10: '一笔当先',
+  13: '壕礼皇冠',
+  14: '善财福禄寿',
+};
+
+/**
+ * 解码 `group_member3.64004`（`MemberHonor`，即 `0xFE7_3` tag 12 `MEMBER_LIST_LEVEL`）中的群荣誉 ID 列表。
+ * 只读取 `tag 1`（repeated uint32，兼容 varint 与 packed 形态），损坏或非二进制数据安全返回空数组。
+ */
+export function decodeMemberHonorIds(raw: unknown): number[] {
+  if (!(raw instanceof Uint8Array) || raw.length === 0) return [];
+  const ids: number[] = [];
+  const seen = new Set<number>();
+  let offset = 0;
+
+  const readVarint = (): number | null => {
+    let value = 0;
+    let shift = 0;
+    while (offset < raw.length && shift <= 35) {
+      const byte = raw[offset++]!;
+      value += (byte & 0x7f) * 2 ** shift;
+      if ((byte & 0x80) === 0) return value;
+      shift += 7;
+    }
+    return null;
+  };
+
+  const pushId = (id: number) => {
+    if (Number.isSafeInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  };
+
+  while (offset < raw.length) {
+    const key = readVarint();
+    if (key === null) break;
+    const tag = Math.floor(key / 8);
+    const wire = key & 7;
+    if (wire === 0) {
+      const value = readVarint();
+      if (value === null) break;
+      if (tag === 1) pushId(value);
+    } else if (wire === 2) {
+      const len = readVarint();
+      if (len === null || len < 0 || offset + len > raw.length) break;
+      const end = offset + len;
+      if (tag === 1) {
+        while (offset < end) {
+          const value = readVarint();
+          if (value === null) break;
+          pushId(value);
+        }
+      }
+      offset = end;
+    } else if (wire === 1) {
+      if (offset + 8 > raw.length) break;
+      offset += 8;
+    } else if (wire === 5) {
+      if (offset + 4 > raw.length) break;
+      offset += 4;
+    } else {
+      break;
+    }
+  }
+  return ids;
+}
 
 export interface GroupMember {
   groupCode: bigint;
@@ -46,6 +144,24 @@ export interface GroupMember {
   titleDisplay: number | null;
   customTitle: string;
   memberLevel: number;
+  /** `64004` 解出的群荣誉 ID 列表（无荣誉或旧库缺列时省略）。 */
+  honorIds?: number[];
+  /** `64017`（`MemberPrivilege`：`1` 群主 / `2` 管理员 / `0` 普通成员）。 */
+  privilege?: number;
+  /** `64018`（`SpecialConcerned`：`2` = 群内特别关注）。 */
+  specialConcerned?: number;
+  /** `64031`（`SpecialShield`：群内屏蔽发言）。 */
+  specialShield?: number;
+  /** `64020`（`globalGroupLevel`：全局群等级 `0..11`）。 */
+  globalGroupLevel?: number;
+  /** `64021`（`globalGroupPoint`：全局群积分）。 */
+  globalGroupPoint?: number;
+  /** `64024`（`specialTitleExpireTime`：专属头衔到期时间戳，`4294967295` 永久）。 */
+  specialTitleExpireTime?: number;
+  /** `64029`（`autoRemark`：好友备注，无备注时回落昵称快照）。 */
+  autoRemark?: string;
+  /** `64034`（`memberRealLevel`：真实群等级）。 */
+  memberRealLevel?: number;
 }
 
 /** One group-member search hit (across all groups). */
@@ -79,7 +195,30 @@ const MEMBER_COLUMNS = [
   '64022',
   '64023',
   '64035',
+  '64004',
+  '64017',
+  '64018',
+  '64031',
+  '64020',
+  '64021',
+  '64024',
+  '64029',
+  '64034',
 ];
+const OPTIONAL_MEMBER_COLUMNS = new Set([
+  '64022',
+  '64023',
+  '64035',
+  '64004',
+  '64017',
+  '64018',
+  '64031',
+  '64020',
+  '64021',
+  '64024',
+  '64029',
+  '64034',
+]);
 const MEMBERSHIP_GROUP_BATCH = 16;
 type MembershipSnapshot = Map<string, { total: number; friends: Set<string> }>;
 const ACTIVE_MEMBERSHIP = `("64016" = 0 OR "64016" IS NULL)`;
@@ -115,9 +254,7 @@ export class GroupMemberDb {
   private async selectColumns(alias = 'group_member3'): Promise<string> {
     const columns = await this.getColumns();
     return MEMBER_COLUMNS.map((column) =>
-      (column === '64022' || column === '64023' || column === '64035') && !columns.has(column)
-        ? 'NULL'
-        : `${alias}."${column}"`,
+      OPTIONAL_MEMBER_COLUMNS.has(column) && !columns.has(column) ? 'NULL' : `${alias}."${column}"`,
     ).join(',');
   }
 
@@ -655,7 +792,7 @@ function rowToGroupMemberSearchHit(row: SqlRow): GroupMemberSearchHit {
 }
 
 function rowToMember(row: SqlRow): GroupMember {
-  return {
+  const member: GroupMember = {
     groupCode: toBigint(row[0]),
     uid: String(row[1] ?? ''),
     uin: toBigint(row[2]),
@@ -670,6 +807,24 @@ function rowToMember(row: SqlRow): GroupMember {
     customTitle: String(row[11] ?? ''),
     memberLevel: Number(row[12] ?? 0),
   };
+  const honorIds = decodeMemberHonorIds(row[13]);
+  if (honorIds.length > 0) member.honorIds = honorIds;
+  const privilege = toOptionalNumber(row[14]);
+  if (privilege !== null) member.privilege = privilege;
+  const specialConcerned = toOptionalNumber(row[15]);
+  if (specialConcerned !== null) member.specialConcerned = specialConcerned;
+  const specialShield = toOptionalNumber(row[16]);
+  if (specialShield !== null) member.specialShield = specialShield;
+  const globalGroupLevel = toOptionalNumber(row[17]);
+  if (globalGroupLevel !== null) member.globalGroupLevel = globalGroupLevel;
+  const globalGroupPoint = toOptionalNumber(row[18]);
+  if (globalGroupPoint !== null) member.globalGroupPoint = globalGroupPoint;
+  const specialTitleExpireTime = toOptionalNumber(row[19]);
+  if (specialTitleExpireTime !== null) member.specialTitleExpireTime = specialTitleExpireTime;
+  if (typeof row[20] === 'string' && row[20] !== '') member.autoRemark = row[20];
+  const memberRealLevel = toOptionalNumber(row[21]);
+  if (memberRealLevel !== null) member.memberRealLevel = memberRealLevel;
+  return member;
 }
 
 /** 缺列时查询会填 `NULL`，不能把它当成 `0`（`0` 有「全部不显示」的语义）。 */

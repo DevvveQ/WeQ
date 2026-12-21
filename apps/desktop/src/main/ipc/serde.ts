@@ -151,6 +151,15 @@ export interface GroupMemberWire {
   titleDisplay: number | null;
   customTitle: string;
   memberLevel: number;
+  honorIds?: number[];
+  privilege?: number;
+  specialConcerned?: number;
+  specialShield?: number;
+  globalGroupLevel?: number;
+  globalGroupPoint?: number;
+  specialTitleExpireTime?: number;
+  autoRemark?: string;
+  memberRealLevel?: number;
 }
 
 export interface BuddyWire {
@@ -817,6 +826,17 @@ export function groupMemberToWire(m: GroupMember): GroupMemberWire {
     titleDisplay: m.titleDisplay,
     customTitle: m.customTitle,
     memberLevel: m.memberLevel,
+    ...(m.honorIds && m.honorIds.length > 0 ? { honorIds: m.honorIds } : {}),
+    ...(m.privilege !== undefined ? { privilege: m.privilege } : {}),
+    ...(m.specialConcerned !== undefined ? { specialConcerned: m.specialConcerned } : {}),
+    ...(m.specialShield !== undefined ? { specialShield: m.specialShield } : {}),
+    ...(m.globalGroupLevel !== undefined ? { globalGroupLevel: m.globalGroupLevel } : {}),
+    ...(m.globalGroupPoint !== undefined ? { globalGroupPoint: m.globalGroupPoint } : {}),
+    ...(m.specialTitleExpireTime !== undefined
+      ? { specialTitleExpireTime: m.specialTitleExpireTime }
+      : {}),
+    ...(m.autoRemark ? { autoRemark: m.autoRemark } : {}),
+    ...(m.memberRealLevel !== undefined ? { memberRealLevel: m.memberRealLevel } : {}),
   };
 }
 

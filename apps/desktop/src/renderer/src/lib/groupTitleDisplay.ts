@@ -6,6 +6,7 @@
  *  - **身份段 `3xx`**：指名显示某一类，**忽略专属头衔**
  *      - `300` 群主（真实群主，手选「群主」）
  *      - `301` 管理员（手选「管理员」）
+ *      - `310` 官方机器人（如 Q 群管家 / 小冰；中性低饱和微标，不与群头衔争色）
  *      - `332` 班主任 / `333` 老师 / `334` 家长 / `335` 学生（校园群身份）
  *      - 其余 `3xx` 未识别，行为等同「只显示等级头衔」
  *  - **自动段 `10xxx`**（默认值 `10315`）：专属 > 群主/管理员 > 等级
@@ -22,6 +23,7 @@
 export type TitleDisplayPolicy =
   | { source: 'auto' }
   | { source: 'role'; role: 'owner' | 'admin' }
+  | { source: 'bot' }
   | { source: 'identity'; label: string }
   | { source: 'level' };
 
@@ -42,6 +44,7 @@ export function resolveTitleDisplayPolicy(raw?: number | null): TitleDisplayPoli
   if (raw < IDENTITY_MIN || raw > IDENTITY_MAX) return { source: 'auto' };
   if (raw === 300) return { source: 'role', role: 'owner' };
   if (raw === 301) return { source: 'role', role: 'admin' };
+  if (raw === 310) return { source: 'bot' };
   const label = IDENTITY_LABELS[raw];
   return label ? { source: 'identity', label } : { source: 'level' };
 }
@@ -61,6 +64,7 @@ export interface GroupBadgeToneInput {
  */
 export function resolveGroupBadgeTone(input: GroupBadgeToneInput): TitleTone {
   if (!input.showTitle) return 'neutral';
+  if (input.policy.source === 'bot') return 'neutral';
   const role = input.role === 'owner' || input.role === 'admin' ? input.role : '';
   if (role) return role;
   if (input.policy.source === 'role') return input.policy.role;
@@ -114,6 +118,8 @@ export function pickGroupTitle(input: GroupTitleInput): GroupTitleResult | null 
       if (showTitle) return { text, tone };
       return levelName ? { text: levelName, tone } : null;
     }
+    case 'bot':
+      return showTitle ? { text: '机器人', tone } : null;
     case 'identity':
       if (showTitle) return { text: policy.label, tone };
       return levelName ? { text: levelName, tone } : null;
