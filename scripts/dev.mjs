@@ -9,6 +9,7 @@ import {
   loadConfig,
   prepareDependencies,
   prepareBot,
+  prepareWeqbotDaemon,
   prepareElectron,
   prepareNetwork,
   ProcessLockBusy,
@@ -67,6 +68,7 @@ export async function startDevelopment({
   native = prepareNative,
   network = prepareNetwork,
   bot = prepareBot,
+  weqbotDaemon = prepareWeqbotDaemon,
   launch = async (args, environment, executable) => {
     const { launchDevElectron } = await import('./prepare-dev-electron.mjs');
     return launchDevElectron(['--', ...args], environment, executable);
@@ -98,6 +100,7 @@ export async function startDevelopment({
   if (nativeResult?.fallback) childEnv.WEQ_DEV_STARTUP_WARNING = '1';
   const helper = await network(repo, options);
   await bot(repo, options);
+  await weqbotDaemon(repo, options);
   childEnv.WEQ_NATIVE_DIR = join(repo, 'native');
   childEnv.NT_HELPER_DRESS_DIR = join(repo, 'resources/dress');
   childEnv.WEQ_REMOTE_HELPER = helper;

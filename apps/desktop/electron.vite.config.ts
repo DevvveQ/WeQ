@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { macForceClickAsset } from './src/main/macos/force_click_build';
 import { developmentWeb, prepareWebAssets } from '../../scripts/dev-web.mjs';
@@ -165,7 +166,9 @@ export default defineConfig({
           banner: ({ name }) =>
             name === 'index'
               ? `const __WEQ_BUILD_REVISION__ = ${JSON.stringify(buildRevision(resolve(import.meta.dirname, '../..')))};`
-              : '',
+              : name === 'qqSyncWorker'
+                ? `const __WEQ_QQ_SYNC_BUILD_ID__ = ${JSON.stringify(randomUUID())};`
+                : '',
           entryFileNames: (chunk) =>
             chunk.name === 'imageWorker' ||
             chunk.name === 'coverWorker' ||

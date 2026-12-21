@@ -10,7 +10,9 @@ import { writeFileAtomic } from '@weq/service/atomic-write';
 import { z } from 'zod/v3';
 import { RecallJournal } from './recall_journal';
 import { QqSyncProxy } from './proxy';
-import { QQ_SYNC_CONTROL_VERSION, type SyncProxyConfig } from './ipc';
+import { QQ_SYNC_CONTROL_VERSION, readQqSyncBuildId, type SyncProxyConfig } from './ipc';
+
+declare const __WEQ_QQ_SYNC_BUILD_ID__: string | undefined;
 
 const suppliedPath = process.argv[process.argv.indexOf('--config') + 1];
 if (!suppliedPath || process.argv.indexOf('--config') < 0) throw new Error('缺少代理配置');
@@ -18,6 +20,11 @@ const configPath: string = suppliedPath;
 const config = JSON.parse(await readFile(configPath, 'utf8')) as SyncProxyConfig;
 const directory = dirname(configPath);
 const entry = fileURLToPath(import.meta.url);
+// 优先使用构建期注入的标识，未打包执行时再在启动期读取入口摘要。
+const buildId =
+  typeof __WEQ_QQ_SYNC_BUILD_ID__ === 'string'
+    ? __WEQ_QQ_SYNC_BUILD_ID__
+    : readQqSyncBuildId(entry);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function supervise() {
@@ -184,6 +191,7 @@ async function serve() {
     usingFallbackPort: config.portSelection === 'fallback',
     error: listenError,
     protocolVersion: QQ_SYNC_CONTROL_VERSION,
+    ...(buildId ? { buildId } : {}),
   });
   const recordStatus = () =>
     writeFileAtomic(
@@ -195,6 +203,7 @@ async function serve() {
         state: config.enabled === false ? '已关闭' : proxy.status().running ? '正常' : '监听失败',
         error: listenError,
         protocolVersion: QQ_SYNC_CONTROL_VERSION,
+        ...(buildId ? { buildId } : {}),
       }),
     ).catch(() => undefined);
   function configure(

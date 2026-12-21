@@ -17,7 +17,8 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, existsSync, lstatSync, openSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getLogDir, getLogger, OperationError } from '@weq/service';
@@ -30,12 +31,19 @@ import {
   type ControlParams,
   type ControlPeer,
   ControlRemoteError,
+  type ControlResult,
   type ControlStatus,
 } from '@weqbot/control';
 import { resolveDaemonPaths, type DaemonPaths } from './paths';
 
 const logger = getLogger().child({ scope: 'bot-runtime' });
 const ONEBOT_NOT_READY = '当前账号的 OneBot 尚未上线或启用。';
+const NATIVE_CANDIDATES = ['nt_helper.node', 'weqbot.node'] as const;
+
+interface PingConnection {
+  peer: ControlPeer;
+  pong: ControlResult<'ping'>;
+}
 
 /** 一条 daemon 的连接。 */
 interface DaemonHandle {
@@ -122,20 +130,77 @@ export class BotRuntime {
 
   private async connect(uin: string): Promise<DaemonHandle> {
     const paths = this.resolvePaths({ uin });
+    const expectedBuildId = readExpectedDaemonBuildId(paths);
 
     // 先试连接：WeQ 重启后 socket 上可能还挂着一个活着的 daemon。
     const adopted = await this.tryConnect(paths);
     if (adopted) {
-      logger.info('接管已在运行的 daemon', { uin, socket: paths.socketPath });
-      return this.track(uin, paths, adopted, null);
+      const peer = await this.ensureCurrentOrReplace(uin, paths, adopted, expectedBuildId);
+      if (peer) return this.track(uin, paths, peer, null);
     }
 
     // 只有确认被拒绝的 Unix socket 才清理；活着但暂时不应答的 daemon 不能删。
     const reconnected = await this.removeStaleSocket(paths.socketPath, uin);
-    if (reconnected) return this.track(uin, paths, reconnected, null);
+    if (reconnected) {
+      const peer = await this.ensureCurrentOrReplace(uin, paths, reconnected, expectedBuildId);
+      if (peer) return this.track(uin, paths, peer, null);
+    }
     const child = this.spawnDaemon(paths, uin);
-    const peer = await this.connectWithRetry(paths);
+    const { peer } = await this.connectWithRetry(paths);
     return this.track(uin, paths, peer, child);
+  }
+
+  private async ensureCurrentOrReplace(
+    uin: string,
+    paths: DaemonPaths,
+    connection: PingConnection,
+    expectedBuildId: string | undefined,
+  ): Promise<ControlPeer | null> {
+    const { peer, pong } = connection;
+    if (!expectedBuildId || pong.buildId === expectedBuildId) {
+      logger.info('接管已在运行的 daemon', { uin, socket: paths.socketPath });
+      return peer;
+    }
+    // 仅对不带 buildId 的旧版 daemon 做前置查询；新版由 daemon 在 shutdown 内原子判定。
+    if (!pong.buildId) {
+      let status: ControlStatus;
+      try {
+        status = await peer.request('status', {}, { timeoutMs: 3_000 });
+      } catch (cause) {
+        peer.close();
+        throw new Error('检测旧版 weqbot daemon 状态失败，未继续使用旧构建', { cause });
+      }
+      if (status.mode === 'standalone') {
+        logger.warn('检测到旧版 weqbot daemon 正在以独立模式运行，未自动重启以免断开在线会话', {
+          uin,
+          pid: pong.pid,
+          actualBuildId: undefined,
+          expectedBuildId: expectedBuildId.slice(0, 12),
+        });
+        return peer;
+      }
+    }
+    logger.info('检测到旧版 weqbot daemon，正在重启以加载最新构建', {
+      uin,
+      pid: pong.pid,
+      actualBuildId: pong.buildId?.slice(0, 12),
+      expectedBuildId: expectedBuildId.slice(0, 12),
+    });
+    const outcome = await this.shutdownPeer(peer, paths.socketPath, uin, 'daemon-outdated', {
+      swallowError: false,
+      unlessMode: 'standalone',
+      pid: pong.pid,
+    });
+    if (outcome === 'skipped-standalone') {
+      logger.warn('检测到旧版 weqbot daemon 正在以独立模式运行，未自动重启以免断开在线会话', {
+        uin,
+        pid: pong.pid,
+        actualBuildId: pong.buildId?.slice(0, 12),
+        expectedBuildId: expectedBuildId.slice(0, 12),
+      });
+      return peer;
+    }
+    return null;
   }
 
   /** 用 a1 走 mode 2（QQ 必须离线）。 */
@@ -258,21 +323,51 @@ export class BotRuntime {
     const handle = this.daemons.get(uin) ?? (await this.starting.get(uin)?.catch(() => undefined));
     this.daemons.delete(uin);
     if (!handle) return;
+    await this.shutdownPeer(handle.peer, handle.paths.socketPath, uin, reason, {
+      swallowError: true,
+    });
+  }
+
+  private async shutdownPeer(
+    peer: ControlPeer,
+    socketPath: string,
+    uin: string,
+    reason: string | undefined,
+    options: { swallowError: boolean; unlessMode?: 'standalone'; pid?: number },
+  ): Promise<'stopped' | 'skipped-standalone'> {
+    let keepOpen = false;
     try {
-      await handle.peer.request('shutdown', reason ? { reason } : {}, { timeoutMs: 10_000 });
-      // ack 先到，退出时才关闭监听。不能在这期间把旧进程接管为新会话。
+      const params = {
+        ...(reason ? { reason } : {}),
+        ...(options.unlessMode ? { unlessMode: options.unlessMode } : {}),
+      };
+      await peer.request('shutdown', params, { timeoutMs: 10_000 });
+      // ack 先到，退出时才关闭监听；Windows 没有 socket 文件，额外等旧进程退出避免命名管道竞态。
       const deadline = Date.now() + 10_000;
       while (
-        !handle.peer.closed ||
-        (process.platform !== 'win32' && existsSync(handle.paths.socketPath))
+        !peer.closed ||
+        (process.platform !== 'win32' && existsSync(socketPath)) ||
+        (options.pid !== undefined && options.pid > 1 && isProcessAlive(options.pid))
       ) {
         if (Date.now() >= deadline) throw new Error('等待 OneBot daemon 退出超时');
         await delay(25);
       }
+      return 'stopped';
     } catch (cause) {
+      if (
+        options.unlessMode === 'standalone' &&
+        cause instanceof ControlRemoteError &&
+        cause.code === 'ALREADY_ONLINE'
+      ) {
+        keepOpen = true;
+        return 'skipped-standalone';
+      }
+      if (!options.swallowError)
+        throw new Error('重启旧版 weqbot daemon 失败，未继续使用旧构建', { cause });
       logger.warn('daemon shutdown 请求失败，直接断开', { uin, cause });
+      return 'stopped';
     } finally {
-      handle.peer.close();
+      if (!keepOpen) peer.close();
     }
   }
 
@@ -347,7 +442,7 @@ export class BotRuntime {
     return child;
   }
 
-  private async tryConnect(paths: Pick<DaemonPaths, 'socketPath'>): Promise<ControlPeer | null> {
+  private async tryConnect(paths: Pick<DaemonPaths, 'socketPath'>): Promise<PingConnection | null> {
     if (process.platform !== 'win32') {
       const stat = lstatSync(paths.socketPath, { throwIfNoEntry: false });
       if (!stat) return null;
@@ -368,26 +463,25 @@ export class BotRuntime {
     paths: Pick<DaemonPaths, 'socketPath'>,
     connectTimeoutMs: number,
     pingTimeoutMs: number,
-  ): Promise<ControlPeer> {
+  ): Promise<PingConnection> {
     const peer = await connectControlSocket({ path: paths.socketPath, connectTimeoutMs });
     try {
-      await peer.request('ping', {}, { timeoutMs: pingTimeoutMs });
-      return peer;
+      const pong = await peer.request('ping', {}, { timeoutMs: pingTimeoutMs });
+      return { peer, pong };
     } catch (cause) {
       peer.close();
       throw cause;
     }
   }
 
-  private async removeStaleSocket(socketPath: string, uin: string): Promise<ControlPeer | null> {
+  private async removeStaleSocket(socketPath: string, uin: string): Promise<PingConnection | null> {
     if (process.platform === 'win32') return null;
     const stat = lstatSync(socketPath, { throwIfNoEntry: false });
     if (!stat) return null;
     if (!stat.isSocket()) throw new Error(`OneBot 控制通道路径不是 socket：${socketPath}`);
     // 再探测一次，避免其他宿主在前次探测和清理之间已经接管同一路径。
     try {
-      const peer = await this.connectAndPing({ socketPath }, 2_000, 3_000);
-      return peer;
+      return await this.connectAndPing({ socketPath }, 2_000, 3_000);
     } catch (cause) {
       const code = (cause as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') return null;
@@ -404,7 +498,7 @@ export class BotRuntime {
   }
 
   /** spawn 之后等 socket 出现并 ping 通。 */
-  private async connectWithRetry(paths: DaemonPaths): Promise<ControlPeer> {
+  private async connectWithRetry(paths: DaemonPaths): Promise<PingConnection> {
     const deadline = Date.now() + this.connectTimeoutMs;
     let lastError: unknown;
     while (Date.now() < deadline) {
@@ -434,6 +528,44 @@ function daemonLogFd(path: string): number | undefined {
     logger.warn('无法打开 daemon 日志，继续启动并忽略标准输出', { path, cause });
     return undefined;
   }
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') return false;
+    if (code === 'EPERM') return process.platform !== 'win32';
+    throw error;
+  }
+}
+
+function readExpectedDaemonBuildId(
+  paths: Pick<DaemonPaths, 'entry' | 'nativeDir'>,
+): string | undefined {
+  const nativePath = NATIVE_CANDIDATES.map((name) => join(paths.nativeDir, name)).find((path) =>
+    existsSync(path),
+  );
+  if (!nativePath) return undefined;
+  let entryBytes: Buffer;
+  let nativeBytes: Buffer;
+  try {
+    entryBytes = readFileSync(paths.entry);
+    nativeBytes = readFileSync(nativePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const bundleMatch = /^globalThis\.__WEQBOT_BUNDLE_ID__ = "([a-f0-9]{64})";/.exec(
+    entryBytes.subarray(0, 128).toString('utf8'),
+  );
+  return createHash('sha256')
+    .update(bundleMatch ? bundleMatch[1]! : entryBytes)
+    .update('\0')
+    .update(nativeBytes)
+    .digest('hex');
 }
 
 function delay(ms: number): Promise<void> {
