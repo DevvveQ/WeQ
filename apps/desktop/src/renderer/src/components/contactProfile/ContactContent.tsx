@@ -972,13 +972,20 @@ export function ContactGroupContent({
   );
   function memberTimeRow(key: 'joinedAt' | 'lastSpeakAt', label: string, value?: string | null) {
     const time = memberTimeReadout(value);
-    return (
+    const row = (
       <ContactRow
         label={label}
         value={time}
         onActivate={time && navigate ? () => void locate(key) : undefined}
         activateTitle={`定位到${label}`}
       />
+    );
+    if (key !== 'joinedAt' || !time) return row;
+    return (
+      <>
+        {row}
+        <MemberJoinMethod action={action} />
+      </>
     );
   }
   const editable = relationship !== 'nonmember' && !member.leftGroup;
@@ -1003,23 +1010,7 @@ export function ContactGroupContent({
     ),
     leftGroup: member.leftGroup ? <ContactEmptyState>已退出这个群</ContactEmptyState> : null,
     groupLevel: <ContactRow label="群等级" value={groupLevel} />,
-    joinedAt: (
-      <>
-        {memberTimeRow('joinedAt', '入群时间', member.joinedAt)}
-        {member.joinedAt && (
-          <ContactRow
-            label="进群方式"
-            value={
-              action.member?.joinMethod === 'invite'
-                ? '受邀入群'
-                : action.member?.joinMethod === 'approve'
-                  ? '申请获批'
-                  : '未知（暂无入群记录）'
-            }
-          />
-        )}
-      </>
-    ),
+    joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
     lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
     muteUntil: <MemberMuteUntil action={action} />,
     senderNameHistory: <GroupSenderNameHistory person={person} groupCode={context.groupCode} />,
@@ -1048,6 +1039,30 @@ export function ContactGroupContent({
       )}
     </ContactSection>
   );
+}
+
+function MemberJoinMethod({
+  action: { member, memberTarget, memberLoading },
+}: {
+  action: ReturnType<typeof useGroupMemberUnmute>;
+}) {
+  const joinTime = member?.memberFlag === 1 ? 0 : (member?.joinTime ?? 0);
+  const input =
+    memberTarget && !member?.joinMethod && joinTime > 1 ? { ...memberTarget, joinTime } : null;
+  const query = useQuery({
+    ...PROFILE_QUERY_OPTIONS,
+    queryKey: ['group-member-join-method', input],
+    queryFn: () => client.account.qqWrite.memberJoinMethod.query(input!),
+    enabled: !!input,
+    refetchOnMount: true,
+  });
+  const method = member?.joinMethod ?? query.data;
+  let value = '未知（暂无入群记录）';
+  if (method === 'invite') value = '受邀入群';
+  else if (method === 'approve') value = '申请获批';
+  else if (memberLoading || query.isInitialLoading) value = '正在查询…';
+  else if (query.error) value = '查询失败';
+  return <ContactRow label="进群方式" value={value} />;
 }
 
 function MemberMuteUntil({ action }: { action: ReturnType<typeof useGroupMemberUnmute> }) {
