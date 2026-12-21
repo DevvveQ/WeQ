@@ -49,6 +49,8 @@ import { WEB_NOTICE_OPEN, browserNoticeChannel } from '../lib/browserNotificatio
 import {
   dismissNotificationSystem,
   markNotificationSystemActive,
+  messageDelivery,
+  notificationWindowFocused,
   useNotificationPolicy,
 } from '../lib/notificationPolicy';
 import {
@@ -259,9 +261,7 @@ export function useMessageNotifications(options: {
         JSON.stringify(accountBinding()) !== scopeKey ||
         !latest.current.enabled ||
         !currentNoticeEvents()[topEvent][destination] ||
-        (document.visibilityState === 'visible' &&
-          document.hasFocus() &&
-          latest.current.foregroundConversation === anchor.conv)
+        (notificationWindowFocused() && latest.current.foregroundConversation === anchor.conv)
       )
         return;
       const policy = policyRef.current.get(conversationKey);
@@ -508,9 +508,7 @@ export function useMessageNotifications(options: {
       }
       seen.current.add(key);
       const reading =
-        document.visibilityState === 'visible' &&
-        document.hasFocus() &&
-        latest.current.foregroundConversation === message.conv;
+        notificationWindowFocused() && latest.current.foregroundConversation === message.conv;
       const elements = message.elements.filter((element): element is PlainElement =>
         Boolean(element && typeof element === 'object'),
       );
@@ -599,16 +597,18 @@ export function useMessageNotifications(options: {
         return difference < 0n ? -1 : difference > 0n ? 1 : 0;
       });
       const names = new Map<string, Promise<string>>();
+      const events = currentNoticeEvents();
+      const focused = notificationWindowFocused();
       const showOn = (destination: NotificationChannel) => {
-        const events = currentNoticeEvents();
+        const selected = (event: NotificationEvent) =>
+          messageDelivery(events[event], focused)[destination];
         // 自定义提醒词由专用通知处理，普通消息不能先占用相同的去重键。
         const keywordOwnsChannel =
-          events.keyword[destination] &&
+          selected('keyword') &&
           (destination === 'banner' || !IS_WEB || useWebNotices.getState().enabled);
         const eligible = items.filter(
           ({ keywordNotifies, reasons }) =>
-            !(keywordNotifies && keywordOwnsChannel) &&
-            reasons.some((event) => events[event][destination]),
+            !(keywordNotifies && keywordOwnsChannel) && reasons.some(selected),
         );
         if (eligible.some((item) => !item.reasons.includes('poke'))) {
           const messageItems = eligible.filter((item) => !item.reasons.includes('poke'));
@@ -634,7 +634,7 @@ export function useMessageNotifications(options: {
           const additionsByIdentity = new Map<string, ConversationDigestEntry>();
           for (const item of messageItems) {
             const identity = noticeIdentity(item.message);
-            const reasons = item.reasons.filter((reason) => events[reason][destination]);
+            const reasons = item.reasons.filter(selected);
             const previous = additionsByIdentity.get(identity);
             if (previous) {
               previous.reasons = [...new Set([...previous.reasons, ...reasons])];
@@ -670,7 +670,7 @@ export function useMessageNotifications(options: {
         // 戳一戳和普通消息共用批次时，两者必须各自处理，不能由优先级较高的一项
         // 返回后把另一种通知整批吞掉。
         const matching = eligible.filter(
-          (item) => item.reasons.includes('poke') && events.poke[destination],
+          (item) => item.reasons.includes('poke') && selected('poke'),
         );
         if (!matching.length) return;
         const uniqueMatching = new Map<string, (typeof matching)[number]>();
@@ -734,8 +734,7 @@ export function useMessageNotifications(options: {
               JSON.stringify(accountBinding()) !== scopeKey ||
               !latest.current.enabled ||
               !currentNoticeEvents().poke[destination] ||
-              (document.visibilityState === 'visible' &&
-                document.hasFocus() &&
+              (notificationWindowFocused() &&
                 latest.current.foregroundConversation === latestPoke.conv)
             )
               return;
@@ -902,7 +901,7 @@ export function useMessageNotifications(options: {
   useEffect(() => {
     const clearViewed = () => {
       const uid = latest.current.foregroundConversation;
-      if (!uid || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      if (!uid || !notificationWindowFocused()) return;
       const entry = activeInputNotices.current.get(uid);
       if (!entry || entry.scopeKey !== scopeKey) return;
       activeInputNotices.current.delete(uid);
@@ -995,15 +994,12 @@ export function useMessageNotifications(options: {
     const scope = accountBinding();
     if (!scope || JSON.stringify(scope) !== scopeKey) return;
     const stableKey = inputNotificationKey(scope.expectedAccountConfigId, uid);
-    const reading =
-      document.visibilityState === 'visible' &&
-      document.hasFocus() &&
-      latest.current.foregroundConversation === uid;
+    const reading = notificationWindowFocused() && latest.current.foregroundConversation === uid;
     if (reading) {
       if (activeInputNotices.current.delete(uid)) useToast.getState().resolve(stableKey);
       return;
     }
-    const activeEvents = currentNoticeEvents().inputStatus;
+    const activeEvents = messageDelivery(currentNoticeEvents().inputStatus);
     if (!activeEvents.banner && !activeEvents.system) return;
     if (!isAccountStateReady()) return;
     const peer = policyRef.current.get(`c2c:${uid}`);
@@ -1086,9 +1082,7 @@ export function useMessageNotifications(options: {
     const scope = accountBinding();
     if (!scope || JSON.stringify(scope) !== scopeKey) return;
     const reading =
-      document.visibilityState === 'visible' &&
-      document.hasFocus() &&
-      latest.current.foregroundConversation === event.groupCode;
+      notificationWindowFocused() && latest.current.foregroundConversation === event.groupCode;
     if (reading) return;
     const activeEvents = currentNoticeEvents().reaction;
     if (!activeEvents.banner && !activeEvents.system) return;
@@ -1131,12 +1125,10 @@ export function useMessageNotifications(options: {
         generation.current !== currentGeneration ||
         JSON.stringify(accountBinding()) !== scopeKey ||
         !latest.current.enabled ||
-        (document.visibilityState === 'visible' &&
-          document.hasFocus() &&
-          latest.current.foregroundConversation === event.groupCode)
+        (notificationWindowFocused() && latest.current.foregroundConversation === event.groupCode)
       )
         return;
-      const latestEvents = currentNoticeEvents().reaction;
+      const latestEvents = messageDelivery(currentNoticeEvents().reaction);
       if (!latestEvents.banner && !latestEvents.system) return;
       const hidden = latest.current.privacy;
       const actor = notificationInlineText(actorName || '群成员', 24);

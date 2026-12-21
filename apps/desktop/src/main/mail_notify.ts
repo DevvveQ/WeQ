@@ -2,7 +2,10 @@ import { currentAccountRuntime } from './context/account_runtime';
 import type { MailNotice } from '@weq/service/mail';
 import { getAppContext } from './context/app_context';
 import { getMainWindow } from './main_window';
-import { isViewingMailInFocusedMainWindow } from './notification_window_state';
+import {
+  shouldSendSystemNotice,
+  isViewingMailInFocusedMainWindow,
+} from './notification_window_state';
 import { MAIL_NOTICE, mailNotificationKey } from '../shared/notification_copy';
 import { systemNotifications } from './system_notifications';
 
@@ -14,7 +17,7 @@ export function handleMailNotification(uin: string, notice: MailNotice): void {
     !mail ||
     String(context.account?.context.uin) !== uin ||
     !mail.status().notifications ||
-    context.bootstrap?.userConfig.getSettings().notificationEvents?.mail.system === false ||
+    !shouldSendSystemNotice(context.bootstrap?.userConfig.getSettings().notificationEvents?.mail) ||
     !systemNotifications.isSupported()
   )
     return;

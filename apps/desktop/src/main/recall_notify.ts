@@ -24,7 +24,10 @@ import { getAppContext, type AccountServices } from './context/app_context';
 import { pushConversationJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
 import { isNotificationPrivacyHidden } from './notification_state';
-import { isViewingConversationInFocusedMainWindow } from './notification_window_state';
+import {
+  shouldSendSystemNotice,
+  isViewingConversationInFocusedMainWindow,
+} from './notification_window_state';
 import { PRIVATE_RECALL_NOTICE } from '../shared/notification_copy';
 import {
   conversationInteractionId,
@@ -58,7 +61,9 @@ async function handle(
   copy: { title: string; body: string },
 ): Promise<void> {
   if (
-    getAppContext().bootstrap?.userConfig.getSettings().notificationEvents?.recall.system === false
+    !shouldSendSystemNotice(
+      getAppContext().bootstrap?.userConfig.getSettings().notificationEvents?.recall,
+    )
   )
     return;
   if (isViewingConversationInFocusedMainWindow(event.kind, event.conv)) return;

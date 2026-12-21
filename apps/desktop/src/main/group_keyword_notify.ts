@@ -21,7 +21,10 @@ import { claimMessageSystemNotification } from './message_notification_dedupe';
 import { pushGroupKeywordJump } from './group_keyword_bus';
 import { getMainWindow } from './main_window';
 import { isNotificationPrivacyHidden } from './notification_state';
-import { isViewingConversationInFocusedMainWindow } from './notification_window_state';
+import {
+  shouldSendSystemNotice,
+  isViewingConversationInFocusedMainWindow,
+} from './notification_window_state';
 import { PRIVATE_MESSAGE_NOTICE } from '../shared/notification_copy';
 import {
   conversationNotificationIcon,
@@ -59,7 +62,10 @@ async function handle(hit: GroupKeywordHit, copy?: { title: string; body: string
   await writeHighlight(services, hit);
 
   // 2) 系统通知（群头像 + 点击跳转）。
-  if (copy && ctx.bootstrap?.userConfig.getSettings().notificationEvents?.keyword.system !== false)
+  if (
+    copy &&
+    shouldSendSystemNotice(ctx.bootstrap?.userConfig.getSettings().notificationEvents?.keyword)
+  )
     await showNotification(services, hit, copy);
 }
 

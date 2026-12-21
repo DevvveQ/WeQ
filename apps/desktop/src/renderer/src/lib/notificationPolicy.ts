@@ -1,3 +1,4 @@
+import { messageChannels } from '../../../shared/notification_channels';
 import { create } from 'zustand';
 import { preferenceValue } from './clientPreferences';
 import { IS_WEB } from './target.shared';
@@ -12,6 +13,7 @@ import {
   dismissReadBrowserNotifications,
 } from './browserNotifications';
 import {
+  PRESET_NOTIFICATION_EVENTS,
   normalizeNotificationEvents,
   type NotificationEvents,
   type NotificationEvent,
@@ -49,12 +51,27 @@ export function setNotificationForegroundState(view: string, conversationKey: st
     .catch(() => undefined);
 }
 
+export function notificationWindowFocused(): boolean {
+  return (
+    !appLocked &&
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'visible' &&
+    document.hasFocus()
+  );
+}
+
+export function messageDelivery(
+  channels: NotificationEvents['directMessage'],
+  focused = notificationWindowFocused(),
+) {
+  return IS_WEB ? channels : messageChannels(channels, focused);
+}
+
 export function isViewingNotificationTarget(
   view: string,
   conversationKey?: string | null,
 ): boolean {
-  if (appLocked || typeof document === 'undefined') return false;
-  if (document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+  if (!notificationWindowFocused()) return false;
   return conversationKey
     ? foregroundState.conversationKey === conversationKey
     : foregroundState.view === view;
@@ -104,7 +121,10 @@ export function notificationEnabled(
   event: NotificationEvent,
   channel: NotificationChannel,
 ): boolean {
-  return useNotificationPolicy.getState().events[event][channel];
+  const channels = useNotificationPolicy.getState().events[event];
+  return (PRESET_NOTIFICATION_EVENTS.includes(event) ? messageDelivery(channels) : channels)[
+    channel
+  ];
 }
 
 export function publishNotificationSystem(

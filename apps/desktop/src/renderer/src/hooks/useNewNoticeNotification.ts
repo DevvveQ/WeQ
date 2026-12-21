@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { noticeTimestamp, NOTICE_SEEN_LIMIT } from '../../../shared/notice_seen';
 import { useToast } from '../components/Toast.shared';
-import { notificationSource } from '../lib/notificationNavigation.shared';
+import { notificationSource, openNotificationSource } from '../lib/notificationNavigation.shared';
 import { preferenceValue } from '../lib/clientPreferences';
+import { notificationEnabled, publishNotificationSystem } from '../lib/notificationPolicy';
 import { useAppLock } from '../state/lock';
 
 export type NewNoticeNotification = {
@@ -24,10 +25,7 @@ export function useNewNoticeNotification(
 ) {
   const seen = useRef<{ scope: string; time: number; ids: Set<string> } | null>(null);
   const banners = useRef(
-    new Map<
-      string,
-      { bannerId: number; scope: string; items: Array<{ id: string; handled: boolean }> }
-    >(),
+    new Map<string, { scope: string; items: Array<{ id: string; handled: boolean }> }>(),
   );
   const title = notification?.title;
   const onOpen = notification?.onOpen;
@@ -83,19 +81,33 @@ export function useNewNoticeNotification(
       const copy = hide ? undefined : describe?.(newest);
       const batch = additions.length > 1;
       const bannerKey = `contact-notice:${scope}:${title}:${newest}:${additions.length}`;
-      const bannerId = toast.push({
-        key: bannerKey,
-        event: 'contact',
-        title: copy && !batch ? copy.title : `${title} · ${additions.length} 条新通知`,
-        summary: copy
-          ? [batch ? copy.title : '', copy.summary].filter(Boolean).join(' · ')
-          : undefined,
-        source: notificationSource({ kind: 'local', open: onOpen }, '查看通知'),
-      });
+      const noticeTitle = copy && !batch ? copy.title : `${title} · ${additions.length} 条新通知`;
+      const summary = copy
+        ? [batch ? copy.title : '', copy.summary].filter(Boolean).join(' · ')
+        : undefined;
+      const source = notificationSource({ kind: 'local', open: onOpen }, '查看通知');
+      if (notificationEnabled('contact', 'banner'))
+        toast.push({
+          key: bannerKey,
+          event: 'contact',
+          title: noticeTitle,
+          summary,
+          system: false,
+          source,
+        });
+      publishNotificationSystem(
+        'contact',
+        noticeTitle,
+        summary ?? '',
+        () => openNotificationSource(source),
+        undefined,
+        {
+          dismissKey: bannerKey,
+        },
+      );
       while (banners.current.size >= 128)
         banners.current.delete(banners.current.keys().next().value!);
       banners.current.set(bannerKey, {
-        bannerId,
         scope,
         items: additions.map((id) => ({ id, handled: handledIds?.has(id) ?? false })),
       });
