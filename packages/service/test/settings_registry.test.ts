@@ -199,7 +199,8 @@ describe('设置统一注册表', () => {
     }
 
     // 4. 分组恢复边界核对：ptLoginCredentialsEnabled 随 accountPreferences 保留；
-    //    startupPage 与 windowsStyleControls 不挂在 startup；externalRkey 随 services/api 重置。
+    //    startupPage 与 windowsStyleControls 不挂在 startup；externalRkey 随 services/api 重置；
+    //    agentLab（含「API 模型」页全部设置）仅在 api 组开启时重置。
     const current = structuredClone(DEFAULT_APP_SETTINGS);
     current.startupPage = 'home';
     current.ptLoginCredentialsEnabled = true;
@@ -208,15 +209,48 @@ describe('设置统一注册表', () => {
       servers: [{ id: 's1', name: 'S1', baseUrl: 'https://example.invalid', accessToken: 'tok' }],
       enabledServerId: 's1',
     };
+    const modelRef = { providerId: 'p1', model: 'm1' };
+    current.agentLab = {
+      providers: [
+        {
+          id: 'p1',
+          name: 'P1',
+          vendor: 'custom',
+          baseUrl: 'https://example.invalid/v1',
+          apiKey: 'synthetic-key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      models: [
+        {
+          providerId: 'p1',
+          id: 'm1',
+          capabilities: ['chat', 'vision', 'embedding'],
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      defaultModel: modelRef,
+      defaultVisionModel: modelRef,
+      defaultVisionReasoningEffort: 'high',
+      defaultEmbeddingModel: modelRef,
+      defaultContextWindowTokens: 200_000,
+      defaultMaxOutputTokens: 2048,
+    };
     const keepAccount = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, { groups: [] });
     expect(keepAccount.startupPage).toBe('messages');
     expect(keepAccount.ptLoginCredentialsEnabled).toBe(true);
     expect(keepAccount.windowsStyleControls).toBe(false);
     expect(keepAccount.externalRkey.enabledServerId).toBe('s1');
+    expect(keepAccount.agentLab).toEqual(current.agentLab);
     const clearServices = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, {
       groups: ['services'],
     });
     expect(clearServices.externalRkey).toEqual(DEFAULT_APP_SETTINGS.externalRkey);
+    expect(clearServices.agentLab).toEqual(current.agentLab);
+    const clearApi = globalSettingsDefaults(current, DEFAULT_APP_SETTINGS, { groups: ['api'] });
+    expect(clearApi.agentLab).toEqual(DEFAULT_APP_SETTINGS.agentLab);
   });
 
   it('预览自动获取原图默认开启且大小上限校验合法整数与 0', () => {

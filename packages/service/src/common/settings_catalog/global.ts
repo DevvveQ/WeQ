@@ -180,13 +180,8 @@ export function globalSettingsDefaults(
     if (groups.has('services') || groups.has('api'))
       Object.assign(result, { externalRkey: structuredClone(defaults.externalRkey) });
     else retain(['externalRkey']);
-    const providers = groups.has('api') ? undefined : result.agentLab?.providers;
-    const models = groups.has('api') ? undefined : result.agentLab?.models;
-    result.agentLab = {
-      ...structuredClone(defaults.agentLab),
-      ...(providers ? { providers } : {}),
-      ...(models ? { models } : {}),
-    };
+    if (groups.has('api')) Object.assign(result, { agentLab: structuredClone(defaults.agentLab) });
+    else retain(['agentLab']);
   }
   return result;
 }

@@ -251,9 +251,16 @@ it.each([false, true])('全局复位的助手外部 MCP 服从清除 API 选项=
   expect(pendingWeqClientSettings(f.root)).toEqual({ id: result.id, values: {}, defaults: true });
 });
 
-it.each([false, true])('分组恢复总是重置默认模型，只按选择清除 API 接入=%s', (clearApi) => {
+it.each([false, true])('分组恢复仅在清除 API 配置时重置 API 模型与接入=%s', (clearApi) => {
   const f = fixture();
   const model = { providerId: 'synthetic-provider', model: 'synthetic-model' };
+  const customModel = {
+    providerId: 'synthetic-provider',
+    id: 'synthetic-model',
+    capabilities: ['chat', 'vision', 'embedding'] as ('chat' | 'vision' | 'embedding')[],
+    createdAt: 1,
+    updatedAt: 1,
+  };
   const tts = {
     id: 'synthetic-tts',
     name: '合成语音',
@@ -268,9 +275,12 @@ it.each([false, true])('分组恢复总是重置默认模型，只按选择清�
   };
   f.config.setSettings({
     agentLab: {
+      models: [customModel],
       defaultModel: model,
       defaultVisionModel: model,
+      defaultVisionReasoningEffort: 'high',
       defaultEmbeddingModel: model,
+      defaultContextWindowTokens: 200_000,
       defaultMaxOutputTokens: 1234,
     },
     voiceTranscribe: { ttsProviders: [tts] },
@@ -294,10 +304,7 @@ it.each([false, true])('分组恢复总是重置默认模型，只按选择清�
   expect(applyPendingWeqBackupRestore(f.root, f.cache)?.status).toBe('applied');
   const restored = new UserConfigService(f.platform);
   const settings = restored.getSettings();
-  expect(settings.agentLab).toEqual({
-    ...DEFAULT_APP_SETTINGS.agentLab,
-    providers: clearApi ? [] : before.agentLab.providers,
-  });
+  expect(settings.agentLab).toEqual(clearApi ? DEFAULT_APP_SETTINGS.agentLab : before.agentLab);
   expect(settings.voiceTranscribe.ttsProviders).toEqual(
     clearApi
       ? []
