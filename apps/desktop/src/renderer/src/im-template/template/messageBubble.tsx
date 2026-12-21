@@ -34,7 +34,7 @@ import { AvatarPendantImage } from '../../components/AvatarPendantImage';
 import type { Conversation, GroupMember, Message, MessageAction, User } from './types';
 import { cn } from './classNames';
 import { SetEmojiReactions, type ReactionInteraction } from '../../components/SetEmojiReactions';
-import { useMessageIntentSense } from '../../components/intentSense/MessageIntentSense';
+import { useMessageIntentSense } from '../../components/intentSense/useMessageIntentSense';
 import { useSelfBubble, useSelfPendant } from '../../hooks/useSelfPendant';
 import { useMessageRowDress } from '../../hooks/useMessageRowDress';
 import { isFileCardMessage } from '../../lib/plainBubble';

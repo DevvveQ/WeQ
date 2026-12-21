@@ -7,7 +7,7 @@ import {
 } from './MessageProvenance.shared';
 
 /** 按需订阅设备构建目录与手动标注；关闭显示且未打开菜单时不发起请求。 */
-export function useDeviceBuildDirectoryQuery(enabled: boolean) {
+function useDeviceBuildDirectoryQuery(enabled: boolean) {
   return trpc.account.deviceBuildDirectory.useQuery(undefined, {
     enabled,
     staleTime: 5 * 60_000,
