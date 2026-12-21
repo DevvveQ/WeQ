@@ -70,6 +70,7 @@ function main() {
         signLength: r.signLengths?.[0] ?? null,
         sampleSign: r.sampleSign ?? null,
       },
+      ...(report.desktopBuild?.subAppId ? { desktopBuild: report.desktopBuild } : {}),
     };
     const at = list.findIndex((v) => v.version === entry.version);
     if (at >= 0) list[at] = entry;

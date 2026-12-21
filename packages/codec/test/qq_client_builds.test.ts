@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildQqClientMirrorUrls,
   bundledQqClientBuildCatalog,
   classifyQqMessageSource,
   createQqClientBuildResolver,
   fetchQqClientBuildCatalog,
+  inferQqClientBuild,
   lookupQqClientBuild,
   mergeQqClientBuildCatalog,
   parseQqClientBuildCatalog,
   parseQqDecoderBuilds,
   QQ_CLIENT_BUILDS_UPSTREAM_URL,
+  QQ_CLIENT_BUILDS_URL,
+  resolveQqClientBuild,
 } from '../src/qq_client_builds';
 
 describe('QQ 发送端构建表', () => {
-  it('精确识别桌面和 iOS 手机/平板，不按相邻号段猜', () => {
+  it('精确识别桌面和 iOS 手机/平板，L1 不按相邻号段猜', () => {
     expect(lookupQqClientBuild('537391628')?.platform).toBe('windows');
     expect(lookupQqClientBuild('537382843')?.platform).toBe('macos');
     expect(lookupQqClientBuild(537403759)?.platform).toBe('linux');
@@ -27,6 +31,7 @@ describe('QQ 发送端构建表', () => {
     expect(lookupQqClientBuild(537401672)).toBeNull();
     expect(lookupQqClientBuild('constructor')).toBeNull();
   });
+
   it('同 ID 多构建保留，Android 官方渠道与应用商店不互相猜', () => {
     expect(lookupQqClientBuild(537337416)?.versions).toEqual(['9.9.26-44498', '9.9.26-44563']);
     expect(lookupQqClientBuild(537407149)).toMatchObject({
@@ -44,6 +49,113 @@ describe('QQ 发送端构建表', () => {
       forms: ['pad'],
     });
   });
+
+  it('L2 同批次模板推断显式标注来源且不污染 L1', () => {
+    // 5 个实采簇 A 漏网 ID 均落入 Android 正式版 39 槽模板
+    expect(lookupQqClientBuild(537333098)).toBeNull();
+    expect(inferQqClientBuild(537333098)).toMatchObject({
+      platform: 'android',
+      versions: ['9.2.55.33000'],
+      forms: ['phone'],
+      channels: ['小米'],
+      inference: { rule: 'android-release-39-slot', offset: 5, channelSlot: 5 },
+    });
+    expect(inferQqClientBuild(537360569)).toMatchObject({
+      platform: 'android',
+      versions: ['9.3.1.36845'],
+      forms: ['phone'],
+      channels: ['vivo'],
+    });
+    expect(inferQqClientBuild(537393106)).toMatchObject({
+      platform: 'android',
+      versions: ['9.3.65.41500'],
+      forms: ['phone'],
+      channels: ['OPPO'],
+    });
+    expect(resolveQqClientBuild(537402558)).toMatchObject({
+      matchKind: 'inferred',
+      build: {
+        platform: 'android',
+        versions: ['9.3.85.43200'],
+        forms: ['phone'],
+        inference: { rule: 'android-release-39-slot', offset: 7, channelSlot: 7 },
+      },
+    });
+    expect(inferQqClientBuild(537402558)?.channels).toBeUndefined();
+    expect(inferQqClientBuild(537409643)).toMatchObject({
+      platform: 'android',
+      versions: ['9.3.95.44050'],
+      forms: ['phone'],
+      inference: { rule: 'android-release-39-slot', offset: 7, channelSlot: 7 },
+    });
+    // 未知簇 C ID 不命中模板
+    expect(resolveQqClientBuild(537405222)).toEqual({ matchKind: 'unknown', build: null });
+    expect(resolveQqClientBuild(537408668)).toEqual({ matchKind: 'unknown', build: null });
+
+    // Android 灰度 462 步长推断（构造仅含正式版的最小目录）
+    const releaseOnly = {
+      schemaVersion: 1 as const,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        '537500462': {
+          platform: 'android' as const,
+          versions: ['9.6.0.45000'],
+          forms: ['phone'],
+          channels: ['official'],
+          sources: ['test'],
+        },
+        '537500501': {
+          platform: 'android' as const,
+          versions: ['9.6.0.45000'],
+          forms: ['pad'],
+          channels: ['official'],
+          sources: ['test'],
+        },
+      },
+    };
+    expect(inferQqClientBuild(537500000, releaseOnly)).toMatchObject({
+      platform: 'android',
+      forms: ['phone'],
+      beta: true,
+      inference: { rule: 'android-beta-462-step', offset: -462 },
+    });
+    expect(inferQqClientBuild(537500011, releaseOnly)).toMatchObject({
+      platform: 'android',
+      forms: ['pad'],
+      beta: true,
+      inference: { rule: 'android-beta-462-step', offset: -451 },
+    });
+
+    // 桌面同构建号 40 槽模板推断（反推缺失的 macOS 槽）
+    const desktopPartial = {
+      schemaVersion: 1 as const,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        '537600000': {
+          platform: 'windows' as const,
+          versions: ['9.9.40-60000'],
+          architectures: ['x86'],
+          sources: ['test'],
+        },
+        '537600001': {
+          platform: 'windows' as const,
+          versions: ['9.9.40-60000'],
+          architectures: ['x64'],
+          sources: ['test'],
+        },
+      },
+    };
+    expect(inferQqClientBuild(537600025, desktopPartial)).toMatchObject({
+      platform: 'macos',
+      buildNumber: '60000',
+      architectures: ['universal'],
+      inference: { rule: 'desktop-build-40-slot', offset: 25 },
+    });
+    expect(inferQqClientBuild(537600025, desktopPartial)?.versions).toBeUndefined();
+  });
+
   it('来源 app ID 和客户端 SubID 分开，机器人与公众号不会被误认系统', () => {
     expect(classifyQqMessageSource(1001, undefined)).toEqual({ kind: 'human', client: null });
     expect(classifyQqMessageSource(1001, 537401671).kind).toBe('human');
@@ -53,8 +165,19 @@ describe('QQ 发送端构建表', () => {
       client: null,
     });
     expect(classifyQqMessageSource(9999, undefined).kind).toBe('unknown');
+    expect(
+      classifyQqMessageSource(1001, 537402558, bundledQqClientBuildCatalog, {
+        allowInference: true,
+      }),
+    ).toMatchObject({
+      kind: 'human',
+      client: null,
+      matchKind: 'inferred',
+      inferred: { platform: 'android', versions: ['9.3.85.43200'] },
+    });
   });
-  it('公开上游独立更新，WeQ 数据不可用时仍能取新 ID', async () => {
+
+  it('公开上游共享解析器：识别 TIM 4.x、Mips64、版本折叠并纠偏 t.me 错标', async () => {
     const raw = {
       '537999999': [
         {
@@ -64,7 +187,29 @@ describe('QQ 发送端构建表', () => {
           channel: 'AppStore',
           source_url: 'https://example.com/?token=not-stored',
         },
+        {
+          platform: 'iOS',
+          version: '9.5.0',
+          arch: 'Pad',
+        },
       ],
+      '537282136': [{ platform: 'Android', version: '4.0.99', arch: 'Phone' }],
+      '537403760': [
+        {
+          platform: 'Linux',
+          version: '3.2.35.54395',
+          arch: 'LoongArch',
+          source_url: 'https://t.me/linqiqi_backup/2965?single',
+        },
+        {
+          platform: 'Linux',
+          version: '3.2.35.54395',
+          arch: 'Arm',
+          source_url:
+            'https://qqdl.gtimg.cn/qqfile/QQNT/9.9.37/beta/abc/linuxqq_3.2.35-54395_arm64.deb',
+        },
+      ],
+      '537376500': [{ platform: 'Linux', version: '3.2.31-51102', arch: 'Mips64' }],
     };
     const catalog = parseQqDecoderBuilds(raw);
     expect(catalog.entries['537999999']).toMatchObject({
@@ -73,20 +218,62 @@ describe('QQ 发送端构建表', () => {
       forms: ['pad'],
       channels: ['AppStore'],
     });
+    expect(catalog.entries['537282136']).toMatchObject({
+      platform: 'android',
+      product: 'tim',
+      versions: ['4.0.99'],
+      forms: ['phone'],
+    });
+    expect(catalog.entries['537403760']?.architectures).toEqual(['arm64']);
+    expect(catalog.entries['537376500']?.architectures).toEqual(['mips64el']);
     expect(JSON.stringify(catalog)).not.toContain('token=');
-    const result = await fetchQqClientBuildCatalog(async (url) =>
-      url === QQ_CLIENT_BUILDS_UPSTREAM_URL
-        ? new Response(JSON.stringify(raw))
-        : new Response('', { status: 503 }),
+    const result = await fetchQqClientBuildCatalog(
+      async (url) =>
+        url === QQ_CLIENT_BUILDS_UPSTREAM_URL
+          ? new Response(JSON.stringify(raw))
+          : new Response('', { status: 503 }),
+      undefined,
+      { mirrors: [''] },
     );
     expect(result.entries['537999999']?.platform).toBe('ios');
   });
-  it('按需刷新只请求一次，失败保留本地且不阻塞查表', async () => {
+
+  it('镜像回退：直连失败或返回 HTTP 200 HTML 时切换至可用镜像', async () => {
+    const valid = JSON.stringify({
+      schemaVersion: 1,
+      updatedAt: '2026-12-21T01:00:00Z',
+      sources: {},
+      entries: {
+        '537999999': { platform: 'ios', versions: ['9.5.0.123'], sources: ['mirror'] },
+      },
+    });
+    const urls = buildQqClientMirrorUrls(QQ_CLIENT_BUILDS_URL, ['', 'https://bad/', 'https://ok/']);
+    expect(urls).toEqual([
+      QQ_CLIENT_BUILDS_URL,
+      `https://bad/${QQ_CLIENT_BUILDS_URL}`,
+      `https://ok/${QQ_CLIENT_BUILDS_URL}`,
+    ]);
+    const fetched = await fetchQqClientBuildCatalog(
+      async (url) => {
+        if (url === QQ_CLIENT_BUILDS_URL) return new Response('', { status: 502 });
+        if (url === `https://bad/${QQ_CLIENT_BUILDS_URL}`)
+          return new Response('<!doctype html><html>error</html>', { status: 200 });
+        if (url === `https://ok/${QQ_CLIENT_BUILDS_URL}`) return new Response(valid);
+        return new Response('', { status: 503 });
+      },
+      undefined,
+      { mirrors: ['', 'https://bad/', 'https://ok/'] },
+    );
+    expect(lookupQqClientBuild(537999999, fetched)?.platform).toBe('ios');
+  });
+
+  it('按需刷新只请求一次，失败保留本地，持久化缓存跨重启复用且忽略损坏缓存', async () => {
     let calls = 0,
       time = 0;
     const resolver = createQqClientBuildResolver({
       now: () => time,
       ttlMs: 1000,
+      fetchOptions: { mirrors: [''] },
       fetcher: async () => {
         calls++;
         throw new Error('offline');
@@ -103,8 +290,91 @@ describe('QQ 发送端构建表', () => {
     await resolver.refresh();
     expect(calls).toBe(4);
     expect(resolver.lookup(537401671)?.platform).toBe('ios');
+
+    // 持久化缓存写入与重启后恢复
+    let saved: string | null = null;
+    const storage = {
+      read: () => saved,
+      write: (v: string) => {
+        saved = v;
+      },
+    };
+    const remote = JSON.stringify({
+      schemaVersion: 1,
+      updatedAt: '2026-12-21T02:00:00Z',
+      sources: {},
+      entries: {
+        '537999888': { platform: 'harmonyos', versions: ['9.3.0'], sources: ['test'] },
+      },
+    });
+    let netCalls = 0;
+    const first = createQqClientBuildResolver({
+      now: () => 5000,
+      ttlMs: 1000,
+      storage,
+      fetchOptions: { mirrors: [''] },
+      fetcher: async (url) => {
+        netCalls++;
+        if (url === QQ_CLIENT_BUILDS_URL) return new Response(remote);
+        return new Response('', { status: 503 });
+      },
+    });
+    await first.refresh();
+    expect(netCalls).toBe(2);
+    expect(saved).not.toBeNull();
+    expect(lookupQqClientBuild(537999888, first.catalog())?.platform).toBe('harmonyos');
+
+    let secondNetCalls = 0;
+    const restarted = createQqClientBuildResolver({
+      now: () => 5500,
+      ttlMs: 1000,
+      storage,
+      fetchOptions: { mirrors: [''] },
+      fetcher: async () => {
+        secondNetCalls++;
+        throw new Error('should not fetch within ttl');
+      },
+    });
+    await restarted.refresh();
+    expect(secondNetCalls).toBe(0);
+    expect(lookupQqClientBuild(537999888, restarted.catalog())?.platform).toBe('harmonyos');
+
+    // 损坏缓存静默回退内置目录
+    const broken = createQqClientBuildResolver({
+      storage: { read: () => '{bad json', write: () => {} },
+      fetchOptions: { mirrors: [''] },
+      fetcher: async () => {
+        throw new Error('offline');
+      },
+    });
+    await broken.refresh();
+    expect(lookupQqClientBuild(537401671, broken.catalog())?.platform).toBe('ios');
+
+    // 未来时间戳缓存不会永久锁死刷新
+    let futureNetCalls = 0;
+    const futureCache = createQqClientBuildResolver({
+      now: () => 1000,
+      ttlMs: 1000,
+      storage: {
+        read: () =>
+          JSON.stringify({
+            schemaVersion: 1,
+            checkedAt: 999_999,
+            catalog: { schemaVersion: 1, updatedAt: null, sources: {}, entries: {} },
+          }),
+        write: () => {},
+      },
+      fetchOptions: { mirrors: [''] },
+      fetcher: async () => {
+        futureNetCalls++;
+        throw new Error('offline');
+      },
+    });
+    await futureCache.refresh();
+    expect(futureNetCalls).toBe(2);
   });
-  it('远端增量合并保留本地基线，拒绝坏数据与跨平台冲突', async () => {
+
+  it('远端增量合并保留本地基线，拒绝坏数据、跨平台与跨产品线冲突', async () => {
     const catalog = {
       schemaVersion: 1 as const,
       updatedAt: '2026-12-21T01:00:00Z',
@@ -132,12 +402,45 @@ describe('QQ 发送端构建表', () => {
         },
       }),
     ).toThrow(/不同平台/);
+    expect(() =>
+      mergeQqClientBuildCatalog(
+        {
+          schemaVersion: 1,
+          updatedAt: null,
+          sources: {},
+          entries: {
+            '537282136': {
+              platform: 'android',
+              product: 'tim',
+              versions: ['4.0.99'],
+              sources: ['test'],
+            },
+          },
+        },
+        {
+          schemaVersion: 1,
+          updatedAt: null,
+          sources: {},
+          entries: {
+            '537282136': {
+              platform: 'android',
+              versions: ['9.3.0'],
+              sources: ['test'],
+            },
+          },
+        },
+      ),
+    ).toThrow(/不同产品线/);
     const result = await fetchQqClientBuildCatalog(
       async () => new Response(JSON.stringify(catalog)),
+      undefined,
+      { mirrors: [''] },
     );
     expect(lookupQqClientBuild(537999999, result)?.platform).toBe('ios');
     await expect(
-      fetchQqClientBuildCatalog(async () => new Response('', { status: 503 })),
+      fetchQqClientBuildCatalog(async () => new Response('', { status: 503 }), undefined, {
+        mirrors: [''],
+      }),
     ).rejects.toThrow('503');
   });
 });

@@ -1,8 +1,20 @@
+import { FILE_MIRRORS } from '@weq/network/mirrors';
 import bundled from './qq_client_builds.json';
+import {
+  compactQqClientVersions,
+  normalizeQqClientId,
+  parseQqDecoderBuilds as parseQqDecoderBuildsShared,
+  QQ_CLIENT_PLATFORMS,
+  QQ_CLIENT_PRODUCTS,
+  QQ_CLIENT_VERSION_PATTERN,
+  uniqueSorted,
+} from './qq_client_builds_parser.mjs';
 
 export type QqClientPlatform = 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'harmonyos';
+export type QqClientProduct = 'qq' | 'tim' | 'watch' | 'hd';
 export type QqClientBuild = {
   platform: QqClientPlatform;
+  product?: QqClientProduct;
   versions: readonly string[];
   architectures?: readonly string[];
   forms?: readonly string[];
@@ -17,13 +29,94 @@ export type QqClientBuildCatalog = {
   entries: Record<string, QqClientBuild>;
 };
 
+export type QqClientBuildInferenceRule =
+  | 'android-release-39-slot'
+  | 'android-beta-462-step'
+  | 'desktop-build-40-slot';
+
+export type QqClientBuildInference = {
+  platform: QqClientPlatform;
+  product?: QqClientProduct;
+  /** 同平台可确定版本号时填写；跨平台桌面模板仅提供 anchorVersion 与 buildNumber。 */
+  versions?: readonly string[];
+  buildNumber?: string;
+  architectures?: readonly string[];
+  forms?: readonly string[];
+  channels?: readonly string[];
+  beta?: boolean;
+  inference: {
+    rule: QqClientBuildInferenceRule;
+    anchorId: string;
+    anchorVersion: string;
+    offset: number;
+    channelSlot?: number;
+    label: string;
+  };
+};
+
+export type QqClientBuildResolution =
+  | { matchKind: 'verified'; build: QqClientBuild }
+  | { matchKind: 'inferred'; build: QqClientBuildInference }
+  | { matchKind: 'unknown'; build: null };
+
+export type QqClientBuildCacheStorage = {
+  read(): string | null | Promise<string | null>;
+  write(value: string): void | Promise<void>;
+};
+
+export type FetchQqClientBuildOptions = {
+  signal?: AbortSignal;
+  mirrors?: readonly string[];
+  maxMirrorCandidates?: number;
+  batchTimeoutMs?: number;
+  totalTimeoutMs?: number;
+};
+
 /** 公开数据与安装包里的备份并存；只在用户实际使用设备辨识时按需刷新。 */
 export const QQ_CLIENT_BUILDS_URL =
   'https://raw.githubusercontent.com/DevvveQ/WeQ/dev/packages/codec/src/qq_client_builds.json';
 export const QQ_CLIENT_BUILDS_UPSTREAM_URL =
   'https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/qq_subid_map.json';
-const platforms = new Set<string>(['windows', 'macos', 'linux', 'android', 'ios', 'harmonyos']);
-const versionPattern = /^\d+\.\d+\.\d+(?:[.-]\d+)?$/;
+const platforms = new Set<string>(QQ_CLIENT_PLATFORMS);
+const products = new Set<string>(QQ_CLIENT_PRODUCTS);
+
+const ANDROID_RELEASE_CHANNEL_SLOTS: Readonly<Record<number, readonly string[]>> = {
+  0: ['official'],
+  1: ['三星', '应用宝', '应用汇'],
+  2: ['vivo'],
+  3: ['华为'],
+  4: ['荣耀'],
+  5: ['小米'],
+  6: ['OPPO'],
+  11: ['豌豆荚'],
+  12: ['百度'],
+  16: ['应用汇'],
+};
+
+const DESKTOP_BUILD_SLOTS: Readonly<
+  Record<number, { platform: 'windows' | 'macos' | 'linux'; architectures: readonly string[] }>
+> = {
+  0: { platform: 'windows', architectures: ['x86'] },
+  1: { platform: 'windows', architectures: ['x64'] },
+  13: { platform: 'windows', architectures: ['arm64'] },
+  25: { platform: 'macos', architectures: ['universal'] },
+  37: { platform: 'linux', architectures: ['x64'] },
+  38: { platform: 'linux', architectures: ['arm64'] },
+  39: { platform: 'linux', architectures: ['loongarch64'] },
+};
+
+const DESKTOP_SLOT_BY_PLATFORM_ARCH: Readonly<Record<string, number>> = {
+  'windows:x86': 0,
+  'windows:x64': 1,
+  'windows:arm64': 13,
+  'macos:universal': 25,
+  'linux:x64': 37,
+  'linux:arm64': 38,
+  'linux:loongarch64': 39,
+};
+
+const DEFAULT_MAX_MIRROR_CANDIDATES = 9;
+const CACHE_SCHEMA_VERSION = 1;
 
 export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -42,14 +135,15 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
   )
     throw new Error('QQ 构建目录格式无效');
   for (const [key, row] of Object.entries(data.entries)) {
-    if (!/^[1-9]\d{8}$/.test(key) || !row || typeof row !== 'object' || Array.isArray(row))
+    if (!normalizeQqClientId(key) || !row || typeof row !== 'object' || Array.isArray(row))
       throw new Error(`QQ 构建目录条目无效：${key}`);
     const entry = row as Record<string, unknown>;
     if (
       !platforms.has(String(entry.platform)) ||
+      (entry.product !== undefined && !products.has(String(entry.product))) ||
       !Array.isArray(entry.versions) ||
       !entry.versions.length ||
-      entry.versions.some((v) => typeof v !== 'string' || !versionPattern.test(v)) ||
+      entry.versions.some((v) => typeof v !== 'string' || !QQ_CLIENT_VERSION_PATTERN.test(v)) ||
       !Array.isArray(entry.sources) ||
       !entry.sources.length ||
       entry.sources.some((v) => typeof v !== 'string')
@@ -77,14 +171,19 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
 
 export const bundledQqClientBuildCatalog = parseQqClientBuildCatalog(bundled);
 
+/** 严格 L1 查表：仅返回已核验的精确条目，不做任何推断。 */
 export function lookupQqClientBuild(
   id: string | number | bigint | null | undefined,
   catalog: QqClientBuildCatalog = bundledQqClientBuildCatalog,
 ): QqClientBuild | null {
   if (typeof id !== 'string' && typeof id !== 'number' && typeof id !== 'bigint') return null;
-  const key = String(id);
-  if (!/^[1-9]\d{8}$/.test(key)) return null;
+  const key = normalizeQqClientId(id);
+  if (!key) return null;
   return Object.hasOwn(catalog.entries, key) ? (catalog.entries[key] ?? null) : null;
+}
+
+function getProduct(entry: { product?: QqClientProduct }): QqClientProduct {
+  return entry.product ?? 'qq';
 }
 
 export function mergeQqClientBuildCatalog(
@@ -99,22 +198,17 @@ export function mergeQqClientBuildCatalog(
       continue;
     }
     if (current.platform !== incoming.platform) throw new Error(`QQ 构建 ID ${key} 被不同平台复用`);
-    const merged = {
+    if (getProduct(current) !== getProduct(incoming))
+      throw new Error(`QQ 构建 ID ${key} 被不同产品线复用`);
+    const merged: QqClientBuild = {
       ...current,
-      versions: [...new Set([...current.versions, ...incoming.versions])].sort((a, b) => {
-        const aa = a.split(/[.-]/).map(Number),
-          bb = b.split(/[.-]/).map(Number);
-        for (let i = 0; i < Math.max(aa.length, bb.length); i++) {
-          const diff = (aa[i] ?? 0) - (bb[i] ?? 0);
-          if (diff) return diff;
-        }
-        return 0;
-      }),
-      sources: [...new Set([...current.sources, ...incoming.sources])],
+      versions: compactQqClientVersions([...current.versions, ...incoming.versions]),
+      sources: uniqueSorted([...current.sources, ...incoming.sources]),
     };
-    for (const key of ['architectures', 'forms', 'channels'] as const) {
-      const values = [...new Set([...(current[key] ?? []), ...(incoming[key] ?? [])])];
-      if (values.length) merged[key] = values;
+    if (current.product || incoming.product) merged.product = current.product ?? incoming.product;
+    for (const field of ['architectures', 'forms', 'channels'] as const) {
+      const values = uniqueSorted([...(current[field] ?? []), ...(incoming[field] ?? [])]);
+      if (values.length) merged[field] = values;
     }
     if (current.beta || incoming.beta) merged.beta = true;
     entries[key] = merged;
@@ -130,86 +224,292 @@ export function mergeQqClientBuildCatalog(
   };
 }
 
-/** 公开上游独立每天更新；只导入事实，不保存上游带签名的下载地址。 */
+/** 复用与构建脚本同一份解析逻辑，避免架构识别、版本折叠与 TIM 分类漂移。 */
 export function parseQqDecoderBuilds(value: unknown): QqClientBuildCatalog {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new Error('QQ 公开构建源格式无效');
-  const entries: Record<string, QqClientBuild> = {};
-  const names: Record<string, QqClientPlatform> = {
-    Windows: 'windows',
-    macOS: 'macos',
-    Linux: 'linux',
-    Android: 'android',
-    iOS: 'ios',
-    HarmonyOS: 'harmonyos',
-  };
-  const arches: Record<string, string> = {
-    X86: 'x86',
-    X64: 'x64',
-    Arm: 'arm64',
-    Arm64: 'arm64',
-    LoongArch: 'loongarch',
-    LoongArch64: 'loongarch64',
-    Mips: 'mips',
-    Universal: 'universal',
-  };
-  for (const [id, rows] of Object.entries(value)) {
-    if (!/^[1-9]\d{8}$/.test(id) || !Array.isArray(rows)) continue;
-    for (const raw of rows) {
-      if (!raw || typeof raw !== 'object') continue;
-      const platform = names[raw.platform];
-      const match =
-        typeof raw.version === 'string' &&
-        raw.version.match(/^(\d+\.\d+\.\d+)(?:[.-](\d+))?(?:-Beta)?$/i);
-      if (!platform || !match || (platform === 'android' && match[1].startsWith('4.'))) continue;
-      const version = match[2]
-        ? `${match[1]}${['windows', 'macos', 'linux'].includes(platform) ? '-' : '.'}${match[2]}`
-        : match[1];
-      const current = entries[id] ?? { platform, versions: [], sources: ['qqdecoder'] };
-      entries[id] = current;
-      if (current.platform !== platform) throw new Error(`QQ 构建 ID ${id} 被不同平台复用`);
-      current.versions = [...new Set([...current.versions, version])];
-      const arch = arches[raw.arch];
-      if (arch) current.architectures = [...new Set([...(current.architectures ?? []), arch])];
-      const form = raw.arch === 'Phone' ? 'phone' : raw.arch === 'Pad' ? 'pad' : null;
-      if (form) current.forms = [...new Set([...(current.forms ?? []), form])];
-      if (typeof raw.channel === 'string') {
-        const channel = raw.channel === '官方' ? 'official' : raw.channel;
-        current.channels = [...new Set([...(current.channels ?? []), channel])];
+  return parseQqDecoderBuildsShared(value, { sourceName: 'qqdecoder', minAccepted: 1 });
+}
+
+/**
+ * L2 同批次模板推断（仅以 L1 实包条目为锚点，不链式外推，遇冲突即放弃）：
+ * 1. Android 正式版 39 槽渠道块（Pad = Phone + 39，Phone [base, base+38]、Pad [base+39, base+77]）
+ * 2. Android 灰度/Beta 固定步长（正式 base - 灰度 base = 462，Pad - Phone = +11）
+ * 3. 桌面端 NTQQ 同 build 号 40 槽模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS, +37..+39 Linux）
+ */
+export function inferQqClientBuild(
+  id: string | number | bigint | null | undefined,
+  catalog: QqClientBuildCatalog = bundledQqClientBuildCatalog,
+): QqClientBuildInference | null {
+  if (typeof id !== 'string' && typeof id !== 'number' && typeof id !== 'bigint') return null;
+  const key = normalizeQqClientId(id);
+  if (!key || Object.hasOwn(catalog.entries, key)) return null;
+  const target = Number(key);
+  const allEntries = Object.entries(catalog.entries).map(([k, entry]) => ({
+    id: Number(k),
+    key: k,
+    entry,
+  }));
+
+  const androidByVersion = new Map<
+    string,
+    { phones: number[]; pads: number[]; officialPhone?: number; beta: boolean }
+  >();
+  const desktopByBuild = new Map<
+    string,
+    Array<{ id: number; key: string; entry: QqClientBuild; version: string }>
+  >();
+
+  for (const row of allEntries) {
+    const { entry } = row;
+    if (entry.platform === 'android' && getProduct(entry) === 'qq') {
+      for (const version of entry.versions) {
+        let group = androidByVersion.get(version);
+        if (!group) {
+          group = { phones: [], pads: [], beta: false };
+          androidByVersion.set(version, group);
+        }
+        if (entry.beta) group.beta = true;
+        if (entry.forms?.includes('phone')) {
+          group.phones.push(row.id);
+          if (entry.channels?.includes('official')) group.officialPhone = row.id;
+        }
+        if (entry.forms?.includes('pad')) group.pads.push(row.id);
       }
-      if (raw.is_beta === true) current.beta = true;
+    } else if (
+      getProduct(entry) === 'qq' &&
+      (entry.platform === 'windows' || entry.platform === 'macos' || entry.platform === 'linux')
+    ) {
+      for (const version of entry.versions) {
+        const match = version.match(/-(\d+)$/);
+        if (!match?.[1] || Number(match[1]) < 45000) continue;
+        let list = desktopByBuild.get(match[1]);
+        if (!list) {
+          list = [];
+          desktopByBuild.set(match[1], list);
+        }
+        list.push({ ...row, version });
+      }
     }
   }
-  if (!Object.keys(entries).length) throw new Error('QQ 公开构建源没有可识别的记录');
-  return {
-    schemaVersion: 1,
-    updatedAt: null,
-    sources: {
-      qqdecoder: 'https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json',
-    },
-    entries,
-  };
+
+  const candidates: QqClientBuildInference[] = [];
+  const hasForeignEntryInRange = (start: number, end: number, version: string) =>
+    allEntries.some(
+      (row) => row.id >= start && row.id <= end && !row.entry.versions.includes(version),
+    );
+  const hasAnyEntryInRange = (start: number, end: number) =>
+    allEntries.some((row) => row.id >= start && row.id <= end);
+
+  for (const [version, group] of androidByVersion.entries()) {
+    if (group.beta || !group.phones.length || !group.pads.length) continue;
+    const phones = [...new Set(group.phones)].sort((a, b) => a - b);
+    const pads = [...new Set(group.pads)].sort((a, b) => a - b);
+    const base = group.officialPhone ?? phones[0]!;
+    if (!pads.includes(base + 39) || hasForeignEntryInRange(base, base + 77, version)) continue;
+
+    if (target >= base && target <= base + 77) {
+      const offset = target - base;
+      const form = offset < 39 ? 'phone' : 'pad';
+      const channelSlot = offset % 39;
+      const channels = ANDROID_RELEASE_CHANNEL_SLOTS[channelSlot];
+      candidates.push({
+        platform: 'android',
+        versions: [version],
+        forms: [form],
+        ...(channels ? { channels } : {}),
+        inference: {
+          rule: 'android-release-39-slot',
+          anchorId: String(base),
+          anchorVersion: version,
+          offset,
+          channelSlot,
+          label: '按同版本渠道块推断',
+        },
+      });
+    } else if (
+      (target === base - 462 || target === base - 462 + 11) &&
+      !hasAnyEntryInRange(base - 462, base - 462 + 11)
+    ) {
+      const offset = target - base;
+      candidates.push({
+        platform: 'android',
+        forms: [target === base - 462 ? 'phone' : 'pad'],
+        beta: true,
+        inference: {
+          rule: 'android-beta-462-step',
+          anchorId: String(base),
+          anchorVersion: version,
+          offset,
+          label: '按正式版与灰度版固定步长推断',
+        },
+      });
+    }
+  }
+
+  for (const [buildNumber, rows] of desktopByBuild.entries()) {
+    const uniqueRows = [...new Map(rows.map((r) => [r.id, r])).values()];
+    if (uniqueRows.length < 2) continue;
+    let base: number | null = null;
+    for (const row of uniqueRows) {
+      const arches = row.entry.architectures;
+      if (
+        row.entry.platform === 'macos' &&
+        (!arches?.length || (arches.length === 1 && arches[0] === 'universal'))
+      ) {
+        base = row.id - 25;
+        break;
+      }
+      if (
+        arches?.length === 1 &&
+        Object.hasOwn(DESKTOP_SLOT_BY_PLATFORM_ARCH, `${row.entry.platform}:${arches[0]}`)
+      ) {
+        base = row.id - DESKTOP_SLOT_BY_PLATFORM_ARCH[`${row.entry.platform}:${arches[0]}`]!;
+        break;
+      }
+    }
+    if (base === null) continue;
+    const valid = uniqueRows.every((row) => {
+      const offset = row.id - base!;
+      const slot = DESKTOP_BUILD_SLOTS[offset];
+      if (!slot || slot.platform !== row.entry.platform) return false;
+      const arches = row.entry.architectures;
+      if (!arches?.length) return true;
+      return arches.every((arch) => slot.architectures.includes(arch));
+    });
+    if (!valid) continue;
+    const offset = target - base;
+    const slot = DESKTOP_BUILD_SLOTS[offset];
+    if (!slot) continue;
+    const foreign = allEntries.some(
+      (row) =>
+        row.id >= base! &&
+        row.id <= base! + 39 &&
+        !row.entry.versions.some((v) => v.endsWith(`-${buildNumber}`)),
+    );
+    if (foreign) continue;
+    const anchor = uniqueRows.find((r) => r.entry.platform === slot.platform) ?? uniqueRows[0]!;
+    const samePlatformVersion =
+      anchor.entry.platform === slot.platform ? anchor.version : undefined;
+    candidates.push({
+      platform: slot.platform,
+      ...(samePlatformVersion ? { versions: [samePlatformVersion] } : {}),
+      buildNumber,
+      architectures: slot.architectures,
+      inference: {
+        rule: 'desktop-build-40-slot',
+        anchorId: anchor.key,
+        anchorVersion: anchor.version,
+        offset,
+        label: '按同构建号桌面模板推断',
+      },
+    });
+  }
+
+  if (!candidates.length) return null;
+  const first = candidates[0]!;
+  const sameCandidate = (c: QqClientBuildInference) =>
+    c.platform === first.platform &&
+    c.inference.rule === first.inference.rule &&
+    c.buildNumber === first.buildNumber &&
+    JSON.stringify(c.versions ?? []) === JSON.stringify(first.versions ?? []) &&
+    JSON.stringify(c.forms ?? []) === JSON.stringify(first.forms ?? []);
+  if (candidates.some((c) => !sameCandidate(c))) return null;
+  return first;
+}
+
+/** 双层查表：优先 L1 实包核验，未命中时再尝试 L2 同批次模板推断。 */
+export function resolveQqClientBuild(
+  id: string | number | bigint | null | undefined,
+  catalog: QqClientBuildCatalog = bundledQqClientBuildCatalog,
+): QqClientBuildResolution {
+  const verified = lookupQqClientBuild(id, catalog);
+  if (verified) return { matchKind: 'verified', build: verified };
+  const inferred = inferQqClientBuild(id, catalog);
+  if (inferred) return { matchKind: 'inferred', build: inferred };
+  return { matchKind: 'unknown', build: null };
+}
+
+export function buildQqClientMirrorUrls(
+  url: string,
+  mirrors: readonly string[] = FILE_MIRRORS,
+  maxCandidates = DEFAULT_MAX_MIRROR_CANDIDATES,
+): string[] {
+  const parsed = new URL(url);
+  if (parsed.origin !== 'https://raw.githubusercontent.com') return [url];
+  const uniqueMirrors = [...new Set(mirrors)];
+  const limit = Math.max(1, maxCandidates);
+  return uniqueMirrors.slice(0, limit).map((prefix) => `${prefix}${url}`);
+}
+
+async function fetchJsonWithMirrors<T>(
+  url: string,
+  validate: (value: unknown) => T,
+  fetcher: typeof fetch,
+  options: FetchQqClientBuildOptions = {},
+): Promise<T> {
+  const sources = buildQqClientMirrorUrls(
+    url,
+    options.mirrors ?? FILE_MIRRORS,
+    options.maxMirrorCandidates ?? DEFAULT_MAX_MIRROR_CANDIDATES,
+  );
+  const deadline = Date.now() + (options.totalTimeoutMs ?? 20_000);
+  const batchTimeout = options.batchTimeoutMs ?? 8_000;
+  let lastError: unknown = new Error(`没有可用的构建目录来源：${url}`);
+
+  for (let at = 0; at < sources.length && Date.now() < deadline; at += 3) {
+    options.signal?.throwIfAborted();
+    const controllers: AbortController[] = [];
+    const works = sources.slice(at, at + 3).map(async (source) => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      const timeoutMs = Math.max(1, Math.min(batchTimeout, deadline - Date.now()));
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(timeoutMs),
+        ...(options.signal ? [options.signal] : []),
+      ]);
+      try {
+        const response = await fetcher(source, { signal, cache: 'no-cache' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        // 部分镜像在失败时会返回 HTTP 200 的 HTML 错误页，必须在解析与校验通过后才视为成功。
+        const text = await response.text();
+        if (text.trimStart().startsWith('<')) throw new Error('镜像返回了非 JSON 页面');
+        return validate(JSON.parse(text));
+      } finally {
+        controller.abort();
+      }
+    });
+    try {
+      return await Promise.any(works);
+    } catch (failure) {
+      lastError = failure instanceof AggregateError ? failure.errors.at(-1) : failure;
+    } finally {
+      for (const controller of controllers) controller.abort();
+      await Promise.allSettled(works);
+    }
+  }
+  options.signal?.throwIfAborted();
+  throw lastError;
 }
 
 export async function fetchQqClientBuildCatalog(
   fetcher: typeof fetch = fetch,
   signal?: AbortSignal,
+  options: Omit<FetchQqClientBuildOptions, 'signal'> = {},
 ): Promise<QqClientBuildCatalog> {
-  const options = { signal: signal ?? AbortSignal.timeout(15_000), cache: 'no-cache' } as const;
+  const reqOptions: FetchQqClientBuildOptions = { ...options, signal };
   const results = await Promise.allSettled([
-    fetcher(QQ_CLIENT_BUILDS_URL, options).then(async (response) => {
-      if (!response.ok) throw new Error(`QQ 构建目录 HTTP ${response.status}`);
-      return parseQqClientBuildCatalog(await response.json());
-    }),
-    fetcher(QQ_CLIENT_BUILDS_UPSTREAM_URL, options).then(async (response) => {
-      if (!response.ok) throw new Error(`QQ 公开构建源 HTTP ${response.status}`);
-      return parseQqDecoderBuilds(await response.json());
-    }),
+    fetchJsonWithMirrors(QQ_CLIENT_BUILDS_URL, parseQqClientBuildCatalog, fetcher, reqOptions),
+    fetchJsonWithMirrors(QQ_CLIENT_BUILDS_UPSTREAM_URL, parseQqDecoderBuilds, fetcher, reqOptions),
   ]);
   const first = results[0],
     second = results[1];
-  if (first?.status === 'fulfilled' && second?.status === 'fulfilled')
-    return mergeQqClientBuildCatalog(first.value, second.value);
+  if (first?.status === 'fulfilled' && second?.status === 'fulfilled') {
+    try {
+      return mergeQqClientBuildCatalog(first.value, second.value);
+    } catch {
+      return first.value;
+    }
+  }
   if (first?.status === 'fulfilled') return first.value;
   if (second?.status === 'fulfilled') return second.value;
   throw new Error(
@@ -222,47 +522,135 @@ export function classifyQqMessageSource(
   fromAppId: number | null | undefined,
   fromInstId: string | number | bigint | null | undefined,
   catalog: QqClientBuildCatalog = bundledQqClientBuildCatalog,
+  options: { allowInference?: boolean } = {},
 ) {
   const client = lookupQqClientBuild(fromInstId, catalog);
   if (fromAppId === 3091) return { kind: 'bot' as const, client: null };
   if (fromAppId === 1016) return { kind: 'official-account' as const, client: null };
-  if (fromAppId === 1001 || (fromAppId == null && client))
-    return { kind: 'human' as const, client };
+  if (fromAppId === 1001 || (fromAppId == null && client)) {
+    if (options.allowInference && !client) {
+      const inferred = inferQqClientBuild(fromInstId, catalog);
+      if (inferred)
+        return { kind: 'human' as const, client: null, matchKind: 'inferred' as const, inferred };
+    }
+    return {
+      kind: 'human' as const,
+      client,
+      ...(options.allowInference
+        ? { matchKind: client ? ('verified' as const) : ('unknown' as const) }
+        : {}),
+    };
+  }
   return { kind: 'unknown' as const, client: null };
 }
 
-/** 按需首次刷新、24 小时去重；失败保留本地数据，不让聊天读取等待网络。 */
+function parsePersistedCache(raw: string | null): {
+  checkedAt: number;
+  catalog: QqClientBuildCatalog;
+} | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (
+      parsed.schemaVersion !== CACHE_SCHEMA_VERSION ||
+      typeof parsed.checkedAt !== 'number' ||
+      !Number.isFinite(parsed.checkedAt)
+    )
+      return null;
+    return {
+      checkedAt: parsed.checkedAt,
+      catalog: parseQqClientBuildCatalog(parsed.catalog),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 按需首次刷新、24 小时去重，可选持久化缓存；失败保留本地数据，不让聊天读取等待网络。 */
 export function createQqClientBuildResolver(
   options: {
     fetcher?: typeof fetch;
     now?: () => number;
     ttlMs?: number;
     initial?: QqClientBuildCatalog;
+    storage?: QqClientBuildCacheStorage;
+    fetchOptions?: Omit<FetchQqClientBuildOptions, 'signal'>;
   } = {},
 ) {
   let current = options.initial ?? bundledQqClientBuildCatalog;
   let checkedAt: number | null = null;
+  let hydrated = false;
+  let hydrating: Promise<void> | null = null;
   let pending: Promise<void> | null = null;
   const now = options.now ?? Date.now;
   const ttl = options.ttlMs ?? 24 * 60 * 60 * 1000;
-  const refresh = () => {
-    if (pending) return pending;
-    if (checkedAt !== null && now() - checkedAt < ttl) return Promise.resolve();
-    pending = fetchQqClientBuildCatalog(options.fetcher)
-      .then((remote) => {
-        current = mergeQqClientBuildCatalog(current, remote);
+
+  const hydrate = () => {
+    if (hydrated || !options.storage) {
+      hydrated = true;
+      return Promise.resolve();
+    }
+    if (hydrating) return hydrating;
+    hydrating = Promise.resolve()
+      .then(() => options.storage!.read())
+      .then((raw) => {
+        const cached = parsePersistedCache(raw);
+        if (!cached) return;
+        current = mergeQqClientBuildCatalog(current, cached.catalog);
+        if (checkedAt === null || cached.checkedAt > checkedAt) checkedAt = cached.checkedAt;
       })
       .catch(() => {})
       .finally(() => {
-        checkedAt = now();
+        hydrated = true;
+        hydrating = null;
+      });
+    return hydrating;
+  };
+
+  const refresh = () => {
+    if (pending) return pending;
+    pending = hydrate()
+      .then(async () => {
+        const currentNow = now();
+        if (checkedAt !== null && checkedAt <= currentNow && currentNow - checkedAt < ttl) return;
+        try {
+          const remote = await fetchQqClientBuildCatalog(
+            options.fetcher,
+            undefined,
+            options.fetchOptions,
+          );
+          current = mergeQqClientBuildCatalog(current, remote);
+          const at = now();
+          checkedAt = at;
+          if (options.storage) {
+            await Promise.resolve(
+              options.storage.write(
+                JSON.stringify({
+                  schemaVersion: CACHE_SCHEMA_VERSION,
+                  checkedAt: at,
+                  catalog: current,
+                }),
+              ),
+            ).catch(() => {});
+          }
+        } catch {
+          checkedAt = now();
+        }
+      })
+      .finally(() => {
         pending = null;
       });
     return pending;
   };
+
   return {
     lookup(id: string | number | bigint | null | undefined) {
       void refresh();
       return lookupQqClientBuild(id, current);
+    },
+    resolve(id: string | number | bigint | null | undefined) {
+      void refresh();
+      return resolveQqClientBuild(id, current);
     },
     refresh,
     catalog: () => current,

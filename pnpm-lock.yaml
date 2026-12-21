@@ -615,6 +615,9 @@ importers:
       '@protobuf-ts/runtime':
         specifier: ^2.11.1
         version: 2.11.1
+      '@weq/network':
+        specifier: workspace:*
+        version: link:../network
       pinyin-pro:
         specifier: 3.26.0
         version: 3.26.0

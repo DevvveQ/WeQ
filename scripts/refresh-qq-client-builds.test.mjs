@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
+import { extractDesktopBuildFromBuffer } from './extract-qq-desktop-build.mjs';
 import {
   fetchOfficialAndroid,
   importNapcat,
   importOfficialAndroid,
   importQqDecoder,
+  importQqntPatcher,
+  importShirobotPresets,
+  importSupplementAndroidGray,
+  importSupplementDesktop,
+  importSupportedDesktop,
   importWeqAnchors,
   parseJni,
   parseJniZip,
+  parseTelegramUpdates,
   readCatalog,
   serialize,
   serializeCatalog,
@@ -44,7 +51,8 @@ function fixture(method = 0) {
   end.writeUInt32LE(local.length + name.length + compressed.length, 16);
   return Buffer.concat([local, name, compressed, cd, name, end]);
 }
-function apkFetch(apk) {
+
+function apkFetch(apk, { omitAcceptRanges = false } = {}) {
   const requests = [];
   const fetcher = async (url, options = {}) => {
     if (url.includes('mobileConfig.json'))
@@ -54,10 +62,11 @@ function apkFetch(apk) {
           x64Link: 'https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.0.44475_abc.apk',
         },
       });
-    if (options.method === 'HEAD')
-      return new Response(null, {
-        headers: { 'content-length': String(apk.length), 'accept-ranges': 'bytes' },
-      });
+    if (options.method === 'HEAD') {
+      const headers = { 'content-length': String(apk.length) };
+      if (!omitAcceptRanges) headers['accept-ranges'] = 'bytes';
+      return new Response(null, { headers });
+    }
     const match = options.headers.Range.match(/bytes=(\d+)-(\d+)/);
     const start = Number(match[1]),
       end = Number(match[2]);
@@ -70,7 +79,7 @@ function apkFetch(apk) {
   return { fetcher, requests };
 }
 
-test('官方 Android 用 ZIP 范围读取真实 PID / PID_PAD，不下载 APK', async () => {
+test('官方 Android 用 ZIP 范围读取真实 PID / PID_PAD，缺 accept-ranges 头仍可尝试 206', async () => {
   const apk = fixture(),
     { fetcher, requests } = apkFetch(apk);
   assert.deepEqual(await fetchOfficialAndroid(fetcher), {
@@ -80,24 +89,173 @@ test('官方 Android 用 ZIP 范围读取真实 PID / PID_PAD，不下载 APK', 
   assert.ok(requests.length >= 3);
   assert.equal(parseJniZip(apk, '9.5.0.44475').size, 40);
   assert.throws(() => parseJni(Buffer.from('PID=537413087'), '9.5.0'), /Phone.*Pad/);
-  assert.deepEqual(await fetchOfficialAndroid(apkFetch(fixture(8)).fetcher), {
-    version: '9.5.0.44475',
-    ids: { phone: '537413087', pad: '537413126' },
-  });
+  assert.deepEqual(
+    await fetchOfficialAndroid(apkFetch(fixture(8), { omitAcceptRanges: true }).fetcher),
+    {
+      version: '9.5.0.44475',
+      ids: { phone: '537413087', pad: '537413126' },
+    },
+  );
 });
 
-test('公开表合并复用 ID 的多构建，区分移动端、桌面架构及渠道', () => {
-  raw['537401671'] = [row('iOS', '9.3.86.617', 'Phone', { channel: 'AppStore' })];
-  raw['537407149'] = [row('Android', '9.3.90.43625', 'Phone', { channel: 'vivo' })];
-  raw['537337416'] = [row('Windows', '9.9.26.44498', 'X64'), row('Windows', '9.9.26.44563', 'X64')];
-  const entries = importQqDecoder(raw);
+test('Telegram 公开更新页解析官方 Android 与桌面直链', () => {
+  const html = `
+    <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.3.95.44050_aaa.apk">old</a>
+    <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.0.44475_bbb.apk?foo=1&amp;bar=2">new</a>
+    <a href="https://qqdl.gtimg.cn/qqfile/QQNT/9.9.38/beta/4bf75e37/QQ9.9.38.55723_x64.exe">win</a>
+  `;
+  const parsed = parseTelegramUpdates(html);
+  assert.equal(parsed.android[0].version, '9.5.0.44475');
+  assert.equal(parsed.android[0].url.includes('&bar=2'), true);
+  assert.equal(parsed.desktop[0].ext, 'exe');
+});
+
+test('公开表合并复用 ID 的多构建，区分 TIM/架构纠偏及渠道', () => {
+  const sample = structuredClone(raw);
+  sample['537401671'] = [row('iOS', '9.3.86.617', 'Phone', { channel: 'AppStore' })];
+  sample['537407149'] = [row('Android', '9.3.90.43625', 'Phone', { channel: 'vivo' })];
+  sample['537337416'] = [
+    row('Windows', '9.9.26.44498', 'X64'),
+    row('Windows', '9.9.26.44563', 'X64'),
+  ];
+  sample['537282136'] = [row('Android', '4.0.99', 'Phone')];
+  sample['537403760'] = [
+    row('Linux', '3.2.35.54395', 'LoongArch', {
+      source_url: 'https://t.me/linqiqi_backup/2965?single',
+    }),
+    row('Linux', '3.2.35.54395', 'Arm', {
+      source_url:
+        'https://qqdl.gtimg.cn/qqfile/QQNT/9.9.37/beta/abc/linuxqq_3.2.35-54395_arm64.deb',
+    }),
+  ];
+  const entries = importQqDecoder(sample);
   assert.deepEqual(entries['537401671'].forms, ['phone']);
   assert.deepEqual(entries['537407149'].channels, ['vivo']);
   assert.deepEqual(entries['537337416'].versions, ['9.9.26-44498', '9.9.26-44563']);
+  assert.equal(entries['537282136'].product, 'tim');
+  assert.deepEqual(entries['537403760'].architectures, ['arm64']);
   assert.throws(() => importQqDecoder({}), /有效记录过少/);
   assert.throws(
-    () => importQqDecoder({ ...raw, 537401671: [row('Android', '9.3.86.617', 'Phone')] }, entries),
+    () =>
+      importQqDecoder({ ...sample, 537401671: [row('Android', '9.3.86.617', 'Phone')] }, entries),
     /不同平台/,
+  );
+});
+
+test('补充源：GuZhi223、QQNT-Patcher、ShiroBot 与 desktop supported.json 合并规则', () => {
+  let entries = importSupplementDesktop({
+    entries: [
+      {
+        platform: 'macos',
+        version: '7.0.6-55723',
+        subid: 537410832,
+        architecture: 'universal',
+        source_url: 'https://qqdl.gtimg.cn/qqfile/QQNT/9.9.38/beta/abc/QQ_v7.0.6.55723.dmg',
+      },
+      {
+        platform: 'linux',
+        version: '3.2.31-51102',
+        subid: 537376500,
+        architecture: 'mips64el',
+        source_url:
+          'https://github.com/Rodert/qq-versions/releases/download/tag/QQ_3.2.31_mips64el_01.deb',
+      },
+    ],
+  });
+  entries = importSupplementAndroidGray(
+    {
+      entries: [
+        {
+          version: '9.3.75.42245',
+          manifest_channel: 'GrayOne',
+          phone_subid: 537397314,
+          pad_subid: 537397325,
+        },
+      ],
+    },
+    entries,
+  );
+  entries = importQqntPatcher(
+    {
+      537282233: { platform: 'Watch', version: 'QQ 9.0.7.2561' },
+      537246140: { summary: 'QQ(HD) 3.2.12-28060', version: 'QQ(HD) 3.2.12-28060' },
+      537264175: { platform: 'TIM', version: '4.0.98.4012' },
+      537413088: {
+        platform: 'Android',
+        version: '9.5.0.44475',
+        arch: 'Phone',
+        channel: '应用宝 / 三星 / 应用汇',
+      },
+    },
+    entries,
+  );
+  entries = importShirobotPresets(
+    [
+      {
+        Os: 'Harmony',
+        VendorOs: 'HarmonyOS',
+        CurrentVersion: '9.2.71',
+        SubAppId: 537390531,
+        _file: 'harmony-9.2.71.json',
+      },
+      {
+        Os: 'ANDROID',
+        CurrentVersion: '9.3.80.555ca0cf',
+        Qua: 'V1_AND_SQ_9.3.80_16750_YYB_D',
+        SubAppId: 537400153,
+        _file: 'android-pad-9.3.80-16750.json',
+      },
+    ],
+    entries,
+  );
+  entries = importSupportedDesktop(
+    {
+      platforms: {
+        'windows-x64': [
+          {
+            version: '9.9.38',
+            desktopBuild: {
+              platform: 'windows',
+              version: '9.9.38-55723',
+              subAppId: '537410808',
+              architecture: 'x64',
+            },
+          },
+        ],
+      },
+    },
+    entries,
+  );
+  assert.equal(entries['537410832'].platform, 'macos');
+  assert.deepEqual(entries['537376500'].architectures, ['mips64el']);
+  assert.equal(entries['537397314'].beta, true);
+  assert.equal(entries['537282233'].product, 'watch');
+  assert.equal(entries['537246140'], undefined);
+  assert.equal(entries['537264175'], undefined);
+  assert.deepEqual(entries['537413088'].channels, ['应用宝', '三星', '应用汇']);
+  assert.equal(entries['537390531'].platform, 'harmonyos');
+  assert.deepEqual(entries['537400153'].channels, []);
+  assert.equal(entries['537410808'].platform, 'windows');
+});
+
+test('desktop major.node 提取 QQAppId 与 QUA', () => {
+  const buf = Buffer.from(
+    'prefix\0QQAppId/537382843\0mid\0V1_MAC_NQ_7.0.1_52892_GW_B\0suffix',
+    'latin1',
+  );
+  assert.deepEqual(
+    extractDesktopBuildFromBuffer(buf, {
+      platform: 'macos-arm64',
+      version: '7.0.1',
+      url: 'https://qqdl.gtimg.cn/qqfile/QQNT/9.9.35/beta/abc/QQ_v7.0.1.52892.dmg',
+    }),
+    {
+      platform: 'macos',
+      version: '7.0.1-52892',
+      subAppId: '537382843',
+      qua: 'V1_MAC_NQ_7.0.1_52892_GW_B',
+      architecture: 'universal',
+    },
   );
 });
 
@@ -120,7 +278,7 @@ test('NapCat 只取 QUA 可核实的值，同一 ID 多版本保留而不推断�
 test('序列化与旧数据保留，来源可读且不存签名链接', () => {
   const first = serializeCatalog(importQqDecoder(raw));
   const text = serialize(first);
-  assert.ok(text.includes('"537401671":'));
+  assert.ok(text.includes('"537401671":') || text.includes('"537100000":'));
   assert.ok(!text.includes('token='));
   assert.equal(JSON.parse(text).schemaVersion, 1);
   assert.equal(

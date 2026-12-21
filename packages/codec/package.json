@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@protobuf-ts/runtime": "^2.11.1",
+    "@weq/network": "workspace:*",
     "pinyin-pro": "3.26.0",
     "zod": "4.6.6"
   },
