@@ -1208,7 +1208,7 @@ function PublicFeedDetail({
               className="weq-qzn-public-comment"
             >
               <div className="weq-qzn-comment">
-                <div>
+                <div className="weq-qzn-comment-with-avatar">
                   <PublicCommentIdentity author={comment.author} size={26} />
                   <p>
                     <QzoneInlineText content={comment.text} />
@@ -1249,7 +1249,7 @@ function PublicFeedDetail({
                       data-public-comment-key={JSON.stringify([comment.id, reply.id])}
                       className="weq-qzn-comment is-reply"
                     >
-                      <div>
+                      <div className="weq-qzn-comment-with-avatar">
                         <PublicCommentIdentity author={reply.author} size={22} />
                         <p>
                           <QzoneInlineText content={reply.text} />

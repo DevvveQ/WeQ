@@ -181,6 +181,7 @@ import { releaseObjectUrl } from '../../lib/objectUrl';
 import '../../styles/composer-image-preview.css';
 import '../../styles/composer-grouped-actions.css';
 import { ChatBackdrop } from '../../components/ChatBackdrop';
+import { hasChatBackdrop } from '../../components/ChatBackdrop.shared';
 import { useChatBackdrop } from '../../hooks/useDressSkin';
 import type { GroupMemberWire } from '../../../../main/ipc/serde';
 import type { GroupMemberSearchView } from '../../hooks/useGroupMemberSearch';
@@ -6794,6 +6795,7 @@ function ChatPaneContent({
         mobileComposerLong ? 'mobile-composer-long' : '',
         mobileComposerExpanded ? 'mobile-composer-expanded-open' : '',
       )}
+      data-chat-backdrop={hasChatBackdrop(backdrop) ? '' : undefined}
       data-group-info-motion={groupInfoMotionId === conversation.id ? '' : undefined}
       style={paneStyle}
       onPointerDownCapture={(event) => {

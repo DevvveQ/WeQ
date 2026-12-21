@@ -820,7 +820,7 @@ html[data-theme='dark'] .weq-affinity-pill.tier-unrated {
     calc(var(--weq-int-history-height) + var(--weq-int-suggest-bar-height))
     var(--composer-height, 190px);
 }
-.chat-pane:has(> .weq-chat-backdrop) > .weq-int-suggest {
+.chat-pane[data-chat-backdrop] > .weq-int-suggest {
   background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
 }
 

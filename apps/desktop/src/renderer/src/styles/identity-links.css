@@ -68,12 +68,10 @@
 .weq-qzn-like-popover .weq-qzn-like-users > span > .weq-qzn-identity-link {
   padding: 3px 2px;
 }
-.weq-qzn-comment:has(> div > .weq-qzn-identity-link) > div,
-.weq-qzn-comment:has(> div > .weq-identity-link) > div {
+.weq-qzn-comment-with-avatar {
   padding-left: 34px;
 }
-.weq-qzn-comment > div > .weq-qzn-identity-link,
-.weq-qzn-comment > div > .weq-identity-link {
+.weq-qzn-comment-with-avatar > :is(.weq-qzn-identity-link, .weq-identity-link) {
   margin-left: -34px;
 }
 .weq-qzn-related-card .weq-qzn-related-action-line {

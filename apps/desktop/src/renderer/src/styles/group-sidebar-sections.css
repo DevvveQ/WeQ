@@ -300,7 +300,7 @@ html[data-theme][data-component-style='yunli']:not(
   border-radius: var(--weq-radius-card);
   background: color-mix(in srgb, var(--weq-fg-primary) 4%, transparent);
 
-  &:is([inert], .chat-pane:has(> .weq-chat-backdrop) > *) {
+  &:is([inert], [data-chat-backdrop] > .group-info-panel) {
     background: var(--weq-bg-surface);
   }
 

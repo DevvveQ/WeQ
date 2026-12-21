@@ -358,7 +358,7 @@ html[data-theme][data-component-style='liuli'] body .composer {
 }
 
 html[data-theme][data-component-style='liuli']
-  .chat-pane:has(> .weq-chat-backdrop)
+  .chat-pane[data-chat-backdrop]
   > :is(.chat-header, .composer, .weq-int-suggest) {
   background: color-mix(in srgb, var(--weq-liuli-acrylic) 86%, transparent);
 }

@@ -174,7 +174,7 @@ function CommentRows({
         const fromName = name(item.fromUin, item.fromName);
         return (
           <li key={item.id} className={`weq-qzn-comment${item.replyId ? ' is-reply' : ''}`}>
-            <div>
+            <div className="weq-qzn-comment-with-avatar">
               <ProfileAvatar
                 className="weq-identity-link"
                 target={{ identity: item.fromUin, name: fromName }}
