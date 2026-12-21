@@ -2557,7 +2557,7 @@ describe('IntentSenseService', () => {
     },
   );
 
-  it('自己发送时默认分析、不推荐，两个开关独立保存', async () => {
+  it('自己发送时默认分析和推荐，两个开关独立保存', async () => {
     const msgs = [textMsg(1n, 'u_self', '自己发出的合成消息', 1000)];
     const analyze = vi.fn(async () => ({
       intent: 'chat' as const,
@@ -2570,7 +2570,7 @@ describe('IntentSenseService', () => {
       localEngine: makeLocalPort(analyze),
     });
     await svc.setConfig({ enabled: true, engine: 'local', suggestionsEnabled: true });
-    expect(svc.getStatus()).toMatchObject({ analyzeAfterSelf: true, suggestAfterSelf: false });
+    expect(svc.getStatus()).toMatchObject({ analyzeAfterSelf: true, suggestAfterSelf: true });
     await svc.setConfig({
       analyzeAfterSelf: false,
       suggestAfterSelf: true,
@@ -2741,7 +2741,7 @@ describe('IntentSenseService', () => {
     const status = new IntentSenseService(makeSession([]), dir).getStatus();
     expect(DEFAULT_SUGGESTION_CONTEXT_MESSAGES).toBe(30);
     expect(status).toMatchObject({
-      suggestAfterSelf: false,
+      suggestAfterSelf: true,
       suggestionFallbackEnabled: false,
       suggestionContextMessages: DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
     });

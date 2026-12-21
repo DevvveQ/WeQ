@@ -259,7 +259,7 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   loadingAnimation: true,
   suggestionFallbackEnabled: false,
   suggestionFallbackTexts: [...DEFAULT_SUGGESTION_FALLBACK_TEXTS],
-  suggestAfterSelf: false,
+  suggestAfterSelf: true,
   analysisContextMessages: DEFAULT_ANALYSIS_CONTEXT_MESSAGES,
   suggestionContextMessages: DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
   hfMirror: true,
@@ -858,7 +858,10 @@ export function normalizeIntentSenseConfig(
         return [...DEFAULT_SUGGESTION_FALLBACK_TEXTS];
       }
     })(),
-    suggestAfterSelf: p.suggestAfterSelf === true,
+    suggestAfterSelf:
+      typeof p.suggestAfterSelf === 'boolean'
+        ? p.suggestAfterSelf
+        : DEFAULT_CONFIG.suggestAfterSelf,
     analysisContextMessages: isIntentContextCount(p.analysisContextMessages)
       ? p.analysisContextMessages
       : DEFAULT_ANALYSIS_CONTEXT_MESSAGES,
