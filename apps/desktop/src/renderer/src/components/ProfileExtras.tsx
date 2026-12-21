@@ -15,8 +15,7 @@ import { Modal } from './Dialog';
 import { OverlayLayer } from './OverlayLayer';
 import { SegmentedControl } from './SegmentedControl';
 import { ProfileDetailsEntry, ProfileDetailsContent } from './ProfileDetailsEntry';
-import { ProfileDisplayEntry, ProfileDisplaySettingField } from './ProfileDisplaySettings';
-import { useSelfProfileFields } from './SelfProfileFields.shared';
+import { ProfileDisplayEntry } from './ProfileDisplaySettings';
 import { SelfSignatureComposer } from './SelfSignatureComposer';
 import {
   SignatureInteractions,
@@ -71,7 +70,6 @@ export function ProfileExtraDialog({
   onClose: () => void;
   anchor?: HTMLElement | null;
 }) {
-  const self = useSelfProfileFields();
   const id = useId();
   const title = {
     details: '详细资料',
@@ -96,11 +94,6 @@ export function ProfileExtraDialog({
         </button>
       </header>
       {view === 'signatures' ? <SelfSignatureComposer uin={uin} /> : null}
-      {view === 'education' && self?.uin === uin ? (
-        <div className="weq-extras-range-row">
-          <ProfileDisplaySettingField field="education" />
-        </div>
-      ) : null}
       <ProfileExtrasContent uin={uin} view={view} />
     </Modal>
   );
@@ -621,9 +614,6 @@ export function ProfileLabelAlbum({
               </button>
             </header>
             <div className="weq-label-album-content">
-              {input.uin === input.expectedAccountUin ? (
-                <ProfileDisplaySettingField field="personalityLabels" />
-              ) : null}
               <ProfileLabelLikes users={label.likeUsers ?? []} total={label.likes} />
               {input.uin === input.expectedAccountUin ? (
                 <PersonalityPhotoUploader

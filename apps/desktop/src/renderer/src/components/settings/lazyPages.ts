@@ -143,6 +143,9 @@ const loginAccountPanel = createLazySection(() =>
   import('../LoginAccountPanel').then((m) => m.LoginAccountPanel),
 );
 const reverseTool = createLazySection(() => import('../ReverseTool').then((m) => m.ReverseTool));
+const debugPacketSender = createLazySection(() =>
+  import('./DebugPacketSender').then((m) => m.DebugPacketSender),
+);
 const signerStatusCard = createLazySection(() =>
   import('./SignerStatusCard').then((m) => m.SignerStatusCard),
 );
@@ -198,6 +201,7 @@ export const LazyResourceManagementSection = resourceManagement.Component;
 export const LazyAntiRecallDialog = antiRecallDialog.Component;
 export const LazyLoginAccountPanel = loginAccountPanel.Component;
 export const LazyReverseTool = reverseTool.Component;
+export const LazyDebugPacketSender = debugPacketSender.Component;
 export const LazySignerStatusCard = signerStatusCard.Component;
 export const LazyUsagePanel = usagePanel.Component;
 export const LazyLogPerformanceSettings = logPerformanceSettings.Component;

@@ -94,25 +94,36 @@ export function queryBrowsePage(
   limit: number,
   direction: BrowseDirection,
 ) {
-  // 日期范围已排除 NULL，直接排序发送时间即可复用普通时间索引。
-  const time = filter.start !== undefined || filter.end !== undefined ? '"40050"' : BROWSE_TIME;
-  const query = browseConditions(
-    partition.clause,
-    partition.value,
-    filter,
-    cursor,
-    direction,
-    time,
-  );
   const order = direction === 'older' ? 'DESC' : 'ASC';
+  const orderPage = `ORDER BY send_time ${order},id ${order} LIMIT ?`;
+  const conditions = (time: string) =>
+    browseConditions(partition.clause, partition.value, filter, cursor, direction, time);
+  const dated = conditions('"40050"');
+  const params = [...dated.params, BigInt(limit)];
+  // 用原列定位游标并按时间索引取一页。日期筛选会自然排除 NULL。
+  let page = `SELECT rowid AS id,"40050" AS send_time FROM ${table}
+              WHERE ${dated.clause} AND "40050" IS NOT NULL ${orderPage}`;
+  if (filter.start === undefined && filter.end === undefined) {
+    // NULL 与 0 按行号混排。只扣除严格排在 0 前的行，满页时跳过空时间扫描。
+    const undated = conditions('0');
+    const beforeZero = direction === 'older' ? '>' : '<';
+    page = `WITH dated AS MATERIALIZED (${page})
+            SELECT id,send_time FROM dated
+            UNION ALL
+            SELECT id,0 FROM (
+              SELECT rowid AS id FROM ${table}
+              WHERE ${undated.clause} AND "40050" IS NULL
+              ORDER BY rowid ${order}
+              LIMIT ? - (SELECT COUNT(*) FROM dated WHERE send_time${beforeZero}0)
+            )
+            ${orderPage}`;
+    params.push(...undated.params, BigInt(limit), BigInt(limit));
+  }
   const fields = columns.map((column) => `m."${column}"`).join(',');
   return qq.query(
-    `WITH page AS MATERIALIZED (
-       SELECT rowid AS id,${time} AS send_time FROM ${table} WHERE ${query.clause}
-       ORDER BY send_time ${order},id ${order} LIMIT ?
-     )
+    `WITH page AS MATERIALIZED (${page})
      SELECT page.id,${fields} FROM page CROSS JOIN ${table} m ON m.rowid=page.id
      ORDER BY page.send_time ${order},page.id ${order}`,
-    [...query.params, BigInt(limit)],
+    params,
   );
 }

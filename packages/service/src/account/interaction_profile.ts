@@ -25,6 +25,21 @@ import { getLogger, logErrorContext } from '../common/logger';
 
 const logger = getLogger().child({ scope: 'interaction-profile' });
 
+/** 原生读取等已提交的操作可能只能自行收尾，画像无需继续等待它们。 */
+async function waitForProfileWork<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([work, cancelled]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 function sanitizeText(value: unknown, limit = 80): string {
   return redactSecrets(String(value ?? ''))
     .replace(/\s+/g, ' ')
@@ -159,7 +174,8 @@ export class InteractionProfileService {
       kind: 'c2c',
       peerUid: string,
       limit: number,
-      automatic?: boolean,
+      automatic: boolean,
+      signal: AbortSignal,
     ) => Promise<SuggestionMessage[]>,
     private readonly endpoint: (ref: AgentLabModelSelection | null) => AgentLabEndpoint | null,
     private readonly opts: {
@@ -170,8 +186,8 @@ export class InteractionProfileService {
         samples: Pick<SuggestionMessage, 'msgId' | 'sendTime'>[],
         automatic: boolean,
         isCurrent: () => boolean,
-        onFillProgress?: (p: { completed: number; failed: number; note?: string }) => void,
-        signal?: AbortSignal,
+        onFillProgress: (p: { completed: number; failed: number; note?: string }) => void,
+        signal: AbortSignal,
       ) => Promise<void>;
     },
   ) {}
@@ -424,7 +440,7 @@ export class InteractionProfileService {
     const controller = new AbortController();
     this.controllers.set(peerUid, controller);
     this.cancelledProfiles.delete(peerUid);
-    const task = this.computeProfile(peerUid, options?.automatic, controller.signal)
+    const task = this.computeProfile(peerUid, options?.automatic ?? true, controller.signal)
       .then((result) => {
         if (revision === this.profileRevision && !controller.signal.aborted) {
           this.cached.delete(peerUid);
@@ -444,11 +460,11 @@ export class InteractionProfileService {
 
   private async computeProfile(
     peerUid: string,
-    automatic = true,
-    signal?: AbortSignal,
+    automatic: boolean,
+    signal: AbortSignal,
   ): Promise<IntentProfile | null> {
     const revision = this.profileRevision;
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const startedAt = Date.now();
     const manual = !automatic;
     const requestedEngine = this.config.profileEngine;
@@ -477,7 +493,12 @@ export class InteractionProfileService {
     try {
       if (!this.config.profileEnabled) return null;
       publish({ stage: 'loading_messages' });
-      const rows = await this.loadMessages('c2c', peerUid, this.config.profileMessages, automatic);
+      signal.throwIfAborted();
+      const rows = await waitForProfileWork(
+        this.loadMessages('c2c', peerUid, this.config.profileMessages, automatic, signal),
+        signal,
+      );
+      signal.throwIfAborted();
       if (revision !== this.profileRevision) throw new Error('互动画像设置已更改，请重新读取');
       messagesLoaded = rows.length;
       if (automatic && this.config.profileEngine === 'api' && automaticAiRestricted()) {
@@ -571,6 +592,7 @@ export class InteractionProfileService {
             automatic,
             () => revision === this.profileRevision,
             (p) => {
+              if (signal.aborted) return;
               fillFailed = Math.max(fillFailed, p.failed);
               publish({
                 fillCompleted: p.completed,
@@ -581,8 +603,11 @@ export class InteractionProfileService {
             signal,
           )
         : undefined;
-      const [inferenceResult] = await Promise.all([inference, fillPromise]);
-      signal?.throwIfAborted();
+      const [inferenceResult] = await waitForProfileWork(
+        Promise.all([inference, fillPromise]),
+        signal,
+      );
+      signal.throwIfAborted();
       const { hints, status, reason } = inferenceResult;
       hintsStatus = status;
       fallbackReason = reason;
@@ -853,7 +878,7 @@ export class InteractionProfileService {
         diagnostics,
       };
     } catch (error) {
-      if (signal?.aborted) {
+      if (signal.aborted) {
         const reason = signal.reason;
         if (reason instanceof Error && reason.name !== 'AbortError') throw reason;
         const currentReused = readEmotionCount?.() ?? finalReused;

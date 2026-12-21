@@ -68,12 +68,10 @@
 .weq-qzn-like-popover .weq-qzn-like-users > span > .weq-qzn-identity-link {
   padding: 3px 2px;
 }
-.weq-qzn-comment:has(> div > .weq-qzn-identity-link) > div,
-.weq-qzn-comment:has(> div > .weq-identity-link) > div {
+.weq-qzn-comment-with-avatar {
   padding-left: 34px;
 }
-.weq-qzn-comment > div > .weq-qzn-identity-link,
-.weq-qzn-comment > div > .weq-identity-link {
+.weq-qzn-comment-with-avatar > :is(.weq-qzn-identity-link, .weq-identity-link) {
   margin-left: -34px;
 }
 .weq-qzn-related-card .weq-qzn-related-action-line {
@@ -119,18 +117,6 @@
 :is(.ba-hero, .ga-ov-hero) > .weq-identity-link {
   flex: 0 0 auto;
   gap: 0;
-}
-.group-bulletin-layout:has(> .group-bulletin-author) {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 3px 10px;
-}
-.group-bulletin-author {
-  grid-column: 1 / -1;
-  gap: 10px;
-}
-.group-bulletin-main {
-  grid-column: 2;
 }
 .weq-redbag-detail-item:has(.weq-redbag-claim-person) {
   display: grid;

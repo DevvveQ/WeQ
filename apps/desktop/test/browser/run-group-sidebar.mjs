@@ -174,7 +174,8 @@ try {
   } finally {
     releaseModule();
   }
-  await popover(page).getByRole('heading', { name: '当前公告' }).waitFor();
+  await popover(page).locator('.group-bulletin-content').waitFor();
+  assert.equal(await popover(page).getByRole('heading', { name: '当前公告' }).count(), 0);
   assert.equal(await pendingAnnouncement.count(), 0, 'loading dialog did not yield to content');
   await popover(page).getByRole('button', { name: '关闭群公告' }).click();
   await page.setViewportSize({ width: 1180, height: 900 });

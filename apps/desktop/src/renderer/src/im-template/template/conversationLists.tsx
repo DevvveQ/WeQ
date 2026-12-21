@@ -1210,7 +1210,10 @@ export function ConversationList({
                       />
                     ) : typingLabel ? (
                       <ReminderDot
-                        className="row-unread"
+                        className={cn(
+                          'row-unread',
+                          typingLabel === '对方正在输入' && 'row-unread-typing-live',
+                        )}
                         tone={reminderTone}
                         role="img"
                         aria-label={typingLabel}

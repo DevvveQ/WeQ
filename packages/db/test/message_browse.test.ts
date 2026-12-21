@@ -170,6 +170,32 @@ it('日期页可走普通复合时间索引，空时间与零时间的跨页顺�
   expect(newer.map(({ message }) => message.msgId)).toEqual([21n, 1n, 2n]);
 });
 
+it('无日期筛选时按普通时间索引定位游标，双向翻页合并空时间和零时间', async () => {
+  const { group, groupBinding, sql } = fixture();
+  sql.exec(`CREATE INDEX by_conversation_time ON group_msg_table ("40027","40050");
+    INSERT INTO group_msg_table ("40001","40027","40020","40050") VALUES
+      (11,'777','u_alice',0),(12,'777','u_alice',NULL),(13,'777','u_alice',-1),
+      (14,'777','u_alice',0),(15,'777','u_alice',-2),(16,'777','u_bob',NULL),
+      (17,'999','u_alice',NULL);`);
+  const execute = vi.spyOn(groupBinding, 'executeSql');
+  await group.browse('777', {}, { time: 1, rowId: '1' }, 2);
+  const [, statement, params] = execute.mock.calls.at(-1)!;
+  const plan = sql.prepare(`EXPLAIN QUERY PLAN ${statement}`).all(...(params ?? []));
+  expect(plan.some(({ detail }) => /by_conversation_time.*40050</.test(String(detail)))).toBe(true);
+
+  const older = [4n, 2n, 1n, 14n, 12n, 11n, 7n, 6n, 13n, 15n];
+  for (const direction of ['older', 'newer'] as const) {
+    const expected = direction === 'older' ? older : [...older].reverse();
+    let cursor: { time: bigint; rowId: string } | undefined;
+    for (let offset = 0; offset <= expected.length; offset += 2) {
+      const page = await group.browse('777', { sender: 'u_alice' }, cursor, 2, direction);
+      expect(page.map(({ message }) => message.msgId)).toEqual(expected.slice(offset, offset + 2));
+      const last = page.at(-1);
+      if (last) cursor = { time: last.message.sendTime, rowId: last.rowId };
+    }
+  }
+});
+
 it('QQ 号和 UID 可同时匹配多个发送者，并保留会话及时间条件', async () => {
   const { group, c2c } = fixture();
   const start = Date.parse('2026-10-15T00:00:00+08:00') / 1000;

@@ -83,8 +83,8 @@
 
 /* 磨砂栏本来是半透明的（好让 chat-main 的渐变透上来），背后换成照片后对比度会塌。
  * 有背景时把它们调实一档 —— 仍然是玻璃感，但字读得清。 */
-.chat-pane:has(> .weq-chat-backdrop) > .chat-header,
-.chat-pane:has(> .weq-chat-backdrop) > .composer {
+.chat-pane[data-chat-backdrop] > .chat-header,
+.chat-pane[data-chat-backdrop] > .composer {
   background: color-mix(in srgb, var(--weq-bg-surface) 82%, transparent);
 }
 

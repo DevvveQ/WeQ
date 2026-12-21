@@ -14,6 +14,10 @@ export interface InputStatusEventWire {
   sampleCount: number;
   /** 是否收到过有效的停止推送。 */
   stopped: boolean;
+  /** 该段开始前已收到的对方最新消息时间（服务端时间戳，Unix 毫秒）。 */
+  afterMsgAt?: number;
+  /** 该段开始前 `afterMsgAt` 同一秒内已收到的对方消息 random 标识。 */
+  afterMsgRandoms?: string[];
 }
 
 export interface InputStatusBadgeStateWire {
@@ -22,19 +26,9 @@ export interface InputStatusBadgeStateWire {
   unseenAt: number;
 }
 
-/**
- * 仅在存在真实观测跨度（多次输入推送或有效停止推送且跨度 >= 1s）时返回粗略时长文案。
- * 单次推送不拿固定过期时间编造时长。
- */
-export function formatInputStatusDuration(
-  startMs: number,
-  endMs: number,
-  sampleCount: number,
-  stopped: boolean,
-): string | null {
-  if ((sampleCount <= 1 && !stopped) || !Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-    return null;
-  }
+/** 将已确定的输入时间跨度格式化为粗略时长。 */
+export function formatInputStatusDuration(startMs: number, endMs: number): string | null {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
   const spanMs = endMs - startMs;
   if (spanMs < 1_000) return null;
   const seconds = Math.round(spanMs / 1_000);

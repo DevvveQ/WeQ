@@ -380,16 +380,23 @@ export class GroupInfoService {
     if (changed) this.joins.replace([...latest.values()].slice(-2048));
   }
 
-  async joinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
+  observedJoinMethod(member: GroupMember): MemberJoin['method'] | undefined {
     if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
-    const live = this.joins?.data.find(
+    const groupCode = member.groupCode.toString();
+    return this.joins?.data.find(
       (entry) =>
-        entry.groupCode === member.groupCode.toString() &&
+        entry.groupCode === groupCode &&
         entry.uid === member.uid &&
         Math.abs(entry.at - member.joinTime) <= 60,
-    );
-    if (live) return live.method;
+    )?.method;
+  }
+
+  async joinMethod(member: GroupMember): Promise<MemberJoin['method'] | undefined> {
+    if (!member.uid || member.memberFlag === 1 || !(member.joinTime > 1)) return;
+    const live = this.observedJoinMethod(member);
+    if (live) return live;
     // 只有明确标出受邀者的结构化入群灰条才算邀请。操作人也可能是审批人。
+    let messageError: unknown;
     try {
       const tips = await this.session.groupMsgs.browseRows(
         member.groupCode.toString(),
@@ -412,17 +419,15 @@ export class GroupInfoService {
             return 'invite';
         }
       }
-    } catch {
-      /* 精简备份可只保留群通知表。 */
+    } catch (error) {
+      // 精简备份可能没有消息表。其他读取失败不能缓存为「暂无入群记录」。
+      if (!(error instanceof Error && /no such table/i.test(error.message))) messageError = error;
     }
-    try {
-      if (
-        await this.session.groupNotifies.approvedJoin(member.groupCode, member.uid, member.joinTime)
-      )
-        return 'approve';
-    } catch {
-      // 备份缺少群通知时，保留其余成员资料。
-    }
+    if (
+      await this.session.groupNotifies.approvedJoin(member.groupCode, member.uid, member.joinTime)
+    )
+      return 'approve';
+    if (messageError) throw messageError;
   }
 
   private readonly memberPreviews = new GroupMemberPreviewReader();

@@ -59,7 +59,7 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
   .app-shell-root
   .chat-main
-  .chat-pane:not(.composer-collapsed):not(:has(> .weq-chat-backdrop))
+  .chat-pane:not(.composer-collapsed):not([data-chat-backdrop])
   > .composer:not(.selection-mode) {
   background: var(--weq-qqnt-guest);
 }
@@ -84,7 +84,7 @@ html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
 html[data-theme][data-component-style='yunli']:not([data-weq-layout='single'])
   .app-shell-root
   .chat-main
-  .chat-pane:not(.composer-collapsed):not(:has(> .weq-chat-backdrop))
+  .chat-pane:not(.composer-collapsed):not([data-chat-backdrop])
   > .weq-int-suggest {
   background: var(--weq-qqnt-guest);
 }

@@ -13,15 +13,14 @@ const member = {
 } as Parameters<GroupInfoService['joinMethod']>[0];
 function mockGroup(xml = '', approved = false) {
   const approvedJoin = vi.fn().mockResolvedValue(approved);
+  const browseRows = vi.fn(async () => [
+    { decode: () => ({ elements: [{ kind: 'grayTipXml', grayTipXmlContent: xml }] }) },
+  ]);
   const group = new GroupInfoService({
-    groupMsgs: {
-      browseRows: async () => [
-        { decode: () => ({ elements: [{ kind: 'grayTipXml', grayTipXmlContent: xml }] }) },
-      ],
-    },
+    groupMsgs: { browseRows },
     groupNotifies: { approvedJoin },
   } as never);
-  return { group, approvedJoin };
+  return { group, approvedJoin, browseRows };
 }
 it('按本次入群时间区分重新加入、多群和迟到推送，持久化后仍可查询', async () => {
   const root = mkdtempSync(join(tmpdir(), 'weq-joins-'));
@@ -51,4 +50,16 @@ it('仅匹配被邀请人或获批的申请，不把邀请人当作被邀请人'
   expect(approvedJoin).not.toHaveBeenCalled();
   expect(await group.joinMethod({ ...member, uid: 'u_inviter' })).toBeUndefined();
   expect(await mockGroup('', true).group.joinMethod(member)).toBe('approve');
+});
+it('精简备份可单查群通知，临时读取失败不能作为无记录复用', async () => {
+  const { group, browseRows, approvedJoin } = mockGroup();
+  const busy = new Error('database is locked');
+  browseRows.mockRejectedValueOnce(new Error('no such table: group_msg_table'));
+  approvedJoin.mockResolvedValueOnce(true);
+  await expect(group.joinMethod(member)).resolves.toBe('approve');
+  browseRows.mockRejectedValueOnce(busy);
+  await expect(group.joinMethod(member)).rejects.toBe(busy);
+  approvedJoin.mockRejectedValueOnce(busy);
+  await expect(group.joinMethod(member)).rejects.toBe(busy);
+  await expect(group.joinMethod(member)).resolves.toBeUndefined();
 });

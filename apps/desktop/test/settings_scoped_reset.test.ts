@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(88);
+    expect(items).toHaveLength(93);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -314,7 +314,7 @@ describe('设置预设', () => {
       showTypingBadge: true,
       showEmptyMessages: true,
       showReactionEvents: true,
-      showInputStatusEvents: 'unsent',
+      showInputStatusEvents: 'all',
       animateInlineFaces: false,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',

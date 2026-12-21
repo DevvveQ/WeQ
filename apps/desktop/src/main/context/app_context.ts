@@ -905,7 +905,16 @@ function mountDbWatch(session: AccountSession): void {
       const c2c = new Set((change.dataline ?? []).map((message) => message.targetUid));
       for (const row of change.c2c) {
         if (isStoredIncomingMessage(row) && row.senderUid && row.senderUid !== session.selfUid) {
-          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now);
+          const sendTimeSec = Number(row.sendTime);
+          ctx.services?.inputStatus.observeIncomingMessage(row.targetUid, now, {
+            sendTimeMs:
+              Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                ? sendTimeSec >= 1e12
+                  ? Math.floor(sendTimeSec)
+                  : Math.floor(sendTimeSec * 1000)
+                : undefined,
+            msgRandom: row.msgRandom?.toString(),
+          });
           if (source)
             tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(source, row.targetUid));
         }
@@ -2575,7 +2584,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             const { kind, conv, livePeer } = rows[rows.length - 1]!;
             const incomingRows = rows.filter((row) => row.senderUid !== session.selfUid);
             if (kind === 'c2c' && incomingRows.length) {
-              this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt);
+              for (const row of incomingRows) {
+                const sendTimeSec = Number(row.sendTime);
+                this.services?.inputStatus.observeIncomingMessage(conv, liveMessageAt, {
+                  sendTimeMs:
+                    Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                      ? sendTimeSec >= 1e12
+                        ? Math.floor(sendTimeSec)
+                        : Math.floor(sendTimeSec * 1000)
+                      : undefined,
+                  msgRandom: row.msgRandom,
+                });
+              }
               tryGetHost()?.dismissSystemNotification?.(inputNotificationKey(exportConfigId, conv));
             }
             this.services?.unreadInfo.observeLiveUnread(

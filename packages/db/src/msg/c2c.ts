@@ -25,7 +25,7 @@
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { readMessageSourceRows } from './export_source';
 import { senderNameAtTime } from './group_sender_history';
-import { nativeHistoryCursor, newestHistoryPage, type HistoryCursor } from './history';
+import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './history';
 import { directoryTimePage } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import type { RawSentSpeechRow } from './group_interactions_agg';
@@ -342,7 +342,7 @@ export class C2cMsgDb {
   async listHistory(
     part: C2cPartition,
     options: {
-      cursor?: { msgSeq: bigint; sendTime: bigint; msgId: bigint };
+      cursor?: HistoryCursor;
       min: bigint;
       max: bigint;
       descending: boolean;
@@ -351,7 +351,7 @@ export class C2cMsgDb {
     },
   ): Promise<C2cMsg[]> {
     const { clause, value } = partitionWhere(part);
-    const cursor = nativeHistoryCursor(options.cursor, options.descending);
+    const { cursor, min, max } = nativeHistoryRange(options);
     const direction = options.descending ? 'DESC' : 'ASC';
     const sequence = options.includeSeqless ? 'COALESCE("40003",0)' : '"40003"';
     const rows = await this.qq.query(
@@ -360,8 +360,8 @@ export class C2cMsgDb {
        ORDER BY ${sequence} ${direction}, "40050" ${direction}, "40001" ${direction} LIMIT ?`,
       [
         value,
-        options.min,
-        options.max,
+        min,
+        max,
         ...(cursor ? [cursor.msgSeq, cursor.sendTime, cursor.msgId] : []),
         BigInt(options.limit),
       ],
@@ -778,6 +778,16 @@ export class C2cMsgDb {
 
   messageSendStatuses(ids: readonly bigint[]) {
     return readMessageSendStatuses(this.qq, this.table, ids);
+  }
+
+  /** 同一序号可同时有正文和灰条。保留全部候选，已读上报无需读取正文和装扮。 */
+  async readReportCandidates(part: C2cPartition, seq: bigint) {
+    const { clause, value } = partitionWhere(part);
+    const rows = await this.qq.query(
+      `SELECT "40050", "40011" FROM ${this.table} WHERE ${clause} AND "40003" = ?`,
+      [value, seq],
+    );
+    return rows.map(([time, type]) => ({ sendTime: toBigint(time), msgType: toBigint(type) }));
   }
 
   /**

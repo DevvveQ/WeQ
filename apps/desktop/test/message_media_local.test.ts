@@ -244,6 +244,27 @@ it('QQ 文件缓存目录内的 localPath 不冒充正式下载文件', async ()
   ]);
 });
 
+it('精确打开不查文件助手邻近记录，图片原件和缩略图共用一次消息读取', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'weq-file-exact-'));
+  const path = join(state.root, 'sample.png');
+  await writeFile(path, 'other');
+  const getFileInfoByMsgId = vi.fn(async () => ({ localPath: path, fileName: 'sample.png' }));
+  const current = {
+    ...services(),
+    fileAssistant: { getFileInfoByMsgId },
+  } as unknown as AccountServices;
+  state.services = current;
+  state.find.mockResolvedValue(null);
+  const file = { ...target('file'), name: 'sample.png' };
+  expect(await messageMediaLocations(current, file, true)).toEqual([]);
+  expect(getFileInfoByMsgId).not.toHaveBeenCalled();
+  expect(state.find).toHaveBeenCalledTimes(1);
+  expect(await messageMediaLocations(current, file)).toEqual([
+    expect.objectContaining({ kind: 'local', path }),
+  ]);
+  expect(getFileInfoByMsgId).toHaveBeenCalledTimes(1);
+});
+
 it('已发送原件和 45403 记录可用于打开；同名搜索结果仅用于定位', async () => {
   state.root = await mkdtemp(join(tmpdir(), 'weq-menu-media-'));
   const sameName = join(state.root, 'same-name.txt');

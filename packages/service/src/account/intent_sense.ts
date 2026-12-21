@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { AccountSession } from '@weq/account';
-import type { C2cMsg, C2cPartition, GroupMsg } from '@weq/db';
+import { type C2cMsg, type C2cPartition, type GroupMsg, withDatabaseSignal } from '@weq/db';
 import { SendStatus } from '@weq/codec/proto/msg/40900';
 import type { GapHistoryService, GapFetchedMessage } from './gap_history';
 import type { DeletedMsgStore } from './deleted_msgs';
@@ -259,7 +259,7 @@ const DEFAULT_CONFIG: IntentSenseConfig = {
   loadingAnimation: true,
   suggestionFallbackEnabled: false,
   suggestionFallbackTexts: [...DEFAULT_SUGGESTION_FALLBACK_TEXTS],
-  suggestAfterSelf: false,
+  suggestAfterSelf: true,
   analysisContextMessages: DEFAULT_ANALYSIS_CONTEXT_MESSAGES,
   suggestionContextMessages: DEFAULT_SUGGESTION_CONTEXT_MESSAGES,
   hfMirror: true,
@@ -858,7 +858,10 @@ export function normalizeIntentSenseConfig(
         return [...DEFAULT_SUGGESTION_FALLBACK_TEXTS];
       }
     })(),
-    suggestAfterSelf: p.suggestAfterSelf === true,
+    suggestAfterSelf:
+      typeof p.suggestAfterSelf === 'boolean'
+        ? p.suggestAfterSelf
+        : DEFAULT_CONFIG.suggestAfterSelf,
     analysisContextMessages: isIntentContextCount(p.analysisContextMessages)
       ? p.analysisContextMessages
       : DEFAULT_ANALYSIS_CONTEXT_MESSAGES,
@@ -975,14 +978,25 @@ export class IntentSenseService {
       this.configStore.save();
     this.profileService = new InteractionProfileService(
       () => this.config,
-      (kind, peerUid, limit, automatic) =>
-        this.loadMessages(kind, peerUid, limit, undefined, undefined, 'profile', automatic),
+      (kind, peerUid, limit, automatic, signal) =>
+        withDatabaseSignal(signal, () =>
+          this.loadMessages(
+            kind,
+            peerUid,
+            limit,
+            undefined,
+            undefined,
+            'profile',
+            automatic,
+            signal,
+          ),
+        ),
       (ref) => this.endpoint(ref),
       {
         localEngine: this.opts.localEngine,
         readAnalyses: (peerUid, msgIds) => this.getMessageAnalyses('c2c', peerUid, msgIds),
-        fillAnalyses: (peerUid, samples, automatic, isCurrent, onFillProgress) =>
-          this.fillProfileAnalyses(peerUid, samples, automatic, isCurrent, onFillProgress),
+        fillAnalyses: (peerUid, samples, automatic, isCurrent, onFillProgress, signal) =>
+          this.fillProfileAnalyses(peerUid, samples, automatic, isCurrent, onFillProgress, signal),
       },
     );
   }
@@ -1426,16 +1440,16 @@ export class IntentSenseService {
     samples: Pick<SenseRow, 'msgId' | 'sendTime'>[],
     automatic: boolean,
     isCurrent: () => boolean,
-    onFillProgress?: (p: { completed: number; failed: number; note?: string }) => void,
-    signal?: AbortSignal,
+    onFillProgress: (p: { completed: number; failed: number; note?: string }) => void,
+    signal: AbortSignal,
   ): Promise<void> {
     const allowed = () =>
       isCurrent() &&
-      !signal?.aborted &&
+      !signal.aborted &&
       this.effectiveFor('c2c', peerUid) &&
       !(automatic && (this.config.analysisMode === 'manual' || automaticAiRestricted()));
     if (!allowed()) {
-      onFillProgress?.({
+      onFillProgress({
         completed: 0,
         failed: 0,
         note: '当前设置未允许自动补齐，仅使用已有分析结果',
@@ -1446,24 +1460,33 @@ export class IntentSenseService {
     const targets = new Map(samples.map(({ msgId, sendTime }) => [msgId, sendTime]));
     const off = this.onAnalysisProgress((event) => {
       if (event.kind !== 'c2c' || event.conv !== peerUid || event.revision !== revision) return;
-      onFillProgress?.({ completed: event.completed, failed: event.failed });
+      onFillProgress({ completed: event.completed, failed: event.failed });
     });
+    signal.addEventListener('abort', off, { once: true });
     try {
-      await this.queueAnalysisBatch('c2c', peerUid, revision, () =>
-        this.runEnsure(
-          'c2c',
-          peerUid,
-          this.config.profileMessages,
-          revision,
-          {
-            targets,
-            automatic,
-            allowed,
-          },
-          signal,
-        ),
-      );
+      await this.queueAnalysisBatch('c2c', peerUid, revision, async () => {
+        const run = () =>
+          this.runEnsure(
+            'c2c',
+            peerUid,
+            this.config.profileMessages,
+            revision,
+            {
+              targets,
+              automatic,
+              allowed,
+            },
+            signal,
+          );
+        try {
+          return await withDatabaseSignal(signal, run);
+        } catch (error) {
+          if (signal.aborted) return { cached: 0, analyzed: 0, failed: 0, skipped: 'cancelled' };
+          throw error;
+        }
+      });
     } finally {
+      signal.removeEventListener('abort', off);
       off();
     }
   }
@@ -1801,6 +1824,7 @@ export class IntentSenseService {
       undefined,
       selection ? undefined : 'intent',
       automatic,
+      selection ? signal : undefined,
     );
     if (!current()) return skipped();
     if (!selection && rows.at(-1)?.mine && !this.config.analyzeAfterSelf)
@@ -1870,7 +1894,7 @@ export class IntentSenseService {
         try {
           for (const { row, context } of slice) {
             if (!current()) return;
-            const result = await this.analyzeOne(row, context);
+            const result = await this.analyzeOne(row, context, selection ? signal : undefined);
             if (!current()) return;
             if (result) {
               // 先让结果可读、可显示，再推进进度；磁盘仍按块合并写入。
@@ -1939,6 +1963,7 @@ export class IntentSenseService {
             // API 发生网络故障或处于熔断冷却：若本地引擎就绪则无缝降级本地引擎，否则记录失败并中止
             if (this.opts.localEngine?.ready) {
               await runChunkLocal(apiSlice);
+              if (!current()) break;
             } else {
               const remaining = chunks.slice(cIdx).reduce((acc, s) => acc + s.length, 0);
               failed += remaining - directResults.length;
@@ -1979,23 +2004,26 @@ export class IntentSenseService {
   private async analyzeOne(
     row: IntentAnalysisRow,
     context: IntentImageTurn[],
+    signal?: AbortSignal,
   ): Promise<IntentSenseResult | null> {
     const port = this.opts.localEngine;
     if (!port?.ready) return null;
     try {
       const { mine, sendTime, msgId } = row;
       const text = row.imageInput
-        ? ((await this.prepareIntentImages(row.imageInput))?.text ?? row.text)
+        ? ((await this.prepareIntentImages(row.imageInput, signal))?.text ?? row.text)
         : row.text;
       const localContext: IntentContextTurn[] = [];
       for (const { imageInput, ...turn } of context) {
+        signal?.throwIfAborted();
         localContext.push({
           ...turn,
           text: imageInput
-            ? ((await this.prepareIntentImages(imageInput))?.text ?? turn.text)
+            ? ((await this.prepareIntentImages(imageInput, signal))?.text ?? turn.text)
             : turn.text,
         });
       }
+      signal?.throwIfAborted();
       const prag = analyzePragmatics(text, localContext, sendTime);
       const out = await port.analyze(text, {
         mine,
@@ -2028,6 +2056,7 @@ export class IntentSenseService {
         analyzedAt: Date.now(),
       };
     } catch (error) {
+      if (signal?.aborted) return null;
       logger.debug('intent-sense local analyze failed', {
         event: 'intent-sense-local-failed',
         ...logErrorContext(error),
@@ -3672,10 +3701,12 @@ export class IntentSenseService {
     beforeSeq?: bigint,
     feature?: AiImageFeature,
     automatic = false,
+    signal?: AbortSignal,
   ): Promise<SenseRow[]> {
     const prepareRows = async (rows: SenseRow[]) => {
+      signal?.throwIfAborted();
       return feature && feature !== 'suggestions'
-        ? this.prepareImageRows(rows, kind, conv, feature, { automatic })
+        ? this.prepareImageRows(rows, kind, conv, feature, { automatic, signal })
         : rows;
     };
     const toRow = (m: C2cMsg | GroupMsg): SenseRow => {
@@ -3736,13 +3767,16 @@ export class IntentSenseService {
       };
     };
     const cached = async (start: number, end: number, count: number) => {
+      signal?.throwIfAborted();
       if (!this.opts.gapHistory) return [];
       try {
         const rows = await this.opts.gapHistory.cachedTimeline(kind, conv, start, end, count, true);
+        signal?.throwIfAborted();
         return rows
           .filter((message) => message.kind === kind && message.conv === conv)
           .map(toRoamingRow);
       } catch (error) {
+        signal?.throwIfAborted();
         logger.debug('intent-sense roaming cache read failed', {
           event: 'intent-sense-roaming-cache-failed',
           ...logErrorContext(error),
@@ -3765,6 +3799,7 @@ export class IntentSenseService {
           : kind === 'c2c'
             ? await this.session.c2cMsgs.listByMsgIds(valid)
             : await this.session.groupMsgs.listByMsgIds(valid);
+      signal?.throwIfAborted();
       const result = found.map(toRow);
       for (const msgId of onlyMsgIds) {
         const match = /^roaming:(?:(?:native|protocol):)?([1-9]\d{0,9}):(-?\d{1,20})$/.exec(msgId);
@@ -3784,6 +3819,7 @@ export class IntentSenseService {
         : beforeSeq === undefined
           ? await this.session.groupMsgs.listLatest(conv, limit)
           : await this.session.groupMsgs.listBefore(conv, beforeSeq, limit);
+    signal?.throwIfAborted();
     const localRows = msgs.map(toRow);
     if (feature === 'suggestions' && msgs.length) {
       const self = { uid: this.session.selfUid, uin: this.session.context.uin?.toString() };

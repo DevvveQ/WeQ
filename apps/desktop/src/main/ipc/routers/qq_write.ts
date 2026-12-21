@@ -1,4 +1,5 @@
 import { z } from 'zod/v3';
+import { withDatabasePriority } from '@weq/db';
 import type { AccountServices } from '../../context/app_context';
 import { procedure as baseProcedure, router } from '../trpc';
 import { groupMemberToWire, userProfileToWire } from '../serde';
@@ -101,6 +102,7 @@ export interface QQWriteServices {
     | 'getGroupDetail'
     | 'listGroupDirectory'
     | 'getMemberInfo'
+    | 'observedJoinMethod'
     | 'joinMethod'
     | 'getMessagePolicy'
     | 'essenceOperationPermission'
@@ -153,6 +155,15 @@ export function createQQWriteRouter(
     }
     return next();
   });
+  const memberInput = binding.extend({ groupId, uid });
+  async function readMember(input: z.infer<typeof memberInput>) {
+    const services = read(input);
+    const member = await services.groupInfo.getMemberInfo(BigInt(input.groupId), input.uid);
+    if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
+    if (member && (member.uid !== input.uid || member.groupCode !== BigInt(input.groupId)))
+      throw new Error('返回成员与读取目标不一致');
+    return { services, member };
+  }
   return router({
     selfProfileDisplaySettings: procedure.input(binding.strict()).query(async ({ input }) => {
       const services = resolve(input);
@@ -310,17 +321,23 @@ export function createQQWriteRouter(
           throw new Error('返回资料与读取目标不一致');
         return profiles.map(userProfileToWire);
       }),
-    memberDetails: procedure.input(binding.extend({ groupId, uid })).query(async ({ input }) => {
-      const services = read(input);
-      const member = await services.groupInfo.getMemberInfo(BigInt(input.groupId), input.uid);
-      if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
-      if (member && member.uid !== input.uid) throw new Error('返回成员与读取目标不一致');
+    memberDetails: procedure.input(memberInput).query(async ({ input }) => {
+      const { services, member } = await readMember(input);
       if (!member) return null;
-      if (member.groupCode !== BigInt(input.groupId)) throw new Error('返回成员与读取目标不一致');
-      const joinMethod = await services.groupInfo.joinMethod?.(member);
-      if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
+      const joinMethod = services.groupInfo.observedJoinMethod(member);
       return { ...groupMemberToWire(member), ...(joinMethod ? { joinMethod } : {}) };
     }),
+    memberJoinMethod: procedure
+      .input(memberInput.extend({ joinTime: uint32.gt(1) }))
+      .query(({ input }) =>
+        withDatabasePriority('background', async () => {
+          const { services, member } = await readMember(input);
+          if (!member || member.joinTime !== input.joinTime || member.memberFlag === 1) return null;
+          const method = await services.groupInfo.joinMethod(member);
+          if (read(input) !== services) throw new Error('账号已切换，请重新读取成员资料');
+          return method ?? null;
+        }),
+      ),
     groupPolicyState: procedure.input(binding.extend({ groupId })).query(async ({ input }) => {
       const services = resolve(input);
       const result = await services.groupInfo.getMessagePolicy(input.groupId);

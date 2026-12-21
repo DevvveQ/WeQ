@@ -160,6 +160,26 @@ describe('GroupMsgDb ordering (offline fixture)', () => {
       ),
     ).toEqual([6n, 7n]);
   });
+  it('游标在指定区间之外时，正反翻页都不能放宽调用方的范围', async () => {
+    createFixture();
+    const options = { min: 12n, max: 12n, limit: 10 };
+    const cursor = { sendTime: 0n, msgId: 0n };
+    for (const descending of [false, true]) {
+      const page = await db.listHistory(GROUP, {
+        ...options,
+        descending,
+        cursor: { ...cursor, msgSeq: descending ? 14n : 10n },
+      });
+      expect(page.map((row) => row.msgId)).toEqual(descending ? [5n, 4n, 3n] : [3n, 4n, 5n]);
+      expect(
+        await db.listHistory(GROUP, {
+          ...options,
+          descending,
+          cursor: { ...cursor, msgSeq: descending ? 10n : 14n },
+        }),
+      ).toEqual([]);
+    }
+  });
   it('listLatest orders same-seq runs by time, newest-first overall', async () => {
     createFixture();
 

@@ -31,6 +31,7 @@ async function fixture(t, local) {
     addon,
     `module.exports = {
       getInitStatus: () => 0,
+      ptFetchOidbPskey: () => {},
       getBuildInfo: () => ({isDev: ${JSON.stringify(local)}}),
       queryDressResourceUrl: (kind) => require('node:fs').existsSync(
         require('node:path').join(process.env.NT_HELPER_DRESS_DIR, kind + '.dat')

@@ -69,6 +69,11 @@ describe('联系人名片偏好', () => {
       'occupation',
       'zodiac',
       'bloodType',
+      'relationshipStatus',
+      'companyRegion',
+      'companyAddress',
+      'qzoneName',
+      'qzoneDescription',
       'energy',
       'sports',
       'friendClue',
@@ -80,6 +85,17 @@ describe('联系人名片偏好', () => {
       'uid',
       'remark',
       'signature',
+    ]);
+    expect(
+      value.order.slice(value.order.indexOf('birthday'), value.order.indexOf('occupation')),
+    ).toEqual([
+      'birthday',
+      'constellation',
+      'zodiac',
+      'bloodType',
+      'relationshipStatus',
+      'region',
+      'school',
     ]);
     expect(value.groupOrder.slice(0, 4)).toEqual([
       'leftGroup',
@@ -105,6 +121,7 @@ describe('联系人名片偏好', () => {
       groupOrder: ['joinedAt'],
     });
     expect(value.order.slice(0, 2)).toEqual(['energy', 'company']);
+    expect(value.order.slice(2, 4)).toEqual(['companyRegion', 'companyAddress']);
     expect(value.order).toHaveLength(DEFAULT_CONTACT_CARD.order.length);
     expect(value.order.filter(isContactIdentityBodyField)).toEqual(CONTACT_IDENTITY_BODY_FIELDS);
     expect(value.visible.energy).toBe(true);

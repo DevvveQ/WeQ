@@ -18,7 +18,6 @@ export type SelfProfileKey =
   | 'hometown'
   | 'company'
   | 'personalNote'
-  | 'education'
   | 'age'
   | 'constellation'
   | 'personalityLabels'

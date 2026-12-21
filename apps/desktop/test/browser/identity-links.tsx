@@ -87,7 +87,7 @@ const workspace = (showProfile: React.ContextType<typeof QzoneProfileContext>) =
               )}
             </div>
             <div className="weq-qzn-comment">
-              <div>
+              <div className="weq-qzn-comment-with-avatar">
                 <QzonePersonIdentity uin="10002" nickname="合成评论者" size={26} />
                 <p>评论正文不在身份按钮内。</p>
                 <div className="weq-qzn-comment-meta">

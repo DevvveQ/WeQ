@@ -184,7 +184,8 @@ function GroupNoticeActionsBody({
     [bulletins, located, onlineNotices],
   );
   const entries = useGroupNoticePublishers(String(groupId), mergedEntries);
-  const hasContent = entries.length > 0 || Boolean(currentAnnouncement?.trim());
+  const announcementFallback = entries.length === 0 ? currentAnnouncement?.trim() : undefined;
+  const hasContent = entries.length > 0 || Boolean(announcementFallback);
   const historyFailed = bulletinsStatus === 'error';
   const onlineError = canManage ? notices.error : null;
   async function locate(entry: GroupNoticeEntry) {
@@ -288,7 +289,7 @@ function GroupNoticeActionsBody({
       <div className="weq-content-toolbar">
         {entries.length ? (
           <span>
-            <span className="weq-number weq-number-inherit">{entries.length}</span> 条历史公告
+            <span className="weq-number weq-number-inherit">{entries.length}</span> 条公告
           </span>
         ) : null}
         {canManage && (
@@ -325,7 +326,7 @@ function GroupNoticeActionsBody({
       ) : null}
       {historyFailed && (
         <p role="alert" className="weq-content-error">
-          历史公告读取失败
+          本地公告读取失败
         </p>
       )}
       {onlineError && (
@@ -428,11 +429,10 @@ function GroupNoticeActionsBody({
           {locateError}
         </p>
       )}
-      {currentAnnouncement?.trim() && (
-        <section className="weq-current-notice">
-          <h3>当前公告</h3>
-          <p>{currentAnnouncement}</p>
-        </section>
+      {announcementFallback && (
+        <article className="group-bulletin-item group-bulletin-content">
+          <p>{announcementFallback}</p>
+        </article>
       )}
       <GroupBulletinList
         initialNoticeId={initialNoticeId}

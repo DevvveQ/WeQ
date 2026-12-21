@@ -19,16 +19,41 @@ export const INPUT_STATUS_NOTIFY_COOLDOWN_MS = 90_000;
 /** 收到对方私聊新消息后的输入通知静默期（毫秒），避免与消息通知交替刷屏。 */
 export const INPUT_STATUS_AFTER_MESSAGE_COOLDOWN_MS = 30_000;
 
+const MAX_AFTER_MSG_RANDOMS = 16;
+
+export interface IncomingMessageAnchor {
+  sendTimeMs?: number;
+  msgRandom?: string;
+}
+
+function normalizeMsgRandom(raw?: string): string | undefined {
+  if (!raw || raw === '0') return undefined;
+  return raw;
+}
+
+function parseAfterMsgRandoms(raw: string | null | undefined): string[] | undefined {
+  if (!raw) return undefined;
+  const items = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item && item !== '0');
+  return items.length ? items : undefined;
+}
+
 interface PeerState {
   lastSeenAt: number;
   lastEventAt: number;
   lastNotifiedAt: number;
   lastRecordSeenAt: number;
   lastMessageAt: number;
+  lastMessageTimeMs?: number;
+  lastMessageRandoms?: string[];
   activeRecordId?: number;
   activeRecordStart?: number;
   activeRecordEnd?: number;
   activeRecordCount?: number;
+  activeRecordAfterMsgAt?: number;
+  activeRecordAfterMsgRandoms?: string[];
 }
 
 const PRUNE_AFTER_MS = Math.max(
@@ -44,6 +69,8 @@ function clearActiveSegment(state: PeerState): void {
   state.activeRecordStart = undefined;
   state.activeRecordEnd = undefined;
   state.activeRecordCount = undefined;
+  state.activeRecordAfterMsgAt = undefined;
+  state.activeRecordAfterMsgRandoms = undefined;
 }
 
 export class InputStatusStore {
@@ -71,7 +98,9 @@ export class InputStatusStore {
           at INTEGER NOT NULL,
           ended_at INTEGER,
           sample_count INTEGER NOT NULL DEFAULT 1,
-          has_stopped INTEGER NOT NULL DEFAULT 0
+          has_stopped INTEGER NOT NULL DEFAULT 0,
+          after_msg_at INTEGER,
+          after_msg_random TEXT
         );
         CREATE TABLE IF NOT EXISTS badge_state(
           uid TEXT PRIMARY KEY,
@@ -89,6 +118,12 @@ export class InputStatusStore {
       }
       if (!columns.has('has_stopped')) {
         db.exec('ALTER TABLE history ADD COLUMN has_stopped INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!columns.has('after_msg_at')) {
+        db.exec('ALTER TABLE history ADD COLUMN after_msg_at INTEGER');
+      }
+      if (!columns.has('after_msg_random')) {
+        db.exec('ALTER TABLE history ADD COLUMN after_msg_random TEXT');
       }
       db.exec(`CREATE INDEX IF NOT EXISTS history_peer ON history(uid,id);
         CREATE INDEX IF NOT EXISTS history_peer_at ON history(uid,at,id);`);
@@ -133,10 +168,29 @@ export class InputStatusStore {
    * 对方发出私聊消息后，本轮输入已转化为消息：
    * 重置活跃输入与记录段落，清除未读输入红点，并进入发消息后的短静默期。
    */
-  observeIncomingMessage(uid: string, now: number): void {
+  observeIncomingMessage(uid: string, now: number, anchor?: IncomingMessageAnchor): void {
     if (!uid) return;
     const state = this.peerState(uid);
     state.lastMessageAt = Math.max(state.lastMessageAt, now);
+    if (
+      anchor?.sendTimeMs !== undefined &&
+      Number.isFinite(anchor.sendTimeMs) &&
+      anchor.sendTimeMs > 0
+    ) {
+      const sendTimeMs = Math.floor(anchor.sendTimeMs);
+      const random = normalizeMsgRandom(anchor.msgRandom);
+      if (state.lastMessageTimeMs === undefined || sendTimeMs > state.lastMessageTimeMs) {
+        state.lastMessageTimeMs = sendTimeMs;
+        state.lastMessageRandoms = random ? [random] : [];
+      } else if (sendTimeMs === state.lastMessageTimeMs && random) {
+        const list = state.lastMessageRandoms ?? [];
+        if (!list.includes(random)) {
+          list.push(random);
+          if (list.length > MAX_AFTER_MSG_RANDOMS) list.shift();
+          state.lastMessageRandoms = list;
+        }
+      }
+    }
     state.lastEventAt = Number.NEGATIVE_INFINITY;
     clearActiveSegment(state);
     if (this.hasStore()) {
@@ -210,6 +264,12 @@ export class InputStatusStore {
             endedAt: stoppedAt,
             sampleCount: count,
             stopped: true,
+            ...(state.activeRecordAfterMsgAt !== undefined
+              ? { afterMsgAt: state.activeRecordAfterMsgAt }
+              : {}),
+            ...(state.activeRecordAfterMsgRandoms?.length
+              ? { afterMsgRandoms: state.activeRecordAfterMsgRandoms }
+              : {}),
           };
         }
         clearActiveSegment(state);
@@ -252,20 +312,58 @@ export class InputStatusStore {
       ).run(end, id);
       state.activeRecordEnd = end;
       state.activeRecordCount = count;
-      event.record = { id, uid, at: start, endedAt: end, sampleCount: count, stopped: false };
+      event.record = {
+        id,
+        uid,
+        at: start,
+        endedAt: end,
+        sampleCount: count,
+        stopped: false,
+        ...(state.activeRecordAfterMsgAt !== undefined
+          ? { afterMsgAt: state.activeRecordAfterMsgAt }
+          : {}),
+        ...(state.activeRecordAfterMsgRandoms?.length
+          ? { afterMsgRandoms: state.activeRecordAfterMsgRandoms }
+          : {}),
+      };
     } else {
+      const attachAnchor =
+        state.lastMessageTimeMs !== undefined &&
+        !(eventAtMs > 0 && eventAtMs < state.lastMessageTimeMs);
+      const afterMsgAt = attachAnchor ? state.lastMessageTimeMs : undefined;
+      const afterMsgRandoms =
+        attachAnchor && state.lastMessageRandoms?.length
+          ? [...state.lastMessageRandoms]
+          : undefined;
       const result = db
         .prepare(
-          'INSERT INTO history(uid, at, ended_at, sample_count, has_stopped) VALUES(?, ?, ?, 1, 0)',
+          'INSERT INTO history(uid, at, ended_at, sample_count, has_stopped, after_msg_at, after_msg_random) VALUES(?, ?, ?, 1, 0, ?, ?)',
         )
-        .run(uid, now, now);
+        .run(
+          uid,
+          now,
+          now,
+          afterMsgAt ?? null,
+          afterMsgRandoms?.length ? afterMsgRandoms.join(',') : null,
+        );
       const id = Number(result.lastInsertRowid);
       state.activeRecordId = id;
       state.activeRecordStart = now;
       state.activeRecordEnd = now;
       state.activeRecordCount = 1;
+      state.activeRecordAfterMsgAt = afterMsgAt;
+      state.activeRecordAfterMsgRandoms = afterMsgRandoms;
       event.recorded = true;
-      event.record = { id, uid, at: now, endedAt: now, sampleCount: 1, stopped: false };
+      event.record = {
+        id,
+        uid,
+        at: now,
+        endedAt: now,
+        sampleCount: 1,
+        stopped: false,
+        ...(afterMsgAt !== undefined ? { afterMsgAt } : {}),
+        ...(afterMsgRandoms?.length ? { afterMsgRandoms } : {}),
+      };
     }
 
     if (!(eventAtMs > 0 && eventAtMs <= state.lastMessageAt)) {
@@ -282,7 +380,7 @@ export class InputStatusStore {
     const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)));
     const rows = this.open()
       .prepare(
-        `SELECT id, uid, at, ended_at, sample_count, has_stopped
+        `SELECT id, uid, at, ended_at, sample_count, has_stopped, after_msg_at, after_msg_random
          FROM history
          WHERE uid = ? AND at >= ? AND at <= ?
          ORDER BY at ASC, id ASC
@@ -295,9 +393,13 @@ export class InputStatusStore {
       ended_at: number | null;
       sample_count: number | null;
       has_stopped: number | null;
+      after_msg_at: number | null;
+      after_msg_random: string | null;
     }>;
     return rows.map((row) => {
       const at = Number(row.at);
+      const afterMsgAt = row.after_msg_at == null ? undefined : Number(row.after_msg_at);
+      const afterMsgRandoms = parseAfterMsgRandoms(row.after_msg_random);
       return {
         id: Number(row.id),
         uid: String(row.uid),
@@ -305,6 +407,10 @@ export class InputStatusStore {
         endedAt: row.ended_at == null ? at : Math.max(at, Number(row.ended_at)),
         sampleCount: Math.max(1, Number(row.sample_count ?? 1)),
         stopped: Number(row.has_stopped ?? 0) === 1,
+        ...(afterMsgAt !== undefined && Number.isFinite(afterMsgAt) && afterMsgAt > 0
+          ? { afterMsgAt }
+          : {}),
+        ...(afterMsgRandoms ? { afterMsgRandoms } : {}),
       };
     });
   }

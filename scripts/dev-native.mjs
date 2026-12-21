@@ -198,6 +198,10 @@ export async function assertNativeUnused(
 ) {
   const addon = join(root, platform.directory, 'nt_helper.node');
   if (!(await exists(addon))) return;
+  const inUse = (pids) =>
+    new Error(
+      `当前仓库的 native 正被使用（PID ${pids}），如需更新，请先停止占用它的后台服务或开发进程`,
+    );
   if (process.platform === 'darwin') {
     let pids;
     try {
@@ -206,14 +210,12 @@ export async function assertNativeUnused(
       if (error.exitCode === 1) return;
       throw error;
     }
-    if (pids.trim())
-      throw new Error('当前仓库的 native 正被使用，请先退出相应 WeQ 或 Web 开发进程');
+    if (pids.trim()) throw inUse([...new Set(pids.trim().split(/\s+/))].join(', '));
   } else if (process.platform === 'linux') {
     for (const pid of await readdir('/proc')) {
       if (!/^\d+$/.test(pid)) continue;
       try {
-        if ((await readFile(`/proc/${pid}/maps`, 'utf8')).includes(addon))
-          throw new Error('当前仓库的 native 正被使用，请先退出相应 WeQ 或 Web 开发进程');
+        if ((await readFile(`/proc/${pid}/maps`, 'utf8')).includes(addon)) throw inUse(pid);
       } catch (error) {
         if (!['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(error.code)) throw error;
       }
@@ -308,7 +310,6 @@ export async function prepareNative(
   const options = { env, run, platform };
   if (config.mode === 'local') {
     const source = config.source;
-    await unused(root, options);
     try {
       if (!(await exists(join(source, 'Cargo.toml'))))
         throw new Error(`找不到 native 源码：${source}`);
@@ -323,6 +324,7 @@ export async function prepareNative(
         log('本地 native 与源码一致，复用现有构建', 'debug', 'native');
         return;
       }
+      await unused(root, options);
       const buildEnv = {
         ...env,
         NT_HELPER_PACK_DRESS: '0',

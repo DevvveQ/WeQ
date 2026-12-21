@@ -67,7 +67,7 @@ import {
   type BrowseDirection,
 } from './browse';
 import { type SalvageStreamOptions, windowPlanFrom } from '../salvage';
-import { nativeHistoryCursor, newestHistoryPage, type HistoryCursor } from './history';
+import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './history';
 import { groupDirectoryTimes, recentGroupDirectoryTimes } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import { readMessageSourceRows } from './export_source';
@@ -371,7 +371,7 @@ export class GroupMsgDb {
   async listHistory(
     targetGroupCode: string,
     options: {
-      cursor?: { msgSeq: bigint; sendTime: bigint; msgId: bigint };
+      cursor?: HistoryCursor;
       min: bigint;
       max: bigint;
       descending: boolean;
@@ -379,7 +379,7 @@ export class GroupMsgDb {
       includeSyncPlaceholders?: boolean;
     },
   ): Promise<GroupMsg[]> {
-    const cursor = nativeHistoryCursor(options.cursor, options.descending);
+    const { cursor, min, max } = nativeHistoryRange(options);
     const direction = options.descending ? 'DESC' : 'ASC';
     const exclude = options.includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
@@ -389,8 +389,8 @@ export class GroupMsgDb {
        ORDER BY "40003" ${direction}, "40050" ${direction}, "40001" ${direction} LIMIT ?`,
       [
         targetGroupCode,
-        options.min,
-        options.max,
+        min,
+        max,
         ...(cursor ? [cursor.msgSeq, cursor.sendTime, cursor.msgId] : []),
         BigInt(options.limit),
       ],

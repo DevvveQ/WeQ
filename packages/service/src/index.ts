@@ -1616,3 +1616,10 @@ export type {
   DatabaseMaintenanceRow,
   DatabaseMaintenanceOperation,
 } from './account/db_repair/maintenance_types';
+export {
+  developmentPacketToolsEnabled,
+  requireDevelopmentPacketTools,
+  describeDebugPacketSign,
+  sendDebugPacket,
+} from './common/debug_packet_gate';
+export type { SendDebugPacketInput } from './common/debug_packet_gate';

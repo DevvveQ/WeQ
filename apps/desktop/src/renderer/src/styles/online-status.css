@@ -15,6 +15,53 @@
   flex-wrap: nowrap;
 }
 
+.weq-online-status-typing.is-active {
+  color: color-mix(in srgb, var(--weq-accent-effective) 82%, var(--weq-fg-primary));
+}
+
+.weq-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  flex: none;
+}
+
+.weq-typing-dots > span {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.45;
+  animation: weq-typing-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.weq-typing-dots > span:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.weq-typing-dots > span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes weq-typing-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.32;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weq-typing-dots > span {
+    animation: none;
+    opacity: 0.78;
+  }
+}
+
 .weq-typing-stop-btn {
   display: inline-flex;
   align-items: center;

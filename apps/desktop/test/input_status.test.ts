@@ -8,7 +8,7 @@ import {
   INPUT_STATUS_NOTIFY_COOLDOWN_MS,
   InputStatusStore,
 } from '../src/main/input_status';
-import type { QqLiveBusinessEvent } from '../src/shared/qq_live_business';
+import { INPUT_STATUS_MS, type QqLiveBusinessEvent } from '../src/shared/qq_live_business';
 
 const requireHere = createRequire(import.meta.url);
 let root = '';
@@ -16,7 +16,7 @@ let dbPath = '';
 let store: InputStatusStore;
 const uid = 'u_example';
 
-function observe(at: number, speaking = false, expiresAt = at + 6000, peer = uid) {
+function observe(at: number, speaking = false, expiresAt = at + INPUT_STATUS_MS, peer = uid) {
   const event: QqLiveBusinessEvent = { kind: 'input-status', uid: peer, speaking, expiresAt };
   store.observe(event, at);
   return event;
@@ -41,7 +41,7 @@ it('从未收到事件时不建库，查询与清除保持零开销', () => {
   expect(existsSync(dbPath)).toBe(false);
 });
 
-it('短暂停顿与连续输入不会在 6 秒后反复触发通知，冷却期满且停顿结束才再次通知', () => {
+it('短暂停顿与连续输入不会在超时后反复触发通知，冷却期满且停顿结束才再次通知', () => {
   expect(observe(1_000).notify).toBe(true);
   expect(observe(9_000).notify).toBeFalsy();
   expect(observe(19_000).notify).toBeFalsy();
@@ -126,7 +126,7 @@ it('红点状态跨重启持久化，markSeen 与对方新消息均可清除', (
 
   // 同批消息先处理时，早于该消息的输入推送不会把红点重新点亮
   store.observeIncomingMessage('u_batch', 100_500);
-  observe(100_600, false, 100_000 + 6_000, 'u_batch');
+  observe(100_600, false, 100_000 + INPUT_STATUS_MS, 'u_batch');
   expect(store.unseenBadges().find((item) => item.uid === 'u_batch')).toBeUndefined();
 });
 
@@ -169,7 +169,7 @@ it('明确停止会推进当前段 endedAt 并标记 stopped，较旧停止推�
   expect(next.record!.id).not.toBe(first.record!.id);
 
   // 晚到的较旧输入推送（事件时间早于已处理的停止时间）被忽略
-  const delayed = observe(15_000, false, 10_000 + 6_000);
+  const delayed = observe(15_000, false, 10_000 + INPUT_STATUS_MS);
   expect(delayed.recorded).toBeUndefined();
   expect(delayed.record).toBeUndefined();
 });
@@ -192,5 +192,54 @@ it('兼容升级旧版 history(id, uid, at) 表结构', () => {
     endedAt: 20_000,
     sampleCount: 1,
     stopped: false,
+  });
+});
+
+it('记录新段前的最新来讯时间与 random 标识，并跳过早于该来讯的延迟推送', () => {
+  store.observeIncomingMessage(uid, 10_200, { sendTimeMs: 10_000, msgRandom: 'r_1' });
+  store.observeIncomingMessage(uid, 10_400, { sendTimeMs: 10_000, msgRandom: 'r_2' });
+  store.observeIncomingMessage(uid, 10_500, { sendTimeMs: 10_000, msgRandom: 'r_2' });
+
+  // 延迟到达的旧输入（事件秒级时间早于 10_000）不挂载 10_000 锚点
+  const delayed = observe(10_600, false, 9_000 + INPUT_STATUS_MS);
+  expect(delayed.record?.afterMsgAt).toBeUndefined();
+  expect(delayed.record?.afterMsgRandoms).toBeUndefined();
+
+  // 同秒新段（事件秒级时间等于 10_000）也会挂载锚点
+  const sameSecPeer = 'u_same_sec';
+  store.observeIncomingMessage(sameSecPeer, 10_200, { sendTimeMs: 10_000, msgRandom: 'r_a' });
+  const sameSec = observe(10_800, false, 10_000 + INPUT_STATUS_MS, sameSecPeer);
+  expect(sameSec.record).toMatchObject({
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_a'],
+  });
+
+  // 停顿后开启的新段挂载锚点，并在停止与重开库后保留
+  const after = observe(41_000, false, 41_000 + INPUT_STATUS_MS);
+  expect(after.record).toMatchObject({
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_1', 'r_2'],
+  });
+  const stopped: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid,
+    speaking: false,
+    stopped: true,
+    expiresAt: 42_000,
+  };
+  store.observe(stopped, 43_000);
+  expect(stopped.record).toMatchObject({
+    stopped: true,
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_1', 'r_2'],
+  });
+
+  store.dispose();
+  expect(
+    store.listInRange(uid, 0, 100_000).find((row) => row.id === after.record!.id),
+  ).toMatchObject({
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_1', 'r_2'],
+    stopped: true,
   });
 });

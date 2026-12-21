@@ -357,17 +357,6 @@ test('一行入口按依赖、宿主、native、网络、启动顺序执行，�
     /native failed/,
   );
   assert.deepEqual(events, ['dependencies', 'electron']);
-  events.length = 0;
-  await assert.rejects(
-    startDevelopment({
-      ...hooks,
-      unused: async () => {
-        throw new Error('in use');
-      },
-    }),
-    /in use/,
-  );
-  assert.deepEqual(events, []);
   await writeJson(join(root, 'weq.dev.local.json'), { userDataDir: null });
   const args = ['--enable-dress-tools'];
   await startDevelopment({ ...hooks, args });
@@ -400,7 +389,6 @@ test('--fresh 每次使用空临时目录，退出与启动失败都清理目录
     env: { WEQ_DEV_DATA_ROOT: existing },
     args: ['--', '--fresh', '--enable-dress-tools'],
     log: silent,
-    unused: silent,
     dependencies: silent,
     electron: silent,
     native: silent,
@@ -445,7 +433,6 @@ test('缓存启动仅报环境摘要与停止，native 回退及 prepare-only �
     repo: root,
     env: { WEQ_DEV_RESTART: '1', WEQ_DEV_STARTUP_WARNING: '1' },
     log: (...line) => lines.push(line),
-    unused: async () => {},
     dependencies: async () => {},
     electron: async () => '/electron',
     native: async () => {},
@@ -590,7 +577,7 @@ test('开发锁拒绝同时启动并在失败后释放，可恢复已退出的�
   await assert.rejects(
     runDevelopment({
       repo: root,
-      unused: () => {
+      dependencies: () => {
         throw new Error('failed');
       },
     }),

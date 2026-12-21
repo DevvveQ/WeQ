@@ -21,6 +21,7 @@ const preferences = vi.hoisted(() => ({
   uid: false,
   occupation: false,
   memberDetails: null as Record<string, unknown> | null,
+  joinMethod: vi.fn(async () => 'invite'),
   sportsData: undefined as { targetUin: string; steps: number; wording: string } | undefined,
   visible: {} as Partial<Record<ContactCardContent, boolean>>,
   order: undefined as ContactCardField[] | undefined,
@@ -31,6 +32,10 @@ vi.mock('@renderer/trpc/client', () => ({
   client: {
     account: {
       getProfile: { query: async () => null },
+      qqActions: {
+        qzoneSpaceProfile: { query: async () => ({ name: '', description: '', personal: {} }) },
+      },
+      qqWrite: { memberJoinMethod: { query: preferences.joinMethod } },
       getProfileByUin: { query: vi.fn(async () => null) },
       getCardDisplayNames: {
         query: vi.fn(async () => {
@@ -220,6 +225,7 @@ async function mountCard(
   member: User = MEMBER,
   groupCode?: string,
   directory: RelationshipDirectory | null = null,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ): Promise<void> {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -228,7 +234,7 @@ async function mountCard(
     root.render(
       createElement(
         QueryClientProvider,
-        { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+        { client: queryClient },
         createElement(
           RelationshipDirectoryContext.Provider,
           { value: directory },
@@ -694,6 +700,48 @@ describe('群成员资料卡浮层', () => {
     expect(layer().textContent).not.toContain('入群时间');
     expect(layer().textContent).not.toContain('最后群发言');
   });
+  it('隐藏入群时间时不读取进群方式', async () => {
+    preferences.visible = { joinedAt: false, groupLevel: true };
+    preferences.memberDetails = { uid: MEMBER.id, joinTime: 1725120000, memberLevel: 8 };
+    await mountCard(() => {}, undefined, MEMBER, '20001');
+    expect(layer().textContent).toContain('Lv.8');
+    expect(preferences.joinMethod).not.toHaveBeenCalled();
+  });
+  it('查询进群方式时先展示基础资料，同次入群复用结果，重新入群后补查', async () => {
+    preferences.visible = { joinedAt: true, groupLevel: true };
+    preferences.memberDetails = { uid: MEMBER.id, joinTime: 1725120000, memberLevel: 8 };
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mount = () => mountCard(() => {}, undefined, MEMBER, '20001', null, cache);
+    let finish!: (method: string) => void;
+    preferences.joinMethod.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await mount();
+    expect(layer().textContent).toContain('Lv.8');
+    expect(layer().textContent).not.toContain('暂无入群记录');
+    await mount();
+    expect(preferences.joinMethod).toHaveBeenCalledOnce();
+    await act(async () => {
+      finish('approve');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(layer().textContent).toContain('申请获批');
+    await mount();
+    expect(preferences.joinMethod).toHaveBeenCalledOnce();
+    preferences.memberDetails = { ...preferences.memberDetails, joinTime: 1725120200 };
+    await mount();
+    expect(preferences.joinMethod).toHaveBeenCalledTimes(2);
+    preferences.memberDetails = {
+      ...preferences.memberDetails,
+      joinTime: 1725120400,
+      joinMethod: 'invite',
+    };
+    await mount();
+    expect(preferences.joinMethod).toHaveBeenCalledTimes(2);
+  });
   it('打开名片自动补全群内资料，禁言截止紧随最后群发言；普通成员也能查看', async () => {
     preferences.visible = {
       groupLevel: true,
@@ -726,6 +774,14 @@ describe('群成员资料卡浮层', () => {
       (node) => node.textContent,
     );
     expect(labels).toContain('入群时间');
+    expect(preferences.joinMethod).toHaveBeenCalledWith({
+      expectedAccountUin: '10001',
+      expectedAccountConfigId: 'source',
+      groupId: 20001,
+      uid: MEMBER.id,
+      joinTime: 1725120000,
+    });
+    expect(section.textContent).toContain('受邀入群');
     expect(section.textContent).toContain('Lv.8');
     expect(labels.slice(-2)).toEqual(['最后群发言', '禁言截止']);
     expect(section.querySelector('[title="解除禁言"]')).toBeNull();

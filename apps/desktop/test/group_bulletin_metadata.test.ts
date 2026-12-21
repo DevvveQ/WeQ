@@ -5,14 +5,14 @@ import { GroupBulletinList } from '../src/renderer/src/components/GroupBulletinL
 import type { GroupNoticeEntry } from '../src/renderer/src/lib/groupNotices';
 
 it.each([
-  { date: '2026/10/19', readNum: 20, noticeId: 'online', labels: ['2026/10/19', '20 人已读'] },
+  { date: '2026/10/19', readNum: 20, noticeId: 'online', labels: ['2026-10-19', '20 人已读'] },
   {
     date: '2026/10/19',
     readNum: undefined,
     noticeId: undefined,
-    labels: ['2026/10/19', '历史记录'],
+    labels: ['2026-10-19'],
   },
-  { date: '', readNum: undefined, noticeId: undefined, labels: ['历史记录'] },
+  { date: '', readNum: undefined, noticeId: undefined, labels: [] },
   { date: '', readNum: 0, noticeId: 'online', labels: ['0 人已读'] },
   { date: '', readNum: undefined, noticeId: 'online', labels: [] },
 ])('公告信息独立排列，不生成圆点或空项：$labels', ({ labels, ...metadata }) => {
@@ -33,8 +33,13 @@ it.each([
       onContextMenu: () => {},
     }),
   );
-  const row = host.querySelector('.group-bulletin-date')!;
-  expect(Array.from(row.children, (node) => node.textContent)).toEqual(labels);
-  expect(row.textContent).not.toContain('·');
-  expect(row.textContent).not.toContain('本地记录');
+  const row = host.querySelector('.group-bulletin-date');
+  expect(Array.from(row?.children ?? [], (node) => node.textContent)).toEqual(labels);
+  expect(Boolean(row)).toBe(labels.length > 0);
+  if (metadata.date) {
+    const time = row?.querySelector('time.weq-qzn-time');
+    expect(time?.textContent).toBe(labels[0]);
+  }
+  expect(host.textContent).not.toContain('·');
+  expect(host.textContent).not.toContain('历史记录');
 });

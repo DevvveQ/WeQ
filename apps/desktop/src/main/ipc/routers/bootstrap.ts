@@ -16,6 +16,7 @@ import {
   COMPOSER_FONT_SIZES,
   OperationError,
   developmentDressToolsEnabled,
+  developmentPacketToolsEnabled,
   MAX_LOG_RETENTION_DAYS,
 } from '@weq/service';
 import { isHistoryCapacityMiB, type HistoryCapacityMiB } from '@weq/service/settings-catalog';
@@ -961,6 +962,7 @@ export const bootstrapRouter = router({
 
   getDevelopmentFeatures: procedure.query(() => ({
     dressTools: developmentDressToolsEnabled(),
+    packetTools: developmentPacketToolsEnabled(),
   })),
 
   /**

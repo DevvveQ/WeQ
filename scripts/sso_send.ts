@@ -46,6 +46,14 @@ import {
   resolveSubAppId,
 } from '../packages/service/src/account/sso_session';
 import { readLoginAccounts } from '../packages/service/src/bootstrap/login_db';
+import {
+  decodeDebugPacketBody,
+  describeDebugPacketCommand,
+  parseDebugPacketCommand,
+  planDebugPacketBody,
+  type DebugPacketBodyPlan,
+  type ParsedDebugPacketCommand,
+} from '../packages/service/src/common/debug_packet';
 import { ensureAttached } from '../packages/testkit/src/attach';
 
 const LABEL = 'sso-send';
@@ -106,76 +114,7 @@ if (argv.length === 0 || has('--help') || has('-h')) {
   process.exit(0);
 }
 
-// ─────────────────────────── 命令字 ───────────────────────────
-
-interface OidbCommand {
-  kind: 'oidb';
-  command: number;
-  subCommand: number;
-}
-
-interface RawCommand {
-  kind: 'raw';
-  cmd: string;
-}
-
-type ParsedCommand = OidbCommand | RawCommand;
-
-/** `0xe07_0` / `OidbSvc.0xe07_0` / `OidbSvcTrpcTcp.0xe07_0`。 */
-const OIDB_WITH_PREFIX = /^(?:oidbsvc(?:trpctcp)?\.)?0x([0-9a-f]{1,8})(?:_(\d{1,10}))?$/i;
-/** 丢了 `0x` 前缀的写法：`9067_202` / `9067`。 */
-const OIDB_BARE = /^([0-9]{1,5})(?:_([0-9]{1,10}))?$/;
-
-function parseCommand(raw: string): ParsedCommand {
-  const text = raw.trim();
-  const prefixed = OIDB_WITH_PREFIX.exec(text);
-  if (prefixed) {
-    return {
-      kind: 'oidb',
-      command: Number.parseInt(prefixed[1]!, 16),
-      subCommand: prefixed[2] ? Number(prefixed[2]) : 0,
-    };
-  }
-  const bare = OIDB_BARE.exec(text);
-  if (bare) {
-    warn(
-      `--cmd ${text} 没有 0x 前缀，按 hex 的 OIDB 命令解析（本意若不是 OIDB，请改用完整命令串）`,
-    );
-    return {
-      kind: 'oidb',
-      command: Number.parseInt(bare[1]!, 16),
-      subCommand: bare[2] ? Number(bare[2]) : 0,
-    };
-  }
-  return { kind: 'raw', cmd: text };
-}
-
-const hex16 = (value: number): string => value.toString(16);
-
-function describeCommand(cmd: ParsedCommand): string {
-  if (cmd.kind === 'raw') return `trpc「${cmd.cmd}」（sendPacket，不套 OIDB 信封）`;
-  const sub = cmd.subCommand;
-  return (
-    `OIDB 命令 0x${hex16(cmd.command)}_${sub}（native 拼成 ` +
-    `OidbSvcTrpcTcp.0x${hex16(cmd.command)}_${sub}）`
-  );
-}
-
-// ─────────────────────────── body 解析 ───────────────────────────
-
-/**
- * 去掉 hex 里常见的分隔/装饰：空白、逗号、冒号、分号、竖线、下划线、连字符、
- * 以及每个字节前的 `0x`。留着它们只是为了好贴。
- */
-function parseHex(raw: string, what: string): Buffer {
-  const cleaned = raw.replace(/0[xX]/g, '').replace(/[\s,;:_|-]+/g, '');
-  if (cleaned.length === 0) return Buffer.alloc(0);
-  const bad = /[^0-9a-fA-F]/.exec(cleaned);
-  if (bad) fail(`${what} 不是合法 hex（非法字符 ${JSON.stringify(bad[0])}）`);
-  if (cleaned.length % 2 !== 0)
-    fail(`${what} 的 hex 是奇数长度（${cleaned.length}），少了半个字节`);
-  return Buffer.from(cleaned, 'hex');
-}
+// ─────────────────────────── 命令字与 body ───────────────────────────
 
 /** `--body` 后面直到下一个 `--参数` 的所有片段（不加引号也能贴）。 */
 function bodyTokens(): string[] | undefined {
@@ -190,205 +129,14 @@ function bodyTokens(): string[] | undefined {
   return tokens;
 }
 
-function readBody(): Buffer {
+function readBody(): Uint8Array {
   const file = opt('--body-file');
-  if (file !== undefined) return parseHex(readFileSync(file, 'utf8'), `--body-file ${file}`);
+  if (file !== undefined) return decodeDebugPacketBody(readFileSync(file, 'utf8'), 'hex');
   const tokens = bodyTokens();
-  if (tokens === undefined) return Buffer.alloc(0);
+  if (tokens === undefined) return new Uint8Array(0);
   const joined = tokens.join('');
-  if (joined === '-') return parseHex(readFileSync(0, 'utf8'), '标准输入里的 body');
-  return parseHex(joined, '--body');
-}
-
-// ── 极简 protobuf 读取器（只够读 OIDB 信封）───────────────────
-
-class ProtoReader {
-  private offset = 0;
-
-  constructor(private readonly buf: Buffer) {}
-
-  get done(): boolean {
-    return this.offset >= this.buf.length;
-  }
-
-  varint(): number | null {
-    let value = 0;
-    let scale = 1;
-    for (let i = 0; i < 10; i++) {
-      if (this.offset >= this.buf.length) return null;
-      const byte = this.buf[this.offset++]!;
-      value += (byte & 0x7f) * scale;
-      if ((byte & 0x80) === 0) return value;
-      scale *= 128;
-    }
-    return null;
-  }
-
-  bytes(length: number): Buffer | null {
-    if (length < 0 || this.offset + length > this.buf.length) return null;
-    const slice = this.buf.subarray(this.offset, this.offset + length);
-    this.offset += length;
-    return slice;
-  }
-
-  /** 读一个字段头：字段号 + wire type。 */
-  tag(): { field: number; wire: number } | null {
-    const key = this.varint();
-    if (key === null) return null;
-    return { field: Math.floor(key / 8), wire: key % 8 };
-  }
-}
-
-interface OidbEnvelope {
-  command: number;
-  subCommand: number;
-  /** 信封字段 3 = reserved（`isUid=true` 时 native 写 1）。 */
-  reserved?: number;
-  body: Buffer;
-  /** 信封里除 1/2/3/4 之外的字段（native 组包时不会带上的那些）。 */
-  extras: string[];
-}
-
-/** 把信封里“多余”的字段描述成人看得懂的短句（可打印就显示文本，否则给 hex）。 */
-function describeExtra(field: number, payload: Buffer): string {
-  const printable = payload.length > 0 && [...payload].every((b) => b >= 0x20 && b < 0x7f);
-  if (printable) return `字段 ${field} = ${JSON.stringify(payload.toString('latin1'))}`;
-  return payload.length > 0
-    ? `字段 ${field} (${payload.length} 字节 = ${payload.toString('hex')})`
-    : `字段 ${field}`;
-}
-
-/**
- * 试着把一段字节读成 OIDB 信封：`08 <cmd> 10 <sub> [18 <reserved>] 22 <len> <body> ...`。
- * 读不出来（字段顺序 / wire type 不对）返回 `null`。
- */
-function parseOidbEnvelope(buf: Buffer): OidbEnvelope | null {
-  const reader = new ProtoReader(buf);
-  const first = reader.tag();
-  if (first?.field !== 1 || first.wire !== 0) return null;
-  const command = reader.varint();
-  if (command === null) return null;
-  const second = reader.tag();
-  if (second?.field !== 2 || second.wire !== 0) return null;
-  const subCommand = reader.varint();
-  if (subCommand === null) return null;
-
-  let reserved: number | undefined;
-  let body: Buffer | null = null;
-  const extras: string[] = [];
-  let guard = 0;
-  while (!reader.done) {
-    if (guard++ > 64) return null;
-    const tag = reader.tag();
-    if (!tag) return null;
-    if (tag.field === 3 && tag.wire === 0) {
-      const value = reader.varint();
-      if (value === null) return null;
-      reserved = value;
-      continue;
-    }
-    if (tag.field === 4 && tag.wire === 2 && body === null) {
-      const length = reader.varint();
-      if (length === null) return null;
-      const slice = reader.bytes(length);
-      if (!slice) return null;
-      body = slice;
-      continue;
-    }
-    // 其它字段：按 wire type 跳过去，顺手记下来（这些是 native 组包时不会带上的）。
-    if (tag.wire === 0) {
-      const value = reader.varint();
-      if (value === null) return null;
-      extras.push(`字段 ${tag.field} (varint) = ${value}`);
-    } else if (tag.wire === 2) {
-      const length = reader.varint();
-      if (length === null) return null;
-      const payload = reader.bytes(length);
-      if (!payload) return null;
-      extras.push(describeExtra(tag.field, payload));
-    } else if (tag.wire === 1) {
-      if (reader.bytes(8) === null) return null;
-      extras.push(`字段 ${tag.field} (fixed64)`);
-    } else if (tag.wire === 5) {
-      if (reader.bytes(4) === null) return null;
-      extras.push(`字段 ${tag.field} (fixed32)`);
-    } else {
-      return null;
-    }
-  }
-  if (!body) return null;
-  return { command, subCommand, ...(reserved !== undefined ? { reserved } : {}), body, extras };
-}
-
-interface BodyPlan {
-  /** 真正交给 native 的内层 body（native 自己组 OIDB 信封）。 */
-  body: Buffer;
-  notes: string[];
-  warnings: string[];
-}
-
-/**
- * 把用户贴的 hex 归一成 native 要的内层 body：
- *   ① 贴的是抓包整帧时，剥掉开头 4 字节大端长度前缀；
- *   ② 剥掉与 `--cmd` 对得上的外层 OIDB 信封。
- * 对不上的（比如内层 body 恰好也以 0x08 开头）就原样发送，只记一条说明。
- */
-function planBody(input: Buffer, cmd: ParsedCommand, isUid: boolean): BodyPlan {
-  const notes: string[] = [];
-  const warnings: string[] = [];
-  let buf = input;
-
-  if (buf.length >= 4) {
-    const prefix = buf.readUInt32BE(0);
-    if (prefix === buf.length || prefix === buf.length - 4) {
-      notes.push(
-        `剥掉开头 4 字节大端长度前缀（0x${hex16(prefix)} = ${prefix}），剩 ${buf.length - 4} 字节`,
-      );
-      buf = buf.subarray(4);
-    }
-  }
-
-  if (cmd.kind === 'raw') {
-    notes.push('trpc 原始命令：body 原样发送，不套也不剥 OIDB 信封');
-    return { body: buf, notes, warnings };
-  }
-
-  const envelope = parseOidbEnvelope(buf);
-  if (envelope && envelope.command === cmd.command && envelope.subCommand === cmd.subCommand) {
-    notes.push(
-      `剥掉 OIDB 信封（命令 0x${hex16(envelope.command)}_${envelope.subCommand}），` +
-        `内层 body ${envelope.body.length} 字节`,
-    );
-    if (envelope.reserved !== undefined) {
-      const matches = (envelope.reserved === 1) === isUid;
-      notes.push(
-        `信封 reserved=${envelope.reserved}（本次 isUid=${isUid}${matches ? '，一致' : '，不一致'}）`,
-      );
-      if (!matches) {
-        warnings.push(
-          `信封的 reserved=${envelope.reserved} 与 isUid=${isUid} 对不上：native 会写 ` +
-            `reserved=${isUid ? 1 : 0}。要按抓包原样发就${isUid ? '去掉' : '加上'} --is-uid。`,
-        );
-      }
-    }
-    for (const extra of envelope.extras) {
-      warnings.push(
-        `信封里还有 native 组包不会带上的 ${extra} —— 重放会丢掉它，服务端若校验平台/版本字段就会失败`,
-      );
-    }
-    return { body: envelope.body, notes, warnings };
-  }
-
-  if (envelope && envelope.command >= 0x100) {
-    warnings.push(
-      `这段字节看着是 OIDB 信封，但读出来是 0x${hex16(envelope.command)}_${envelope.subCommand}，` +
-        `跟 --cmd 的 0x${hex16(cmd.command)}_${cmd.subCommand} 不一致 —— 仍按内层 body 原样发送；` +
-        '若你是在重放另一条命令的抓包，先把 --cmd 改对',
-    );
-  } else {
-    notes.push('没识别出 OIDB 信封，按内层 body 原样发送');
-  }
-  return { body: buf, notes, warnings };
+  if (joined === '-') return decodeDebugPacketBody(readFileSync(0, 'utf8'), 'hex');
+  return decodeDebugPacketBody(joined, 'hex');
 }
 
 // ─────────────────────────── 目标账号 / 平台 ───────────────────────────
@@ -471,7 +219,10 @@ async function main(): Promise<void> {
   const cmdText = opt('--cmd');
   const list = has('--list');
   if (!cmdText && !list) fail('缺少 --cmd（命令字）。用 --help 看用法。');
-  const cmd = cmdText ? parseCommand(cmdText) : null;
+  const cmd: ParsedDebugPacketCommand | null = cmdText ? parseDebugPacketCommand(cmdText) : null;
+  if (cmd) {
+    for (const warning of cmd.warnings) warn(warning);
+  }
   // 缺省按中央签名表（`sign-policy.ts`）走；`--sign` / `--no-sign` 强制覆盖，
   // 用于验证「服务端到底强不强制签名」这类问题。
   const forceSign = has('--sign');
@@ -487,10 +238,10 @@ async function main(): Promise<void> {
   const noVersion = has('--no-version');
   const isUid = has('--is-uid');
 
-  let plan: BodyPlan | null = null;
+  let plan: DebugPacketBodyPlan | null = null;
   if (cmd) {
     log(`平台 ${process.platform}/${process.arch}`);
-    log(`命令字 ${describeCommand(cmd)}`);
+    log(`命令字 ${describeDebugPacketCommand(cmd)}`);
     const signText = forceSign
       ? '强制开（--sign）'
       : forceNoSign
@@ -501,11 +252,11 @@ async function main(): Promise<void> {
         `SecToken ${noToken ? '不传（--no-token）' : '照常'}；` +
         `SecExtra ${noExtra ? '不传（--no-extra）' : '照常'}；isUid=${isUid}`,
     );
-    plan = planBody(readBody(), cmd, isUid);
+    plan = planDebugPacketBody(readBody(), cmd, { isUid });
     for (const note of plan.notes) log(`body: ${note}`);
     for (const warning of plan.warnings) warn(warning);
     log(`交给 native 的内层 body（${plan.body.length} 字节）:`);
-    console.log(plan.body.toString('hex'));
+    console.log(Buffer.from(plan.body).toString('hex'));
   } else {
     log(`平台 ${process.platform}/${process.arch}`);
   }
