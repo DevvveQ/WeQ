@@ -1,7 +1,7 @@
 /* S4U：暖纸 / 墨色像素风。保留用户主题色、画布背景和密度，只移植组件与配色语言。
  * 原主题只有浅色暖纸色，深色采用同色相的深纸与墨色变体。 */
 html[data-component-style='s4u'][data-theme],
-[data-component-preview='s4u'] {
+html [data-component-preview='s4u'] {
   --weq-s4u-radius: 5px;
   --weq-s4u-font:
     'Fusion Pixel 12px Monospaced', 'Cascadia Mono', ui-monospace, 'SFMono-Regular', Consolas,
@@ -9,9 +9,9 @@ html[data-component-style='s4u'][data-theme],
   --weq-s4u-paper: #f6f3ec;
   --weq-s4u-paper-soft: #e8e1d8;
   --weq-s4u-paper-elevated: #fbf8f2;
-  --weq-s4u-ink: #4f4e48;
-  --weq-s4u-ink-secondary: #716b60;
-  --weq-s4u-ink-muted: #8e8270;
+  --weq-s4u-ink: #47453f;
+  --weq-s4u-ink-secondary: #5d564b;
+  --weq-s4u-ink-muted: #6e624f;
   --weq-s4u-seam: #434240;
   --weq-s4u-seam-soft: #a69884;
   --weq-s4u-header: #4f4e48;
@@ -22,12 +22,13 @@ html[data-component-style='s4u'][data-theme],
     var(--weq-accent-effective) 10%,
     var(--weq-s4u-selected-base)
   );
-  --weq-s4u-link: var(--weq-accent-ink, #3266c0);
-  --weq-s4u-badge: #b1614a;
+  /* 链接色与墨色文字轻微混合，保证在暖纸底与纸面气泡上也达到可读对比。 */
+  --weq-s4u-link: color-mix(in srgb, var(--weq-accent-ink, #3266c0) 72%, var(--weq-s4u-ink));
   --weq-s4u-badge-ink: #7b3c2c;
+  --weq-s4u-shadow-ink: var(--weq-s4u-seam);
   --weq-s4u-message-size: 19px;
   --weq-s4u-composer-size: 19px;
-  --weq-s4u-hard-shadow: 4px 4px 0 color-mix(in srgb, var(--weq-s4u-seam) 58%, transparent);
+  --weq-s4u-hard-shadow: 4px 4px 0 color-mix(in srgb, var(--weq-s4u-shadow-ink) 58%, transparent);
 
   --background: var(--weq-s4u-paper);
   --foreground: var(--weq-s4u-ink);
@@ -59,12 +60,12 @@ html[data-component-style='s4u'][data-theme],
   --weq-chat-mine-ink: var(--weq-s4u-ink);
   --weq-chat-bubble-active: color-mix(
     in srgb,
-    var(--weq-accent-effective) 24%,
+    var(--weq-accent-effective) 18%,
     var(--weq-s4u-paper-soft)
   );
   --weq-bar-surface: var(--weq-s4u-paper);
   --weq-bar-border: var(--weq-s4u-seam-soft);
-  --weq-shadow-soft: 4px 4px 0 color-mix(in srgb, var(--weq-s4u-seam) 34%, transparent);
+  --weq-shadow-soft: 4px 4px 0 color-mix(in srgb, var(--weq-s4u-shadow-ink) 34%, transparent);
   --weq-shadow-card: var(--weq-s4u-hard-shadow);
   --weq-overlay: color-mix(in srgb, var(--weq-s4u-paper) 76%, transparent);
   --weq-field-bg: var(--weq-s4u-paper-soft);
@@ -109,14 +110,15 @@ html[data-theme='dark'] [data-component-preview='s4u'] {
   --weq-s4u-paper-elevated: #2b2720;
   --weq-s4u-ink: #ece3d2;
   --weq-s4u-ink-secondary: #c2b5a1;
-  --weq-s4u-ink-muted: #a3937d;
+  --weq-s4u-ink-muted: #ac9c86;
   --weq-s4u-seam: #8a7b67;
-  --weq-s4u-seam-soft: #625849;
+  --weq-s4u-seam-soft: #6f6454;
   --weq-s4u-header: #191713;
   --weq-s4u-header-fg: #ece3d2;
-  --weq-s4u-selected-base: #5c5141;
-  --weq-s4u-badge: #c97861;
+  --weq-s4u-selected-base: #574d3e;
+  --weq-s4u-link: var(--weq-accent-ink, #8fb8ff);
   --weq-s4u-badge-ink: #f0b6a4;
+  --weq-s4u-shadow-ink: #000000;
   --weq-danger-solid-background: #b45743;
   --weq-danger-solid-hover: #9a4636;
 }
@@ -553,7 +555,7 @@ html[data-component-style='s4u'][data-theme]
   .message-line.mine
   .message-bubble.context-active
   .message-content {
-  background: color-mix(in srgb, var(--weq-accent-effective) 28%, var(--weq-s4u-paper-soft));
+  background: color-mix(in srgb, var(--weq-accent-effective) 20%, var(--weq-s4u-paper-soft));
   color: var(--weq-s4u-ink);
 }
 
@@ -598,10 +600,6 @@ html[data-component-style='s4u'][data-theme] body .qq-reply-quote {
   background: color-mix(in srgb, var(--weq-s4u-ink) 7%, var(--weq-s4u-paper-soft));
 }
 
-html[data-component-style='s4u'][data-theme] body .message-line.mine .qq-reply-quote {
-  background: color-mix(in srgb, var(--weq-s4u-ink) 7%, var(--weq-s4u-paper-soft));
-}
-
 html[data-component-style='s4u'][data-theme]
   body
   :is(.weq-graytip-band, .gray-tip-message, .weq-graytip) {
@@ -642,9 +640,12 @@ html[data-component-style='s4u'][data-theme] body .message-content .qq-media-fil
 }
 
 html[data-component-style='s4u'][data-theme] body .message-content .qq-media-file-name {
+  overflow: visible;
   color: var(--weq-s4u-link);
   font-family: var(--weq-s4u-font);
   font-size: 15px;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 html[data-component-style='s4u'][data-theme] body .message-content .qq-media-file-name::before {
@@ -665,12 +666,6 @@ html[data-component-style='s4u'][data-theme] body .message-content .qq-media-fil
   font-size: 11px;
 }
 
-html[data-component-style='s4u'][data-theme] body .message-content .qq-media-file-name {
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
-}
-
 html[data-component-style='s4u'][data-theme] body .qq-media-file .icon-button {
   border-radius: var(--weq-s4u-radius);
 }
@@ -688,13 +683,13 @@ html[data-component-style='s4u'][data-theme] body .weq-forward-preview {
   border-radius: var(--weq-s4u-radius);
   background: var(--weq-s4u-paper-soft);
   color: var(--weq-s4u-ink);
-  box-shadow: 2px 2px 0 color-mix(in srgb, var(--weq-s4u-seam) 28%, transparent);
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--weq-s4u-shadow-ink) 28%, transparent);
 }
 
 html[data-component-style='s4u'][data-theme] body .weq-forward-preview:hover,
 html[data-component-style='s4u'][data-theme] body .weq-forward-preview:focus-visible {
   border-color: var(--weq-s4u-seam);
-  background: var(--weq-s4u-paper-elevated);
+  background: color-mix(in srgb, var(--weq-s4u-ink) 6%, var(--weq-s4u-paper-soft));
 }
 
 html[data-component-style='s4u'][data-theme] body .weq-forward-preview-title,
@@ -926,12 +921,14 @@ html[data-component-style='s4u'][data-theme]
 
 html[data-component-style='s4u'][data-theme]
   body
-  :is(
-    .weq-settings-nav-item.is-active,
-    .weq-tools-child-menu > button:hover,
-    .weq-directory-toolbar button:hover,
-    .weq-directory-toolbar button[aria-pressed='true']
-  ) {
+  :is(.weq-settings-nav-item.is-active, .weq-tools-child-menu > button:hover) {
+  color: var(--weq-s4u-ink);
+}
+
+html[data-component-style='s4u'][data-theme]
+  body
+  .weq-directory-toolbar
+  button:is(:hover, [aria-pressed='true']):not(:disabled) {
   color: var(--weq-s4u-ink);
 }
 

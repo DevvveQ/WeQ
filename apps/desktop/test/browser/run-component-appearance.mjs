@@ -136,8 +136,7 @@ try {
   if (output) await mkdir(output, { recursive: true });
   const failures = [];
   if (
-    styles.map((style) => style.value).join(',') !==
-    'qqnt,yunli,classic,retro,liuli,s4u,starrail,telegram,mspring'
+    styles.map((style) => style.value).join(',') !== 'qqnt,yunli,classic,retro,liuli,s4u,starrail'
   )
     failures.push('QQ NT 默认风格必须排在首位，后接简约、立体及其他主题预设');
   const quick = process.argv.includes('--quick');

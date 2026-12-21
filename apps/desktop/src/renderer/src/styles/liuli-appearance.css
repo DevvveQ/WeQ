@@ -18,15 +18,21 @@
   --weq-skin-primary-border-width: 0px;
   --weq-skin-toggle-radius: 999px;
 
-  /* M3 角色：从用户强调色派生主色、次色、第三色与容器层次。 */
+  /* M3 角色：从用户强调色派生主色、次色、第三色与容器层次。
+   * 文字与描边锚到主题已校对的 accent-ink，极端强调色（纯白/纯黑）下仍可读。 */
   --weq-liuli-brand: color-mix(in srgb, var(--weq-accent-effective) 84%, #0c2036);
-  --weq-liuli-brand-strong: color-mix(in srgb, var(--weq-accent-effective) 72%, #071523);
+  --weq-liuli-indicator: var(--weq-accent-ink, var(--weq-accent-effective));
+  --weq-liuli-brand-strong: color-mix(
+    in srgb,
+    var(--weq-liuli-indicator) 82%,
+    var(--weq-fg-primary)
+  );
   --weq-liuli-brand-soft: color-mix(in srgb, var(--weq-liuli-brand) 16%, transparent);
   --weq-liuli-brand-container: color-mix(in srgb, var(--weq-liuli-brand) 20%, transparent);
-  --weq-liuli-brand-line: color-mix(in srgb, var(--weq-liuli-brand) 38%, transparent);
+  --weq-liuli-brand-line: color-mix(in srgb, var(--weq-liuli-indicator) 38%, transparent);
   --weq-liuli-on-brand: var(--weq-accent-solid-foreground, #ffffff);
-  --weq-liuli-secondary: color-mix(in srgb, var(--weq-liuli-brand) 42%, #526070);
-  --weq-liuli-tertiary: color-mix(in srgb, var(--weq-liuli-brand) 50%, #695779);
+  --weq-liuli-secondary: color-mix(in srgb, var(--weq-liuli-indicator) 38%, #4b5968);
+  --weq-liuli-tertiary: color-mix(in srgb, var(--weq-liuli-indicator) 42%, #5f4d72);
   --weq-liuli-tertiary-soft: color-mix(in srgb, var(--weq-liuli-tertiary) 15%, transparent);
   --weq-liuli-danger: #ba1a1a;
 
@@ -53,6 +59,7 @@
   --weq-liuli-blur-strong: blur(28px) saturate(1.8);
   --weq-liuli-shadow: 0 2px 10px color-mix(in srgb, #000000 20%, transparent);
   --weq-liuli-shadow-float: 0 10px 32px color-mix(in srgb, #000000 26%, transparent);
+  --weq-liuli-bubble-shadow: 0 1px 4px color-mix(in srgb, #000000 14%, transparent);
   --weq-liuli-bubble-other: color-mix(in srgb, var(--weq-liuli-acrylic) 86%, transparent);
   --weq-liuli-bubble-self: color-mix(in srgb, var(--weq-liuli-brand) 32%, var(--weq-liuli-acrylic));
   --weq-liuli-bubble-self-strong: color-mix(
@@ -71,7 +78,7 @@
   --weq-skin-selection: var(--weq-liuli-brand-soft);
   --weq-skin-selection-fg: var(--weq-liuli-on-glass);
   --weq-skin-selection-shadow:
-    inset 3px 0 0 var(--weq-liuli-brand), inset 0 0 0 1px var(--weq-liuli-brand-line);
+    inset 3px 0 0 var(--weq-liuli-indicator), inset 0 0 0 1px var(--weq-liuli-brand-line);
   --weq-skin-primary-bg: var(--weq-accent-solid);
   --weq-skin-primary-fg: var(--weq-accent-solid-foreground);
   --weq-skin-primary-border: transparent;
@@ -86,23 +93,22 @@
 
   --weq-bar-surface: color-mix(in srgb, var(--weq-liuli-acrylic-low) 72%, transparent);
   --weq-bar-border: var(--weq-liuli-hairline);
-  --weq-list-row-hover-background: color-mix(in srgb, var(--weq-liuli-brand) 8%, transparent);
+  --weq-list-row-hover-background: color-mix(in srgb, var(--weq-liuli-indicator) 7%, transparent);
   --weq-list-row-hover-shadow: none;
   --weq-list-row-selected-background: var(--weq-liuli-brand-soft);
   --weq-list-row-selected-shadow:
-    inset 3px 0 0 var(--weq-liuli-brand), inset 0 0 0 1px var(--weq-liuli-brand-line);
+    inset 3px 0 0 var(--weq-liuli-indicator), inset 0 0 0 1px var(--weq-liuli-brand-line);
 }
 
 html[data-theme='dark'][data-component-style='liuli'],
 html[data-theme='dark'] .weq-style-preview[data-component-preview='liuli'] {
   --weq-liuli-brand: color-mix(in srgb, var(--weq-accent-effective) 76%, #e6f2ff);
-  --weq-liuli-brand-strong: color-mix(in srgb, var(--weq-accent-effective) 68%, #ffffff);
   --weq-liuli-brand-soft: color-mix(in srgb, var(--weq-liuli-brand) 20%, transparent);
   --weq-liuli-brand-container: color-mix(in srgb, var(--weq-liuli-brand) 26%, transparent);
-  --weq-liuli-brand-line: color-mix(in srgb, var(--weq-liuli-brand) 44%, transparent);
+  --weq-liuli-brand-line: color-mix(in srgb, var(--weq-liuli-indicator) 44%, transparent);
   --weq-liuli-on-brand: var(--weq-accent-solid-foreground, #003354);
-  --weq-liuli-secondary: color-mix(in srgb, var(--weq-liuli-brand) 45%, #b9c8da);
-  --weq-liuli-tertiary: color-mix(in srgb, var(--weq-liuli-brand) 42%, #d4bee6);
+  --weq-liuli-secondary: color-mix(in srgb, var(--weq-liuli-indicator) 38%, #c0cde0);
+  --weq-liuli-tertiary: color-mix(in srgb, var(--weq-liuli-indicator) 42%, #d4bee6);
   --weq-liuli-tertiary-soft: color-mix(in srgb, var(--weq-liuli-tertiary) 22%, transparent);
   --weq-liuli-danger: #ffb4ab;
 
@@ -114,6 +120,7 @@ html[data-theme='dark'] .weq-style-preview[data-component-preview='liuli'] {
   --weq-liuli-surface-low: color-mix(in srgb, #191f28 90%, var(--weq-liuli-brand) 6%);
   --weq-liuli-surface-high: color-mix(in srgb, #333d4b 86%, var(--weq-liuli-brand) 12%);
   --weq-liuli-tint: #ffffff;
+  --weq-liuli-specular: #cfe0f2;
   --weq-liuli-hairline: color-mix(in srgb, var(--weq-liuli-tint) 10%, transparent);
   --weq-liuli-hairline-strong: color-mix(in srgb, var(--weq-liuli-tint) 18%, transparent);
   --weq-liuli-glass: color-mix(in srgb, var(--weq-liuli-acrylic) 58%, transparent);
@@ -122,6 +129,7 @@ html[data-theme='dark'] .weq-style-preview[data-component-preview='liuli'] {
   --weq-liuli-glass-popup: color-mix(in srgb, var(--weq-liuli-acrylic-high) 96%, transparent);
   --weq-liuli-shadow: 0 2px 10px color-mix(in srgb, #000000 45%, transparent);
   --weq-liuli-shadow-float: 0 10px 32px color-mix(in srgb, #000000 55%, transparent);
+  --weq-liuli-bubble-shadow: 0 1px 4px color-mix(in srgb, #000000 38%, transparent);
   --weq-liuli-bubble-other: color-mix(in srgb, var(--weq-liuli-acrylic) 86%, transparent);
   --weq-liuli-bubble-self: color-mix(in srgb, var(--weq-liuli-brand) 28%, var(--weq-liuli-acrylic));
   --weq-liuli-bubble-self-strong: color-mix(
@@ -131,11 +139,14 @@ html[data-theme='dark'] .weq-style-preview[data-component-preview='liuli'] {
   );
   --weq-liuli-composer-bg: color-mix(in srgb, var(--weq-liuli-acrylic) 80%, transparent);
 
+  --weq-skin-border: var(--weq-liuli-hairline);
   --weq-skin-surface: var(--weq-liuli-glass-soft);
-  --weq-skin-selection: color-mix(in srgb, var(--weq-liuli-brand) 22%, transparent);
+  --weq-skin-shadow: 0 1px 4px color-mix(in srgb, #000000 34%, transparent);
+  --weq-skin-input-shadow: inset 0 1px 2px color-mix(in srgb, #000000 30%, transparent);
+  --weq-skin-selection: var(--weq-liuli-brand-soft);
   --weq-skin-selection-fg: var(--weq-liuli-on-glass);
   --weq-skin-selection-shadow:
-    inset 3px 0 0 var(--weq-liuli-brand), inset 0 0 0 1px var(--weq-liuli-brand-line);
+    inset 3px 0 0 var(--weq-liuli-indicator), inset 0 0 0 1px var(--weq-liuli-brand-line);
   --weq-field-bg: color-mix(in srgb, var(--weq-liuli-acrylic-low) 84%, transparent);
 }
 
@@ -255,13 +266,20 @@ html[data-theme][data-component-style='liuli']:not([data-weq-layout='single'])
 
 /* ── 侧栏导航与列表 ───────────────────────────────────────────── */
 
-html[data-theme][data-component-style='liuli'] body
+html[data-theme][data-component-style='liuli'] body .weq-rail-button {
+  border-radius: var(--weq-radius-control);
+}
+
+html[data-theme][data-component-style='liuli']
+  body
   .weq-rail-button:is([aria-current='page'], [aria-expanded='true']) {
   background: var(--weq-liuli-brand-soft);
   color: var(--weq-liuli-brand-strong);
 }
 
-html[data-theme][data-component-style='liuli'] body .weq-rail-button:hover:not(:disabled) {
+html[data-theme][data-component-style='liuli']
+  body
+  .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']) {
   background: color-mix(in srgb, var(--weq-liuli-tint) 7%, transparent);
 }
 
@@ -295,7 +313,7 @@ html[data-theme][data-component-style='liuli'] body :is(.search-box, .sidebar-ad
 }
 
 html[data-theme][data-component-style='liuli'] body .search-box:focus-within {
-  border-color: var(--weq-liuli-brand-line);
+  border-color: var(--weq-liuli-indicator);
 }
 
 html[data-theme][data-component-style='liuli'] body :is(.contact-tab-switch, .weq-segmented) {
@@ -339,7 +357,9 @@ html[data-theme][data-component-style='liuli'] body .composer {
   background: var(--weq-liuli-composer-bg);
 }
 
-html[data-theme][data-component-style='liuli'] .chat-pane:has(> .weq-chat-backdrop) > .composer {
+html[data-theme][data-component-style='liuli']
+  .chat-pane:has(> .weq-chat-backdrop)
+  > :is(.chat-header, .composer, .weq-int-suggest) {
   background: color-mix(in srgb, var(--weq-liuli-acrylic) 86%, transparent);
 }
 
@@ -365,7 +385,7 @@ html[data-theme][data-component-style='liuli'] body
   ) {
   border-radius: var(--weq-pane-radius);
   color: var(--weq-liuli-on-glass);
-  box-shadow: 0 1px 4px color-mix(in srgb, #000000 14%, transparent);
+  box-shadow: var(--weq-liuli-bubble-shadow);
 }
 
 html[data-theme][data-component-style='liuli']
@@ -471,14 +491,14 @@ html[data-theme][data-component-style='liuli'] body .weq-unread-divider-content:
 }
 
 html[data-theme][data-component-style='liuli'] body .qq-reply-quote {
-  border-left: 3px solid var(--weq-liuli-brand);
+  border-left: 3px solid var(--weq-liuli-indicator);
   border-radius: 0 var(--weq-radius-inset) var(--weq-radius-inset) 0;
   background: var(--weq-liuli-brand-soft);
 }
 
 html[data-theme][data-component-style='liuli'] body .qq-reply-quote:hover,
 html[data-theme][data-component-style='liuli'] body .qq-reply-quote:focus-visible {
-  background: var(--weq-liuli-brand-container);
+  background: color-mix(in srgb, var(--weq-liuli-indicator) 14%, transparent);
 }
 
 html[data-theme][data-component-style='liuli'] body .message-line.mine .qq-reply-quote {
@@ -505,12 +525,12 @@ html[data-theme][data-component-style='liuli'] body .composer-editor {
   border: 1px solid var(--weq-liuli-hairline);
   border-radius: var(--weq-radius-card);
   background: color-mix(in srgb, var(--weq-liuli-acrylic-low) 58%, transparent);
-  box-shadow: inset 0 1px 2px color-mix(in srgb, #000000 8%, transparent);
+  box-shadow: var(--weq-skin-input-shadow);
   color: var(--weq-liuli-on-glass);
 }
 
 html[data-theme][data-component-style='liuli'] body .composer-editor:focus-visible {
-  border-color: var(--weq-liuli-brand-line);
+  border-color: var(--weq-liuli-indicator);
   outline: none;
 }
 
@@ -623,18 +643,18 @@ html[data-theme][data-component-style='liuli']
   box-shadow: var(--weq-skin-shadow);
 }
 
-html[data-theme][data-component-style='liuli'] body :is(.weq-style-option, .weq-dress-card) {
+html[data-theme][data-component-style='liuli'] body .weq-style-option {
   border-color: var(--weq-liuli-hairline);
   border-radius: var(--weq-radius-card);
   background: color-mix(in srgb, var(--weq-liuli-acrylic-low) 52%, transparent);
 }
 
 html[data-theme][data-component-style='liuli'] body .weq-style-option:hover {
-  background: color-mix(in srgb, var(--weq-liuli-brand) 7%, transparent);
+  background: color-mix(in srgb, var(--weq-liuli-indicator) 7%, transparent);
 }
 
 html[data-theme][data-component-style='liuli'] body .weq-style-option[aria-checked='true'] {
-  border-color: var(--weq-liuli-brand-line);
+  border-color: var(--weq-liuli-indicator);
   background: var(--weq-liuli-brand-soft);
   box-shadow: inset 0 0 0 1px var(--weq-liuli-brand-line);
 }
@@ -645,7 +665,6 @@ html[data-theme][data-component-style='liuli']
   border-radius: var(--weq-radius-control);
 }
 
-html[data-theme][data-component-style='liuli'] body .weq-set-btn-toggle-track,
 html[data-theme][data-component-style='liuli'] body .weq-set-toggle-track,
 html[data-theme][data-component-style='liuli'] body .weq-set-toggle-knob {
   border-radius: 999px;
@@ -737,19 +756,11 @@ html[data-theme][data-component-style='liuli']
   border-radius: var(--weq-radius-inset);
 }
 
-html[data-theme][data-component-style='liuli'] body .message-menu-v2.message-context-menu {
-  border-color: var(--weq-liuli-hairline);
-  background: var(--weq-liuli-glass-popup);
-  box-shadow: var(--weq-liuli-shadow-float);
-  backdrop-filter: var(--weq-liuli-blur-strong);
-  -webkit-backdrop-filter: var(--weq-liuli-blur-strong);
-}
-
 html[data-theme][data-component-style='liuli']
   body
   .message-menu-v2.message-context-menu
   button:hover:not(:disabled):not([aria-disabled='true']) {
-  background: var(--weq-liuli-brand-soft);
+  background: color-mix(in srgb, var(--weq-liuli-indicator) 10%, transparent);
 }
 
 html[data-theme][data-component-style='liuli'] body .weq-window-resize {
@@ -766,7 +777,7 @@ html[data-theme][data-component-style='liuli'] body
 html[data-theme][data-component-style='liuli']
   body
   :is(.weq-input, .weq-set-input, .weq-select-trigger):focus {
-  border-color: var(--weq-liuli-brand-line);
+  border-color: var(--weq-liuli-indicator);
 }
 
 /* 小标签与行内代码走 7px 内嵌圆角。 */
@@ -774,7 +785,7 @@ html[data-theme][data-component-style='liuli'] body
   :is(
     .weq-settings-scope,
     .weq-set-status-badge,
-    .contact-item-tag,
+    .weq-profile-tag,
     .weq-directory-scope-menu button,
     .weq-dress-chip,
     .weq-exp-chip
@@ -821,11 +832,11 @@ html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-track {
 
 html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--weq-liuli-brand) 55%, transparent);
+  background: color-mix(in srgb, var(--weq-liuli-indicator) 55%, transparent);
 }
 
 html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--weq-liuli-brand) 85%, transparent);
+  background: color-mix(in srgb, var(--weq-liuli-indicator) 85%, transparent);
 }
 
 /* ── 组件风格预览 ─────────────────────────────────────────────── */
@@ -835,9 +846,10 @@ html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb:ho
   --weq-preview-button-radius: var(--weq-radius-control);
   --weq-preview-bubble-radius: var(--weq-radius-card);
   --weq-preview-bubble-border: var(--weq-liuli-hairline);
-  --weq-preview-bubble-shadow: 0 1px 3px color-mix(in srgb, #000000 14%, transparent);
+  --weq-preview-bubble-shadow: var(--weq-liuli-bubble-shadow);
   border-color: var(--weq-liuli-hairline);
   border-radius: var(--weq-radius-card);
+  color: var(--weq-liuli-on-glass);
   background:
     radial-gradient(
       90% 120% at 10% 0%,
@@ -856,8 +868,8 @@ html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb:ho
   border-width: 1px;
   border-color: var(--weq-liuli-hairline);
   border-radius: var(--weq-radius-control);
-  background: color-mix(in srgb, var(--weq-liuli-acrylic-low) 68%, transparent);
-  box-shadow: inset 0 1px 2px color-mix(in srgb, #000000 8%, transparent);
+  background: var(--weq-field-bg);
+  box-shadow: var(--weq-skin-input-shadow);
 }
 
 .weq-style-preview[data-component-preview='liuli'] .weq-style-preview-item:not(.is-selected) {
@@ -868,7 +880,7 @@ html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb:ho
   background: var(--weq-liuli-brand-soft);
   color: var(--weq-liuli-on-glass);
   box-shadow:
-    inset 3px 0 0 var(--weq-liuli-brand),
+    inset 3px 0 0 var(--weq-liuli-indicator),
     inset 0 0 0 1px var(--weq-liuli-brand-line);
 }
 
@@ -881,22 +893,23 @@ html[data-theme][data-component-style='liuli'] body ::-webkit-scrollbar-thumb:ho
 }
 
 .weq-style-preview[data-component-preview='liuli'] .weq-style-preview-bubble.is-mine {
+  border-color: var(--weq-liuli-brand-line);
   background: var(--weq-liuli-bubble-self);
   color: var(--weq-liuli-on-glass);
 }
 
 .weq-style-preview[data-component-preview='liuli'] .weq-style-preview-toggle {
-  background: var(--weq-liuli-brand);
+  background: var(--weq-accent-solid);
 }
 
 .weq-style-preview[data-component-preview='liuli'] .weq-style-preview-toggle > span {
-  background: var(--weq-liuli-on-brand);
+  background: var(--weq-accent-solid-foreground);
 }
 
 .weq-style-preview[data-component-preview='liuli'] .weq-style-preview-button {
   border-color: var(--weq-liuli-hairline);
   border-radius: var(--weq-radius-control);
-  background: color-mix(in srgb, var(--weq-liuli-acrylic-low) 72%, transparent);
+  background: var(--weq-skin-surface);
 }
 
 .weq-style-preview[data-component-preview='liuli'] .weq-style-preview-button.is-primary {

@@ -31,8 +31,6 @@ describe('组件风格与独立密度', () => {
       'liuli',
       's4u',
       'starrail',
-      'telegram',
-      'mspring',
     ]);
     expect(useThemeStore.getState().componentStyle).toBe('qqnt');
     expect(useThemeStore.getState().background).toBe('plain');
