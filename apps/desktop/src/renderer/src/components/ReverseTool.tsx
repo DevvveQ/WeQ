@@ -17,7 +17,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
 } from 'react';
@@ -141,7 +143,18 @@ export function RvTree({
 // 主面板
 // ---------------------------------------------------------------------------
 
-export function ReverseTool(): ReactElement {
+export interface ReverseToolExternalInput {
+  id: number;
+  text: string;
+  encoding?: RvEncoding;
+  format?: ParseFormat;
+}
+
+export function ReverseTool({
+  externalInput,
+}: {
+  externalInput?: ReverseToolExternalInput | null;
+}): ReactElement {
   const [input, setInput] = useState('');
   const [encoding, setEncoding] = useState<RvEncoding>('auto');
   const [format, setFormat] = useState<ParseFormat>('auto');
@@ -150,6 +163,7 @@ export function ReverseTool(): ReactElement {
   const [copied, setCopied] = useState(false);
   const [parseSeq, setParseSeq] = useState(0);
   const [detail, setDetail] = useState(false);
+  const lastExternalIdRef = useRef<number | null>(null);
   useDraftProtection({ input, encoding, format });
 
   const runParse = useCallback((text: string, enc: RvEncoding, fmt: ParseFormat) => {
@@ -201,6 +215,17 @@ export function ReverseTool(): ReactElement {
     setInput(SAMPLE_HEX);
     runParse(SAMPLE_HEX, 'auto', format);
   }, [format, runParse]);
+
+  useEffect(() => {
+    if (!externalInput || lastExternalIdRef.current === externalInput.id) return;
+    lastExternalIdRef.current = externalInput.id;
+    const nextEnc = externalInput.encoding ?? 'auto';
+    const nextFmt = externalInput.format ?? format;
+    setInput(externalInput.text);
+    setEncoding(nextEnc);
+    if (externalInput.format) setFormat(externalInput.format);
+    runParse(externalInput.text, nextEnc, nextFmt);
+  }, [externalInput, format, runParse]);
 
   const clearAll = useCallback(() => {
     setInput('');
