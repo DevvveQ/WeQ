@@ -270,6 +270,13 @@ export function formatConsoleRecord(
       if (context.event === 'database-slow' && key === 'jsQueueWaitMs') continue;
     }
     if ((key === 'affectedQueryCount' || key === 'maxBlockedMs') && !context[key]) continue;
+    if (
+      key === 'errorCode' &&
+      context.code !== undefined &&
+      context.code !== null &&
+      String(context.errorCode) === String(context.code)
+    )
+      continue;
     if (key === 'logDir' && scope === 'app-context' && context.event === 'init-app-context')
       continue;
     if (key === 'port' && typeof (context.address ?? context.url) === 'string') {

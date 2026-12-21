@@ -232,7 +232,7 @@ function QqCapabilityActions({
   });
   const auth = useRestrictedMode((state) => state.requests[0]);
   const credentials = reasons.find(
-    ({ code }) => code === 'credentials' || code === 'authorization',
+    ({ code }) => code === 'credentials' || code === 'authorization' || code === 'qq-restart',
   );
   const missingInstall = install.data?.hasQqExe === false && !current?.qqOnline;
   const needsCopy =
@@ -259,6 +259,7 @@ function QqCapabilityActions({
     ]);
   };
   const launch = trpc.bootstrap.launchQq.useMutation({ onSettled: refresh });
+  const restartQq = trpc.bootstrap.restartQq.useMutation({ onSettled: refresh });
   const retryCredentials = trpc.account.refreshRkeys.useMutation({ onSettled: refresh });
   const copy = trpc.bootstrap.qqDebugCopyAction.useMutation({ onSettled: refresh });
   const savePort = trpc.bootstrap.setQqClientSyncPort.useMutation({
@@ -412,9 +413,31 @@ function QqCapabilityActions({
         !needsCopy &&
         !ready &&
         (credentials || auth || current?.credentialsPending) && (
-          <Card title="授权读取 QQ 会话" icon={<ShieldCheck size={15} strokeWidth={1.8} />}>
-            {auth ? (
+          <Card
+            title={
+              credentials?.code === 'qq-restart' ? '重启 QQ 以恢复在线能力' : '授权读取 QQ 会话'
+            }
+            icon={<ShieldCheck size={15} strokeWidth={1.8} />}
+          >
+            {auth && credentials?.code !== 'qq-restart' ? (
               <AuthorizationForm key={auth.token} request={auth} />
+            ) : credentials?.code === 'qq-restart' ? (
+              <>
+                <p className="weq-set-note weq-set-note-warn" role="status">
+                  {credentials.guidance}
+                </p>
+                <div className="weq-restricted-actions">
+                  <button
+                    type="button"
+                    className="weq-set-btn weq-set-btn-primary"
+                    disabled={restartQq.isPending}
+                    onClick={() => restartQq.mutate()}
+                  >
+                    {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
+                  </button>
+                </div>
+                {restartQq.error && <p role="alert">{restartQq.error.message}</p>}
+              </>
             ) : (
               <>
                 <p className="weq-set-note" role="status">

@@ -10,6 +10,7 @@ import type { AccountSession } from '@weq/account';
 import type { CollectionCachedContent, CollectionItem } from '@weq/db';
 import { searchCollectionItems } from './collection_search';
 import { join } from 'node:path';
+import { QqRuntimeModulesMissingError, isErrnoPathMissing } from '@weq/platform';
 import { statSync } from 'node:fs';
 import type { NtHelperBinding } from '@weq/native';
 import { applyCollectionFileDownload } from './web/collection_download';
@@ -334,9 +335,17 @@ export class CollectionService {
       throw new Error('当前原生助手无法识别运行中的 QQ 构建。');
     const pid = this.resolvePid();
     const modules = this.nt.resolveQqRuntimeModules(pid);
-    if (!modules) throw new Error('请先连接在线 QQ。');
+    if (!modules)
+      throw new Error('无法确认运行中 QQ 的原生模块版本；如果 QQ 刚完成热更新，请重启 QQ 后重试。');
     const stamp = (path: string): string => {
-      const value = statSync(path, { bigint: true });
+      let value: ReturnType<typeof statSync>;
+      try {
+        value = statSync(path, { bigint: true });
+      } catch (error) {
+        if (isErrnoPathMissing(error))
+          throw new QqRuntimeModulesMissingError(path, { cause: error });
+        throw error;
+      }
       if (!value.isFile()) throw new Error('运行中 QQ 的模块不可用。');
       return [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':');
     };
@@ -344,10 +353,14 @@ export class CollectionService {
     const check = (): void => {
       signal.throwIfAborted();
       const current = this.nt.resolveQqRuntimeModules!(pid);
+      if (!current)
+        throw new Error(
+          '无法确认运行中 QQ 的原生模块版本；如果 QQ 刚完成热更新，请重启 QQ 后重试。',
+        );
       if (
         this.resolvePid() !== pid ||
-        current?.majorPath !== modules.majorPath ||
-        current?.wrapperPath !== modules.wrapperPath ||
+        current.majorPath !== modules.majorPath ||
+        current.wrapperPath !== modules.wrapperPath ||
         [stamp(modules.majorPath), stamp(modules.wrapperPath)].join('/') !== generation
       )
         throw new Error('QQ 会话或版本已变化，请重新连接后重试。');

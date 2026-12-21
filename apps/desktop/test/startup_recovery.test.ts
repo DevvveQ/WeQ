@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -120,4 +120,65 @@ it('安全模式下首屏和后续重载都不会重新打开默认账号，设�
   expect(config.listAccountConfigs).not.toHaveBeenCalled();
   expect(await caller.signerStatus()).toMatchObject({ safeMode: true, warmup: null });
   expect(resolveWrapper).not.toHaveBeenCalled();
+}, 30000);
+
+it('运行中 QQ 热更新删旧模块时 signerStatus 返回结构化状态，不抛 INTERNAL_SERVER_ERROR', async () => {
+  vi.useRealTimers();
+  vi.resetModules();
+  launch([]);
+  const { QqRuntimeModulesMissingError } = await import('@weq/platform');
+  const rootQq = join(root, 'qq');
+  const oldWrapper = join(
+    rootQq,
+    'versions',
+    '7.0.5-55173',
+    'QQUpdate.app',
+    'Contents',
+    'Resources',
+    'app',
+    'wrapper.node',
+  );
+  mkdirSync(join(rootQq, 'versions'), { recursive: true });
+  writeFileSync(
+    join(rootQq, 'versions', 'config.json'),
+    JSON.stringify({ prevVersion: '7.0.5-55173', curVersion: '7.0.6-55723' }),
+  );
+  vi.doMock('../src/main/context/app_context', () => ({
+    requireBootstrap: () => ({ userConfig: {} }),
+    getAppContext: () => ({ account: { context: { uin: '10001' } } }),
+    requirePlatform: () => ({
+      kind: 'darwin',
+      appDataRoot: () => root,
+      resolveQqPidAsync: async () => 42,
+      prepareQqRuntimeModules: async () => {
+        throw new QqRuntimeModulesMissingError(oldWrapper, { qqDataRoot: rootQq });
+      },
+      qqWrapperNodePath: () => oldWrapper,
+      native: { ntHelper: {} },
+    }),
+    awaitSignerWarmup: async () => null,
+  }));
+  vi.doMock('../src/main/startup_recovery', async () => {
+    const actual = await vi.importActual<typeof import('../src/main/startup_recovery')>(
+      '../src/main/startup_recovery',
+    );
+    return { ...actual, isStartupSafeMode: () => false };
+  });
+  const { bootstrapRouter } = await import('../src/main/ipc/routers/bootstrap');
+  const { createWebHost } = await import('../src/main/web/host');
+  const caller = bootstrapRouter.createCaller({
+    host: createWebHost({ exportDir: root, version: 'test' }),
+  });
+  await expect(caller.signerStatus()).resolves.toMatchObject({
+    safeMode: false,
+    state: 'missing',
+    warmup: null,
+    runtimeIssue: {
+      kind: 'hot-update-restart-required',
+      mappedPath: oldWrapper,
+      runningVersion: '7.0.5-55173',
+      installedVersion: '7.0.6-55723',
+    },
+  });
+  vi.doUnmock('../src/main/startup_recovery');
 }, 30000);

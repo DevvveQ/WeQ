@@ -11,8 +11,12 @@ export interface OnlineAccess {
   needsMemoryRead?: boolean;
   ssoReady?: boolean;
   credentialsPending?: boolean;
-  /** 需要用户处理的凭据原因（当前是长期授权助手需要修复）。 */
-  credentialsIssue?: { title: string; message: string } | null;
+  /** 需要用户处理的凭据原因（长期授权修复或热更新后需重启 QQ）。 */
+  credentialsIssue?: {
+    kind?: 'authorization-repair' | 'qq-restart-required';
+    title: string;
+    message: string;
+  } | null;
 }
 
 export interface Restriction {
@@ -23,6 +27,7 @@ export interface Restriction {
     | 'credentials'
     | 'checking'
     | 'authorization'
+    | 'qq-restart'
     | 'data-access';
   title: string;
   guidance: string;
@@ -104,7 +109,7 @@ export function restrictionReasons(input: {
     sessionReady && access.hasGuid && access.hasUid !== false && access.ssoReady !== false;
   if (access.qqOnline && access.attachEnabled && access.credentialsIssue)
     reasons.push({
-      code: 'authorization',
+      code: access.credentialsIssue.kind === 'qq-restart-required' ? 'qq-restart' : 'authorization',
       title: access.credentialsIssue.title,
       guidance: access.credentialsIssue.message,
     });

@@ -72,7 +72,11 @@ import {
   createOtherDeviceKeyContext,
   describeSignerCache,
 } from '@weq/service';
-import { readQqVersion } from '@weq/platform';
+import {
+  QqRuntimeModulesMissingError,
+  readQqVersion,
+  type QqRuntimeModuleIssue,
+} from '@weq/platform';
 import {
   bindExportSaveRequest,
   exportOutputPlanInput,
@@ -718,12 +722,20 @@ export const bootstrapRouter = router({
   signerStatus: procedure.query(async () => {
     const platform = requirePlatform();
     const safeMode = isStartupSafeMode();
-    const wrapperPath = safeMode
-      ? null
-      : await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
-    const warmup = await awaitSignerWarmup();
+    let wrapperPath: string | null = null;
+    let runtimeIssue: QqRuntimeModuleIssue | null = null;
+    if (!safeMode) {
+      try {
+        wrapperPath = await resolveSignerWrapper(platform, getAppContext().account?.context.uin);
+      } catch (error) {
+        if (error instanceof QqRuntimeModulesMissingError) runtimeIssue = error.issue;
+        else throw error;
+      }
+    }
+    const warmup = runtimeIssue ? null : await awaitSignerWarmup();
     return {
       safeMode,
+      runtimeIssue,
       ...describeSignerCache(platform.appDataRoot(), wrapperPath, readQqVersion(wrapperPath)),
       /** 只展示同一模块的预热结果，不混入旧账号／安装版本。 */
       warmup: warmup?.wrapperPath === wrapperPath ? warmup : null,

@@ -11,7 +11,7 @@ import * as timeFormat from '@weq/time';
  */
 
 import { useState, type ReactElement } from 'react';
-import type { QqSigningMode } from '@weq/platform';
+import { formatQqRuntimeModuleIssue, type QqSigningMode } from '@weq/platform';
 import { Info, RefreshCw, ShieldCheck, ShieldAlert, ShieldQuestion } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
@@ -87,7 +87,15 @@ export function QqSigningSettingsCard({ mode }: { mode?: QqSigningMode }) {
       <dl className="weq-signer-kv" aria-busy={status.isLoading}>
         <SignerRvas data={status.data} />
       </dl>
-      {status.data?.state === 'stale' && <p className="weq-set-note">当前显示上次扫描的 RVA。</p>}
+      {status.data?.runtimeIssue && (
+        <p className="weq-set-note weq-set-note-warn" role="status">
+          <ShieldAlert size={14} strokeWidth={1.8} aria-hidden />{' '}
+          {formatQqRuntimeModuleIssue(status.data.runtimeIssue)}
+        </p>
+      )}
+      {!status.data?.runtimeIssue && status.data?.state === 'stale' && (
+        <p className="weq-set-note">当前显示上次扫描的 RVA。</p>
+      )}
       {save.error && (
         <p className="weq-set-note weq-set-note-warn" role="alert">
           {save.error.message}
@@ -139,11 +147,19 @@ export function SignerStatusCard(): ReactElement {
   const status = trpc.bootstrap.signerStatus.useQuery(undefined, autoRefresh);
   const rescan = trpc.bootstrap.rescanSigner.useMutation();
   const [error, setError] = useState('');
+  const restartQq = trpc.bootstrap.restartQq.useMutation({
+    onSuccess: () => {
+      setError('');
+      void status.refetch();
+    },
+    onError: (err) => setError(err.message),
+  });
 
   const data = status.data;
-  const busy = status.isLoading || rescan.isPending;
+  const runtimeIssue = data?.runtimeIssue ?? null;
+  const busy = status.isLoading || rescan.isPending || restartQq.isPending;
   const warmup = rescan.data?.warmup ?? data?.warmup ?? null;
-  const summary = data ? summarize(data) : null;
+  const summary = data && !runtimeIssue ? summarize(data) : null;
 
   async function onRescan(): Promise<void> {
     setError('');
@@ -174,10 +190,18 @@ export function SignerStatusCard(): ReactElement {
     >
       <dl className="weq-signer-kv">
         <dt>QQ 版本</dt>
-        <dd>{data?.version ? <span className="weq-number">{data.version}</span> : '未知'}</dd>
+        <dd>
+          {data?.version ? (
+            <span className="weq-number">{data.version}</span>
+          ) : runtimeIssue?.runningVersion ? (
+            <span className="weq-number">{runtimeIssue.runningVersion}</span>
+          ) : (
+            '未知'
+          )}
+        </dd>
         <dt>文件</dt>
-        <dd className="weq-signer-path" title={data?.wrapperPath ?? ''}>
-          {data?.wrapperPath ?? '未找到 wrapper.node'}
+        <dd className="weq-signer-path" title={data?.wrapperPath ?? runtimeIssue?.mappedPath ?? ''}>
+          {data?.wrapperPath ?? runtimeIssue?.mappedPath ?? '未找到 wrapper.node'}
         </dd>
         <dt>SHA-256</dt>
         <dd className="weq-number">
@@ -188,7 +212,12 @@ export function SignerStatusCard(): ReactElement {
         <dd className="weq-number">{fmtDateTime(data?.verifiedAt) ?? '—'}</dd>
       </dl>
 
-      {summary ? (
+      {runtimeIssue ? (
+        <p className="weq-set-note weq-set-note-warn" role="status">
+          <ShieldAlert size={16} strokeWidth={1.8} aria-hidden />{' '}
+          {formatQqRuntimeModuleIssue(runtimeIssue)}
+        </p>
+      ) : summary ? (
         <p className={`weq-set-note${summary.tone === 'warn' ? ' weq-set-note-warn' : ''}`}>
           {summary.icon} {summary.text}
         </p>
@@ -211,21 +240,54 @@ export function SignerStatusCard(): ReactElement {
       {error ? <p className="weq-set-note weq-set-note-warn">{error}</p> : null}
 
       <div className="weq-set-actions">
-        <button
-          type="button"
-          className="weq-set-btn weq-set-btn-soft"
-          disabled={busy}
-          onClick={() => void onRescan()}
-          title="重新定位 sign core 与 VM（命中缓存时只做加载校验）"
-        >
-          <RefreshCw
-            size={14}
-            strokeWidth={1.8}
-            aria-hidden
-            className={busy ? 'weq-spin' : undefined}
-          />
-          {busy ? '扫描中…' : '重新扫描'}
-        </button>
+        {runtimeIssue ? (
+          <>
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-primary"
+              disabled={busy}
+              onClick={() => {
+                setError('');
+                restartQq.mutate();
+              }}
+            >
+              <RefreshCw
+                size={14}
+                strokeWidth={1.8}
+                aria-hidden
+                className={restartQq.isPending ? 'weq-spin' : undefined}
+              />
+              {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
+            </button>
+            <button
+              type="button"
+              className="weq-set-btn weq-set-btn-soft"
+              disabled={busy}
+              onClick={() => {
+                setError('');
+                void status.refetch();
+              }}
+            >
+              重新检查
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-soft"
+            disabled={busy}
+            onClick={() => void onRescan()}
+            title="重新定位 sign core 与 VM（命中缓存时只做加载校验）"
+          >
+            <RefreshCw
+              size={14}
+              strokeWidth={1.8}
+              aria-hidden
+              className={busy ? 'weq-spin' : undefined}
+            />
+            {busy ? '扫描中…' : '重新扫描'}
+          </button>
+        )}
       </div>
     </Card>
   );

@@ -160,9 +160,16 @@ export function createDarwinPlatform(
     qqExePath: () => findQqExe(),
     prepareQqRuntimeModules: async (pid) => {
       const cached = runtimeModules.get(pid);
-      if (cached && cached.expires > performance.now()) return;
+      if (
+        cached &&
+        cached.expires > performance.now() &&
+        existsSync(cached.paths.wrapperPath) &&
+        existsSync(cached.paths.majorPath)
+      )
+        return;
+      runtimeModules.delete(pid);
       try {
-        const paths = await probeQqRuntimeModules(pid);
+        const paths = await probeQqRuntimeModules(pid, () => pickQqRoot(home, override()));
         if (runtimeModules.size >= 64 && !runtimeModules.has(pid)) runtimeModules.clear();
         runtimeModules.set(pid, { expires: performance.now() + 5000, paths });
       } catch (error) {

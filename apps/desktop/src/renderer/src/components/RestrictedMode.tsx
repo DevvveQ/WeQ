@@ -110,9 +110,11 @@ export function RestrictedModeIndicator({ persistent = false }: { persistent?: b
   const requests = useRestrictedMode((s) => s.requests);
   const open = useRestrictedMode((s) => s.open);
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
+  const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
   const entering =
     useRestrictedMode((s) => s.enteringSince !== null && s.requests.length === 0) &&
-    !authorizationIssue;
+    !authorizationIssue &&
+    !restartIssue;
   const awaitingAuthorization = requests.length > 0;
   const access = trpc.account.getGroupAlbumAccessState.useQuery(undefined, { enabled: false });
   const proxy = useQqProxyStatus(false, access);
@@ -268,7 +270,9 @@ export function RestrictedModeHost() {
   const enteringManually = useRestrictedMode((s) => s.enteringManually);
   const awaitingAuthorization = requests.length > 0;
   const authorizationIssue = reasons.some((reason) => reason.code === 'authorization');
-  const entering = enteringSince !== null && !awaitingAuthorization && !authorizationIssue;
+  const restartIssue = reasons.some((reason) => reason.code === 'qq-restart');
+  const entering =
+    enteringSince !== null && !awaitingAuthorization && !authorizationIssue && !restartIssue;
   const previousUin = useRef(uin);
   const panel = useRef<HTMLElement>(null);
   const previous = useRef('');
@@ -281,6 +285,13 @@ export function RestrictedModeHost() {
   const refreshAfterLogin = useRef<() => Promise<void>>(async () => {});
   const [error, setError] = useState('');
   const [dataRetried, setDataRetried] = useState(false);
+  const restartQq = trpc.bootstrap.restartQq.useMutation({
+    onSuccess: () => {
+      setError('');
+      void utils.account.getGroupAlbumAccessState.invalidate();
+    },
+    onError: (err) => setError(err.message),
+  });
   const operation = useRef(0);
   const operationBusy = useRef(false);
   const launchOperation = useRef(0);
@@ -859,6 +870,20 @@ export function RestrictedModeHost() {
     <div className="weq-restricted-actions">
       {reason?.code === 'authorization' && (
         <LongTermAuthorizationLink beforeNavigate={closeDetails} />
+      )}
+      {reason?.code === 'qq-restart' && (
+        <button
+          type="button"
+          className="weq-set-btn weq-set-btn-primary"
+          disabled={busy || launching || restartQq.isPending}
+          onClick={() => {
+            setError('');
+            restartQq.mutate();
+          }}
+        >
+          <RefreshCw size={14} className={restartQq.isPending ? 'weq-spin' : undefined} />
+          {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
+        </button>
       )}
       {offline && (
         <button
