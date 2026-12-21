@@ -25,7 +25,7 @@
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { readMessageSourceRows } from './export_source';
 import { senderNameAtTime } from './group_sender_history';
-import { nativeHistoryCursor, newestHistoryPage, type HistoryCursor } from './history';
+import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './history';
 import { directoryTimePage } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import type { RawSentSpeechRow } from './group_interactions_agg';
@@ -342,7 +342,7 @@ export class C2cMsgDb {
   async listHistory(
     part: C2cPartition,
     options: {
-      cursor?: { msgSeq: bigint; sendTime: bigint; msgId: bigint };
+      cursor?: HistoryCursor;
       min: bigint;
       max: bigint;
       descending: boolean;
@@ -351,7 +351,7 @@ export class C2cMsgDb {
     },
   ): Promise<C2cMsg[]> {
     const { clause, value } = partitionWhere(part);
-    const cursor = nativeHistoryCursor(options.cursor, options.descending);
+    const { cursor, min, max } = nativeHistoryRange(options);
     const direction = options.descending ? 'DESC' : 'ASC';
     const sequence = options.includeSeqless ? 'COALESCE("40003",0)' : '"40003"';
     const rows = await this.qq.query(
@@ -360,8 +360,8 @@ export class C2cMsgDb {
        ORDER BY ${sequence} ${direction}, "40050" ${direction}, "40001" ${direction} LIMIT ?`,
       [
         value,
-        options.min,
-        options.max,
+        min,
+        max,
         ...(cursor ? [cursor.msgSeq, cursor.sendTime, cursor.msgId] : []),
         BigInt(options.limit),
       ],

@@ -45,7 +45,7 @@ export async function newestHistoryPage(
 }
 
 /** 缓存可有 uint64 ID；将比较边界等价改写到 SQLite 原生 int64 域。 */
-export function nativeHistoryCursor(
+function nativeHistoryCursor(
   cursor: HistoryCursor | undefined,
   descending: boolean,
 ): HistoryCursor | undefined {
@@ -61,4 +61,20 @@ export function nativeHistoryCursor(
       ? { ...cursor, msgId: min }
       : { ...cursor, sendTime: cursor.sendTime - 1n, msgId: max };
   return cursor;
+}
+
+/** 让复合索引从游标序号起扫，序号相同的行仍由三列游标判定。 */
+export function nativeHistoryRange(options: {
+  cursor?: HistoryCursor;
+  min: bigint;
+  max: bigint;
+  descending: boolean;
+}) {
+  const { min, max, descending } = options;
+  const cursor = nativeHistoryCursor(options.cursor, descending);
+  return {
+    cursor,
+    min: cursor && !descending && cursor.msgSeq > min ? cursor.msgSeq : min,
+    max: cursor && descending && cursor.msgSeq < max ? cursor.msgSeq : max,
+  };
 }
