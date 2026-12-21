@@ -2,8 +2,6 @@
 
 ## Unreleased - 进行中
 
-- **开发启动修复**：将 `formatQqRuntimeModuleIssue` 与 `QqRuntimeModuleIssue` 拆至无 Node 依赖的 `@weq/platform/runtime-module-issue`，修复 `SignerStatusCard` 引入完整 `@weq/platform` 入口导致内置 Web 开发服务（bundled dev）报 86 个 `MISSING_EXPORT` 错误；`dev-native` 在更新 native 时自动校验并优雅停止本仓库非独立（有头 `attached`）模式的 `weqbot-daemon`（独立模式与其它进程仍保留原保护并给出明确提示），避免重启开发模式被后台残留 daemon 锁死旧 native。
-
 - **设备来源**：气泡显示发送端，支持手动标注与机器人徽标。
 - **年度报告**：新增常用设备分布页，区分实时与特征统计。
 - **消息元数据**：日期、时间、seq 与来源支持三态和外侧排布。
@@ -23,6 +21,7 @@
 - **MCP 语音转写**：接入补拉与在线转写，修时间与长语音截断。
 - **OneBot 运行**：退出保留机器人，重启自动升级旧后台进程。
 - **平台与原生**：原生库启用验签并展示状态，修 Web 清单与悬浮窗。
+- **开发启动**：修 Web 开发报错，更新原生库时停旧有头进程。
 
 ## 2.8.7 - 2026-12-20
 
