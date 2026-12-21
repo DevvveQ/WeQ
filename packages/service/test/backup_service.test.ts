@@ -280,6 +280,7 @@ it.each([false, true])('分组恢复仅在清除 API 配置时重置 API 模型�
       defaultVisionModel: model,
       defaultVisionReasoningEffort: 'high',
       defaultEmbeddingModel: model,
+      defaultImageModel: model,
       defaultContextWindowTokens: 200_000,
       defaultMaxOutputTokens: 1234,
     },

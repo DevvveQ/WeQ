@@ -703,6 +703,13 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     from: ['api-services', 'api-models', 'agentlab'],
   },
   {
+    id: 'llm-default-image-model',
+    section: 'api-services',
+    label: '默认生图模型',
+    aliases: ['生图默认模型', '默认绘图模型', '默认漫画模型'],
+    from: ['api-services', 'api-models', 'agentlab'],
+  },
+  {
     id: 'ai-images-intent',
     section: 'intent-sense',
     label: '图片处理偏好',

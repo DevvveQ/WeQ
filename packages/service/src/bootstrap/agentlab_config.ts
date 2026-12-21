@@ -32,6 +32,7 @@ const DEFAULT_MODEL_FIELDS = {
   chat: 'defaultModel',
   vision: 'defaultVisionModel',
   embedding: 'defaultEmbeddingModel',
+  image: 'defaultImageModel',
 } as const;
 const DEFAULT_MODEL_LABELS = {
   chat: '默认聊天模型',
@@ -74,8 +75,6 @@ export class AgentLabConfigService {
   }
 
   getDefaultModel(capability: AgentLabModelCapability = 'chat'): AgentLabModelRef | null {
-    // 生图模型由各功能独立选择，不提供全局默认生图模型。
-    if (capability === 'image') return null;
     return this.userConfig.getSettings().agentLab[DEFAULT_MODEL_FIELDS[capability]];
   }
 
@@ -122,6 +121,14 @@ export class AgentLabConfigService {
     return this.setDefaultModel(ref, 'embedding');
   }
 
+  getDefaultImageModelStatus() {
+    return this.getDefaultModelStatus('image');
+  }
+
+  setDefaultImageModel(ref: AgentLabModelRef | null) {
+    return this.setDefaultModel(ref, 'image');
+  }
+
   getDefaultModelStatus(capability: AgentLabModelCapability = 'chat') {
     const ref = this.getDefaultModel(capability);
     if (!ref) return { ref: null, available: false, error: null };
@@ -138,7 +145,6 @@ export class AgentLabConfigService {
   }
 
   setDefaultModel(ref: AgentLabModelRef | null, capability: AgentLabModelCapability = 'chat') {
-    if (capability === 'image') throw new Error('生图模型请在对应功能中单独选择');
     const next = ref ? { providerId: ref.providerId.trim(), model: ref.model.trim() } : null;
     if (next && (next.providerId.includes('\0') || next.model.includes('\0')))
       throw new Error(`${DEFAULT_MODEL_LABELS[capability]}引用无效`);

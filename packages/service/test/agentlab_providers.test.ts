@@ -319,6 +319,49 @@ describe('多 provider 持久化与调用隔离', () => {
     expect(f.reload().getDefaultModel()).toEqual(chat);
   });
 
+  it('默认生图模型支持保存、解析、能力校验与删模型清空', () => {
+    const f = fixture();
+    save(
+      f.service,
+      {
+        id: 'synthetic',
+        name: '合成服务',
+        vendor: 'custom',
+        baseUrl: 'https://synthetic.invalid/v1',
+        apiKey: 'synthetic-key',
+      },
+      [
+        { id: 'chat', capabilities: ['chat'] },
+        { id: 'draw', capabilities: ['image'] },
+      ],
+    );
+    const chat = { providerId: 'synthetic', model: 'chat' };
+    const image = { providerId: 'synthetic', model: 'draw' };
+    expect(() => f.service.resolveEndpoint({ useDefault: true }, 'image')).toThrow(
+      '未设置默认生图模型',
+    );
+    expect(() => f.service.setDefaultImageModel(chat)).toThrow('生图');
+    expect(f.service.setDefaultImageModel(image)).toEqual({
+      ref: image,
+      available: true,
+      error: null,
+    });
+    expect(f.reload().getDefaultImageModelStatus()).toEqual({
+      ref: image,
+      available: true,
+      error: null,
+    });
+    expect(f.reload().resolveEndpoint({ useDefault: true }, 'image')).toMatchObject({
+      model: 'draw',
+      kind: 'image',
+    });
+    f.service.deleteModel(image);
+    expect(f.reload().getDefaultImageModelStatus()).toMatchObject({
+      ref: null,
+      available: false,
+    });
+  });
+
   it('显式默认按调用时的全局选择解析，旧显式模型不跟随修改', () => {
     const f = fixture();
     save(

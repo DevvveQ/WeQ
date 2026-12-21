@@ -397,6 +397,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
     'runtime',
   ),
   field('api-default', 'embedding-model', 'llm-default-embedding-model', '默认向量模型', 'runtime'),
+  field('api-default', 'image-model', 'llm-default-image-model', '默认生图模型', 'runtime'),
   field('api-default', 'context-window', 'llm-default-context-window', '默认上下文窗口', 'runtime'),
   field('api-default', 'max-output', 'llm-default-max-output', '默认最大输出', 'runtime'),
   field(

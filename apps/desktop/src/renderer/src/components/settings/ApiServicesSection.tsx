@@ -249,6 +249,7 @@ export function ApiServicesSection(): ReactElement {
     await utils.bootstrap.getAgentLabDefaultModel.invalidate();
     await utils.bootstrap.getDefaultVisionModel.invalidate();
     await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
+    await utils.bootstrap.getDefaultImageModel.invalidate();
     await utils.account.intentSense.getStatus.invalidate();
     await utils.settings?.groupEvents?.getStatus.invalidate();
     await utils.account.groupEvents?.getStatus.invalidate();
@@ -259,6 +260,7 @@ export function ApiServicesSection(): ReactElement {
     await utils.bootstrap.getAgentLabDefaultModel.invalidate();
     await utils.bootstrap.getDefaultVisionModel.invalidate();
     await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
+    await utils.bootstrap.getDefaultImageModel.invalidate();
     await utils.account.intentSense.getStatus.invalidate();
     await utils.settings?.groupEvents?.getStatus.invalidate();
     await utils.account.groupEvents?.getStatus.invalidate();
@@ -286,6 +288,7 @@ export function ApiServicesSection(): ReactElement {
         <DefaultApiModelRow />
         <DefaultVisionModelRow />
         <DefaultApiModelRow capability="embedding" />
+        <DefaultApiModelRow capability="image" />
         <ModelTokenDefaults />
       </Card>
 

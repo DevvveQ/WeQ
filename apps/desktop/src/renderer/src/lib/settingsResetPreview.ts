@@ -209,6 +209,8 @@ export function formatResetValue(value: unknown, id = ''): string {
     if (id === 'api-default:model') return '未设置默认聊天模型';
     if (id === 'api-default:vision-model') return '未设置默认视觉模型';
     if (id === 'api-default:embedding-model') return '未设置默认向量模型';
+    if (id === 'api-default:image-model') return '未设置默认生图模型';
+    if (id === 'group-events-model:imageProviderRef') return '使用默认生图模型';
     if (id.endsWith('ProviderRef') || id.endsWith(':providerRef')) return '使用默认聊天模型';
     if (id === 'auto-enter:account') return '不自动进入账号';
     if (id === 'call-directory:dir') return 'WeQ 默认录音目录';
@@ -250,8 +252,13 @@ export function formatResetValue(value: unknown, id = ''): string {
       return `合并等待 ${data.debounceMs} 毫秒，批量推送阈值 ${data.massThreshold} 条`;
     if ('enabled' in data && 'screenshot' in data)
       return `链接预览：${formatResetValue(data.enabled)}；联网补全：${formatResetValue(data.autoFetch)}；网页截图：${formatResetValue(data.screenshot)}`;
-    if (data.useDefault) return '使用默认聊天模型';
-    if (typeof data.model === 'string') return data.model || '使用默认聊天模型';
+    if (data.useDefault)
+      return id === 'group-events-model:imageProviderRef' ? '使用默认生图模型' : '使用默认聊天模型';
+    if (typeof data.model === 'string')
+      return (
+        data.model ||
+        (id === 'group-events-model:imageProviderRef' ? '使用默认生图模型' : '使用默认聊天模型')
+      );
     if (typeof data.name === 'string') return data.name;
     if (typeof data.uin === 'string') return `QQ ${data.uin}`;
     return '自定义配置';

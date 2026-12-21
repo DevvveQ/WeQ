@@ -56,6 +56,7 @@ function invalidateModelSettings(utils: SettingsUtils) {
   void utils.bootstrap.getAgentLabDefaultModel.invalidate();
   void utils.bootstrap.getDefaultVisionModel.invalidate();
   void utils.bootstrap.getDefaultEmbeddingModel.invalidate();
+  void utils.bootstrap.getDefaultImageModel.invalidate();
 }
 
 function invalidateSettingsChange(utils: SettingsUtils, change?: SettingsChange) {

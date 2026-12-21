@@ -957,6 +957,12 @@ function configPlan(
       const defaultEmbeddingModel = preserveEmbedding
         ? previous.defaultEmbeddingModel
         : value.agentLab.defaultEmbeddingModel;
+      const preserveImage =
+        value.agentLab.defaultImageModel === undefined ||
+        (choice.conflict === 'skip' && previous.defaultImageModel !== undefined);
+      const defaultImageModel = preserveImage
+        ? previous.defaultImageModel
+        : value.agentLab.defaultImageModel;
       const tokenDefaults = Object.fromEntries(
         (
           [
@@ -999,6 +1005,7 @@ function configPlan(
         ...(defaultModel !== undefined ? { defaultModel } : {}),
         ...(defaultVisionModel !== undefined ? { defaultVisionModel } : {}),
         ...(defaultEmbeddingModel !== undefined ? { defaultEmbeddingModel } : {}),
+        ...(defaultImageModel !== undefined ? { defaultImageModel } : {}),
         ...tokenDefaults,
       };
       if (value.agentLab.defaultModel !== undefined && preserveDefault)
@@ -1007,6 +1014,8 @@ function configPlan(
         skipped.push('api:llm-default-vision');
       if (value.agentLab.defaultEmbeddingModel !== undefined && preserveEmbedding)
         skipped.push('api:llm-default-embedding');
+      if (value.agentLab.defaultImageModel !== undefined && preserveImage)
+        skipped.push('api:llm-default-image');
     }
     if (value.imageProviders !== undefined) {
       const currentAgent = record(settings.agentLab)

@@ -42,10 +42,18 @@ describe('恢复默认设置的可读预览', () => {
       describeSettingsReset(item('home:home', { preferQqShow: false }, { preferQqShow: true })),
     ).toEqual([{ label: '优先展示 QQ 秀', text: '关闭 → 开启' }]);
   });
-  it('三类默认模型清空时显示对应能力，不混用聊天文案', () => {
+  it('四类默认模型清空与群聊默认回退显示对应能力，不混用聊天文案', () => {
     expect(formatResetValue(null, 'api-default:model')).toBe('未设置默认聊天模型');
     expect(formatResetValue(null, 'api-default:vision-model')).toBe('未设置默认视觉模型');
     expect(formatResetValue(null, 'api-default:embedding-model')).toBe('未设置默认向量模型');
+    expect(formatResetValue(null, 'api-default:image-model')).toBe('未设置默认生图模型');
+    expect(formatResetValue({ useDefault: true }, 'group-events-model:imageProviderRef')).toBe(
+      '使用默认生图模型',
+    );
+    expect(formatResetValue(null, 'group-events-model:imageProviderRef')).toBe('使用默认生图模型');
+    expect(formatResetValue({ useDefault: true }, 'group-events-model:textProviderRef')).toBe(
+      '使用默认聊天模型',
+    );
   });
   it('预览自动获取原图大小上限将 0 展示为不限大小', () => {
     expect(formatResetValue(0, 'chat-image-preview:autoDownloadPreviewOriginalMaxMiB')).toBe(

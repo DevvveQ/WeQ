@@ -30,9 +30,15 @@ const f = vi.hoisted(() => ({
     available: true,
     error: null,
   } as ModelStatus,
+  imageStatus: {
+    ref: { providerId: 'synthetic', model: 'image' },
+    available: true,
+    error: null,
+  } as ModelStatus,
   visionEffort: 'off',
   saveVision: vi.fn(),
   saveEmbedding: vi.fn(),
+  saveImage: vi.fn(),
   saveVisionEffort: vi.fn(),
   save: vi.fn(),
   refetch: vi.fn(),
@@ -58,6 +64,11 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             f.embeddingStatus = value;
           },
         },
+        getDefaultImageModel: {
+          setData: (_: undefined, value: typeof f.imageStatus) => {
+            f.imageStatus = value;
+          },
+        },
         getAgentLabDefaultModel: {
           setData: (_: undefined, value: typeof f.status) => {
             f.status = value;
@@ -79,11 +90,17 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       getDefaultEmbeddingModel: {
         useQuery: () => ({ data: f.embeddingStatus, error: f.queryError, refetch: f.refetch }),
       },
+      getDefaultImageModel: {
+        useQuery: () => ({ data: f.imageStatus, error: f.queryError, refetch: f.refetch }),
+      },
       setDefaultVisionModel: {
         useMutation: () => ({ mutateAsync: f.saveVision, isLoading: false }),
       },
       setDefaultEmbeddingModel: {
         useMutation: () => ({ mutateAsync: f.saveEmbedding, isLoading: false }),
+      },
+      setDefaultImageModel: {
+        useMutation: () => ({ mutateAsync: f.saveImage, isLoading: false }),
       },
       getAgentLabDefaultModel: {
         useQuery: () => ({ data: f.status, error: f.queryError, refetch: f.refetch }),
@@ -107,6 +124,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
             { providerId: 'synthetic', id: 'chat', capabilities: ['chat'] },
             { providerId: 'synthetic', id: 'vision', capabilities: ['vision'] },
             { providerId: 'synthetic', id: 'embedding', capabilities: ['embedding'] },
+            { providerId: 'synthetic', id: 'image', capabilities: ['image'] },
           ],
           isLoading: false,
         }),
@@ -130,7 +148,12 @@ beforeEach(() => {
     available: true,
     error: null,
   };
-  for (const save of [f.saveVision, f.saveEmbedding]) {
+  f.imageStatus = {
+    ref: { providerId: 'synthetic', model: 'image' },
+    available: true,
+    error: null,
+  };
+  for (const save of [f.saveVision, f.saveEmbedding, f.saveImage]) {
     save.mockReset();
     save.mockImplementation(async ({ ref }) => ({ ref, available: !!ref, error: null }));
   }
@@ -155,12 +178,23 @@ function mount(content: () => ReactElement = () => createElement(DefaultApiModel
 }
 
 describe('LLM 默认聊天模型设置', () => {
-  it.each(['vision', 'embedding'] as const)(
+  it.each(['vision', 'embedding', 'image'] as const)(
     '默认 %s 只列对应能力，支持保存、清空、读取重试且不改聊天默认',
     async (capability) => {
-      const name = capability === 'vision' ? '视觉' : '向量';
-      const save = capability === 'vision' ? f.saveVision : f.saveEmbedding;
-      f[capability === 'vision' ? 'visionStatus' : 'embeddingStatus'] = {
+      const name = capability === 'vision' ? '视觉' : capability === 'embedding' ? '向量' : '生图';
+      const save =
+        capability === 'vision'
+          ? f.saveVision
+          : capability === 'embedding'
+            ? f.saveEmbedding
+            : f.saveImage;
+      f[
+        capability === 'vision'
+          ? 'visionStatus'
+          : capability === 'embedding'
+            ? 'embeddingStatus'
+            : 'imageStatus'
+      ] = {
         ref: null,
         available: false,
         error: null,
@@ -198,7 +232,7 @@ describe('LLM 默认聊天模型设置', () => {
     },
   );
 
-  it.each(['chat', 'vision', 'embedding'] as const)(
+  it.each(['chat', 'vision', 'embedding', 'image'] as const)(
     '%s 消费入口和显示标签继承对应默认模型',
     (capability) => {
       f.status = { ref: { providerId: 'synthetic', model: 'chat' }, available: true, error: null };

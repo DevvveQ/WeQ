@@ -982,6 +982,7 @@ export function validateWeqApiSettings(
         'defaultVisionModel',
         'defaultVisionReasoningEffort',
         'defaultEmbeddingModel',
+        'defaultImageModel',
         'defaultContextWindowTokens',
         'defaultMaxOutputTokens',
       ],
@@ -1011,6 +1012,12 @@ export function validateWeqApiSettings(
     if (agent.defaultEmbeddingModel !== undefined && agent.defaultEmbeddingModel !== null) {
       const path = 'api.agentLab.defaultEmbeddingModel';
       const ref = fields(agent.defaultEmbeddingModel, path, ['providerId', 'model']);
+      string(ref.providerId, `${path}.providerId`, true);
+      string(ref.model, `${path}.model`, true);
+    }
+    if (agent.defaultImageModel !== undefined && agent.defaultImageModel !== null) {
+      const path = 'api.agentLab.defaultImageModel';
+      const ref = fields(agent.defaultImageModel, path, ['providerId', 'model']);
       string(ref.providerId, `${path}.providerId`, true);
       string(ref.model, `${path}.model`, true);
     }

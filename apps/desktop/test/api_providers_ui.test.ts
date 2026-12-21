@@ -100,6 +100,7 @@ vi.mock('../src/renderer/src/trpc/client', () => {
             setData: vi.fn(),
           },
           getDefaultEmbeddingModel: { invalidate: vi.fn(async () => undefined), setData: vi.fn() },
+          getDefaultImageModel: { invalidate: vi.fn(async () => undefined), setData: vi.fn() },
           getSettings: { invalidate: vi.fn(async () => undefined) },
         },
       }),
@@ -124,6 +125,12 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           useQuery: () => ({ data: { ref: null, available: false, error: null } }),
         },
         setDefaultEmbeddingModel: {
+          useMutation: () => ({ mutateAsync: vi.fn(), isLoading: false }),
+        },
+        getDefaultImageModel: {
+          useQuery: () => ({ data: { ref: null, available: false, error: null } }),
+        },
+        setDefaultImageModel: {
           useMutation: () => ({ mutateAsync: vi.fn(), isLoading: false }),
         },
         getAgentLabDefaultModel: {

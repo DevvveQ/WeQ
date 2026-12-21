@@ -882,6 +882,7 @@ describe('分级恢复默认', () => {
     state.settings.agentLab.defaultModel = { providerId: 'p', model: 'chat' };
     state.settings.agentLab.defaultVisionModel = { providerId: 'p', model: 'vision' };
     state.settings.agentLab.defaultEmbeddingModel = { providerId: 'p', model: 'embedding' };
+    state.settings.agentLab.defaultImageModel = { providerId: 'p', model: 'image' };
     state.settings.agentLab.defaultContextWindowTokens = 240_000;
     state.settings.agentLab.defaultMaxOutputTokens = null;
     const preview = await caller().preview({ page: 'api-services', card: 'api-default' });
@@ -889,6 +890,7 @@ describe('分级恢复默认', () => {
       '默认聊天模型',
       '默认视觉模型',
       '默认向量模型',
+      '默认生图模型',
       '默认上下文窗口',
       '默认最大输出',
     ]);
@@ -902,6 +904,7 @@ describe('分级恢复默认', () => {
       ['setAgentLabDefaultModel', { ref: null }],
       ['setDefaultVisionModel', { ref: null }],
       ['setDefaultEmbeddingModel', { ref: null }],
+      ['setDefaultImageModel', { ref: null }],
       [
         'setAgentLabModelTokenDefaults',
         { defaultContextWindowTokens: DEFAULT_APP_SETTINGS.agentLab.defaultContextWindowTokens },

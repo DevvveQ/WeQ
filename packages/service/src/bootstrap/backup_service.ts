@@ -404,6 +404,7 @@ export class WeqBackupService {
         api.agentLab.defaultVisionReasoningEffort !==
           DEFAULT_APP_SETTINGS.agentLab.defaultVisionReasoningEffort ||
         api.agentLab.defaultEmbeddingModel !== null ||
+        api.agentLab.defaultImageModel !== null ||
         api.agentLab.defaultContextWindowTokens !==
           DEFAULT_APP_SETTINGS.agentLab.defaultContextWindowTokens ||
         api.agentLab.defaultMaxOutputTokens !==

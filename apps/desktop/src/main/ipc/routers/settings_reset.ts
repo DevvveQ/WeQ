@@ -323,6 +323,12 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     () => b.setDefaultEmbeddingModel({ ref: defaults.agentLab.defaultEmbeddingModel }),
   );
   bind(
+    'api-default:image-model',
+    current.agentLab.defaultImageModel,
+    defaults.agentLab.defaultImageModel,
+    () => b.setDefaultImageModel({ ref: defaults.agentLab.defaultImageModel }),
+  );
+  bind(
     'api-default:context-window',
     current.agentLab.defaultContextWindowTokens,
     defaults.agentLab.defaultContextWindowTokens,

@@ -896,6 +896,7 @@ export interface AgentLabSettings {
   defaultVisionModel: AgentLabModelRef | null;
   defaultVisionReasoningEffort: string;
   defaultEmbeddingModel: AgentLabModelRef | null;
+  defaultImageModel: AgentLabModelRef | null;
   defaultContextWindowTokens: number;
   defaultMaxOutputTokens: number | null;
 }
@@ -1467,6 +1468,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     defaultVisionModel: null,
     defaultVisionReasoningEffort: 'off',
     defaultEmbeddingModel: null,
+    defaultImageModel: null,
     defaultContextWindowTokens: DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
     defaultMaxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
   },
@@ -2611,6 +2613,7 @@ export class UserConfigService {
           s?.agentLab?.defaultVisionReasoningEffort,
         ),
         defaultEmbeddingModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultEmbeddingModel),
+        defaultImageModel: normalizeAgentLabDefaultModel(s?.agentLab?.defaultImageModel),
         defaultContextWindowTokens:
           modelTokenCount(s?.agentLab?.defaultContextWindowTokens) ??
           d.agentLab.defaultContextWindowTokens,
@@ -2931,6 +2934,10 @@ export class UserConfigService {
           patch.agentLab?.defaultEmbeddingModel !== undefined
             ? normalizeAgentLabDefaultModel(patch.agentLab.defaultEmbeddingModel)
             : current.agentLab.defaultEmbeddingModel,
+        defaultImageModel:
+          patch.agentLab?.defaultImageModel !== undefined
+            ? normalizeAgentLabDefaultModel(patch.agentLab.defaultImageModel)
+            : current.agentLab.defaultImageModel,
         defaultContextWindowTokens:
           modelTokenCount(patch.agentLab?.defaultContextWindowTokens) ??
           current.agentLab.defaultContextWindowTokens,

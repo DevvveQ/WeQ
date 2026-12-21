@@ -19,7 +19,9 @@ export function DefaultApiModelRow({
       ? trpc.bootstrap.setAgentLabDefaultModel
       : capability === 'vision'
         ? trpc.bootstrap.setDefaultVisionModel
-        : trpc.bootstrap.setDefaultEmbeddingModel;
+        : capability === 'embedding'
+          ? trpc.bootstrap.setDefaultEmbeddingModel
+          : trpc.bootstrap.setDefaultImageModel;
   const save = mutation.useMutation();
   const label = DEFAULT_API_MODEL_LABELS[capability];
   const [error, setError] = useState<string | null>(null);
@@ -33,10 +35,16 @@ export function DefaultApiModelRow({
           ? utils.bootstrap.getAgentLabDefaultModel
           : capability === 'vision'
             ? utils.bootstrap.getDefaultVisionModel
-            : utils.bootstrap.getDefaultEmbeddingModel;
+            : capability === 'embedding'
+              ? utils.bootstrap.getDefaultEmbeddingModel
+              : utils.bootstrap.getDefaultImageModel;
       cache.setData(undefined, next);
       await utils.bootstrap.getSettings.invalidate();
       await utils.account.intentSense.getStatus.invalidate();
+      if (capability === 'chat' || capability === 'image') {
+        await utils.settings?.groupEvents?.getStatus.invalidate();
+        await utils.account.groupEvents?.getStatus.invalidate();
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : `${label}保存失败`);
     }

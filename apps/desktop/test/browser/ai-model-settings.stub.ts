@@ -58,6 +58,7 @@ const data: Record<string, unknown> = {
   ],
   'bootstrap.getDefaultVisionModel': { ref: null, available: false },
   'bootstrap.getDefaultEmbeddingModel': { ref: null, available: false },
+  'bootstrap.getDefaultImageModel': { ref: null, available: false },
   'bootstrap.localModelResources': { selected: { intent: 'auto' } },
   'bootstrap.getLocalEngine': { available: false, models: [] },
 };

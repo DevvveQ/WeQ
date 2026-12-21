@@ -2808,6 +2808,21 @@ export const bootstrapRouter = router({
         .strict(),
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.setDefaultEmbeddingModel(input.ref)),
+  getDefaultImageModel: procedure.query(() =>
+    requireBootstrap().agentLabConfig.getDefaultImageModelStatus(),
+  ),
+  setDefaultImageModel: procedure
+    .input(
+      z
+        .object({
+          ref: z
+            .object({ providerId: z.string().trim().min(1), model: z.string().trim().min(1) })
+            .strict()
+            .nullable(),
+        })
+        .strict(),
+    )
+    .mutation(({ input }) => requireBootstrap().agentLabConfig.setDefaultImageModel(input.ref)),
   setAiImagePreference: procedure
     .input(
       z

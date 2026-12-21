@@ -31,17 +31,9 @@ function requireServices(): AccountServices {
 
 const groupIdSchema = z.string().regex(/^\d{1,20}$/, '群号无效');
 
-const imageModelRefSchema = z
-  .object({
-    providerId: z.string().trim().min(1),
-    model: z.string().trim().min(1),
-    useDefault: z.never().optional(),
-  })
-  .transform(({ providerId, model }) => ({ providerId, model }));
-
 const configPatchSchema = z.object({
   textProviderRef: agentLabModelSelectionSchema.nullable().optional(),
-  imageProviderRef: imageModelRefSchema.nullable().optional(),
+  imageProviderRef: agentLabModelSelectionSchema.nullable().optional(),
   comicStyle: z.enum(COMIC_STYLE_IDS).optional(),
   customStylePrompt: z.string().max(300).optional(),
 });
@@ -80,9 +72,9 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
       return false;
     }
   };
-  const imageAvailable = (ref: typeof config.imageProviderRef) => {
-    if (!ref) return false;
+  const imageAvailable = (ref: typeof config.imageProviderRef | null) => {
     try {
+      if (!ref) return false;
       boot.agentLabConfig.resolveEndpoint(ref, 'image');
       return true;
     } catch {
@@ -106,11 +98,14 @@ export const groupEventsFeatureProcedures = {
   getStatus: procedure.query(() => sharedGroupEventsStatus()),
 
   setConfig: procedure.input(configPatchSchema).mutation(async ({ input }) => {
-    const { textProviderRef, ...rest } = input;
+    const { textProviderRef, imageProviderRef, ...rest } = input;
     const patch = {
       ...rest,
       ...(textProviderRef !== undefined
         ? { textProviderRef: textProviderRef ?? { useDefault: true as const } }
+        : {}),
+      ...(imageProviderRef !== undefined
+        ? { imageProviderRef: imageProviderRef ?? { useDefault: true as const } }
         : {}),
     };
     const services = getAppContext().services;
