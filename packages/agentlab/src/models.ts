@@ -150,10 +150,15 @@ export async function fetchProviderModels(input: {
     if (metadataError) for (const model of unique) model.metadata!.error = metadataError;
     // 硅基流动的类型筛选声明用途；同模板下的自定义网关不能套用此契约。
     if (input.vendor === 'siliconflow' && new URL(url).hostname === 'api.siliconflow.cn') {
+      const queries = [
+        { capability: 'chat', subType: 'chat' },
+        { capability: 'embedding', subType: 'embedding' },
+        { capability: 'image', subType: 'text-to-image' },
+      ] as const;
       const groups = await Promise.all(
-        (['chat', 'embedding'] as const).map(async (capability) => {
+        queries.map(async ({ capability, subType }) => {
           const target = new URL(url);
-          target.searchParams.set('sub_type', capability);
+          target.searchParams.set('sub_type', subType);
           try {
             return {
               capability,

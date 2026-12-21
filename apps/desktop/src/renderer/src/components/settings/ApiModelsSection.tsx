@@ -5,9 +5,11 @@ import {
   DownloadCloud,
   FlaskConical,
   Image,
+  ImagePlus,
   Layers,
   Loader2,
   MessageSquare,
+  Play,
   Plus,
   Save,
   Sparkles,
@@ -47,6 +49,13 @@ import { DefaultApiModelRow } from './DefaultApiModelRow';
 import { DefaultVisionModelRow } from './AiImageSettings';
 import { ModelTokenDefaults } from './ModelTokenDefaults';
 import { AnimatedDisclosure } from '../AnimatedDisclosure';
+import { ConnectionTestStatus } from './ConnectionTestStatus';
+import {
+  connectionTestKey,
+  runConnectionTest,
+  useConnectionTestTasks,
+} from '../../lib/connectionTestTask';
+import { useToastApi } from '../Toast.shared';
 import '../../styles/provider-settings.css';
 
 type Capability = AgentLabModelCapability;
@@ -54,12 +63,8 @@ const CAPABILITIES: { value: Capability; label: string; Icon: LucideIcon }[] = [
   { value: 'chat', label: '聊天', Icon: MessageSquare },
   { value: 'vision', label: '视觉', Icon: Image },
   { value: 'embedding', label: '向量', Icon: Layers },
+  { value: 'image', label: '生图', Icon: ImagePlus },
 ];
-
-/** 生图模型已迁到独立的「生图模型」配置；仅排除纯 image 能力的模型，保留未声明能力的通用模型。 */
-function llmCapabilities(capabilities: readonly Capability[]): Capability[] {
-  return capabilities.filter((capability) => capability !== 'image');
-}
 
 function isImageOnlyModel(capabilities: readonly Capability[]): boolean {
   return capabilities.length > 0 && capabilities.every((capability) => capability === 'image');
@@ -359,6 +364,7 @@ function ModelThinkingEditor({
 export function ApiModelsSection(): ReactElement {
   const active = useTabActive();
   const dialog = useAppDialog();
+  const notificationToast = useToastApi();
   const utils = trpc.useUtils();
   const providers = trpc.bootstrap.listAgentLabProviders.useQuery(undefined, {
     enabled: active,
@@ -382,6 +388,10 @@ export function ApiModelsSection(): ReactElement {
   const [form, setForm] = useState<ModelForm>(() => emptyModelForm(''));
   const formRef = useRef(form);
   formRef.current = form;
+  const formHasImage = form.capabilities.includes('image');
+  const formIsImageOnly = isImageOnlyModel(form.capabilities);
+  const imageTestKey = connectionTestKey('image', `${form.providerId}:${form.id}`);
+  const testingImage = useConnectionTestTasks((state) => state.running.has(imageTestKey));
   const [probing, setProbing] = useState(false);
   const [importProvider, setImportProvider] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -442,7 +452,7 @@ export function ApiModelsSection(): ReactElement {
       providerId: item.providerId,
       id: item.id,
       label: item.label ?? '',
-      capabilities: llmCapabilities(item.capabilities as Capability[]),
+      capabilities: [...(item.capabilities as Capability[])],
       thinking: item.thinking,
       metadata: item.metadata,
       overrides: item.overrides,
@@ -519,12 +529,13 @@ export function ApiModelsSection(): ReactElement {
       });
       const fetched = list.find((item) => item.id === current.id.trim())?.metadata;
       if (!fetched || fetched.error) return;
-      const derived = deriveThinkingFromMetadata(fetched);
+      const nextCaps = CAPABILITIES.filter(
+        ({ value }) => fetched.capabilities[value] === 'supported',
+      ).map(({ value }) => value);
+      const derived = isImageOnlyModel(nextCaps) ? undefined : deriveThinkingFromMetadata(fetched);
       update({
         metadata: fetched,
-        capabilities: CAPABILITIES.filter(
-          ({ value }) => fetched.capabilities[value] === 'supported',
-        ).map(({ value }) => value),
+        capabilities: nextCaps,
         ...(current.thinking || !derived
           ? {}
           : { thinking: thinkingForMode(fetched, derived.mode) }),
@@ -540,18 +551,20 @@ export function ApiModelsSection(): ReactElement {
       if (!current.providerId)
         throw new Error('请先选择服务商；没有服务商时请先到「API 供应商」页添加。');
       if (!current.id.trim()) throw new Error('请填写模型 ID。');
-      const request = requestOverrides(current);
+      const capabilities = CAPABILITIES.filter(({ value }) =>
+        current.capabilities.includes(value),
+      ).map(({ value }) => value);
+      const imageOnly = isImageOnlyModel(capabilities);
+      const request = imageOnly ? undefined : requestOverrides(current);
       await saveModel.mutateAsync({
         providerId: current.providerId,
         id: current.id.trim(),
         label: current.label.trim() || undefined,
-        capabilities: CAPABILITIES.filter(({ value }) => current.capabilities.includes(value)).map(
-          ({ value }) => value,
-        ),
-        thinking: current.thinking,
+        capabilities,
+        thinking: imageOnly ? undefined : current.thinking,
         metadata: current.metadata,
         overrides:
-          current.overrides || current.requestTokenDrafts
+          !imageOnly && (current.overrides || current.requestTokenDrafts)
             ? { ...current.overrides, request }
             : undefined,
       });
@@ -563,6 +576,8 @@ export function ApiModelsSection(): ReactElement {
       await utils.bootstrap.getDefaultVisionModel.invalidate();
       await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
       await utils.account.intentSense.getStatus.invalidate();
+      await utils.settings?.groupEvents?.getStatus.invalidate();
+      await utils.account.groupEvents?.getStatus.invalidate();
       dialog.success('已保存', `模型「${current.id.trim()}」配置已更新`);
     } catch (error) {
       dialog.error('保存模型失败', error instanceof Error ? error.message : String(error));
@@ -587,10 +602,49 @@ export function ApiModelsSection(): ReactElement {
       await utils.bootstrap.getDefaultVisionModel.invalidate();
       await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
       await utils.account.intentSense.getStatus.invalidate();
+      await utils.settings?.groupEvents?.getStatus.invalidate();
+      await utils.account.groupEvents?.getStatus.invalidate();
       dialog.success('已删除', `模型「${current.id}」已移除`);
     } catch (error) {
       dialog.error('删除模型失败', error instanceof Error ? error.message : String(error));
     }
+  }
+
+  function onTestImage(): void {
+    const current = formRef.current;
+    const provider = providerById.get(current.providerId);
+    if (!provider) {
+      notificationToast.push({
+        tone: 'warning',
+        durationKind: 'success',
+        title: '无法测试',
+        detail: '请先选择所属服务商。',
+      });
+      return;
+    }
+    const modelId = current.id.trim();
+    if (!modelId) {
+      notificationToast.push({
+        tone: 'warning',
+        durationKind: 'success',
+        title: '无法测试',
+        detail: '请先填写模型 ID。',
+      });
+      return;
+    }
+    const label = `${provider.name || '生图'} · ${modelId}`;
+    void runConnectionTest(imageTestKey, label, async () => {
+      const res = await client.bootstrap.testAgentLabProvider.mutate({
+        baseUrl: provider.baseUrl,
+        apiKey: provider.apiKey,
+        model: modelId,
+        capability: 'image',
+        providerId: provider.id,
+        providerName: provider.name,
+      });
+      if (!res.ok) throw new Error(res.error ?? '未知错误');
+      return { detail: '生图接口可用。' };
+    });
   }
 
   /** 按指定服务商拉取 /models，列出可导入模型（跳过已存在）。 */
@@ -618,10 +672,9 @@ export function ApiModelsSection(): ReactElement {
       );
       const now = Date.now();
       const candidates: AgentLabModelConfig[] = list
-        .filter((m) => !existing.has(m.id) && !isImageOnlyModel(m.capabilities))
+        .filter((m) => !existing.has(m.id))
         .map((m) => ({
           ...m,
-          capabilities: llmCapabilities(m.capabilities),
           providerId: provider.id,
           createdAt: now,
           updatedAt: now,
@@ -666,12 +719,14 @@ export function ApiModelsSection(): ReactElement {
     setImporting(true);
     try {
       for (const item of selected) {
-        const derived = deriveThinkingFromMetadata(item.metadata);
+        const derived = isImageOnlyModel(item.capabilities)
+          ? undefined
+          : deriveThinkingFromMetadata(item.metadata);
         await saveModel.mutateAsync({
           providerId: item.providerId,
           id: item.id,
           label: item.label,
-          capabilities: llmCapabilities(item.capabilities),
+          capabilities: item.capabilities,
           metadata: item.metadata,
           thinking: derived ? thinkingForMode(item.metadata, derived.mode) : undefined,
         });
@@ -681,6 +736,8 @@ export function ApiModelsSection(): ReactElement {
       await utils.bootstrap.getAgentLabDefaultModel.invalidate();
       await utils.bootstrap.getDefaultVisionModel.invalidate();
       await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
+      await utils.settings?.groupEvents?.getStatus.invalidate();
+      await utils.account.groupEvents?.getStatus.invalidate();
       dialog.success('已导入', `已添加 ${selected.length} 个模型`);
     } catch (error) {
       await utils.bootstrap.listAgentLabModels.invalidate();
@@ -691,12 +748,10 @@ export function ApiModelsSection(): ReactElement {
   }
 
   const grouped = useMemo(() => {
-    const list = (models.data ?? []).filter((model) => !isImageOnlyModel(model.capabilities));
+    const list = models.data ?? [];
     return (providers.data ?? []).map((provider) => ({
       provider,
-      items: list
-        .filter((model) => model.providerId === provider.id)
-        .map((model) => ({ ...model, capabilities: llmCapabilities(model.capabilities) })),
+      items: list.filter((model) => model.providerId === provider.id),
     }));
   }, [models.data, providers.data]);
 
@@ -923,7 +978,9 @@ export function ApiModelsSection(): ReactElement {
                       <CheckPillGroup
                         options={filteredFetchedModels.map((model) => ({
                           value: model.id,
-                          label: model.id,
+                          label: model.capabilities.includes('image')
+                            ? `${model.id}（生图）`
+                            : model.id,
                         }))}
                         selected={checkedModelIds}
                         onChange={setCheckedModelIds}
@@ -1022,7 +1079,9 @@ export function ApiModelsSection(): ReactElement {
                     disabled={Boolean(editingKey)}
                     onChange={(e) => update({ id: e.target.value })}
                     onBlur={() => void inspectCurrentModel()}
-                    placeholder="如 deepseek-ai/DeepSeek-V3"
+                    placeholder={
+                      formIsImageOnly ? '如 Kwai-Kolors/Kolors' : '如 deepseek-ai/DeepSeek-V3'
+                    }
                   />
                 }
               />
@@ -1067,35 +1126,48 @@ export function ApiModelsSection(): ReactElement {
                 }
               />
 
-              <ModelThinkingEditor
-                model={form}
-                update={update}
-                onProbe={() => void probeThinking()}
-                probing={probing}
-              />
+              {formHasImage ? (
+                <>
+                  <div className="weq-set-row-desc">
+                    生图仅支持 OpenAI 兼容图片生成接口（/images/generations），默认不参与自动探测。
+                  </div>
+                  <ConnectionTestStatus testKey={imageTestKey} />
+                </>
+              ) : null}
 
-              <button
-                type="button"
-                className="weq-provider-model-summary"
-                aria-expanded={expandedRows.has(form.rowKey)}
-                onClick={() =>
-                  setExpandedRows((current) => {
-                    const next = new Set(current);
-                    if (!next.delete(form.rowKey)) next.add(form.rowKey);
-                    return next;
-                  })
-                }
-              >
-                <ChevronDown size={13} aria-hidden />
-                <span className="weq-provider-model-summary-title">请求参数</span>
-              </button>
-              <AnimatedDisclosure
-                id={`model-request-${form.rowKey}`}
-                open={expandedRows.has(form.rowKey)}
-                keepMounted
-              >
-                <ModelRequestFields model={form} update={update} />
-              </AnimatedDisclosure>
+              {formIsImageOnly ? null : (
+                <>
+                  <ModelThinkingEditor
+                    model={form}
+                    update={update}
+                    onProbe={() => void probeThinking()}
+                    probing={probing}
+                  />
+
+                  <button
+                    type="button"
+                    className="weq-provider-model-summary"
+                    aria-expanded={expandedRows.has(form.rowKey)}
+                    onClick={() =>
+                      setExpandedRows((current) => {
+                        const next = new Set(current);
+                        if (!next.delete(form.rowKey)) next.add(form.rowKey);
+                        return next;
+                      })
+                    }
+                  >
+                    <ChevronDown size={13} aria-hidden />
+                    <span className="weq-provider-model-summary-title">请求参数</span>
+                  </button>
+                  <AnimatedDisclosure
+                    id={`model-request-${form.rowKey}`}
+                    open={expandedRows.has(form.rowKey)}
+                    keepMounted
+                  >
+                    <ModelRequestFields model={form} update={update} />
+                  </AnimatedDisclosure>
+                </>
+              )}
             </fieldset>
 
             <div className="weq-provider-modal-actions">
@@ -1107,6 +1179,17 @@ export function ApiModelsSection(): ReactElement {
                 <Save size={14} />
                 保存模型
               </button>
+              {formHasImage ? (
+                <button
+                  type="button"
+                  className="weq-set-btn weq-set-btn-soft"
+                  onClick={onTestImage}
+                  disabled={testingImage}
+                >
+                  {testingImage ? <Loader2 size={14} className="weq-spin" /> : <Play size={14} />}
+                  {testingImage ? '测试中…' : '测试生图'}
+                </button>
+              ) : null}
               {editingKey ? (
                 <button
                   data-danger="outline"

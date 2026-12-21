@@ -389,7 +389,13 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   field('call-trace', 'udpTrace', 'call-udp-trace', '记录 UDP 流量', 'runtime'),
   field('api-default', 'model', 'llm-default-model', '默认聊天模型', 'runtime'),
   field('api-default', 'vision-model', 'llm-default-vision-model', '默认视觉模型', 'runtime'),
-  field('api-default', 'vision-effort', 'llm-default-vision-effort', '图片解读思考强度', 'runtime'),
+  field(
+    'vision-analysis',
+    'vision-effort',
+    'llm-default-vision-effort',
+    '图片解读思考强度',
+    'runtime',
+  ),
   field('api-default', 'embedding-model', 'llm-default-embedding-model', '默认向量模型', 'runtime'),
   field('api-default', 'context-window', 'llm-default-context-window', '默认上下文窗口', 'runtime'),
   field('api-default', 'max-output', 'llm-default-max-output', '默认最大输出', 'runtime'),
@@ -402,7 +408,7 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
   ),
   field(
     'group-events-model',
-    'imageProviderId',
+    'imageProviderRef',
     'group-events-image-model',
     '群聊事件生图模型',
     'runtime',

@@ -408,7 +408,6 @@ export class WeqBackupService {
           DEFAULT_APP_SETTINGS.agentLab.defaultContextWindowTokens ||
         api.agentLab.defaultMaxOutputTokens !==
           DEFAULT_APP_SETTINGS.agentLab.defaultMaxOutputTokens ||
-        api.imageProviders.length > 0 ||
         api.ttsProviders.length > 0 ||
         api.mcp.enabled ||
         Boolean(api.mcp.token) ||

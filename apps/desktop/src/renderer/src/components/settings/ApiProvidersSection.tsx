@@ -82,7 +82,14 @@ export function ApiProvidersSection(): ReactElement {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<ProviderForm>(emptyForm);
   const providerModels = (models.data ?? []).filter((m) => m.providerId === form.id);
-  const model = providerModels.find((m) => m.capabilities.includes('chat')) ?? providerModels[0];
+  const nonImageModels = providerModels.filter(
+    (m) => !(m.capabilities.length > 0 && m.capabilities.every((cap) => cap === 'image')),
+  );
+  const model =
+    nonImageModels.find((m) => m.capabilities.includes('chat')) ??
+    nonImageModels.find((m) => m.capabilities.includes('vision')) ??
+    nonImageModels[0];
+  const hasOnlyImageModels = providerModels.length > 0 && nonImageModels.length === 0;
   const testKey = connectionTestKey('llm', form.id);
   const testing = useConnectionTestTasks((state) => state.running.has(testKey));
   const guard = useDraftClose(
@@ -187,6 +194,8 @@ export function ApiProvidersSection(): ReactElement {
       await utils.bootstrap.getDefaultVisionModel.invalidate();
       await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
       await utils.account.intentSense.getStatus.invalidate();
+      await utils.settings?.groupEvents?.getStatus.invalidate();
+      await utils.account.groupEvents?.getStatus.invalidate();
       dialog.success('已保存', `服务商「${form.name.trim() || id}」配置已更新`);
     } catch (error) {
       dialog.error('保存服务商失败', error instanceof Error ? error.message : String(error));
@@ -214,6 +223,8 @@ export function ApiProvidersSection(): ReactElement {
       await utils.bootstrap.getDefaultVisionModel.invalidate();
       await utils.bootstrap.getDefaultEmbeddingModel.invalidate();
       await utils.account.intentSense.getStatus.invalidate();
+      await utils.settings?.groupEvents?.getStatus.invalidate();
+      await utils.account.groupEvents?.getStatus.invalidate();
       dialog.success('已删除', `服务商「${removed}」及其模型已移除`);
     } catch (error) {
       dialog.error('删除服务商失败', error instanceof Error ? error.message : String(error));
@@ -460,9 +471,11 @@ export function ApiProvidersSection(): ReactElement {
                 <div className="weq-set-row-desc" role="status">
                   {models.isLoading
                     ? '正在读取模型…'
-                    : selectedId
-                      ? '请先在「API 模型」页为此服务商添加模型，再测试连通性。'
-                      : '保存服务商后，在「API 模型」页添加模型即可测试连通性。'}
+                    : hasOnlyImageModels
+                      ? '此服务商当前仅包含生图模型；请在「API 模型」页编辑对应模型并手动「测试生图」。'
+                      : selectedId
+                        ? '请先在「API 模型」页为此服务商添加模型，再测试连通性。'
+                        : '保存服务商后，在「API 模型」页添加模型即可测试连通性。'}
                 </div>
               )}
             </fieldset>

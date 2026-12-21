@@ -10,7 +10,6 @@ import { OperationError } from '@weq/service';
 import {
   COMIC_STYLE_IDS,
   normalizeGroupEventsConfig,
-  resolveImageProviderEndpoint,
   type GroupEventsStatus,
   type GroupEventsJobSnapshot,
 } from '@weq/service';
@@ -32,9 +31,17 @@ function requireServices(): AccountServices {
 
 const groupIdSchema = z.string().regex(/^\d{1,20}$/, '群号无效');
 
+const imageModelRefSchema = z
+  .object({
+    providerId: z.string().trim().min(1),
+    model: z.string().trim().min(1),
+    useDefault: z.never().optional(),
+  })
+  .transform(({ providerId, model }) => ({ providerId, model }));
+
 const configPatchSchema = z.object({
   textProviderRef: agentLabModelSelectionSchema.nullable().optional(),
-  imageProviderId: z.string().min(1).nullable().optional(),
+  imageProviderRef: imageModelRefSchema.nullable().optional(),
   comicStyle: z.enum(COMIC_STYLE_IDS).optional(),
   customStylePrompt: z.string().max(300).optional(),
 });
@@ -73,14 +80,10 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
       return false;
     }
   };
-  const imageAvailable = (providerId: string | null) => {
-    if (!providerId) return false;
-    const provider = boot.userConfig
-      .getSettings()
-      .imageProviders.find((item) => item.id === providerId);
-    if (!provider) return false;
+  const imageAvailable = (ref: typeof config.imageProviderRef) => {
+    if (!ref) return false;
     try {
-      resolveImageProviderEndpoint(provider);
+      boot.agentLabConfig.resolveEndpoint(ref, 'image');
       return true;
     } catch {
       return false;
@@ -88,12 +91,12 @@ export function sharedGroupEventsStatus(): GroupEventsStatus {
   };
   return {
     textProviderRef: config.textProviderRef,
-    imageProviderId: config.imageProviderId,
+    imageProviderRef: config.imageProviderRef,
     comicStyle: config.comicStyle,
     customStylePrompt: config.customStylePrompt,
     groupOverrides: {},
     textConfigured: available(config.textProviderRef),
-    imageConfigured: imageAvailable(config.imageProviderId),
+    imageConfigured: imageAvailable(config.imageProviderRef),
     comicDefaultAnonymous: boot.userConfig.getSettings().aiPrivacy.comicDefaultAnonymous,
   };
 }

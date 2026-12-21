@@ -4,8 +4,8 @@
  * 与图片理解（视觉模型 chat 多模态输入）区分：这里只发送文本提示词，不发送任何图片。
  * 首批仅支持返回 `b64_json` 或 `url` 的 OpenAI 兼容接口；生成图片按 MIME 限制为 png / jpeg / webp。
  *
- * 生图模型与 LLM 服务商分开配置（类似 TTS 服务商）：存在全局
- * AppSettings.imageProviders，设置页与 TTS 语音合成放在同一区域。
+ * 生图模型统一存放在 AgentLab 的服务商/模型（agentLab.providers / agentLab.models，
+ * 能力包含 `image`）中，本模块保留 /images/generations 调用及旧版独立 `imageProviders` 迁移辅助。
  */
 import { networkFetch } from '@weq/network';
 import { requestApiJson } from './api_usage';

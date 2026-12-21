@@ -104,7 +104,6 @@ import { VipBadgeService } from '../vip_badge';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { loadNativeSafe, readNativeBuildInfo, type NativeBuildInfo } from '@weq/native';
-import { resolveImageProviderEndpoint } from '@weq/agentlab';
 import {
   AnnualReportIndexDb,
   GroupNotifyStatus,
@@ -2398,21 +2397,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             scope: u.feature ?? 'other',
           }),
       });
-      const resolveImageEndpoint = (providerId: string) => {
-        const provider = userConfig
-          .getSettings()
-          .imageProviders.find((item) => item.id === providerId);
-        if (!provider) throw new Error(`生图服务商不存在：${providerId}`);
-        return {
-          ...resolveImageProviderEndpoint(provider),
-          onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
-            tokenUsage.record({
-              ...u,
-              ts: u.startedAt ?? Date.now(),
-              scope: u.feature ?? 'other',
-            }),
-        };
-      };
       // 删除记录：哪些消息是 WeQ 删的 + 原始 40011/40012（恢复用），按账号落盘。
       const deletedMsgs = new DeletedMsgStore(
         join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
@@ -3145,7 +3129,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               ['groupOverrides'],
             ),
             resolveEndpoint: resolveAgentEndpoint,
-            resolveImageEndpoint,
             gapHistory,
             getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },
@@ -3745,21 +3728,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             scope: u.feature ?? 'other',
           }),
       });
-      const resolveImageEndpoint = (providerId: string) => {
-        const provider = userConfig
-          .getSettings()
-          .imageProviders.find((item) => item.id === providerId);
-        if (!provider) throw new Error(`生图服务商不存在：${providerId}`);
-        return {
-          ...resolveImageProviderEndpoint(provider),
-          onUsage: (u: import('@weq/agentlab').AgentLabUsage) =>
-            tokenUsage.record({
-              ...u,
-              ts: u.startedAt ?? Date.now(),
-              scope: u.feature ?? 'other',
-            }),
-        };
-      };
       // 删除记录：与在线会话同一份存储（按 exportConfigId 落盘），静态账号也可删/恢复。
       const deletedMsgs = new DeletedMsgStore(
         join(userConfig.cacheDir(join('deleted', exportConfigId)), 'deleted.json'),
@@ -4242,7 +4210,6 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               ['groupOverrides'],
             ),
             resolveEndpoint: resolveAgentEndpoint,
-            resolveImageEndpoint,
             gapHistory,
             getAiPrivacy: () => userConfig.getSettings().aiPrivacy,
           },

@@ -568,4 +568,116 @@ describe('多 provider 持久化与调用隔离', () => {
       levels: ['low', 'high'],
     });
   });
+
+  it('旧版独立 imageProviders 在读取时并回 providers/models 并映射 groupEvents.imageProviderId', () => {
+    const f = fixture();
+    f.config.write({
+      settings: {
+        agentLab: {
+          providers: [
+            {
+              id: 'sf',
+              name: 'SiliconFlow',
+              vendor: 'siliconflow',
+              baseUrl: 'https://api.siliconflow.cn/v1',
+              apiKey: 'k-shared',
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+          models: [
+            {
+              id: 'chat-m',
+              providerId: 'sf',
+              capabilities: ['chat'],
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+          defaultModel: null,
+          defaultVisionModel: null,
+          defaultEmbeddingModel: null,
+          defaultVisionReasoningEffort: 'off',
+          defaultContextWindowTokens: 128_000,
+          defaultMaxOutputTokens: 32_000,
+        },
+        imageProviders: [
+          {
+            id: 'img-same',
+            name: 'Kolors',
+            vendor: 'siliconflow',
+            baseUrl: 'https://api.siliconflow.cn/v1/images/generations',
+            apiKey: 'k-shared',
+            model: 'Kwai-Kolors/Kolors',
+            createdAt: 2,
+            updatedAt: 2,
+          },
+          {
+            id: 'img-other',
+            name: 'CustomImg',
+            vendor: 'openai-compatible',
+            baseUrl: 'https://img.example.invalid/v1',
+            apiKey: 'k-img',
+            model: 'draw-1',
+            createdAt: 3,
+            updatedAt: 3,
+          },
+        ],
+        sharedPreferences: {
+          groupEvents: {
+            imageProviderId: 'img-same',
+            comicStyle: 'classic',
+          },
+        },
+      } as never,
+    });
+    const service = f.service;
+    expect(
+      service
+        .listProviders()
+        .map((item) => item.id)
+        .sort(),
+    ).toEqual(['img-other', 'sf']);
+    const rawSettings = f.config.read().settings as Record<string, unknown>;
+    expect(Object.hasOwn(rawSettings, 'imageProviders')).toBe(false);
+    const kolors = service.getModel('sf', 'Kwai-Kolors/Kolors');
+    expect(kolors?.capabilities).toEqual(['image']);
+    const draw = service.getModel('img-other', 'draw-1');
+    expect(draw?.capabilities).toEqual(['image']);
+    expect(f.config.getSharedPreference('groupEvents')).toEqual({
+      comicStyle: 'classic',
+      imageProviderRef: { providerId: 'sf', model: 'Kwai-Kolors/Kolors' },
+    });
+    // 再次读取保持幂等
+    expect(f.reload().listProviders()).toHaveLength(2);
+    const imageEndpoint = service.resolveEndpoint(
+      { providerId: 'sf', model: 'Kwai-Kolors/Kolors' },
+      'image',
+    );
+    expect(imageEndpoint.kind).toBe('image');
+    expect(imageEndpoint.baseUrl).toBe('https://api.siliconflow.cn/v1');
+    expect(imageEndpoint.requestProperties?.contextWindowTokens).toBeUndefined();
+    expect(imageEndpoint.requestProperties?.maxOutputTokens).toBeUndefined();
+  });
+
+  it('resolveVisionEndpoint 保留显式 off 档位，避免下游回退成 lowest', () => {
+    const f = fixture();
+    const service = f.reload();
+    service.saveProvider({
+      id: 'v1',
+      name: 'Vision',
+      vendor: 'openai-compatible',
+      baseUrl: 'https://vision.invalid/v1',
+      apiKey: 'k',
+    });
+    service.saveModel({
+      providerId: 'v1',
+      id: 'vl',
+      capabilities: ['chat', 'vision'],
+      thinking: { mode: 'reasoning_effort', levels: ['off', 'low', 'high'] },
+    });
+    service.setDefaultVisionModel({ providerId: 'v1', model: 'vl' });
+    service.setDefaultVisionReasoningEffort('off');
+    expect(service.resolveVisionEndpoint()?.reasoningEffort).toBe('off');
+  });
 });

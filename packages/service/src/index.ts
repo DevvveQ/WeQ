@@ -1490,6 +1490,7 @@ export {
   resolveImageProviderEndpoint,
   validateImageProviderConfig,
   requestImageGeneration,
+  migrateLegacyImageProviders,
 } from '@weq/agentlab';
 export type {
   ImageProviderVendor,

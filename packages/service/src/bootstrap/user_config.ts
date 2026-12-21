@@ -67,15 +67,12 @@ import type {
   AgentLabModelConfig,
   AgentLabModelRef,
   AgentLabProviderConfig,
-  ImageProviderConfig,
   TtsProviderConfig,
 } from '@weq/agentlab';
 import {
-  legacyImageProviderId,
   migrateLegacyAgentLab,
+  migrateLegacyImageProviders,
   normalizeImagePreferences,
-  normalizeImageProviderVendor,
-  normalizeImageProviders,
   type AiImagePreferences,
 } from '@weq/agentlab';
 import {
@@ -1069,8 +1066,6 @@ export interface AppSettings {
   oneBotByUin: Record<string, OneBotConfig>;
   weqAssistant: WeqAssistantConfig;
   agentLab: AgentLabSettings;
-  /** 生图服务商与模型配置（独立于 LLM，设置页与 TTS 放在一起）。 */
-  imageProviders: ImageProviderConfig[];
   aiImages: AiImagePreferences;
   /** 点击关闭按钮时的行为。默认 'tray'（最小化到托盘，后台服务继续运行）。 */
   windowCloseBehavior: WindowCloseBehavior;
@@ -1475,7 +1470,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     defaultContextWindowTokens: DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS,
     defaultMaxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
   },
-  imageProviders: [],
   aiImages: normalizeImagePreferences(null),
   windowCloseBehavior: 'tray',
   windowsStyleControls: false,
@@ -2359,47 +2353,50 @@ export class UserConfigService {
       this.write({ settings: { ...(s ?? {}), agentLab: nextAgentLab } as UserConfig['settings'] });
       return this.settingsSnapshot();
     }
-    // 旧版把生图模型混在 agentLab.models 里（capability 含 image）：迁移为独立生图服务商配置。
-    if (s && !Object.hasOwn(s, 'imageProviders')) {
+    // 旧版把生图模型单独存在 imageProviders：幂等并回 agentLab.providers / models，
+    // 复用相同 (baseUrl, apiKey) 的服务商，并转换 sharedPreferences.groupEvents.imageProviderId。
+    if (s && Object.hasOwn(s, 'imageProviders')) {
+      const { imageProviders: legacyImageProviders, ...restSettings } =
+        s as UserConfig['settings'] & {
+          imageProviders?: unknown;
+        };
       const normalized = normalizeAgentLabSettings(s.agentLab);
-      const imageModels = normalized.models.filter((model) => model.capabilities.includes('image'));
-      if (imageModels.length > 0) {
-        const providersById = new Map(
-          normalized.providers.map((provider) => [provider.id, provider]),
-        );
-        const imageProviders: ImageProviderConfig[] = [];
-        for (const model of imageModels) {
-          const provider = providersById.get(model.providerId);
-          if (!provider) continue;
-          imageProviders.push({
-            id: legacyImageProviderId(model.providerId, model.id),
-            name: `${provider.name} · ${model.label || model.id}`,
-            vendor: normalizeImageProviderVendor(provider.vendor),
-            baseUrl: provider.baseUrl,
-            apiKey: provider.apiKey,
-            model: model.id,
-            createdAt: model.createdAt,
-            updatedAt: model.updatedAt,
-          });
-        }
-        const models = normalized.models.flatMap((model) => {
-          if (!model.capabilities.includes('image')) return [model];
-          const capabilities = model.capabilities.filter((capability) => capability !== 'image');
-          return capabilities.length > 0 ? [{ ...model, capabilities }] : [];
-        });
-        this.write({
-          settings: {
-            ...s,
-            agentLab: {
-              ...(s.agentLab as Record<string, unknown> | undefined),
-              providers: normalized.providers,
-              models,
-            },
-            imageProviders,
-          } as UserConfig['settings'],
-        });
-        return this.settingsSnapshot();
+      const migrated = migrateLegacyImageProviders({
+        providers: normalized.providers,
+        models: normalized.models,
+        imageProviders: legacyImageProviders,
+      });
+      const nextSettings: Record<string, unknown> = { ...restSettings };
+      if (migrated.migratedCount > 0) {
+        nextSettings.agentLab = {
+          ...(s.agentLab as Record<string, unknown> | undefined),
+          providers: migrated.providers,
+          models: migrated.models,
+        };
       }
+      const rawShared = s.sharedPreferences;
+      const rawGroupEvents = rawShared?.groupEvents as
+        | (Record<string, unknown> & { imageProviderId?: unknown; imageProviderRef?: unknown })
+        | undefined;
+      if (
+        rawGroupEvents &&
+        typeof rawGroupEvents.imageProviderId === 'string' &&
+        rawGroupEvents.imageProviderId.trim()
+      ) {
+        const mappedRef = migrated.refByLegacyId.get(rawGroupEvents.imageProviderId.trim());
+        const { imageProviderId: _legacyId, ...restGroupEvents } = rawGroupEvents;
+        nextSettings.sharedPreferences = {
+          ...rawShared,
+          groupEvents: {
+            ...restGroupEvents,
+            ...(mappedRef && rawGroupEvents.imageProviderRef == null
+              ? { imageProviderRef: mappedRef }
+              : {}),
+          },
+        };
+      }
+      this.write({ settings: nextSettings as UserConfig['settings'] });
+      return this.settingsSnapshot();
     }
     const resources = localModelResources(s);
     // 只补资源引用，不重写原始 provider / 密钥和未知旧字段；不搬动任何模型文件。
@@ -2623,7 +2620,6 @@ export class UserConfigService {
             : (modelTokenCount(s?.agentLab?.defaultMaxOutputTokens) ??
               d.agentLab.defaultMaxOutputTokens),
       },
-      imageProviders: normalizeImageProviders(s?.imageProviders),
       aiImages: normalizeImagePreferences(s?.aiImages),
     };
     this.settingsCache = { source: s, value };
@@ -2944,10 +2940,6 @@ export class UserConfigService {
             : (modelTokenCount(patch.agentLab?.defaultMaxOutputTokens) ??
               current.agentLab.defaultMaxOutputTokens),
       },
-      imageProviders:
-        patch.imageProviders !== undefined
-          ? normalizeImageProviders(patch.imageProviders)
-          : current.imageProviders,
       aiImages: normalizeImagePreferences({ ...current.aiImages, ...patch.aiImages }),
     };
     const stored: DeepPartial<AppSettings> = { ...next };
@@ -2985,7 +2977,6 @@ export class UserConfigService {
       mcpEnabled: next.mcp.enabled,
       mcpPort: next.mcp.port,
       agentLabProviderCount: next.agentLab.providers.length,
-      imageProviderCount: next.imageProviders.length,
       externalRkeyServerCount: next.externalRkey.servers.length,
       ssePushServerCount: next.ssePush.servers.length,
       ssePushEnabled: next.ssePush.enabledServerId !== null,
