@@ -161,9 +161,15 @@ async function run() {
     await assertDismissed(entryDock);
 
     const important = newest - 10;
-    await page.goto(`${base}&unread-from=${seq}&important-seqs=${important},${newest}`);
-    const mentionDock = page.getByTitle('下一条：有人@我', { exact: true });
-    const replyDock = page.getByTitle('下一条：有人回复我', { exact: true });
+    const highlighted = `${base}&unread-from=${seq}&important-seqs=${important},${newest}`;
+    // 退场动画的副本仍带有 title，只检查可交互的按钮。
+    const buttons = page.getByRole('button');
+    const mentionDock = buttons.and(page.getByTitle('下一条：有人@我', { exact: true }));
+    const replyDock = buttons.and(page.getByTitle('下一条：有人回复我', { exact: true }));
+    await page.goto(highlighted);
+    await dock.waitFor();
+    assert.equal((await mentionDock.count()) + (await replyDock.count()), 0);
+    await page.goto(`${highlighted}&group`);
     await waitForViewport(newest, true);
     await waitForViewport(important, false);
     await mentionDock.waitFor();

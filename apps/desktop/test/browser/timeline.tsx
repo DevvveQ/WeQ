@@ -46,9 +46,11 @@ if (motionUnreadSeq)
     false,
   );
 const unreadFrom = Number(params.get('unread-from'));
+const group = params.has('reactions') || params.has('group');
 const unreadDock =
   unreadFrom > 1000
     ? buildUnreadDock({
+        conversationType: group ? 'group' : 'direct',
         readSeq: unreadFrom - 1,
         unread: 1001 + entryCount - unreadFrom,
         highlights: (params.get('important-seqs')?.split(',') ?? []).map((msgSeq, index) => ({
@@ -132,7 +134,7 @@ if (reactions) {
     },
   }));
 }
-const conversation = reactions
+const conversation = group
   ? demo.conversations.find((row) => row.type === 'group')!
   : {
       ...demo.conversations.find((row) => row.type === 'direct')!,

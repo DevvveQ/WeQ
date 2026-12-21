@@ -171,6 +171,7 @@ function bySeqDesc(a: UnreadDockStop, b: UnreadDockStop): number {
  * @param unread      打开会话时的未读总数（recent_contact 40003 − 41002）
  */
 export function buildUnreadDock(input: {
+  conversationType: 'direct' | 'group';
   highlights: ConversationHighlight[] | null | undefined;
   readSeq?: string | number | null;
   unread: number;
@@ -182,7 +183,9 @@ export function buildUnreadDock(input: {
   const firstUnread = read + 1n;
   // 同一 seq 命中多个类别时只保留一个跳转点（跳一次就够）。
   const bySeq = new Map<string, UnreadDockStop>();
-  for (const highlight of input.highlights ?? []) {
+  // 与重要消息索引一致，私聊高亮只用于列表和通知，不生成跳转点。
+  const highlights = input.conversationType === 'group' ? input.highlights : null;
+  for (const highlight of highlights ?? []) {
     const seq = highlight.msgSeq;
     if (!seq) continue;
     // 同一 seq 命中多个类别时保留先到的那个（跳一次就够）。若其中有群提醒词，

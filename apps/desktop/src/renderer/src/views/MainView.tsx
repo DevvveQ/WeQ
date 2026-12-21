@@ -7116,7 +7116,8 @@ function MainWorkspace(): ReactElement {
       }
 
       const dock = buildUnreadDock({
-        highlights: info?.highlights ?? null,
+        conversationType: conv.type,
+        highlights: info.highlights,
         readSeq,
         unread,
       });
