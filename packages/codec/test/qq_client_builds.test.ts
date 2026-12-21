@@ -7,6 +7,8 @@ import {
   lookupQqClientBuild,
   mergeQqClientBuildCatalog,
   parseQqClientBuildCatalog,
+  parseQqDecoderBuilds,
+  QQ_CLIENT_BUILDS_UPSTREAM_URL,
 } from '../src/qq_client_builds';
 
 describe('QQ 发送端构建表', () => {
@@ -52,6 +54,33 @@ describe('QQ 发送端构建表', () => {
     });
     expect(classifyQqMessageSource(9999, undefined).kind).toBe('unknown');
   });
+  it('公开上游独立更新，WeQ 数据不可用时仍能取新 ID', async () => {
+    const raw = {
+      '537999999': [
+        {
+          platform: 'iOS',
+          version: '9.5.0.123',
+          arch: 'Pad',
+          channel: 'AppStore',
+          source_url: 'https://example.com/?token=not-stored',
+        },
+      ],
+    };
+    const catalog = parseQqDecoderBuilds(raw);
+    expect(catalog.entries['537999999']).toMatchObject({
+      platform: 'ios',
+      versions: ['9.5.0.123'],
+      forms: ['pad'],
+      channels: ['AppStore'],
+    });
+    expect(JSON.stringify(catalog)).not.toContain('token=');
+    const result = await fetchQqClientBuildCatalog(async (url) =>
+      url === QQ_CLIENT_BUILDS_UPSTREAM_URL
+        ? new Response(JSON.stringify(raw))
+        : new Response('', { status: 503 }),
+    );
+    expect(result.entries['537999999']?.platform).toBe('ios');
+  });
   it('按需刷新只请求一次，失败保留本地且不阻塞查表', async () => {
     let calls = 0,
       time = 0;
@@ -66,13 +95,13 @@ describe('QQ 发送端构建表', () => {
     expect(resolver.lookup(537401671)?.platform).toBe('ios');
     expect(resolver.lookup(537401671)?.platform).toBe('ios');
     await resolver.refresh();
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
     time = 999;
     await resolver.refresh();
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
     time = 1000;
     await resolver.refresh();
-    expect(calls).toBe(2);
+    expect(calls).toBe(4);
     expect(resolver.lookup(537401671)?.platform).toBe('ios');
   });
   it('远端增量合并保留本地基线，拒绝坏数据与跨平台冲突', async () => {

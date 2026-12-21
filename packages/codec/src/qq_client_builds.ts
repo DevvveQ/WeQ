@@ -20,6 +20,8 @@ export type QqClientBuildCatalog = {
 /** 公开数据与安装包里的备份并存；只在用户实际使用设备辨识时按需刷新。 */
 export const QQ_CLIENT_BUILDS_URL =
   'https://raw.githubusercontent.com/DevvveQ/WeQ/dev/packages/codec/src/qq_client_builds.json';
+export const QQ_CLIENT_BUILDS_UPSTREAM_URL =
+  'https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/qq_subid_map.json';
 const platforms = new Set<string>(['windows', 'macos', 'linux', 'android', 'ios', 'harmonyos']);
 const versionPattern = /^\d+\.\d+\.\d+(?:[.-]\d+)?$/;
 
@@ -128,16 +130,91 @@ export function mergeQqClientBuildCatalog(
   };
 }
 
+/** 公开上游独立每天更新；只导入事实，不保存上游带签名的下载地址。 */
+export function parseQqDecoderBuilds(value: unknown): QqClientBuildCatalog {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('QQ 公开构建源格式无效');
+  const entries: Record<string, QqClientBuild> = {};
+  const names: Record<string, QqClientPlatform> = {
+    Windows: 'windows',
+    macOS: 'macos',
+    Linux: 'linux',
+    Android: 'android',
+    iOS: 'ios',
+    HarmonyOS: 'harmonyos',
+  };
+  const arches: Record<string, string> = {
+    X86: 'x86',
+    X64: 'x64',
+    Arm: 'arm64',
+    Arm64: 'arm64',
+    LoongArch: 'loongarch',
+    LoongArch64: 'loongarch64',
+    Mips: 'mips',
+    Universal: 'universal',
+  };
+  for (const [id, rows] of Object.entries(value)) {
+    if (!/^[1-9]\d{8}$/.test(id) || !Array.isArray(rows)) continue;
+    for (const raw of rows) {
+      if (!raw || typeof raw !== 'object') continue;
+      const platform = names[raw.platform];
+      const match =
+        typeof raw.version === 'string' &&
+        raw.version.match(/^(\d+\.\d+\.\d+)(?:[.-](\d+))?(?:-Beta)?$/i);
+      if (!platform || !match || (platform === 'android' && match[1].startsWith('4.'))) continue;
+      const version = match[2]
+        ? `${match[1]}${['windows', 'macos', 'linux'].includes(platform) ? '-' : '.'}${match[2]}`
+        : match[1];
+      const current = entries[id] ?? { platform, versions: [], sources: ['qqdecoder'] };
+      entries[id] = current;
+      if (current.platform !== platform) throw new Error(`QQ 构建 ID ${id} 被不同平台复用`);
+      current.versions = [...new Set([...current.versions, version])];
+      const arch = arches[raw.arch];
+      if (arch) current.architectures = [...new Set([...(current.architectures ?? []), arch])];
+      const form = raw.arch === 'Phone' ? 'phone' : raw.arch === 'Pad' ? 'pad' : null;
+      if (form) current.forms = [...new Set([...(current.forms ?? []), form])];
+      if (typeof raw.channel === 'string') {
+        const channel = raw.channel === '官方' ? 'official' : raw.channel;
+        current.channels = [...new Set([...(current.channels ?? []), channel])];
+      }
+      if (raw.is_beta === true) current.beta = true;
+    }
+  }
+  if (!Object.keys(entries).length) throw new Error('QQ 公开构建源没有可识别的记录');
+  return {
+    schemaVersion: 1,
+    updatedAt: null,
+    sources: {
+      qqdecoder: 'https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json',
+    },
+    entries,
+  };
+}
+
 export async function fetchQqClientBuildCatalog(
   fetcher: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<QqClientBuildCatalog> {
-  const response = await fetcher(QQ_CLIENT_BUILDS_URL, {
-    signal: signal ?? AbortSignal.timeout(15_000),
-    cache: 'no-cache',
-  });
-  if (!response.ok) throw new Error(`QQ 构建目录 HTTP ${response.status}`);
-  return parseQqClientBuildCatalog(await response.json());
+  const options = { signal: signal ?? AbortSignal.timeout(15_000), cache: 'no-cache' } as const;
+  const results = await Promise.allSettled([
+    fetcher(QQ_CLIENT_BUILDS_URL, options).then(async (response) => {
+      if (!response.ok) throw new Error(`QQ 构建目录 HTTP ${response.status}`);
+      return parseQqClientBuildCatalog(await response.json());
+    }),
+    fetcher(QQ_CLIENT_BUILDS_UPSTREAM_URL, options).then(async (response) => {
+      if (!response.ok) throw new Error(`QQ 公开构建源 HTTP ${response.status}`);
+      return parseQqDecoderBuilds(await response.json());
+    }),
+  ]);
+  const first = results[0],
+    second = results[1];
+  if (first?.status === 'fulfilled' && second?.status === 'fulfilled')
+    return mergeQqClientBuildCatalog(first.value, second.value);
+  if (first?.status === 'fulfilled') return first.value;
+  if (second?.status === 'fulfilled') return second.value;
+  throw new Error(
+    `QQ 构建目录更新失败：${first?.status === 'rejected' ? first.reason : ''}；${second?.status === 'rejected' ? second.reason : ''}`,
+  );
 }
 
 /** RoutingHead.from_appid 只区分消息来源类别，不代表 Windows 或其他操作系统。 */

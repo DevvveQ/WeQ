@@ -176,5 +176,5 @@ git checkout -b feat/your-feature
 
 - `pnpm qq-builds:refresh --check`：比对公开数据与腾讯官方 Android 包里的 Phone／Pad ID，不写文件。
 - `pnpm qq-builds:refresh --write`：增量合并；公开主源不可用时保留旧表。官方 Android 包暂不能范围读取时告警，其他来源照常更新。
-- [自动更新工作流](.github/workflows/qq-client-builds-watch.yml) 每天北京时间 12:20、00:20 在 `dev` 更新；[公开数据](https://raw.githubusercontent.com/DevvveQ/WeQ/dev/packages/codec/src/qq_client_builds.json) 供其他客户端独立读取。发版包还内置同一表，断网时仍可查。
-- `@weq/codec/qq-client-builds` 提供精确查表、远端校验、增量合并及 `createQqClientBuildResolver`。后者只在实际查表时尝试刷新，24 小时内去重，失败保留本地。当前表与查表接口不代替消息实时采集或聊天徽章。
+- [自动更新工作流](.github/workflows/qq-client-builds-watch.yml) 每天北京时间 12:20、00:20 在 `dev` 更新（GitHub 定时登记需默认分支 `main` 也有工作流文件，合入后才会启动）；[公开数据](https://raw.githubusercontent.com/DevvveQ/WeQ/dev/packages/codec/src/qq_client_builds.json) 供其他客户端独立读取。发版包还内置同一表，断网时仍可查。
+- `@weq/codec/qq-client-builds` 提供精确查表、远端校验、增量合并及 `createQqClientBuildResolver`。后者只在实际查表时尝试刷新，24 小时内去重，并同时读取 `CattaFish/qqDecoder` 的公开自动更新源；两端都失败时保留本地。当前表与查表接口不代替消息实时采集或聊天徽章。
