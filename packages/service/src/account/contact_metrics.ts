@@ -14,6 +14,8 @@ export type ContactMetric =
   | 'friendCount'
   | 'activityScore'
   | 'energy'
+  | 'intimacy'
+  | 'intimacyScore'
   | 'source'
   | 'sourceGroup'
   | 'schools'
@@ -736,6 +738,8 @@ const CONTACT_METRICS: ContactMetric[] = [
   'friendCount',
   'activityScore',
   'energy',
+  'intimacy',
+  'intimacyScore',
   'source',
   'sourceGroup',
   'schools',

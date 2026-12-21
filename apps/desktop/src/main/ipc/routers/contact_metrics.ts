@@ -115,6 +115,8 @@ export function createContactMetricsRouter(
                 'friendCount',
                 'activityScore',
                 'energy',
+                'intimacy',
+                'intimacyScore',
                 'source',
                 'sourceGroup',
                 'schools',

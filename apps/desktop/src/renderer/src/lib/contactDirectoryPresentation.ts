@@ -131,6 +131,16 @@ export function friendSortDetail(
   }
   if (sort === 'age' || sort === 'birthday') return birthDetail(contact);
   if (sort === 'intimacy') {
+    const cell =
+      rows[`friend:${contact.identityValue}`]?.intimacy?.value != null
+        ? rows[`friend:${contact.identityValue}`]?.intimacy
+        : (rows[`friend:${contact.id}`]?.intimacy ??
+          rows[`friend:${contact.identityValue}`]?.intimacy);
+    if (typeof cell?.value === 'number' && Number.isFinite(cell.value) && cell.value >= 0) {
+      return metricDetail('密友值', cell, (value) =>
+        typeof value === 'number' ? `密友值：${numbers.format(value)}` : null,
+      );
+    }
     const intimacy = numericValue(contact.intimacy);
     return {
       text:

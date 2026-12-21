@@ -570,7 +570,12 @@ export class AccountWriteService {
     return found;
   }
 
-  async friendRoster(includeDirectory = true, includeRemark = false, allowPartial = false) {
+  async friendRoster(
+    includeDirectory = true,
+    includeRemark = false,
+    allowPartial = false,
+    options?: { includeMetrics?: boolean },
+  ) {
     const pid = this.resolvePid();
     const cookies = new Set<string>();
     let cookie: Uint8Array | undefined;
@@ -584,6 +589,7 @@ export class AccountWriteService {
         cookie,
         includeDirectory,
         includeRemark,
+        ...(options?.includeMetrics ? { includeMetrics: true } : {}),
       });
       this.assertCurrentPid(pid);
       if (result.selfUin !== undefined && result.selfUin !== this.identity.uin)
@@ -681,6 +687,41 @@ export class AccountWriteService {
       cookies.add(key);
     }
     throw new Error('好友名册分页超过读取上限');
+  }
+
+  /**
+   * 通过单次分页 `0xfd4_1`（`type=6/8`）批量刷新好友密友值（`20070`）与亲密度（`20083`）。
+   * 遵循官方解码语义：`type=8` 未返回 `tag 3` 时不覆写或清零本地已有缓存。
+   */
+  async friendMetrics(fields?: readonly ('intimacy' | 'intimacyScore')[]) {
+    const pid = this.resolvePid();
+    const wantIntimacy = !fields || fields.includes('intimacy');
+    const wantScore = !fields || fields.includes('intimacyScore');
+    const roster = await this.friendRoster(false, false, false, { includeMetrics: true });
+    this.assertCurrentPid(pid);
+    const now = Date.now();
+    let intimacyUpdated = 0;
+    let intimacyScoreUpdated = 0;
+    for (const friend of roster.friends) {
+      this.assertCurrentPid(pid);
+      const metrics = friend.metrics;
+      if (!metrics) continue;
+      const patch: { intimacy?: number; intimacyScore?: number } = {};
+      if (wantIntimacy && metrics.friendScore !== undefined) {
+        patch.intimacy = metrics.friendScore;
+        intimacyUpdated++;
+      }
+      if (wantScore && metrics.intimacyScore !== undefined) {
+        patch.intimacyScore = metrics.intimacyScore;
+        intimacyScoreUpdated++;
+      }
+      if (this.contactMetrics && Object.keys(patch).length > 0) {
+        const key = `friend:${friend.uin || friend.uid}`;
+        await this.contactMetrics.project(key, patch, now);
+      }
+    }
+    this.assertCurrentPid(pid);
+    return { total: roster.friends.length, intimacyUpdated, intimacyScoreUpdated };
   }
 
   async groupMessagePolicy(

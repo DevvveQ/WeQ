@@ -23,6 +23,8 @@ export function contactCacheFields(control: 'sort' | 'grouping', basis: string):
     'friendCount',
     'activityScore',
     'energy',
+    'intimacy',
+    'intimacyScore',
     'joinedAt',
   ].includes(basis)
     ? [basis as ContactMetric]

@@ -126,6 +126,8 @@ const metricLabels: Record<string, string> = {
   friendCount: '群内好友数',
   activityScore: '群活跃度',
   energy: '能量值',
+  intimacy: '密友值',
+  intimacyScore: '亲密度',
   source: '添加来源',
   sourceGroup: '来源群',
   schools: '学校',
