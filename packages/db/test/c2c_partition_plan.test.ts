@@ -34,6 +34,24 @@ it('推荐只读取所选消息发送状态，区分阻止、空值和旧库缺�
   expect(await group.messageSendStatuses([1n])).toEqual(new Map([['1', 2]]));
   expect(await dataline.messageSendStatuses([1n])).toEqual(new Map());
 });
+it('已读上报只读目标会话与序号的时间和类型，保留同号灰条及冲突时间', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-read-report-'));
+  const dbPath = join(root, 'msg.db');
+  fixtureDb(dbPath).exec(`CREATE TABLE c2c_msg_table (
+    "40027" INTEGER, "40021" TEXT, "40003" INTEGER, "40050" INTEGER, "40011" INTEGER);
+    INSERT INTO c2c_msg_table VALUES (7,'u_peer',50,123,2),(7,'u_peer',50,124,2),
+      (7,'u_peer',50,999,5),(7,'u_peer',51,888,2),(8,'u_other',50,777,2)`);
+  const db = new C2cMsgDb(createSqliteStub(), { dbPath });
+  for (const part of [{ sortNo: 7n }, { uid: 'u_peer' }]) {
+    const rows = await db.readReportCandidates(part, 50n);
+    expect(rows.sort((a, b) => Number(a.sendTime - b.sendTime))).toEqual([
+      { sendTime: 123n, msgType: 2n },
+      { sendTime: 124n, msgType: 2n },
+      { sendTime: 999n, msgType: 5n },
+    ]);
+  }
+  db.close();
+});
 it('未读计数仅取指定分区、水位之后的入站消息，支持服务号 appId 和 64 位序号', async () => {
   root = mkdtempSync(join(tmpdir(), 'weq-feed-unread-'));
   const dbPath = join(root, 'msg.db');

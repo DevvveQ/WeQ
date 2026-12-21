@@ -780,6 +780,16 @@ export class C2cMsgDb {
     return readMessageSendStatuses(this.qq, this.table, ids);
   }
 
+  /** 同一序号可同时有正文和灰条。保留全部候选，已读上报无需读取正文和装扮。 */
+  async readReportCandidates(part: C2cPartition, seq: bigint) {
+    const { clause, value } = partitionWhere(part);
+    const rows = await this.qq.query(
+      `SELECT "40050", "40011" FROM ${this.table} WHERE ${clause} AND "40003" = ?`,
+      [value, seq],
+    );
+    return rows.map(([time, type]) => ({ sendTime: toBigint(time), msgType: toBigint(type) }));
+  }
+
   /**
    * Fetch full rows by msgSeq (40003) within ONE partition (40027), so the
    * query hits the (40027,40003) composite index. Used to resolve FTS search

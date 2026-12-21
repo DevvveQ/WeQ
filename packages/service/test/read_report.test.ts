@@ -19,9 +19,7 @@ function setup() {
   };
   const acknowledged = vi.fn();
   const markRead = vi.fn(async () => true);
-  const listFrom = vi.fn(async () => [
-    { msgSeq: 50n, msgType: 2n, clientSeq: 999n, sendTime: 123n },
-  ]);
+  const readReportCandidates = vi.fn(async () => [{ msgType: 2n, sendTime: 123n }]);
   const calendarMessage = vi.fn(async (_partition: unknown, msgId: bigint) => [
     { msgId, msgSeq: 0n, sendTime: msgId },
   ]);
@@ -43,7 +41,7 @@ function setup() {
     unreadInfo: { markRead, getUnreadInfos, countDeviceIncoming },
     datalineMsgs: { calendarMessage: datalineMessage },
     uidMap: { sortNoByUid: () => 7n },
-    c2cMsgs: { listBySeqsInPartition: listFrom, calendarMessage },
+    c2cMsgs: { readReportCandidates, calendarMessage },
   } as unknown as AccountSession;
   const service = new UnreadInfoService(session, {
     nt,
@@ -55,7 +53,7 @@ function setup() {
     acknowledged,
     nt,
     markRead,
-    listFrom,
+    readReportCandidates,
     getUnreadInfos,
     calendarMessage,
     countDeviceIncoming,
@@ -235,19 +233,19 @@ describe('已读上报服务', () => {
 
   it('同序号灰条不替代原消息时间，时间冲突时跳过而不是猜测', async () => {
     const f = setup();
-    f.listFrom.mockResolvedValueOnce([
-      { msgSeq: 50n, msgType: 5n, clientSeq: 99n, sendTime: 999n },
-      { msgSeq: 50n, msgType: 1n, clientSeq: 13n, sendTime: 998n },
-      { msgSeq: 50n, msgType: 2n, clientSeq: 0n, sendTime: 123n },
+    f.readReportCandidates.mockResolvedValueOnce([
+      { msgType: 5n, sendTime: 999n },
+      { msgType: 1n, sendTime: 998n },
+      { msgType: 2n, sendTime: 123n },
     ]);
     await f.service.markReadAndReport(1, 'u_x', '50');
     await settled(f.service);
     expect(decode(ReportRead.reqSchema, f.nt.sendPacket.mock.calls[0]![2])).toMatchObject({
       c2c: { timestamp: 123n },
     });
-    f.listFrom.mockResolvedValueOnce([
-      { msgSeq: 60n, msgType: 2n, clientSeq: 12n, sendTime: 123n },
-      { msgSeq: 60n, msgType: 2n, clientSeq: 0n, sendTime: 124n },
+    f.readReportCandidates.mockResolvedValueOnce([
+      { msgType: 2n, sendTime: 123n },
+      { msgType: 2n, sendTime: 124n },
     ]);
     expect((await f.service.markReadAndReport(1, 'u_x', '60')).report.state).toBe('skipped');
     expect(f.nt.sendPacket).toHaveBeenCalledTimes(1);
@@ -270,7 +268,7 @@ describe('已读上报服务', () => {
     const f = setup();
     await f.service.markReadAndReport(1, 'u_x', '50');
     await settled(f.service);
-    expect(f.listFrom).toHaveBeenCalledWith({ sortNo: 7n }, [50n]);
+    expect(f.readReportCandidates).toHaveBeenCalledWith({ sortNo: 7n }, 50n);
     expect(decode(ReportRead.reqSchema, f.nt.sendPacket.mock.calls[0]![2])).toMatchObject({
       c2c: { targetUid: 'u_x', sequence: 50n, timestamp: 123n },
     });
@@ -283,7 +281,7 @@ describe('已读上报服务', () => {
       'unavailable',
     );
     const missing = setup();
-    missing.listFrom.mockResolvedValueOnce([]);
+    missing.readReportCandidates.mockResolvedValueOnce([]);
     expect((await missing.service.markReadAndReport(1, 'u_x', '50')).report.state).toBe('skipped');
     expect(offline.nt.sendPacket).not.toHaveBeenCalled();
     expect(missing.nt.sendPacket).not.toHaveBeenCalled();
