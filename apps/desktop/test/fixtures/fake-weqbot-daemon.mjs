@@ -37,6 +37,7 @@ const status = () => ({
 const server = await listenControlSocket({
   path: socket,
   onPeer(peer) {
+    peer.onClose(() => process.stderr.write('fake daemon: client disconnected\n'));
     peer.onRequest(async (envelope) => {
       const reply = (result) => peer.send(controlSuccess(envelope.id, result));
       try {

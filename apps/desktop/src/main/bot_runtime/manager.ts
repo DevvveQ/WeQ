@@ -17,9 +17,10 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { getLogger, OperationError } from '@weq/service';
+import { join } from 'node:path';
+import { getLogDir, getLogger, OperationError } from '@weq/service';
 import {
   connectControlSocket,
   type ControlEnvelope,
@@ -129,8 +130,9 @@ export class BotRuntime {
       return this.track(uin, paths, adopted, null);
     }
 
-    // 连不上但 socket 文件还在 = 上次崩溃的尸体。删掉再 spawn。
-    await this.removeStaleSocket(paths.socketPath, uin);
+    // 只有确认被拒绝的 Unix socket 才清理；活着但暂时不应答的 daemon 不能删。
+    const reconnected = await this.removeStaleSocket(paths.socketPath, uin);
+    if (reconnected) return this.track(uin, paths, reconnected, null);
     const child = this.spawnDaemon(paths, uin);
     const peer = await this.connectWithRetry(paths);
     return this.track(uin, paths, peer, child);
@@ -299,7 +301,7 @@ export class BotRuntime {
       for (const listener of this.listeners) listener(uin, envelope);
     });
     child?.once('exit', (code, signal) => {
-      logger.warn('daemon 进程退出', { uin, code, signal });
+      if (!this.stopping.has(uin)) logger.warn('daemon 进程退出', { uin, code, signal });
       // 不是我们主动 shutdown 的：把连接从表里摘掉，下次 ensure 会重连 / 重拉。
       if (this.daemons.get(uin)?.child === child) this.daemons.delete(uin);
     });
@@ -307,58 +309,98 @@ export class BotRuntime {
   }
 
   private spawnDaemon(paths: DaemonPaths, uin: string): ChildProcess {
+    const logPath = daemonLogPath();
+    const output = logPath ? daemonLogFd(logPath) : undefined;
     logger.info('拉起 weqbot daemon', {
       uin,
       entry: paths.entry,
       socket: paths.socketPath,
       nativeDir: paths.nativeDir,
+      ...(logPath && output !== undefined ? { logPath } : {}),
     });
-    const child = spawn(
-      paths.node,
-      [...paths.nodeArgs, paths.entry, '--serve', '--account', uin, '--socket', paths.socketPath],
-      {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          WEQBOT_NATIVE_DIR: paths.nativeDir,
-          // Electron 里 `process.execPath` 是 GUI 程序；daemon 要当 Node 跑。
-          // 打包后入口是 .mjs，这一项只对 dev 的 tsx 路径无效但无害。
-          ELECTRON_RUN_AS_NODE: '1',
+    let child: ChildProcess;
+    try {
+      child = spawn(
+        paths.node,
+        [...paths.nodeArgs, paths.entry, '--serve', '--account', uin, '--socket', paths.socketPath],
+        {
+          detached: true,
+          windowsHide: true,
+          // 宿主退出后不能留下只连到宿主的 stdout/stderr 管道：daemon 日志写入会触发 EPIPE。
+          stdio: ['ignore', output ?? 'ignore', output ?? 'ignore'],
+          env: {
+            ...process.env,
+            WEQBOT_NATIVE_DIR: paths.nativeDir,
+            // Electron 里 `process.execPath` 是 GUI 程序；daemon 要当 Node 跑。
+            // 打包后入口是 .mjs，这一项只对 dev 的 tsx 路径无效但无害。
+            ELECTRON_RUN_AS_NODE: '1',
+          },
         },
-      },
-    );
-    child.stdout?.on('data', (chunk: Buffer) => {
-      logger.debug('daemon stdout', { uin, text: chunk.toString().trimEnd() });
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString().trimEnd();
-      if (text) logger.info('daemon', { uin, text });
-    });
+      );
+    } finally {
+      if (output !== undefined) closeSync(output);
+    }
+    child.unref();
     child.once('error', (cause) => {
       logger.error('daemon 启动失败', { uin, cause });
     });
     return child;
   }
 
-  private async tryConnect(paths: DaemonPaths): Promise<ControlPeer | null> {
-    if (!existsSync(paths.socketPath)) return null;
+  private async tryConnect(paths: Pick<DaemonPaths, 'socketPath'>): Promise<ControlPeer | null> {
+    if (process.platform !== 'win32') {
+      const stat = lstatSync(paths.socketPath, { throwIfNoEntry: false });
+      if (!stat) return null;
+      if (!stat.isSocket()) throw new Error(`OneBot 控制通道路径不是 socket：${paths.socketPath}`);
+    }
     try {
-      const peer = await connectControlSocket({
-        path: paths.socketPath,
-        connectTimeoutMs: 2_000,
-      });
-      // 连得上还要确认对端确实是活的（socket 可能是崩溃时留下的半开连接）。
-      await peer.request('ping', {}, { timeoutMs: 3_000 });
-      return peer;
-    } catch {
-      return null;
+      return await this.connectAndPing(paths, 2_000, 3_000);
+    } catch (cause) {
+      if (cause instanceof ControlRemoteError) throw cause;
+      const code = (cause as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || (process.platform !== 'win32' && code === 'ECONNREFUSED'))
+        return null;
+      throw cause;
     }
   }
 
-  private async removeStaleSocket(socketPath: string, uin: string): Promise<void> {
-    if (!existsSync(socketPath)) return;
-    logger.warn('清理残留的控制通道 socket（上次异常退出）', { uin, socket: socketPath });
-    await rm(socketPath, { force: true });
+  private async connectAndPing(
+    paths: Pick<DaemonPaths, 'socketPath'>,
+    connectTimeoutMs: number,
+    pingTimeoutMs: number,
+  ): Promise<ControlPeer> {
+    const peer = await connectControlSocket({ path: paths.socketPath, connectTimeoutMs });
+    try {
+      await peer.request('ping', {}, { timeoutMs: pingTimeoutMs });
+      return peer;
+    } catch (cause) {
+      peer.close();
+      throw cause;
+    }
+  }
+
+  private async removeStaleSocket(socketPath: string, uin: string): Promise<ControlPeer | null> {
+    if (process.platform === 'win32') return null;
+    const stat = lstatSync(socketPath, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isSocket()) throw new Error(`OneBot 控制通道路径不是 socket：${socketPath}`);
+    // 再探测一次，避免其他宿主在前次探测和清理之间已经接管同一路径。
+    try {
+      const peer = await this.connectAndPing({ socketPath }, 2_000, 3_000);
+      return peer;
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return null;
+      if (code !== 'ECONNREFUSED') throw cause;
+      const current = lstatSync(socketPath, { throwIfNoEntry: false });
+      if (!current) return null;
+      if (current.dev !== stat.dev || current.ino !== stat.ino) {
+        return this.tryConnect({ socketPath });
+      }
+      logger.warn('清理残留的控制通道 socket（上次异常退出）', { uin, socket: socketPath });
+      await rm(socketPath, { force: true });
+      return null;
+    }
   }
 
   /** spawn 之后等 socket 出现并 ping 通。 */
@@ -367,12 +409,7 @@ export class BotRuntime {
     let lastError: unknown;
     while (Date.now() < deadline) {
       try {
-        const peer = await connectControlSocket({
-          path: paths.socketPath,
-          connectTimeoutMs: 1_000,
-        });
-        await peer.request('ping', {}, { timeoutMs: 2_000 });
-        return peer;
+        return await this.connectAndPing(paths, 1_000, 2_000);
       } catch (cause) {
         lastError = cause;
         await delay(150);
@@ -382,6 +419,20 @@ export class BotRuntime {
       `weqbot daemon 未在 ${this.connectTimeoutMs}ms 内就绪（socket ${paths.socketPath}）：` +
         `${lastError instanceof Error ? lastError.message : String(lastError)}`,
     );
+  }
+}
+
+function daemonLogPath(): string | undefined {
+  const dir = getLogDir();
+  return dir ? join(dir, 'weqbot-daemon.log') : undefined;
+}
+
+function daemonLogFd(path: string): number | undefined {
+  try {
+    return openSync(path, 'a', 0o600);
+  } catch (cause) {
+    logger.warn('无法打开 daemon 日志，继续启动并忽略标准输出', { path, cause });
+    return undefined;
   }
 }
 

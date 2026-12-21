@@ -94,6 +94,7 @@ import { handleRecallNotification } from './recall_notify';
 import { handleMailNotification } from './mail_notify';
 import { startAutomaticUpdateChecks, installUpdateActions } from './update/updater';
 import { stopMcpServer } from './mcp/server';
+import { botRuntime } from './bot_runtime';
 import { WebCore } from './web/application';
 import { registerWeqAssistantIpc } from './weq_assistant/ipc';
 import { assistantResourceServer } from './weq_assistant/server';
@@ -1816,6 +1817,7 @@ app.on('will-quit', (event) => {
   }
   void assistantResourceServer.shutdown();
   void stopMcpServer();
+  botRuntime.disconnectAll();
   void disposeExternalMcp();
   // 提权抓包子进程是 root 的 —— 退出时主动送走（子进程那边也会在环回连接断开时
   // 自己收尾，这里只是不让它多活一拍）。
