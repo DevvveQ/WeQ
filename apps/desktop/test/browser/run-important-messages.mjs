@@ -149,6 +149,26 @@ async function run() {
       assert.equal(await all.count(), before - 1);
     }
 
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(`${fixture}?jump-layout=separate`);
+    const positions = await page.getByTitle('收起重要消息跳转').evaluate(async (close) => {
+      const stack = close.closest('.weq-chat-jump-stack');
+      const settle = () =>
+        Promise.all(stack.getAnimations({ subtree: true }).map((a) => a.finished));
+      await settle();
+      const [upper, middle, lower] = stack.querySelectorAll('.weq-chat-jump');
+      const top = (row) => row.getBoundingClientRect().top;
+      const before = [top(upper), top(middle), top(lower)];
+      close.click();
+      await new Promise(requestAnimationFrame);
+      const during = [top(upper), top(stack.querySelector('[inert]')), top(lower)];
+      await settle();
+      return { before, during, after: [top(upper), top(lower)] };
+    });
+    assert.deepEqual(positions.during, positions.before, '收起中间提示时，三行应从原位开始过渡');
+    assert.deepEqual(positions.after, positions.before.slice(0, 2), '仅下方提示上移补位');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
     await page.goto(`${fixture}?jump-layout=combined`);
     await reading.waitFor();
     for (const button of [

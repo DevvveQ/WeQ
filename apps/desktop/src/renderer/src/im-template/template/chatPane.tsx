@@ -408,7 +408,7 @@ import type {
   User,
 } from './types';
 import { dockStopTone, unreadDockKind, type UnreadDockKind } from './unreadDock';
-import { UnreadDockJumpButton, type ChatJumpStop } from './unreadDockButton';
+import { ChatJumpStack, UnreadDockJumpButton, type ChatJumpStop } from './unreadDockButton';
 import { displayGroupName, displayUserName } from './user';
 import { OnlineStatus } from '../../components/OnlineStatus';
 import { client, trpc } from '../../trpc/client';
@@ -2028,6 +2028,13 @@ function ChatPaneContent({
       ? [unreadStop, importantStop, readingStop]
       : [dockStop, readingStop]
   ).filter((stop): stop is ChatJumpStop => !!stop);
+  const jumpSlots = jumpStops.map((stop) =>
+    stop.kind === 'reading'
+      ? 'reading'
+      : chatJumpLayout === 'combined'
+        ? 'combined'
+        : unreadDockKind(stop),
+  );
   const importantListStop =
     chatJumpLayout === 'separate' ? (importantStop ?? unreadStop) : dockStop;
   function dismissReadingJump() {
@@ -7477,80 +7484,68 @@ function ChatPaneContent({
         </NewMessagePill>
       ) : null}
 
-      {jumpStops.length || joinEffectGroup ? (
-        <div
-          className="weq-chat-jump-stack"
-          key={`unread-dock:${conversation.type}:${conversation.id}`}
-        >
-          {joinEffectGroup && joinEffectBinding ? (
-            <GroupJoinEffect
-              key={`${joinEffectBinding.expectedAccountConfigId}:${joinEffectGroup}`}
-              binding={joinEffectBinding}
-              groupId={joinEffectGroup}
-              user={user}
-            />
-          ) : null}
-          {jumpStops.map((stop) => {
-            const reading = stop.kind === 'reading';
-            const importantKind =
-              stop.kind !== 'reading' && stop.kind !== 'unread' ? stop.kind : undefined;
-            const anchorsImportantList = stop === importantListStop;
-            const dismissLabel = dismissJumpLabel(stop);
-            const dismiss = () => dismissJumpStop(stop);
-            return (
-              <div
-                key={
-                  reading
-                    ? 'reading'
-                    : chatJumpLayout === 'combined'
-                      ? 'combined'
-                      : importantKind
-                        ? 'important'
-                        : 'unread'
-                }
-                ref={anchorsImportantList ? importantDockRef : undefined}
-                className={cn(
-                  'unread-dock-button weq-chat-jump',
-                  !reading && 'weq-important-dock',
-                  `tone-${reading ? 'info' : dockStopTone(stop)}`,
-                )}
-                data-important-kind={importantKind}
-              >
-                <UnreadDockJumpButton
-                  stop={stop}
-                  importantRemaining={dockImportantRemaining}
-                  jumping={reading ? readingJump?.run === onJumpToReadingPosition : dockJumping}
-                  onJump={() => void (reading ? jumpToSavedReadingPosition() : jumpDockStop(stop))}
-                  onOpenImportant={!reading && canOpenImportant ? openImportantMessages : undefined}
-                  onSwipeDismiss={compactHeader ? dismiss : undefined}
-                />
-                {anchorsImportantList && !compactHeader && canOpenImportant ? (
-                  <button
-                    type="button"
-                    title="展开重要消息列表"
-                    aria-label="展开重要消息列表"
-                    aria-expanded={importantMessagesActive}
-                    aria-controls="weq-important-messages"
-                    onClick={openImportantMessages}
-                  >
-                    <ListFilter size={14} />
-                  </button>
-                ) : null}
-                {!compactHeader ? (
-                  <button
-                    type="button"
-                    title={dismissLabel}
-                    aria-label={dismissLabel}
-                    onClick={dismiss}
-                  >
-                    <X size={14} aria-hidden />
-                  </button>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
+      <ChatJumpStack slots={jumpSlots} key={`unread-dock:${conversation.type}:${conversation.id}`}>
+        {joinEffectGroup && joinEffectBinding ? (
+          <GroupJoinEffect
+            key={`${joinEffectBinding.expectedAccountConfigId}:${joinEffectGroup}`}
+            binding={joinEffectBinding}
+            groupId={joinEffectGroup}
+            user={user}
+          />
+        ) : null}
+        {jumpStops.map((stop, index) => {
+          const reading = stop.kind === 'reading';
+          const importantKind =
+            stop.kind !== 'reading' && stop.kind !== 'unread' ? stop.kind : undefined;
+          const anchorsImportantList = stop === importantListStop;
+          const dismissLabel = dismissJumpLabel(stop);
+          const dismiss = () => dismissJumpStop(stop);
+          return (
+            <div
+              key={jumpSlots[index]}
+              data-jump-slot={jumpSlots[index]}
+              ref={anchorsImportantList ? importantDockRef : undefined}
+              className={cn(
+                'unread-dock-button weq-chat-jump',
+                !reading && 'weq-important-dock',
+                `tone-${reading ? 'info' : dockStopTone(stop)}`,
+              )}
+              data-important-kind={importantKind}
+            >
+              <UnreadDockJumpButton
+                stop={stop}
+                importantRemaining={dockImportantRemaining}
+                jumping={reading ? readingJump?.run === onJumpToReadingPosition : dockJumping}
+                onJump={() => void (reading ? jumpToSavedReadingPosition() : jumpDockStop(stop))}
+                onOpenImportant={!reading && canOpenImportant ? openImportantMessages : undefined}
+                onSwipeDismiss={compactHeader ? dismiss : undefined}
+              />
+              {anchorsImportantList && !compactHeader && canOpenImportant ? (
+                <button
+                  type="button"
+                  title="展开重要消息列表"
+                  aria-label="展开重要消息列表"
+                  aria-expanded={importantMessagesActive}
+                  aria-controls="weq-important-messages"
+                  onClick={openImportantMessages}
+                >
+                  <ListFilter size={14} />
+                </button>
+              ) : null}
+              {!compactHeader ? (
+                <button
+                  type="button"
+                  title={dismissLabel}
+                  aria-label={dismissLabel}
+                  onClick={dismiss}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+      </ChatJumpStack>
 
       {conversation.type === 'group' ? (
         <>
