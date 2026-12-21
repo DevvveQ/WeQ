@@ -245,6 +245,7 @@ import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { withMessageDeviceSources } from '../message_device_sources';
+import { getClientBuildOverrideStore } from '../../message_device_sources';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
 import {
   inferOfflineClientCluster,
@@ -6426,17 +6427,18 @@ export const accountRouter = router({
       };
     }),
 
-  /** 按需读取设备来源构建目录（含持久化缓存）与当前账号手动标注。 */
+  /** 按需读取设备来源构建目录（含持久化缓存）与本机跨账号共享的手动标注。 */
   deviceBuildDirectory: procedure.query(() => {
-    const services = requireServices();
-    const catalog = getQqClientBuildCatalogCached(requirePlatform().appDataRoot(), true);
+    requireServices();
+    const appDataRoot = requirePlatform().appDataRoot();
+    const catalog = getQqClientBuildCatalogCached(appDataRoot, true);
     return {
       catalog,
-      overrides: services.deviceSources.listOverrides(),
+      overrides: getClientBuildOverrideStore(appDataRoot).listOverrides(),
     };
   }),
 
-  /** 消息详情「设备来源」页签：合并实时来源索引、手动标注、构建目录匹配与本地 40801 端簇参考。 */
+  /** 消息详情「设备来源」页签：合并实时来源索引、共享手动标注、构建目录匹配与本地 40801 端簇参考。 */
   deviceSourceDetails: procedure
     .input(
       exportAccountBindingInput.required().extend({
@@ -6451,12 +6453,13 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      const catalog = getQqClientBuildCatalogCached(requirePlatform().appDataRoot(), true);
+      const appDataRoot = requirePlatform().appDataRoot();
+      const catalog = getQqClientBuildCatalogCached(appDataRoot, true);
       const live =
         input.msgSeq && input.msgSeq !== '0'
           ? services.deviceSources.getForMessage(input.kind, input.conv, input.msgSeq)
           : null;
-      const overrides = services.deviceSources.listOverrides();
+      const overrides = getClientBuildOverrideStore(appDataRoot).listOverrides();
       const subAppId = normalizePositiveInt(live?.fromInstId);
       const override = subAppId ? (overrides[String(subAppId)] ?? null) : null;
       const autoMatch = subAppId ? resolveQqClientBuild(subAppId, catalog) : null;
@@ -6498,12 +6501,14 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      return services.deviceSources.setOverride({
+      const saved = getClientBuildOverrideStore(requirePlatform().appDataRoot()).setOverride({
         subAppId: input.subAppId,
         platform: input.platform,
         product: input.product,
         label: input.label,
       });
+      services.annualReport.clearCache();
+      return saved;
     }),
 
   deleteDeviceBuildOverride: procedure
@@ -6517,7 +6522,11 @@ export const accountRouter = router({
         input.expectedAccountUin,
         input.expectedAccountConfigId,
       );
-      return services.deviceSources.deleteOverride(input.subAppId);
+      const deleted = getClientBuildOverrideStore(requirePlatform().appDataRoot()).deleteOverride(
+        input.subAppId,
+      );
+      services.annualReport.clearCache();
+      return deleted;
     }),
 
   editMessageRecord: procedure

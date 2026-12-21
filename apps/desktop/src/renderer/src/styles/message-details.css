@@ -284,3 +284,25 @@
 .weq-message-device-form .is-wide {
   grid-column: 1 / -1;
 }
+
+.weq-message-device-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--weq-accent-text, var(--weq-brand));
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.weq-message-device-link:hover {
+  opacity: 0.85;
+}
+
+.weq-message-device-link:focus-visible {
+  outline: 2px solid var(--weq-focus-ring, var(--weq-brand));
+  outline-offset: 2px;
+  border-radius: 3px;
+}

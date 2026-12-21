@@ -5,6 +5,7 @@ import { createReportQueries } from './queries';
 import { AnnualReportWorkerClient } from './worker_client';
 import { ALL_TIME_YEAR, currentReportYear, normalizeReportYear } from './time';
 import { findReportPage, reportPages } from './pages';
+import type { DevicesLiveSummary } from './pages/devices/types';
 import {
   DEFAULT_REPORT_SCOPE,
   DEFAULT_ANNUAL_REPORT_PREFERENCES,
@@ -58,6 +59,8 @@ export type AnnualReportServiceOptions = {
    * 通过，deck 里自然没有这一页。
    */
   qzone?: ReportQzoneCapability;
+  /** 可选：读取完整模式实时消息来源索引并按本机共享标注汇总设备分布。 */
+  summarizeLiveDevices?: (startTime: number, endTime: number) => Promise<DevicesLiveSummary | null>;
   /** 可选独立 Worker 脚本路径，用于把重正文解码与分词从主线程移出。 */
   workerPath?: string | URL;
 };
@@ -93,6 +96,7 @@ export class AnnualReportService {
       resolveDressNames: options.resolveDressNames,
       resolveEmojiNames: options.resolveEmojiNames,
       qzone: options.qzone,
+      summarizeLiveDevices: options.summarizeLiveDevices,
       worker: this.worker,
       signal: this.lifetime.signal,
     });

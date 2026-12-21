@@ -6,6 +6,7 @@ import {
   type QqClientProduct,
 } from '@weq/codec/qq-client-builds';
 import { trpc } from '../trpc/client';
+import { openExternalLink } from '../lib/openExternalLink';
 import {
   PLATFORM_LABELS,
   productLabel,
@@ -28,6 +29,8 @@ const platformOptions: readonly (QqClientPlatform | 'unknown')[] = [
 ];
 
 const productOptions: readonly ('' | QqClientProduct)[] = ['', 'qq', 'tim', 'watch', 'hd'];
+
+const FEEDBACK_ISSUES_URL = 'https://github.com/DevvveQ/WeQ/issues';
 
 type BindingTarget = {
   kind: 'group' | 'c2c';
@@ -77,7 +80,12 @@ export function MessageDeviceTab({
   const catalog = dirQuery.data?.catalog ?? bundledQqClientBuildCatalog;
   const overrides = dirQuery.data?.overrides;
   const override = query.data?.override ?? null;
-  const resolved = resolveDeviceSourcePresentation(live, catalog, overrides);
+  const resolved = resolveDeviceSourcePresentation(
+    live,
+    catalog,
+    overrides,
+    message.offlineDeviceCluster ?? null,
+  );
   const offline = query.data?.offlineCluster ?? null;
   const subAppId = resolved?.fromInstId ?? null;
 
@@ -90,12 +98,14 @@ export function MessageDeviceTab({
   const overrideLabel = override?.label ?? '';
 
   const [editing, setEditing] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [platform, setPlatform] = useState<QqClientPlatform | 'unknown'>('unknown');
   const [product, setProduct] = useState<'' | QqClientProduct>('');
   const [label, setLabel] = useState('');
 
   useEffect(() => {
     setEditing(false);
+    setSavedNotice(false);
     if (overridePlatform) {
       setPlatform(overridePlatform);
       setProduct(overrideProduct);
@@ -133,11 +143,16 @@ export function MessageDeviceTab({
         label: label.trim(),
       });
       setEditing(false);
+      setSavedNotice(true);
       await Promise.all([
         utils.account.deviceSourceDetails.invalidate(),
         utils.account.deviceBuildDirectory.invalidate(),
       ]);
-      toast.push({ tone: 'success', title: '已保存设备标注' });
+      toast.push({
+        tone: 'success',
+        title: '已保存设备标注（所有账号共用）',
+        detail: '仅保存在本机、不会自动上报；若确认无误，可将修正反馈给开发者。',
+      });
     } catch (error) {
       toast.push({
         tone: 'error',
@@ -156,6 +171,7 @@ export function MessageDeviceTab({
         subAppId,
       });
       setEditing(false);
+      setSavedNotice(false);
       await Promise.all([
         utils.account.deviceSourceDetails.invalidate(),
         utils.account.deviceBuildDirectory.invalidate(),
@@ -182,7 +198,7 @@ export function MessageDeviceTab({
     <div className="weq-message-device-detail">
       <section className="weq-message-device-section">
         <h3>实时来源记录</h3>
-        {resolved ? (
+        {resolved && resolved.matchKind !== 'offline-40801' ? (
           <table className="weq-message-detail-table">
             <tbody>
               <tr>
@@ -388,7 +404,22 @@ export function MessageDeviceTab({
             </form>
           ) : (
             <p className="weq-message-device-note">
-              手动标注仅保存在当前账号本机，用于修正构建号 {subAppId} 在聊天流、菜单和详情中的显示。
+              手动标注保存在本机，所有账号共用，可覆盖已核验、推断或未知构建号（{subAppId}
+              ），不会自动上报。
+              {savedNotice || override ? (
+                <>
+                  {' '}
+                  如确认结果准确，欢迎
+                  <button
+                    type="button"
+                    className="weq-message-device-link"
+                    onClick={() => void openExternalLink(FEEDBACK_ISSUES_URL)}
+                  >
+                    前往 GitHub 反馈给开发者
+                  </button>
+                  。
+                </>
+              ) : null}
             </p>
           )}
         </section>
@@ -399,6 +430,10 @@ export function MessageDeviceTab({
           <h3>本地特征参考</h3>
           <table className="weq-message-detail-table">
             <tbody>
+              <tr>
+                <th scope="row">来源说明</th>
+                <td>{offline.originLabel}</td>
+              </tr>
               <tr>
                 <th scope="row">参考端簇</th>
                 <td>{offline.label}</td>

@@ -198,7 +198,9 @@ it.each([false, true])('群消息历史称呼与旧表兼容（有历史字段 %
     await db.browse('777', {});
     await db.exportSourceRows('777', ['9007199254740993'], false);
     expect(statements.length).toBeGreaterThan(0);
-    expect(statements.every((sql) => !/40090|40093|pragma_table_info/.test(sql))).toBe(true);
+    // 仅允许首次读取缓存探测一次 40013 列存在性；默认不读取或探测 40090/40093 历史称呼列。
+    expect(statements.every((sql) => !/40090|40093/.test(sql))).toBe(true);
+    expect(statements.filter((sql) => /pragma_table_info/.test(sql)).length).toBeLessThanOrEqual(1);
     expect(await db.recordedSenderNames('777', ['9007199254740993'])).toEqual(
       hasNames ? [{ msgId: '9007199254740993', sender: { name: '旧称呼', kind: 'display' } }] : [],
     );

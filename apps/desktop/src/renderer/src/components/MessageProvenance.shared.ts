@@ -35,7 +35,13 @@ export function messageSequence(seq: Message['msgSeq']) {
 
 export type MessageProvenanceSource = Pick<
   Message,
-  'source' | 'localSent' | 'sentFromWeq' | 'livePush' | 'recall' | 'deviceSource'
+  | 'source'
+  | 'localSent'
+  | 'sentFromWeq'
+  | 'livePush'
+  | 'recall'
+  | 'deviceSource'
+  | 'offlineDeviceCluster'
 >;
 
 export function showsRoamingSource(message: MessageProvenanceSource) {

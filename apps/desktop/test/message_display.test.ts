@@ -109,7 +109,7 @@ describe('消息元信息', () => {
     expect(metadata('off', 'off', false, 'off', '', true)).toBe('');
   });
 
-  it('主聊天流设备来源仅展示已识别图标且无可见文字', () => {
+  it('主聊天流设备来源仅展示图标且无可见文字（含未知占位、离线回落与机器人留空）', () => {
     const recognized = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
       deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
     });
@@ -119,10 +119,29 @@ describe('消息元信息', () => {
       'Windows QQ',
     );
     expect(box.textContent).toBe('');
+
     const unknown = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
       deviceSource: { fromAppId: 1001, fromInstId: 537405222 },
     });
-    expect(unknown).toBe('');
+    box.innerHTML = unknown;
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toBe(
+      '未知端 537405222',
+    );
+    expect(box.textContent).toBe('');
+
+    const fallback = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      offlineDeviceCluster: 'ios-ipad',
+    });
+    box.innerHTML = fallback;
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toBe(
+      'iOS / iPad',
+    );
+    expect(box.textContent).toBe('');
+
+    const bot = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 3091 },
+    });
+    expect(bot).toBe('');
   });
 });
 

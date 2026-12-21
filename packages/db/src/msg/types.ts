@@ -10,7 +10,7 @@
  * service stringifies them at the JSON boundary.
  */
 
-import type { Element, SetEmojiItem, MsgDecoration } from '@weq/codec';
+import type { Element, MsgDecoration, OfflineClientClusterKind, SetEmojiItem } from '@weq/codec';
 
 export interface C2cMsg {
   msgId: bigint;
@@ -63,6 +63,8 @@ export interface C2cMsg {
   sendType?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
+  /** 本地 `40801` 参考端簇推断（私聊 2/1 且 40013=0，与实时构建号严格分开）。 */
+  offlineDeviceCluster?: OfflineClientClusterKind;
 }
 
 export type SenderNameAtTime = { name: string; kind: 'display' | 'nickname' };
@@ -98,6 +100,8 @@ export interface GroupMsg {
   msgRandom?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
+  /** 本地合并 `40801` 参考端簇推断（群聊 2/1 或 9/33 且 40013=0，与实时构建号严格分开）。 */
+  offlineDeviceCluster?: OfflineClientClusterKind;
   /**
    * 群聊 `total_seq` 同步水位占位空壳（`40011=1, 40012=1, 40041=2, 40009=1, 40800 IS NULL, 40900 IS NULL`）。
    * QQ 用于垫平本地 `MAX(40008)`，不是已删除或撤回的聊天消息。
@@ -297,6 +301,23 @@ export interface DressTally {
   decorated: number;
   /** `"bubbleId:fontId:widgetId"` → 这套的使用情况。 */
   outfits: Record<string, DressOutfitTally>;
+}
+
+/** 离线 `40801` 参考端簇计数（排除机器人后的人类端簇为 android / ios / desktop）。 */
+export interface ClientClusterCounts {
+  android: number;
+  ios: number;
+  desktop: number;
+  bot: number;
+}
+
+export interface PeerClusterTally extends ClientClusterCounts {
+  peerUid: string;
+}
+
+export interface ClientClusterTally {
+  totals: ClientClusterCounts;
+  peers: PeerClusterTally[];
 }
 
 /**
