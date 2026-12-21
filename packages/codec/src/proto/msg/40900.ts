@@ -64,7 +64,10 @@ export enum SendType {
   RECEIVED = 0, // 别人发来的消息
   LOCAL = 1, // 本机发送
   OTHER_CLIENT = 2, // 本账号的其它客户端发送
-  FORWARD = 5, // 转发产生的消息
+  LOCAL_GENERATED = 3, // 本地生成的消息（如系统灰条）
+  SELF_FORWARD = 4, // 本账号转发单条消息
+  FORWARD = 5, // 本账号合并转发（保留旧枚举名）
+  DROPPED = 6, // 静态声明，未在本轮数据库样本中观察
 }
 
 /**
@@ -134,8 +137,8 @@ export const MsgCache = {
   /** 未知 int32. */
   flag40009: ProtoField(40009, ScalarType.UINT32, { optional: true }),
 
-  /** Whether THIS device sent the message (same semantics as ElementWire.isSender). */
-  isSender: ProtoField(40010, ScalarType.BOOL, { optional: true }),
+  /** 聊天类型（1 私聊、2 群聊）；消息快照不是元素级 isSender。 */
+  chatType: ProtoField(40010, ScalarType.UINT32, { optional: true }),
 
   /** Message type. See {@link MsgType} — 8=合并转发, 9=引用回复. */
   msgType: ProtoField(40011, ScalarType.UINT32, { optional: true }),
@@ -176,6 +179,9 @@ export const MsgCache = {
   /** Sender display / avatar block. */
   senderInfo: ProtoField(40600, () => MsgCacheSenderInfoWire, { optional: true }),
 
+  /** 未知扩展，保留字段存在性与原始字节。 */
+  proto40722: ProtoField(40722, ScalarType.BYTES, { optional: true }),
+
   /** Message body — repeated elements, identical shape to MsgBody (see ./element.ts). */
   elements: ProtoField(40800, () => ElementWire, { optional: true, repeat: true }),
 
@@ -184,6 +190,12 @@ export const MsgCache = {
 
   /** Low-value nested protobuf — kept as opaque bytes. */
   proto40802: ProtoField(40802, ScalarType.BYTES, { optional: true }),
+
+  /** 私聊引用源的发送方 clientSeq；群聊为源消息群内 seq。 */
+  sourceClientSeq: ProtoField(40850, ScalarType.UINT32, { optional: true }),
+
+  /** 私聊引用源的 Unix 秒；群聊样本缺省或为 0。 */
+  sourceSendTime: ProtoField(40851, ScalarType.UINT32, { optional: true }),
 
   /**
    * Cached source/quoted message(s) for MULTI_FORWARD / REPLY. Recursive: each

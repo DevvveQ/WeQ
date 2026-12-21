@@ -34,11 +34,14 @@ const names: Record<string, string> = {
   '40030': '对端 QQ 号',
   '40033': '发送者 QQ 号',
   '40035': '服务号 AppID',
-  '40040': '本机发送标记',
+  '40040': '账号发送标记',
   '40041': '发送状态',
   '40050': '发送时间',
   '40058': '日期',
   '40062': '表情回应',
+  '40722': '消息扩展（不透明）',
+  '40850': '引用源序号',
+  '40851': '引用源时间',
   '40090': '当时称呼',
   '40093': '历史昵称',
   '40800': '消息正文',
@@ -88,10 +91,13 @@ const enums: Record<string, Record<number, string>> = {
   '40013': {
     [SendType.RECEIVED]: '收到的消息',
     [SendType.LOCAL]: '本机发送',
-    [SendType.OTHER_CLIENT]: '其他设备发送',
-    [SendType.FORWARD]: '转发',
+    [SendType.OTHER_CLIENT]: '其他端发送',
+    [SendType.LOCAL_GENERATED]: '本地生成',
+    [SendType.SELF_FORWARD]: '自己转发',
+    [SendType.FORWARD]: '自己合并转发',
+    [SendType.DROPPED]: '被丢弃',
   },
-  '40040': { 0: '同步副本', 1: '本机发送' },
+  '40040': { 0: '未标记', 1: '账号发送标记（不等于当前设备）' },
   '40041': {
     [SendStatus.BLOCKED]: '发送被阻止',
     [SendStatus.PENDING]: '尚未发送成功',
@@ -111,7 +117,9 @@ export function messageRecordField(
       ? '小Q 会话 ID'
       : field === '40027' && record.table === 'group_msg_table'
         ? '群号'
-        : names[field];
+        : field === '40009' && record.table === 'c2c_msg_table'
+          ? '私聊标记（未闭合）'
+          : names[field];
   if (!name || value === null) return { name };
   if (typeof value === 'object') {
     const count =
@@ -139,7 +147,8 @@ export function messageRecordField(
     return { name, display: `${value.bytes.toLocaleString('zh-CN')} 字节` };
   }
   const numeric = typeof value === 'number' || /^-?\d+$/.test(value) ? Number(value) : NaN;
-  if (field === '40050' || field === '40058') {
+  if (field === '40851' && numeric === 0) return { name, display: '0' };
+  if (field === '40050' || field === '40058' || field === '40851') {
     const date = new Date(numeric * 1000);
     const time = formatDateTime(date, 'second');
     return { name, display: field === '40058' ? time.slice(0, 10) : time };

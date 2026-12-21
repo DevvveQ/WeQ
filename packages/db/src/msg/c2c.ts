@@ -9,8 +9,8 @@
  *   40027  sortNo      (INTEGER — per-account peer index; the *indexed* key)
  *   40030  targetUin   (INTEGER — peer QQ number)
  *   40033  senderUin   (INTEGER)
- *   40040  sentSource  (INTEGER — 1 = locally originated / genuinely sent by
- *                     this account; 0 = sync copy, e.g. self-forwarded rows)
+ *   40040  sentSource  (INTEGER — 账号发送标记；1 不等于当前设备发出，
+ *                     0 含收到及同步行)
  *   40050  sendTime    (INTEGER, unix seconds)
  *   40800  msgBody     (BLOB — protobuf repeated ElementWire)
  *
@@ -949,8 +949,8 @@ export class C2cMsgDb {
 
   /**
    * Split the whole table's rows in a time window into sent / received, in ONE
-   * pass. Sent means QQ's own 40040 marker = 1 (locally originated by this
-   * account), which excludes self-forwarded copies of other people's messages
+   * pass. Sent means QQ's own 40040 marker = 1 (account-level, not proof of
+   * this physical device), which excludes self-forwarded copies of other people's messages
    * even though their senderUid is ours. Everything else — real incoming rows
    * and sync copies alike — is counted as received. Excludes dataline /
    * service tables — callers pass the exact C2cMsgDb instance they want

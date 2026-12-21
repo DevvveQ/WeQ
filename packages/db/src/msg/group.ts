@@ -8,8 +8,8 @@
  *   40020  senderUid       (TEXT)
  *   40027  targetGroupCode (INTEGER as text — 群号; conversation key, indexed)
  *   40033  senderUin       (INTEGER — sender QQ number)
- *   40040  sentSource      (INTEGER — 1 = locally originated / genuinely sent
- *                          by this account; 0 = sync copy, e.g. self-forwarded)
+ *   40040  sentSource      (INTEGER — 账号发送标记；1 不等于当前设备发出，
+ *                          0 含收到及同步行)
  *   40050  sendTime        (INTEGER, unix seconds)
  *   40058  dayTimestamp    (INTEGER — midnight timestamp of the day)
  *   40800  msgBody         (BLOB — protobuf repeated ElementWire)
@@ -1039,7 +1039,7 @@ export class GroupMsgDb {
 
   /**
    * 从数据本身推断账号自己的 uin + uid：群聊没有 c2c 的 40021 对端列，只能靠
-   * QQ 的 40040 自证（1 = 本机真实按下发送键，排除「自己转发别人消息」的同步副本）。
+   * QQ 的 40040 账号发送标记（1 不等于当前设备按下发送键，可排除「自己转发别人消息」的同步副本）。
    * 取这些行里最常见的 (40033, 40020) 组合 —— 完全离线、与库本身自洽，
    * 不依赖 profile_info / 会话身份。
    *
@@ -1332,8 +1332,8 @@ export class GroupMsgDb {
 
   /**
    * Split the whole table's rows in a time window into sent / received, in ONE
-   * pass. Sent means QQ's own 40040 marker = 1 (locally originated by this
-   * account), which excludes self-forwarded copies of other people's messages
+   * pass. Sent means QQ's own 40040 marker = 1 (account-level, not proof of
+   * this physical device), which excludes self-forwarded copies of other people's messages
    * even though their senderUid is ours. No account identity is needed any
    * more. Everything else — other members' rows and sync copies alike — is
    * counted as received. This is the cheapest shape (one scan, no body

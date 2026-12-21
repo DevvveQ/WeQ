@@ -148,7 +148,7 @@ export function createReportQueries(
         let running = countCache.get(key);
         if (!running) {
           running = Promise.all([
-            // 两表方向都直接读 QQ 的 40040 = 1 本端原发标记，无需 uidMap。
+            // 两表方向都直接读 QQ 的 40040 = 1 账号发送标记，无需 uidMap；不等于当前设备发出。
             session.c2cMsgs.countByDirection({ startTime, endTime }),
             session.groupMsgs.countByDirection({ startTime, endTime }),
           ]).then(([c2c, group]) => ({
