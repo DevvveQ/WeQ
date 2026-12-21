@@ -5871,9 +5871,9 @@ function MainWorkspace(): ReactElement {
   const inputStatusRange = useMemo(
     () =>
       showInputStatusEvents !== 'off' && isDirectPeer
-        ? inputStatusTimeWindow(displayWires, anchoredToLatest, inputStatusNow, hasOlder)
+        ? inputStatusTimeWindow(displayWires, anchoredToLatest, hasOlder)
         : null,
-    [showInputStatusEvents, isDirectPeer, displayWires, anchoredToLatest, inputStatusNow, hasOlder],
+    [showInputStatusEvents, isDirectPeer, displayWires, anchoredToLatest, hasOlder],
   );
   const inputStatusEventsQuery = trpc.account.inputStatus.listInRange.useQuery(
     {
@@ -11302,6 +11302,18 @@ function MainWorkspace(): ReactElement {
       return next;
     });
   });
+  const latestPeerMessage = useMemo(() => {
+    if (!isDirectPeer || !selectedConversation) return undefined;
+    for (let i = templateMessages.length - 1; i >= 0; i--) {
+      const msg = templateMessages[i]!;
+      const sender = msg.senderUid || msg.senderId;
+      if (sender !== selectedConversation.id || grayTipOf(msg)) continue;
+      const atMs = msg.createdAt ? Date.parse(msg.createdAt) : Number.NaN;
+      if (!Number.isFinite(atMs)) continue;
+      return { uid: selectedConversation.id, id: msg.id, atMs };
+    }
+    return undefined;
+  }, [isDirectPeer, selectedConversation, templateMessages]);
   const qqPeerTyping = useQqLiveBusiness(
     pinSession.binding,
     selectedConversation?.type === 'direct' && shell.view === 'messages' ? selectedUid : '',
@@ -11310,6 +11322,7 @@ function MainWorkspace(): ReactElement {
     inputBadges.record,
     handleLiveReaction,
     handleInputStatusRecord,
+    latestPeerMessage,
   );
   const notificationSettingsState = (() => {
     if (!convSettings || convSettings.ownerKey !== messageScope || convSettings.kind === 'dataline')

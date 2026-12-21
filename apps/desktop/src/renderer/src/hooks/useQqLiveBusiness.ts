@@ -16,6 +16,7 @@ export function useQqLiveBusiness(
   recordInput?: (uid: string, expiresAt: number, stopped?: boolean, recordAtMs?: number) => void,
   onReactionEvent?: (event: ReactionEventWire) => void,
   onInputStatusRecord?: (event: InputStatusEventWire) => void,
+  latestPeerMessage?: { uid: string; id: string; atMs: number },
 ) {
   const utils = trpc.useUtils();
   const queryClient = useQueryClient();
@@ -29,6 +30,8 @@ export function useQqLiveBusiness(
     at: number;
   }>();
   const typingRef = useRef(typing);
+  const typingExpiryRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastPeerMessageRef = useRef<{ uid: string; id: string } | undefined>(undefined);
   const activePeer = useStableCallback(() => peer);
   const currentUser = useStableCallback(() => selfUid);
   const onInput = useStableCallback(notifyInput);
@@ -41,7 +44,6 @@ export function useQqLiveBusiness(
     if (!uin || !configId) return;
     const binding = { expectedAccountUin: uin, expectedAccountConfigId: configId };
     let active = true;
-    let typingExpiry: ReturnType<typeof setTimeout> | undefined;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = new Map<string, () => void>();
     const queueRefresh = (key: string, operation: () => void) => {
@@ -54,7 +56,8 @@ export function useQqLiveBusiness(
       }, 500);
     };
     const clearTyping = () => {
-      clearTimeout(typingExpiry);
+      clearTimeout(typingExpiryRef.current);
+      typingExpiryRef.current = undefined;
       if (typingRef.current?.source !== source) return;
       typingRef.current = undefined;
       setTyping(undefined);
@@ -86,7 +89,7 @@ export function useQqLiveBusiness(
               }
               if (event.notify) onInput(event.uid, event.expiresAt);
               if (event.uid !== activePeer()) break;
-              clearTimeout(typingExpiry);
+              clearTimeout(typingExpiryRef.current);
               const next = {
                 source,
                 uid: event.uid,
@@ -95,7 +98,7 @@ export function useQqLiveBusiness(
               };
               typingRef.current = next;
               setTyping(next);
-              typingExpiry = setTimeout(clearTyping, event.expiresAt - Date.now());
+              typingExpiryRef.current = setTimeout(clearTyping, event.expiresAt - Date.now());
               break;
             }
             case 'friend-request':
@@ -227,9 +230,35 @@ export function useQqLiveBusiness(
 
   useEffect(() => {
     if (!typingRef.current || typingRef.current.uid === peer) return;
+    clearTimeout(typingExpiryRef.current);
+    typingExpiryRef.current = undefined;
     typingRef.current = undefined;
     setTyping(undefined);
   }, [peer]);
+
+  useEffect(() => {
+    if (!peer) {
+      lastPeerMessageRef.current = undefined;
+      return;
+    }
+    const currentId = latestPeerMessage?.uid === peer ? latestPeerMessage.id : '';
+    const previous = lastPeerMessageRef.current;
+    lastPeerMessageRef.current = { uid: peer, id: currentId };
+    if (!previous || previous.uid !== peer || !currentId || currentId === previous.id) return;
+    const activeTyping = typingRef.current;
+    if (
+      !activeTyping ||
+      activeTyping.source !== source ||
+      activeTyping.uid !== peer ||
+      !latestPeerMessage ||
+      latestPeerMessage.atMs < activeTyping.at
+    )
+      return;
+    clearTimeout(typingExpiryRef.current);
+    typingExpiryRef.current = undefined;
+    typingRef.current = undefined;
+    setTyping(undefined);
+  }, [peer, source, latestPeerMessage]);
 
   if (!typing || typing.source !== source || typing.uid !== peer) return;
   return typing.speaking ? '对方正在讲话…' : '对方正在输入…';

@@ -14,10 +14,17 @@ import {
 } from '../src/renderer/src/components/InputStatusEventTip';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
-function makeMessage(id: string, senderUid: string, ms: number, grayTip = false): Message {
+function makeMessage(
+  id: string,
+  senderUid: string,
+  ms: number,
+  grayTip = false,
+  msgRandom?: string,
+): Message {
   return {
     id,
     msgId: id,
+    ...(msgRandom ? { msgRandom } : {}),
     conversationId: 'u_peer',
     senderId: senderUid,
     senderUid,
@@ -167,9 +174,110 @@ describe('inputStatusEvents', () => {
     ).toBe(messages);
   });
 
+  it('all 模式不提前把 pending 渲染成「对方曾输入」，定论后再落灰条', () => {
+    const typing: InputStatusEventWire = {
+      id: 10,
+      uid: 'u_peer',
+      at: 100_000,
+      endedAt: 104_000,
+      sampleCount: 2,
+      stopped: false,
+    };
+    const messages = [makeMessage('prev', 'u_peer', 50_000)];
+    expect(
+      mergeInputStatusEventsIntoTimeline(messages, [typing], 'u_peer', 'all', 120_000, true),
+    ).toBe(messages);
+    const settled = mergeInputStatusEventsIntoTimeline(
+      messages,
+      [typing],
+      'u_peer',
+      'all',
+      135_000,
+      true,
+    );
+    expect(settled.map((m) => m.id)).toEqual(['prev', 'input-status-event:10']);
+    expect(settled[1]!.qqElements?.[0]?.data).toMatchObject({ status: 'unsent' });
+  });
+
+  it('新段锚定 afterMsgAt/afterMsgRandoms 后不被前一条消息吞掉，同秒新回复仍可匹配', () => {
+    const messages = [
+      makeMessage('m_prev', 'u_peer', 10_000, false, 'r_prev'),
+      makeMessage('m_same_sec_reply', 'u_peer', 10_000, false, 'r_new'),
+    ];
+    // 刚收到 r_prev 后立刻开始输入又取消：不能误匹配 r_prev，也不得排到 m_prev 前面
+    const abortedAfterPrev: InputStatusEventWire = {
+      id: 1,
+      uid: 'u_peer',
+      at: 10_900,
+      endedAt: 19_000,
+      sampleCount: 2,
+      stopped: true,
+      afterMsgAt: 10_000,
+      afterMsgRandoms: ['r_prev'],
+    };
+    const onlyPrev = [messages[0]!];
+    const unsentMerged = mergeInputStatusEventsIntoTimeline(
+      onlyPrev,
+      [abortedAfterPrev],
+      'u_peer',
+      'unsent',
+      60_000,
+      true,
+    );
+    expect(unsentMerged.map((m) => m.id)).toEqual(['m_prev', 'input-status-event:1']);
+    expect(unsentMerged[1]!.qqElements?.[0]?.data).toMatchObject({ status: 'unsent' });
+
+    // 同秒真正的新回复 r_new 仍能命中
+    const sentMerged = mergeInputStatusEventsIntoTimeline(
+      messages,
+      [abortedAfterPrev],
+      'u_peer',
+      'all',
+      60_000,
+      true,
+    );
+    expect(sentMerged[0]!.id).toBe('m_prev');
+    expect(
+      sentMerged.find((m) => m.id === 'input-status-event:1')?.qqElements?.[0]?.data,
+    ).toMatchObject({
+      status: 'sent',
+    });
+
+    // 无锚点的旧记录：已被前一段消费且早于新段 at 的消息不再被复用
+    const legacyFirst: InputStatusEventWire = {
+      id: 2,
+      uid: 'u_peer',
+      at: 5_000,
+      endedAt: 8_000,
+      sampleCount: 1,
+      stopped: true,
+    };
+    const legacySecond: InputStatusEventWire = {
+      id: 3,
+      uid: 'u_peer',
+      at: 11_000,
+      endedAt: 18_000,
+      sampleCount: 1,
+      stopped: true,
+    };
+    const legacyMerged = mergeInputStatusEventsIntoTimeline(
+      onlyPrev,
+      [legacyFirst, legacySecond],
+      'u_peer',
+      'unsent',
+      60_000,
+      true,
+    );
+    expect(legacyMerged.map((m) => m.id)).toEqual(['m_prev', 'input-status-event:3']);
+  });
+
   it('合并同 id 实时更新并按窗口过滤', () => {
     const range = inputStatusTimeWindow([{ sendTime: '100' }, { sendTime: '200' }], false);
-    expect(range).toEqual({ minTime: 100_000, maxTime: 200_000 });
+    expect(range).toEqual({ minTime: 100_000, maxTime: 200_999 });
+    expect(inputStatusTimeWindow([{ sendTime: '100' }], true)).toEqual({
+      minTime: 100_000,
+      maxTime: Number.MAX_SAFE_INTEGER,
+    });
     const combined = combineInputStatusEvents(
       [{ id: 1, uid: 'u_peer', at: 110_000, endedAt: 110_000, sampleCount: 1, stopped: false }],
       [
@@ -187,13 +295,13 @@ describe('inputStatusEvents', () => {
   });
 
   it('会话首条消息的窗口包含发消息前的输入段', () => {
-    expect(inputStatusTimeWindow([{ sendTime: '100' }], false, 100_000, false)).toEqual({
+    expect(inputStatusTimeWindow([{ sendTime: '100' }], false, false)).toEqual({
       minTime: 70_000,
-      maxTime: 100_000,
+      maxTime: 100_999,
     });
   });
 
-  it('灰条正文不写时间，悬停 title 保留时间，有跨度才显示粗略时长', () => {
+  it('灰条正文不写时间，悬停 title 保留时间，点击可展开时间详情，有跨度才显示粗略时长', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -213,6 +321,17 @@ describe('inputStatusEvents', () => {
       const tip = host.querySelector('.weq-graytip')!;
       expect(tip.textContent).toBe('对方曾输入（未发送，约 45 秒）');
       expect(tip.getAttribute('title')).toContain('–');
+      const toggle = tip.querySelector('button.weq-graytip-time-toggle') as HTMLButtonElement;
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(tip.querySelector('.weq-graytip-time-detail')).toBeNull();
+      act(() => toggle.click());
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(tip.querySelector('.weq-graytip-time-detail')?.textContent).toBe(
+        tip.getAttribute('title'),
+      );
+      act(() => toggle.click());
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(tip.querySelector('.weq-graytip-time-detail')).toBeNull();
 
       render({
         id: 2,

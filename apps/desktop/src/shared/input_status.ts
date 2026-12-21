@@ -14,6 +14,10 @@ export interface InputStatusEventWire {
   sampleCount: number;
   /** 是否收到过有效的停止推送。 */
   stopped: boolean;
+  /** 该段开始前已收到的对方最新消息时间（服务端时间戳，Unix 毫秒）。 */
+  afterMsgAt?: number;
+  /** 该段开始前 `afterMsgAt` 同一秒内已收到的对方消息 random 标识。 */
+  afterMsgRandoms?: string[];
 }
 
 export interface InputStatusBadgeStateWire {

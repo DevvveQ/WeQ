@@ -47,6 +47,7 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
   let restored: InputStatusBadgeStateWire[] | undefined = [
     { uid: 'u_restored', unseenAt: Math.max(1_000, Date.now() - 60_000) },
   ];
+  let latestPeerMessage: { uid: string; id: string; atMs: number } | undefined;
   const binding = { expectedAccountUin: '123', expectedAccountConfigId: 'source' };
   function View({ scope, peer = 'u_current' }: { scope: string; peer?: string }) {
     badges = useInputBadges(scope, contacts, peer, restored, onSeen);
@@ -58,6 +59,7 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
       badges.record,
       undefined,
       onRecordEvent,
+      latestPeerMessage,
     );
     return null;
   }
@@ -102,6 +104,18 @@ it('输入红点解绑单会话记录开关，默认留存并支持从持久化�
     expect(label('u_current')).toBeUndefined();
     expect(typing).toBe('对方正在输入…');
     expect(onSeen).toHaveBeenCalledWith('u_current', expect.any(Number));
+
+    // 旧消息（早于本次输入）不会误清正在输入；新消息到达后立刻清除
+    latestPeerMessage = { uid: 'u_current', id: 'm_old', atMs: Date.now() - 10_000 };
+    await render('one', 'u_current');
+    expect(typing).toBe('对方正在输入…');
+    latestPeerMessage = { uid: 'u_current', id: 'm_new', atMs: Date.now() };
+    await render('one', 'u_current');
+    expect(typing).toBeUndefined();
+
+    // 再次输入后收到停止推送同样清除
+    fire('u_current', false, 6000, record);
+    expect(typing).toBe('对方正在输入…');
 
     act(() =>
       live.emit({

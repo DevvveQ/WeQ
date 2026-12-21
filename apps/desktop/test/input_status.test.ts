@@ -194,3 +194,52 @@ it('兼容升级旧版 history(id, uid, at) 表结构', () => {
     stopped: false,
   });
 });
+
+it('记录新段前的最新来讯时间与 random 标识，并跳过早于该来讯的延迟推送', () => {
+  store.observeIncomingMessage(uid, 10_200, { sendTimeMs: 10_000, msgRandom: 'r_1' });
+  store.observeIncomingMessage(uid, 10_400, { sendTimeMs: 10_000, msgRandom: 'r_2' });
+  store.observeIncomingMessage(uid, 10_500, { sendTimeMs: 10_000, msgRandom: 'r_2' });
+
+  // 延迟到达的旧输入（事件秒级时间早于 10_000）不挂载 10_000 锚点
+  const delayed = observe(10_600, false, 9_000 + 6_000);
+  expect(delayed.record?.afterMsgAt).toBeUndefined();
+  expect(delayed.record?.afterMsgRandoms).toBeUndefined();
+
+  // 同秒新段（事件秒级时间等于 10_000）也会挂载锚点
+  const sameSecPeer = 'u_same_sec';
+  store.observeIncomingMessage(sameSecPeer, 10_200, { sendTimeMs: 10_000, msgRandom: 'r_a' });
+  const sameSec = observe(10_800, false, 10_000 + 6_000, sameSecPeer);
+  expect(sameSec.record).toMatchObject({
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_a'],
+  });
+
+  // 停顿后开启的新段挂载锚点，并在停止与重开库后保留
+  const after = observe(41_000, false, 41_000 + 6_000);
+  expect(after.record).toMatchObject({
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_1', 'r_2'],
+  });
+  const stopped: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid,
+    speaking: false,
+    stopped: true,
+    expiresAt: 42_000,
+  };
+  store.observe(stopped, 43_000);
+  expect(stopped.record).toMatchObject({
+    stopped: true,
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_1', 'r_2'],
+  });
+
+  store.dispose();
+  expect(
+    store.listInRange(uid, 0, 100_000).find((row) => row.id === after.record!.id),
+  ).toMatchObject({
+    afterMsgAt: 10_000,
+    afterMsgRandoms: ['r_1', 'r_2'],
+    stopped: true,
+  });
+});
