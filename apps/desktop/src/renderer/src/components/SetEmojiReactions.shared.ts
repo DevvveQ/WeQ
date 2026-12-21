@@ -24,7 +24,6 @@ export function animateReactionConfirmation(
       canShow: () => row.isConnected,
       prepare: (_source, snapshot) => {
         snapshot.querySelector('.msg-reaction-loading')?.remove();
-        snapshot.querySelector('.msg-reaction-count')?.classList.remove('is-loading');
         snapshot.animate([{ transform: 'none' }, { transform: 'scale(0.76) translateY(3px)' }], {
           duration: 120,
           easing: 'ease-in',
@@ -51,17 +50,12 @@ export function animateReactionConfirmation(
           { transform: 'scale(0.99)', offset: 0.78, easing: 'ease-out' },
           { transform: 'none' },
         ]
-      : [
-          { transform: 'scale(0.80)', opacity: 0.64 },
-          { transform: 'none', opacity: 1 },
-        ],
+      : [{ transform: 'scale(0.90)' }, { transform: 'none' }],
     { id, duration: isSet ? 190 : 150, easing: isSet ? 'linear' : surfaceMotionTiming.easing },
   );
-  count?.animate(
-    [
-      { transform: `translateY(${isSet ? 6 : -6}px)`, opacity: 0.22 },
-      { transform: 'none', opacity: 1 },
-    ],
-    { id, duration: 190, easing: surfaceMotionTiming.easing },
-  );
+  count?.animate([{ transform: `translateY(${isSet ? 2 : -2}px)` }, { transform: 'none' }], {
+    id,
+    duration: 190,
+    easing: surfaceMotionTiming.easing,
+  });
 }

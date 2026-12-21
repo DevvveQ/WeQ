@@ -176,6 +176,26 @@ async function checkLayoutMotion(page) {
   for (const reducedMotion of ['no-preference', 'reduce']) {
     const reduced = reducedMotion === 'reduce';
     await page.emulateMedia({ reducedMotion });
+    await page.goto(`${base}/timeline.html?count=4&entry&reactions`);
+    const chip = page.locator('.msg-reaction').first();
+    await chip.waitFor();
+    for (const self of [true, false]) {
+      await clear();
+      const buttons = await page.locator('.msg-reaction').elementHandles();
+      await chip.click();
+      await page.locator('.msg-reaction[aria-busy="true"]').waitFor();
+      await page.evaluate(async () => {
+        window.timelineTest.updateReaction(null);
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      const count = chip.locator('.msg-reaction-count-value');
+      assert.equal(await count.isVisible(), true, '等待读回期间保留已有计数');
+      await page.evaluate((self) => window.timelineTest.updateReaction(self), self);
+      await page.locator(`.msg-reaction:first-child[aria-pressed="${self}"]:enabled`).waitFor();
+      for (const button of buttons) assert.ok(await button.isVisible(), '保留原有表情按钮');
+      assert.equal(await count.textContent(), self ? '3' : '2');
+      assert.equal(await sample('row-1002', '.msg-reactions'), null, '已有回应行不重播入场');
+    }
     await page.goto(`${base}/timeline.html?count=180&entry&send-motion`);
     const message = (id) => page.locator(`.message-line[data-message-id="${id}"]`);
     const viewport = page.locator('.message-scroll');
@@ -448,7 +468,7 @@ async function checkLayoutMotion(page) {
       -1,
       () =>
         message('row-1073')
-          .getByRole('button', { name: '展开文字' })
+          .getByRole('button', { name: '展开转文字结果' })
           .evaluate((button) => button.click()),
       () => transcript.waitFor(),
     );

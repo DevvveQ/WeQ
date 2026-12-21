@@ -114,9 +114,11 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
     if (!active || loading || !scroll?.clientHeight || !row || key === undefined) return;
     const viewport = timelineViewport(scroll);
     if (viewport?.isUserScrolling?.()) return;
+    // 更新已有内容仍需测量行高和固定阅读位置，只有新增的区域才淡入。
+    const entering = selectors.filter((selector) => !row.querySelector(selector));
     if (this.detailLayout) {
       if (this.detailLayout.rows.has(key))
-        this.queueDetails(this.detailLayout, key, selectors, animateLayout);
+        this.queueDetails(this.detailLayout, key, entering, animateLayout);
       return;
     }
     const bounds = scroll.getBoundingClientRect();
@@ -132,7 +134,7 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
         revision: viewport?.scrollRevision?.(),
       },
       key,
-      selectors,
+      entering,
       animateLayout,
     );
   };

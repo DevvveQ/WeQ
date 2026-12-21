@@ -1,6 +1,7 @@
 import { createElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { acceptPreferences } from '../../src/renderer/src/lib/clientPreferences';
 import { rpcFixture } from './trpc.stub';
 import { useViewState } from '../../src/renderer/src/state/view';
 import { ChatPane } from '../../src/renderer/src/im-template/template/chatPane';
@@ -39,6 +40,11 @@ const delayedEntry = params.has('delayed');
 const delayMedia = params.has('delay-media');
 const gapRecovery = params.has('gap-recovery');
 const motionUnreadSeq = params.get('motion-unread');
+if (motionUnreadSeq)
+  acceptPreferences(
+    { epoch: 'timeline', revision: 1, values: { showUnreadDivider: true }, records: {} },
+    false,
+  );
 const unreadFrom = Number(params.get('unread-from'));
 const unreadDock =
   unreadFrom > 1000
@@ -113,12 +119,27 @@ if (motionDetails) {
     text: '语音转写同样固定消息底边。'.repeat(5),
   }));
 }
-const conversation = {
-  ...demo.conversations.find((row) => row.type === 'direct')!,
-  unreadCount: 0,
-  id: 'u_synthetic',
-  otherUser: { ...demo.user, id: 'u_peer', displayName: '合成联系人', avatarUrl: avatar },
-};
+const reactions = params.has('reactions');
+const reactionList = (self: boolean) => [
+  { emojiId: '128512', emojiType: 2, setNum: self ? 3 : 2, isSelfSet: self },
+  { emojiId: '128513', emojiType: 2, setNum: 1, isSelfSet: false },
+];
+if (reactions) {
+  rpcFixture.set('account.setMessageReaction.useMutation', () => ({
+    mutate: (_input: unknown, callbacks: { onSuccess(): void; onSettled(): void }) => {
+      callbacks.onSuccess();
+      callbacks.onSettled();
+    },
+  }));
+}
+const conversation = reactions
+  ? demo.conversations.find((row) => row.type === 'group')!
+  : {
+      ...demo.conversations.find((row) => row.type === 'direct')!,
+      unreadCount: 0,
+      id: 'u_synthetic',
+      otherUser: { ...demo.user, id: 'u_peer', displayName: '合成联系人', avatarUrl: avatar },
+    };
 const touchReplyElements = params.has('touch-reply')
   ? [
       {
@@ -139,6 +160,7 @@ const message = (seq: number): Message => ({
   senderId: seq % 3 ? 'u_peer' : user.id,
   senderUid: seq % 3 ? 'u_peer' : 'u_self',
   body: `合成消息 ${seq}：${'用于检查长时间线和动态高度。'.repeat((Math.abs(seq) % 8) + 1)}`,
+  ...(reactions && seq === 1002 ? { setEmojiList: reactionList(false) } : {}),
   ...(motionDetails && seq === 1070 ? { body: 'This is a message in English.' } : {}),
   createdAt: new Date(1792544400000 + seq * 1000).toISOString(),
   msgSeq: String(seq),
@@ -293,6 +315,14 @@ function Fixture() {
       setMessages((rows) => [...Array.from({ length: 50 }, (_, i) => message(951 + i)), ...rows]);
     },
     append: () => setMessages((rows) => [...rows, message(Number(rows.at(-1)!.msgSeq) + 1)]),
+    updateReaction: (self: boolean | null) =>
+      setMessages((rows) =>
+        rows.map((row) =>
+          row.id === 'row-1002'
+            ? { ...row, setEmojiList: self === null ? [] : reactionList(self) }
+            : row,
+        ),
+      ),
     failSend: (id: string) =>
       setMessages((rows) =>
         rows.map((row) => (row.id === id ? { ...row, optimistic: 'failed' } : row)),
