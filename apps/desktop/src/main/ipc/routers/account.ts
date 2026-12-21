@@ -5204,7 +5204,23 @@ export const accountRouter = router({
       const profile = await services.profile.getProfile(input.uid);
       check();
       if (!profile) return null;
-      const wire = userProfileToWire(profile);
+      let wire = userProfileToWire(profile);
+      if (profile.isFriend && services.accountWrite.contactMetrics) {
+        const key = `friend:${wire.uin || wire.uid}`;
+        const cached = await services.accountWrite.contactMetrics.row(key);
+        check();
+        const intimacy =
+          typeof cached.intimacy?.value === 'number' ? cached.intimacy.value : undefined;
+        const intimacyScore =
+          typeof cached.intimacyScore?.value === 'number' ? cached.intimacyScore.value : undefined;
+        if (intimacy !== undefined || intimacyScore !== undefined) {
+          wire = {
+            ...wire,
+            ...(intimacy !== undefined ? { intimacy } : {}),
+            ...(intimacyScore !== undefined ? { intimacyScore } : {}),
+          };
+        }
+      }
       const selfUid = services.accountWrite.selfIdentity().uid;
       if (profile.isFriend || profile.isBot || !profile.uid || profile.uid === selfUid) return wire;
       const remarkGroupId = await services.accountWrite
@@ -5245,7 +5261,23 @@ export const accountRouter = router({
       const profile = await services.profile.getProfileByUin(BigInt(input.uin));
       check();
       if (!profile) return null;
-      const wire = userProfileToWire(profile);
+      let wire = userProfileToWire(profile);
+      if (profile.isFriend && services.accountWrite.contactMetrics) {
+        const key = `friend:${wire.uin || wire.uid}`;
+        const cached = await services.accountWrite.contactMetrics.row(key);
+        check();
+        const intimacy =
+          typeof cached.intimacy?.value === 'number' ? cached.intimacy.value : undefined;
+        const intimacyScore =
+          typeof cached.intimacyScore?.value === 'number' ? cached.intimacyScore.value : undefined;
+        if (intimacy !== undefined || intimacyScore !== undefined) {
+          wire = {
+            ...wire,
+            ...(intimacy !== undefined ? { intimacy } : {}),
+            ...(intimacyScore !== undefined ? { intimacyScore } : {}),
+          };
+        }
+      }
       const selfUid = services.accountWrite.selfIdentity().uid;
       if (profile.isFriend || profile.isBot || !profile.uid || profile.uid === selfUid) return wire;
       const remarkGroupId = await services.accountWrite

@@ -37,6 +37,8 @@ const METRIC_NAMES: Record<ContactMetric, string> = {
   friendCount: '群内好友数',
   activityScore: '群活跃度',
   energy: 'QQ 能量值',
+  intimacy: '密友值',
+  intimacyScore: '亲密度',
   source: '添加来源',
   sourceGroup: '来源群',
   schools: '学校',
@@ -80,6 +82,7 @@ const PROFILE_RECONCILE_BATCH_SIZE = 300;
 const GROUP_PROFILE_METRICS = ['grade', 'freezeState', 'joinedAt'] as const;
 const GROUP_LOCAL_METRICS = ['friendCount', 'activityScore'] as const;
 const GROUP_METRICS = new Set<ContactMetric>([...GROUP_PROFILE_METRICS, ...GROUP_LOCAL_METRICS]);
+const BATCH_FRIEND_METRICS = new Set<ContactMetric>(['intimacy', 'intimacyScore']);
 const FRIEND_CLUE_METRICS = new Set<ContactMetric>([
   'addedAt',
   'direction',
@@ -672,7 +675,11 @@ export class ContactDirectoryRuntime {
     plan?: RefreshCheckpoint['plan'],
   ): Promise<RefreshJob[]> {
     this.assertCurrent();
-    if (fields && !fields.some((field) => !GROUP_METRICS.has(field))) return [];
+    if (
+      fields &&
+      !fields.some((field) => !GROUP_METRICS.has(field) && !BATCH_FRIEND_METRICS.has(field))
+    )
+      return [];
     const byUid = new Map(candidates.map((row) => [row.uid, row]));
     const buddies = await this.friends();
     this.assertCurrent();
@@ -1217,16 +1224,58 @@ export class ContactDirectoryRuntime {
         const maxAgeMs = !plan && range === 'older24h' ? 24 * 60 * 60 * 1000 : undefined;
         const force = Boolean(plan) || (!missingOnly && range === 'all');
         const includeFriends =
-          target === 'metrics' && (!fields || fields.some((field) => !GROUP_METRICS.has(field)));
+          target === 'metrics' &&
+          (!fields ||
+            fields.some((field) => !GROUP_METRICS.has(field) && !BATCH_FRIEND_METRICS.has(field)));
+        const includeBatchFriendMetrics =
+          target === 'metrics' &&
+          (!fields || fields.some((field) => BATCH_FRIEND_METRICS.has(field)));
         const includeConversationContacts =
           includeFriends &&
           (!fields ||
-            fields.some((field) => !GROUP_METRICS.has(field) && !FRIEND_CLUE_METRICS.has(field)));
+            fields.some(
+              (field) =>
+                !GROUP_METRICS.has(field) &&
+                !FRIEND_CLUE_METRICS.has(field) &&
+                !BATCH_FRIEND_METRICS.has(field),
+            ));
         const targets = includeConversationContacts ? await this.conversationTargets() : undefined;
         this.assertCurrent();
         const jobs = includeFriends
           ? await this.friendJobs(undefined, force, fields, true, maxAgeMs, targets?.users, plan)
           : [];
+        if (includeBatchFriendMetrics) {
+          const selected = (fields ?? ['intimacy', 'intimacyScore']).filter(
+            (field): field is 'intimacy' | 'intimacyScore' => BATCH_FRIEND_METRICS.has(field),
+          );
+          const batchKey = 'friend:fd4-metrics';
+          let shouldRun = Boolean(
+            plan ? Object.hasOwn(plan, batchKey) && !this.completed.has(batchKey) : force,
+          );
+          if (!shouldRun && !plan) {
+            const [buddies, snapshot] = await Promise.all([this.friends(), this.cache.snapshot()]);
+            this.assertCurrent();
+            shouldRun = buddies.some((friend) => {
+              const row = snapshot.rows[`friend:${friend.uin > 0n ? friend.uin : friend.uid}`];
+              return selected.some((metric) => needsMetricRefresh(row?.[metric], false, maxAgeMs));
+            });
+          }
+          if (shouldRun)
+            jobs.push({
+              key: batchKey,
+              units: [batchKey],
+              label: '好友密友值与亲密度（批量）',
+              run: async () => {
+                this.assertCurrent();
+                const summary = await this.services.accountWrite.friendMetrics(selected);
+                this.assertCurrent();
+                this.appendLog(
+                  `好友密友值与亲密度已刷新：共 ${summary.total} 位，更新密友值 ${summary.intimacyUpdated} 条、亲密度 ${summary.intimacyScoreUpdated} 条`,
+                  'friends',
+                );
+              },
+            });
+        }
         this.assertCurrent();
         const includeGroups =
           target === 'groupMembers' || !fields || fields.some((field) => GROUP_METRICS.has(field));
