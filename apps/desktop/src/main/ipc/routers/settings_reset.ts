@@ -74,6 +74,7 @@ const target = z
         v === 'credentials' ||
         v === 'qq-proxy' ||
         v === 'qq-status-reminders' ||
+        v === 'api-models' ||
         SETTINGS_RESET_CARDS.some(([p]) => p === v),
     ),
     card: z

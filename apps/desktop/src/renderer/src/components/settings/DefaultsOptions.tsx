@@ -62,7 +62,7 @@ export function DefaultsOptions({
           {row(
             'api',
             '清除 API 配置',
-            '清除模型与语音服务商、接口地址、API Key、API 模型页及图片解读思考强度的全部设置。',
+            '清除模型与语音服务商、接口地址、API Key、API 服务页及图片解读思考强度的全部设置。',
           )}
           {row(
             'services',

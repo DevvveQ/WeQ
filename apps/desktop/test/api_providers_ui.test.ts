@@ -4,8 +4,7 @@ import { Storage } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentLabModelConfig, AgentLabProviderConfig, TtsProviderConfig } from '@weq/agentlab';
 import { parseModelList } from '@weq/agentlab';
-import { ApiProvidersSection } from '../src/renderer/src/components/settings/ApiProvidersSection';
-import { ApiModelsSection } from '../src/renderer/src/components/settings/ApiModelsSection';
+import { ApiServicesSection } from '../src/renderer/src/components/settings/ApiServicesSection';
 import {
   ApiModelSelect,
   ApiReasoningEffortRow,
@@ -311,17 +310,12 @@ afterEach(() => {
   for (const close of cleanups.splice(0)) close();
   vi.unstubAllGlobals();
 });
-type Page = 'providers' | 'models' | 'tts';
-function mount(page: Page = 'providers') {
+type Page = 'services' | 'tts';
+function mount(page: Page = 'services') {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  const Component =
-    page === 'providers'
-      ? ApiProvidersSection
-      : page === 'models'
-        ? ApiModelsSection
-        : TtsProvidersCard;
+  const Component = page === 'services' ? ApiServicesSection : TtsProvidersCard;
   const render = () =>
     act(() =>
       root.render(
@@ -349,38 +343,69 @@ function mount(page: Page = 'providers') {
     [...host.querySelectorAll<HTMLButtonElement>('button')].find(
       (row) => row.textContent?.trim() === text,
     )!;
+  const editProviderButton = (label = 'Synthetic Provider') =>
+    host.querySelector<HTMLButtonElement>(`[aria-label="编辑 ${label} 连接"]`)!;
   const set = (selector: string, value: string) =>
     act(() => {
       const input = host.querySelector<HTMLInputElement>(selector)!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-  return { host, render, button, set, close };
+  return { host, render, button, editProviderButton, set, close };
 }
-describe('API 供应商与模型分页', () => {
-  it('没有模型时提示添加模型并阻止测试', () => {
+describe('API 服务合并页', () => {
+  it('没有模型时在卡片和弹窗均阻止测试，并支持从弹窗直接进入拉取', async () => {
     state.models = [];
-    const f = mount('providers');
-    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
-    expect(f.button('测试连通性').disabled).toBe(true);
-    expect(f.host.textContent).toContain('请先在「API 模型」页为此服务商添加模型');
+    const f = mount('services');
+    const cardTest = f.host.querySelector<HTMLButtonElement>(
+      '[aria-label="测试 Synthetic Provider 连通性"]',
+    )!;
+    expect(cardTest.disabled).toBe(true);
+    expect(f.host.textContent).toContain('暂无模型，可点上方「拉取模型」或「新建模型」添加。');
+    act(() => f.editProviderButton().click());
+    const modalButtons = [
+      ...f.host.querySelectorAll<HTMLButtonElement>('.weq-provider-modal button'),
+    ];
+    expect(modalButtons.find((btn) => btn.textContent?.trim() === '测试连通性')!.disabled).toBe(
+      true,
+    );
+    expect(f.host.textContent).toContain('暂无模型，可点下方「拉取模型」');
+    const modalFetch = modalButtons.find((btn) => btn.textContent?.trim() === '拉取模型')!;
+    await act(async () => modalFetch.click());
+    expect(f.host.textContent).toContain('从「Synthetic Provider」拉取模型');
   });
 
-  it('测试失败后显示实际测试模型和错误原因', async () => {
+  it('在服务商卡片上可直接测试连通性并在原位展示失败原因', async () => {
     state.testLlm.mockResolvedValueOnce({ ok: false, error: '模型请求超时' });
-    const f = mount('providers');
-    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
-    await act(async () => f.button('测试连通性').click());
+    const f = mount('services');
+    await act(async () =>
+      f.host
+        .querySelector<HTMLButtonElement>('[aria-label="测试 Synthetic Provider 连通性"]')!
+        .click(),
+    );
+    expect(f.host.querySelector('.weq-api-provider-card [role="alert"]')?.textContent).toContain(
+      '模型请求超时',
+    );
+  });
+
+  it('连接编辑弹窗测试失败后显示实际测试模型和错误原因', async () => {
+    state.testLlm.mockResolvedValueOnce({ ok: false, error: '模型请求超时' });
+    const f = mount('services');
+    act(() => f.editProviderButton().click());
+    const modalTest = [
+      ...f.host.querySelectorAll<HTMLButtonElement>('.weq-provider-modal button'),
+    ].find((btn) => btn.textContent?.trim() === '测试连通性')!;
+    await act(async () => modalTest.click());
     expect(f.host.textContent).toContain('测试模型：shared-model');
     expect(f.host.querySelector('.weq-provider-modal-body [role="alert"]')?.textContent).toContain(
       '模型请求超时',
     );
   });
 
-  it('供应商页只编辑连接配置，不再内嵌模型表单', async () => {
-    const f = mount('providers');
-    expect(f.host.textContent).toContain('API 供应商');
-    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
+  it('连接编辑弹窗只编辑连接配置，不内嵌模型表单', async () => {
+    const f = mount('services');
+    expect(f.host.textContent).toContain('API 服务');
+    act(() => f.editProviderButton().click());
     expect(f.host.querySelector('[aria-label="API Base URL"]')).not.toBeNull();
     expect(f.host.querySelector('[aria-label="模型 ID"]')).toBeNull();
     expect(f.host.querySelector('[aria-label="思考格式"]')).toBeNull();
@@ -396,9 +421,9 @@ describe('API 供应商与模型分页', () => {
     expect(state.save.mock.calls[0]![0]).not.toHaveProperty('models');
   });
 
-  it('新建供应商模板带入名称与 Base URL，自定义模板清空旧预设', () => {
-    const f = mount('providers');
-    act(() => f.button('新建').click());
+  it('新建服务商模板带入名称与 Base URL，自定义模板清空旧预设', () => {
+    const f = mount('services');
+    act(() => f.button('新建服务商').click());
     const select = f.host.querySelector<HTMLButtonElement>('[aria-label="API 服务商模板"]')!;
     const switchTo = (vendor: string) => {
       act(() => select.click());
@@ -421,9 +446,9 @@ describe('API 供应商与模型分页', () => {
     });
   });
 
-  it('供应商页加载中/失败不留空列表误导，可重试', () => {
+  it('加载中/失败不留空列表误导，可重试', () => {
     state.queryMode = 'loading';
-    const f = mount('providers');
+    const f = mount('services');
     expect(f.host.textContent).toContain('正在读取');
     state.queryMode = 'error';
     f.render();
@@ -435,10 +460,10 @@ describe('API 供应商与模型分页', () => {
     expect(f.host.textContent).toContain('还没有服务商');
   });
 
-  it('供应商页模板失败可重试，编辑保留原厂商与凭据', () => {
+  it('模板失败可重试，编辑保留原厂商与凭据', () => {
     state.catalogError = true;
-    const f = mount('providers');
-    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
+    const f = mount('services');
+    act(() => f.editProviderButton().click());
     expect(f.host.querySelector('[role="alert"]')?.textContent).toContain('合成模板读取失败');
     act(() => f.host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     expect(state.refetch).toHaveBeenCalled();
@@ -450,13 +475,13 @@ describe('API 供应商与模型分页', () => {
     );
   });
 
-  it('供应商页未修改关闭不确认，修改后关闭确认且放弃不遗留草稿', async () => {
-    const f = mount('providers');
-    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
+  it('连接弹窗未修改关闭不确认，修改后关闭确认且放弃不遗留草稿', async () => {
+    const f = mount('services');
+    act(() => f.editProviderButton().click());
     await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click());
     expect(state.confirm).not.toHaveBeenCalled();
     expect(pageSnapshots.hasDrafts('provider-settings-test')).toBe(false);
-    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
+    act(() => f.editProviderButton().click());
     f.set('input[type="password"]', 'synthetic-edit');
     state.confirm.mockResolvedValueOnce(false);
     await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click());
@@ -470,9 +495,9 @@ describe('API 供应商与模型分页', () => {
     expect(pageSnapshots.hasDrafts('provider-settings-test')).toBe(false);
   });
 
-  it('供应商页删除需确认并按 id 删除', async () => {
-    const f = mount('providers');
-    act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
+  it('删除服务商需确认并按 id 删除', async () => {
+    const f = mount('services');
+    act(() => f.editProviderButton().click());
     await act(async () => f.button('删除').click());
     expect(state.confirm).toHaveBeenCalledWith(
       '删除服务商',
@@ -482,7 +507,7 @@ describe('API 供应商与模型分页', () => {
     expect(state.remove).toHaveBeenCalledWith({ id: 'synthetic-provider' });
   });
 
-  it('模型页展示服务商分组下的模型，元数据回填思考格式与档位', async () => {
+  it('展示服务商分组下的模型，元数据回填思考格式与档位', async () => {
     state.fetchModels.mockResolvedValue(
       parseModelList([
         {
@@ -495,8 +520,8 @@ describe('API 供应商与模型分页', () => {
         },
       ]),
     );
-    const f = mount('models');
-    expect(f.host.textContent).toContain('API 模型');
+    const f = mount('services');
+    expect(f.host.textContent).toContain('API 服务');
     expect(f.host.textContent).toContain('shared-model');
     act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
     const idInput = f.host.querySelector<HTMLInputElement>('[aria-label="模型 ID"]')!;
@@ -517,8 +542,8 @@ describe('API 供应商与模型分页', () => {
     });
   });
 
-  it('模型页思考格式从四种模式选择，档位从预设勾选而非自由输入', async () => {
-    const f = mount('models');
+  it('思考格式从四种模式选择，档位从预设勾选而非自由输入', async () => {
+    const f = mount('services');
     act(() => f.button('新建模型').click());
     f.set('[aria-label="模型 ID"]', 'new-model');
     const select = f.host.querySelector<HTMLButtonElement>('[aria-label="思考格式"]')!;
@@ -547,7 +572,7 @@ describe('API 供应商与模型分页', () => {
     });
   });
 
-  it('模型页自动探测写入匹配到的思考格式', async () => {
+  it('自动探测写入匹配到的思考格式', async () => {
     state.detectCapabilities.mockResolvedValue({
       capabilities: [],
       reasoning: { status: 'supported', detail: '合法枚举' },
@@ -559,7 +584,7 @@ describe('API 供应商与模型分页', () => {
         thinking: { mode: 'reasoning_effort_nested', levels: ['off', 'on'] },
       },
     });
-    const f = mount('models');
+    const f = mount('services');
     act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
     act(() => f.host.querySelector<HTMLButtonElement>('[aria-label="思考格式"]')!.click());
     act(() =>
@@ -576,8 +601,8 @@ describe('API 供应商与模型分页', () => {
     );
   });
 
-  it('模型页删除模型需确认', async () => {
-    const f = mount('models');
+  it('删除模型需确认', async () => {
+    const f = mount('services');
     act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
     await act(async () => f.button('删除').click());
     expect(state.confirm).toHaveBeenCalledWith(
@@ -591,9 +616,9 @@ describe('API 供应商与模型分页', () => {
     });
   });
 
-  it('没有服务商时模型页仍展示默认模型卡片', () => {
+  it('没有服务商时仍展示默认模型卡片', () => {
     state.queryMode = 'empty';
-    const f = mount('models');
+    const f = mount('services');
     expect(f.host.textContent).toContain('默认聊天模型');
   });
 
@@ -602,7 +627,7 @@ describe('API 供应商与模型分页', () => {
       defaultContextWindowTokens: 1_000_000,
       defaultMaxOutputTokens: 256_000,
     };
-    const f = mount('models');
+    const f = mount('services');
     const context = f.host.querySelector<HTMLInputElement>('[aria-label="默认上下文窗口"]')!;
     const output = f.host.querySelector<HTMLInputElement>('[aria-label="默认最大输出"]')!;
     expect(context.value).toBe('1M');
@@ -616,10 +641,9 @@ describe('API 供应商与模型分页', () => {
     expect(output.value).toBe('9007199254.740991M');
   });
 
-  it('模型页上下文窗口 Token 简写失焦转为整数，保存提交精确值', async () => {
-    const f = mount('models');
+  it('上下文窗口 Token 简写失焦转为整数，保存提交精确值', async () => {
+    const f = mount('services');
     act(() => f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click());
-    act(() => f.button('请求参数').click());
     f.set('[aria-label="上下文窗口（Token）"]', '1.05m');
     f.set('[aria-label="最大输出（Token）"]', '4.096 k');
     await act(async () => f.button('保存模型').click());
@@ -642,7 +666,7 @@ describe('API 供应商与模型分页', () => {
     state.fetchModels.mockResolvedValueOnce(
       parseModelList([{ id: 'shared-model' }, { id: 'new-a', kind: 'chat' }, { id: 'new-b' }]),
     );
-    const f = mount('models');
+    const f = mount('services');
     expect(f.host.textContent).toContain('Empty Provider');
     expect(f.host.textContent).toContain('暂无模型');
     await act(async () =>
@@ -680,7 +704,7 @@ describe('API 供应商与模型分页', () => {
     state.fetchModels
       .mockRejectedValueOnce(new Error('上游返回 502'))
       .mockResolvedValueOnce(parseModelList([{ id: 'deep-a', kind: 'chat' }]));
-    const f = mount('models');
+    const f = mount('services');
     await act(async () =>
       f.host.querySelector<HTMLButtonElement>('[aria-label="从 Empty Provider 拉取模型"]')!.click(),
     );
@@ -707,7 +731,7 @@ describe('API 供应商与模型分页', () => {
         rejectFetch = reject;
       }),
     );
-    const f = mount('models');
+    const f = mount('services');
     act(() =>
       f.host
         .querySelector<HTMLButtonElement>('[aria-label="从 Synthetic Provider 拉取模型"]')!
@@ -840,7 +864,7 @@ describe('生图能力并入与思考强度回退提示', () => {
         updatedAt: 1,
       },
     ];
-    const f = mount('models');
+    const f = mount('services');
     act(() => {
       f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click();
     });

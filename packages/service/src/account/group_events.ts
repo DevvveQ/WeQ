@@ -2664,7 +2664,7 @@ export class GroupEventsService {
     const imageEndpoint = this.imageEndpoint();
     if (!imageEndpoint) {
       throw new Error(
-        '未配置生图模型，请先在设置 → AI 配置 → API 模型 中添加并勾选「生图」能力，并在设置 → AI 功能 → 群聊事件 中选择。',
+        '未配置生图模型，请先在设置 → AI 配置 → API 服务 中添加并勾选「生图」能力，并在设置 → AI 功能 → 群聊事件 中选择。',
       );
     }
     const textEndpoint = this.textEndpoint();
@@ -2839,7 +2839,7 @@ export class GroupEventsService {
     const imageEndpoint = this.imageEndpoint();
     if (!imageEndpoint) {
       throw new Error(
-        '未配置生图模型，请先在设置 → AI 配置 → API 模型 中添加并勾选「生图」能力，并在设置 → AI 功能 → 群聊事件 中选择。',
+        '未配置生图模型，请先在设置 → AI 配置 → API 服务 中添加并勾选「生图」能力，并在设置 → AI 功能 → 群聊事件 中选择。',
       );
     }
     const store = this.store(groupId);

@@ -2987,7 +2987,7 @@ export const bootstrapRouter = router({
     )
     .mutation(({ input }) => requireBootstrap().agentLabConfig.detectCapabilities(input)),
 
-  // ---- TTS 服务商（设置 → API 供应商；克隆体发语音/语音克隆用）----
+  // ---- TTS 服务商（设置 → API 服务；克隆体发语音/语音克隆用）----
 
   /** 厂商模板（新建 provider 一键带入 + 表单字段提示）。 */
   getTtsCatalog: procedure.query(() => {

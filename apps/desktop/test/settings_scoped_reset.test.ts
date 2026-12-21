@@ -884,7 +884,7 @@ describe('分级恢复默认', () => {
     state.settings.agentLab.defaultEmbeddingModel = { providerId: 'p', model: 'embedding' };
     state.settings.agentLab.defaultContextWindowTokens = 240_000;
     state.settings.agentLab.defaultMaxOutputTokens = null;
-    const preview = await caller().preview({ page: 'api-models', card: 'api-default' });
+    const preview = await caller().preview({ page: 'api-services', card: 'api-default' });
     expect(preview.items.map((item) => item.label)).toEqual([
       '默认聊天模型',
       '默认视觉模型',
@@ -892,7 +892,12 @@ describe('分级恢复默认', () => {
       '默认上下文窗口',
       '默认最大输出',
     ]);
-    await caller().restore({ page: 'api-models', card: 'api-default', source: null });
+    // 旧页面 id 仍兼容预览该卡片。
+    const legacyPreview = await caller().preview({ page: 'api-models', card: 'api-default' });
+    expect(legacyPreview.items.map((item) => item.id)).toEqual(
+      preview.items.map((item) => item.id),
+    );
+    await caller().restore({ page: 'api-services', card: 'api-default', source: null });
     expect(state.calls).toEqual([
       ['setAgentLabDefaultModel', { ref: null }],
       ['setDefaultVisionModel', { ref: null }],

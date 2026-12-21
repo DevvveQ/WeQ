@@ -200,7 +200,7 @@ describe('设置统一注册表', () => {
 
     // 4. 分组恢复边界核对：ptLoginCredentialsEnabled 随 accountPreferences 保留；
     //    startupPage 与 windowsStyleControls 不挂在 startup；externalRkey 随 services/api 重置；
-    //    agentLab（含「API 模型」页全部设置）仅在 api 组开启时重置。
+    //    agentLab（含「API 服务」页全部设置）仅在 api 组开启时重置。
     const current = structuredClone(DEFAULT_APP_SETTINGS);
     current.startupPage = 'home';
     current.ptLoginCredentialsEnabled = true;
@@ -226,7 +226,7 @@ describe('设置统一注册表', () => {
         {
           providerId: 'p1',
           id: 'm1',
-          capabilities: ['chat', 'vision', 'embedding'],
+          capabilities: ['chat', 'vision', 'embedding', 'image'],
           createdAt: 1,
           updatedAt: 1,
         },
@@ -235,6 +235,7 @@ describe('设置统一注册表', () => {
       defaultVisionModel: modelRef,
       defaultVisionReasoningEffort: 'high',
       defaultEmbeddingModel: modelRef,
+      defaultImageModel: modelRef,
       defaultContextWindowTokens: 200_000,
       defaultMaxOutputTokens: 2048,
     };

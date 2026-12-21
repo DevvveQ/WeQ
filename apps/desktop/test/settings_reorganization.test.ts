@@ -214,11 +214,11 @@ describe('设置归位后的实际页面', () => {
       f.render('resource-loading');
       expect(f.body().querySelector('[aria-label="优先直连 QQ 加载图片"]')).not.toBeNull();
       expect(f.body().textContent).toContain('缺失时代取并缓存');
-      f.render('api-providers');
-      expect(f.body().textContent).toContain('API 供应商');
+      f.render('api-services');
+      expect(f.body().textContent).toContain('API 服务');
       expect(f.body().textContent).not.toContain('已保存的 provider');
-      f.render('api-models');
-      expect(f.body().textContent).toContain('API 模型');
+      expect(f.body().textContent).toContain('默认模型与容量');
+      expect(f.body().textContent).toContain('服务商与模型');
     } finally {
       f.close();
     }
@@ -344,11 +344,11 @@ describe('设置归位后的实际页面', () => {
       f.close();
     }
   });
-  it('旧 TTS 页面直接定位 API 供应商页内语音分区，不打开编辑弹窗', () => {
+  it('旧 TTS 页面直接定位 API 服务页内语音分区，不打开编辑弹窗', () => {
     const f = mount('tts');
     try {
       expect(f.host.querySelector('.weq-settings-nav-item.is-active')?.textContent).toBe(
-        'API 供应商',
+        'API 服务',
       );
       expect(
         f.body().querySelector<HTMLElement>('[data-search-highlight]')?.dataset.settingId,
@@ -782,7 +782,7 @@ describe('设置归位后的实际页面', () => {
     }
   });
   it('设置不提供独立的好友克隆页及克隆创建入口', () => {
-    const f = mount('api-models');
+    const f = mount('api-services');
     try {
       expect(
         [...f.host.querySelectorAll('.weq-settings-nav-item')].map((item) => item.textContent),

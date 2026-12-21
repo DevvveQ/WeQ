@@ -80,8 +80,7 @@ import { OverviewSettingsSection } from './settings/OverviewSettingsSection';
 import {
   LazyAccountBasicsSection,
   LazyAccountEnvExport,
-  LazyApiProvidersSection,
-  LazyApiModelsSection,
+  LazyApiServicesSection,
   LazyAntiRecallDialog,
   LazyAssistantSection,
   LazyBackupSection,
@@ -173,15 +172,14 @@ const SETTINGS_PAGE_RENDERERS: Record<
   'intent-sense': () => <LazyIntentSenseSection />,
   'group-events': () => <LazyGroupEventsSection />,
   'interaction-profile': () => <LazyInteractionProfileSection />,
-  'api-providers': () => (
+  'api-services': () => (
     <>
-      <LazyApiProvidersSection />
+      <LazyApiServicesSection />
       <div className="weq-set">
         <LazyTtsProvidersCard />
       </div>
     </>
   ),
-  'api-models': () => <LazyApiModelsSection />,
   'model-usage': (_, target) => (
     <ModelUsageSection initialPeriod={target?.apiUsagePeriod} key={target?.apiUsagePeriod} />
   ),

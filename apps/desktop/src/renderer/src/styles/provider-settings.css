@@ -299,7 +299,116 @@ html[data-theme='dark'] .weq-provider-window > .weq-provider-modal {
   }
 }
 
-/* API 模型页：思考格式档位勾选与分组标题 */
+/* API 服务页：服务商卡片、操作栏、模型列表与思考档位勾选 */
+.weq-api-provider-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.weq-api-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--weq-border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--weq-fg-primary) 2.5%, transparent);
+}
+
+.weq-api-provider-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.weq-api-provider-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.weq-api-provider-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--weq-fg-primary);
+}
+
+.weq-api-provider-title > svg {
+  flex-shrink: 0;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-api-provider-title > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.weq-api-provider-meta {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--weq-fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.weq-api-provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.weq-api-provider-empty {
+  padding: 4px 2px 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-api-provider-card .weq-agentlab-provider-item {
+  width: 100%;
+  padding: 10px 12px;
+}
+
+.weq-provider-test-note {
+  padding-top: 6px;
+}
+
+@media (max-width: 520px) {
+  .weq-api-provider-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .weq-api-provider-actions > .weq-set-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+.weq-provider-fetched-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
 .weq-provider-model-group + .weq-provider-model-group {
   margin-top: 12px;
 }

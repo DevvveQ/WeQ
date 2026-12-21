@@ -73,9 +73,8 @@ describe('设置重构的规范目标与旧入口分流', () => {
       'database-management',
       'diagnostics',
     ]);
-    expect(settingsGroupFor('api-providers').sections).toEqual([
-      'api-providers',
-      'api-models',
+    expect(settingsGroupFor('api-services').sections).toEqual([
+      'api-services',
       'model-usage',
       'ai-privacy',
     ]);
@@ -211,8 +210,10 @@ describe('设置重构的规范目标与旧入口分流', () => {
     { section: 'applock', item: '隐私模式', target: 'privacy', settingId: 'privacy-mode' },
     { section: 'daemon', target: 'version', settingId: 'builtin-components' },
     { section: 'assistant', target: 'assistant' },
-    { section: 'tts', target: 'api-providers' },
-    { section: 'agentlab', target: 'api-models' },
+    { section: 'api-providers', target: 'api-services', settingId: 'llm-providers' },
+    { section: 'api-models', target: 'api-services', settingId: 'llm-models' },
+    { section: 'tts', target: 'api-services', settingId: 'tts-providers' },
+    { section: 'agentlab', target: 'api-services' },
     { section: 'local-models', target: 'enhancement-packs' },
     { section: 'intent-models', target: 'enhancement-packs', settingId: 'enhancement-intent' },
     { section: 'help', target: 'faq' },

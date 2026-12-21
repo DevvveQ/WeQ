@@ -1993,7 +1993,7 @@ function MainWorkspace(): ReactElement {
         if (section === 'groupEvents' || section === 'apiProviders') {
           settingsNavigation.navigate(() => {
             setSettingsSearchTarget(null);
-            setSettingsSection(section === 'groupEvents' ? 'group-events' : 'api-providers');
+            setSettingsSection(section === 'groupEvents' ? 'group-events' : 'api-services');
             setSettingsOpen(true);
           });
           return;

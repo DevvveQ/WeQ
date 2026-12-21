@@ -104,8 +104,8 @@ function VisionReasoningEffortSetting() {
         capability="vision"
         model={status.data?.ref ?? null}
         effort={visionEffort.data ?? ''}
-        description="用于跨功能共享的视觉模型图片解读与表情包描述；默认视觉模型在「AI 配置 → API 模型」页设置。"
-        emptyModelDesc="尚未设置默认视觉模型，请先在「AI 配置 → API 模型」页选择。"
+        description="用于跨功能共享的视觉模型图片解读与表情包描述；默认视觉模型在「AI 配置 → API 服务」页设置。"
+        emptyModelDesc="尚未设置默认视觉模型，请先在「AI 配置 → API 服务」页选择。"
         disabled={!status.data || Boolean(status.error) || saveVisionEffort.isLoading}
         onChange={(effort) => void onChange(effort)}
       />

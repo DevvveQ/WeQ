@@ -45,8 +45,8 @@ it.each([
 
 it.each([
   ['components/settings/VoiceTranscribeSection.tsx', 'type="submit"'],
-  ['components/settings/ApiProvidersSection.tsx', 'type="submit"'],
-  ['components/settings/ApiModelsSection.tsx', 'type="submit"'],
+  ['components/settings/ApiProviderModal.tsx', 'type="submit"'],
+  ['components/settings/ApiModelModal.tsx', 'type="submit"'],
   ['components/settings/OneBotSection.tsx', 'type="submit"'],
   ['components/settings/ExternalRkeySection.tsx', '<Save size={13}'],
   ['components/settings/SsePushSection.tsx', '<Save size={13}'],

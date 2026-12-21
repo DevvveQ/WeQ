@@ -7,7 +7,7 @@ import type { AppSettings } from '@weq/service';
 import { normalizeSharedIntentPreferences } from '@weq/service/shared-preferences';
 import { requireBootstrap } from '../../context/app_context';
 
-const missingChatApi = '尚未配置 API，请在「设置 → AI 配置 → API 模型」添加聊天模型';
+const missingChatApi = '尚未配置 API，请在「设置 → AI 配置 → API 服务」添加服务商与聊天模型';
 
 function chatApiBlockedReason(
   providers: AgentLabProviderConfig[],
