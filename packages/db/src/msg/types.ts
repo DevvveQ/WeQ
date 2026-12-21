@@ -204,9 +204,9 @@ export interface GroupInteractionTally {
 
 /**
  * One (peer, calendar-day) bucket of private-chat messages — the atomic unit
- * for the annual report's private-chat highlights page. Direction is derived
- * per row with the same rule as `countByDirection` (40021 is always the peer,
- * so a row whose senderUid differs from the peer was sent by the account).
+ * for the annual report's private-chat highlights page. Direction uses
+ * `40013 IN (1, 2, 4, 5)` when available (falling back to `40020 != 40021` on
+ * minimal fixtures without `40013`).
  */
 export interface C2cPeerDayTally {
   /** Conversation peer (column 40021). */
@@ -224,9 +224,9 @@ export interface C2cPeerDayTally {
  * 不是消息条数。
  *
  * 同一会话里相邻两条消息的间隔超过 `CONVERSATION_GAP_SECONDS` 时，下一条消息
- * 所在的那一侧记一次「开场」；时间窗内该会话的第一条消息也记一次。方向沿用
- * `countByDirection` 的自证判据（40021 恒为对端，senderUid != targetUid 即我
- * 发出的消息），所以无需外部身份。
+ * 所在的那一侧记一次「开场」；时间窗内该会话的第一条消息也记一次。方向与
+ * `countByDirection` 一致：优先按 `40013 IN (1, 2, 4, 5)`，缺列时退回
+ * `40020 != 40021`。
  */
 export interface C2cInitiationTally {
   /** Conversation peer (column 40021). */

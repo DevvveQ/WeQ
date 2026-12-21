@@ -123,3 +123,15 @@ it.each([
   expect(dress?.fontId).toBe(0);
   expect(messageFontSizeEffect(dress ?? undefined)).toBe(effect);
 });
+
+it('decodes repeated 40801 bot metadata (52346.29101) without polluting visual dress', () => {
+  // 真机 3091 机器人分项：41502=22, 52346={29101=1}。
+  const botEntry = Buffer.from('8af6130cf0a11416d2c71904e89a0e01', 'hex');
+  expect(codec.decode(botEntry).dress?.botInfo?.botType).toBe(1);
+  expect(decodeMsgDressColumn(botEntry)).toBeNull();
+  const merged = Buffer.concat([column({ bubbleId: 2072805 }), botEntry]);
+  expect(codec.decode(merged).dress).toMatchObject({
+    bubbleId: 2072805,
+    botInfo: { botType: 1 },
+  });
+});

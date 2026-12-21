@@ -8,8 +8,8 @@
  *   40020  senderUid       (TEXT)
  *   40027  targetGroupCode (INTEGER as text — 群号; conversation key, indexed)
  *   40033  senderUin       (INTEGER — sender QQ number)
- *   40040  sentSource      (INTEGER — 账号发送标记；1 不等于当前设备发出，
- *                          0 含收到及同步行)
+ *   40040  sentSource      (INTEGER — 账号发送标记；1 不等于当前设备发出，含本人转发与
+ *                          部分通话记录，0 含收到及少量他端补拉行)
  *   40050  sendTime        (INTEGER, unix seconds)
  *   40058  dayTimestamp    (INTEGER — midnight timestamp of the day)
  *   40800  msgBody         (BLOB — protobuf repeated ElementWire)
@@ -1038,10 +1038,9 @@ export class GroupMsgDb {
   }
 
   /**
-   * 从数据本身推断账号自己的 uin + uid：群聊没有 c2c 的 40021 对端列，只能靠
-   * QQ 的 40040 账号发送标记（1 不等于当前设备按下发送键，可排除「自己转发别人消息」的同步副本）。
-   * 取这些行里最常见的 (40033, 40020) 组合 —— 完全离线、与库本身自洽，
-   * 不依赖 profile_info / 会话身份。
+   * 从数据本身推断账号自己的 uin + uid：群聊没有 c2c 的 40021 对端列，使用
+   * QQ 的 `40040 = 1` 账号发送标记（会含少量 `40011=19` 通话和本人转发，但
+   * 众数仍稳定落在本账号）。取最常见的 `(40033, 40020)` 组合 —— 完全离线。
    *
    * 40020 必须「像 uid」：删除/撤回留下的占位行会把群号写进这一列。
    * 没有发过言时返回 `{ uin: null, uid: null }`。
@@ -1332,12 +1331,11 @@ export class GroupMsgDb {
 
   /**
    * Split the whole table's rows in a time window into sent / received, in ONE
-   * pass. Sent means QQ's own 40040 marker = 1 (account-level, not proof of
-   * this physical device), which excludes self-forwarded copies of other people's messages
-   * even though their senderUid is ours. No account identity is needed any
-   * more. Everything else — other members' rows and sync copies alike — is
-   * counted as received. This is the cheapest shape (one scan, no body
-   * decode).
+   * pass using the `weq_annual_sendtime_dir_group("40050","40040")` covering
+   * index (~0.9s vs ~50s for a 11.7M-row year scan without an index on 40013).
+   * Note: `40040 = 1` includes self-forwards and some incoming `40011=19` call
+   * rows and misses a small slice of `40013=2, 40040=0` sync rows (~5.7% in
+   * one 2026 sample); switching requires a `("40050","40013")` covering index.
    */
   async countByDirection(
     opts: { startTime?: number; endTime?: number } = {},

@@ -125,16 +125,16 @@ export const MsgCache = {
   /** 消息序列号. */
   msgSeq: ProtoField(40003, ScalarType.UINT32, { optional: true }),
 
-  /** 未知 int32. */
+  /** 发送方本地序号（wire `ContentHead.sequence` tag 5）；私聊引用源对应此值，群行通常为 0。 */
   flag40005: ProtoField(40005, ScalarType.UINT32, { optional: true }),
 
-  /** 未知 int32. */
+  /** 服务端消息 UID（wire `ContentHead.msg_uid` tag 12）。 */
   flag40006: ProtoField(40006, ScalarType.UINT32, { optional: true }),
 
-  /** 未知 int32. */
+  /** 群事件总序号（`total_seq`）；私聊全表为 0。 */
   flag40008: ProtoField(40008, ScalarType.UINT32, { optional: true }),
 
-  /** 未知 int32. */
+  /** 群为 `total_seq` 有效标志（`ContentHead.tag 30`）；私聊仅少量本人转发行出现 1，语义未闭合。 */
   flag40009: ProtoField(40009, ScalarType.UINT32, { optional: true }),
 
   /** 聊天类型（1 私聊、2 群聊）；消息快照不是元素级 isSender。 */
@@ -149,7 +149,7 @@ export const MsgCache = {
   /** Send origin flag. See {@link SendType}. */
   sendType: ProtoField(40013, ScalarType.UINT32, { optional: true }),
 
-  /** 未知 int32. */
+  /** 当时最新聊天序号（群 `ContentHead.tag 31`）。 */
   flag40016: ProtoField(40016, ScalarType.UINT32, { optional: true }),
 
   /** Sender uid (tag 40020 — same role as ElementWire.origSenderUid). */
@@ -173,13 +173,13 @@ export const MsgCache = {
   /** Sender nickname. */
   sendNick: ProtoField(40093, ScalarType.STRING, { optional: true }),
 
-  /** 未知 int32. */
+  /** 方向/类型辅助标记（私聊仅在本人文本/引用等行出现 1，收到行与纯图均 0；语义未闭合）。 */
   flag40105: ProtoField(40105, ScalarType.UINT32, { optional: true }),
 
   /** Sender display / avatar block. */
   senderInfo: ProtoField(40600, () => MsgCacheSenderInfoWire, { optional: true }),
 
-  /** 未知扩展，保留字段存在性与原始字节。 */
+  /** 随客户端演进的不透明扩展（保留原字节；缺省、4 字节空壳与非空形态分开）。 */
   proto40722: ProtoField(40722, ScalarType.BYTES, { optional: true }),
 
   /** Message body — repeated elements, identical shape to MsgBody (see ./element.ts). */

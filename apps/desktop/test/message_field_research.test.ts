@@ -9,11 +9,13 @@ function record(table: string): MessageRecordFields {
   return { table, columns: {}, elements: [], cache: [] };
 }
 
-it('40040 不把账号发送标记误写成当前设备', () => {
+it('40040 不把账号发送标记误写成当前设备，并补充 40083/40084 表态冗余列标签', () => {
   expect(messageRecordField('40040', 1, record('c2c_msg_table')).display).toContain(
     '不等于当前设备',
   );
-  expect(messageRecordField('40040', 0, record('c2c_msg_table')).display).toBe('未标记');
+  expect(messageRecordField('40040', 0, record('c2c_msg_table')).display).toContain('他端补拉');
+  expect(messageRecordField('40083', 2, record('group_msg_table')).name).toBe('表态总数（冗余）');
+  expect(messageRecordField('40084', 5, record('group_msg_table')).name).toContain('取消后可偏高');
 });
 
 it('发送类型区分本地生成、自己转发与合并转发', () => {
