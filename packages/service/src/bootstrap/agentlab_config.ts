@@ -1,8 +1,10 @@
 import {
   AGENTLAB_PROVIDER_CATALOG,
   fetchProviderModels,
+  imageGenerationBaseUrl,
   normalizeModelConfig,
   normalizeProviderConfig,
+  requestImageGeneration,
   resolveEndpoint,
   testChatEndpoint,
   detectModelCapabilities,
@@ -94,7 +96,7 @@ export class AgentLabConfigService {
     if (!ref) return null;
     const endpoint = this.resolveDefaultEndpoint(ref, 'vision');
     const effort = this.userConfig.getSettings().agentLab.defaultVisionReasoningEffort;
-    return effort && effort !== 'off' ? { ...endpoint, reasoningEffort: effort } : endpoint;
+    return effort ? { ...endpoint, reasoningEffort: effort } : endpoint;
   }
 
   getDefaultVisionReasoningEffort(): string {
@@ -220,12 +222,18 @@ export class AgentLabConfigService {
       throw new Error(
         `已保存的模型不支持${DEFAULT_MODEL_LABELS[capability].slice(2)}用途：${ref.model}`,
       );
+    const resolved = resolveEndpoint(
+      provider,
+      model,
+      capability === 'embedding' || capability === 'image'
+        ? undefined
+        : this.getModelTokenDefaults(),
+    );
     return {
-      ...resolveEndpoint(
-        provider,
-        model,
-        capability === 'embedding' ? undefined : this.getModelTokenDefaults(),
-      ),
+      ...resolved,
+      ...(capability === 'image'
+        ? { baseUrl: imageGenerationBaseUrl(resolved.baseUrl), kind: 'image' as const }
+        : {}),
       providerId: provider.id,
       providerName: provider.name,
       modelIdentity: modelEndpointIdentity(ref, provider.baseUrl),
@@ -283,6 +291,25 @@ export class AgentLabConfigService {
       onUsage: this.onUsage,
     };
     if (!input.capability || input.capability === 'chat') return testChatEndpoint(endpoint);
+    if (input.capability === 'image') {
+      try {
+        await requestImageGeneration(
+          {
+            ...endpoint,
+            baseUrl: imageGenerationBaseUrl(endpoint.baseUrl),
+            kind: 'image',
+            timeoutMs: 60_000,
+          },
+          {
+            prompt: '生成一张简单的测试图片：白色背景，中间一个蓝色圆形。不要包含文字。',
+            size: '1024x1024',
+          },
+        );
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
     const [result] = await detectModelCapabilities(endpoint, [input.capability]);
     return result?.status === 'supported'
       ? { ok: true }

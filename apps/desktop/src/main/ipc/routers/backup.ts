@@ -648,9 +648,7 @@ export const backupProcedures = {
     return {
       ...boot.backups.defaultsInfo(),
       hasModelApi:
-        settings.agentLab.providers.length > 0 ||
-        settings.imageProviders.length > 0 ||
-        settings.voiceTranscribe.ttsProviders.length > 0,
+        settings.agentLab.providers.length > 0 || settings.voiceTranscribe.ttsProviders.length > 0,
       access: ctx.host?.remoteClient
         ? ('remote' as const)
         : ctx.authorize

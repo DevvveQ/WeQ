@@ -689,7 +689,7 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   {
     id: 'llm-default-vision-effort',
-    section: 'api-models',
+    section: 'recognition',
     label: '图片解读思考强度',
     aliases: ['视觉思考强度', '图片思考强度'],
     from: ['api-models', 'agentlab'],
@@ -744,10 +744,10 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
   },
   {
     id: 'image-providers',
-    section: 'api-providers',
+    section: 'api-models',
     label: '生图模型',
     aliases: ['生图服务', '图片生成', '生图模型服务', 'images/generations'],
-    from: ['api-providers', 'agentlab'],
+    from: ['api-providers', 'api-models', 'agentlab'],
   },
   {
     id: 'tts-providers',

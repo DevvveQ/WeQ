@@ -307,7 +307,7 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     () => b.setDefaultVisionModel({ ref: defaults.agentLab.defaultVisionModel }),
   );
   bind(
-    'api-default:vision-effort',
+    'vision-analysis:vision-effort',
     current.agentLab.defaultVisionReasoningEffort,
     defaults.agentLab.defaultVisionReasoningEffort,
     () =>
@@ -353,12 +353,12 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         }),
     );
     bind(
-      'group-events-model:imageProviderId',
-      groupEvents.imageProviderId,
-      DEFAULT_GROUP_EVENTS_CONFIG.imageProviderId,
+      'group-events-model:imageProviderRef',
+      groupEvents.imageProviderRef,
+      DEFAULT_GROUP_EVENTS_CONFIG.imageProviderRef,
       () =>
         shared.groupEvents.setConfig({
-          imageProviderId: DEFAULT_GROUP_EVENTS_CONFIG.imageProviderId,
+          imageProviderRef: DEFAULT_GROUP_EVENTS_CONFIG.imageProviderRef,
         }),
     );
     bind(

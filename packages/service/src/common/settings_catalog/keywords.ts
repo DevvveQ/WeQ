@@ -93,7 +93,7 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
     '绘图模型',
     '漫画模型',
     'images/generations',
-    '服务地址 (Base URL)',
+    '生图能力',
   ],
   'tts-providers': [
     '语音合成',

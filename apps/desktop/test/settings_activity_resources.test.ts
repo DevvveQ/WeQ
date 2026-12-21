@@ -97,9 +97,15 @@ vi.mock('../src/renderer/src/trpc/client', () => {
                           }
                         : name === 'listConversations'
                           ? []
-                          : name === 'getAccountConfig'
-                            ? undefined
-                            : { current: '1.0.0', hasUpdate: true, latest: '2.0.0' },
+                          : name === 'listAgentLabModels'
+                            ? []
+                            : name === 'getDefaultVisionModel'
+                              ? { ref: null, available: false, error: null }
+                              : name === 'getDefaultVisionReasoningEffort'
+                                ? 'off'
+                                : name === 'getAccountConfig'
+                                  ? undefined
+                                  : { current: '1.0.0', hasUpdate: true, latest: '2.0.0' },
               isLoading: false,
               isFetching: false,
               refetch: fixture.refetch,

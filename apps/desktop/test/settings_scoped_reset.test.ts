@@ -888,7 +888,6 @@ describe('分级恢复默认', () => {
     expect(preview.items.map((item) => item.label)).toEqual([
       '默认聊天模型',
       '默认视觉模型',
-      '图片解读思考强度',
       '默认向量模型',
       '默认上下文窗口',
       '默认最大输出',
@@ -907,6 +906,12 @@ describe('分级恢复默认', () => {
         { defaultMaxOutputTokens: DEFAULT_APP_SETTINGS.agentLab.defaultMaxOutputTokens },
       ],
     ]);
+    state.calls.length = 0;
+    state.settings.agentLab.defaultVisionReasoningEffort = 'high';
+    const visionPreview = await caller().preview({ page: 'recognition', card: 'vision-analysis' });
+    expect(visionPreview.items.map((item) => item.label)).toEqual(['图片解读思考强度']);
+    await caller().restore({ page: 'recognition', card: 'vision-analysis', source: null });
+    expect(state.calls).toEqual([['setDefaultVisionReasoningEffort', { effort: 'off' }]]);
   });
   it('历史消息补全的恢复预览包含条件隐藏的配置，打开会话的恢复不包含它们', async () => {
     state.settings.sharedPreferences.client = {

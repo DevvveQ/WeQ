@@ -62,6 +62,7 @@ export function resolveReasoningEffort(endpoint: AgentLabEndpoint): string | nul
     return declared.find((level) => level !== 'off') ?? null;
   }
   if (raw === 'off') {
+    if (!endpoint.thinking) return null;
     return declared?.length && !declared.includes('off') ? null : 'off';
   }
   if (declared && !declared.includes(raw)) return null;

@@ -5,7 +5,11 @@ import {
   qqCapabilityAllowsOnline,
 } from '../common/qq_capability_mode';
 import { createHash, randomUUID } from 'node:crypto';
-import { isDefaultModelSelection, migrateLegacyAgentLab } from '@weq/agentlab';
+import {
+  isDefaultModelSelection,
+  migrateLegacyAgentLab,
+  migrateLegacyImageProviders,
+} from '@weq/agentlab';
 import {
   existsSync,
   lstatSync,
@@ -1005,13 +1009,58 @@ function configPlan(
         skipped.push('api:llm-default-embedding');
     }
     if (value.imageProviders !== undefined) {
-      settings.imageProviders = mergeRows(
-        Array.isArray(base.imageProviders) ? base.imageProviders : [],
-        value.imageProviders,
-        choice.conflict,
-        skipped,
-        'api:image',
-      );
+      const currentAgent = record(settings.agentLab)
+        ? settings.agentLab
+        : record(base.agentLab)
+          ? base.agentLab
+          : {};
+      const baseNormalized = migrateLegacyAgentLab({
+        providers: currentAgent.providers,
+        models: currentAgent.models,
+      });
+      const migratedImage = migrateLegacyImageProviders({
+        providers: baseNormalized.providers,
+        models: baseNormalized.models,
+        imageProviders: value.imageProviders,
+      });
+      settings.agentLab = {
+        ...currentAgent,
+        providers: mergeRows(
+          baseNormalized.providers,
+          migratedImage.providers,
+          choice.conflict,
+          skipped,
+          'api:llm',
+        ),
+        models: mergeRows(
+          baseNormalized.models,
+          migratedImage.models,
+          choice.conflict,
+          skipped,
+          'api:llm-model',
+        ),
+      };
+      const groups = record(settings.sharedPreferences) ? settings.sharedPreferences : {};
+      const groupEvents = record(groups.groupEvents) ? groups.groupEvents : null;
+      if (
+        groupEvents &&
+        typeof groupEvents.imageProviderId === 'string' &&
+        groupEvents.imageProviderId.trim()
+      ) {
+        const mappedRef = migratedImage.refByLegacyId.get(groupEvents.imageProviderId.trim());
+        const { imageProviderId: _legacyId, ...restGroupEvents } = groupEvents;
+        settings.sharedPreferences = {
+          ...groups,
+          groupEvents: {
+            ...restGroupEvents,
+            ...(mappedRef &&
+            (groupEvents.imageProviderRef == null || choice.conflict === 'overwrite')
+              ? { imageProviderRef: mappedRef }
+              : {}),
+          },
+        };
+      }
+      delete settings.imageProviders;
     }
     if (value.ttsProviders !== undefined) {
       settings.voiceTranscribe = merge(base.voiceTranscribe, {

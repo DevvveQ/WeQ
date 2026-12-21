@@ -198,25 +198,27 @@ function makeService(
   return new GroupEventsService(harness.session, storeDir, {
     gapHistory,
     now: () => nowMs,
-    resolveEndpoint: () => ({
-      baseUrl: 'https://text.invalid/v1',
-      apiKey: 'synthetic',
-      model: 'text-model',
-      feature: 'group-events-analysis',
-    }),
-    resolveImageEndpoint: () => ({
-      baseUrl: 'https://image.invalid/v1',
-      apiKey: 'synthetic',
-      model: 'image-model',
-      feature: 'group-comic-image',
-    }),
+    resolveEndpoint: (_ref, capability) =>
+      capability === 'image'
+        ? {
+            baseUrl: 'https://image.invalid/v1',
+            apiKey: 'synthetic',
+            model: 'image-model',
+            feature: 'group-comic-image',
+          }
+        : {
+            baseUrl: 'https://text.invalid/v1',
+            apiKey: 'synthetic',
+            model: 'text-model',
+            feature: 'group-events-analysis',
+          },
   });
 }
 
 async function configureModels(service: GroupEventsService) {
   await service.setConfig({
     textProviderRef: { useDefault: true },
-    imageProviderId: 'image-provider',
+    imageProviderRef: { providerId: 'p1', model: 'image-model' },
     comicStyle: 'classic',
   });
 }
@@ -227,7 +229,7 @@ describe('配置与群隔离', () => {
     const service = makeService(harness);
     const status = service.getStatus();
     expect(status.comicStyle).toBe('classic');
-    expect(status.imageProviderId).toBeNull();
+    expect(status.imageProviderRef).toBeNull();
     expect(status.textConfigured).toBe(true);
     expect(status.imageConfigured).toBe(false);
     expect(service.getGroupSettings(GROUP_A)).toEqual({
@@ -617,12 +619,15 @@ describe('手动重新整理、失败与取消', () => {
     });
     const service = new GroupEventsService(harness.session, dir, {
       now: () => nowMs,
-      resolveEndpoint: () => ({
-        baseUrl: 'https://text.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'text-model',
-        feature: 'group-events-analysis',
-      }),
+      resolveEndpoint: (_ref, capability) => {
+        if (capability === 'image') throw new Error('no image model');
+        return {
+          baseUrl: 'https://text.invalid/v1',
+          apiKey: 'synthetic',
+          model: 'text-model',
+          feature: 'group-events-analysis',
+        };
+      },
     });
     await service.setGroupSettings(GROUP_A, {
       enabled: true,
@@ -1120,7 +1125,7 @@ describe('群友漫画：选角、匿名、两阶段与重试', () => {
       messages: [msg(GROUP_A, 1, 'u_alice', '消息', nowSec - 600)],
     });
     const service = makeService(harness);
-    await service.setConfig({ textProviderRef: { useDefault: true }, imageProviderId: null });
+    await service.setConfig({ textProviderRef: { useDefault: true }, imageProviderRef: null });
     const event = await seedEvent(harness, service);
     await expect(
       service.generateComic(GROUP_A, {
@@ -1496,18 +1501,20 @@ describe('AI 隐私策略接入群聊事件与漫画', () => {
         comicDefaultAnonymous: true,
         anonymizeGroupEvents: true,
       }),
-      resolveEndpoint: () => ({
-        baseUrl: 'https://text.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'text-model',
-        feature: 'group-events-analysis',
-      }),
-      resolveImageEndpoint: () => ({
-        baseUrl: 'https://image.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'image-model',
-        feature: 'group-comic-image',
-      }),
+      resolveEndpoint: (_ref, capability) =>
+        capability === 'image'
+          ? {
+              baseUrl: 'https://image.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'image-model',
+              feature: 'group-comic-image',
+            }
+          : {
+              baseUrl: 'https://text.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'text-model',
+              feature: 'group-events-analysis',
+            },
     });
     await configureModels(service);
     expect(service.getStatus().comicDefaultAnonymous).toBe(true);
@@ -1556,18 +1563,20 @@ describe('AI 隐私策略接入群聊事件与漫画', () => {
     });
     const service = new GroupEventsService(harness.session, dir, {
       now: () => nowSec * 1000,
-      resolveEndpoint: () => ({
-        baseUrl: 'https://text.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'text-model',
-        feature: 'group-events-analysis',
-      }),
-      resolveImageEndpoint: () => ({
-        baseUrl: 'https://image.invalid/v1',
-        apiKey: 'synthetic',
-        model: 'image-model',
-        feature: 'group-comic-image',
-      }),
+      resolveEndpoint: (_ref, capability) =>
+        capability === 'image'
+          ? {
+              baseUrl: 'https://image.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'image-model',
+              feature: 'group-comic-image',
+            }
+          : {
+              baseUrl: 'https://text.invalid/v1',
+              apiKey: 'synthetic',
+              model: 'text-model',
+              feature: 'group-events-analysis',
+            },
     });
     await configureModels(service);
     await service.setGroupSettings(GROUP_A, {

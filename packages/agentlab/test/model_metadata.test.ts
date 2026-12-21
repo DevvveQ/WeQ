@@ -332,7 +332,7 @@ it('分页游标重复时明确失败，不悄悄把不完整目录当作全部�
   );
 });
 
-it('硅基流动按实际原厂类型集合补齐用途，不把生图视为视觉输入', async () => {
+it('硅基流动按实际原厂类型集合补齐用途，识别 text-to-image 且不把生图视为视觉输入', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -343,7 +343,9 @@ it('硅基流动按实际原厂类型集合补齐用途，不把生图视为视�
             ? [{ id: 'chat' }]
             : type === 'embedding'
               ? [{ id: 'embed' }]
-              : [{ id: 'chat' }, { id: 'embed' }, { id: 'image' }],
+              : type === 'text-to-image'
+                ? [{ id: 'image' }]
+                : [{ id: 'chat' }, { id: 'embed' }, { id: 'image' }],
       });
     }),
   );
@@ -351,8 +353,9 @@ it('硅基流动按实际原厂类型集合补齐用途，不把生图视为视�
     baseUrl: 'https://api.siliconflow.cn/v1',
     vendor: 'siliconflow',
   });
-  expect(models.map((model) => model.capabilities)).toEqual([['chat'], ['embedding'], []]);
+  expect(models.map((model) => model.capabilities)).toEqual([['chat'], ['embedding'], ['image']]);
   expect(models[0]!.metadata!.capabilities.vision).toBe('unknown');
+  expect(models[2]!.metadata!.capabilities.vision).toBe('unknown');
 });
 
 it('服务商模板未换但 URL 是自定义网关时不使用原厂类型查询', async () => {

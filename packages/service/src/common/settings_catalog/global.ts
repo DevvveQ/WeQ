@@ -35,7 +35,6 @@ export const APP_SETTINGS_RESET_POLICY = {
   oneBotByUin: 'api',
   weqAssistant: 'connection',
   agentLab: 'api',
-  imageProviders: 'api',
   aiImages: 'preference',
   windowCloseBehavior: 'preference',
   windowsStyleControls: 'preference',

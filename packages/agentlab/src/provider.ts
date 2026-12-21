@@ -9,6 +9,7 @@ import type {
 } from './types';
 import { readModelRequestProperties } from './model_metadata';
 import { normalizeThinkingConfig } from './thinking';
+import { imageGenerationBaseUrl, normalizeImageProviders } from './image_generation';
 
 function trimSlash(value: string): string {
   return value
@@ -213,4 +214,99 @@ export function migrateLegacyAgentLab(input: {
     }
   }
   return { providers, models };
+}
+
+/**
+ * 把旧版独立的 `imageProviders` 合并回 `providers + models`（能力含 `image`）。
+ * 幂等：连接地址（规范化后）与 API Key 完全一致时复用已有服务商，不重复建表；
+ * 若原模型已存在则原地补上 `image` 能力。返回旧 `imageProviderId -> { providerId, model }` 映射。
+ */
+export function migrateLegacyImageProviders(input: {
+  providers: AgentLabProviderConfig[];
+  models: AgentLabModelConfig[];
+  imageProviders: unknown;
+}): {
+  providers: AgentLabProviderConfig[];
+  models: AgentLabModelConfig[];
+  refByLegacyId: Map<string, { providerId: string; model: string }>;
+  migratedCount: number;
+} {
+  const providers = input.providers.map((item) => ({ ...item }));
+  const models = input.models.map((item) => ({
+    ...item,
+    capabilities: [...item.capabilities],
+  }));
+  const refByLegacyId = new Map<string, { providerId: string; model: string }>();
+  const legacyItems = normalizeImageProviders(input.imageProviders);
+  let migratedCount = 0;
+
+  const sameConnection = (provider: AgentLabProviderConfig, baseUrl: string, apiKey: string) =>
+    imageGenerationBaseUrl(provider.baseUrl) === baseUrl && provider.apiKey.trim() === apiKey;
+
+  for (const item of legacyItems) {
+    if (!item.id || !item.model || !item.baseUrl) continue;
+    const baseUrl = imageGenerationBaseUrl(item.baseUrl);
+    const apiKey = item.apiKey.trim();
+
+    let targetProvider = item.id.startsWith('legacy-image:')
+      ? (() => {
+          const rest = item.id.slice('legacy-image:'.length);
+          const sep = rest.indexOf(':');
+          const origId = sep > 0 ? rest.slice(0, sep) : '';
+          const match = origId ? providers.find((provider) => provider.id === origId) : undefined;
+          return match && sameConnection(match, baseUrl, apiKey) ? match : undefined;
+        })()
+      : undefined;
+
+    if (!targetProvider) {
+      targetProvider = providers.find((provider) => sameConnection(provider, baseUrl, apiKey));
+    }
+
+    if (!targetProvider) {
+      const usedIds = new Set(providers.map((provider) => provider.id));
+      let nextId = item.id;
+      let suffix = 2;
+      while (usedIds.has(nextId)) {
+        nextId = `${item.id}-${suffix++}`;
+      }
+      targetProvider = normalizeProviderConfig({
+        id: nextId,
+        name: item.name || nextId,
+        vendor: item.vendor || 'openai-compatible',
+        baseUrl,
+        apiKey,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+      });
+      providers.push(targetProvider);
+    }
+
+    const existingModel = models.find(
+      (model) => model.providerId === targetProvider.id && model.id === item.model,
+    );
+    if (existingModel) {
+      if (!existingModel.capabilities.includes('image')) {
+        existingModel.capabilities = normalizeModelCapabilities([
+          ...existingModel.capabilities,
+          'image',
+        ]);
+      }
+    } else {
+      models.push(
+        normalizeModelConfig({
+          id: item.model,
+          providerId: targetProvider.id,
+          label: item.name && item.name !== item.model ? item.name : undefined,
+          capabilities: ['image'],
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+        }),
+      );
+    }
+
+    refByLegacyId.set(item.id, { providerId: targetProvider.id, model: item.model });
+    migratedCount += 1;
+  }
+
+  return { providers, models, refByLegacyId, migratedCount };
 }

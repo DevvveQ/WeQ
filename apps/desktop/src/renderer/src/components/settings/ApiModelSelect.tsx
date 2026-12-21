@@ -36,7 +36,7 @@ export function ApiModelRow({
   );
 }
 
-/** 展示模型真实支持的思考档位；无档位时禁用选择。 */
+/** 展示模型真实支持的思考档位；无档位时禁用选择，不适用旧值保留原样提示。 */
 export function ApiReasoningEffortRow({
   settingId,
   indent,
@@ -45,6 +45,8 @@ export function ApiReasoningEffortRow({
   model,
   capability = 'chat',
   effort,
+  description,
+  emptyModelDesc,
   disabled = false,
   onChange,
 }: {
@@ -55,6 +57,8 @@ export function ApiReasoningEffortRow({
   model: AgentLabModelSelection | null;
   capability?: 'chat' | 'vision';
   effort: string;
+  description?: string;
+  emptyModelDesc?: string;
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
@@ -74,15 +78,23 @@ export function ApiReasoningEffortRow({
         item.capabilities?.includes(capability) !== false,
     );
   const options = reasoningEffortOptions(selectedModel);
-  const storedEffort = Boolean(effort) && !options.includes(effort);
-  const value = options.length ? (options.includes(effort) ? effort : options[0]!) : '';
+  const storedEffort =
+    Boolean(selectedModel) && options.length > 0 && Boolean(effort) && !options.includes(effort);
+  const value = storedEffort ? effort : options.length ? effort || options[0]! : '';
+  const desc = storedEffort
+    ? `当前保存的「${effortOptionLabel(effort)}」不被此模型支持，实际不会发送思考参数；请重新选择。`
+    : !selectedModel && emptyModelDesc
+      ? emptyModelDesc
+      : selectedModel && !options.length
+        ? '此模型未配置思考档位。'
+        : description;
 
   return (
     <Row
       settingId={settingId}
       indent={indent}
       label={label}
-      desc={selectedModel && !options.length ? '此模型未配置思考档位。' : undefined}
+      desc={desc}
       control={
         <FormSelect
           className="weq-set-input"

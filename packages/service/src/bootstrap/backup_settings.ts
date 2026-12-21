@@ -32,7 +32,6 @@ import { isComicStyleId } from '../common/group_event_styles';
 export type WeqAppBackupSettings = Omit<
   AppSettings,
   | 'agentLab'
-  | 'imageProviders'
   | 'mcp'
   | 'oneBotByUin'
   | 'externalRkey'
@@ -51,7 +50,6 @@ export type WeqAppBackupPatch = PartialSettings<Omit<WeqAppBackupSettings, 'comp
   Pick<AppSettingsPatch, 'composerFont' | 'sendWithQqFont' | 'sendWithDressFont'>;
 export interface WeqApiBackupSettings {
   agentLab: AppSettings['agentLab'];
-  imageProviders: AppSettings['imageProviders'];
   ttsProviders: AppSettings['voiceTranscribe']['ttsProviders'];
   mcp: AppSettings['mcp'];
   oneBotByUin: AppSettings['oneBotByUin'];
@@ -64,7 +62,6 @@ export interface WeqApiBackupSettings {
 export function snapshotWeqSettings(settings: AppSettings): WeqAppBackupSettings {
   const {
     agentLab: _agent,
-    imageProviders: _imageProviders,
     mcp: _mcp,
     oneBotByUin: _oneBot,
     externalRkey: _rkey,
@@ -100,7 +97,6 @@ function isLegacyOneBotBackup(value: Record<string, unknown>): boolean {
 export function snapshotWeqApiSettings(settings: AppSettings): WeqApiBackupSettings {
   return structuredClone({
     agentLab: settings.agentLab,
-    imageProviders: settings.imageProviders,
     ttsProviders: settings.voiceTranscribe.ttsProviders,
     mcp: settings.mcp,
     oneBotByUin: settings.oneBotByUin,

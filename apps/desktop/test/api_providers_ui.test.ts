@@ -6,7 +6,10 @@ import type { AgentLabModelConfig, AgentLabProviderConfig, TtsProviderConfig } f
 import { parseModelList } from '@weq/agentlab';
 import { ApiProvidersSection } from '../src/renderer/src/components/settings/ApiProvidersSection';
 import { ApiModelsSection } from '../src/renderer/src/components/settings/ApiModelsSection';
-import { ApiModelSelect } from '../src/renderer/src/components/settings/ApiModelSelect';
+import {
+  ApiModelSelect,
+  ApiReasoningEffortRow,
+} from '../src/renderer/src/components/settings/ApiModelSelect';
 import { SettingsNavigateContext } from '../src/renderer/src/components/settings/controls.shared';
 import { TtsProvidersCard } from '../src/renderer/src/components/settings/VoiceTranscribeSection';
 import { providerDisplayLabels } from '../src/renderer/src/lib/providerDisplayLabels';
@@ -80,7 +83,13 @@ vi.mock('../src/renderer/src/trpc/client', () => {
     },
     trpc: {
       useUtils: () => ({
-        account: { intentSense: { getStatus: { invalidate: vi.fn(async () => undefined) } } },
+        account: {
+          intentSense: { getStatus: { invalidate: vi.fn(async () => undefined) } },
+          groupEvents: { getStatus: { invalidate: vi.fn(async () => undefined) } },
+        },
+        settings: {
+          groupEvents: { getStatus: { invalidate: vi.fn(async () => undefined) } },
+        },
         bootstrap: {
           listAgentLabProviders: { invalidate: vi.fn(async () => undefined) },
           listAgentLabModels: { invalidate: vi.fn(async () => undefined) },
@@ -816,5 +825,87 @@ describe('TTS 配置卡片', () => {
     await act(async () => f.button('保存').click());
     expect((state.saveTts.mock.calls[1]![0] as TtsProviderConfig).id).toBe(id);
     expect(state.tts).toHaveLength(2);
+  });
+});
+
+describe('生图能力并入与思考强度回退提示', () => {
+  it('纯生图模型隐藏思考与请求参数，显示测试生图入口', () => {
+    state.models = [
+      {
+        providerId: 'synthetic-provider',
+        id: 'Kwai-Kolors/Kolors',
+        label: 'Kolors',
+        capabilities: ['image'],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    const f = mount('models');
+    act(() => {
+      f.host.querySelector<HTMLButtonElement>('.weq-agentlab-provider-item')!.click();
+    });
+    expect(f.host.textContent).toContain('生图仅支持 OpenAI 兼容图片生成接口');
+    expect(f.host.textContent).toContain('测试生图');
+    expect(f.host.textContent).not.toContain('思考格式');
+    expect(f.host.textContent).not.toContain('请求参数');
+  });
+
+  it('ApiReasoningEffortRow 对模型不支持的已保存 off 显示当前不适用而非伪装成首个档位', () => {
+    state.models = [
+      {
+        providerId: 'synthetic-provider',
+        id: 'vision-no-off',
+        capabilities: ['chat', 'vision'],
+        thinking: { mode: 'reasoning_effort', levels: ['low', 'high'] },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(
+        createElement(ApiReasoningEffortRow, {
+          label: '图片解读思考强度',
+          capability: 'vision',
+          model: { providerId: 'synthetic-provider', model: 'vision-no-off' },
+          effort: 'off',
+          onChange: vi.fn(),
+        }),
+      );
+    });
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+    const select = host.querySelector('select')!;
+    expect(select.value).toBe('off');
+    expect(host.textContent).toContain('关闭（当前不适用）');
+    expect(host.textContent).toContain('实际不会发送思考参数');
+
+    // 未配置思考档位的模型不应把默认 off 误报为“当前不适用”
+    state.models = [
+      {
+        providerId: 'synthetic-provider',
+        id: 'vision-plain',
+        capabilities: ['chat', 'vision'],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    act(() => {
+      root.render(
+        createElement(ApiReasoningEffortRow, {
+          label: '图片解读思考强度',
+          capability: 'vision',
+          model: { providerId: 'synthetic-provider', model: 'vision-plain' },
+          effort: 'off',
+          onChange: vi.fn(),
+        }),
+      );
+    });
+    expect(host.textContent).toContain('此模型未配置思考档位。');
+    expect(host.textContent).not.toContain('当前不适用');
   });
 });
