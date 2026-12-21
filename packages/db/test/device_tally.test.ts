@@ -87,6 +87,7 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
       ...fieldVarint(41511, 0),
       ...fieldVarint(41512, 0),
       ...fieldVarint(41521, 0),
+      ...fieldVarint(41532, 0),
     ]);
     const groupIos41532 = wrap40801(badge, [
       ...fieldVarint(41502, 0),

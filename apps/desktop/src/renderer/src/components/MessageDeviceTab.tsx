@@ -473,8 +473,7 @@ export function MessageDeviceTab({
               <tr>
                 <th scope="row">样本范围</th>
                 <td>
-                  {offline.sampleLabel ??
-                    (offline.scope === 'c2c' ? '私聊纯文本' : '群聊纯文本或引用回复')}
+                  {offline.sampleLabel ?? (offline.scope === 'c2c' ? '私聊消息' : '群聊消息')}
                 </td>
               </tr>
             </tbody>

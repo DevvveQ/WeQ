@@ -39,16 +39,18 @@ export interface Merged40801Fields {
 }
 
 const CLUSTER_NOTE_C2C =
-  '根据本地私聊纯文本的特征字段推断，不区分 iPhone 与 iPad；若实时记录已捕获具体构建号，以实时记录为准。';
+  '根据本地私聊消息的特征字段推断，不区分 iPhone 与 iPad；若实时记录已捕获具体构建号，以实时记录为准。';
 const CLUSTER_NOTE_GROUP =
-  '根据本地群聊纯文本或引用回复合并后的特征字段推断，不区分具体桌面系统或 iPhone / iPad；若实时记录已捕获具体构建号，以实时记录为准。';
+  '根据本地群聊消息合并后的特征字段推断，不区分具体桌面系统或 iPhone / iPad；若实时记录已捕获具体构建号，以实时记录为准。';
 const WEQBOT_CLUSTER_A_NOTE =
   '当前消息属本账号其他端发出；若由 WeQ/WeqBot 发出，默认发包骨架与 Android 特征重合，仅供参考。';
 const ORIGIN_LABEL = '根据本地消息特征推断';
-const ANDROID_C2C_EXTRA_TAGS = [41519, 41520, 41521, 41522, 41523, 41524, 41525, 41532] as const;
+/** 不含 41532：私聊与群聊实测均存在不含 41519..41525（或不含 41521）但含 41532 的非 Android 样本。 */
+const ANDROID_C2C_STRICT_TAGS = [41519, 41520, 41521, 41522, 41523, 41524, 41525] as const;
 const GROUP_DEVICE_HINT_TAGS = [
   41519, 41520, 41522, 41523, 41524, 41525, 41531, 41533, 41535,
 ] as const;
+const GROUP_MEDIA_DESKTOP_TAGS = [41528, 41531] as const;
 const LIVE_ELEM_KEY_TO_TAG: Readonly<Record<string, number>> = {
   text: 1,
   face: 2,
@@ -70,14 +72,40 @@ const LIVE_ELEM_KEY_TO_TAG: Readonly<Record<string, number>> = {
 };
 const LIVE_PLAIN_TEXT_ALLOWED_KEYS = new Set(['text', 'bubble', 'generalFlags']);
 
+type OfflineMatchMode = 'full' | 'partial' | 'c2c-voice' | 'group-voice';
+
+interface OfflineMessageTypeRule {
+  mode: OfflineMatchMode;
+  label: string;
+}
+
+function classifyOfflineMessageType(
+  scope: OfflineClientClusterScope,
+  msgType: number | null,
+  subType: number | null,
+): OfflineMessageTypeRule | null {
+  if (msgType === 2 && subType === 1) return { mode: 'full', label: '纯文本' };
+  if (msgType === 9 && subType === 33) return { mode: 'full', label: '引用回复' };
+  if (msgType === 2 && subType === 17) return { mode: 'full', label: '文本与表情' };
+  if (msgType === 2 && subType === 3) {
+    return { mode: scope === 'group' ? 'full' : 'partial', label: '图文混排' };
+  }
+  if (msgType === 6 && subType === 0) {
+    return { mode: scope === 'c2c' ? 'c2c-voice' : 'group-voice', label: '语音' };
+  }
+  if (msgType === 2 && subType === 2) return { mode: 'partial', label: '图片' };
+  if (msgType === 2 && subType === 4096) return { mode: 'partial', label: '表情包' };
+  if (msgType === 2 && subType === 16) return { mode: 'partial', label: '表情' };
+  return null;
+}
+
 function formatSampleLabel(
   scope: OfflineClientClusterScope,
   sendType: number | null,
-  isGroupReply: boolean,
+  typeLabel: string,
 ): string {
   const dirLabel = sendType === 1 ? '本机发出' : sendType === 2 ? '本账号他端发出' : '收到';
   const scopeLabel = scope === 'c2c' ? '私聊' : '群聊';
-  const typeLabel = isGroupReply ? '引用回复' : '纯文本';
   return `${scopeLabel}${dirLabel}${typeLabel}`;
 }
 
@@ -233,9 +261,13 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
  * - 先判 `52346.29101` 机器人（1=第三方机器人，2=小Q）；
  * - 覆盖收到（`40013=0`）、本机发出（`40013=1`）与本账号其他端发出（`40013=2`），排除本地灰条（`3`）与转发副本（`4/5`）；
  *   其中 `40013=2` 命中簇 A 时附带 WeqBot 默认发包骨架重合提醒（展示层对已知 `sentFromWeq/localSent` 会抑制簇 A 推断）；
- * - 私聊（`c2c`）：限 `40011/40012 = 2/1` 纯文本；
- * - 群聊（`group`）：合并全部重复 `40801` 分项后限 `2/1` 纯文本与 `9/33` 引用回复，
- *   用 `41521` 区分 A 与 C（不使用 `41532`），`!41511 && !41512 && !41521` 且存在设备分项判 B。
+ * - 私聊（`c2c`）：A 需同时含 `41511, 41512` 与 `41519..41525`（不含单独 `41532`）；
+ *   `2/1`、`9/33`、`2/17` 可区分三簇，`6/0` 语音的 B 缺 `41512`（可同时缺 `41511`）；
+ *   `2/2` 图片、`2/4096` 表情包、`2/16` 表情、`2/3` 图文仅在保留 `41511+41512` 时判 C，缺 `41512` 返回 `null`；
+ * - 群聊（`group`）：合并全部重复 `40801` 分项后，A 需同时含 `41511, 41512, 41521, 41532`
+ *   （规避单独 `41532` 或特定气泡下 iOS 写 `41521=1` 无 `41532`）；`2/1`、`9/33`、`2/17`、`2/3` 区分三簇，
+ *   `6/0` 语音暂只判 A/C，`2/2`、`2/4096`、`2/16` 仅在缺 `41511, 41512, 41521` 且含 `41528` 或 `41531` 时判 B；
+ * - 合并转发（`8/0`）与 `11/0` 返回 `null`。
  */
 export function inferOfflineClientClusterFromBlob(
   scope: OfflineClientClusterScope,
@@ -264,19 +296,19 @@ export function inferOfflineClientClusterFromBlob(
 
   if (sendType !== 0 && sendType !== 1 && sendType !== 2) return null;
 
-  const isPlainText = msgType === 2 && subType === 1;
-  const isGroupReply = msgType === 9 && subType === 33;
-  if (scope === 'c2c' ? !isPlainText : !isPlainText && !isGroupReply) return null;
+  const typeRule = classifyOfflineMessageType(scope, msgType, subType);
+  if (!typeRule) return null;
 
   const has41511 = tags.has(41511);
   const has41512 = tags.has(41512);
   const has41521 = tags.has(41521);
+  const has41532 = tags.has(41532);
   const baseNote = scope === 'c2c' ? CLUSTER_NOTE_C2C : CLUSTER_NOTE_GROUP;
   const androidNote = sendType === 2 ? `${baseNote}${WEQBOT_CLUSTER_A_NOTE}` : baseNote;
-  const sampleLabel = formatSampleLabel(scope, sendType, !isPlainText && isGroupReply);
+  const sampleLabel = formatSampleLabel(scope, sendType, typeRule.label);
 
   if (scope === 'c2c') {
-    const presentExtra = ANDROID_C2C_EXTRA_TAGS.filter((tag) => tags.has(tag));
+    const presentExtra = ANDROID_C2C_STRICT_TAGS.filter((tag) => tags.has(tag));
     if (has41511 && has41512 && presentExtra.length > 0) {
       return {
         kind: 'android-main',
@@ -289,6 +321,8 @@ export function inferOfflineClientClusterFromBlob(
         sampleLabel,
       };
     }
+    // 含 41532 但缺 41519..41525 的行在实测中多为非 Android 陷阱，不强行归类。
+    if (has41532) return null;
     if (has41511 && has41512 && presentExtra.length === 0) {
       return {
         kind: 'ios-ipad',
@@ -301,7 +335,7 @@ export function inferOfflineClientClusterFromBlob(
         sampleLabel,
       };
     }
-    if (has41511 && !has41512 && presentExtra.length === 0) {
+    if (typeRule.mode === 'full' && has41511 && !has41512 && presentExtra.length === 0) {
       return {
         kind: 'desktop',
         shortLabel: '桌面端',
@@ -313,16 +347,28 @@ export function inferOfflineClientClusterFromBlob(
         sampleLabel,
       };
     }
+    if (typeRule.mode === 'c2c-voice' && !has41512 && presentExtra.length === 0) {
+      return {
+        kind: 'desktop',
+        shortLabel: '桌面端',
+        label: '桌面端特征',
+        originLabel: ORIGIN_LABEL,
+        basis: has41511 ? '含 41511，缺 41512 与移动端扩展键' : '缺 41511, 41512 与移动端扩展键',
+        note: baseNote,
+        scope,
+        sampleLabel,
+      };
+    }
     return null;
   }
 
-  if (has41521) {
+  if (has41511 && has41512 && has41521 && has41532) {
     return {
       kind: 'android-main',
       shortLabel: 'Android',
       label: 'Android 主线特征',
       originLabel: ORIGIN_LABEL,
-      basis: '合并分项含 41521',
+      basis: '合并分项含 41511, 41512, 41521, 41532',
       note: androidNote,
       scope,
       sampleLabel,
@@ -334,15 +380,32 @@ export function inferOfflineClientClusterFromBlob(
       shortLabel: 'iOS / iPad',
       label: 'iOS / iPad 特征',
       originLabel: ORIGIN_LABEL,
-      basis: '合并分项含 41511, 41512，缺 41521',
+      basis: '合并分项含 41511, 41512，未同时含 41521 与 41532',
       note: baseNote,
       scope,
       sampleLabel,
     };
   }
+  if (typeRule.mode === 'group-voice') return null;
+  if (typeRule.mode === 'partial') {
+    const presentMediaDesktop = GROUP_MEDIA_DESKTOP_TAGS.filter((tag) => tags.has(tag));
+    if (!has41511 && !has41512 && !has41521 && presentMediaDesktop.length > 0) {
+      return {
+        kind: 'desktop',
+        shortLabel: '桌面端',
+        label: '桌面端特征',
+        originLabel: ORIGIN_LABEL,
+        basis: `合并分项缺 41511, 41512, 41521 且含 ${presentMediaDesktop.join(', ')}`,
+        note: baseNote,
+        scope,
+        sampleLabel,
+      };
+    }
+    return null;
+  }
   const hasGroupDeviceEntry =
     protoVersions.has(0) || GROUP_DEVICE_HINT_TAGS.some((tag) => tags.has(tag));
-  if (!has41511 && !has41512 && hasGroupDeviceEntry) {
+  if (!has41511 && !has41512 && !has41521 && hasGroupDeviceEntry) {
     return {
       kind: 'desktop',
       shortLabel: '桌面端',

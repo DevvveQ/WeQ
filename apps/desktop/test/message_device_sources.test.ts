@@ -425,7 +425,7 @@ describe('resolveDeviceSourcePresentation', () => {
 });
 
 describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
-  it('群聊合并重复分项后支持 2/1 与 9/33 且忽略 41532 误导', () => {
+  it('群聊合并重复分项后同时校验 41521+41532，并用 41528/41531 区分媒体桌面端', () => {
     const badge = varintField(41502, 2);
     const iosTrap = [
       ...varintField(41502, 0),
@@ -433,6 +433,13 @@ describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
       ...varintField(41512, 0),
       ...varintField(41532, 0),
     ];
+    const iosBubbleTrap = [
+      ...varintField(41502, 0),
+      ...varintField(41511, 0),
+      ...varintField(41512, 0),
+      ...varintField(41521, 1),
+    ];
+    const desktopMedia = [...varintField(41502, 0), ...varintField(41531, 0)];
     expect(
       inferOfflineClientCluster('group_msg_table', {
         '40011': 9,
@@ -441,5 +448,21 @@ describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
         '40801': wrap40801(badge, iosTrap),
       })?.kind,
     ).toBe('ios-ipad');
+    expect(
+      inferOfflineClientCluster('group_msg_table', {
+        '40011': 2,
+        '40012': 1,
+        '40013': 0,
+        '40801': wrap40801(badge, iosBubbleTrap),
+      })?.kind,
+    ).toBe('ios-ipad');
+    expect(
+      inferOfflineClientCluster('group_msg_table', {
+        '40011': 2,
+        '40012': 2,
+        '40013': 0,
+        '40801': wrap40801(badge, desktopMedia),
+      })?.kind,
+    ).toBe('desktop');
   });
 });

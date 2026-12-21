@@ -87,21 +87,74 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       sampleLabel: '私聊本账号他端发出纯文本',
     });
 
-    // 本地灰条（3）、自己转发（4/5）与私聊非纯文本（2/2 图片、9/33 引用）不用于私聊端簇推断
+    // 本地灰条（3）、自己转发（4/5）与不可靠类型（8/0 合并转发、11/0）必须排除
     expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 3)).toBeNull();
     expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 4)).toBeNull();
     expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 5)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 2, 0)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('c2c', android, 9, 33, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 8, 0, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 11, 0, 0)).toBeNull();
+
+    // 私聊 41532 陷阱（缺 41519..41525）不可判 Android 或 iOS
+    const c2c41532Trap = wrap40801([
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41512, 0),
+      ...fieldVarint(41532, 0),
+    ]);
+    expect(inferOfflineClientClusterFromBlob('c2c', c2c41532Trap, 2, 1, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', c2c41532Trap, 2, 2, 2)).toBeNull();
+
+    // 私聊 9/33 引用回复与 2/17 文本与表情支持三簇
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 9, 33, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊收到引用回复',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', ios, 9, 33, 0)?.kind).toBe('ios-ipad');
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 9, 33, 0)?.kind).toBe('desktop');
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 17, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊收到文本与表情',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 17, 0)?.kind).toBe('desktop');
+
+    // 私聊 6/0 语音：B 可同时缺 41511/41512（sendType=0）或仅含 41511（sendType=2）
+    const emptyEntry = wrap40801(fieldVarint(41502, 0));
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 6, 0, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊收到语音',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', ios, 6, 0, 0)?.kind).toBe('ios-ipad');
+    expect(inferOfflineClientClusterFromBlob('c2c', emptyEntry, 6, 0, 0)?.kind).toBe('desktop');
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 6, 0, 2)?.kind).toBe('desktop');
+
+    // 私聊 2/2 图片、2/4096 表情包、2/16 表情、2/3 图文：保留 41511+41512 时判 A/C，缺 41512 撞脸返回 null
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 2, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊收到图片',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', ios, 2, 2, 0)?.kind).toBe('ios-ipad');
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 2, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 4096, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊收到表情包',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 4096, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', ios, 2, 16, 0)?.kind).toBe('ios-ipad');
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 16, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 3, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊收到图文混排',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 3, 0)).toBeNull();
   });
 
-  it('群聊先合并全部重复 40801 分项，支持 2/1 与 9/33 并忽略 41532 误导', () => {
+  it('群聊先合并全部重复 40801 分项，A 需同时含 41511/41512/41521/41532，媒体用 41528/41531 判桌面端', () => {
     const badgeEntry = fieldVarint(41502, 2);
     const androidEntry = [
       ...fieldVarint(41502, 0),
       ...fieldVarint(41511, 0),
       ...fieldVarint(41512, 0),
       ...fieldVarint(41521, 0),
+      ...fieldVarint(41532, 0),
     ];
     const iosWith41532Trap = [
       ...fieldVarint(41502, 0),
@@ -109,12 +162,29 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       ...fieldVarint(41512, 0),
       ...fieldVarint(41532, 0),
     ];
+    const iosWith41521No41532Trap = [
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41512, 0),
+      ...fieldVarint(41521, 1),
+    ];
+    const strange21Only = [...fieldVarint(41502, 0), ...fieldVarint(41521, 0)];
     const desktopEntry = [...fieldVarint(41502, 0), ...fieldVarint(41531, 0)];
+    const desktopWith41528 = [...fieldVarint(41502, 0), ...fieldVarint(41528, 0)];
+    const desktopEmpty = [
+      ...fieldVarint(41502, 0),
+      ...fieldVarint(41519, 0),
+      ...fieldVarint(41523, 0),
+    ];
     const ambiguous = [...fieldVarint(41502, 0), ...fieldVarint(41511, 0)];
 
     const groupAndroid = wrap40801(badgeEntry, androidEntry);
     const groupIosTrap = wrap40801(badgeEntry, iosWith41532Trap);
+    const groupIosBubbleTrap = wrap40801(badgeEntry, iosWith41521No41532Trap);
+    const groupStrange21Only = wrap40801(badgeEntry, strange21Only);
     const groupDesktop = wrap40801(badgeEntry, desktopEntry);
+    const groupDesktop41528 = wrap40801(badgeEntry, desktopWith41528);
+    const groupDesktopEmpty = wrap40801(badgeEntry, desktopEmpty);
     const groupAmbiguous = wrap40801(badgeEntry, ambiguous);
     const badgeOnly = wrap40801(badgeEntry);
 
@@ -125,24 +195,76 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 9, 33, 0)?.kind).toBe(
       'android-main',
     );
-    // 含 41532 但缺 41521 的群消息必须判 iOS / iPad（避免 57 条已知误判）
+    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 2, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '群聊收到图片',
+    });
+    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 4096, 0)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '群聊收到表情包',
+    });
+    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 16, 0)?.kind).toBe(
+      'android-main',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 17, 0)?.kind).toBe(
+      'android-main',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 3, 0)?.kind).toBe(
+      'android-main',
+    );
+    // 含 41532 缺 41521 或含 41521 缺 41532（如 iOS 特定付费气泡）均须判 iOS / iPad
     expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 2, 1, 0)?.kind).toBe(
       'ios-ipad',
     );
     expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 9, 33, 0)?.kind).toBe(
       'ios-ipad',
     );
+    expect(inferOfflineClientClusterFromBlob('group', groupIosBubbleTrap, 2, 1, 0)?.kind).toBe(
+      'ios-ipad',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 2, 2, 0)?.kind).toBe(
+      'ios-ipad',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupStrange21Only, 2, 1, 0)).toBeNull();
+    // 群聊 2/1、9/33、2/17、2/3 均可仅凭缺 41511/41512/41521 判桌面端
     expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 1, 0)?.kind).toBe('desktop');
     expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 9, 33, 0)?.kind).toBe(
       'desktop',
     );
-    // 含 41511 缺 41512 的少数群消息（0.02%）与仅群名牌分项不强行归类
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 17, 0)?.kind).toBe(
+      'desktop',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 3, 0)?.kind).toBe(
+      'desktop',
+    );
+    // 群聊 2/2、2/4096、2/16 仅在含 41528 或 41531 时判桌面端，否则因撞脸 iOS 返回 null
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 2, 0)?.kind).toBe('desktop');
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktop41528, 2, 2, 0)).toMatchObject({
+      kind: 'desktop',
+      basis: '合并分项缺 41511, 41512, 41521 且含 41528',
+    });
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 4096, 0)?.kind).toBe(
+      'desktop',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 16, 0)?.kind).toBe(
+      'desktop',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 2, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 4096, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 16, 0)).toBeNull();
+    // 群聊 6/0 语音暂缺桌面样本，只判 A/C
+    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 6, 0, 0)?.kind).toBe(
+      'android-main',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 6, 0, 0)?.kind).toBe(
+      'ios-ipad',
+    );
+    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 6, 0, 0)).toBeNull();
+    // 含 41511 缺 41512 的少数群消息（0.02%）、仅群名牌分项与合并转发/11/0 不强行归类
     expect(inferOfflineClientClusterFromBlob('group', groupAmbiguous, 2, 1, 0)).toBeNull();
     expect(inferOfflineClientClusterFromBlob('group', badgeOnly, 2, 1, 0)).toBeNull();
-    // 图片、表情包、合并转发等丢字段类型必须排除
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 2, 0)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 4096, 0)).toBeNull();
     expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 8, 0, 0)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 11, 0, 0)).toBeNull();
   });
 
   it('机器人 52346.29101 位于后续重复分项时优先识别', () => {
