@@ -103,17 +103,39 @@ try {
         assert.ok(decodeURIComponent(await image.getAttribute('src')).includes('nk=10002'));
         assert.deepEqual(
           await page.locator('.group-bulletin-post').evaluate((row) => {
+            const byline = row.querySelector('.group-bulletin-byline');
+            const bylineStyle = getComputedStyle(byline);
+            const person = row.querySelector('.group-bulletin-person');
+            const personStyle = getComputedStyle(person);
             const avatar = row.querySelector('.weq-avatar-img').getBoundingClientRect();
             const nameNode = row.querySelector('.group-bulletin-publisher-name');
+            const nameSpan = nameNode.querySelector('span');
             const name = nameNode.getBoundingClientRect();
             const metaNode = row.querySelector('.group-bulletin-date');
             const meta = metaNode?.getBoundingClientRect();
+            const readSpan = metaNode?.querySelector(':scope > span');
             const bubble = row.querySelector('.message-content').getBoundingClientRect();
             const infoBottom = meta?.bottom ?? name.bottom;
             const avatarCenter = avatar.top + avatar.height / 2;
             const infoCenter = (name.top + infoBottom) / 2;
-            const nameStyle = getComputedStyle(nameNode);
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--weq-accent-effective)';
+            document.body.append(probe);
+            const expectedAccent = getComputedStyle(probe).color;
+            probe.style.color = 'var(--muted-foreground)';
+            const expectedMuted = getComputedStyle(probe).color;
+            probe.remove();
+            const dialogHeader = document.querySelector('.group-announcements-dialog > header');
             return {
+              dialogHeaderBorder: getComputedStyle(dialogHeader).borderBottomWidth,
+              bylineBorder: bylineStyle.borderBottomWidth,
+              bylinePadding: [
+                bylineStyle.paddingTop,
+                bylineStyle.paddingRight,
+                bylineStyle.paddingBottom,
+                bylineStyle.paddingLeft,
+              ],
+              personDisplay: [personStyle.display, personStyle.flexDirection],
               avatarSize: [Math.round(avatar.width), Math.round(avatar.height)],
               avatarBeforeName: avatar.right <= name.left,
               nameAboveMeta: !meta || name.bottom <= meta.top + 0.5,
@@ -122,12 +144,21 @@ try {
                 Math.abs(avatar.left - bubble.left) < 1 &&
                 avatar.bottom <= bubble.top &&
                 infoBottom <= bubble.top,
-              nameFontSize: nameStyle.fontSize,
-              nameFontWeight: nameStyle.fontWeight,
+              nameFontSize: getComputedStyle(nameSpan).fontSize,
+              nameFontWeight: getComputedStyle(nameNode).fontWeight,
+              nameAccentMatch: getComputedStyle(nameSpan).color === expectedAccent,
               metaFontSize: metaNode ? getComputedStyle(metaNode).fontSize : null,
+              readSpanMatchesMeta:
+                !readSpan ||
+                (getComputedStyle(readSpan).fontSize === '11px' &&
+                  getComputedStyle(readSpan).color === expectedMuted),
             };
           }),
           {
+            dialogHeaderBorder: '1px',
+            bylineBorder: '0px',
+            bylinePadding: ['0px', '0px', '0px', '0px'],
+            personDisplay: ['flex', 'row'],
             avatarSize: [34, 34],
             avatarBeforeName: true,
             nameAboveMeta: true,
@@ -135,7 +166,9 @@ try {
             bubbleBelowHeader: true,
             nameFontSize: '13px',
             nameFontWeight: '600',
+            nameAccentMatch: true,
             metaFontSize: mode === 'history' ? null : '11px',
+            readSpanMatchesMeta: true,
           },
         );
         assert.equal(

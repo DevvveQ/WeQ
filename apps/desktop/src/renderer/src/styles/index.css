@@ -14941,7 +14941,7 @@ html[data-theme='dark'] .essence-unknown {
   -webkit-app-region: no-drag;
 }
 
-.group-announcements-dialog header {
+.group-announcements-dialog > header {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -14951,19 +14951,19 @@ html[data-theme='dark'] .essence-unknown {
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
-.group-announcements-dialog header div {
+.group-announcements-dialog > header > div {
   display: grid;
   min-width: 0;
   gap: 4px;
 }
 
-.group-announcements-dialog header strong {
+.group-announcements-dialog > header strong {
   color: var(--weq-fg-primary);
   font-size: 17px;
   font-weight: 600;
 }
 
-.group-announcements-dialog header span {
+.group-announcements-dialog > header span {
   overflow: hidden;
   color: var(--weq-fg-muted);
   font-size: 12px;

@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { MoreHorizontal } from 'lucide-react';
 import { GroupBulletinList } from '../../src/renderer/src/components/GroupBulletinList';
 import {
   mergeGroupNotices,
@@ -33,26 +34,44 @@ createRoot(document.getElementById('root')!).render(
       document.body.dataset.openedProfile = user.identityValue;
     }}
   >
-    <main
-      className="weq-notice-management"
-      style={{ maxWidth: 720, margin: '24px auto', padding: 16 }}
+    <section
+      className="group-announcements-dialog"
+      style={{ margin: '24px auto', maxWidth: 'calc(100vw - 24px)' }}
     >
-      <GroupBulletinList
-        entries={
-          new URLSearchParams(location.search).has('history')
-            ? entries.map((entry) => ({
-                ...entry,
-                noticeId: undefined,
-                date: '',
-                readNum: undefined,
-              }))
-            : entries
-        }
-        groupCode="123456"
-        groupName="合成测试群"
-        tools={() => null}
-        onContextMenu={() => {}}
-      />
-    </main>
+      <header>
+        <div>
+          <strong>群公告</strong>
+          <span>合成测试群</span>
+        </div>
+      </header>
+      <div className="group-announcements-body">
+        <main className="weq-notice-management">
+          <GroupBulletinList
+            entries={
+              new URLSearchParams(location.search).has('history')
+                ? entries.map((entry) => ({
+                    ...entry,
+                    noticeId: undefined,
+                    date: '',
+                    readNum: undefined,
+                  }))
+                : entries
+            }
+            groupCode="123456"
+            groupName="合成测试群"
+            tools={() => (
+              <button
+                type="button"
+                className="weq-set-iconbtn weq-notice-row-menu"
+                aria-label="公告操作"
+              >
+                <MoreHorizontal size={17} />
+              </button>
+            )}
+            onContextMenu={() => {}}
+          />
+        </main>
+      </div>
+    </section>
   </ProfileNavigationContext.Provider>,
 );
