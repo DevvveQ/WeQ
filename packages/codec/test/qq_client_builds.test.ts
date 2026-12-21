@@ -26,8 +26,13 @@ describe('QQ 发送端构建表', () => {
       versions: ['9.3.86.617'],
     });
     expect(lookupQqClientBuild(537401682)).toMatchObject({ platform: 'ios', forms: ['pad'] });
+    expect(lookupQqClientBuild(537408668)).toMatchObject({
+      platform: 'ios',
+      forms: ['phone'],
+      versions: ['9.3.95.616'],
+      sources: ['weq'],
+    });
     expect(lookupQqClientBuild(537405222)).toBeNull();
-    expect(lookupQqClientBuild(537408668)).toBeNull();
     expect(lookupQqClientBuild(537401672)).toBeNull();
     expect(lookupQqClientBuild('constructor')).toBeNull();
   });
@@ -88,9 +93,12 @@ describe('QQ 发送端构建表', () => {
       forms: ['phone'],
       inference: { rule: 'android-release-39-slot', offset: 7, channelSlot: 7 },
     });
-    // 未知簇 C ID 不命中模板
+    // 未知簇 C ID 不命中模板；537408668 已实测确认为 iOS 9.3.95.616 手机
     expect(resolveQqClientBuild(537405222)).toEqual({ matchKind: 'unknown', build: null });
-    expect(resolveQqClientBuild(537408668)).toEqual({ matchKind: 'unknown', build: null });
+    expect(resolveQqClientBuild(537408668)).toMatchObject({
+      matchKind: 'verified',
+      build: { platform: 'ios', versions: ['9.3.95.616'], forms: ['phone'] },
+    });
 
     // Android 灰度 462 步长推断（构造仅含正式版的最小目录）
     const releaseOnly = {
