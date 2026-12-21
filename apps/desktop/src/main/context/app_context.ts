@@ -323,7 +323,12 @@ import { mountContactNoticeWatch } from '../contact_notice_watch';
 import { CONTACT_NOTICE_LIMIT } from '../../shared/contact_notices';
 import { InputStatusStore } from '../input_status';
 import { ReactionEventStore } from '../reaction_events';
-import { MessageDeviceSourceStore } from '../message_device_sources';
+import {
+  getClientBuildOverrideStore,
+  MessageDeviceSourceStore,
+  summarizeLiveDevicesForReport,
+} from '../message_device_sources';
+import { getQqClientBuildCatalogCached } from '../qq_client_builds';
 import type { LiveReactionUpdate } from '../qq_sync/live_messages';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
@@ -2815,6 +2820,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           preferences: userConfig.getSharedPreference('annualReport'),
           workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
+          summarizeLiveDevices: async (startSec, endSec) => {
+            const store = this.services?.deviceSources;
+            if (!store) return null;
+            const appDataRoot = platform.appDataRoot();
+            return summarizeLiveDevicesForReport(
+              store,
+              getQqClientBuildCatalogCached(appDataRoot, false),
+              getClientBuildOverrideStore(appDataRoot).listOverrides(),
+              startSec,
+              endSec,
+            );
+          },
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
             return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);
@@ -3931,6 +3948,18 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           preferences: userConfig.getSharedPreference('annualReport'),
           workerPath: resolveAnnualReportWorkerPath(),
           resolveDressNames: createDressNameResolver(dressInstall),
+          summarizeLiveDevices: async (startSec, endSec) => {
+            const store = this.services?.deviceSources;
+            if (!store) return null;
+            const appDataRoot = platform.appDataRoot();
+            return summarizeLiveDevicesForReport(
+              store,
+              getQqClientBuildCatalogCached(appDataRoot, false),
+              getClientBuildOverrideStore(appDataRoot).listOverrides(),
+              startSec,
+              endSec,
+            );
+          },
           qzone: createReportQzoneCapability(webQuery, session.context.uin, () => {
             const record = accountConfig.getRecord();
             return fullModeAllowed(this, session) && Boolean(record?.qqOnline && record.qqPid);

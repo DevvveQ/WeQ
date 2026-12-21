@@ -435,6 +435,7 @@ export type Message = {
   sentFromWeq?: true;
   livePush?: true;
   deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
+  offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
   decoration?: {
     bubbleId: number;
     fontId: number;

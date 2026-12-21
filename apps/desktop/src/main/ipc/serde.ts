@@ -300,6 +300,8 @@ export interface ChatMsgWire {
   livePush?: true;
   /** 实时推送捕获的发送端标识（来自消息来源索引）。 */
   deviceSource?: import('../../shared/message_device_source').MessageDeviceSourceWire;
+  /** 本地 `40801` 参考端簇推断（无实时记录时供主聊天流与菜单兜底，底层与构建表推断分开）。 */
+  offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;
@@ -471,6 +473,7 @@ export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
     deletedKind: m.deletedKind,
     recall: m.recall,
     decoration: m.decoration,
+    ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
   };
 }
 
@@ -492,6 +495,7 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     deletedKind: m.deletedKind,
     recall: m.recall,
     decoration: m.decoration,
+    ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
   };
 }
 

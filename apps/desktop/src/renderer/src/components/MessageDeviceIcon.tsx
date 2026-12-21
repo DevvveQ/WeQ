@@ -1,4 +1,4 @@
-import { Bot, Laptop, Megaphone, Smartphone, Tablet, Terminal, Watch } from 'lucide-react';
+import { CircleHelp, Laptop, Megaphone, Monitor, Tablet, Terminal, Watch } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { DeviceSourceIconKind } from '../../../shared/message_device_source';
 
@@ -30,6 +30,42 @@ function AppleGlyph() {
   );
 }
 
+function HarmonyGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path
+        d="M6 1.4 10 3.7v4.6L6 10.6 2 8.3V3.7L6 1.4Z"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinejoin="round"
+      />
+      <circle cx="6" cy="6" r="1.45" fill="currentColor" />
+    </svg>
+  );
+}
+
+function TimGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <rect
+        x="1.3"
+        y="1.3"
+        width="9.4"
+        height="9.4"
+        rx="2.4"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M3.7 4.2h4.6M6 4.2v3.9"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function MessageDeviceIcon({ kind, label }: { kind: DeviceSourceIconKind; label: string }) {
   let glyph: ReactNode;
   switch (kind) {
@@ -49,7 +85,13 @@ export function MessageDeviceIcon({ kind, label }: { kind: DeviceSourceIconKind;
       glyph = <AppleGlyph />;
       break;
     case 'harmonyos':
-      glyph = <Smartphone size={12} strokeWidth={1.9} aria-hidden="true" />;
+      glyph = <HarmonyGlyph />;
+      break;
+    case 'tim':
+      glyph = <TimGlyph />;
+      break;
+    case 'desktop':
+      glyph = <Monitor size={12} strokeWidth={1.9} aria-hidden="true" />;
       break;
     case 'pad':
       glyph = <Tablet size={12} strokeWidth={1.9} aria-hidden="true" />;
@@ -57,11 +99,11 @@ export function MessageDeviceIcon({ kind, label }: { kind: DeviceSourceIconKind;
     case 'watch':
       glyph = <Watch size={12} strokeWidth={1.9} aria-hidden="true" />;
       break;
-    case 'bot':
-      glyph = <Bot size={12} strokeWidth={1.9} aria-hidden="true" />;
-      break;
     case 'official':
       glyph = <Megaphone size={12} strokeWidth={1.9} aria-hidden="true" />;
+      break;
+    case 'unknown':
+      glyph = <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />;
       break;
   }
   return (

@@ -1,19 +1,23 @@
-import { mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MessageDeviceSourceStore } from '../src/main/message_device_sources';
+import { bundledQqClientBuildCatalog } from '@weq/codec/qq-client-builds';
+import {
+  ClientBuildOverrideStore,
+  MessageDeviceSourceStore,
+  summarizeLiveDevicesForReport,
+} from '../src/main/message_device_sources';
 import {
   inferOfflineClientCluster,
   resolveDeviceSourcePresentation,
 } from '../src/shared/message_device_source';
 
 const tempDirs: string[] = [];
-function createStore() {
+function makeTempDir() {
   const dir = mkdtempSync(join(tmpdir(), 'weq-device-src-'));
   tempDirs.push(dir);
-  const path = join(dir, 'message-device-sources.sqlite');
-  return { path, store: new MessageDeviceSourceStore(path) };
+  return dir;
 }
 
 function encodeVarint(value: number): number[] {
@@ -31,15 +35,12 @@ function encodeLenField(tag: number, payload: number[]): number[] {
   return [...encodeVarint(tag * 8 + 2), ...encodeVarint(payload.length), ...payload];
 }
 
-function encode40801(fields: Array<[number, number]>, botType?: number): Uint8Array {
-  const inner: number[] = [];
-  for (const [tag, value] of fields) {
-    inner.push(...encodeVarint(tag * 8), ...encodeVarint(value));
-  }
-  if (botType !== undefined) {
-    inner.push(...encodeLenField(52346, [...encodeVarint(29101 * 8), ...encodeVarint(botType)]));
-  }
-  return Uint8Array.from(encodeLenField(40801, inner));
+function wrap40801(...entries: number[][]): Uint8Array {
+  return Uint8Array.from(entries.flatMap((entry) => encodeLenField(40801, entry)));
+}
+
+function varintField(tag: number, value: number): number[] {
+  return [...encodeVarint(tag * 8), ...encodeVarint(value)];
 }
 
 afterEach(() => {
@@ -48,20 +49,30 @@ afterEach(() => {
   }
 });
 
-describe('MessageDeviceSourceStore', () => {
+describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
   it('按需建库：未写入时不创建 SQLite 文件', () => {
-    const { path, store } = createStore();
-    expect(existsSync(path)).toBe(false);
+    const dir = makeTempDir();
+    const sourcePath = join(dir, 'message-device-sources.sqlite');
+    const overridePath = join(dir, 'client-build-overrides.sqlite');
+    const store = new MessageDeviceSourceStore(sourcePath);
+    const overrides = new ClientBuildOverrideStore(overridePath);
+
+    expect(existsSync(sourcePath)).toBe(false);
+    expect(existsSync(overridePath)).toBe(false);
     expect(store.lookupBatch('group', '10001', ['1', '2']).size).toBe(0);
     expect(store.getForMessage('group', '10001', '1')).toBeNull();
-    expect(store.listOverrides()).toEqual({});
-    expect(existsSync(path)).toBe(false);
+    expect(store.summarizeByWindow(0, 0)).toEqual([]);
+    expect(overrides.listOverrides()).toEqual({});
+    expect(existsSync(sourcePath)).toBe(false);
+    expect(existsSync(overridePath)).toBe(false);
   });
 
-  it('支持实时来源批量读写及手动标注增删改', () => {
-    const { path, store } = createStore();
+  it('实时来源按时间窗汇总并供年度报告消费，手动标注跨账号共享且可覆盖已核验记录', () => {
+    const dir = makeTempDir();
+    const sourceStore = new MessageDeviceSourceStore(join(dir, 'account-a.sqlite'));
+    const overrideStore = new ClientBuildOverrideStore(join(dir, 'shared-overrides.sqlite'));
     try {
-      const written = store.recordBatch([
+      const written = sourceStore.recordBatch([
         {
           kind: 'group',
           conv: '10001',
@@ -69,14 +80,29 @@ describe('MessageDeviceSourceStore', () => {
           msgRandom: '999',
           fromAppId: 1001,
           fromInstId: 537391628,
-          capturedAt: 1766330000000,
+          capturedAt: 1766330000_000,
         },
         {
           kind: 'group',
           conv: '10001',
           msgSeq: '43',
           fromAppId: 3091,
-          capturedAt: 1766330001000,
+          capturedAt: 1766330001_000,
+        },
+        {
+          kind: 'group',
+          conv: '10001',
+          msgSeq: '44',
+          fromAppId: 1016,
+          capturedAt: 1766330002_000,
+        },
+        {
+          kind: 'group',
+          conv: '10001',
+          msgSeq: '45',
+          fromAppId: 1001,
+          fromInstId: 537405222,
+          capturedAt: 1766330003_000,
         },
         {
           kind: 'group',
@@ -84,163 +110,214 @@ describe('MessageDeviceSourceStore', () => {
           msgSeq: '0',
           fromAppId: 1001,
           fromInstId: 537391628,
-          capturedAt: 1766330002000,
+          capturedAt: 1766330004_000,
         },
       ]);
-      expect(written).toBe(2);
-      expect(existsSync(path)).toBe(true);
+      expect(written).toBe(4);
 
-      const batch = store.lookupBatch('group', '10001', ['42', '43', '44']);
-      expect(batch.get('42')).toEqual({ fromAppId: 1001, fromInstId: 537391628 });
-      expect(batch.get('43')).toEqual({ fromAppId: 3091 });
-      expect(batch.get('44')).toBeUndefined();
-
-      expect(store.getForMessage('group', '10001', '42')).toMatchObject({
+      expect(sourceStore.lookupBatch('group', '10001', ['42', '43', '44']).get('42')).toEqual({
         fromAppId: 1001,
         fromInstId: 537391628,
-        capturedAt: 1766330000000,
       });
 
-      const saved = store.setOverride({
+      const saved = overrideStore.setOverride({
         subAppId: '537405222',
         platform: 'ios',
-        label: 'iOS 测试端',
+        label: 'iPad QQ 实测',
       });
       expect(saved.subAppId).toBe('537405222');
-      expect(store.listOverrides()['537405222']).toMatchObject({
-        platform: 'ios',
-        label: 'iOS 测试端',
+
+      // 另一个账号打开同一个共享标注库，立即看到同一份修正
+      const otherAccountReader = new ClientBuildOverrideStore(join(dir, 'shared-overrides.sqlite'));
+      try {
+        expect(otherAccountReader.listOverrides()['537405222']?.label).toBe('iPad QQ 实测');
+      } finally {
+        otherAccountReader.dispose();
+      }
+
+      const report = summarizeLiveDevicesForReport(
+        sourceStore,
+        bundledQqClientBuildCatalog,
+        overrideStore.listOverrides(),
+        1766329000,
+        1766331000,
+      );
+      expect(report).toMatchObject({
+        total: 2,
+        botCount: 1,
+        officialCount: 1,
       });
-      expect(store.deleteOverride('537405222')).toBe(true);
-      expect(store.listOverrides()).toEqual({});
+      expect(report?.topBuilds).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            subAppId: '537391628',
+            origin: 'verified',
+            count: 1,
+          }),
+          expect.objectContaining({
+            subAppId: '537405222',
+            label: 'iPad QQ 实测',
+            origin: 'override',
+            count: 1,
+          }),
+        ]),
+      );
+
+      // 支持覆盖已核验条目并恢复自动识别
+      overrideStore.setOverride({
+        subAppId: '537391628',
+        platform: 'windows',
+        label: 'Win 纠偏测试',
+      });
+      expect(overrideStore.listOverrides()['537391628']?.label).toBe('Win 纠偏测试');
+      expect(overrideStore.deleteOverride('537391628')).toBe(true);
+      expect(overrideStore.listOverrides()['537391628']).toBeUndefined();
     } finally {
-      store.dispose();
+      sourceStore.dispose();
+      overrideStore.dispose();
     }
   });
 });
 
 describe('resolveDeviceSourcePresentation', () => {
-  it('正确呈现已核验、推断、机器人、公众号、手动标注与未知端，不暴露内部术语', () => {
+  it('覆盖已核验、推断、独立图标、机器人留空、未知占位、离线端簇回落与简洁菜单格式', () => {
     const verified = resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537391628 });
     expect(verified).toMatchObject({
       iconKind: 'windows',
       originLabel: '已核验记录',
       matchKind: 'verified',
     });
-    expect(verified?.menuLabel).toContain('Windows QQ');
     expect(JSON.stringify(verified)).not.toMatch(/L1|L2|confidence/i);
 
-    const inferredIos = resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537406179 });
-    expect(inferredIos).toMatchObject({
+    const inferredIosPhone = resolveDeviceSourcePresentation({
+      fromAppId: 1001,
+      fromInstId: 537406179,
+    });
+    expect(inferredIosPhone).toMatchObject({
       iconKind: 'ios',
+      menuLabel: 'iOS QQ',
       originLabel: '按同批次规则推断',
       matchKind: 'inferred',
       versionLabel: null,
     });
-    expect(inferredIos?.menuLabel).toBe('iOS QQ');
 
-    expect(resolveDeviceSourcePresentation({ fromAppId: 3091 })).toMatchObject({
-      iconKind: 'bot',
-      menuLabel: '机器人',
+    // 未确定形态与版本的 iOS 同批次候选仅写 `iOS`
+    const inferredIosGeneric = resolveDeviceSourcePresentation({
+      fromAppId: 1001,
+      fromInstId: 537305654,
     });
+    expect(inferredIosGeneric).toMatchObject({
+      iconKind: 'ios',
+      menuLabel: 'iOS',
+      originLabel: '按同批次规则推断',
+      matchKind: 'inferred',
+      versionLabel: null,
+    });
+
+    // 桌面模板推断（无营销版本号）使用 `Windows · 构建 60000` 简洁写法
+    const inferredDesktopCatalog = {
+      schemaVersion: 1 as const,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        '537900025': {
+          platform: 'macos' as const,
+          versions: ['7.9.9-60000'],
+          architectures: ['universal'],
+          sources: ['test'],
+        },
+        '537900037': {
+          platform: 'linux' as const,
+          versions: ['3.9.9-60000'],
+          architectures: ['x64'],
+          sources: ['test'],
+        },
+      },
+    };
+    const inferredWin = resolveDeviceSourcePresentation(
+      { fromAppId: 1001, fromInstId: 537900001 },
+      inferredDesktopCatalog,
+    );
+    expect(inferredWin).toMatchObject({
+      iconKind: 'windows',
+      menuLabel: 'Windows · 构建 60000',
+      originLabel: '按同批次规则推断',
+      matchKind: 'inferred',
+    });
+
+    // tim / watch / harmonyos / official 独立图标
+    const timId = Object.entries(bundledQqClientBuildCatalog.entries).find(
+      ([, entry]) => entry.product === 'tim',
+    )?.[0];
+    expect(timId).toBeTruthy();
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: Number(timId) })?.iconKind,
+    ).toBe('tim');
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537282233 })?.iconKind,
+    ).toBe('watch');
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537390531 })?.iconKind,
+    ).toBe('harmonyos');
     expect(resolveDeviceSourcePresentation({ fromAppId: 1016 })).toMatchObject({
       iconKind: 'official',
       menuLabel: '公众号',
     });
 
+    // 机器人仅保留发言者行 .bot-badge，设备来源位留空
+    expect(resolveDeviceSourcePresentation({ fromAppId: 3091 })).toMatchObject({
+      iconKind: null,
+      menuLabel: '机器人',
+    });
+    expect(resolveDeviceSourcePresentation(null, undefined, undefined, 'bot')).toMatchObject({
+      iconKind: null,
+      menuLabel: '机器人',
+      matchKind: 'offline-40801',
+    });
+
+    // 未知构建号在主聊天流用中性问号占位图标
     const unknown = resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537405222 });
     expect(unknown).toMatchObject({
-      iconKind: null,
+      iconKind: 'unknown',
       menuLabel: '未知端 537405222',
       matchKind: 'unknown',
     });
 
-    const overridden = resolveDeviceSourcePresentation(
-      { fromAppId: 1001, fromInstId: 537405222 },
-      undefined,
-      {
-        '537405222': {
-          subAppId: '537405222',
-          platform: 'ios',
-          label: 'iPad QQ 实测',
-          updatedAt: 1,
-        },
-      },
-    );
-    expect(overridden).toMatchObject({
+    // 无实时构建号（含私聊 166 仅有 from_appid=1001）时回落 40801 参考端簇且单列来源
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001 }, undefined, undefined, 'ios-ipad'),
+    ).toMatchObject({
       iconKind: 'ios',
-      menuLabel: 'iPad QQ 实测',
-      originLabel: '已手动标注',
-      matchKind: 'override',
+      menuLabel: 'iOS / iPad',
+      originLabel: '根据本地消息特征推断',
+      matchKind: 'offline-40801',
+      offlineCluster: 'ios-ipad',
+    });
+    expect(resolveDeviceSourcePresentation(null, undefined, undefined, 'desktop')).toMatchObject({
+      iconKind: 'desktop',
+      menuLabel: '桌面端',
+      originLabel: '根据本地消息特征推断',
+      matchKind: 'offline-40801',
     });
   });
 });
 
-describe('inferOfflineClientCluster', () => {
-  it('按 40801 字段存在性（含显式 0 值）区分端簇与机器人，排除非纯文本', () => {
-    const clusterA = encode40801([
-      [41511, 0],
-      [41512, 0],
-      [41532, 0],
-    ]);
-    expect(
-      inferOfflineClientCluster('c2c_msg_table', {
-        '40011': 2,
-        '40012': 1,
-        '40013': 0,
-        '40801': clusterA,
-      })?.kind,
-    ).toBe('android-main');
-
-    const clusterC = encode40801([
-      [41511, 0],
-      [41512, 0],
-    ]);
-    expect(
-      inferOfflineClientCluster('c2c_msg_table', {
-        '40011': 2,
-        '40012': 1,
-        '40013': 0,
-        '40801': clusterC,
-      })?.kind,
-    ).toBe('ios-ipad');
-
-    const clusterB = encode40801([[41511, 0]]);
-    expect(
-      inferOfflineClientCluster('c2c_msg_table', {
-        '40011': 2,
-        '40012': 1,
-        '40013': 0,
-        '40801': clusterB,
-      })?.kind,
-    ).toBe('desktop');
-
-    // 图片（2/2）或本人发送（40013=1）不套用纯文本参考端簇
-    expect(
-      inferOfflineClientCluster('c2c_msg_table', {
-        '40011': 2,
-        '40012': 2,
-        '40013': 0,
-        '40801': clusterA,
-      }),
-    ).toBeNull();
-    expect(
-      inferOfflineClientCluster('c2c_msg_table', {
-        '40011': 2,
-        '40012': 1,
-        '40013': 1,
-        '40801': clusterA,
-      }),
-    ).toBeNull();
-
-    // 机器人 52346.29101 标记独立生效
+describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
+  it('群聊合并重复分项后支持 2/1 与 9/33 且忽略 41532 误导', () => {
+    const badge = varintField(41502, 2);
+    const iosTrap = [
+      ...varintField(41502, 0),
+      ...varintField(41511, 0),
+      ...varintField(41512, 0),
+      ...varintField(41532, 0),
+    ];
     expect(
       inferOfflineClientCluster('group_msg_table', {
-        '40011': 2,
-        '40012': 1,
+        '40011': 9,
+        '40012': 33,
         '40013': 0,
-        '40801': encode40801([], 1),
-      }),
-    ).toMatchObject({ kind: 'bot', botType: 1 });
+        '40801': wrap40801(badge, iosTrap),
+      })?.kind,
+    ).toBe('ios-ipad');
   });
 });

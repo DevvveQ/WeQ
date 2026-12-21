@@ -1,18 +1,22 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { QqClientPlatform, QqClientProduct } from '@weq/codec/qq-client-builds';
+import type { DevicesLiveSummary } from '@weq/service';
+import type {
+  QqClientBuildCatalog,
+  QqClientPlatform,
+  QqClientProduct,
+} from '@weq/codec/qq-client-builds';
 import {
   normalizePositiveInt,
+  resolveDeviceSourcePresentation,
   type MessageDeviceOverride,
   type MessageDeviceSourceRecord,
   type MessageDeviceSourceWire,
 } from '../shared/message_device_source';
 
 const requireHere = createRequire(import.meta.url);
-const MAX_SOURCE_ROWS = 50_000;
-const PRUNE_EVERY_WRITES = 500;
 const LOOKUP_CHUNK_SIZE = 400;
 
 export interface LiveDeviceSourceInput {
@@ -25,14 +29,19 @@ export interface LiveDeviceSourceInput {
   capturedAt: number;
 }
 
+export interface LiveDeviceSourceCountRow {
+  fromAppId: number | null;
+  fromInstId: number | null;
+  count: number;
+}
+
 /**
- * 完整模式代理实时捕获的消息发送端来源索引与用户手动标注表。
+ * 完整模式代理实时捕获的消息发送端来源索引（按账号隔离，暂不设行数上限）。
  *
- * 按需打开 SQLite：从未写入来源或标注时不创建文件、查询直接返回空，保持零启动和零空转开销。
+ * 按需打开 SQLite：从未写入来源时不创建文件、查询直接返回空，保持零启动和零空转开销。
  */
 export class MessageDeviceSourceStore {
   private db?: DatabaseSync;
-  private writesSincePrune = 0;
 
   constructor(private readonly path: string) {}
 
@@ -59,14 +68,7 @@ export class MessageDeviceSourceStore {
           PRIMARY KEY (kind, conv, msg_seq)
         );
         CREATE INDEX IF NOT EXISTS idx_device_sources_captured_at
-          ON message_device_sources(captured_at);
-        CREATE TABLE IF NOT EXISTS client_build_overrides (
-          sub_app_id TEXT PRIMARY KEY,
-          platform TEXT NOT NULL,
-          product TEXT,
-          label TEXT NOT NULL,
-          updated_at INTEGER NOT NULL
-        );`);
+          ON message_device_sources(captured_at);`);
       this.db = db;
       return db;
     } catch (error) {
@@ -133,22 +135,6 @@ export class MessageDeviceSourceStore {
       db.exec('ROLLBACK');
       throw error;
     }
-
-    this.writesSincePrune += valid.length;
-    if (this.writesSincePrune >= PRUNE_EVERY_WRITES) {
-      this.writesSincePrune = 0;
-      const countRow = db.prepare('SELECT COUNT(*) AS count FROM message_device_sources').get() as
-        | { count: number }
-        | undefined;
-      const excess = (countRow?.count ?? 0) - MAX_SOURCE_ROWS;
-      if (excess > 0) {
-        db.prepare(
-          `DELETE FROM message_device_sources WHERE rowid IN (
-            SELECT rowid FROM message_device_sources ORDER BY captured_at ASC LIMIT ?
-          )`,
-        ).run(excess);
-      }
-    }
     return valid.length;
   }
 
@@ -207,6 +193,78 @@ export class MessageDeviceSourceStore {
     if (row.from_app_id && row.from_app_id > 0) result.fromAppId = row.from_app_id;
     if (row.from_inst_id && row.from_inst_id > 0) result.fromInstId = row.from_inst_id;
     return result.fromAppId || result.fromInstId ? result : null;
+  }
+
+  /** 按捕获时间窗（unix 秒，0 表示不限）分组统计实时来源分布，供年度报告复用。 */
+  summarizeByWindow(startSec: number, endSec: number): LiveDeviceSourceCountRow[] {
+    if (!this.hasStore()) return [];
+    const conditions: string[] = [];
+    const params: number[] = [];
+    if (startSec > 0) {
+      conditions.push('captured_at >= ?');
+      params.push(startSec * 1000);
+    }
+    if (endSec > 0) {
+      conditions.push('captured_at < ?');
+      params.push(endSec * 1000);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = this.open()
+      .prepare(
+        `SELECT from_app_id, from_inst_id, COUNT(*) AS count
+         FROM message_device_sources
+         ${where}
+         GROUP BY from_app_id, from_inst_id`,
+      )
+      .all(...params) as Array<{
+      from_app_id: number | null;
+      from_inst_id: number | null;
+      count: number;
+    }>;
+    return rows.map((row) => ({
+      fromAppId: row.from_app_id && row.from_app_id > 0 ? row.from_app_id : null,
+      fromInstId: row.from_inst_id && row.from_inst_id > 0 ? row.from_inst_id : null,
+      count: Number(row.count ?? 0),
+    }));
+  }
+
+  dispose(): void {
+    this.db?.close();
+    this.db = undefined;
+  }
+}
+
+/** 本机跨账号共用的构建号手动标注表（允许覆盖已核验、推断与未知记录）。 */
+export class ClientBuildOverrideStore {
+  private db?: DatabaseSync;
+
+  constructor(private readonly path: string) {}
+
+  private hasStore(): boolean {
+    return this.db !== undefined || existsSync(this.path);
+  }
+
+  private open(): DatabaseSync {
+    if (this.db) return this.db;
+    mkdirSync(dirname(this.path), { recursive: true });
+    const { DatabaseSync } = requireHere('node:sqlite') as typeof import('node:sqlite');
+    const db = new DatabaseSync(this.path);
+    try {
+      db.exec(`PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        CREATE TABLE IF NOT EXISTS client_build_overrides (
+          sub_app_id TEXT PRIMARY KEY,
+          platform TEXT NOT NULL,
+          product TEXT,
+          label TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );`);
+      this.db = db;
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
 
   listOverrides(): Record<string, MessageDeviceOverride> {
@@ -281,4 +339,104 @@ export class MessageDeviceSourceStore {
     this.db?.close();
     this.db = undefined;
   }
+}
+
+const overrideStores = new Map<string, ClientBuildOverrideStore>();
+
+/** 按应用数据根目录获取本机共享的构建号标注库，所有账号共用同一份表。 */
+export function getClientBuildOverrideStore(appDataRoot: string): ClientBuildOverrideStore {
+  const filePath = join(appDataRoot, 'config', 'client-build-overrides.sqlite');
+  let store = overrideStores.get(filePath);
+  if (!store) {
+    store = new ClientBuildOverrideStore(filePath);
+    overrideStores.set(filePath, store);
+  }
+  return store;
+}
+
+/** 将账号实时来源计数与本机共享标注汇总为年度报告「实时记录的发送端」结构。 */
+export function summarizeLiveDevicesForReport(
+  store: Pick<MessageDeviceSourceStore, 'summarizeByWindow'>,
+  catalog: QqClientBuildCatalog,
+  overrides: Readonly<Record<string, MessageDeviceOverride>>,
+  startSec: number,
+  endSec: number,
+): DevicesLiveSummary | null {
+  const rows = store.summarizeByWindow(startSec, endSec);
+  if (!rows.length) return null;
+
+  let total = 0;
+  let botCount = 0;
+  let officialCount = 0;
+  const platformMap = new Map<string, { kind: string; label: string; count: number }>();
+  const buildMap = new Map<
+    string,
+    {
+      subAppId: string;
+      label: string;
+      platformLabel: string;
+      count: number;
+      origin: 'verified' | 'inferred' | 'override' | 'unknown';
+    }
+  >();
+
+  for (const row of rows) {
+    if (row.count <= 0) continue;
+    const resolved = resolveDeviceSourcePresentation(
+      {
+        ...(row.fromAppId ? { fromAppId: row.fromAppId } : {}),
+        ...(row.fromInstId ? { fromInstId: row.fromInstId } : {}),
+      },
+      catalog,
+      overrides,
+    );
+    if (!resolved) continue;
+    if (row.fromAppId === 3091) {
+      botCount += row.count;
+      continue;
+    }
+    if (row.fromAppId === 1016) {
+      officialCount += row.count;
+      continue;
+    }
+
+    total += row.count;
+    const kind = resolved.iconKind ?? 'unknown';
+    const platformLabel = resolved.platformLabel;
+    const platformEntry = platformMap.get(kind);
+    if (platformEntry) platformEntry.count += row.count;
+    else platformMap.set(kind, { kind, label: platformLabel, count: row.count });
+
+    if (resolved.fromInstId) {
+      const origin =
+        resolved.matchKind === 'override' ||
+        resolved.matchKind === 'verified' ||
+        resolved.matchKind === 'inferred'
+          ? resolved.matchKind
+          : 'unknown';
+      const buildEntry = buildMap.get(resolved.fromInstId);
+      if (buildEntry) {
+        buildEntry.count += row.count;
+      } else {
+        buildMap.set(resolved.fromInstId, {
+          subAppId: resolved.fromInstId,
+          label: resolved.menuLabel ?? `未知端 ${resolved.fromInstId}`,
+          platformLabel,
+          count: row.count,
+          origin,
+        });
+      }
+    }
+  }
+
+  if (total === 0 && botCount === 0 && officialCount === 0) return null;
+
+  const platforms = [...platformMap.values()]
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+    .map((item) => ({ ...item, share: total > 0 ? item.count / total : 0 }));
+  const topBuilds = [...buildMap.values()]
+    .sort((a, b) => b.count - a.count || a.subAppId.localeCompare(b.subAppId))
+    .slice(0, 10);
+
+  return { total, botCount, officialCount, platforms, topBuilds };
 }

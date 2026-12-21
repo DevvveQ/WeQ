@@ -155,11 +155,12 @@ export function MessageContextMenu(props: Props) {
     if (hasDeviceInstId) deviceDirectory.ensureLoaded?.();
   }, [hasDeviceInstId, deviceDirectory.ensureLoaded]);
   const devicePresentation =
-    props.metadataPrecision && message.deviceSource
+    props.metadataPrecision && (message.deviceSource || message.offlineDeviceCluster)
       ? resolveDeviceSourcePresentation(
           message.deviceSource,
           deviceDirectory.catalog,
           deviceDirectory.overrides,
+          message.offlineDeviceCluster ?? null,
         )
       : null;
   const deviceText = devicePresentation?.menuLabel ?? null;

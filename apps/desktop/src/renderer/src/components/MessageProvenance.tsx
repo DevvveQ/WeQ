@@ -166,11 +166,15 @@ export function MessageProvenance({
           : 'off'
       : 'off';
   const devicePresentation =
-    !standalone && !system && deviceMode !== 'off' && message.deviceSource
+    !standalone &&
+    !system &&
+    deviceMode !== 'off' &&
+    (message.deviceSource || message.offlineDeviceCluster)
       ? resolveDeviceSourcePresentation(
           message.deviceSource,
           deviceDirectory.catalog,
           deviceDirectory.overrides,
+          message.offlineDeviceCluster ?? null,
         )
       : null;
   const effectiveDeviceMode =

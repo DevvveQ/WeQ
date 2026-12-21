@@ -772,21 +772,22 @@ const CSS = `
   .dv-group { padding-top: 4mm; border-top: 0.25mm solid var(--hair); }
   .dv-group-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3mm; }
   .dv-group-head b { font-size: 7.5pt; font-weight: 600; letter-spacing: 3px; color: var(--accent); }
-  .dv-group-head span { font-size: 7.5pt; color: var(--ink-faint); }
+  .dv-group-head span { font-size: 7.5pt; color: var(--ink-muted); }
   .dv-row { display: grid; grid-template-columns: 36mm 1fr 14mm 18mm; align-items: center; gap: 3mm; margin-top: 2.5mm; }
   .dv-name { font-size: 9pt; color: var(--ink); }
-  .dv-name em { display: block; font-style: normal; font-size: 7pt; color: var(--ink-faint); }
+  .dv-name em { display: block; font-style: normal; font-size: 7pt; color: var(--ink-muted); }
   .dv-track { height: 1mm; border-radius: 999px; background: var(--hair); overflow: hidden; }
   .dv-fill { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
   .dv-fill.is-ios { background: color-mix(in srgb, var(--ink) 62%, transparent); }
   .dv-fill.is-desktop { background: color-mix(in srgb, var(--rhythm) 80%, var(--ink) 20%); }
   .dv-pct { text-align: right; font-family: var(--serif); font-size: 11pt; font-weight: 600; color: var(--ink); }
-  .dv-cnt { text-align: right; font-family: var(--mono); font-size: 7.5pt; color: var(--ink-faint); }
-  .dv-builds { margin-top: 3mm; font-size: 8pt; line-height: 1.7; color: var(--ink-muted); }
+  .dv-cnt { text-align: right; font-family: var(--mono); font-size: 7.5pt; color: var(--ink-muted); }
+  .dv-builds { display: flex; flex-wrap: wrap; gap: 1mm 3mm; margin-top: 3mm; font-size: 8pt; line-height: 1.6; color: var(--ink-soft); }
+  .dv-build-item { white-space: nowrap; }
   .dv-band { display: flex; padding-top: 4mm; border-top: 0.25mm solid var(--hair); }
   .dv-cell { flex: 1; padding-right: 4mm; }
   .dv-cell + .dv-cell { padding-left: 4mm; border-left: 0.25mm solid var(--hair); }
-  .dv-dt { display: block; font-size: 7pt; letter-spacing: 2px; color: var(--ink-faint); }
+  .dv-dt { display: block; font-size: 7pt; letter-spacing: 2px; color: var(--ink-muted); }
   .dv-dd { margin-top: 1mm; display: flex; align-items: baseline; gap: 1mm; }
   .dv-dd b { font-family: var(--serif); font-size: 18pt; font-weight: 600; color: var(--ink); }
   .dv-dd i { font-style: normal; font-size: 8pt; color: var(--ink-muted); }
@@ -2548,12 +2549,12 @@ function devicesSlide(data: Record<string, unknown>): string {
             .join('')}
           ${
             liveBuilds.length > 0
-              ? `<p class="dv-builds">高频版本：${liveBuilds
+              ? `<p class="dv-builds"><span>高频版本：</span>${liveBuilds
                   .map(
                     (b) =>
-                      `${escapeHtml(b.label)}（${fmt(Number(b.count ?? 0))}，${originText(String(b.origin ?? 'unknown'))}）`,
+                      `<span class="dv-build-item">${escapeHtml(b.label)}（${fmt(Number(b.count ?? 0))}，${originText(String(b.origin ?? 'unknown'))}）</span>`,
                   )
-                  .join(' · ')}</p>`
+                  .join('')}</p>`
               : ''
           }
         </div>`

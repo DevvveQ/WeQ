@@ -19,6 +19,7 @@
  * order by 40003 to hit the `(40027,40003)` composite index.
  */
 
+import { inferOfflineClientClusterFromBlob } from '@weq/codec';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { databaseRequestSignal } from '../query_schedule';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
@@ -249,12 +250,22 @@ export class GroupMsgDb {
     return (await hasGroupSyncPlaceholderColumns(this.qq)) ? NOT_GROUP_SYNC_PLACEHOLDER_SQL : '';
   }
 
-  private async messageFields(): Promise<string> {
+  private async messageFields(includeSendType = false): Promise<string> {
     const columns = await this.qq.tableColumns('group_msg_table');
-    return [
+    const fields = [
       SELECT_COLUMNS,
       ...SENDER_NAME_COLUMNS.map((column) => (columns.has(column) ? `"${column}"` : 'NULL')),
-    ].join(',');
+    ];
+    if (includeSendType) fields.push(columns.has('40013') ? '"40013"' : 'NULL');
+    return fields.join(',');
+  }
+
+  /** 为主聊天流查询附加 `40013`（固定落在第 14 索引位，兼容缺列夹具）。 */
+  private async renderColumns(withSenderNames = false): Promise<string> {
+    if (withSenderNames) return this.messageFields(true);
+    return (await this.hasSendTypeColumn())
+      ? `${SELECT_COLUMNS},NULL,NULL,"40013"`
+      : `${SELECT_COLUMNS},NULL,NULL,NULL`;
   }
   get sourcePath(): string {
     return this.qq.dbPath;
@@ -356,7 +367,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns()} FROM group_msg_table
         WHERE "40027" = ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
@@ -374,7 +385,7 @@ export class GroupMsgDb {
     const rows = await newestHistoryPage(
       this.qq,
       'group_msg_table',
-      SELECT_COLUMNS,
+      await this.renderColumns(),
       { clause: '"40027"=?', value: targetGroupCode },
       limit,
       before,
@@ -399,7 +410,7 @@ export class GroupMsgDb {
     const direction = options.descending ? 'DESC' : 'ASC';
     const exclude = options.includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table WHERE "40027" = ? AND "40003" BETWEEN ? AND ?
+      `SELECT ${await this.renderColumns()} FROM group_msg_table WHERE "40027" = ? AND "40003" BETWEEN ? AND ?
        ${exclude ? `AND ${exclude}` : ''}
        ${cursor ? `AND ("40003","40050","40001") ${options.descending ? '<' : '>'} (?,?,?)` : ''}
        ORDER BY "40003" ${direction}, "40050" ${direction}, "40001" ${direction} LIMIT ?`,
@@ -423,7 +434,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns()} FROM group_msg_table
         WHERE "40027" = ? AND "40003" < ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
@@ -441,7 +452,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${wantsRecordedGroupSenderNames() ? await this.messageFields() : SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns(wantsRecordedGroupSenderNames())} FROM group_msg_table
         WHERE "40027" = ? AND "40003" > ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_OLDEST_FIRST}
         LIMIT ?`,
@@ -519,7 +530,7 @@ export class GroupMsgDb {
   ): Promise<GroupMsg[]> {
     const exclude = includeSyncPlaceholders ? '' : NOT_GROUP_SYNC_PLACEHOLDER_SQL;
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns()} FROM group_msg_table
         WHERE "40027" = ? AND "40003" >= ?${exclude ? ` AND ${exclude}` : ''}
         ${ORDER_NEWEST_FIRST}
         LIMIT ?`,
@@ -833,7 +844,7 @@ export class GroupMsgDb {
     if (seqs.length === 0) return [];
     const placeholders = seqs.map(() => '?').join(',');
     const rows = await this.qq.query(
-      `SELECT ${SELECT_COLUMNS} FROM group_msg_table
+      `SELECT ${await this.renderColumns()} FROM group_msg_table
         WHERE "40027" = ? AND "40003" IN (${placeholders}) AND ${NOT_GROUP_SYNC_PLACEHOLDER_SQL}
         ${ORDER_NEWEST_FIRST}`,
       [targetGroupCode, ...seqs],
@@ -1795,6 +1806,18 @@ function weekStartDate(seconds: number): string {
 function rowToGroupMsg(row: SqlRow): GroupMsg {
   const msgType = toBigint(row[8]);
   const subType = toBigint(row[9]);
+  const raw40801 = row[10] instanceof Uint8Array ? row[10] : undefined;
+  const sendTypeRaw = row.length > 14 && row[14] != null ? Number(toBigint(row[14])) : null;
+  const offlineDeviceCluster =
+    raw40801 && sendTypeRaw !== null
+      ? inferOfflineClientClusterFromBlob(
+          'group',
+          raw40801,
+          Number(msgType),
+          Number(subType),
+          sendTypeRaw,
+        )?.kind
+      : undefined;
   const message: GroupMsg = {
     msgId: toBigint(row[0]),
     senderUid: toStr(row[1]),
@@ -1807,6 +1830,7 @@ function rowToGroupMsg(row: SqlRow): GroupMsg {
     msgType,
     subType,
     decoration: decodeDress(row[10]),
+    ...(offlineDeviceCluster ? { offlineDeviceCluster } : {}),
     msgRandom: toBigint(row[11]),
     ...(row[5] == null && msgType === 1n && subType === 1n ? { syncPlaceholder: true } : {}),
   };

@@ -22,6 +22,7 @@
  * the conversation still loads (just slower).
  */
 
+import { inferOfflineClientClusterFromBlob } from '@weq/codec';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { readMessageSourceRows } from './export_source';
 import { senderNameAtTime } from './group_sender_history';
@@ -1471,6 +1472,19 @@ export class C2cMsgDb {
 }
 
 function rowToC2cMsg(row: SqlRow): C2cMsg {
+  const msgType = toBigint(row[8]);
+  const subType = toBigint(row[9]);
+  const raw40801 = row[10] instanceof Uint8Array ? row[10] : undefined;
+  const sendTypeRaw = row[13] == null ? null : Number(toBigint(row[13]));
+  const offlineDeviceCluster = raw40801
+    ? inferOfflineClientClusterFromBlob(
+        'c2c',
+        raw40801,
+        Number(msgType),
+        Number(subType),
+        sendTypeRaw,
+      )?.kind
+    : undefined;
   return {
     msgId: toBigint(row[0]),
     senderUid: toStr(row[1]),
@@ -1480,9 +1494,10 @@ function rowToC2cMsg(row: SqlRow): C2cMsg {
     sendTime: toBigint(row[5]),
     elements: decodeBody(row[6], row[8], row[9]),
     msgSeq: toBigint(row[7]),
-    msgType: toBigint(row[8]),
-    subType: toBigint(row[9]),
+    msgType,
+    subType,
     decoration: decodeDress(row[10]),
+    ...(offlineDeviceCluster ? { offlineDeviceCluster } : {}),
     msgRandom: toBigint(row[11]),
     clientSeq: toBigint(row[12]),
     sendType: toBigint(row[13]),
@@ -1491,21 +1506,5 @@ function rowToC2cMsg(row: SqlRow): C2cMsg {
 
 /** As {@link rowToC2cMsg} but for a `SELECT rowid, …` row (indices shifted +1). */
 function rowToC2cMsgWithRowId(row: SqlRow): C2cMsg & { rowId: bigint } {
-  return {
-    rowId: toBigint(row[0]),
-    msgId: toBigint(row[1]),
-    senderUid: toStr(row[2]),
-    targetUid: toStr(row[3]),
-    targetUin: toBigint(row[4]),
-    senderUin: toBigint(row[5]),
-    sendTime: toBigint(row[6]),
-    elements: decodeBody(row[7], row[9], row[10]),
-    msgSeq: toBigint(row[8]),
-    msgType: toBigint(row[9]),
-    subType: toBigint(row[10]),
-    decoration: decodeDress(row[11]),
-    msgRandom: toBigint(row[12]),
-    clientSeq: toBigint(row[13]),
-    sendType: toBigint(row[14]),
-  };
+  return { ...rowToC2cMsg(row.slice(1)), rowId: toBigint(row[0]) };
 }

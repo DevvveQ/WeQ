@@ -7987,7 +7987,7 @@ html[data-theme='dark'] .weq-report-root {
 .weq-dev-group-head span {
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: var(--rp-ink-faint);
+  color: var(--rp-ink-muted);
 }
 
 .weq-dev-bars {
@@ -8018,7 +8018,7 @@ html[data-theme='dark'] .weq-report-root {
 .weq-dev-bar-name em {
   font-style: normal;
   font-size: 11px;
-  color: var(--rp-ink-faint);
+  color: var(--rp-ink-muted);
 }
 
 .weq-dev-bar-track {
@@ -8064,19 +8064,26 @@ html[data-theme='dark'] .weq-report-root {
   text-align: right;
   font-family: var(--rp-mono);
   font-size: 11px;
-  color: var(--rp-ink-faint);
+  color: var(--rp-ink-muted);
 }
 
 .weq-dev-builds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   margin: 4px 0 0;
   font-size: 12px;
-  line-height: 1.75;
-  color: var(--rp-ink-muted);
+  line-height: 1.65;
+  color: var(--rp-ink-soft);
+}
+
+.weq-dev-build-item {
+  white-space: nowrap;
 }
 
 .weq-dev-builds em {
   font-style: normal;
-  color: var(--rp-ink-faint);
+  color: var(--rp-ink-muted);
 }
 
 .weq-dev-band {
@@ -8100,7 +8107,7 @@ html[data-theme='dark'] .weq-report-root {
 .weq-dev-band-dt {
   font-size: 11px;
   letter-spacing: 0.18em;
-  color: var(--rp-ink-faint);
+  color: var(--rp-ink-muted);
 }
 
 .weq-dev-band-dd {
@@ -8131,6 +8138,26 @@ html[data-theme='dark'] .weq-report-root {
   .weq-dev-bar-row {
     grid-template-columns: minmax(82px, 112px) minmax(0, 1fr) 40px 52px;
     gap: 8px;
+  }
+
+  .weq-dev-band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
+    padding-top: 14px;
+  }
+
+  .weq-dev-band-cell {
+    padding: 0 12px 0 0;
+  }
+
+  .weq-dev-band-cell:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .weq-dev-band-cell:nth-child(even) {
+    padding-left: 14px;
+    border-left: 1px solid var(--rp-hair);
   }
 }
 

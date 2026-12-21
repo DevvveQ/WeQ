@@ -126,10 +126,9 @@ export function DevicesPage({
                 </ul>
                 {topBuilds.length > 0 ? (
                   <p className="weq-dev-builds">
-                    高频版本：
-                    {topBuilds.map((item, index) => (
-                      <span key={item.subAppId}>
-                        {index > 0 ? ' · ' : ''}
+                    <span>高频版本：</span>
+                    {topBuilds.map((item) => (
+                      <span key={item.subAppId} className="weq-dev-build-item">
                         {item.label}
                         <em className="weq-number">
                           （{fmt(item.count)}，{buildOriginNote(item.origin)}）
