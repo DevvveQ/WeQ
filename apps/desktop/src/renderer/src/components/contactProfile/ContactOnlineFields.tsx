@@ -1,9 +1,12 @@
 import { occupationText } from '@weqbot/protocol/profile-values';
+import type { ReactNode } from 'react';
 import { trpc } from '../../trpc/client';
 import { useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { PROFILE_QUERY_OPTIONS } from '../../lib/profileQuery';
 import { educationDegree, educationRows } from '../../lib/profileEducation';
 import { useTabActive } from '../RetainedTabs.shared';
+import { ProfileDisplayEntry } from '../ProfileDisplaySettings';
+import { useSelfProfileFields } from '../SelfProfileFields.shared';
 import { ContactInlineError, ContactRow } from './ContactRow';
 
 function useTarget(uin: string) {
@@ -120,6 +123,42 @@ export function ContactOnlineRegion({
     />
   );
 }
+export function ContactSchoolRow({
+  uin,
+  value,
+  onOpen,
+}: {
+  uin: string;
+  value?: ReactNode;
+  onOpen?: (anchor: HTMLElement) => void;
+}) {
+  const self = useSelfProfileFields();
+  if (self?.uin !== uin)
+    return (
+      <ContactRow label="学校" value={value} onActivate={onOpen} activateTitle="查看教育经历" />
+    );
+  return (
+    <ProfileDisplayEntry field="education" label="学校">
+      {value && onOpen ? (
+        <button
+          type="button"
+          className="weq-profile-data-action"
+          title="查看教育经历"
+          onClick={({ currentTarget }) => {
+            const selection = currentTarget.ownerDocument.getSelection();
+            if (!selection?.toString() || !currentTarget.contains(selection.anchorNode))
+              onOpen(currentTarget);
+          }}
+        >
+          {value}
+        </button>
+      ) : (
+        value || '未设置'
+      )}
+    </ProfileDisplayEntry>
+  );
+}
+
 export function ContactOnlineSchool({
   uin,
   cachedDegree,
@@ -151,25 +190,26 @@ export function ContactOnlineSchool({
           .filter(Boolean)
           .join(' · ')
       : fallbackValue || degree;
-  if (value)
-    return (
-      <ContactRow label="学校" value={value} onActivate={onOpen} activateTitle="查看教育经历" />
-    );
+  if (value) return <ContactSchoolRow uin={uin} value={value} onOpen={onOpen} />;
+  const fetching = details.isFetching || education.isFetching;
+  const failure =
+    education.error ||
+    (education.data && !history ? new Error('教育经历目标不匹配') : null) ||
+    details.failure ||
+    details.usable?.errors.school;
   return (
-    <ReadState
-      label="学校"
-      enabled={details.enabled}
-      fetching={details.isFetching || education.isFetching}
-      error={
-        education.error ||
-        (education.data && !history ? new Error('教育经历目标不匹配') : null) ||
-        details.failure ||
-        details.usable?.errors.school
+    <ContactSchoolRow
+      uin={uin}
+      value={
+        !details.enabled ? null : fetching ? (
+          '读取中…'
+        ) : failure ? (
+          <ContactInlineError
+            message="读取失败"
+            onRetry={() => void Promise.all([details.refetch(), education.refetch()])}
+          />
+        ) : null
       }
-      retry={() => Promise.all([details.refetch(), education.refetch()])}
-      fallbackValue={fallbackValue}
-      onActivate={onOpen}
-      activateTitle="查看教育经历"
     />
   );
 }

@@ -89,6 +89,7 @@ import {
   ContactOnlineOccupation,
   ContactOnlineRegion,
   ContactOnlineSchool,
+  ContactSchoolRow,
 } from './ContactOnlineFields';
 import { useTabActive } from '../RetainedTabs.shared';
 export type { ContactCardGroup } from '../../lib/contactCardSections';
@@ -1223,38 +1224,21 @@ export function ContactContent({
         </SelfProfileSlot>
       </>
     ),
-    school: (
-      <SelfProfileSlot
-        field="education"
-        valueHasAction
-        renderValue={(value) => (
-          <button
-            type="button"
-            className="weq-profile-data-action"
-            title="查看教育经历"
-            onClick={(event) => open('education', event.currentTarget)}
-          >
-            {value}
-          </button>
-        )}
-      >
-        {!onlineFallback || (ext?.school?.trim() && !online.forceRefreshed) ? (
-          <ContactRow
-            label="学校"
-            value={school}
-            onActivate={(anchor) => open('education', anchor)}
-            activateTitle="查看教育经历"
-          />
-        ) : (
-          <ContactOnlineSchool
-            uin={person.identityValue}
-            cachedDegree={ext?.degree}
-            fallbackValue={school}
-            onOpen={(anchor) => open('education', anchor)}
-          />
-        )}
-      </SelfProfileSlot>
-    ),
+    school:
+      !onlineFallback || (ext?.school?.trim() && !online.forceRefreshed) ? (
+        <ContactSchoolRow
+          uin={person.identityValue}
+          value={school}
+          onOpen={(anchor) => open('education', anchor)}
+        />
+      ) : (
+        <ContactOnlineSchool
+          uin={person.identityValue}
+          cachedDegree={ext?.degree}
+          fallbackValue={school}
+          onOpen={(anchor) => open('education', anchor)}
+        />
+      ),
     labels: personal ? (
       <ProfileDisplayEntry field="personalityLabels" unframed>
         <LabelsRow person={person} preview={preview} />

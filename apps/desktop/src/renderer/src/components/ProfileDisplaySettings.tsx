@@ -241,6 +241,7 @@ export function DisplaySelfProfileField({
   const setting = displayField ? context?.fields[displayField]?.setting : undefined;
   const value = draft ?? (setting?.status === 'known' ? setting.value : null);
   const definition = displayField ? PROFILE_DISPLAY_FIELDS[displayField] : undefined;
+  const summaryLabel = props.rangeOnly ? definition?.label : props.label;
   const summary =
     setting?.status === 'known'
       ? (definition?.options.find((option) => option.value === setting.value)?.label ?? '无法识别')
@@ -288,8 +289,8 @@ export function DisplaySelfProfileField({
             <button
               type="button"
               className="weq-profile-display-summary"
-              aria-label={`编辑${definition?.label}展示范围`}
-              title={`编辑${definition?.label}展示范围`}
+              aria-label={`编辑${summaryLabel}展示范围`}
+              title={`编辑${summaryLabel}展示范围`}
               onClick={(event) => {
                 const selection = event.currentTarget.ownerDocument.getSelection();
                 if (selection?.toString() && event.currentTarget.contains(selection.anchorNode))
