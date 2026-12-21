@@ -98,3 +98,28 @@ it('保留搜索筛选，拒绝跨数据源及明确撤销后的缓存回退，�
     read('account.searchSlow', { ...input, expectedAccountConfigId: 'source-b' }, offline),
   ).rejects.toThrow('failed');
 });
+
+it('新增个人与群资料接口离线可回退，群管理验证设置不缓存', async () => {
+  const entries = [
+    ['account.getProfile', { ...binding, uid: 'u_peer' }, { nick: '本地昵称' }],
+    ['account.qqActions.onlinePerson', { ...binding, uin: '10002' }, { nickname: '在线昵称' }],
+    ['account.profileExtras.details', { ...binding, uin: '10002' }, { company: '示例公司' }],
+    ['account.qqWrite.friendClue', { ...binding, uid: 'u_peer' }, { source: '群聊' }],
+    ['account.qqActions.groupSelectedTags', { ...binding, groupId: 12345 }, ['游戏']],
+    ['account.groupMemberPreview', { ...binding, groupCode: '12345' }, { members: ['u_peer'] }],
+  ] as const;
+  for (const [path, input, data] of entries) await read(path, input, reply(data));
+  await read(
+    'account.qqActions.groupJoinManagement',
+    { ...binding, groupId: 12345 },
+    reply({ question: '管理员设置' }),
+  );
+  runtime.offline = true;
+  const offline = reply(undefined, 503);
+  for (const [path, input, data] of entries)
+    expect(await read(path, input, offline), path).toEqual(data);
+  await expect(
+    read('account.qqActions.groupJoinManagement', { ...binding, groupId: 12345 }, offline),
+  ).rejects.toThrow('failed');
+  expect(offline).toHaveBeenCalledOnce();
+});

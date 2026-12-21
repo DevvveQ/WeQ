@@ -442,11 +442,22 @@ it('接入清单的每个只读入口都保存未展示字段，未确认写操�
         ...(spec.self || spec.kind === 'account' ? [] : ['12345']),
       );
       const entity = `${spec.kind}:${spec.self || spec.kind === 'account' ? '99999' : '12345'}`;
-      const rows = await h.list(entity, normalizeHistoryCategory(method));
-      expect(rows.rows.length, `${spec.service}.${method}`).toBeGreaterThan(0);
-      expect((await h.version(entity, rows.rows[0].id)).value).toMatchObject({
-        unseen: { method },
-      });
+      const category = normalizeHistoryCategory(method);
+      const rows = await h.list(entity, category);
+      if (spec.latestOnly) {
+        expect(rows.rows, `${spec.service}.${method}`).toHaveLength(0);
+        expect(
+          (await h.latest({ entity, category, source: spec.source }))?.value,
+          `${spec.service}.${method}`,
+        ).toMatchObject({
+          unseen: { method },
+        });
+      } else {
+        expect(rows.rows.length, `${spec.service}.${method}`).toBeGreaterThan(0);
+        expect((await h.version(entity, rows.rows[0].id)).value).toMatchObject({
+          unseen: { method },
+        });
+      }
     }
   expect(CONTACT_HISTORY_CAPTURE.flatMap((spec) => spec.methods)).not.toContain('friendRemark');
   stop();
