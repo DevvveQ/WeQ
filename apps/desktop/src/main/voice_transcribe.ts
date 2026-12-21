@@ -19,6 +19,9 @@ import { transferRestricted } from '@weq/service/transfer-policy';
 import type { AccountServices, AppContext, TranscribeSilkResult } from './context/app_context';
 import { fullModeAllowed } from './context/full_mode';
 import type { TranscribeResult } from './transcribe/engine';
+import { probeCaptureBackend } from './capture_session';
+import { onlineTranscriber } from './online_transcribe';
+import { resolveVoiceSilk } from './media_protocol';
 
 export type VoiceTranscribeEngine = 'auto' | 'online' | 'local';
 
@@ -60,7 +63,6 @@ function isAbortLikeError(error: unknown): boolean {
 
 async function safeProbeCaptureBackend() {
   try {
-    const { probeCaptureBackend } = await import('./capture_session');
     return probeCaptureBackend();
   } catch {
     return null;
@@ -102,7 +104,6 @@ export async function runVoiceTranscription(
     if (!record?.uin || !record.qqOnline || !record.qqPid || !fullModeAllowed(ctx)) {
       return { success: false, error: 'QQ 在线转写未就绪' };
     }
-    const { onlineTranscriber } = await import('./online_transcribe');
     checkSource();
     const qqSyncReady = await onlineTranscriber.canUseQqSync(record.uin);
     const borrowed = onlineTranscriber.isArmed() && onlineTranscriber.armedUin() === record.uin;
@@ -153,7 +154,6 @@ export async function runVoiceTranscription(
       return { success: false, error: '原生组件未就绪' };
     }
 
-    const { resolveVoiceSilk } = await import('./media_protocol');
     const silk = await resolveVoiceSilk(
       services,
       {

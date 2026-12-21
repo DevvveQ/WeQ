@@ -156,6 +156,8 @@ import {
 } from '../../../shared/group_member_order';
 
 import { onlineTranscriber } from '../../online_transcribe';
+import { resolveOcrChatImageFile } from '../../media_protocol';
+import { toProtocolAssetUrl } from '../../protocol_asset_url';
 import { probeCaptureBackend } from '../../capture_session';
 import { runVoiceTranscription } from '../../voice_transcribe';
 import {
@@ -1079,7 +1081,6 @@ async function recognizeOcrLocally(
   const { bootstrap } = getAppContext();
   let src = input.src;
   if (input.originalSrc && bootstrap?.userConfig.getSettings().ocr.autoDownloadOriginal) {
-    const { toProtocolAssetUrl } = await import('../../protocol_asset_url');
     const raw = toProtocolAssetUrl(input.originalSrc);
     const url = raw ? URL.parse(raw) : null;
     if (
@@ -1087,7 +1088,6 @@ async function recognizeOcrLocally(
       url.hostname === 'pic' &&
       url.searchParams.get('token') === input.fileToken
     ) {
-      const { resolveOcrChatImageFile } = await import('../../media_protocol');
       const original = await resolveOcrChatImageFile(url.searchParams, true, () => {
         signal?.throwIfAborted();
         if (getAppContext().services !== services) throw new Error('账号或数据源已切换');
@@ -7556,10 +7556,7 @@ export const accountRouter = router({
           const recognizeLocal = async (model: NonNullable<typeof local>) => {
             signal?.throwIfAborted();
             const src =
-              fileImage && input.src
-                ? ((await import('../../protocol_asset_url')).toProtocolAssetUrl(input.src) ??
-                  input.src)
-                : input.src;
+              fileImage && input.src ? (toProtocolAssetUrl(input.src) ?? input.src) : input.src;
             const result = await recognizeOcrLocally(
               { ...input, src, originalSrc: fileImage ? undefined : input.originalSrc },
               model,
@@ -7670,7 +7667,6 @@ export const accountRouter = router({
       let sendTimeMs: number | undefined;
       const rawSrc = input.originalSrc ?? input.src;
       if (rawSrc) {
-        const { toProtocolAssetUrl } = await import('../../protocol_asset_url');
         const raw = toProtocolAssetUrl(rawSrc);
         const url = raw ? URL.parse(raw) : null;
         if (url?.protocol === 'weq-media:' && url.hostname === 'pic') {

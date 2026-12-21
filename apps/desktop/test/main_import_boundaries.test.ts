@@ -51,8 +51,10 @@ const imports = files(root).flatMap((path) => {
 it.each([
   { name: 'voice', dynamic: true, dynamicSources: [] },
   { name: 'mcp/openai_tools', dynamic: false, dynamicSources: [] },
-  // 抓包模块反向依赖 bootstrap；共享语音入口被 MCP 静态加载，只有这里需要延迟抓包探测。
-  { name: 'capture_session', dynamic: false, dynamicSources: ['voice_transcribe.ts'] },
+  { name: 'capture_session', dynamic: false, dynamicSources: [] },
+  { name: 'online_transcribe', dynamic: false, dynamicSources: [] },
+  { name: 'media_protocol', dynamic: false, dynamicSources: [] },
+  { name: 'protocol_asset_url', dynamic: false, dynamicSources: [] },
 ])('主进程 $name 统一加载方式，不再产生无效动态导入', ({ name, dynamic, dynamicSources }) => {
   const consumers = imports.filter((entry) => entry.target === resolve(root, name));
   expect(consumers.length).toBeGreaterThan(0);
