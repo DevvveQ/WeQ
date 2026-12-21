@@ -14910,6 +14910,10 @@ function MainWorkspace(): ReactElement {
             <ContactWorkspaceNavigationContext.Provider
               value={(target) =>
                 settingsNavigation.navigate(() => {
+                  if (settingsOpen) {
+                    searchOpenedSettings.current = null;
+                    setSettingsOpen(false);
+                  }
                   if (shell.view === 'messages') flushAllDirtyDrafts();
                   setMemberCard(null);
                   setPrivatePreview(null);
