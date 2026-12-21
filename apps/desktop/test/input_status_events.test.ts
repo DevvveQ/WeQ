@@ -28,13 +28,44 @@ function makeMessage(id: string, senderUid: string, ms: number, grayTip = false)
 }
 
 describe('inputStatusEvents', () => {
-  it('只在有真实跨度时返回粗略时长', () => {
-    expect(formatInputStatusDuration(1_000, 1_000, 1, false)).toBeNull();
-    expect(formatInputStatusDuration(1_000, 10_000, 1, false)).toBeNull();
-    expect(formatInputStatusDuration(1_000, 1_500, 2, true)).toBeNull();
-    expect(formatInputStatusDuration(1_000, 46_000, 3, false)).toBe('约 45 秒');
-    expect(formatInputStatusDuration(1_000, 12_000, 1, true)).toBe('约 11 秒');
-    expect(formatInputStatusDuration(0, 120_000, 4, false)).toBe('约 2 分钟');
+  it('跨度达到一秒时返回粗略时长', () => {
+    expect(formatInputStatusDuration(1_000, 1_000)).toBeNull();
+    expect(formatInputStatusDuration(1_000, 1_500)).toBeNull();
+    expect(formatInputStatusDuration(1_000, 46_000)).toBe('约 45 秒');
+    expect(formatInputStatusDuration(0, 120_000)).toBe('约 2 分钟');
+  });
+
+  it.each([
+    { name: '单次开始，消息恰在 30 秒内', end: 100_000, reply: 130_000, estimate: 130_000 },
+    { name: '连续输入，距最后推送仍在 30 秒内', end: 120_000, reply: 140_000, estimate: 140_000 },
+    { name: '消息超过 30 秒', end: 100_000, reply: 130_001, estimate: undefined },
+    { name: '消息时间早于开始推送', end: 100_000, reply: 99_000, estimate: undefined },
+    { name: '已经收到停止推送', end: 110_000, reply: 120_000, estimate: undefined, stopped: true },
+  ])('$name', ({ end, reply, estimate, stopped = false }) => {
+    const event: InputStatusEventWire = {
+      id: 1,
+      uid: 'u_peer',
+      at: 100_000,
+      endedAt: end,
+      sampleCount: end === 100_000 ? 1 : 2,
+      stopped,
+    };
+    const messages = [
+      makeMessage('earlier_self', 'u_me', 90_000),
+      makeMessage('self', 'u_me', 104_000),
+      makeMessage('poke', 'u_peer', 105_000, true),
+      makeMessage('peer', 'u_peer', reply),
+    ].sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
+    const merged = mergeInputStatusEventsIntoTimeline(
+      messages,
+      [event],
+      'u_peer',
+      'all',
+      200_000,
+      true,
+    );
+    const tip = merged.find((m) => m.id === 'input-status-event:1');
+    expect(tip?.qqElements?.[0]?.data).toMatchObject({ ...event, estimatedEndAt: estimate });
   });
 
   it('按 endedAt + 30s 判定未发送，连续打长文后发送不会被误判', () => {
@@ -155,6 +186,13 @@ describe('inputStatusEvents', () => {
     ]);
   });
 
+  it('会话首条消息的窗口包含发消息前的输入段', () => {
+    expect(inputStatusTimeWindow([{ sendTime: '100' }], false, 100_000, false)).toEqual({
+      minTime: 70_000,
+      maxTime: 100_000,
+    });
+  });
+
   it('灰条正文不写时间，悬停 title 保留时间，有跨度才显示粗略时长', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
@@ -189,6 +227,18 @@ describe('inputStatusEvents', () => {
       expect(single.textContent).toBe('对方曾输入（未发送）');
       expect(single.getAttribute('title')).toBeTruthy();
       expect(single.getAttribute('title')).not.toContain('–');
+
+      render({
+        id: 3,
+        uid: 'u_peer',
+        at: start,
+        endedAt: start,
+        sampleCount: 1,
+        stopped: false,
+        status: 'sent',
+        estimatedEndAt: start + 12_000,
+      });
+      expect(host.textContent).toBe('对方曾输入（约 12 秒）');
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

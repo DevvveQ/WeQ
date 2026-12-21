@@ -314,7 +314,7 @@ describe('设置预设', () => {
       showTypingBadge: true,
       showEmptyMessages: true,
       showReactionEvents: true,
-      showInputStatusEvents: 'unsent',
+      showInputStatusEvents: 'all',
       animateInlineFaces: false,
       stickerClickModeWide: 'smart',
       stickerClickModeNarrow: 'smart',

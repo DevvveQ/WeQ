@@ -5871,9 +5871,9 @@ function MainWorkspace(): ReactElement {
   const inputStatusRange = useMemo(
     () =>
       showInputStatusEvents !== 'off' && isDirectPeer
-        ? inputStatusTimeWindow(displayWires, anchoredToLatest, inputStatusNow)
+        ? inputStatusTimeWindow(displayWires, anchoredToLatest, inputStatusNow, hasOlder)
         : null,
-    [showInputStatusEvents, isDirectPeer, displayWires, anchoredToLatest, inputStatusNow],
+    [showInputStatusEvents, isDirectPeer, displayWires, anchoredToLatest, inputStatusNow, hasOlder],
   );
   const inputStatusEventsQuery = trpc.account.inputStatus.listInRange.useQuery(
     {

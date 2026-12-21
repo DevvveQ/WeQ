@@ -20,6 +20,7 @@ export function inputStatusTimeWindow(
   wires: readonly Pick<MessageWire, 'sendTime'>[],
   anchoredToLatest: boolean,
   nowMs = Date.now(),
+  hasOlder = true,
 ): InputStatusTimeWindow | null {
   let minSec = Number.POSITIVE_INFINITY;
   let maxSec = 0;
@@ -30,7 +31,8 @@ export function inputStatusTimeWindow(
     if (time > maxSec) maxSec = time;
   }
   if (!Number.isFinite(minSec) || maxSec <= 0) return null;
-  const minTime = minSec * 1_000;
+  // 为首条消息保留此前的短输入段，普通分页仍按消息时间划界。
+  const minTime = Math.max(0, minSec * 1_000 - (hasOlder ? 0 : INPUT_STATUS_ACTIVE_GAP_MS));
   const maxTime = anchoredToLatest ? Math.max(maxSec * 1_000, nowMs + 86_400_000) : maxSec * 1_000;
   return { minTime, maxTime };
 }
@@ -157,6 +159,12 @@ export function mergeInputStatusEventsIntoTimeline(
     cursor = match.nextCursor;
     const status = statusOf(event, match.matchedMs, nowMs, anchoredToLatest, maxMsgMs);
     if (mode === 'unsent' && status !== 'unsent') continue;
+    const estimatedEndAt =
+      !event.stopped &&
+      match.matchedMs !== undefined &&
+      match.matchedMs > Math.max(event.at, event.endedAt)
+        ? match.matchedMs
+        : undefined;
     const sortMs =
       status === 'sent' && match.matchedMs !== undefined && match.matchedMs < event.at
         ? match.matchedMs - 1
@@ -174,7 +182,7 @@ export function mergeInputStatusEventsIntoTimeline(
         qqElements: [
           {
             type: 'inputStatusEvent',
-            data: { ...event, status },
+            data: { ...event, status, estimatedEndAt },
           },
         ],
       },

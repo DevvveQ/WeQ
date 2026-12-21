@@ -4,14 +4,17 @@ import type { InputStatusEventStatus } from '../views/workspace/inputStatusEvent
 
 export interface InputStatusEventTipData extends InputStatusEventWire {
   status: InputStatusEventStatus;
+  estimatedEndAt?: number;
 }
 
 export function InputStatusEventTip({ data }: { data: InputStatusEventTipData }) {
   const start = Number.isFinite(data?.at) ? data.at : 0;
-  const end = Number.isFinite(data?.endedAt) ? Math.max(start, data.endedAt) : start;
-  const sampleCount = Number.isFinite(data?.sampleCount) ? Math.max(1, data.sampleCount) : 1;
-  const stopped = Boolean(data?.stopped);
-  const duration = formatInputStatusDuration(start, end, sampleCount, stopped);
+  const estimatedEnd = data?.estimatedEndAt;
+  const hasEstimate = estimatedEnd !== undefined && Number.isFinite(estimatedEnd);
+  const observedEnd = Number.isFinite(data?.endedAt) ? Math.max(start, data.endedAt) : start;
+  const end = hasEstimate ? estimatedEnd : observedEnd;
+  const hasEnd = hasEstimate || data?.stopped || data?.sampleCount > 1;
+  const duration = hasEnd ? formatInputStatusDuration(start, end) : null;
 
   const label =
     data?.status === 'unsent'
@@ -24,7 +27,7 @@ export function InputStatusEventTip({ data }: { data: InputStatusEventTipData })
 
   const startText = start > 0 ? formatDateTime(new Date(start).toISOString()) : undefined;
   const hoverTime =
-    startText && (sampleCount > 1 || stopped) && end - start >= 1_000
+    startText && duration
       ? `${startText} – ${formatDateTime(new Date(end).toISOString())}`
       : startText;
 

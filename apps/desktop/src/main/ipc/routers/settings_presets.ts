@@ -46,7 +46,7 @@ const clientValues = {
   groupConsecutiveMessages: [false, true],
   showEmptyMessages: [false, true],
   showReactionEvents: [false, true],
-  showInputStatusEvents: ['off', 'unsent'],
+  showInputStatusEvents: ['off', 'all'],
   animateInlineFaces: [true, false],
   showUnreadDivider: [false, true],
   mergeChatJumpButtons: [true, false],
