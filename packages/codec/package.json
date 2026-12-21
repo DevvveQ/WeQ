@@ -10,6 +10,7 @@
     "./element": "./src/element/index.ts",
     "./domain": "./src/domain/index.ts",
     "./pinyin-search": "./src/pinyin_search.ts",
+    "./qq-client-builds": "./src/qq_client_builds.ts",
     "./proto/*": "./src/proto/*.ts"
   },
   "scripts": {

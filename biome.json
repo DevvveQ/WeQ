@@ -85,6 +85,10 @@
   },
   "overrides": [
     {
+      "includes": ["packages/codec/src/qq_client_builds.json"],
+      "formatter": { "enabled": false }
+    },
+    {
       "includes": ["**/test/**", "**/tools/**"],
       "linter": {
         "rules": {

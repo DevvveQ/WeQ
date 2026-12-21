@@ -9,6 +9,7 @@
 - [更新日志](#更新日志)
 - [界面实现](#界面实现)
 - [文档维护](#文档维护)
+- [QQ 发送端构建表](#qq-发送端构建表)
 - [提交 Pull Request](#提交-pull-request)
 - [提交 Issue](#提交-issue)
 
@@ -168,3 +169,12 @@ git checkout -b feat/your-feature
 - 通过应用内「反馈」提交 GitHub issue 时，正文会自动附上运行环境。单独提供日志时，请附上问题发生时的 WeQ 日志分段。分段开头的「WeQ 运行环境」包含版本、构建、系统和当时已检测到的 QQ 环境，方便直接排查。
 - 「反馈 → 在 QQ 群提出」会打开已加入的 WeQ 交流群，否则显示二维码、群号和加群链接。这个入口不打包或发送日志。
 - 提新功能建议时请说明使用场景，方便讨论是否纳入。
+
+## QQ 发送端构建表
+
+`packages/codec/src/qq_client_builds.json` 是消息 `RoutingHead.from_instid` 的精确映射，提供平台、版本、可确认的架构及手机／平板类型。同一 ID 可能复用多个构建，保留全部已证实版本；未知 ID 不按相邻号段猜。`from_appid=1001` 不是 Windows 标记。表内数据不包含账号、聊天正文或带签名的下载链接。
+
+- `pnpm qq-builds:refresh --check`：比对公开数据与腾讯官方 Android 包里的 Phone／Pad ID，不写文件。
+- `pnpm qq-builds:refresh --write`：增量合并；公开主源不可用时保留旧表。官方 Android 包暂不能范围读取时告警，其他来源照常更新。
+- [自动更新工作流](.github/workflows/qq-client-builds-watch.yml) 每天北京时间 12:20、00:20 在 `dev` 更新；[公开数据](https://raw.githubusercontent.com/DevvveQ/WeQ/dev/packages/codec/src/qq_client_builds.json) 供其他客户端独立读取。发版包还内置同一表，断网时仍可查。
+- `@weq/codec/qq-client-builds` 提供精确查表、远端校验、增量合并及 `createQqClientBuildResolver`。后者只在实际查表时尝试刷新，24 小时内去重，失败保留本地。当前表与查表接口不代替消息实时采集或聊天徽章。
