@@ -225,7 +225,18 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
     else if (key === 'background')
       valid = ['plain', 'paper', 'grid', 'dots', 'wash', 'telegram'].includes(String(entry));
     else if (key === 'componentStyle')
-      valid = ['qqnt', 'yunli', 'classic', 'minimal', 'retro'].includes(String(entry));
+      valid = [
+        'qqnt',
+        'yunli',
+        'classic',
+        'minimal',
+        'retro',
+        'liuli',
+        's4u',
+        'starrail',
+        'telegram',
+        'mspring',
+      ].includes(String(entry));
     else if (key === 'density') valid = entry === 'comfortable' || entry === 'compact';
     else if (key === 'toastDirection') valid = isToastDirection(entry);
     else if (key === 'mailListWidth')

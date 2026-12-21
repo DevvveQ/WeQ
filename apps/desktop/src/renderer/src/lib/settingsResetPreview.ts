@@ -54,6 +54,10 @@ const labels: Record<string, string> = {
   classic: '简约',
   minimal: '简约',
   retro: '立体',
+  liuli: '琉璃',
+  s4u: 'S4U',
+  starrail: '星穹铁道',
+  mspring: 'MSpring',
   ocr: 'OCR',
   placeholder: '文字占位',
   vision: '视觉模型',
@@ -149,6 +153,7 @@ function diffObjectFields(
 
 /** 只显示产品用语，不把未知配置序列化后交给用户阅读。 */
 export function formatResetValue(value: unknown, id = ''): string {
+  if (id === 'theme-components:componentStyle' && value === 'telegram') return 'Telegram';
   if (id === 'message-send-font:defaultMessageFont')
     return value === 'account' ? '账号使用的字体' : '普通字体';
   if (id === 'ocr-online:priority' && value === 'qq') return 'QQ 在线';

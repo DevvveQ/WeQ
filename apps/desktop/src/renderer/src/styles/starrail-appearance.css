@@ -1,0 +1,1030 @@
+/* 星穹铁道短信 HUD：半透明面板、低圆角与偏移细线、装饰角标、金棕/灰白气泡。
+ * 主题色、背景和密度继续沿用 WeQ 的语义变量；这里只替换组件皮肤。 */
+@font-face {
+  font-family: 'StarRailFont';
+  src: url('../assets/starrail/StarRailFont.ttf') format('truetype');
+  font-display: swap;
+}
+
+html[data-component-style='starrail'][data-theme],
+.weq-style-preview[data-component-preview='starrail'] {
+  --weq-sr-gold: #d1bd95;
+  --weq-sr-gold-soft: #e7d9ba;
+  --weq-sr-gold-strong: #a98d5a;
+  --weq-sr-gold-ink: #2b2315;
+  --weq-sr-panel: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 68%, #d7dae0) 86%,
+    transparent
+  );
+  --weq-sr-panel-strong: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 76%, #e2e4e8) 94%,
+    transparent
+  );
+  --weq-sr-panel-soft: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 58%, #cfd3da) 70%,
+    transparent
+  );
+  --weq-sr-chrome: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 54%, #c4c8d0) 82%,
+    transparent
+  );
+  --weq-sr-bar: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 72%, #e0e2e6) 78%,
+    transparent
+  );
+  --weq-sr-veil: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 64%, #dedfe2) 78%,
+    transparent
+  );
+  --weq-sr-backdrop-veil: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 62%, #dcdee3) 66%,
+    transparent
+  );
+  --weq-sr-card: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 56%, #d9dce2) 62%,
+    transparent
+  );
+  --weq-sr-card-selected: color-mix(in srgb, #dfe3e8 82%, #cbb98f 18%);
+  --weq-sr-input: color-mix(in srgb, #ffffff 62%, #e2e4e8);
+  --weq-sr-button: color-mix(in srgb, color-mix(in srgb, #ffffff 78%, #e1e3e7) 92%, transparent);
+  --weq-sr-line: rgb(112 115 124 / 60%);
+  --weq-sr-line-soft: rgb(112 115 124 / 34%);
+  --weq-sr-line-bright: rgb(245 246 248 / 82%);
+  --weq-sr-frame: rgb(128 131 139 / 48%);
+  --weq-sr-shadow-line: rgb(66 70 78 / 46%);
+  --weq-sr-bubble-other: rgb(248 248 248 / 96%);
+  --weq-sr-bubble-other-ink: #202124;
+  --weq-sr-bubble-mine: #d1bd95;
+  --weq-sr-bubble-mine-ink: #2b2315;
+  --weq-sr-bubble-shadow: rgb(120 122 128 / 72%);
+  --weq-sr-tool-ink: #4a3818;
+  --weq-sr-decoration-opacity: 0.55;
+  --weq-skin-radius: 2px;
+  --weq-skin-border-width: 1px;
+  --weq-skin-border: var(--weq-sr-line);
+  --weq-skin-surface: var(--weq-sr-button);
+  --weq-skin-shadow: 1px 1px 0 var(--weq-sr-shadow-line);
+  --weq-skin-input-radius: 2px;
+  --weq-skin-input-border-width: 1px;
+  --weq-skin-input-shadow: inset 0 0 0 1px var(--weq-sr-line-soft);
+  --weq-skin-primary-border-width: 1px;
+  --weq-skin-primary-bg: var(--weq-accent-solid);
+  --weq-skin-primary-fg: var(--weq-accent-solid-foreground);
+  --weq-skin-primary-border: var(--weq-accent-ink);
+  --weq-skin-popup-radius: 2px;
+  --weq-skin-popup-border-width: 1px;
+  --weq-skin-popup-surface: var(--weq-sr-panel-strong);
+  --weq-skin-popup-shadow: 3px 3px 0 var(--weq-sr-shadow-line), 0 14px 32px -22px rgb(0 0 0 / 45%);
+  --weq-skin-selection: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 16%,
+    var(--weq-sr-card-selected)
+  );
+  --weq-skin-selection-fg: var(--weq-fg-primary);
+  --weq-skin-selection-shadow:
+    inset 3px 0 var(--weq-sr-gold),
+    inset 0 0 0 1px color-mix(in srgb, var(--weq-sr-gold) 55%, transparent);
+  --weq-skin-toggle-radius: 2px;
+  --weq-list-row-hover-background: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 8%,
+    var(--weq-sr-card)
+  );
+  --weq-list-row-hover-shadow: inset 0 0 0 1px var(--weq-sr-line-bright);
+  --weq-list-row-selected-background: var(--weq-skin-selection);
+  --weq-list-row-selected-shadow: var(--weq-skin-selection-shadow);
+  --weq-chat-bubble-other: var(--weq-sr-bubble-other);
+  --weq-chat-bubble-mine: var(--weq-sr-bubble-mine);
+  --weq-chat-mine-ink: var(--weq-sr-bubble-mine-ink);
+  --weq-chat-bubble-active: color-mix(
+    in srgb,
+    var(--weq-accent-effective) 14%,
+    var(--weq-sr-bubble-other)
+  );
+  --weq-bar-surface: var(--weq-sr-bar);
+  --weq-bar-border: var(--weq-sr-line);
+  --weq-shadow-card: 3px 3px 0 var(--weq-sr-shadow-line), 0 18px 40px -28px rgb(0 0 0 / 42%);
+}
+
+html[data-component-style='starrail'][data-theme='dark'],
+html[data-theme='dark'] .weq-style-preview[data-component-preview='starrail'] {
+  --weq-sr-gold: #d4bd90;
+  --weq-sr-gold-soft: #857351;
+  --weq-sr-gold-strong: #e1c98f;
+  --weq-sr-gold-ink: #211a10;
+  --weq-sr-panel: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 68%, #05080f) 82%,
+    transparent
+  );
+  --weq-sr-panel-strong: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 76%, #0c111a) 94%,
+    transparent
+  );
+  --weq-sr-panel-soft: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 58%, #04070c) 72%,
+    transparent
+  );
+  --weq-sr-chrome: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 54%, #03060b) 78%,
+    transparent
+  );
+  --weq-sr-bar: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 72%, #080c14) 78%,
+    transparent
+  );
+  --weq-sr-veil: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 64%, #080c13) 78%,
+    transparent
+  );
+  --weq-sr-backdrop-veil: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 62%, #050911) 72%,
+    transparent
+  );
+  --weq-sr-card: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--weq-bg-surface) 56%, #0d121c) 64%,
+    transparent
+  );
+  --weq-sr-card-selected: color-mix(in srgb, #202a3a 80%, #7b6846 20%);
+  --weq-sr-input: color-mix(in srgb, #070b12 68%, #1a2230);
+  --weq-sr-button: color-mix(in srgb, color-mix(in srgb, #141a25 78%, #1c2432) 88%, transparent);
+  --weq-sr-line: rgb(160 168 182 / 46%);
+  --weq-sr-line-soft: rgb(160 168 182 / 26%);
+  --weq-sr-line-bright: rgb(205 214 228 / 36%);
+  --weq-sr-frame: rgb(170 178 192 / 42%);
+  --weq-sr-shadow-line: rgb(0 0 0 / 62%);
+  --weq-sr-bubble-other: rgb(222 225 230 / 94%);
+  --weq-sr-bubble-other-ink: #1d2127;
+  --weq-sr-bubble-mine: #c7ad7d;
+  --weq-sr-bubble-mine-ink: #20190f;
+  --weq-sr-bubble-shadow: rgb(0 0 0 / 70%);
+  --weq-sr-tool-ink: #d9c08a;
+  --weq-sr-decoration-opacity: 0.34;
+}
+
+/* 主题字体、加粗大字的短信界面气质。 */
+html[data-component-style='starrail'][data-theme] body,
+.weq-style-preview[data-component-preview='starrail'] {
+  font-family: 'StarRailFont', var(--im-font-body, system-ui), sans-serif;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .chat-title strong,
+    .row-main strong,
+    .contact-card-nickname,
+    .weq-set-card-title,
+    .weq-settings-appearance-head strong,
+    .weq-dialog-title,
+    .modal-card h2,
+    .weq-modal h2
+  ) {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* 窗口外框、侧栏与顶栏：浅色下用半透明浅灰 HUD，深色下用半透明深蓝黑 HUD。 */
+html[data-component-style='starrail'][data-theme] body .app-title-bar {
+  border-bottom: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-chrome);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--weq-sr-gold) 22%, transparent);
+  color: var(--weq-fg-primary);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+html[data-component-style='starrail'][data-theme] body .app-title-bar-nick {
+  color: var(--weq-fg-primary);
+  font-weight: 700;
+}
+
+html[data-component-style='starrail'][data-theme] body .app-title-bar-signature {
+  color: var(--weq-fg-secondary);
+  font-family: inherit;
+  font-style: normal;
+}
+
+html[data-component-style='starrail'][data-theme] body .app-title-bar-actions button {
+  color: var(--weq-fg-secondary);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+html[data-component-style='starrail'][data-theme] body .app-title-bar-actions button:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+html[data-component-style='starrail'][data-theme] body .app-title-bar-actions button.close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+html[data-component-style='starrail'][data-theme] body .app-shell .app-rail {
+  border-right: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-chrome);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--weq-sr-line-bright) 35%, transparent);
+  backdrop-filter: blur(18px) saturate(1.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+}
+
+html[data-component-style='starrail'][data-theme] body .app-shell .app-rail button {
+  border: 1px solid transparent;
+  border-radius: 2px;
+  color: var(--weq-fg-secondary);
+}
+
+html[data-component-style='starrail'][data-theme] body .app-shell .app-rail button:hover {
+  border-color: var(--weq-sr-line-soft);
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+html[data-component-style='starrail'][data-theme] body .app-shell .app-rail button.active {
+  border-color: color-mix(in srgb, var(--weq-sr-gold) 52%, var(--weq-sr-line));
+  background: var(--weq-skin-selection);
+  color: var(--weq-accent-ink);
+  box-shadow: 1px 1px 0 var(--weq-sr-shadow-line);
+}
+
+html[data-component-style='starrail'][data-theme] body .rail-avatar span {
+  border-color: var(--weq-sr-chrome);
+}
+
+html[data-component-style='starrail'][data-theme] body .app-shell .sidebar {
+  border-right: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-panel-soft);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.sidebar-header, .sidebar-header-contacts) {
+  border-bottom: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-panel);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-directory-toolbar {
+  background: transparent;
+}
+
+html[data-component-style='starrail'][data-theme] body :is(.search-box, .sidebar-add) {
+  border: 1px solid var(--weq-sr-line);
+  border-radius: var(--weq-skin-input-radius);
+  background: var(--weq-sr-input);
+  color: var(--weq-fg-secondary);
+  box-shadow: var(--weq-skin-input-shadow);
+}
+
+html[data-component-style='starrail'][data-theme] body .sidebar-add:hover,
+html[data-component-style='starrail'][data-theme] body .sidebar-add.active {
+  border-color: var(--weq-accent-ink);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-sr-input));
+  color: var(--weq-accent-ink);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.search-box, .weq-input, .weq-set-input, .weq-collection-search):focus-within {
+  border-color: var(--weq-accent-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+}
+
+html[data-component-style='starrail'][data-theme] body .search-box input {
+  color: var(--weq-fg-primary);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.contact-tab-switch, .weq-segmented, .weq-channel-tabs) {
+  border: 1px solid var(--weq-skin-border);
+  border-radius: var(--weq-skin-radius);
+  background: var(--weq-sr-input);
+  box-shadow: var(--weq-skin-input-shadow);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.contact-tab-switch, .weq-segmented, .weq-channel-tabs)
+  > button {
+  border-radius: 1px;
+  color: var(--weq-fg-secondary);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.contact-tab-switch, .weq-segmented, .weq-channel-tabs)
+  > button:is(
+    .active,
+    [aria-selected='true'],
+    [aria-checked='true'],
+    [aria-pressed='true'],
+    [aria-current='page']
+  ) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 16%, var(--weq-sr-button));
+  color: var(--weq-accent-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--weq-accent-effective) 26%, transparent);
+}
+
+/* 会话列表：暗色/浅色半透明卡片，选中项保留主题色并加金棕边线。 */
+html[data-component-style='starrail'][data-theme] body
+  .app-shell
+  :is(.conversation-row, .contact-row) {
+  border-radius: 2px;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .app-shell
+  :is(.conversation-row, .contact-row):not(.active, .is-multiselected):not(:hover) {
+  background: var(--weq-sr-card);
+  box-shadow: inset 0 0 0 1px var(--weq-sr-line-soft);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .app-shell
+  :is(.conversation-row, .contact-row)
+  .row-main
+  strong {
+  font-weight: 600;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .app-shell
+  :is(.conversation-row, .contact-row)
+  :is(.row-preview-line, .row-meta, .contact-card-signature) {
+  color: var(--weq-fg-secondary);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .app-shell
+  :is(.conversation-row, .contact-row).active:not(.is-multiselected)
+  :is(.row-main strong, .contact-card-nickname, .contact-card-nickname > span) {
+  color: var(--weq-fg-primary);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-conversation-row-line > .row-pinned {
+  color: var(--weq-accent-ink);
+}
+
+/* 聊天画布：保留用户 WeQ 背景，只叠一层 HUD 纱面与角标/细线外框。 */
+html[data-component-style='starrail'][data-theme] body .chat-pane {
+  position: relative;
+  background: var(--weq-sr-veil);
+  box-shadow: inset 0 0 0 1px var(--weq-sr-line-soft);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-chat-backdrop-media::after {
+  background: var(--weq-sr-backdrop-veil);
+}
+
+@media (min-width: 760px) {
+  html[data-component-style='starrail'][data-theme] body .chat-pane::before {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    left: 0;
+    width: 130px;
+    height: 130px;
+    background: url('../assets/starrail/img_header.png') 0 0 / 130px 130px no-repeat;
+    opacity: var(--weq-sr-decoration-opacity);
+    content: '';
+    pointer-events: none;
+  }
+
+  html[data-component-style='starrail'][data-theme] body .chat-pane::after {
+    position: absolute;
+    z-index: 3;
+    inset: 6px 8px 6px 10px;
+    border: 1px solid var(--weq-sr-frame);
+    content: '';
+    pointer-events: none;
+  }
+}
+
+html[data-component-style='starrail'][data-theme] body .chat-header {
+  border-bottom: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-bar);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--weq-sr-gold) 20%, transparent);
+  backdrop-filter: blur(18px) saturate(1.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+}
+
+html[data-component-style='starrail'][data-theme] body .chat-title {
+  padding-left: 11px;
+  box-shadow: inset 3px 0 0 var(--weq-sr-gold);
+}
+
+html[data-component-style='starrail'][data-theme] body .chat-title strong {
+  color: var(--weq-fg-primary);
+  font-size: 19px;
+  line-height: 1.25;
+}
+
+html[data-component-style='starrail'][data-theme] body .chat-header .icon-button {
+  border: 1px solid transparent;
+  border-radius: var(--weq-skin-radius);
+  color: var(--weq-fg-secondary);
+}
+
+html[data-component-style='starrail'][data-theme] body .chat-header .icon-button:hover {
+  border-color: var(--weq-sr-line-soft);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+html[data-component-style='starrail'][data-theme] body .chat-actions {
+  opacity: 0.78;
+  transition: opacity 160ms ease;
+}
+
+html[data-component-style='starrail'][data-theme] body .chat-pane:hover .chat-actions {
+  opacity: 1;
+}
+
+html[data-component-style='starrail'][data-theme] body .message-scroll {
+  scrollbar-color: var(--weq-sr-line) transparent;
+}
+
+html[data-component-style='starrail'][data-theme] body .message-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--weq-sr-line);
+}
+
+html[data-component-style='starrail'][data-theme] body .composer {
+  border-top: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-bar);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--weq-sr-line-bright) 35%, transparent);
+  backdrop-filter: blur(18px) saturate(1.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.18);
+}
+
+html[data-component-style='starrail'][data-theme] body .composer-tools button {
+  border: 1px solid transparent;
+  border-radius: var(--weq-skin-radius);
+  color: var(--weq-sr-tool-ink);
+}
+
+html[data-component-style='starrail'][data-theme] body .composer-tools button:hover,
+html[data-component-style='starrail'][data-theme] body .composer-tools button.active {
+  border-color: var(--weq-sr-line-soft);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-accent-ink);
+}
+
+html[data-component-style='starrail'][data-theme] body .composer-editor {
+  color: var(--weq-fg-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.composer-send-expanded, .composer-send) {
+  border-radius: var(--weq-skin-radius);
+}
+
+/* 消息气泡：对方灰白、自己金棕，均带偏移硬阴影；自己气泡叠加 9-slice SVG 描边。 */
+html[data-component-style='starrail'][data-theme] body .message-line .message-name {
+  color: var(--weq-fg-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+html[data-component-style='starrail'][data-theme] body .message-line .message-time-divider {
+  background: transparent;
+  color: var(--weq-fg-secondary);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line:not([data-bubble])
+  .message-bubble
+  .message-content:not(
+    .sticker-only,
+    .qq-card-only,
+    .qq-voice-only,
+    .markdown-image-only,
+    .code-only
+  ) {
+  position: relative;
+  padding: var(--weq-bubble-padding-y, 10px) 16px 9px 16px;
+  border: 1px solid color-mix(in srgb, var(--weq-sr-line) 72%, transparent);
+  font-family: 'StarRailFont', var(--im-font-body, system-ui), sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: 0.01em;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.theirs:not([data-bubble])
+  .message-bubble:not(.context-active)
+  .message-content:not(
+    .sticker-only,
+    .qq-card-only,
+    .qq-voice-only,
+    .markdown-image-only,
+    .code-only
+  ) {
+  border-radius: 13px 13px 13px 2px;
+  background: var(--weq-sr-bubble-other);
+  color: var(--weq-sr-bubble-other-ink);
+  box-shadow:
+    -1px 2px 0 var(--weq-sr-bubble-shadow),
+    inset 0 0 0 1px rgb(255 255 255 / 32%);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.mine:not([data-bubble])
+  .message-bubble:not(.context-active)
+  .message-content:not(
+    .sticker-only,
+    .qq-card-only,
+    .qq-voice-only,
+    .markdown-image-only,
+    .code-only
+  ) {
+  border-radius: 13px 2px 13px 13px;
+  background: var(--weq-sr-bubble-mine);
+  color: var(--weq-sr-bubble-mine-ink);
+  box-shadow:
+    1px 3px 0 var(--weq-sr-bubble-shadow),
+    inset 0 0 0 1px color-mix(in srgb, var(--weq-sr-gold-soft) 45%, transparent);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.mine:not([data-bubble])
+  .message-bubble:not(.context-active)
+  .message-content:not(
+    .sticker-only,
+    .qq-card-only,
+    .qq-voice-only,
+    .markdown-image-only,
+    .code-only
+  )::after {
+  position: absolute;
+  inset: 0;
+  border: solid transparent;
+  border-width: 8px 10px;
+  border-image: url('../assets/starrail/bubbleStyle4.svg') 49% / 8px 10px stretch;
+  content: '';
+  opacity: 0.88;
+  pointer-events: none;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.mine
+  .message-bubble
+  .message-content
+  :is(.qq-link, .qq-at-element, .message-markdown-link, .message-markdown-quote) {
+  color: var(--weq-sr-bubble-mine-ink);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.mine
+  .message-bubble
+  .message-content
+  :is(.qq-link, .message-markdown-link) {
+  text-decoration-color: currentColor;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.mine
+  .message-bubble
+  .message-content
+  :is(.message-markdown-code, .qq-reply-quote) {
+  background: rgb(255 248 230 / 36%);
+  color: inherit;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.mine
+  .message-bubble
+  .message-content
+  .qq-reply-quote:hover {
+  background: rgb(255 248 230 / 50%);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.mine
+  .message-bubble.context-active
+  .message-content {
+  border-radius: 13px 2px 13px 13px;
+  background: color-mix(in srgb, var(--weq-sr-bubble-mine) 74%, var(--weq-accent-effective));
+  color: var(--weq-sr-bubble-mine-ink);
+  box-shadow: 1px 3px 0 var(--weq-sr-bubble-shadow);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .message-line.theirs
+  .message-bubble.context-active
+  .message-content {
+  border-radius: 13px 13px 13px 2px;
+  background: color-mix(in srgb, var(--weq-sr-bubble-other) 76%, var(--weq-accent-effective));
+  color: var(--weq-sr-bubble-other-ink);
+  box-shadow: -1px 2px 0 var(--weq-sr-bubble-shadow);
+}
+
+html[data-component-style='starrail'][data-theme] body .message-line .avatar {
+  box-shadow:
+    0 0 0 1px var(--weq-sr-line),
+    0 2px 0 var(--weq-sr-line-soft);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-system-message-content > .weq-graytip {
+  color: var(--weq-fg-secondary);
+  font-weight: 600;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .weq-system-message-content
+  > .weq-graytip::before {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  background: url('../assets/starrail/icon_tip.svg') center / contain no-repeat;
+  vertical-align: middle;
+  content: '';
+  opacity: 0.82;
+}
+
+/* 输入框、按钮、开关和分段控件统一到低圆角细线 + 语义主题色。 */
+html[data-component-style='starrail'][data-theme] body
+  :is(
+    .weq-input,
+    .weq-set-input,
+    .weq-set-select,
+    .weq-select-trigger,
+    .form-field input,
+    .form-field .weq-select-trigger,
+    .weq-set-text-field textarea
+  ) {
+  border: 1px solid var(--weq-sr-line);
+  border-radius: var(--weq-skin-input-radius);
+  background: var(--weq-sr-input);
+  color: var(--weq-fg-primary);
+  box-shadow: var(--weq-skin-input-shadow);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-input,
+    .weq-set-input,
+    .weq-set-select,
+    .weq-select-trigger,
+    .form-field input,
+    .form-field .weq-select-trigger,
+    .weq-set-text-field textarea
+  ):focus {
+  border-color: var(--weq-accent-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+  outline: none;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.weq-collection-search, .weq-collection-search input) {
+  border-radius: var(--weq-skin-input-radius);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-collection-search {
+  border: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-input);
+  box-shadow: var(--weq-skin-input-shadow);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-collection-search input {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-set-btn:not(.weq-set-btn-primary, .weq-set-btn-danger, .weq-set-btn-del),
+    .weq-action-soft,
+    .secondary-button,
+    .mode-button:not(.active),
+    .weq-clean-cancel,
+    .weq-set-iconbtn:not(.weq-set-iconbtn-danger)
+  ) {
+  border: 1px solid var(--weq-skin-border);
+  border-radius: var(--weq-skin-radius);
+  background: var(--weq-skin-surface);
+  color: var(--weq-fg-primary);
+  box-shadow: var(--weq-skin-shadow);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-set-btn:not(.weq-set-btn-primary, .weq-set-btn-danger, .weq-set-btn-del),
+    .weq-action-soft,
+    .secondary-button,
+    .weq-clean-cancel,
+    .weq-set-iconbtn:not(.weq-set-iconbtn-danger)
+  ):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--weq-sr-gold-strong) 60%, var(--weq-skin-border));
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-skin-surface));
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-set-btn-primary,
+    .weq-action-primary,
+    .primary-button,
+    .composer-send:not(:disabled),
+    .weq-clean-go:not(.is-danger)
+  ) {
+  border: 1px solid var(--weq-skin-primary-border);
+  border-radius: var(--weq-skin-radius);
+  background: var(--weq-skin-primary-bg);
+  color: var(--weq-skin-primary-fg);
+  box-shadow: var(--weq-skin-shadow);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-set-btn-primary,
+    .weq-action-primary,
+    .primary-button,
+    .composer-send:not(:disabled),
+    .weq-clean-go:not(.is-danger)
+  ):hover:not(:disabled) {
+  background: var(--weq-accent-solid-hover);
+  color: var(--weq-accent-solid-foreground);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(.weq-set-toggle-track, .weq-set-toggle-knob) {
+  border-radius: var(--weq-skin-toggle-radius);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  .weq-set-toggle:enabled:not(.is-on, .is-mixed, .is-unknown)
+  .weq-set-toggle-track {
+  background: var(--weq-sr-input);
+  outline: 1px solid var(--weq-sr-line);
+  outline-offset: -1px;
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-set-toggle.is-on .weq-set-toggle-track {
+  background: var(--weq-accent-solid);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-set-toggle.is-on .weq-set-toggle-knob {
+  background: var(--weq-accent-solid-foreground);
+}
+
+/* 设置、卡片、菜单和提示使用同一套半透明 HUD 表面与偏移线框。 */
+html[data-component-style='starrail'][data-theme] body .weq-settings-dialog {
+  border: 1px solid var(--weq-sr-line);
+  border-radius: var(--weq-skin-popup-radius);
+  background: var(--weq-sr-panel-strong);
+  color: var(--weq-fg-primary);
+  box-shadow: var(--weq-skin-popup-shadow);
+  backdrop-filter: blur(22px) saturate(1.15);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-settings-nav {
+  border-right: 1px solid var(--weq-sr-line);
+  background: var(--weq-sr-panel-soft);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-settings-nav-item {
+  border-radius: var(--weq-skin-radius);
+  color: var(--weq-fg-primary);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-settings-nav-item:hover {
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+  color: var(--weq-fg-primary);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-settings-nav-item.is-active {
+  background: var(--weq-skin-selection);
+  color: var(--weq-accent-ink);
+  box-shadow: var(--weq-skin-selection-shadow);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-set-card,
+    .weq-settings-appearance-card,
+    .weq-style-option,
+    .weq-settings-preset-card,
+    .weq-dress-card,
+    .weq-wtools-card,
+    .weq-exp-sched-card,
+    .weq-long-task,
+    .notice-card,
+    .weq-analysis-card,
+    .weq-db-card,
+    .weq-mpack-card
+  ) {
+  border: 1px solid var(--weq-sr-line);
+  border-radius: var(--weq-skin-radius);
+  background: var(--weq-sr-card);
+  box-shadow: 1px 1px 0 var(--weq-sr-shadow-line);
+}
+
+html[data-component-style='starrail'][data-theme] body .weq-style-option[aria-checked='true'] {
+  border-color: var(--weq-accent-ink);
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-sr-card));
+  box-shadow:
+    1px 1px 0 var(--weq-sr-shadow-line),
+    inset 3px 0 0 var(--weq-sr-gold);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .message-context-menu,
+    .weq-conversation-actions-menu,
+    .weq-directory-scope-menu,
+    .weq-select,
+    .weq-picker-menu,
+    .weq-asst-select-pop,
+    .weq-search-dropdown,
+    .weq-titlebar-search-results,
+    .weq-provider-modal,
+    .weq-modal,
+    .modal-card,
+    .weq-confirm-dialog,
+    .confirm-dialog,
+    .weq-qr-dialog,
+    .weq-rail-account-popover,
+    .weq-rail-account-ctx-menu,
+    .sidebar-add-menu,
+    .mention-menu,
+    .weq-slash-emoji-menu,
+    .weq-hover-tooltip,
+    [role='menu']
+  ) {
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .message-context-menu,
+    .weq-conversation-actions-menu,
+    .weq-directory-scope-menu,
+    .weq-rail-account-ctx-menu,
+    .weq-select,
+    [role='menu']
+  )
+  :is(button, [role='option'], [role='menuitem']):is(
+    :hover,
+    [aria-selected='true'],
+    [aria-checked='true']
+  ):not(:disabled, [aria-disabled='true'], [data-danger]) {
+  border-radius: var(--weq-skin-radius);
+  background: var(--weq-skin-selection);
+  color: var(--weq-skin-selection-fg);
+  box-shadow: inset 2px 0 0 var(--weq-sr-gold);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-dialog-layer:not(.is-popover) > .weq-modal,
+    .weq-overlay-layer > [role='dialog'][aria-modal='true'],
+    .weq-window-layer > .weq-window-surface,
+    .weq-tool-scrim > .weq-tool-modal
+  ) {
+  border-radius: var(--weq-skin-popup-radius);
+}
+
+html[data-component-style='starrail'][data-theme]
+  body
+  :is(
+    .weq-workspace-page > :first-child,
+    .weq-workspace-page > [data-page-snapshot] > :first-child
+  ) {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 组件风格预览：与实际界面共享变量，保证圆角、主按钮和开关几何一致。 */
+html[data-theme] .weq-style-preview[data-component-preview='starrail'] {
+  --weq-preview-row-radius: var(--weq-skin-radius);
+  --weq-preview-button-radius: var(--weq-skin-radius);
+  --weq-preview-bubble-radius: 4px;
+  --weq-preview-bubble-border: color-mix(in srgb, var(--weq-sr-line) 72%, transparent);
+  --weq-preview-bubble-shadow: 1px 1px 0 var(--weq-sr-shadow-line);
+  padding: 7px 8px;
+  border: 1px solid var(--weq-sr-line);
+  border-radius: var(--weq-skin-radius);
+  background:
+    url('../assets/starrail/img_header.png') 0 0 / 72px 72px no-repeat,
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--weq-sr-gold) 10%, transparent),
+      transparent 46%
+    ),
+    var(--weq-sr-veil);
+  box-shadow: 2px 2px 0 var(--weq-sr-shadow-line);
+  color: var(--weq-fg-primary);
+}
+
+html[data-theme] .weq-style-preview[data-component-preview='starrail'] .weq-style-preview-input {
+  border-color: var(--weq-sr-line);
+  border-radius: var(--weq-skin-input-radius);
+  background: var(--weq-sr-input);
+  box-shadow: var(--weq-skin-input-shadow);
+}
+
+html[data-theme] .weq-style-preview[data-component-preview='starrail'] .weq-style-preview-toggle {
+  border-radius: var(--weq-skin-toggle-radius);
+  background: var(--weq-accent-solid);
+}
+
+html[data-theme]
+  .weq-style-preview[data-component-preview='starrail']
+  .weq-style-preview-toggle
+  > span {
+  border-radius: var(--weq-skin-toggle-radius);
+  background: var(--weq-accent-solid-foreground);
+}
+
+html[data-theme] .weq-style-preview[data-component-preview='starrail'] .weq-style-preview-bubble {
+  border-color: var(--weq-preview-bubble-border);
+}
+
+html[data-theme]
+  .weq-style-preview[data-component-preview='starrail']
+  .weq-style-preview-bubble.is-mine {
+  border: solid transparent;
+  border-width: 3px 4px;
+  border-image: url('../assets/starrail/bubbleStyle4.svg') 49% / 3px 4px stretch;
+  background: var(--weq-sr-bubble-mine);
+  color: var(--weq-sr-bubble-mine-ink);
+  box-shadow: 1px 1px 0 var(--weq-sr-bubble-shadow);
+}
+
+html[data-theme] .weq-style-preview[data-component-preview='starrail'] .weq-style-preview-button {
+  border-color: var(--weq-sr-line);
+  background: var(--weq-sr-button);
+  box-shadow: var(--weq-skin-shadow);
+}
+
+html[data-theme]
+  .weq-style-preview[data-component-preview='starrail']
+  .weq-style-preview-button.is-primary {
+  border-color: var(--weq-skin-primary-border);
+  background: var(--weq-skin-primary-bg);
+  color: var(--weq-skin-primary-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-component-style='starrail'][data-theme]
+    body
+    :is(.app-title-bar-actions button, .chat-actions, .composer-tools button) {
+    transition: none;
+  }
+}

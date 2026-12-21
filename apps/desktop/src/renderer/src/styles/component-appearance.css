@@ -595,13 +595,31 @@ html:where([data-weq-layout='single'])[data-density='compact']
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-/* 窄窗口保留两列，宽窗口四种风格放在一行。 */
+/* 窄窗口保留两列，宽窗口把风格选项排成整行。 */
 .weq-style-options:has(> .weq-style-option:nth-child(4)) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.weq-style-options:has(> .weq-style-option:nth-child(5)) {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.weq-style-options:has(> .weq-style-option:nth-child(9)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 @container (max-width: 535px) {
   .weq-style-options:has(> .weq-style-option:nth-child(4)) > .weq-style-option {
     grid-column: span 2;
+  }
+  .weq-style-options:has(> .weq-style-option:nth-child(5)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .weq-style-options:has(> .weq-style-option:nth-child(5)) > .weq-style-option {
+    grid-column: auto;
+  }
+  .weq-style-options:has(> .weq-style-option:nth-child(5)) > .weq-style-option:last-child {
+    grid-column: 1 / -1;
+  }
+  .weq-style-options:has(> .weq-style-option:nth-child(9)) > .weq-style-option:last-child {
+    grid-column: auto;
   }
 }
 .weq-style-option {

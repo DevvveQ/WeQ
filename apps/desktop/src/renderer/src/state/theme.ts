@@ -7,6 +7,11 @@ import '../styles/qqnt-appearance.css';
 import '../styles/retro-appearance.css';
 import '../styles/form-controls.css';
 import '../styles/yunli-appearance.css';
+import '../styles/liuli-appearance.css';
+import '../styles/s4u-appearance.css';
+import '../styles/starrail-appearance.css';
+import '../styles/telegram-appearance.css';
+import '../styles/mspring-appearance.css';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ThemeResolved = 'light' | 'dark';
@@ -16,6 +21,11 @@ export const componentStyles = [
   { value: 'yunli', label: '云离' },
   { value: 'classic', label: '简约' },
   { value: 'retro', label: '立体' },
+  { value: 'liuli', label: '琉璃' },
+  { value: 's4u', label: 'S4U' },
+  { value: 'starrail', label: '星穹铁道' },
+  { value: 'telegram', label: 'Telegram' },
+  { value: 'mspring', label: 'MSpring' },
 ] as const;
 export type ThemeComponentStyle = (typeof componentStyles)[number]['value'];
 export type ThemeDensity = 'comfortable' | 'compact';
