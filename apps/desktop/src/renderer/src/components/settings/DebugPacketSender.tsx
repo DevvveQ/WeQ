@@ -7,12 +7,10 @@
 import { useCallback, useRef, useState, type ReactElement } from 'react';
 import { formatClock } from '@weq/time';
 import {
-  DEBUG_PACKET_PRESETS,
   DEFAULT_DEBUG_PACKET_TIMEOUT_MS,
   MAX_DEBUG_PACKET_TIMEOUT_MS,
   type DebugPacketBodyEncoding,
   type DebugPacketKind,
-  type DebugPacketPreset,
   type DebugPacketRuleSource,
   type DebugPacketSendResult,
   type DebugPacketSignMode,
@@ -62,7 +60,6 @@ export function DebugPacketSender({
   const [signMode, setSignMode] = useState<DebugPacketSignMode>('auto');
   const [vmMode, setVmMode] = useState<DebugPacketVmMode | 'default'>('default');
   const [timeoutMs, setTimeoutMs] = useState(DEFAULT_DEBUG_PACKET_TIMEOUT_MS);
-  const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [replyFormat, setReplyFormat] = useState<'hex' | 'base64'>('hex');
   const [copied, setCopied] = useState<'hex' | 'base64' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -79,22 +76,8 @@ export function DebugPacketSender({
   const ready = statusData?.ready === true;
 
   const selected = history.find((entry) => entry.id === selectedId) ?? history[0] ?? null;
-  const activePreset = DEBUG_PACKET_PRESETS.find((item) => item.id === activePresetId) ?? null;
-
-  const applyPreset = useCallback((preset: DebugPacketPreset) => {
-    setActivePresetId(preset.id);
-    setCmd(preset.cmd);
-    setKind(preset.kind);
-    setIsUid(preset.isUid);
-    setSignMode(preset.signMode);
-    setVmMode('default');
-    setEncoding('auto');
-    if (preset.bodyHex !== undefined) setBody(preset.bodyHex);
-    setLocalError(null);
-  }, []);
 
   const restoreEntry = useCallback((entry: PacketHistoryEntry) => {
-    setActivePresetId(null);
     setCmd(entry.request.cmd);
     setKind(entry.request.kind);
     setBody(entry.request.body);
@@ -108,7 +91,6 @@ export function DebugPacketSender({
   }, []);
 
   const handleClear = useCallback(() => {
-    setActivePresetId(null);
     setCmd('');
     setBody('');
     setLocalError(null);
@@ -211,23 +193,6 @@ export function DebugPacketSender({
       </p>
 
       <div className="weq-dp-field">
-        <span className="weq-wtools-rv-label">常用预设</span>
-        <div className="weq-dp-presets">
-          {DEBUG_PACKET_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={`weq-dp-preset-btn${activePresetId === preset.id ? ' is-on' : ''}`}
-              onClick={() => applyPreset(preset)}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-        {activePreset ? <p className="weq-dp-preset-note">{activePreset.note}</p> : null}
-      </div>
-
-      <div className="weq-dp-field">
         <div className="weq-dp-row">
           <label htmlFor="weq-dp-cmd" className="weq-wtools-rv-label">
             命令字
@@ -254,11 +219,8 @@ export function DebugPacketSender({
             className="weq-dp-input"
             value={cmd}
             spellCheck={false}
-            placeholder="例如 0x91c0_0、OidbSvcTrpcTcp.0xfd4_1 或 SummaryCard.ReqSummaryCard"
-            onChange={(e) => {
-              setActivePresetId(null);
-              setCmd(e.target.value);
-            }}
+            placeholder="例如 0x102a_1、OidbSvcTrpcTcp.0xfd4_1、OidbSvc.0xfe7_3 或 MessageSvc.PbSendMsg"
+            onChange={(e) => setCmd(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void handleSend();
             }}

@@ -57,50 +57,6 @@
   color: var(--weq-fg-secondary);
 }
 
-.weq-dp-presets {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.weq-dp-preset-btn {
-  padding: 4px 10px;
-  border: 1px solid var(--weq-border-subtle);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--weq-fg-secondary);
-  font-size: 12px;
-  line-height: 1.3;
-  cursor: pointer;
-  transition:
-    border-color 0.15s,
-    color 0.15s,
-    background 0.15s;
-}
-
-.weq-dp-preset-btn:hover {
-  border-color: var(--weq-accent-effective);
-  color: var(--weq-accent-effective);
-}
-
-.weq-dp-preset-btn.is-on {
-  border-color: var(--weq-accent-effective);
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
-  color: var(--weq-accent-effective);
-  font-weight: 600;
-}
-
-.weq-dp-preset-note {
-  margin: 0;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
-  color: var(--weq-fg-primary);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
 .weq-dp-field {
   display: flex;
   flex-direction: column;

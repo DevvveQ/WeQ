@@ -1,8 +1,8 @@
 /**
  * 协议发包调试的纯共享逻辑（零 Node 依赖，供桌面主进程、渲染层与 CLI 脚本共用）。
  *
- * 覆盖：命令字解析、hex/base64 解码、4 字节长度前缀与外层 OIDB 信封自动剥离、
- * 常用调试预设及跨层结果类型。
+ * 覆盖：命令字解析、hex/base64 解码、4 字节长度前缀与外层 OIDB 信封自动剥离，
+ * 以及跨层结果类型。
  */
 
 export const MAX_DEBUG_PACKET_BODY_BYTES = 1024 * 1024;
@@ -63,57 +63,6 @@ export interface DebugPacketSendResult {
   truncated: boolean;
   error?: string;
 }
-
-export interface DebugPacketPreset {
-  id: string;
-  label: string;
-  kind: 'oidb' | 'raw';
-  cmd: string;
-  isUid: boolean;
-  signMode: DebugPacketSignMode;
-  note: string;
-  bodyHex?: string;
-}
-
-/** 常用只读／待核协议模板（不预填任何真实账号、群号或未实证写请求载荷）。 */
-export const DEBUG_PACKET_PRESETS: readonly DebugPacketPreset[] = [
-  {
-    id: 'fd4-1',
-    label: '0xfd4_1 好友列表 / 亲密度',
-    kind: 'oidb',
-    cmd: 'OidbSvcTrpcTcp.0xfd4_1',
-    isUid: false,
-    signMode: 'auto',
-    note: '只读；需填写 protobuf 请求体（可对比 type=6 密友值 / type=8 亲密度包裹层，当前表规则 macOS 签名）。',
-  },
-  {
-    id: '91c0-0',
-    label: '0x91c0_0 群异常成员',
-    kind: 'oidb',
-    cmd: 'OidbSvcTrpcTcp.0x91c0_0',
-    isUid: true,
-    signMode: 'auto',
-    note: '只读；请求体为 tag 1 = uint64 groupCode（varint，前缀 08）。建议分别测不签名与强制签名。',
-  },
-  {
-    id: '8bb-2',
-    label: '0x8bb_2 群成员关注/屏蔽读',
-    kind: 'oidb',
-    cmd: 'OidbSvc.0x8bb_2',
-    isUid: false,
-    signMode: 'auto',
-    note: '只读探测前先核对 Android 9.3.90 与 9.3.75 的 cmd0x8bb 结构差异，确认载荷后填入。',
-  },
-  {
-    id: 'summary-card',
-    label: 'SummaryCard.ReqSummaryCard',
-    kind: 'raw',
-    cmd: 'SummaryCard.ReqSummaryCard',
-    isUid: false,
-    signMode: 'auto',
-    note: 'Raw JCE；用于排查桌面端返回 151（secureSig 与 eComeFrom 参数），不套 OIDB 信封。',
-  },
-];
 
 /** `0xe07_0` / `OidbSvc.0xe07_0` / `OidbSvcTrpcTcp.0xe07_0`。 */
 const OIDB_WITH_PREFIX = /^(?:oidbsvc(?:trpctcp)?\.)?0x([0-9a-f]{1,8})(?:_(\d{1,10}))?$/i;

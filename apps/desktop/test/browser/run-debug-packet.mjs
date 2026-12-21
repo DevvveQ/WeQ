@@ -57,8 +57,9 @@ try {
     `http://127.0.0.1:${server.httpServer.address().port}/test/browser/debug-packet.html`,
   );
 
-  // 点击预设 → 填 body → 发送 → 送入逆向解析
-  await page.getByRole('button', { name: '0x91c0_0 群异常成员' }).click();
+  // 填命令字与 body → 发送 → 送入逆向解析
+  await page.locator('#weq-dp-cmd').fill('0x91c0_0');
+  await page.getByRole('button', { name: 'isUid' }).click();
   await page.locator('#weq-dp-body').fill('08 01');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await page.getByText('080112026869').waitFor();
