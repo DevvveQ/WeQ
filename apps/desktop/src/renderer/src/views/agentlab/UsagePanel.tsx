@@ -249,6 +249,26 @@ function UsagePagination({
   );
 }
 
+function modelProviderLabel(row: UsageStats['byModel'][number]): string {
+  return row.providerName || (row.providerId ? '未命名配置' : '未知服务商');
+}
+function ambiguousModelProviders(rows: UsageStats['byModel']): Set<string> {
+  const idsByLabel = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const label = modelProviderLabel(row);
+    let ids = idsByLabel.get(label);
+    if (!ids) {
+      ids = new Set();
+      idsByLabel.set(label, ids);
+    }
+    ids.add(row.providerId ?? '');
+  }
+  const ambiguous = new Set<string>();
+  for (const [label, ids] of idsByLabel) {
+    if (ids.size > 1) ambiguous.add(label);
+  }
+  return ambiguous;
+}
 function UsageTable({ title, children }: { title: string; children: ReactNode }): ReactElement {
   const [page, setPage] = useState(0);
   const rows = Array.isArray(children) ? children : [children];
@@ -258,7 +278,7 @@ function UsageTable({ title, children }: { title: string; children: ReactNode })
     <>
       <div className="weq-usage-accounting-table" tabIndex={0} role="region" aria-label={title}>
         <table>
-          <UsageTableHead label={title === '克隆体明细' ? '克隆体' : '服务商 / 模型'} />
+          <UsageTableHead label={title === '克隆体明细' ? '克隆体' : '模型 / 服务商'} />
           <tbody>{rows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)}</tbody>
         </table>
       </div>
@@ -387,6 +407,7 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
     (row) => !['__assistant__', '__unassigned__'].includes(row.personaId),
   );
   const start = d.range.since ?? d.history.firstRecordAt;
+  const ambiguousProviders = ambiguousModelProviders(d.byModel);
   const points =
     d.period === '24h' ? d.byHour : d.byDay.map((day) => ({ ...day, hour: day.day.slice(5) }));
   const success =
@@ -496,21 +517,26 @@ export function UsageReport({ data: d }: { data: UsageStats }): ReactElement {
           <FeatureUsage key={`features-${d.period}`} rows={d.byCategory} />
           <Card title="服务商与模型" icon={<Server size={15} strokeWidth={1.8} />}>
             <UsageTable key={`models-${d.period}`} title="服务商与模型">
-              {d.byModel.map((row) => (
-                <tr key={row.key}>
-                  <th scope="row">
-                    <span>
-                      {row.providerName || (row.providerId ? '未命名配置' : '未知服务商')}
-                    </span>
-                    <small title={row.providerId ?? '旧记录或未标识请求'}>
-                      {row.providerKind === 'tts' ? 'TTS' : 'API'}
-                      {row.providerId ? ` · ${row.providerId.slice(-8)}` : ' · 未记录归属'}
-                    </small>
-                    <span className="weq-usage-model-name">{row.model}</span>
-                  </th>
-                  <UsageCells row={row} />
-                </tr>
-              ))}
+              {d.byModel.map((row) => {
+                const providerLabel = modelProviderLabel(row);
+                const metaParts = [providerLabel];
+                if (row.providerKind === 'tts') metaParts.push('TTS');
+                if (!row.providerId) metaParts.push('未记录归属');
+                else if (ambiguousProviders.has(providerLabel)) {
+                  metaParts.push(row.providerId.slice(-8));
+                }
+                return (
+                  <tr key={row.key}>
+                    <th scope="row">
+                      <span>{row.model}</span>
+                      <small title={row.providerId ?? '旧记录或未标识请求'}>
+                        {metaParts.join(' · ')}
+                      </small>
+                    </th>
+                    <UsageCells row={row} />
+                  </tr>
+                );
+              })}
             </UsageTable>
           </Card>
           <Card title="已知输入 / 输出 token" icon={<ArrowLeftRight size={15} strokeWidth={1.8} />}>

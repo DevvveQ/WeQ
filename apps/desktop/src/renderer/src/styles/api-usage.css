@@ -352,8 +352,7 @@
   border-bottom: 1px solid var(--weq-border-subtle);
 }
 
-.weq-usage-accounting-table small,
-.weq-usage-model-name {
+.weq-usage-accounting-table small {
   display: block;
   margin-top: 3px;
   color: var(--weq-fg-secondary);

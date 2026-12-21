@@ -72,7 +72,7 @@ try {
         await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
         false,
       );
-      assert.equal(await page.getByText('同名配置', { exact: true }).count(), 2);
+      assert.equal(await page.getByText('同名配置', { exact: false }).count(), 2);
       const clone = page.getByRole('button', { name: '克隆会话', exact: true });
       assert.equal(await clone.getAttribute('aria-expanded'), 'false');
       assert.equal(await page.getByText('表达风格库', { exact: true }).count(), 0);

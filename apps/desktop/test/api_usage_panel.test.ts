@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   feature: 'intent-analysis',
   featureCount: 1,
   categories: undefined as UsageStats['byCategory'] | undefined,
+  models: [] as UsageStats['byModel'],
   queryInput: undefined as unknown,
   queryOptions: undefined as { enabled: boolean } | undefined,
   refetch: vi.fn(),
@@ -51,7 +52,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
                   completionUnknownCalls: state.completionUnknown ?? state.unknown,
                   byPersona: [],
                   byScope: [],
-                  byModel: [],
+                  byModel: state.models,
                   byDay: [],
                   byHour: [],
                   byFeature: Array.from({ length: state.featureCount }, (_, index) => ({
@@ -93,6 +94,7 @@ afterEach(() => {
   state.feature = 'intent-analysis';
   state.featureCount = 1;
   state.categories = undefined;
+  state.models = [];
   state.refetch.mockClear();
 });
 function fixture() {
@@ -270,4 +272,88 @@ it('大类默认只显示汇总，展开显示小类，收起不留明细，轮�
   act(() => toggle.click());
   expect(details.hidden).toBe(true);
   expect(details.childElementCount).toBe(0);
+});
+
+it('模型明细以模型名为主行，仅在同名多配置、TTS 或未记录归属时补充后缀', () => {
+  state.known = 1;
+  state.tokens = 100;
+  state.unknown = 0;
+  state.models = [
+    {
+      key: 'floway-1',
+      providerId: 'prov-c036ccf7',
+      providerName: 'Floway',
+      providerKind: 'model',
+      model: 'gpt-6-luna',
+      calls: 2,
+      tokens: 60,
+      unknownCalls: 0,
+    },
+    {
+      key: 'floway-2',
+      providerId: 'prov-c036ccf7',
+      providerName: 'Floway',
+      providerKind: 'model',
+      model: 'deepseek-v4.1-flash',
+      calls: 1,
+      tokens: 40,
+      unknownCalls: 0,
+    },
+    {
+      key: 'dup-1',
+      providerId: 'api-primary-1111aaaa',
+      providerName: '同名配置',
+      providerKind: 'model',
+      model: 'model-a',
+      calls: 1,
+      tokens: 10,
+      unknownCalls: 0,
+    },
+    {
+      key: 'dup-2',
+      providerId: 'api-backup-2222bbbb',
+      providerName: '同名配置',
+      providerKind: 'model',
+      model: 'model-b',
+      calls: 1,
+      tokens: 10,
+      unknownCalls: 0,
+    },
+    {
+      key: 'tts-1',
+      providerId: 'prov-c036ccf7',
+      providerName: 'Floway',
+      providerKind: 'tts',
+      model: 'tts-voice',
+      calls: 1,
+      tokens: 0,
+      unknownCalls: 1,
+    },
+    {
+      key: 'legacy',
+      providerId: null,
+      providerName: null,
+      providerKind: 'model',
+      model: 'legacy-model',
+      calls: 1,
+      tokens: 0,
+      unknownCalls: 1,
+    },
+  ];
+  const host = fixture();
+  const table = host.querySelector('[aria-label="服务商与模型"] table')!;
+  expect(table.querySelector('thead th')?.textContent).toBe('模型 / 服务商');
+  const rows = [...table.querySelectorAll('tbody th')].map((th) => ({
+    model: th.querySelector('span')?.textContent,
+    meta: th.querySelector('small')?.textContent,
+    title: th.querySelector('small')?.getAttribute('title'),
+  }));
+  expect(rows).toEqual([
+    { model: 'gpt-6-luna', meta: 'Floway', title: 'prov-c036ccf7' },
+    { model: 'deepseek-v4.1-flash', meta: 'Floway', title: 'prov-c036ccf7' },
+    { model: 'model-a', meta: '同名配置 · 1111aaaa', title: 'api-primary-1111aaaa' },
+    { model: 'model-b', meta: '同名配置 · 2222bbbb', title: 'api-backup-2222bbbb' },
+    { model: 'tts-voice', meta: 'Floway · TTS', title: 'prov-c036ccf7' },
+    { model: 'legacy-model', meta: '未知服务商 · 未记录归属', title: '旧记录或未标识请求' },
+  ]);
 });
