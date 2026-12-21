@@ -84,7 +84,7 @@ export function MessageTodoAction({
 
 /**
  * 按设置里的「发送正在输入状态」，在私聊输入框有输入时广播输入状态，
- * 最多每十秒一次；清空已广播的输入时立即发送停止。
+ * 最多每八秒一次；清空已广播的输入时立即发送停止。
  *
  * 默认不发送（设置里的模式为 off）；只有「按会话勾选」命中或「永久全选」时
  * 才广播。这里不渲染任何开关按钮 —— 私聊输入框右上角不再有输入状态开关。
@@ -161,7 +161,7 @@ export function TypingStatus({
         return;
       }
       current.stop = false;
-      if (s.busy || Date.now() - current.last < 10_000) return;
+      if (s.busy || Date.now() - current.last < 8_000) return;
       current.last = Date.now();
       current.sent = true;
       send(QQ_INPUT_STATUS.typing);

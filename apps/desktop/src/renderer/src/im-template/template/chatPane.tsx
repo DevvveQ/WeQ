@@ -6947,7 +6947,20 @@ function ChatPaneContent({
         }
         status={
           peerTyping ? (
-            <span className="weq-online-status weq-online-status-typing" role="status">
+            <span
+              className={cn(
+                'weq-online-status weq-online-status-typing',
+                /正在(?:输入|讲话)/.test(peerTyping) && 'is-active',
+              )}
+              role="status"
+            >
+              {/正在(?:输入|讲话)/.test(peerTyping) ? (
+                <span className="weq-typing-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              ) : null}
               <span>{peerTyping}</span>
               {peerTypingAction}
             </span>
@@ -6964,7 +6977,20 @@ function ChatPaneContent({
         }
         mobileStatus={
           peerTyping ? (
-            <span className="weq-online-status weq-online-status-typing" role="status">
+            <span
+              className={cn(
+                'weq-online-status weq-online-status-typing',
+                /正在(?:输入|讲话)/.test(peerTyping) && 'is-active',
+              )}
+              role="status"
+            >
+              {/正在(?:输入|讲话)/.test(peerTyping) ? (
+                <span className="weq-typing-dots" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              ) : null}
               <span>{peerTyping}</span>
               {peerTypingAction}
             </span>
