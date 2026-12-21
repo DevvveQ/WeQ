@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./runtime-module-issue": "./src/runtime_module_issue.ts",
     "./win32": "./src/win32/index.ts",
     "./darwin": "./src/darwin/index.ts"
   },

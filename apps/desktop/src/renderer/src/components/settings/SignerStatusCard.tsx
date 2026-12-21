@@ -11,7 +11,8 @@ import * as timeFormat from '@weq/time';
  */
 
 import { useState, type ReactElement } from 'react';
-import { formatQqRuntimeModuleIssue, type QqSigningMode } from '@weq/platform';
+import type { QqSigningMode } from '@weq/platform';
+import { formatQqRuntimeModuleIssue } from '@weq/platform/runtime-module-issue';
 import { Info, RefreshCw, ShieldCheck, ShieldAlert, ShieldQuestion } from 'lucide-react';
 import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';

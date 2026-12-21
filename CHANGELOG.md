@@ -2,6 +2,8 @@
 
 ## Unreleased - 进行中
 
+- **开发启动修复**：将 `formatQqRuntimeModuleIssue` 与 `QqRuntimeModuleIssue` 拆至无 Node 依赖的 `@weq/platform/runtime-module-issue`，修复 `SignerStatusCard` 引入完整 `@weq/platform` 入口导致内置 Web 开发服务（bundled dev）报 86 个 `MISSING_EXPORT` 错误；`dev-native` 在更新 native 时自动校验并优雅停止本仓库非独立（有头 `attached`）模式的 `weqbot-daemon`（独立模式与其它进程仍保留原保护并给出明确提示），避免重启开发模式被后台残留 daemon 锁死旧 native。
+
 - **设备来源**：气泡显示发送端，支持手动标注与机器人徽标。
 - **年度报告**：新增常用设备分布页，区分实时与特征统计。
 - **消息元数据**：日期、时间、seq 与来源支持三态和外侧排布。

@@ -10,6 +10,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +21,9 @@ import {
   nativeFiles,
   nativePlatform,
   nativeSourceFingerprint,
+  parseRepoWeqbotDaemonCommand,
   prepareNative,
+  releaseAttachedDaemons,
 } from './dev-native.mjs';
 import { exists, hashFile, readJson, writeJson } from './dev-prepare.mjs';
 import { runCommand } from './dev-process.mjs';
@@ -851,4 +854,130 @@ test('独立装扮缓存校验哈希、来源与缺件；失败不替换旧缓�
     assert.deepEqual(await readFile(join(first.directory, 'font.dat')), old);
     assert.deepEqual(await readdir(target), ['.weq-dev-dress']);
   }
+});
+
+test('解析本仓库 weqbot daemon 命令行（含空格路径）并排除其他仓库或多余参数', () => {
+  const repo = '/tmp/WeQ dev repo';
+  const entry = join(repo, 'resources/weqbot/weqbot-daemon.mjs');
+  const socketPath = '/tmp/weqbot run/weqbot-1541519346.sock';
+  assert.deepEqual(
+    parseRepoWeqbotDaemonCommand(
+      `/path/to/Electron ${entry} --serve --account 1541519346 --socket ${socketPath}`,
+      [repo],
+    ),
+    { entry, uin: '1541519346', socketPath },
+  );
+  assert.equal(
+    parseRepoWeqbotDaemonCommand(
+      `/path/to/Electron /other/WeQ/resources/weqbot/weqbot-daemon.mjs --serve --account 1541519346 --socket ${socketPath}`,
+      [repo],
+    ),
+    null,
+  );
+  assert.equal(
+    parseRepoWeqbotDaemonCommand(
+      `/path/to/Electron ${entry} --serve --account abc --socket ${socketPath}`,
+      [repo],
+    ),
+    null,
+  );
+});
+
+test('更新 native 时仅优雅停止本仓库非独立模式 weqbot daemon，独立模式与混合占用均不误停', async (t) => {
+  if (process.platform === 'win32') return t.skip('Unix socket 用例仅限 POSIX');
+  const { root } = await fixture(t);
+  const entry = join(root, 'resources/weqbot/weqbot-daemon.mjs');
+  const shortTmp = await mkdtemp(join(tmpdir(), 'wq-d-'));
+  t.after(() => rm(shortTmp, { recursive: true, force: true }));
+  const makeDaemon = async (mode, replyAlreadyOnline = false) => {
+    const socketPath = join(shortTmp, `d-${Math.random().toString(36).slice(2, 8)}.sock`);
+    const events = [];
+    let alive = true;
+    const server = createServer((conn) => {
+      let buf = '';
+      conn.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        const idx = buf.indexOf('\n');
+        if (idx === -1) return;
+        const req = JSON.parse(buf.slice(0, idx));
+        buf = buf.slice(idx + 1);
+        events.push({ method: req.method, params: req.params });
+        if (req.method === 'status') {
+          conn.write(
+            `${JSON.stringify({ v: 1, kind: 'response', id: req.id, ok: true, result: { mode } })}\n`,
+          );
+          return;
+        }
+        if (req.method === 'shutdown' && replyAlreadyOnline) {
+          conn.write(
+            `${JSON.stringify({ v: 1, kind: 'response', id: req.id, ok: false, error: { code: 'ALREADY_ONLINE', message: 'standalone' } })}\n`,
+          );
+          return;
+        }
+        if (req.method === 'shutdown') {
+          conn.write(
+            `${JSON.stringify({ v: 1, kind: 'response', id: req.id, ok: true, result: null })}\n`,
+          );
+          alive = false;
+          conn.end();
+          server.close(() => void rm(socketPath, { force: true }));
+        }
+      });
+    });
+    await new Promise((resolveListen) => server.listen(socketPath, resolveListen));
+    t.after(() => new Promise((done) => server.close(() => done())));
+    return { socketPath, events, isAlive: () => alive };
+  };
+
+  // 独立模式：不发 shutdown
+  const standalone = await makeDaemon('standalone');
+  const standaloneRes = await releaseAttachedDaemons(root, ['4001'], {
+    log: silent,
+    isAlive: standalone.isAlive,
+    readHolder: async () => ({ entry, uin: '10001', socketPath: standalone.socketPath }),
+  });
+  assert.equal(standaloneRes.released, false);
+  assert.match(standaloneRes.error.message, /独立模式/);
+  assert.deepEqual(
+    standalone.events.map((e) => e.method),
+    ['status'],
+  );
+
+  // 混合占用（一个是 attached，一个是未知进程）：先全量校验，绝不误停 attached
+  const attachedSafe = await makeDaemon('attached');
+  const mixedRes = await releaseAttachedDaemons(root, ['4002', '4003'], {
+    log: silent,
+    isAlive: (pid) => (pid === 4002 ? attachedSafe.isAlive() : true),
+    readHolder: async (pid) =>
+      pid === 4002 ? { entry, uin: '10002', socketPath: attachedSafe.socketPath } : null,
+  });
+  assert.equal(mixedRes.released, false);
+  assert.deepEqual(attachedSafe.events, [{ method: 'status', params: {} }]);
+
+  // shutdown 时恰好切到独立模式：尊重 ALREADY_ONLINE，不强杀
+  const racing = await makeDaemon('attached', true);
+  const racingRes = await releaseAttachedDaemons(root, ['4004'], {
+    log: silent,
+    isAlive: racing.isAlive,
+    readHolder: async () => ({ entry, uin: '10004', socketPath: racing.socketPath }),
+  });
+  assert.equal(racingRes.released, false);
+  assert.match(racingRes.error.message, /独立模式/);
+  assert.deepEqual(
+    racing.events.map((e) => e.method),
+    ['status', 'shutdown'],
+  );
+
+  // 有头模式（attached）：优雅发送 shutdown({ unlessMode: 'standalone' }) 并等待退出
+  const attached = await makeDaemon('attached');
+  const okRes = await releaseAttachedDaemons(root, ['4005'], {
+    log: silent,
+    isAlive: attached.isAlive,
+    readHolder: async () => ({ entry, uin: '10005', socketPath: attached.socketPath }),
+  });
+  assert.equal(okRes.released, true);
+  assert.deepEqual(attached.events, [
+    { method: 'status', params: {} },
+    { method: 'shutdown', params: { reason: 'native-update', unlessMode: 'standalone' } },
+  ]);
 });
