@@ -2,10 +2,18 @@ import { act, createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Storage } from 'happy-dom';
+import { normalizeNotificationEvents } from '@weq/service/notification-settings';
 import { useAccountNoticeUnread } from '../src/renderer/src/hooks/useAccountNoticeUnread';
 import { mergeNoticeSeen, type NoticeReadSnapshot } from '../src/shared/notice_seen';
+import { useNotificationPolicy } from '../src/renderer/src/lib/notificationPolicy';
+import { activateNotificationClick } from '../src/renderer/src/lib/notificationSystemClick';
 
-const rpc = vi.hoisted(() => ({ query: vi.fn(), mutate: vi.fn(), subscribe: vi.fn() }));
+const rpc = vi.hoisted(() => ({
+  query: vi.fn(),
+  mutate: vi.fn(),
+  subscribe: vi.fn(),
+  notify: vi.fn(),
+}));
 const toast = vi.hoisted(() => ({
   toasts: [] as { id: number }[],
   push: vi.fn(),
@@ -18,6 +26,7 @@ vi.mock('../src/renderer/src/components/Toast.shared', () => ({
 }));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
+    bootstrap: { notifyConfiguredEvent: { mutate: rpc.notify } },
     account: {
       noticeRead: {
         snapshot: { query: rpc.query },
@@ -30,13 +39,23 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
 let state: NoticeReadSnapshot | null;
 let receive: (state: NoticeReadSnapshot | null) => void;
 const cleanups: (() => void)[] = [];
+const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+function contactChannels(channels?: { banner: boolean; system: boolean }) {
+  const events = normalizeNotificationEvents(undefined);
+  if (channels) events.contact = channels;
+  useNotificationPolicy.getState().setEvents(events);
+}
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('localStorage', new Storage());
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  contactChannels({ banner: true, system: false });
   window.localStorage.clear();
   toast.toasts = [];
   toast.dismiss.mockClear();
   toast.resolve.mockClear();
+  rpc.notify.mockReset().mockResolvedValue(true);
   pushNotification.mockReset().mockImplementation(() => {
     const id = toast.toasts.length + 1;
     toast.toasts.push({ id });
@@ -56,7 +75,11 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility);
+  else Reflect.deleteProperty(document, 'visibilityState');
+  useNotificationPolicy.setState(useNotificationPolicy.getInitialState());
 });
 function fixture(kind: 'friend' | 'group') {
   const host = document.createElement('div');
@@ -105,6 +128,88 @@ describe('各端通知已读同步接线', () => {
     await render([notice(400), newNotice], true);
     await render([notice(400), newNotice]);
     expect(pushNotification).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    { label: '默认仅系统', channels: undefined, focused: true, banner: false, system: true },
+    {
+      label: '双开且聚焦',
+      channels: { banner: true, system: true },
+      focused: true,
+      banner: true,
+      system: false,
+    },
+    {
+      label: '双开且失焦',
+      channels: { banner: true, system: true },
+      focused: false,
+      banner: false,
+      system: true,
+    },
+    {
+      label: '仅横幅且失焦',
+      channels: { banner: true, system: false },
+      focused: false,
+      banner: true,
+      system: false,
+    },
+    {
+      label: '仅系统且聚焦',
+      channels: { banner: false, system: true },
+      focused: true,
+      banner: false,
+      system: true,
+    },
+    {
+      label: '双关',
+      channels: { banner: false, system: false },
+      focused: true,
+      banner: false,
+      system: false,
+    },
+  ])('联系人通知遵循渠道：$label', async ({ channels, focused, banner, system }) => {
+    contactChannels(channels);
+    vi.mocked(document.hasFocus).mockReturnValue(focused);
+    const root = createRoot(document.createElement('div'));
+    cleanups.push(() => act(() => root.unmount()));
+    const id = 'buddy-request:u_a:200';
+    const onOpen = vi.fn();
+    function Probe({ ids }: { ids: string[] }) {
+      useAccountNoticeUnread('10001:source-a', 'friend', ids, false, true, {
+        title: '好友通知',
+        onOpen,
+      });
+      return null;
+    }
+    const render = (ids: string[]) => act(async () => root.render(h(Probe, { ids })));
+    await render([]);
+    await render([id]);
+    expect(pushNotification).toHaveBeenCalledTimes(banner ? 1 : 0);
+    if (system) {
+      await vi.waitFor(() => expect(rpc.notify).toHaveBeenCalledTimes(1));
+      const [input] = rpc.notify.mock.calls[0]!;
+      expect(input).toEqual(
+        expect.objectContaining({
+          event: 'contact',
+          title: '好友通知 · 1 条新通知',
+          dismissKey: expect.stringContaining(id),
+          clickId: expect.any(String),
+        }),
+      );
+      expect(await activateNotificationClick(input.clickId)).toBe(true);
+      expect(onOpen).toHaveBeenCalledOnce();
+    } else expect(rpc.notify).not.toHaveBeenCalled();
+    if (banner)
+      expect(pushNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'contact', system: false }),
+      );
+    await render([id]);
+    expect(pushNotification).toHaveBeenCalledTimes(banner ? 1 : 0);
+    expect(rpc.notify).toHaveBeenCalledTimes(system ? 1 : 0);
+    if (system) {
+      const [input] = rpc.notify.mock.calls[0]!;
+      await act(async () => receive({ seen: [id], readThrough: 200 }));
+      expect(toast.resolve).toHaveBeenCalledWith(input.dismissKey);
+    }
   });
   it.each(['friend', 'group'] as const)(
     '另一端已读覆盖本端旧缓存，之后的新通知仍提示：%s',
