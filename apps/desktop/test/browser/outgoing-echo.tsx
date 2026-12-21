@@ -29,8 +29,8 @@ function Scene() {
         color: 'var(--foreground)',
       }}
     >
-      <ShowMessageSeqContext.Provider value>
-        <ShowMessageTimeContext.Provider value>
+      <ShowMessageSeqContext.Provider value="always">
+        <ShowMessageTimeContext.Provider value="always">
           {[
             '不等电脑和装扮，发送后立即显示。',
             '这是一条较长的本地消息。\n装扮资源尚未返回，正文仍然可见。\n传输失败后保留消息及失败标签。',

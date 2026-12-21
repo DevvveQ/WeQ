@@ -53,6 +53,8 @@ export const APP_SETTINGS_RESET_POLICY = {
   showMessageSeq: 'preference',
   showMessageDate: 'preference',
   showMessageTime: 'preference',
+  showMessageRoaming: 'preference',
+  showMessageDevice: 'preference',
   showMessageUnreadBadge: 'preference',
   showContactUnreadCount: 'preference',
   readFromFirstUnread: 'preference',

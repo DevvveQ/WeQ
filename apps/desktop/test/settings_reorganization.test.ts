@@ -479,7 +479,11 @@ describe('设置归位后的实际页面', () => {
       ).toEqual([
         '显示 QQ 秀头像',
         '群消息发送者',
-        '消息元数据',
+        '日期',
+        '时间',
+        '消息序号（seq）',
+        '漫游标记',
+        '设备来源',
         '个性装扮',
         '播放小表情动画',
         '合并连续发言',
@@ -502,11 +506,14 @@ describe('设置归位后的实际页面', () => {
           (node) => node.textContent,
         ),
       ).toEqual(['发送者名称', '等级', '头衔与身份']);
-      expect(
-        [...display.querySelectorAll('[aria-label="消息元数据"] button')].map(
-          (node) => node.textContent,
-        ),
-      ).toEqual(['日期', '时间', '消息序号（seq）']);
+      for (const label of ['日期', '时间', '消息序号（seq）', '漫游标记', '设备来源']) {
+        expect(
+          [...display.querySelectorAll(`[aria-label="${label}"] [role="radio"]`)].map(
+            (node) => node.textContent,
+          ),
+          label,
+        ).toEqual(['关闭', '悬停显示', '常驻显示']);
+      }
       act(() => tabs.find((tab) => tab.textContent === '消息发送')!.click());
       expect(f.body().querySelector('[data-setting-id="typing-status"]')).not.toBeNull();
       expect(f.body().querySelector('[data-setting-id="read-sync"]')).toBeNull();

@@ -77,6 +77,8 @@ export const APP_SETTING_FIELDS = (
     ['message-content', 'showMessageSeq', 'message-seq', '消息序号'],
     ['message-content', 'showMessageDate', 'message-date', '消息日期'],
     ['message-content', 'showMessageTime', 'message-time', '消息时间'],
+    ['message-content', 'showMessageRoaming', 'message-roaming', '漫游标记'],
+    ['message-content', 'showMessageDevice', 'message-device', '设备来源'],
     ['message-content', 'showAvatarPendant', 'avatar-pendant', '头像挂件'],
     ['message-content', 'showChatQqShow', 'chat-qqshow', 'QQ 秀头像'],
     ['qqshow-cache', 'qqShowCacheMinutes', 'chat-qqshow-days', 'QQ 秀缓存有效期'],

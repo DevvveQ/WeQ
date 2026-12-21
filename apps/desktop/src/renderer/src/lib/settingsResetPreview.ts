@@ -154,6 +154,17 @@ function diffObjectFields(
 export function formatResetValue(value: unknown, id = ''): string {
   if (id === 'message-send-font:defaultMessageFont')
     return value === 'account' ? '账号使用的字体' : '普通字体';
+  if (
+    id === 'message-content:showMessageDate' ||
+    id === 'message-content:showMessageTime' ||
+    id === 'message-content:showMessageSeq' ||
+    id === 'message-content:showMessageRoaming' ||
+    id === 'message-content:showMessageDevice'
+  ) {
+    if (value === 'off' || value === false) return '关闭';
+    if (value === 'hover') return '悬停显示';
+    if (value === 'always' || value === true) return '常驻显示';
+  }
   if (id === 'ocr-online:priority' && value === 'qq') return 'QQ 在线';
   if (id === 'ocr-online:autoMode') {
     if (value === 'off') return '关闭';

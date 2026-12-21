@@ -13,7 +13,7 @@ it('Web 自动启动默认关闭，持久化后不被无关设置覆盖，非法
     const config = new UserConfigService(platform);
     expect(config.getSettings().webServiceAutoStart).toBe(false);
     config.setSettings({ webServiceAutoStart: true });
-    config.setSettings({ showMessageTime: true });
+    config.setSettings({ showMessageTime: 'always' });
     expect(new UserConfigService(platform).getSettings().webServiceAutoStart).toBe(true);
     writeFileSync(
       join(root, 'config.json'),

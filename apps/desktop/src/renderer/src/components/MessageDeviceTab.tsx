@@ -1,0 +1,429 @@
+import { useEffect, useState } from 'react';
+import { formatDateTime } from '@weq/time';
+import {
+  bundledQqClientBuildCatalog,
+  type QqClientPlatform,
+  type QqClientProduct,
+} from '@weq/codec/qq-client-builds';
+import { trpc } from '../trpc/client';
+import {
+  PLATFORM_LABELS,
+  productLabel,
+  resolveDeviceSourcePresentation,
+} from '../../../shared/message_device_source';
+import type { Message } from '../im-template/template/types';
+import { FormSelect } from './FormSelect';
+import { MessageDeviceIcon } from './MessageDeviceIcon';
+import { NumericText } from './NumericText';
+import { useToastApi } from './Toast.shared';
+
+const platformOptions: readonly (QqClientPlatform | 'unknown')[] = [
+  'android',
+  'ios',
+  'windows',
+  'macos',
+  'linux',
+  'harmonyos',
+  'unknown',
+];
+
+const productOptions: readonly ('' | QqClientProduct)[] = ['', 'qq', 'tim', 'watch', 'hd'];
+
+type BindingTarget = {
+  kind: 'group' | 'c2c';
+  conv: string;
+  msgId: string;
+  expectedAccountUin: string;
+  expectedAccountConfigId: string;
+};
+
+export function MessageDeviceTab({
+  message,
+  target,
+}: {
+  message: Message;
+  target?: BindingTarget;
+}) {
+  const utils = trpc.useUtils();
+  const toast = useToastApi();
+  const query = trpc.account.deviceSourceDetails.useQuery(
+    {
+      kind: target?.kind ?? 'c2c',
+      conv: target?.conv ?? '',
+      msgSeq: message.msgSeq,
+      msgId: target?.msgId,
+      expectedAccountUin: target?.expectedAccountUin ?? '',
+      expectedAccountConfigId: target?.expectedAccountConfigId ?? '',
+    },
+    {
+      enabled: Boolean(target),
+      refetchOnWindowFocus: false,
+      retry: false,
+      staleTime: 30_000,
+    },
+  );
+
+  const dirQuery = trpc.account.deviceBuildDirectory.useQuery(undefined, {
+    enabled: Boolean(target),
+    refetchOnWindowFocus: false,
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+
+  const saveMutation = trpc.account.setDeviceBuildOverride.useMutation();
+  const clearMutation = trpc.account.deleteDeviceBuildOverride.useMutation();
+
+  const live = query.data?.live ?? message.deviceSource ?? null;
+  const catalog = dirQuery.data?.catalog ?? bundledQqClientBuildCatalog;
+  const overrides = dirQuery.data?.overrides;
+  const override = query.data?.override ?? null;
+  const resolved = resolveDeviceSourcePresentation(live, catalog, overrides);
+  const offline = query.data?.offlineCluster ?? null;
+  const subAppId = resolved?.fromInstId ?? null;
+
+  const autoBuild = resolved?.autoBuild ?? null;
+  const autoPlatform = autoBuild?.platform ?? null;
+  const autoProduct = autoBuild?.product ?? '';
+  const autoVersionLabel = resolved?.versionLabel ?? '';
+  const overridePlatform = override?.platform ?? null;
+  const overrideProduct = override?.product ?? '';
+  const overrideLabel = override?.label ?? '';
+
+  const [editing, setEditing] = useState(false);
+  const [platform, setPlatform] = useState<QqClientPlatform | 'unknown'>('unknown');
+  const [product, setProduct] = useState<'' | QqClientProduct>('');
+  const [label, setLabel] = useState('');
+
+  useEffect(() => {
+    setEditing(false);
+    if (overridePlatform) {
+      setPlatform(overridePlatform);
+      setProduct(overrideProduct);
+      setLabel(overrideLabel);
+    } else if (autoPlatform) {
+      setPlatform(autoPlatform);
+      setProduct(autoProduct);
+      setLabel(autoVersionLabel);
+    } else {
+      setPlatform('unknown');
+      setProduct('');
+      setLabel('');
+    }
+  }, [
+    subAppId,
+    overridePlatform,
+    overrideProduct,
+    overrideLabel,
+    autoPlatform,
+    autoProduct,
+    autoVersionLabel,
+  ]);
+
+  const busy = saveMutation.isLoading || clearMutation.isLoading;
+
+  async function saveOverride() {
+    if (!target || !subAppId) return;
+    try {
+      await saveMutation.mutateAsync({
+        expectedAccountUin: target.expectedAccountUin,
+        expectedAccountConfigId: target.expectedAccountConfigId,
+        subAppId,
+        platform,
+        ...(product ? { product } : {}),
+        label: label.trim(),
+      });
+      setEditing(false);
+      await Promise.all([
+        utils.account.deviceSourceDetails.invalidate(),
+        utils.account.deviceBuildDirectory.invalidate(),
+      ]);
+      toast.push({ tone: 'success', title: '已保存设备标注' });
+    } catch (error) {
+      toast.push({
+        tone: 'error',
+        title: '保存设备标注失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  async function clearOverride() {
+    if (!target || !subAppId) return;
+    try {
+      await clearMutation.mutateAsync({
+        expectedAccountUin: target.expectedAccountUin,
+        expectedAccountConfigId: target.expectedAccountConfigId,
+        subAppId,
+      });
+      setEditing(false);
+      await Promise.all([
+        utils.account.deviceSourceDetails.invalidate(),
+        utils.account.deviceBuildDirectory.invalidate(),
+      ]);
+      toast.push({ tone: 'success', title: '已恢复自动识别' });
+    } catch (error) {
+      toast.push({
+        tone: 'error',
+        title: '清除设备标注失败',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  if (query.isInitialLoading && !live) {
+    return <p role="status">正在读取设备来源…</p>;
+  }
+
+  const autoInfo = resolved?.autoBuild ?? null;
+  const capturedAt =
+    query.data?.live && 'capturedAt' in query.data.live ? query.data.live.capturedAt : null;
+
+  return (
+    <div className="weq-message-device-detail">
+      <section className="weq-message-device-section">
+        <h3>实时来源记录</h3>
+        {resolved ? (
+          <table className="weq-message-detail-table">
+            <tbody>
+              <tr>
+                <th scope="row">识别结果</th>
+                <td>
+                  <span className="weq-message-device-summary">
+                    {resolved.iconKind ? (
+                      <MessageDeviceIcon
+                        kind={resolved.iconKind}
+                        label={resolved.iconLabel ?? resolved.platformLabel}
+                      />
+                    ) : null}
+                    <span>{resolved.menuLabel ?? resolved.platformLabel}</span>
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">来源说明</th>
+                <td>{resolved.originLabel}</td>
+              </tr>
+              <tr>
+                <th scope="row">平台</th>
+                <td>{resolved.platformLabel}</td>
+              </tr>
+              {resolved.versionLabel ? (
+                <tr>
+                  <th scope="row">版本</th>
+                  <td>
+                    <NumericText>{resolved.versionLabel}</NumericText>
+                  </td>
+                </tr>
+              ) : null}
+              {resolved.fromInstId ? (
+                <tr>
+                  <th scope="row">原始构建 ID</th>
+                  <td>
+                    <span className="weq-number weq-number-inherit">{resolved.fromInstId}</span>
+                  </td>
+                </tr>
+              ) : null}
+              {resolved.fromAppId ? (
+                <tr>
+                  <th scope="row">来源标识（from_appid）</th>
+                  <td>
+                    <span className="weq-number weq-number-inherit">{resolved.fromAppId}</span>
+                  </td>
+                </tr>
+              ) : null}
+              {capturedAt ? (
+                <tr>
+                  <th scope="row">捕获时间</th>
+                  <td>
+                    <NumericText>{formatDateTime(new Date(capturedAt), 'second')}</NumericText>
+                    （北京时间）
+                  </td>
+                </tr>
+              ) : null}
+              {override && autoInfo ? (
+                <tr>
+                  <th scope="row">自动匹配原值</th>
+                  <td>
+                    {PLATFORM_LABELS[autoInfo.platform]}
+                    {autoInfo.product ? ` · ${productLabel(autoInfo.product)}` : ''}
+                    {'versions' in autoInfo && autoInfo.versions?.length
+                      ? ` · ${autoInfo.versions.join(' / ')}`
+                      : ''}
+                    {resolved.autoMatchKind === 'inferred'
+                      ? '（按同批次规则推断）'
+                      : resolved.autoMatchKind === 'verified'
+                        ? '（已核验记录）'
+                        : ''}
+                  </td>
+                </tr>
+              ) : null}
+              {autoInfo && 'inference' in autoInfo ? (
+                <tr>
+                  <th scope="row">推断依据</th>
+                  <td>
+                    <NumericText>{autoInfo.inference.label}</NumericText>
+                  </td>
+                </tr>
+              ) : null}
+              {autoInfo && 'channels' in autoInfo && autoInfo.channels?.length ? (
+                <tr>
+                  <th scope="row">分发渠道</th>
+                  <td>{autoInfo.channels.join('、')}</td>
+                </tr>
+              ) : null}
+              {autoInfo && 'forms' in autoInfo && autoInfo.forms?.length ? (
+                <tr>
+                  <th scope="row">设备形态</th>
+                  <td>
+                    {autoInfo.forms
+                      .map((form) => (form === 'pad' ? '平板' : form === 'phone' ? '手机' : form))
+                      .join(' / ')}
+                  </td>
+                </tr>
+              ) : null}
+              {autoInfo && 'architectures' in autoInfo && autoInfo.architectures?.length ? (
+                <tr>
+                  <th scope="row">架构</th>
+                  <td>{autoInfo.architectures.join(' / ')}</td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        ) : (
+          <p className="weq-message-device-empty">
+            未捕获到此消息的实时发送端记录（仅完整模式实时收到的消息可记录构建号）。
+          </p>
+        )}
+      </section>
+
+      {target && subAppId ? (
+        <section className="weq-message-device-section">
+          <div className="weq-message-device-section-head">
+            <h3>标注与纠错</h3>
+            {!editing ? (
+              <div className="weq-message-detail-toolbar">
+                <button
+                  type="button"
+                  className="weq-set-btn"
+                  disabled={busy}
+                  onClick={() => setEditing(true)}
+                >
+                  {override ? '修改标注' : '手动标注'}
+                </button>
+                {override ? (
+                  <button
+                    type="button"
+                    className="weq-set-btn"
+                    disabled={busy}
+                    onClick={() => void clearOverride()}
+                  >
+                    恢复自动识别
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {editing ? (
+            <form
+              className="weq-message-device-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveOverride();
+              }}
+            >
+              <label>
+                <span>平台</span>
+                <FormSelect
+                  className="weq-set-input"
+                  value={platform}
+                  onChange={(event) =>
+                    setPlatform(event.target.value as QqClientPlatform | 'unknown')
+                  }
+                >
+                  {platformOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {PLATFORM_LABELS[option]}
+                    </option>
+                  ))}
+                </FormSelect>
+              </label>
+              <label>
+                <span>产品线</span>
+                <FormSelect
+                  className="weq-set-input"
+                  value={product}
+                  onChange={(event) => setProduct(event.target.value as '' | QqClientProduct)}
+                >
+                  {productOptions.map((option) => (
+                    <option key={option || 'default'} value={option}>
+                      {option ? productLabel(option) : '默认'}
+                    </option>
+                  ))}
+                </FormSelect>
+              </label>
+              <label className="is-wide">
+                <span>显示名称或版本</span>
+                <input
+                  type="text"
+                  className="weq-set-input"
+                  maxLength={80}
+                  value={label}
+                  placeholder="例如：iOS QQ 9.3.95.616"
+                  onChange={(event) => setLabel(event.target.value)}
+                />
+              </label>
+              <div className="weq-message-detail-toolbar is-wide">
+                <button type="submit" className="weq-set-btn weq-set-btn-primary" disabled={busy}>
+                  {saveMutation.isLoading ? '保存中…' : '保存'}
+                </button>
+                <button
+                  type="button"
+                  className="weq-set-btn"
+                  disabled={busy}
+                  onClick={() => setEditing(false)}
+                >
+                  取消
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="weq-message-device-note">
+              手动标注仅保存在当前账号本机，用于修正构建号 {subAppId} 在聊天流、菜单和详情中的显示。
+            </p>
+          )}
+        </section>
+      ) : null}
+
+      {offline ? (
+        <section className="weq-message-device-section">
+          <h3>本地特征参考</h3>
+          <table className="weq-message-detail-table">
+            <tbody>
+              <tr>
+                <th scope="row">参考端簇</th>
+                <td>{offline.label}</td>
+              </tr>
+              <tr>
+                <th scope="row">依据</th>
+                <td>
+                  <NumericText>{offline.basis}</NumericText>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">样本范围</th>
+                <td>{offline.scope === 'c2c' ? '私聊收到纯文本' : '群聊收到纯文本'}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="weq-message-device-note">{offline.note}</p>
+        </section>
+      ) : null}
+
+      {!resolved && !offline ? (
+        <p className="weq-message-device-note">
+          当前消息没有可用的实时来源记录，也不满足本地纯文本特征参考条件。
+        </p>
+      ) : null}
+    </div>
+  );
+}

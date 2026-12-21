@@ -809,7 +809,7 @@ function NodeSeqInput({
   seq?: number;
   onChange?: (seq: number | undefined) => void;
 }): ReactElement | null {
-  if (!useContext(ShowMessageSeqContext)) return null;
+  if (useContext(ShowMessageSeqContext) === 'off') return null;
   if (!onChange) {
     return seq === undefined ? null : (
       <span className="weq-mf-row-detail">

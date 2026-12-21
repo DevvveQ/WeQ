@@ -54,6 +54,8 @@ export const SETTINGS_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   'message-seq': ['消息序号'],
   'message-date': ['消息日期 yyyy-mm-dd'],
   'message-time': ['消息时间 精确到秒'],
+  'message-roaming': ['漫游', '缓存来源'],
+  'message-device': ['发送端', '客户端图标', '手机电脑'],
   'message-bubble': ['气泡'],
   'message-font': ['字体'],
   'link-preview': ['网页预览'],

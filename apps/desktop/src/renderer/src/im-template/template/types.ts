@@ -434,6 +434,7 @@ export type Message = {
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;
+  deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
   decoration?: {
     bubbleId: number;
     fontId: number;

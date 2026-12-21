@@ -18,7 +18,11 @@ import { normalizeQzonePagination } from '../common/qzone_pagination';
 import { DEFAULT_CONTACT_CARD } from '../common/contact_card';
 import { mailPollIntervalMinutes } from '../account/mail/wire';
 import { validateWeqAccountPreference } from './backup_accounts';
-import { validatePreferencePatch } from '../common/client_preferences';
+import {
+  MESSAGE_META_DISPLAY_MODES,
+  validatePreferencePatch,
+  type MessageMetaDisplayMode,
+} from '../common/client_preferences';
 import type { SharedPreferences } from '../common/shared_preferences';
 import {
   normalizedSharedPreferences,
@@ -357,8 +361,27 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
     defaultMessageFont,
     sendWithQqFont,
     sendWithDressFont,
+    showMessageDate,
+    showMessageTime,
+    showMessageSeq,
+    showMessageRoaming,
+    showMessageDevice,
     ...scalarSettings
   } = input;
+  for (const [key, entry] of [
+    ['showMessageDate', showMessageDate],
+    ['showMessageTime', showMessageTime],
+    ['showMessageSeq', showMessageSeq],
+    ['showMessageRoaming', showMessageRoaming],
+    ['showMessageDevice', showMessageDevice],
+  ] as const) {
+    if (
+      entry !== undefined &&
+      typeof entry !== 'boolean' &&
+      !MESSAGE_META_DISPLAY_MODES.includes(entry as MessageMetaDisplayMode)
+    )
+      fail(`settings.${key}`);
+  }
   if (qqCapabilityMode !== undefined && !isQqCapabilityMode(qqCapabilityMode))
     fail('settings.qqCapabilityMode');
   // 旧备份允许携带已退役字段，但不再将它写回正式设置。

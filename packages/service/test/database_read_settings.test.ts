@@ -7,7 +7,7 @@ it('数据库读取并发上限为宿主级设置，保存后重开和无关设�
   const f = configFixture();
   expect(f.service.getSettings().databaseReadConcurrency).toBe(DEFAULT_DATABASE_READ_CONCURRENCY);
   f.service.setSettings({ databaseReadConcurrency: 8 });
-  f.service.setSettings({ showMessageTime: true });
+  f.service.setSettings({ showMessageTime: 'always' });
   expect(f.open().getSettings().databaseReadConcurrency).toBe(8);
   f.service.setSettings({ databaseReadConcurrency: 1 });
   expect(f.open().getSettings().databaseReadConcurrency).toBe(1);

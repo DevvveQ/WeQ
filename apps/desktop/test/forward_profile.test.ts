@@ -243,11 +243,15 @@ it('转发记录沿用时间分隔与元数据设置，仍仅头像打开名片'
         { value: open },
         h(
           ShowMessageSeqContext.Provider,
-          { value: showMetadata },
+          { value: showMetadata ? 'always' : 'off' },
           h(
             ShowMessageDateContext.Provider,
-            { value: showMetadata },
-            h(ShowMessageTimeContext.Provider, { value: showMetadata }, h(ForwardWindowHost)),
+            { value: showMetadata ? 'always' : 'off' },
+            h(
+              ShowMessageTimeContext.Provider,
+              { value: showMetadata ? 'always' : 'off' },
+              h(ForwardWindowHost),
+            ),
           ),
         ),
       ),

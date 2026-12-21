@@ -221,10 +221,10 @@ it.each([undefined, '当时的群名片'])(
           root.render(
             h(
               ShowMessageTimeContext.Provider,
-              { value: true },
+              { value: 'always' },
               h(
                 ShowMessageSeqContext.Provider,
-                { value: true },
+                { value: 'always' },
                 h(ChatPane, { ...props, messages }),
               ),
             ),
@@ -234,8 +234,8 @@ it.each([undefined, '当时的群名片'])(
           const row = host.querySelector(`[data-message-id="${message.id}"]`)!;
           expect(row.textContent).toContain(message.body);
           expect(Boolean(row.querySelector('.message-name')), message.id).toBe(index === 0);
-          expect(Boolean(row.querySelector('.weq-message-provenance')), message.id).toBe(
-            index === 0,
+          expect(Boolean(row.querySelector('.weq-message-provenance.is-side')), message.id).toBe(
+            true,
           );
           expect(Boolean(row.querySelector('.avatar')), message.id).toBe(index === 0);
         }

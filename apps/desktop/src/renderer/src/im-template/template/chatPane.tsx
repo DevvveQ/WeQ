@@ -7379,12 +7379,17 @@ function ChatPaneContent({
                           pendingAction={
                             pendingActions[message.id] ? (
                               <span
-                                className="weq-message-sending"
+                                className="weq-msg-status-tag is-pending"
                                 role="status"
                                 aria-label={pendingActions[message.id]}
                                 title={pendingActions[message.id]}
                               >
-                                <Loader2 size={15} />
+                                <Loader2 size={12} className="weq-spin" aria-hidden />
+                                <span>
+                                  {pendingActions[message.id] === '正在撤回消息'
+                                    ? '撤回中…'
+                                    : pendingActions[message.id]}
+                                </span>
                               </span>
                             ) : undefined
                           }

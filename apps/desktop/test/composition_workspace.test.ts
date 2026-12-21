@@ -334,7 +334,7 @@ describe('合成工作窗口', () => {
       const [draft, setDraft] = useState(source);
       return createElement(
         ShowMessageSeqContext.Provider,
-        { value: showSeq },
+        { value: showSeq ? 'always' : 'off' },
         createElement(MergeForwardComposer, {
           draft,
           self,

@@ -1,4 +1,5 @@
 import { Component, createRef, type ReactNode } from 'react';
+import type { MessageMetaDisplayMode } from '@weq/service/client-preferences';
 import { messageSequence, ShowMessageSeqContext } from '../../components/MessageProvenance.shared';
 import { outgoingMetadataTiming } from '../../hooks/useOutgoingMetadataMotion';
 import { allowsLayoutMotion } from '../../lib/layoutMotion';
@@ -8,7 +9,7 @@ type Position = { x: number; y: number };
 
 export class OutgoingMessageName extends Component<Props> {
   static override contextType = ShowMessageSeqContext;
-  declare context: boolean;
+  declare context: MessageMetaDisplayMode;
   private readonly name = createRef<HTMLSpanElement>();
   private motion?: Animation;
 
@@ -23,7 +24,7 @@ export class OutgoingMessageName extends Component<Props> {
   override getSnapshotBeforeUpdate(previous: Props) {
     const element = this.name.current;
     if (
-      !this.context ||
+      this.context === 'off' ||
       previous.sequence === this.props.sequence ||
       messageSequence(previous.sequence) === messageSequence(this.props.sequence) ||
       !element?.animate ||

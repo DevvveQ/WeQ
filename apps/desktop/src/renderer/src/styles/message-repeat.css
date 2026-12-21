@@ -5,7 +5,9 @@
 .weq-repeat-content {
   display: contents;
 }
-.weq-repeat-content:has(> :is(.weq-message-repeat, .weq-message-sending)) {
+.weq-repeat-content:has(
+  > :is(.weq-message-repeat, .weq-message-sending, .weq-message-provenance.is-side)
+) {
   position: relative;
   display: grid;
   width: fit-content;

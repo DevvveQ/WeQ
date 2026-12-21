@@ -212,15 +212,17 @@ function isMineBubble(bubble: HTMLElement): boolean {
  * 挂进 MessageBubble 的集成点。`bubbleRef` 是气泡本体 —— 悬停监听挂在它上面
  * （组件自身不渲染包裹层，避免动气泡 DOM 结构）。
  */
-export function MessageIntentSense({
+export function useMessageIntentSense({
   msgId,
   bubbleRef,
   analyzable,
+  inlineChip = false,
 }: {
   msgId: string;
   bubbleRef: React.RefObject<HTMLElement | null>;
   analyzable?: boolean;
-}) {
+  inlineChip?: boolean;
+}): { chipsNode: ReactNode; overlaysNode: ReactNode; showChips: boolean } {
   const ctx = useIntentSenseContext();
   const ownerDocument = useRenderDocument();
   const tabActive = useTabActive();
@@ -454,7 +456,7 @@ export function MessageIntentSense({
       ]}
     />
   );
-  if (!active) return <>{layout}</>;
+  if (!active) return { chipsNode: null, overlaysNode: layout, showChips: false };
 
   const openDetails = (): void => {
     const bubble = bubbleRef.current;
@@ -491,38 +493,42 @@ export function MessageIntentSense({
     </>
   );
 
-  return (
+  const chipsNode = showChips ? (
+    <span
+      className={
+        inlineChip
+          ? 'weq-intent-chips'
+          : 'weq-message-followup weq-message-chip-row weq-intent-chips'
+      }
+      data-intent-state={displayState}
+      aria-busy={displayState === 'pending'}
+    >
+      {!unavailable && (hoverActive || failure) ? (
+        <span
+          role="group"
+          tabIndex={hoverActive ? 0 : undefined}
+          className="weq-intent-details"
+          aria-label="消息意图与情绪"
+          aria-describedby={showPopover ? tooltipId : undefined}
+          onFocus={openDetails}
+          onClick={pending && ctx?.cancelAnalysis ? openDetails : undefined}
+          onBlur={(event) => {
+            if (popoverRef.current?.contains(event.relatedTarget as Node | null)) return;
+            setAnchor(null);
+            setInteractive(false);
+          }}
+        >
+          {chips}
+        </span>
+      ) : (
+        chips
+      )}
+    </span>
+  ) : null;
+
+  const overlaysNode = (
     <>
       {layout}
-      {/* 单条手动等待始终可见，普通分析仍遵循显示偏好；正文不等待分析。 */}
-      {showChips ? (
-        <span
-          className="weq-message-followup weq-message-chip-row weq-intent-chips"
-          data-intent-state={displayState}
-          aria-busy={displayState === 'pending'}
-        >
-          {!unavailable && (hoverActive || failure) ? (
-            <span
-              role="group"
-              tabIndex={hoverActive ? 0 : undefined}
-              className="weq-intent-details"
-              aria-label="消息意图与情绪"
-              aria-describedby={showPopover ? tooltipId : undefined}
-              onFocus={openDetails}
-              onClick={pending && ctx?.cancelAnalysis ? openDetails : undefined}
-              onBlur={(event) => {
-                if (popoverRef.current?.contains(event.relatedTarget as Node | null)) return;
-                setAnchor(null);
-                setInteractive(false);
-              }}
-            >
-              {chips}
-            </span>
-          ) : (
-            chips
-          )}
-        </span>
-      ) : null}
       {!persistentDisplay &&
       hoverActive &&
       analyzable !== false &&
@@ -632,6 +638,22 @@ export function MessageIntentSense({
             ownerDocument.body,
           )
         : null}
+    </>
+  );
+
+  return { chipsNode, overlaysNode, showChips };
+}
+
+export function MessageIntentSense(props: {
+  msgId: string;
+  bubbleRef: React.RefObject<HTMLElement | null>;
+  analyzable?: boolean;
+}) {
+  const { chipsNode, overlaysNode } = useMessageIntentSense(props);
+  return (
+    <>
+      {chipsNode}
+      {overlaysNode}
     </>
   );
 }

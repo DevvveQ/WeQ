@@ -122,8 +122,10 @@ import {
 import { migrateSharedPreferences } from './shared_preferences_migration';
 import {
   displayPreferenceKeys,
+  normalizeMessageMetaDisplayMode,
   preferenceDefaults,
   validatePreferencePatch,
+  type MessageMetaDisplayMode,
 } from '../common/client_preferences';
 import { getLogger, logErrorContext } from '../common/logger';
 import {
@@ -1115,12 +1117,16 @@ export interface AppSettings {
   showMessageBubble: boolean;
   /** 按消息记录渲染字体；本地个性装扮可覆盖。 */
   showMessageFont: boolean;
-  /** Show the original conversation sequence beside each message. */
-  showMessageSeq: boolean;
-  /** 逐条显示 yyyy-mm-dd 格式的北京时间日期，与时间开关独立。 */
-  showMessageDate: boolean;
-  /** 逐条显示精确到秒的北京时间，与序号开关独立。 */
-  showMessageTime: boolean;
+  /** 消息序号（seq）在主聊天流的显示方式，兼容旧布尔值。 */
+  showMessageSeq: MessageMetaDisplayMode;
+  /** yyyy-mm-dd 北京时间日期在主聊天流的显示方式，兼容旧布尔值。 */
+  showMessageDate: MessageMetaDisplayMode;
+  /** 精确到秒的北京时间在主聊天流的显示方式，兼容旧布尔值。 */
+  showMessageTime: MessageMetaDisplayMode;
+  /** 漫游标记在主聊天流的显示方式。 */
+  showMessageRoaming: MessageMetaDisplayMode;
+  /** 发送设备来源图标在主聊天流的显示方式。 */
+  showMessageDevice: MessageMetaDisplayMode;
   /** 左栏「消息」入口显示汇总未读角标，不改变阅读状态。 */
   showMessageUnreadBadge: boolean;
   /** 联系人界面的好友与群聊显示未读消息数，不改变阅读状态。 */
@@ -1487,9 +1493,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showMsgDecoration: true,
   showMessageBubble: true,
   showMessageFont: preferenceDefaults.showMessageFont,
-  showMessageSeq: false,
-  showMessageDate: false,
-  showMessageTime: false,
+  showMessageSeq: 'off',
+  showMessageDate: 'off',
+  showMessageTime: 'off',
+  showMessageRoaming: 'off',
+  showMessageDevice: 'off',
   showMessageUnreadBadge: true,
   showContactUnreadCount: false,
   readFromFirstUnread: false,
@@ -2481,9 +2489,14 @@ export class UserConfigService {
       showMsgDecoration: s?.showMsgDecoration ?? d.showMsgDecoration,
       showMessageBubble: s?.showMessageBubble ?? s?.showMsgDecoration ?? d.showMessageBubble,
       showMessageFont: s?.showMessageFont ?? s?.showMsgDecoration ?? d.showMessageFont,
-      showMessageSeq: s?.showMessageSeq ?? d.showMessageSeq,
-      showMessageDate: s?.showMessageDate ?? d.showMessageDate,
-      showMessageTime: s?.showMessageTime ?? d.showMessageTime,
+      showMessageSeq: normalizeMessageMetaDisplayMode(s?.showMessageSeq, d.showMessageSeq),
+      showMessageDate: normalizeMessageMetaDisplayMode(s?.showMessageDate, d.showMessageDate),
+      showMessageTime: normalizeMessageMetaDisplayMode(s?.showMessageTime, d.showMessageTime),
+      showMessageRoaming: normalizeMessageMetaDisplayMode(
+        s?.showMessageRoaming,
+        d.showMessageRoaming,
+      ),
+      showMessageDevice: normalizeMessageMetaDisplayMode(s?.showMessageDevice, d.showMessageDevice),
       showMessageUnreadBadge: s?.showMessageUnreadBadge ?? d.showMessageUnreadBadge,
       showContactUnreadCount: s?.showContactUnreadCount ?? d.showContactUnreadCount,
       readFromFirstUnread: s?.readFromFirstUnread ?? d.readFromFirstUnread,
@@ -2744,9 +2757,23 @@ export class UserConfigService {
       showMessageBubble:
         patch.showMessageBubble ?? patch.showMsgDecoration ?? current.showMessageBubble,
       showMessageFont: patch.showMessageFont ?? patch.showMsgDecoration ?? current.showMessageFont,
-      showMessageSeq: patch.showMessageSeq ?? current.showMessageSeq,
-      showMessageDate: patch.showMessageDate ?? current.showMessageDate,
-      showMessageTime: patch.showMessageTime ?? current.showMessageTime,
+      showMessageSeq: normalizeMessageMetaDisplayMode(patch.showMessageSeq, current.showMessageSeq),
+      showMessageDate: normalizeMessageMetaDisplayMode(
+        patch.showMessageDate,
+        current.showMessageDate,
+      ),
+      showMessageTime: normalizeMessageMetaDisplayMode(
+        patch.showMessageTime,
+        current.showMessageTime,
+      ),
+      showMessageRoaming: normalizeMessageMetaDisplayMode(
+        patch.showMessageRoaming,
+        current.showMessageRoaming,
+      ),
+      showMessageDevice: normalizeMessageMetaDisplayMode(
+        patch.showMessageDevice,
+        current.showMessageDevice,
+      ),
       showMessageUnreadBadge: patch.showMessageUnreadBadge ?? current.showMessageUnreadBadge,
       showContactUnreadCount: patch.showContactUnreadCount ?? current.showContactUnreadCount,
       readFromFirstUnread: patch.readFromFirstUnread ?? current.readFromFirstUnread,

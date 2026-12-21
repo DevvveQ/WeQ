@@ -26,7 +26,11 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { writeFileAtomicSync } from '../common/atomic_write';
-import { accountOrderDefaults } from '../common/client_preferences';
+import {
+  accountOrderDefaults,
+  MESSAGE_META_DISPLAY_KEYS,
+  normalizeMessageMetaDisplayMode,
+} from '../common/client_preferences';
 import { SCOPED_NOTIFICATION_EVENTS } from '../common/notification_settings';
 import {
   DRAFT_MEDIA_DIR,
@@ -1145,6 +1149,9 @@ function configPlan(
     delete settings.quitConfirmSuppressed;
     delete settings.reportReadEnabled;
     delete settings.manualReadReportEnabled;
+  }
+  for (const key of MESSAGE_META_DISPLAY_KEYS) {
+    if (key in settings) settings[key] = normalizeMessageMetaDisplayMode(settings[key]);
   }
   return {
     ...current,

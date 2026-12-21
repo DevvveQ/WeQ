@@ -244,6 +244,13 @@ import { conversationCalendarRouter } from './conversation_calendar';
 import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
+import { withMessageDeviceSources } from '../message_device_sources';
+import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
+import {
+  inferOfflineClientCluster,
+  normalizePositiveInt,
+} from '../../../shared/message_device_source';
+import { resolveQqClientBuild } from '@weq/codec/qq-client-builds';
 import { dressupRouter } from './dressup';
 import { redpackRouter } from './redpack';
 import { giftMallRouter } from './gift_mall';
@@ -848,24 +855,34 @@ async function withRoamingHistory(
         )
         .catch(() => []),
     ]);
-    return withMessageBubbles(
-      mergeRoamingTimeline<ChatMsgWire>(
-        kind,
-        local,
-        [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
-        {
-          min: minSeq,
-          max,
-          limit,
-          descending,
-          allowZeroSeq,
-        },
+    return withMessageDeviceSources(
+      kind,
+      conv,
+      withMessageBubbles(
+        mergeRoamingTimeline<ChatMsgWire>(
+          kind,
+          local,
+          [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
+          {
+            min: minSeq,
+            max,
+            limit,
+            descending,
+            allowZeroSeq,
+          },
+        ),
+        services.dressInstall,
       ),
-      services.dressInstall,
+      services.deviceSources,
     );
   } catch {
     // A projection error must never prevent reading the original QQ history.
-    return withMessageBubbles(await rows, services.dressInstall);
+    return withMessageDeviceSources(
+      kind,
+      conv,
+      withMessageBubbles(await rows, services.dressInstall),
+      services.deviceSources,
+    );
   }
 }
 
@@ -4485,7 +4502,12 @@ export const accountRouter = router({
                 true,
               )
               .catch(() => []);
-            const rows = withMessageBubbles(await local, services.dressInstall);
+            const rows = withMessageDeviceSources(
+              input.kind,
+              input.conv,
+              withMessageBubbles(await local, services.dressInstall),
+              services.deviceSources,
+            );
             localRows = rows;
             if (
               requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
@@ -4493,15 +4515,20 @@ export const accountRouter = router({
             )
               throw new Error('账号数据源已切换');
             if (!closed && rows.length) emit.next({ rows, complete: false });
-            return withMessageBubbles(
-              mergeRoamingTimeline(input.kind, rows, (await cached).map(roamingMsgToWire), {
-                min: allowZeroSeq ? 0n : 1n,
-                max: 0xffffffffn,
-                limit: input.limit,
-                descending: true,
-                allowZeroSeq,
-              }),
-              services.dressInstall,
+            return withMessageDeviceSources(
+              input.kind,
+              input.conv,
+              withMessageBubbles(
+                mergeRoamingTimeline(input.kind, rows, (await cached).map(roamingMsgToWire), {
+                  min: allowZeroSeq ? 0n : 1n,
+                  max: 0xffffffffn,
+                  limit: input.limit,
+                  descending: true,
+                  allowZeroSeq,
+                }),
+                services.dressInstall,
+              ),
+              services.deviceSources,
             );
           },
           input.prefetch ? 'background' : 'interactive',
@@ -6399,6 +6426,100 @@ export const accountRouter = router({
       };
     }),
 
+  /** 按需读取设备来源构建目录（含持久化缓存）与当前账号手动标注。 */
+  deviceBuildDirectory: procedure.query(() => {
+    const services = requireServices();
+    const catalog = getQqClientBuildCatalogCached(requirePlatform().appDataRoot(), true);
+    return {
+      catalog,
+      overrides: services.deviceSources.listOverrides(),
+    };
+  }),
+
+  /** 消息详情「设备来源」页签：合并实时来源索引、手动标注、构建目录匹配与本地 40801 端簇参考。 */
+  deviceSourceDetails: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        kind: z.enum(['group', 'c2c']),
+        conv: z.string().min(1),
+        msgSeq: z.string().optional(),
+        msgId: z.string().optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      const catalog = getQqClientBuildCatalogCached(requirePlatform().appDataRoot(), true);
+      const live =
+        input.msgSeq && input.msgSeq !== '0'
+          ? services.deviceSources.getForMessage(input.kind, input.conv, input.msgSeq)
+          : null;
+      const overrides = services.deviceSources.listOverrides();
+      const subAppId = normalizePositiveInt(live?.fromInstId);
+      const override = subAppId ? (overrides[String(subAppId)] ?? null) : null;
+      const autoMatch = subAppId ? resolveQqClientBuild(subAppId, catalog) : null;
+      let offlineCluster = null;
+      if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
+        try {
+          const details = await services.msgs.messageRecordDetails({
+            kind: input.kind,
+            conv: input.conv,
+            msgId: input.msgId,
+          });
+          if (details) {
+            offlineCluster = inferOfflineClientCluster(details.table, details.columns);
+          }
+        } catch {
+          // 离线端簇仅作参考，读取失败不影响实时来源展示。
+        }
+      }
+      return {
+        live,
+        override,
+        autoMatch,
+        offlineCluster,
+        catalogUpdatedAt: catalog.updatedAt,
+      };
+    }),
+
+  setDeviceBuildOverride: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        subAppId: z.string().regex(/^\d{1,12}$/),
+        platform: z.enum(['windows', 'macos', 'linux', 'android', 'ios', 'harmonyos', 'unknown']),
+        product: z.enum(['qq', 'tim', 'watch', 'hd']).optional(),
+        label: z.string().max(80),
+      }),
+    )
+    .mutation(({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      return services.deviceSources.setOverride({
+        subAppId: input.subAppId,
+        platform: input.platform,
+        product: input.product,
+        label: input.label,
+      });
+    }),
+
+  deleteDeviceBuildOverride: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        subAppId: z.string().regex(/^\d{1,12}$/),
+      }),
+    )
+    .mutation(({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      return services.deviceSources.deleteOverride(input.subAppId);
+    }),
+
   editMessageRecord: procedure
     .input(
       messageRecordInput.and(
@@ -7419,16 +7540,45 @@ export const accountRouter = router({
         });
       };
       const handler = (change: NewMessages, confirmed?: ReadonlySet<object>): void => {
+        const deviceStore = getAppContext().services?.deviceSources;
         const messages: NewMessagesWire['messages'] = [
           ...change.c2c.map((m) => {
             const row = c2cMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
-            return confirmed?.has(m) ? { ...row, noticeIdentity: proxyNoticeIdentity(row) } : row;
+            const deviceSource =
+              deviceStore && row.msgSeq && row.msgSeq !== '0'
+                ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq)
+                : null;
+            const enriched = deviceSource
+              ? {
+                  ...row,
+                  deviceSource: {
+                    ...(deviceSource.fromAppId ? { fromAppId: deviceSource.fromAppId } : {}),
+                    ...(deviceSource.fromInstId ? { fromInstId: deviceSource.fromInstId } : {}),
+                  },
+                }
+              : row;
+            return confirmed?.has(m)
+              ? { ...enriched, noticeIdentity: proxyNoticeIdentity(enriched) }
+              : enriched;
           }),
           ...change.group.map((m) => {
             const row = groupMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
+            const deviceSource =
+              deviceStore && row.msgSeq && row.msgSeq !== '0'
+                ? deviceStore.getForMessage('group', row.conv, row.msgSeq)
+                : null;
+            const enriched = deviceSource
+              ? {
+                  ...row,
+                  deviceSource: {
+                    ...(deviceSource.fromAppId ? { fromAppId: deviceSource.fromAppId } : {}),
+                    ...(deviceSource.fromInstId ? { fromInstId: deviceSource.fromInstId } : {}),
+                  },
+                }
+              : row;
             return {
-              ...row,
-              noticeIdentity: confirmed?.has(m) ? proxyNoticeIdentity(row) : undefined,
+              ...enriched,
+              noticeIdentity: confirmed?.has(m) ? proxyNoticeIdentity(enriched) : undefined,
               groupKeyword: matchLiveGroupKeyword(m) ? (true as const) : undefined,
             };
           }),

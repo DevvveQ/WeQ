@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(93);
+    expect(items).toHaveLength(94);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -320,6 +320,13 @@ describe('设置预设', () => {
       stickerClickModeNarrow: 'smart',
     });
     expect(result.qqCapabilityMode).toBe('complete');
+    expect(result).toMatchObject({
+      showMessageDate: 'off',
+      showMessageTime: 'always',
+      showMessageDevice: 'always',
+      showMessageSeq: 'hover',
+      showMessageRoaming: 'hover',
+    });
     expect(result.contactCard.visible).toMatchObject({
       signature: false,
       qid: true,

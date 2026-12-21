@@ -323,6 +323,7 @@ import { mountContactNoticeWatch } from '../contact_notice_watch';
 import { CONTACT_NOTICE_LIMIT } from '../../shared/contact_notices';
 import { InputStatusStore } from '../input_status';
 import { ReactionEventStore } from '../reaction_events';
+import { MessageDeviceSourceStore } from '../message_device_sources';
 import type { LiveReactionUpdate } from '../qq_sync/live_messages';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
 import { ContactDirectoryRuntime } from './contact_metrics';
@@ -1519,6 +1520,7 @@ export interface AccountServices {
   proxyReactions?: GroupReactionWatch;
   inputStatus: InputStatusStore;
   reactionEvents: ReactionEventStore;
+  deviceSources: MessageDeviceSourceStore;
   interactionBadges: ConversationInteractionBadges;
   accountConfig: AccountConfigService;
   /** Manifest-first, compile-time annual report page service. */
@@ -2199,6 +2201,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.antiRecall.dispose();
       this.services?.inputStatus.dispose();
       this.services?.reactionEvents.dispose();
+      this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -2546,6 +2549,10 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         liveEnabled: () =>
           this.account === session && userConfig.getSetting('qqCapabilityMode') === 'complete',
         allowLiveMessage: (row) => !deletedMsgs.isHiddenCached(row),
+        onLiveDeviceSources: (sources) => {
+          if (this.account !== session) return;
+          this.services?.deviceSources.recordBatch(sources);
+        },
         onLiveMessages: (messages) => {
           if (this.account !== session) return;
           const incoming = messages.filter((row) => row.senderUid !== session.selfUid);
@@ -2725,6 +2732,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'accounts',
             exportConfigId,
             'reaction-events.sqlite',
+          ),
+        ),
+        deviceSources: new MessageDeviceSourceStore(
+          join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'message-device-sources.sqlite',
           ),
         ),
         interactionBadges: new ConversationInteractionBadges(
@@ -3565,6 +3581,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       await this.services?.antiRecall.dispose();
       this.services?.inputStatus.dispose();
       this.services?.reactionEvents.dispose();
+      this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       await waitForUnreadWrites();
       await this.services?.contactDirectory?.dispose();
@@ -3863,6 +3880,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             'accounts',
             exportConfigId,
             'reaction-events.sqlite',
+          ),
+        ),
+        deviceSources: new MessageDeviceSourceStore(
+          join(
+            platform.appDataRoot(),
+            'config',
+            'accounts',
+            exportConfigId,
+            'message-device-sources.sqlite',
           ),
         ),
         interactionBadges: new ConversationInteractionBadges(
@@ -4575,6 +4601,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       unmountDbWatch();
       this.services?.inputStatus.dispose();
       this.services?.reactionEvents.dispose();
+      this.services?.deviceSources.dispose();
       this.services?.interactionBadges.dispose();
       state.ssePush?.stop();
       state.ssePush = null;

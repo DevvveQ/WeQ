@@ -1693,21 +1693,68 @@ export const bootstrapRouter = router({
       return true;
     }),
 
-  /** 是否显示会话内消息序号。 */
-  setShowMessageSeq: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
-    requireBootstrap().userConfig.setSettings({ showMessageSeq: input.enabled });
-    return true;
-  }),
+  /** 消息序号（seq）在主聊天流的显示方式（兼容旧布尔）。 */
+  setShowMessageSeq: procedure
+    .input(
+      z
+        .object({
+          mode: z.enum(['off', 'hover', 'always']).optional(),
+          enabled: z.boolean().optional(),
+        })
+        .refine((v) => v.mode !== undefined || v.enabled !== undefined),
+    )
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({
+        showMessageSeq: input.mode ?? (input.enabled ? 'always' : 'off'),
+      });
+      return true;
+    }),
 
-  setShowMessageDate: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
-    requireBootstrap().userConfig.setSettings({ showMessageDate: input.enabled });
-    return true;
-  }),
+  setShowMessageDate: procedure
+    .input(
+      z
+        .object({
+          mode: z.enum(['off', 'hover', 'always']).optional(),
+          enabled: z.boolean().optional(),
+        })
+        .refine((v) => v.mode !== undefined || v.enabled !== undefined),
+    )
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({
+        showMessageDate: input.mode ?? (input.enabled ? 'always' : 'off'),
+      });
+      return true;
+    }),
 
-  setShowMessageTime: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
-    requireBootstrap().userConfig.setSettings({ showMessageTime: input.enabled });
-    return true;
-  }),
+  setShowMessageTime: procedure
+    .input(
+      z
+        .object({
+          mode: z.enum(['off', 'hover', 'always']).optional(),
+          enabled: z.boolean().optional(),
+        })
+        .refine((v) => v.mode !== undefined || v.enabled !== undefined),
+    )
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({
+        showMessageTime: input.mode ?? (input.enabled ? 'always' : 'off'),
+      });
+      return true;
+    }),
+
+  setShowMessageRoaming: procedure
+    .input(z.object({ mode: z.enum(['off', 'hover', 'always']) }))
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({ showMessageRoaming: input.mode });
+      return true;
+    }),
+
+  setShowMessageDevice: procedure
+    .input(z.object({ mode: z.enum(['off', 'hover', 'always']) }))
+    .mutation(({ input }) => {
+      requireBootstrap().userConfig.setSettings({ showMessageDevice: input.mode });
+      return true;
+    }),
 
   setShowMessageUnreadBadge: procedure
     .input(z.object({ enabled: z.boolean() }))

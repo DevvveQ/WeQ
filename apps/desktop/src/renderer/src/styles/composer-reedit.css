@@ -2,7 +2,6 @@
 .weq-msg-recall-tag.weq-msg-reedit-trigger,
 .weq-msg-deleted-badge.weq-msg-reedit-trigger {
   cursor: pointer;
-  min-height: 24px;
   letter-spacing: 0;
 }
 .weq-msg-reedit-trigger:hover {

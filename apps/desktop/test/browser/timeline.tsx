@@ -527,7 +527,7 @@ createRoot(document.getElementById('root')!).render(
       null,
       createElement(
         ShowMessageSeqContext.Provider,
-        { value: params.has('show-message-seq') },
+        { value: params.has('show-message-seq') ? 'always' : 'off' },
         createElement(
           ReplyJumpContext.Provider,
           { value: ({ index }) => revealTimelineMessage(scroll(), `row-${index}`, true) },

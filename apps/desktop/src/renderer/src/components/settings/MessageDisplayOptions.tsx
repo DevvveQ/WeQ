@@ -1,5 +1,11 @@
 import { Monitor, UsersRound } from 'lucide-react';
-import type { InputStatusDisplayMode } from '@weq/service/client-preferences';
+import {
+  MESSAGE_META_DISPLAY_MODES,
+  normalizeMessageMetaDisplayMode,
+  type InputStatusDisplayMode,
+  type MessageMetaDisplayKey,
+  type MessageMetaDisplayMode,
+} from '@weq/service/client-preferences';
 import {
   changePreference,
   preferenceValue,
@@ -23,34 +29,104 @@ const inputStatusOptions = [
   { value: 'all', label: '全部' },
 ] as const;
 
-function InputStatusDisplayControl() {
-  useClientPreferences((state) => state.tick);
+const messageMetaModeOptions = [
+  { value: 'off', label: '关闭' },
+  { value: 'hover', label: '悬停显示' },
+  { value: 'always', label: '常驻显示' },
+] as const satisfies readonly { value: MessageMetaDisplayMode; label: string }[];
+
+const messageMetaRows: readonly [MessageMetaDisplayKey, string, string, string][] = [
+  ['showMessageDate', 'message-date', '日期', '按北京时间显示 yyyy-mm-dd。'],
+  ['showMessageTime', 'message-time', '时间', '按北京时间精确到秒。'],
+  ['showMessageSeq', 'message-seq', '消息序号（seq）', '在气泡外侧显示会话内序号，点击可复制。'],
+  ['showMessageRoaming', 'message-roaming', '漫游标记', '标注来自漫游缓存且未写入本机原库的消息。'],
+  [
+    'showMessageDevice',
+    'message-device',
+    '设备来源',
+    '在完整模式实时捕获后，以中性图标标注已识别的发送端。',
+  ],
+];
+
+function ModeSelectControl<T extends string>({
+  label,
+  options,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  disabled?: boolean;
+  onChange: (next: T) => void;
+}) {
   const compact = useMobileWebLayout();
-  const value = preferenceValue('showInputStatusEvents', 'off');
-  const save = (next: InputStatusDisplayMode) =>
-    void changePreference('showInputStatusEvents', next);
   return compact ? (
     <FormSelect
       className="weq-set-input weq-chat-jump-select"
-      aria-label="显示私聊输入状态动态"
+      aria-label={label}
       value={value}
+      disabled={disabled}
       onChange={(event) => {
-        const option = inputStatusOptions.find((entry) => entry.value === event.target.value);
-        if (option) save(option.value);
+        const option = options.find((entry) => entry.value === event.target.value);
+        if (option) onChange(option.value);
       }}
     >
-      {inputStatusOptions.map((option) => (
+      {options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}
         </option>
       ))}
     </FormSelect>
   ) : (
-    <SegmentedControl<InputStatusDisplayMode>
+    <SegmentedControl<T>
+      label={label}
+      options={options}
+      value={value}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+function InputStatusDisplayControl() {
+  useClientPreferences((state) => state.tick);
+  const value = preferenceValue('showInputStatusEvents', 'off');
+  return (
+    <ModeSelectControl<InputStatusDisplayMode>
       label="显示私聊输入状态动态"
       options={inputStatusOptions}
       value={value}
-      onChange={save}
+      onChange={(next) => void changePreference('showInputStatusEvents', next)}
+    />
+  );
+}
+
+function MessageMetaDisplayControl({
+  name,
+  label,
+  initial,
+  disabled,
+}: {
+  name: MessageMetaDisplayKey;
+  label: string;
+  initial?: unknown;
+  disabled?: boolean;
+}) {
+  useClientPreferences((state) => state.tick);
+  const fallback = normalizeMessageMetaDisplayMode(initial, 'off');
+  const raw = preferenceValue(name, fallback);
+  const value = MESSAGE_META_DISPLAY_MODES.includes(raw)
+    ? raw
+    : normalizeMessageMetaDisplayMode(raw, fallback);
+  return (
+    <ModeSelectControl<MessageMetaDisplayMode>
+      label={label}
+      options={messageMetaModeOptions}
+      value={value}
+      disabled={disabled}
+      onChange={(next) => void changePreference(name, next)}
     />
   );
 }
@@ -70,14 +146,6 @@ const groups = [
       ['showGroupMemberName', 'group-message-name', '发送者名称'],
       ['showGroupMemberLevel', 'group-message-level', '等级'],
       ['showGroupMemberTitle', 'group-message-title', '头衔与身份'],
-    ],
-  },
-  {
-    label: '消息元数据',
-    options: [
-      ['showMessageDate', 'message-date', '日期'],
-      ['showMessageTime', 'message-time', '时间'],
-      ['showMessageSeq', 'message-seq', '消息序号（seq）'],
     ],
   },
 ] as const;
@@ -130,7 +198,22 @@ export function MessageDisplayOptions() {
       <Card title="发送者与消息信息" icon={<UsersRound size={15} />}>
         <QqShowSettings />
         {renderGroup(groups[1])}
-        {renderGroup(groups[2])}
+        {messageMetaRows.map(([key, settingId, label, desc]) => (
+          <Row
+            key={key}
+            settingId={settingId}
+            label={label}
+            desc={desc}
+            control={
+              <MessageMetaDisplayControl
+                name={key}
+                label={label}
+                initial={settings.data?.[key]}
+                disabled={!settings.data}
+              />
+            }
+          />
+        ))}
       </Card>
       <Card title="消息外观" icon={<Monitor size={15} />} settingId="custom-message-display">
         {renderGroup(groups[0])}

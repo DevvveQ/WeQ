@@ -30,6 +30,7 @@ import {
   snapshotRecordFields,
   type MessageRecordFields,
 } from './MessageDetails.shared';
+import { MessageDeviceTab } from './MessageDeviceTab';
 import '../styles/message-details.css';
 
 type Target = Parameters<typeof client.account.messageRecordDetails.query>[0];
@@ -44,6 +45,7 @@ const tabs = [
   { value: 'body', label: '正文' },
   { value: 'dress', label: '装扮' },
   { value: 'metadata', label: '元数据' },
+  { value: 'device', label: '设备来源' },
   { value: 'structure', label: '结构化数据' },
 ] as const;
 type Tab = (typeof tabs)[number]['value'];
@@ -465,6 +467,22 @@ export function MessageDetails({
             ) : (
               unavailable
             )
+          ) : null}
+          {tab === 'device' ? (
+            <MessageDeviceTab
+              message={message}
+              target={
+                target && (target.kind === 'group' || target.kind === 'c2c')
+                  ? {
+                      kind: target.kind,
+                      conv: target.conv,
+                      msgId: target.msgId,
+                      expectedAccountUin: target.expectedAccountUin,
+                      expectedAccountConfigId: target.expectedAccountConfigId,
+                    }
+                  : undefined
+              }
+            />
           ) : null}
           {tab === 'structure' ? (
             <div className="weq-message-detail-structure">

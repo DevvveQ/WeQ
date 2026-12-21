@@ -793,27 +793,33 @@ describe('offline roaming timeline cache pages', () => {
       [],
     );
   });
-  it('独立保存序号、日期和时间开关，保留其他设置', () => {
+  it('独立保存五项消息元信息三态模式并兼容旧布尔值', () => {
     const { root } = setup();
     const platform = { appDataRoot: () => root } as Platform;
     const config = new UserConfigService(platform);
-    expect(config.getSettings().showMessageSeq).toBe(false);
-    expect(config.getSettings().showMessageDate).toBe(false);
-    expect(config.getSettings().showMessageTime).toBe(false);
-    config.setSettings({ showMessageSeq: true });
-    config.setSettings({ showMessageDate: true });
-    config.setSettings({ showMessageTime: true });
+    expect(config.getSettings().showMessageSeq).toBe('off');
+    expect(config.getSettings().showMessageDate).toBe('off');
+    expect(config.getSettings().showMessageTime).toBe('off');
+    expect(config.getSettings().showMessageRoaming).toBe('off');
+    expect(config.getSettings().showMessageDevice).toBe('off');
+    config.setSettings({ showMessageSeq: 'hover' });
+    config.setSettings({ showMessageDate: 'always' });
+    config.setSettings({ showMessageTime: 'always' });
+    config.setSettings({ showMessageRoaming: 'hover' });
+    config.setSettings({ showMessageDevice: 'always' });
     config.setSettings({ preferCdn: true });
     const reopened = new UserConfigService(platform);
-    expect(reopened.getSettings().showMessageSeq).toBe(true);
-    expect(reopened.getSettings().showMessageDate).toBe(true);
-    expect(reopened.getSettings().showMessageTime).toBe(true);
-    reopened.setSettings({ showMessageSeq: false });
-    expect(new UserConfigService(platform).getSettings().showMessageSeq).toBe(false);
-    reopened.setSettings({ showMessageDate: false });
+    expect(reopened.getSettings().showMessageSeq).toBe('hover');
+    expect(reopened.getSettings().showMessageDate).toBe('always');
+    expect(reopened.getSettings().showMessageTime).toBe('always');
+    expect(reopened.getSettings().showMessageRoaming).toBe('hover');
+    expect(reopened.getSettings().showMessageDevice).toBe('always');
+    reopened.setSettings({ showMessageSeq: 'off' });
+    expect(new UserConfigService(platform).getSettings().showMessageSeq).toBe('off');
+    reopened.setSettings({ showMessageDate: 'off' });
     const reloaded = new UserConfigService(platform).getSettings();
-    expect(reloaded.showMessageDate).toBe(false);
-    expect(reloaded.showMessageTime).toBe(true);
+    expect(reloaded.showMessageDate).toBe('off');
+    expect(reloaded.showMessageTime).toBe('always');
     expect(reopened.getSettings().preferCdn).toBe(true);
   });
 

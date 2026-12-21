@@ -1,9 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import type { MessageMetaDisplayMode } from '@weq/service/client-preferences';
 import { MessageProvenance } from '../src/renderer/src/components/MessageProvenance';
 import {
   ShowMessageDateContext,
+  ShowMessageDeviceContext,
+  ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
 } from '../src/renderer/src/components/MessageProvenance.shared';
@@ -17,12 +20,15 @@ import { visibleListRange } from '../src/renderer/src/components/WindowedList.sh
 import { WindowedList } from '../src/renderer/src/components/WindowedList';
 
 function metadata(
-  seq: boolean,
-  time: boolean,
+  seq: MessageMetaDisplayMode,
+  time: MessageMetaDisplayMode,
   system = false,
-  date = false,
+  date: MessageMetaDisplayMode = 'off',
   createdAt: string | undefined = '2026-10-16T17:02:03Z',
   alwaysShowTime = false,
+  roaming: MessageMetaDisplayMode = 'off',
+  device: MessageMetaDisplayMode = 'off',
+  extra: { source?: 'roaming'; deviceSource?: { fromAppId?: number; fromInstId?: number } } = {},
 ) {
   return renderToStaticMarkup(
     createElement(
@@ -34,11 +40,20 @@ function metadata(
         createElement(
           ShowMessageDateContext.Provider,
           { value: date },
-          createElement(MessageProvenance, {
-            system,
-            alwaysShowTime,
-            message: { msgSeq: '42', createdAt },
-          }),
+          createElement(
+            ShowMessageRoamingContext.Provider,
+            { value: roaming },
+            createElement(
+              ShowMessageDeviceContext.Provider,
+              { value: device },
+              createElement(MessageProvenance, {
+                system,
+                placement: alwaysShowTime ? 'heading' : 'side',
+                alwaysShowTime,
+                message: { msgSeq: '42', createdAt, ...extra },
+              }),
+            ),
+          ),
         ),
       ),
     ),
@@ -46,40 +61,68 @@ function metadata(
 }
 
 describe('消息元信息', () => {
-  it('序号与精确到秒的时间分别设置，系统灰条不显示序号', () => {
-    expect(metadata(false, false)).toBe('');
+  it('序号与精确到秒的时间支持三态，系统灰条不显示序号', () => {
+    expect(metadata('off', 'off')).toBe('');
     const seq = document.createElement('div');
-    seq.innerHTML = metadata(true, false);
+    seq.innerHTML = metadata('always', 'off');
     expect(seq.textContent).toBe('seq 42');
     expect(seq.querySelector('.weq-message-seq .weq-number')?.textContent).toBe('42');
-    expect(metadata(true, false)).not.toContain('<time');
-    expect(metadata(false, true)).toContain('01:02:03');
-    expect(metadata(false, true)).not.toContain('seq 42');
-    expect(metadata(true, true, true)).toBe('');
-    expect(metadata(true, true, true)).not.toContain('seq 42');
-  });
-  it('日期独立开关，按北京时间以 yyyy-mm-dd 显示并可与时间组合', () => {
-    expect(metadata(false, false, false, true)).toContain('>2026-10-17</time>');
-    expect(metadata(false, true, false, true)).toContain('>2026-10-17 01:02:03</time>');
-    expect(metadata(true, true, true, true)).toBe('');
-    expect(metadata(true, true, true, true)).not.toContain('seq 42');
-    expect(metadata(false, false, false, true, '2026-01-02T03:04:05Z')).toContain(
-      '>2026-01-02</time>',
-    );
-    expect(metadata(false, false, false, true, '2026-10-16T15:59:59Z')).toContain(
-      '>2026-10-16</time>',
-    );
-    expect(metadata(false, true, false, true, 'invalid')).toBe('');
-    expect(metadata(false, true, false, true, '')).toBe('');
+    expect(metadata('always', 'off')).not.toContain('<time');
+    expect(metadata('off', 'always')).toContain('01:02:03');
+    expect(metadata('off', 'always')).not.toContain('seq 42');
+    expect(metadata('hover', 'off')).toContain('is-hover-only');
+    expect(metadata('hover', 'always')).toContain('weq-meta-hover-group');
+    expect(metadata('hover', 'always')).toContain('weq-meta-always-group');
+    expect(metadata('always', 'always', true)).toBe('');
+    expect(metadata('always', 'always', true)).not.toContain('seq 42');
   });
 
-  it('独立结果行沿用北京时间格式并保留序号显示规则', () => {
-    expect(metadata(false, false, false, false, undefined, true)).toContain('>01:02:03</time>');
-    expect(metadata(true, false, true, true, undefined, true)).toContain(
+  it('日期独立三态，按北京时间以 yyyy-mm-dd 显示并可与时间组合', () => {
+    expect(metadata('off', 'off', false, 'always')).toContain('>2026-10-17</time>');
+    expect(metadata('off', 'always', false, 'always')).toContain('>2026-10-17 01:02:03</time>');
+    expect(metadata('always', 'always', true, 'always')).toBe('');
+    expect(metadata('off', 'off', false, 'always', '2026-01-02T03:04:05Z')).toContain(
+      '>2026-01-02</time>',
+    );
+    expect(metadata('off', 'off', false, 'always', '2026-10-16T15:59:59Z')).toContain(
+      '>2026-10-16</time>',
+    );
+    expect(metadata('off', 'always', false, 'always', 'invalid')).toBe('');
+    expect(metadata('off', 'always', false, 'always', '')).toBe('');
+  });
+
+  it('独立结果行强制显示北京时间且不叠加漫游与设备来源，seq 跟随设置', () => {
+    const html = metadata('always', 'off', false, 'off', undefined, true, 'always', 'always', {
+      source: 'roaming',
+      deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
+    });
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    expect(box.textContent).toContain('seq 42');
+    expect(html).toContain('>01:02:03</time>');
+    expect(html).not.toContain('漫游');
+    expect(html).not.toContain('weq-message-device-icon');
+    expect(metadata('always', 'off', true, 'always', undefined, true)).toContain(
       '>2026-10-17 01:02:03</time>',
     );
-    expect(metadata(true, false, true, true, undefined, true)).not.toContain('seq 42');
-    expect(metadata(false, false, false, false, '', true)).toBe('');
+    expect(metadata('always', 'off', true, 'always', undefined, true)).not.toContain('seq 42');
+    expect(metadata('off', 'off', false, 'off', '', true)).toBe('');
+  });
+
+  it('主聊天流设备来源仅展示已识别图标且无可见文字', () => {
+    const recognized = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
+    });
+    const box = document.createElement('div');
+    box.innerHTML = recognized;
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toContain(
+      'Windows QQ',
+    );
+    expect(box.textContent).toBe('');
+    const unknown = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537405222 },
+    });
+    expect(unknown).toBe('');
   });
 });
 

@@ -296,7 +296,10 @@ export interface ChatMsgWire {
   cachedBubbles?: import('@weq/service').MessageBubbleSkin[];
   localSent?: boolean;
   sentFromWeq?: true;
+  /** 当前正文来自 QQ 代理实时推送。 */
   livePush?: true;
+  /** 实时推送捕获的发送端标识（来自消息来源索引）。 */
+  deviceSource?: import('../../shared/message_device_source').MessageDeviceSourceWire;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;

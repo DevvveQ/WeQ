@@ -227,10 +227,10 @@ describe('通知偏好', () => {
       f.service.setSettings({ toastDurations: { successSeconds: 6 } });
       f.service.setSettings({ toastDurations: { failureSeconds: 10 } });
       f.service.setSettings({ toastDurations: { messageSeconds: 12 } });
-      f.service.setSettings({ showMessageTime: true });
+      f.service.setSettings({ showMessageTime: 'always' });
       expect(f.reopen().getSettings()).toMatchObject({
         toastDurations: { successSeconds: 6, failureSeconds: 10, messageSeconds: 12 },
-        showMessageTime: true,
+        showMessageTime: 'always',
       });
       f.service.setSettings({ toastDurations: { successSeconds: -1 } });
       expect(f.reopen().getSettings().toastDurations).toEqual({
@@ -345,7 +345,7 @@ describe('正在输入状态', () => {
       ],
     });
     reopened.setTypingStatusMode('all');
-    reopened.setSettings({ showMessageTime: true });
+    reopened.setSettings({ showMessageTime: 'always' });
     const final = new UserConfigService(platform).getSettings();
     expect(final.typingStatus.mode).toBe('all');
     expect(final.typingStatus.allowed).toHaveLength(4);

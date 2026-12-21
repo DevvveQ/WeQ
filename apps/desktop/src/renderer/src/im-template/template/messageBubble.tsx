@@ -34,7 +34,7 @@ import { AvatarPendantImage } from '../../components/AvatarPendantImage';
 import type { Conversation, GroupMember, Message, MessageAction, User } from './types';
 import { cn } from './classNames';
 import { SetEmojiReactions, type ReactionInteraction } from '../../components/SetEmojiReactions';
-import { MessageIntentSense } from '../../components/intentSense/MessageIntentSense';
+import { useMessageIntentSense } from '../../components/intentSense/MessageIntentSense';
 import { useSelfBubble, useSelfPendant } from '../../hooks/useSelfPendant';
 import { useMessageRowDress } from '../../hooks/useMessageRowDress';
 import { isFileCardMessage } from '../../lib/plainBubble';
@@ -725,6 +725,27 @@ function MessageBubbleBody({
   const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
   const content =
     renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
+  const standaloneMetadata = Boolean(alwaysShowTime || alwaysShowDate);
+  const provenancePrecision =
+    conversation.generated || message.optimistic ? 'millisecond' : 'second';
+  const intentSense = useMessageIntentSense({
+    msgId: String(message.id),
+    bubbleRef,
+    analyzable: messageHasIntentText(message),
+    inlineChip: true,
+  });
+  const hasReactions = Boolean(message.setEmojiList?.length || reactionInteraction?.pending?.isSet);
+  const hasAttributeRow = Boolean(isEssence || todoState || intentSense.showChips || hasReactions);
+  const showRecallTag = Boolean(recallText && !hideRecallTag);
+  const showDeletedTag = Boolean(isDeleted && !hideDeletedBadge);
+  const showQueuedTag = Boolean(
+    outgoingMetadata && mine && !selectionMode && optimistic === 'queued',
+  );
+  const showOptimisticTag = Boolean(outgoingMetadata && !showQueuedTag && optimisticText);
+  const hasLifecycleRow = Boolean(
+    pendingAction || showRecallTag || showDeletedTag || showQueuedTag || showOptimisticTag,
+  );
+  const hasSideMetadata = !standaloneMetadata;
   return (
     <div
       ref={lineRef}
@@ -776,12 +797,14 @@ function MessageBubbleBody({
         details={[
           ['.message-bubble > .weq-message-expansion .qq-message-text-result', textResultRevision],
           ['.msg-reactions', message.setEmojiList, reactionInteraction?.pending],
-          ['.message-bubble > .weq-message-sending', Boolean(pendingAction)],
-          ['.weq-msg-meta-chips', isEssence, todoState],
+          ['.weq-msg-meta-chips', isEssence, todoState, intentSense.showChips],
           [
-            '.weq-msg-status-row, .weq-msg-optimistic-tag.is-queued',
+            '.weq-msg-lifecycle-row',
+            Boolean(pendingAction),
+            showRecallTag,
+            showDeletedTag,
+            showQueuedTag,
             optimisticText,
-            optimistic === 'queued',
           ],
           ['.message-actions', message.actions],
           [
@@ -820,13 +843,16 @@ function MessageBubbleBody({
               ) : (
                 <span className="message-name">{senderHeading}</span>
               ))}
-            <MessageProvenance
-              message={message}
-              precision={conversation.generated || message.optimistic ? 'millisecond' : 'second'}
-              animate={outgoingMetadata}
-              alwaysShowTime={alwaysShowTime}
-              alwaysShowDate={alwaysShowDate}
-            />
+            {standaloneMetadata ? (
+              <MessageProvenance
+                message={message}
+                placement="heading"
+                precision={provenancePrecision}
+                animate={outgoingMetadata}
+                alwaysShowTime={alwaysShowTime}
+                alwaysShowDate={alwaysShowDate}
+              />
+            ) : null}
           </div>
         )}
         <div className="weq-repeat-content">
@@ -839,73 +865,114 @@ function MessageBubbleBody({
           ) : (
             repeatAction
           )}
+          {hasSideMetadata ? (
+            <MessageProvenance
+              message={message}
+              placement="side"
+              precision={provenancePrecision}
+              animate={outgoingMetadata}
+            />
+          ) : null}
         </div>
         <MessageExpansion>{textResult}</MessageExpansion>
-        {/* 贴表情：悬停某一枚会弹出回应人名单（靠在线 QQ 实时查，见 0x9083_1）；
-            只有群聊 + 有会话内序号时才可查。有精华/待办标记时与它们并排放在同一行。 */}
-        {(() => {
-          const reactionsNode = (
-            <SetEmojiReactions
-              list={message.setEmojiList}
-              groupId={conversation.type === 'group' ? conversation.group.identityValue : null}
-              sequence={Number((message as { msgSeq?: unknown }).msgSeq) || 0}
-              interaction={selectionMode ? undefined : reactionInteraction}
-            />
-          );
-          if (!isEssence && !todoState) return reactionsNode;
-          return (
-            <div className="weq-message-followup weq-message-chip-row weq-msg-meta-chips">
-              {isEssence ? (
-                <span className="weq-msg-meta-pill weq-msg-essence-badge" title="该消息为群精华">
-                  <FEATURE_ICONS.groupEssence size={12} strokeWidth={2.2} aria-hidden />
-                  <span>精华</span>
-                </span>
-              ) : null}
-              {todoState ? (
-                <span
-                  className={cn(
-                    'weq-msg-meta-pill weq-msg-todo-badge',
-                    todoState === 'completed' && 'is-completed',
-                  )}
-                  title={todoState === 'completed' ? '该群待办已完成' : '该消息为群待办'}
-                >
-                  {todoState === 'completed' ? (
-                    <CheckCircle2 size={12} strokeWidth={2.2} aria-hidden />
-                  ) : (
-                    <FEATURE_ICONS.groupTodo size={12} strokeWidth={2.2} aria-hidden />
-                  )}
-                  <span>{todoState === 'completed' ? '已完成的待办' : '待办'}</span>
-                </span>
-              ) : null}
-              {reactionsNode}
-            </div>
-          );
-        })()}
-        {pendingAction}
-        {recallText && !hideRecallTag && !(isDeleted && !hideDeletedBadge) ? (
-          <StatusTag
-            {...statusProps}
-            className={cn('weq-message-followup weq-msg-recall-tag', reeditClass)}
-            title="防撤回已保留原消息"
-          >
-            <RotateCcw size={12} />
-            {reeditClass ? (
-              <span className="weq-msg-recall-labels" aria-hidden="true">
-                <span className="weq-msg-recall-label">{recallText}</span>
-                <span className="weq-msg-recall-action">重新编辑</span>
+        {/* 属性与互动行：群精华、群待办、意图感知（固定宽度，排在贴表情前）与贴表情统一并排。 */}
+        {hasAttributeRow ? (
+          <div className="weq-message-followup weq-message-chip-row weq-msg-meta-chips">
+            {isEssence ? (
+              <span className="weq-msg-meta-pill weq-msg-essence-badge" title="该消息为群精华">
+                <FEATURE_ICONS.groupEssence size={12} strokeWidth={2.2} aria-hidden />
+                <span>精华</span>
               </span>
-            ) : (
-              <span>{recallText}</span>
-            )}
-          </StatusTag>
+            ) : null}
+            {todoState ? (
+              <span
+                className={cn(
+                  'weq-msg-meta-pill weq-msg-todo-badge',
+                  todoState === 'completed' && 'is-completed',
+                )}
+                title={todoState === 'completed' ? '该群待办已完成' : '该消息为群待办'}
+              >
+                {todoState === 'completed' ? (
+                  <CheckCircle2 size={12} strokeWidth={2.2} aria-hidden />
+                ) : (
+                  <FEATURE_ICONS.groupTodo size={12} strokeWidth={2.2} aria-hidden />
+                )}
+                <span>{todoState === 'completed' ? '已完成的待办' : '待办'}</span>
+              </span>
+            ) : null}
+            {intentSense.chipsNode}
+            {hasReactions ? (
+              <SetEmojiReactions
+                list={message.setEmojiList}
+                groupId={conversation.type === 'group' ? conversation.group.identityValue : null}
+                sequence={Number((message as { msgSeq?: unknown }).msgSeq) || 0}
+                interaction={selectionMode ? undefined : reactionInteraction}
+              />
+            ) : null}
+          </div>
         ) : null}
-        {outgoingMetadata ? (
-          <MessageExpansion>
-            {mine && !selectionMode && optimistic === 'queued' ? (
+        {/* 状态与生命周期行：撤回中、防撤回、已删除／QQ删除及「恢复」、排队／失败／静默丢弃及「移除」并排。 */}
+        {hasLifecycleRow ? (
+          <div className="weq-message-followup weq-msg-lifecycle-row">
+            {pendingAction}
+            {showRecallTag ? (
+              <StatusTag
+                {...statusProps}
+                className={cn('weq-msg-status-tag weq-msg-recall-tag', reeditClass)}
+                title="防撤回已保留原消息"
+              >
+                <RotateCcw size={12} />
+                {reeditClass ? (
+                  <span className="weq-msg-recall-labels" aria-hidden="true">
+                    <span className="weq-msg-recall-label">{recallText}</span>
+                    <span className="weq-msg-recall-action">重新编辑</span>
+                  </span>
+                ) : (
+                  <span>{recallText}</span>
+                )}
+              </StatusTag>
+            ) : null}
+            {showDeletedTag ? (
+              <div
+                className={cn('weq-msg-deleted-veil')}
+                aria-label={isQqDeleted ? 'QQ删除的消息' : '已删除的消息'}
+              >
+                <StatusTag
+                  {...statusProps}
+                  className={cn(
+                    'weq-msg-status-tag weq-msg-deleted-badge',
+                    reeditClass,
+                    reeditClass && reeditArmed && 'is-armed',
+                  )}
+                  onMouseEnter={reeditClass ? () => setReeditArmed(true) : undefined}
+                  onMouseLeave={reeditClass ? () => setReeditArmed(false) : undefined}
+                  onFocus={reeditClass ? () => setReeditArmed(true) : undefined}
+                  onBlur={reeditClass ? () => setReeditArmed(false) : undefined}
+                >
+                  {reeditArmed && reeditClass ? '重新编辑' : isQqDeleted ? 'QQ删除' : '已删除'}
+                </StatusTag>
+                {!isQqDeleted && !selectionMode && onRestore ? (
+                  <button
+                    type="button"
+                    className={cn('weq-msg-status-action weq-msg-restore')}
+                    title="恢复这条消息"
+                    disabled={restoring}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      void handleRestoreClick(event);
+                    }}
+                  >
+                    <RotateCcw size={12} aria-hidden />
+                    <span>{restoring ? '恢复中…' : '恢复'}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {showQueuedTag ? (
               <button
                 type="button"
                 className={cn(
-                  'weq-msg-optimistic-tag weq-msg-reedit-trigger is-queued',
+                  'weq-msg-status-tag weq-msg-optimistic-tag weq-msg-reedit-trigger is-queued',
                   reeditArmed && 'is-armed',
                 )}
                 title="立即发送这条消息"
@@ -928,14 +995,13 @@ function MessageBubbleBody({
                 )}
                 <span>{reeditArmed ? '立即发送' : '排队中'}</span>
               </button>
-            ) : optimisticText ? (
-              // 状态条与「移除」并排：未送达占位没有可信序号、只能挂在时间线末尾，
-              // 一键移除比一路点开右键菜单短得多。
-              <span className={cn('weq-msg-status-row')}>
+            ) : null}
+            {showOptimisticTag ? (
+              <>
                 {optimistic === 'failed' ? (
                   <button
                     type="button"
-                    className="weq-msg-optimistic-tag weq-msg-reedit-trigger is-failed"
+                    className="weq-msg-status-tag weq-msg-optimistic-tag weq-msg-reedit-trigger is-failed"
                     aria-label="重试发送"
                     title={message.optimisticError || '重试发送'}
                     disabled={!onStartOutgoing || selectionMode || !mine}
@@ -955,7 +1021,7 @@ function MessageBubbleBody({
                 ) : (
                   <div
                     className={cn(
-                      'weq-msg-optimistic-tag',
+                      'weq-msg-status-tag weq-msg-optimistic-tag',
                       `is-${optimistic}`,
                       optimisticRejected && 'is-rejected',
                     )}
@@ -971,7 +1037,7 @@ function MessageBubbleBody({
                   <button
                     data-danger="outline"
                     type="button"
-                    className={cn('weq-msg-dismiss-unsent')}
+                    className={cn('weq-msg-status-action weq-msg-dismiss-unsent')}
                     title="从本机列表移除这条（对方是否收到不受影响）"
                     aria-label="移除这条未送达的消息"
                     onPointerDown={(event) => event.stopPropagation()}
@@ -984,53 +1050,11 @@ function MessageBubbleBody({
                     <span>移除</span>
                   </button>
                 ) : null}
-              </span>
-            ) : null}
-          </MessageExpansion>
-        ) : null}
-        {/* 意图感知：已有结果的消息展示胶囊，分析中逐条展示窄条，悬停文本消息出弹层。
-            数据与悬停监听都在组件内部（经 IntentSenseContext），关掉功能时渲染 null。 */}
-        <MessageIntentSense
-          msgId={String(message.id)}
-          bubbleRef={bubbleRef}
-          analyzable={messageHasIntentText(message)}
-        />
-        {isDeleted && !hideDeletedBadge ? (
-          <div
-            className={cn('weq-msg-deleted-veil')}
-            aria-label={isQqDeleted ? 'QQ删除的消息' : '已删除的消息'}
-          >
-            <StatusTag
-              {...statusProps}
-              className={cn(
-                'weq-msg-deleted-badge',
-                reeditClass,
-                reeditClass && reeditArmed && 'is-armed',
-              )}
-              onMouseEnter={reeditClass ? () => setReeditArmed(true) : undefined}
-              onMouseLeave={reeditClass ? () => setReeditArmed(false) : undefined}
-              onFocus={reeditClass ? () => setReeditArmed(true) : undefined}
-              onBlur={reeditClass ? () => setReeditArmed(false) : undefined}
-            >
-              {reeditArmed && reeditClass ? '重新编辑' : isQqDeleted ? 'QQ删除' : '已删除'}
-            </StatusTag>
-            {!isQqDeleted && !selectionMode && onRestore ? (
-              <button
-                type="button"
-                className={cn('weq-msg-restore')}
-                title="恢复这条消息"
-                disabled={restoring}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  void handleRestoreClick(event);
-                }}
-              >
-                <RotateCcw size={13} />
-                <span>{restoring ? '恢复中…' : '恢复'}</span>
-              </button>
+              </>
             ) : null}
           </div>
         ) : null}
+        {intentSense.overlaysNode}
         {message.actions?.length ? (
           <div className={cn('message-actions')}>
             {message.actions.map((action) => {

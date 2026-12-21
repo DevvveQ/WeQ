@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useCallback,
   useId,
@@ -30,7 +31,12 @@ import { NumericText } from '../../components/NumericText';
 import { MessageMenuButton } from '../../components/MessageMenuButton';
 import { MessageMenuContext } from '../../components/MessageMenuButton.shared';
 import { MessageSequenceLabel } from '../../components/MessageProvenance';
-import { messageSequence, showsRoamingSource } from '../../components/MessageProvenance.shared';
+import {
+  MessageDeviceDirectoryContext,
+  messageSequence,
+  showsRoamingSource,
+} from '../../components/MessageProvenance.shared';
+import { resolveDeviceSourcePresentation } from '../../../../shared/message_device_source';
 import type { Message } from './types';
 import { cn } from './classNames';
 import { canRepeatMessage } from '../../lib/messageRepeat';
@@ -143,9 +149,24 @@ export function MessageContextMenu(props: Props) {
     ? messageSequence(props.metadataSequence ?? message.msgSeq)
     : null;
   const roaming = Boolean(props.metadataPrecision && showsRoamingSource(message));
-  const hasMetadata = Boolean(time || seq || roaming);
+  const deviceDirectory = useContext(MessageDeviceDirectoryContext);
+  const hasDeviceInstId = Boolean(props.metadataPrecision && message.deviceSource?.fromInstId);
+  useEffect(() => {
+    if (hasDeviceInstId) deviceDirectory.ensureLoaded?.();
+  }, [hasDeviceInstId, deviceDirectory.ensureLoaded]);
+  const devicePresentation =
+    props.metadataPrecision && message.deviceSource
+      ? resolveDeviceSourcePresentation(
+          message.deviceSource,
+          deviceDirectory.catalog,
+          deviceDirectory.overrides,
+        )
+      : null;
+  const deviceText = devicePresentation?.menuLabel ?? null;
+  const hasMetadata = Boolean(time || seq || roaming || deviceText);
   const timeId = time ? `${metadataId}-time` : undefined;
   const roamingId = roaming ? `${metadataId}-roaming` : undefined;
+  const deviceId = deviceText ? `${metadataId}-device` : undefined;
   const originElement = state.originElement;
   const { panel: menuRef } = useTabPanelMotion(JSON.stringify([messageKey, state.x, state.y]));
   useSurfaceRemovalFade(menuRef, { enabled: tabActive });
@@ -384,7 +405,9 @@ export function MessageContextMenu(props: Props) {
           role={pickerOpen ? 'dialog' : 'menu'}
           aria-label={pickerOpen ? '贴表情' : '消息操作'}
           aria-describedby={
-            pickerOpen ? undefined : [timeId, roamingId].filter(Boolean).join(' ') || undefined
+            pickerOpen
+              ? undefined
+              : [timeId, roamingId, deviceId].filter(Boolean).join(' ') || undefined
           }
           data-hover-delay="0"
           className={cn(
@@ -598,6 +621,11 @@ export function MessageContextMenu(props: Props) {
                   {roaming ? (
                     <span id={roamingId} aria-hidden="true">
                       {message.sourceFormat === 'native' ? 'QQ 原生漫游' : 'WeQ 漫游缓存'}
+                    </span>
+                  ) : null}
+                  {deviceText ? (
+                    <span id={deviceId} aria-hidden="true">
+                      {deviceText}
                     </span>
                   ) : null}
                 </p>

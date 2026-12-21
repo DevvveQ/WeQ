@@ -31,9 +31,10 @@ const appValues = {
   showContactUnreadCount: [false, true],
   showAvatarPendant: [false, true],
   showMessageFont: [false, true],
-  showMessageDate: [false, true],
-  showMessageTime: [false, true],
-  showMessageSeq: [false, true],
+  showMessageTime: ['off', 'always'],
+  showMessageDevice: ['off', 'always'],
+  showMessageSeq: ['off', 'hover'],
+  showMessageRoaming: ['off', 'hover'],
   defaultMessageFont: ['plain', 'account'],
 } as const satisfies PresetValues<AppSettings>;
 const clientValues = {

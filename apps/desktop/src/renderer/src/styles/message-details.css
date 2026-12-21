@@ -229,3 +229,58 @@
     width: auto;
   }
 }
+
+.weq-message-device-detail {
+  display: grid;
+  gap: 16px;
+}
+
+.weq-message-device-section {
+  display: grid;
+  gap: 8px;
+}
+
+.weq-message-device-section h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.weq-message-device-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.weq-message-device-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weq-message-device-empty,
+.weq-message-device-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-message-device-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.weq-message-device-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-message-device-form .is-wide {
+  grid-column: 1 / -1;
+}

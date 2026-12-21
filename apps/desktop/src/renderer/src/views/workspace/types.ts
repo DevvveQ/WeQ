@@ -90,6 +90,7 @@ export type MessageWire = {
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;
+  deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;
@@ -150,6 +151,7 @@ export type ChatMsgWire = {
   localSent?: boolean;
   sentFromWeq?: true;
   livePush?: true;
+  deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;

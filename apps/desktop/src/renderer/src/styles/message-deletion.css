@@ -12,24 +12,3 @@
   margin: 0;
   accent-color: var(--weq-accent-effective);
 }
-
-.message-line.is-deleted .message-bubble .weq-msg-deleted-veil {
-  position: static;
-  inset: auto;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 0;
-}
-
-.message-line.is-deleted .message-bubble .weq-msg-deleted-badge,
-.message-line.is-deleted .message-bubble .weq-msg-restore {
-  flex-shrink: 0;
-  white-space: nowrap;
-  letter-spacing: 0;
-}
-
-.message-line.is-deleted .message-bubble .weq-msg-restore {
-  color: var(--weq-fg-primary);
-  background: var(--weq-bg-surface);
-  border-color: var(--weq-border-strong);
-}
