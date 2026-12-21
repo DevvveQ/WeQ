@@ -800,7 +800,8 @@ function mountDbWatch(session: AccountSession): void {
             if (
               !groupCode ||
               (notice.status !== GroupNotifyStatus.SetAdmin &&
-                notice.status !== GroupNotifyStatus.RevokeAdmin)
+                notice.status !== GroupNotifyStatus.RevokeAdmin &&
+                notice.status !== GroupNotifyStatus.RevokeAdminNotice)
             )
               continue;
             const key = `${groupCode}:${notice.operatedUser?.uid}:${notice.status}:${notice.msgTime}`;

@@ -5634,7 +5634,6 @@ function MainWorkspace(): ReactElement {
     for (const request of (buddyRequests.data ?? []) as BuddyRequestWire[])
       uids.push(request.peerUid);
     for (const notify of (groupNotifies.data ?? []) as GroupNotifyWire[]) {
-      if (![1, 3, 6, 11, 13, 15].includes(notify.status)) continue;
       if (notify.operatedUid) uids.push(notify.operatedUid);
       if (notify.operatorUid) uids.push(notify.operatorUid);
     }

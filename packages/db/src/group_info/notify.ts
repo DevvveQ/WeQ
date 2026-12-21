@@ -20,6 +20,7 @@ export enum GroupNotifyStatus {
   Rejected = 11,
   Quit = 13,
   RevokeAdmin = 15,
+  RevokeAdminNotice = 16,
 }
 
 /** 61003 — 这条通知的处理状态。 */
@@ -156,8 +157,7 @@ function rowToNotify(
     } catch {}
   }
 
-  // 处理人：实测 61006 恒为 null，操作人真身在 61007（"操作发起人"）。两列都试，
-  // 先 61007 后 61006。
+  // 审批记录优先读 61007，撤管通知等记录的处理人在 61006。
   let operatorUser: GroupNotifyUserInfo | undefined;
   if (actorBlob instanceof Uint8Array) {
     try {
