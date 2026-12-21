@@ -23,9 +23,11 @@ export {
   type AntiRecallInterceptTipPayload,
 } from './domain/msg/anti_recall_tip';
 export {
+  inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,
   parse40801MergedFields,
+  type LiveWireClientClusterHint,
   type Merged40801Fields,
   type OfflineClientClusterHint,
   type OfflineClientClusterKind,

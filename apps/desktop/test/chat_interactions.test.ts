@@ -207,13 +207,16 @@ describe('发送状态', () => {
       );
       const doc = new DOMParser().parseFromString(html, 'text/html');
       const spinner = doc.querySelector('.weq-message-sending')!;
-      expect(spinner.parentElement?.classList.contains('weq-repeat-content')).toBe(true);
-      expect(spinner.parentElement?.querySelector('.message-content')).not.toBeNull();
-      expect(spinner.parentElement?.querySelector('.weq-message-heading')).toBeNull();
-      expect(spinner.parentElement?.querySelector('.fixture-pending')).toBeNull();
+      expect(spinner.parentElement?.classList.contains('weq-message-side')).toBe(true);
+      const repeatWrap = spinner.closest('.weq-repeat-content')!;
+      expect(repeatWrap.querySelector('.message-content')).not.toBeNull();
+      expect(repeatWrap.querySelector('.weq-message-heading')).toBeNull();
+      expect(repeatWrap.querySelector('.fixture-pending')).toBeNull();
       expect(doc.querySelector('.weq-message-heading .weq-message-provenance')).toBeNull();
       expect(
-        doc.querySelector('.weq-repeat-content > .weq-message-provenance.is-side'),
+        doc.querySelector(
+          '.weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side',
+        ),
       ).not.toBeNull();
       expect(doc.querySelector('.weq-msg-lifecycle-row .fixture-pending')).not.toBeNull();
       expect(doc.querySelector('.weq-message-repeat')).toBeNull();

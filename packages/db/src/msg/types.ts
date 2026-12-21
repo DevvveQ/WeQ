@@ -63,7 +63,7 @@ export interface C2cMsg {
   sendType?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
-  /** 本地 `40801` 参考端簇推断（私聊 2/1 且 40013=0，与实时构建号严格分开）。 */
+  /** 本地 `40801` 参考端簇推断（私聊 2/1 且 40013∈{0,1,2}，与实时构建号严格分开）。 */
   offlineDeviceCluster?: OfflineClientClusterKind;
 }
 
@@ -100,7 +100,7 @@ export interface GroupMsg {
   msgRandom?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
-  /** 本地合并 `40801` 参考端簇推断（群聊 2/1 或 9/33 且 40013=0，与实时构建号严格分开）。 */
+  /** 本地合并 `40801` 参考端簇推断（群聊 2/1 或 9/33 且 40013∈{0,1,2}，与实时构建号严格分开）。 */
   offlineDeviceCluster?: OfflineClientClusterKind;
   /**
    * 群聊 `total_seq` 同步水位占位空壳（`40011=1, 40012=1, 40041=2, 40009=1, 40800 IS NULL, 40900 IS NULL`）。

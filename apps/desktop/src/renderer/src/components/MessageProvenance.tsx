@@ -21,7 +21,8 @@ import {
 } from './MessageProvenance.shared';
 
 type MessageMetadataSource = Partial<
-  Pick<Message, 'msgSeq' | 'createdAt' | 'sourceFormat'> & MessageProvenanceSource
+  Pick<Message, 'msgSeq' | 'createdAt' | 'sourceFormat' | 'sentFromWeq' | 'localSent'> &
+    MessageProvenanceSource
 >;
 
 export function MessageSequenceLabel({
@@ -100,7 +101,58 @@ function roamingNode(message: MessageMetadataSource) {
   );
 }
 
-export function MessageProvenance({
+export function MessageSideSlot({
+  action,
+  message,
+  system = false,
+  precision = 'second',
+  animate = false,
+  showSequence = true,
+  allowHoverFade = true,
+}: {
+  action?: ReactNode;
+  message: MessageMetadataSource;
+  system?: boolean;
+  precision?: 'second' | 'millisecond';
+  animate?: boolean;
+  showSequence?: boolean;
+  allowHoverFade?: boolean;
+}) {
+  const provenance = useMessageProvenanceNode({
+    message,
+    system,
+    placement: 'side',
+    precision,
+    animate,
+    showSequence,
+    allowHoverFade,
+  });
+  if (!action && !provenance) return null;
+  return (
+    <div className="weq-message-side">
+      {action}
+      {provenance}
+    </div>
+  );
+}
+
+export function MessageProvenance(props: {
+  message: MessageMetadataSource;
+  system?: boolean;
+  /** 主聊天流默认置入气泡外侧留白列；独立窗口与系统灰条使用 heading。 */
+  placement?: 'side' | 'heading';
+  precision?: 'second' | 'millisecond';
+  animate?: boolean;
+  /** 结果与选区中的消息需要可独立识别，不附加漫游与设备来源。 */
+  alwaysShowTime?: boolean;
+  alwaysShowDate?: boolean;
+  showSequence?: boolean;
+  allowHoverFade?: boolean;
+}) {
+  return useMessageProvenanceNode(props);
+}
+
+function useMessageProvenanceNode({
   message,
   system = false,
   placement = 'side',
@@ -113,11 +165,9 @@ export function MessageProvenance({
 }: {
   message: MessageMetadataSource;
   system?: boolean;
-  /** 主聊天流默认置入气泡外侧留白列；独立窗口与系统灰条使用 heading。 */
   placement?: 'side' | 'heading';
   precision?: 'second' | 'millisecond';
   animate?: boolean;
-  /** 结果与选区中的消息需要可独立识别，不附加漫游与设备来源。 */
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
   showSequence?: boolean;
@@ -175,6 +225,7 @@ export function MessageProvenance({
           deviceDirectory.catalog,
           deviceDirectory.overrides,
           message.offlineDeviceCluster ?? null,
+          { isSentFromWeq: Boolean(message.sentFromWeq || message.localSent) },
         )
       : null;
   const effectiveDeviceMode =

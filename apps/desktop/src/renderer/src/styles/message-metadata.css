@@ -124,10 +124,67 @@ html[data-theme='dark'] {
 }
 
 @media (min-width: 521px) {
-  html:not([data-weq-layout='single']) .weq-message-provenance.is-side {
+  /* 宽屏外侧栏：与 +1／发送圈共用同一锚点，避免将时间等元数据甩到 40px 外。 */
+  html:not([data-weq-layout='single']) .weq-message-side {
     position: absolute;
     inset-block-end: 2px;
     inset-inline-start: 100%;
+    display: inline-flex;
+    /* DOM 顺序为 [action, provenance]；对方消息视觉上为 [provenance, action]，确保时间紧贴气泡对齐。 */
+    flex-direction: row-reverse;
+    align-items: flex-end;
+    gap: 6px;
+    width: max-content;
+    padding-inline-start: var(--weq-msg-meta-side-gap);
+    z-index: 1;
+  }
+
+  html:not([data-weq-layout='single']) .message-line.mine .weq-message-side {
+    inset-inline-start: auto;
+    inset-inline-end: 100%;
+    /* 本人消息视觉上为 [action, provenance]，时间同样紧贴气泡对齐。 */
+    flex-direction: row;
+    padding-inline-start: 0;
+    padding-inline-end: var(--weq-msg-meta-side-gap);
+  }
+
+  /* 无常驻元数据、仅有 +1／发送圈时保持垂直居中于正文，并沿用 6px 紧邻间距。 */
+  html:not([data-weq-layout='single'])
+  .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+    :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+  ) {
+    top: 50%;
+    inset-block-end: auto;
+    transform: translateY(-50%);
+    padding-inline-start: 6px;
+  }
+
+  html:not([data-weq-layout='single'])
+    .message-line.mine
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending)):not(
+      :has(> .weq-message-provenance.is-side:not(.is-hover-only))
+    ) {
+    padding-inline-start: 0;
+    padding-inline-end: 6px;
+  }
+
+  html:not([data-weq-layout='single'])
+    .weq-message-side
+    > :is(.weq-message-repeat, .weq-message-sending) {
+    position: static;
+    transform: none;
+  }
+
+  /* 与常驻单行时间同行时微调下沿，使时间基准线与无 +1 的相邻消息完全齐平。 */
+  html:not([data-weq-layout='single']) .weq-message-side:has(
+      > .weq-message-provenance.is-side:not(.is-hover-only)
+    )
+    > :is(.weq-message-repeat, .weq-message-sending) {
+    margin-block-end: -2px;
+  }
+
+  html:not([data-weq-layout='single']) .weq-message-side > .weq-message-provenance.is-side {
+    position: static;
     flex-direction: column;
     flex-wrap: nowrap;
     align-items: flex-start;
@@ -135,31 +192,14 @@ html[data-theme='dark'] {
     width: max-content;
     max-width: var(--weq-msg-meta-max-width);
     margin: 0;
-    padding-inline-start: var(--weq-msg-meta-side-gap);
-  }
-
-  html:not([data-weq-layout='single']) .message-line.mine .weq-message-provenance.is-side {
-    inset-inline-start: auto;
-    inset-inline-end: 100%;
-    align-items: flex-end;
-    padding-inline-start: 0;
-    padding-inline-end: var(--weq-msg-meta-side-gap);
-  }
-
-  /* 若同侧同时存在 +1 或发送中转圈，轻元数据顺延到其外侧，避免重叠。 */
-  html:not([data-weq-layout='single']) .weq-repeat-content:has(
-      > :is(.weq-message-repeat, .weq-message-sending)
-    )
-    > .weq-message-provenance.is-side {
-    inset-inline-start: calc(100% + 40px);
+    padding: 0;
   }
 
   html:not([data-weq-layout='single'])
     .message-line.mine
-    .weq-repeat-content:has(> :is(.weq-message-repeat, .weq-message-sending))
+    .weq-message-side
     > .weq-message-provenance.is-side {
-    inset-inline-start: auto;
-    inset-inline-end: calc(100% + 40px);
+    align-items: flex-end;
   }
 }
 
@@ -197,14 +237,30 @@ html[data-theme='dark'] {
   padding-inline-end: var(--weq-msg-meta-side-gap);
 }
 
-/* 常驻 + 悬停共存：悬停项浮于常驻项正上方，避免位移和闪烁。 */
+/* 窄屏或单栏有鼠标悬停时，纯悬停信息浮于 +1／发送圈正上方，避免超出视口右/左边缘裁切。 */
+.weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending))
+> .weq-message-provenance.is-side.is-hover-only {
+  inset-block-end: calc(50% + 14px);
+  inset-inline-start: auto;
+  inset-inline-end: -36px;
+  padding: 0 0 4px;
+}
+
+.message-line.mine
+  .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending))
+  > .weq-message-provenance.is-side.is-hover-only {
+  inset-inline-start: -36px;
+  inset-inline-end: auto;
+}
+
+/* 常驻 + 悬停共存：悬停项浮于外侧栏正上方，避免位移、闪烁与按钮重叠。 */
 .weq-message-provenance.is-side:not(.is-hover-only) > .weq-meta-hover-group {
   position: absolute;
   inset-block-end: 100%;
   inset-inline-start: 0;
   width: max-content;
   max-width: calc(100vw - 84px);
-  padding-block-end: 2px;
+  padding-block-end: 4px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;
@@ -216,6 +272,31 @@ html[data-theme='dark'] {
 }
 
 @media (min-width: 521px) {
+  html:not([data-weq-layout='single'])
+    .weq-message-side
+    > .weq-message-provenance.is-side.is-hover-only {
+    position: static;
+    inset: auto;
+    padding: 0;
+  }
+
+  html:not([data-weq-layout='single'])
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending))
+    > .weq-message-provenance.is-side.is-hover-only {
+    position: absolute;
+    inset-block-end: 100%;
+    inset-inline-start: 6px;
+    padding-block-end: 4px;
+  }
+
+  html:not([data-weq-layout='single'])
+    .message-line.mine
+    .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending))
+    > .weq-message-provenance.is-side.is-hover-only {
+    inset-inline-start: auto;
+    inset-inline-end: 6px;
+  }
+
   html:not([data-weq-layout='single'])
     .weq-message-provenance.is-side:not(.is-hover-only)
     > .weq-meta-hover-group {
@@ -244,12 +325,16 @@ html[data-theme='dark'] {
 /* 悬停热区覆盖消息行与微信息位本身，键盘聚焦视同悬停，多选模式下同样生效。 */
 .message-line:is(:hover, :focus-visible) .weq-message-provenance.is-side.is-hover-only,
 .message-line:has(> .message-bubble.context-active) .weq-message-provenance.is-side.is-hover-only,
+.weq-message-side:is(:hover, :focus-within) > .weq-message-provenance.is-side.is-hover-only,
 .weq-message-provenance.is-side.is-hover-only:is(:hover, :focus-within),
 .message-line:is(:hover, :focus-visible)
   .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
 .message-line:has(> .message-bubble.context-active)
   .weq-message-provenance.is-side:not(.is-hover-only)
+  > .weq-meta-hover-group,
+.weq-message-side:is(:hover, :focus-within)
+  > .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
 .weq-message-provenance.is-side:not(.is-hover-only):is(:hover, :focus-within)
   > .weq-meta-hover-group,

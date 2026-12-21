@@ -8,15 +8,19 @@ import {
   type QqClientProduct,
 } from '@weq/codec/qq-client-builds';
 import {
+  inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,
+  type LiveWireClientClusterHint,
   type OfflineClientClusterHint,
   type OfflineClientClusterKind,
 } from '@weq/codec/client-cluster';
 
 export {
+  inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,
+  type LiveWireClientClusterHint,
   type OfflineClientClusterHint,
   type OfflineClientClusterKind,
 };
@@ -24,6 +28,12 @@ export {
 export interface MessageDeviceSourceWire {
   fromAppId?: number;
   fromInstId?: number;
+  /** 实时 MsgPush 经 `generalFlags(37)` / `elemTags` 推断出的粗略端簇（私聊 166 缺 `from_instid` 时尤为关键）。 */
+  liveCluster?: OfflineClientClusterKind;
+  /** 实时 MsgPush 原始元素 tag 顺序（如 `[1, 9, 37]`），供详情页排障。 */
+  elemTags?: number[];
+  /** 私聊 `msgType=166` 实时 `contentHead.sequence`（同人不同端各自独立跳号）。 */
+  clientSeq?: number;
 }
 
 export interface MessageDeviceSourceRecord extends MessageDeviceSourceWire {
@@ -58,8 +68,14 @@ export type DeviceSourceMatchKind =
   | 'inferred'
   | 'override'
   | 'app-id'
+  | 'live-flags'
   | 'offline-40801'
   | 'unknown';
+
+export interface ResolveDeviceSourceOptions {
+  /** 已知为本机 WeQ 发出的消息时，不采信易与 WeqBot 默认骨架重合的簇 A（Android）特征推断。 */
+  isSentFromWeq?: boolean;
+}
 
 export interface DeviceSourcePresentation {
   /** 主聊天流展示图标；机器人返回 null（由发言者行 .bot-badge 承担）。 */
@@ -179,11 +195,14 @@ function compactMenuText(
   return version ? `${base} ${version}` : base;
 }
 
-function resolveOfflineFallback(
-  offlineCluster: OfflineClientClusterKind,
+function resolveClusterFallback(
+  cluster: OfflineClientClusterKind,
   fromAppId: number | null,
+  sourceKind: 'live-flags' | 'offline-40801',
 ): DeviceSourcePresentation {
-  switch (offlineCluster) {
+  const originLabel = sourceKind === 'live-flags' ? '根据实时消息特征推断' : '根据本地消息特征推断';
+  const offlineCluster = sourceKind === 'offline-40801' ? cluster : null;
+  switch (cluster) {
     case 'bot':
       return {
         iconKind: null,
@@ -191,8 +210,8 @@ function resolveOfflineFallback(
         menuLabel: '机器人',
         platformLabel: '机器人',
         versionLabel: null,
-        originLabel: '根据本地消息特征推断',
-        matchKind: 'offline-40801',
+        originLabel,
+        matchKind: sourceKind,
         fromInstId: null,
         fromAppId,
         offlineCluster,
@@ -204,8 +223,8 @@ function resolveOfflineFallback(
         menuLabel: 'Android',
         platformLabel: 'Android 主线特征',
         versionLabel: null,
-        originLabel: '根据本地消息特征推断',
-        matchKind: 'offline-40801',
+        originLabel,
+        matchKind: sourceKind,
         fromInstId: null,
         fromAppId,
         offlineCluster,
@@ -217,8 +236,8 @@ function resolveOfflineFallback(
         menuLabel: 'iOS / iPad',
         platformLabel: 'iOS / iPad 特征',
         versionLabel: null,
-        originLabel: '根据本地消息特征推断',
-        matchKind: 'offline-40801',
+        originLabel,
+        matchKind: sourceKind,
         fromInstId: null,
         fromAppId,
         offlineCluster,
@@ -230,8 +249,8 @@ function resolveOfflineFallback(
         menuLabel: '桌面端',
         platformLabel: '桌面端特征',
         versionLabel: null,
-        originLabel: '根据本地消息特征推断',
-        matchKind: 'offline-40801',
+        originLabel,
+        matchKind: sourceKind,
         fromInstId: null,
         fromAppId,
         offlineCluster,
@@ -240,7 +259,7 @@ function resolveOfflineFallback(
 }
 
 /**
- * 将实时捕获的 `(fromAppId, fromInstId)` 与可选的本地 `40801` 参考端簇解析为展示信息。
+ * 将实时捕获的 `(fromAppId, fromInstId, liveCluster)` 与可选的本地 `40801` 参考端簇解析为展示信息。
  * 不向主展示与常规菜单暴露内部规则名、层号或置信度术语。
  */
 export function resolveDeviceSourcePresentation(
@@ -248,13 +267,25 @@ export function resolveDeviceSourcePresentation(
   catalog: QqClientBuildCatalog = bundledQqClientBuildCatalog,
   overrides?: Readonly<Record<string, MessageDeviceOverride>> | null,
   offlineCluster?: OfflineClientClusterKind | null,
+  options?: ResolveDeviceSourceOptions,
 ): DeviceSourcePresentation | null {
   const fromAppId = normalizePositiveInt(source?.fromAppId) ?? null;
   const fromInstIdNum = normalizePositiveInt(source?.fromInstId);
   const fromInstId = fromInstIdNum ? String(fromInstIdNum) : null;
+  const suppressAndroidCluster = Boolean(options?.isSentFromWeq);
+  const usableLiveCluster =
+    source?.liveCluster && !(suppressAndroidCluster && source.liveCluster === 'android-main')
+      ? source.liveCluster
+      : null;
+  const usableOfflineCluster =
+    offlineCluster && !(suppressAndroidCluster && offlineCluster === 'android-main')
+      ? offlineCluster
+      : null;
 
-  if (!fromAppId && !fromInstId) {
-    return offlineCluster ? resolveOfflineFallback(offlineCluster, null) : null;
+  if (!fromAppId && !fromInstId && !usableLiveCluster) {
+    return usableOfflineCluster
+      ? resolveClusterFallback(usableOfflineCluster, null, 'offline-40801')
+      : null;
   }
 
   if (fromAppId === 3091) {
@@ -308,7 +339,7 @@ export function resolveDeviceSourcePresentation(
     };
   }
 
-  if (fromAppId === 1001 || (fromAppId === null && auto && auto.matchKind !== 'unknown')) {
+  if (fromAppId === 1001 || (auto && auto.matchKind !== 'unknown')) {
     if (auto?.matchKind === 'verified') {
       const b = auto.build;
       const version = formatBuildVersion(b);
@@ -348,9 +379,12 @@ export function resolveDeviceSourcePresentation(
     }
   }
 
-  // 私聊 msgType=166 通常仅携带 from_appid=1001 而缺省 from_instid，此时允许回落本地 40801 端簇。
-  if (!fromInstId && offlineCluster) {
-    return resolveOfflineFallback(offlineCluster, fromAppId);
+  // 私聊 msgType=166 通常仅携带 from_appid=1001 而缺省 from_instid，优先回落实时特征端簇，再回落本地 40801。
+  if (!fromInstId && usableLiveCluster) {
+    return resolveClusterFallback(usableLiveCluster, fromAppId, 'live-flags');
+  }
+  if (!fromInstId && usableOfflineCluster) {
+    return resolveClusterFallback(usableOfflineCluster, fromAppId, 'offline-40801');
   }
 
   if (fromInstId) {

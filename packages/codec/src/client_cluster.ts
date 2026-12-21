@@ -14,6 +14,17 @@ export interface OfflineClientClusterHint {
   note: string;
   botType?: 1 | 2;
   scope: OfflineClientClusterScope;
+  /** 命中的样本范围说明（区分收到 / 本机 / 他端，以及纯文本 / 引用回复）。 */
+  sampleLabel: string;
+}
+
+export interface LiveWireClientClusterHint {
+  /** 根据实时 `generalFlags(37)` 与 `elemTags` 推断出的粗略端簇；未命中为 null。 */
+  cluster: OfflineClientClusterKind | null;
+  /** 按线包原序提取的元素 tag 号（如 `[1, 9, 37]`），供排障与详情页展示。 */
+  elemTags: number[];
+  /** 推断依据摘要（仅存在 cluster 时非空）。 */
+  basis: string | null;
 }
 
 export interface Merged40801Fields {
@@ -31,11 +42,53 @@ const CLUSTER_NOTE_C2C =
   '根据本地私聊纯文本的特征字段推断，不区分 iPhone 与 iPad；若实时记录已捕获具体构建号，以实时记录为准。';
 const CLUSTER_NOTE_GROUP =
   '根据本地群聊纯文本或引用回复合并后的特征字段推断，不区分具体桌面系统或 iPhone / iPad；若实时记录已捕获具体构建号，以实时记录为准。';
+const WEQBOT_CLUSTER_A_NOTE =
+  '当前消息属本账号其他端发出；若由 WeQ/WeqBot 发出，默认发包骨架与 Android 特征重合，仅供参考。';
 const ORIGIN_LABEL = '根据本地消息特征推断';
 const ANDROID_C2C_EXTRA_TAGS = [41519, 41520, 41521, 41522, 41523, 41524, 41525, 41532] as const;
 const GROUP_DEVICE_HINT_TAGS = [
   41519, 41520, 41522, 41523, 41524, 41525, 41531, 41533, 41535,
 ] as const;
+const LIVE_ELEM_KEY_TO_TAG: Readonly<Record<string, number>> = {
+  text: 1,
+  face: 2,
+  onlineImage: 3,
+  notOnlineImage: 4,
+  transElem: 5,
+  marketFace: 6,
+  customFace: 8,
+  bubble: 9,
+  richMsg: 12,
+  groupFile: 13,
+  extraInfo: 16,
+  videoFile: 19,
+  wallet: 24,
+  generalFlags: 37,
+  replyElement: 45,
+  lightApp: 51,
+  commonElem: 53,
+};
+const LIVE_PLAIN_TEXT_ALLOWED_KEYS = new Set(['text', 'bubble', 'generalFlags']);
+
+function formatSampleLabel(
+  scope: OfflineClientClusterScope,
+  sendType: number | null,
+  isGroupReply: boolean,
+): string {
+  const dirLabel = sendType === 1 ? '本机发出' : sendType === 2 ? '本账号他端发出' : '收到';
+  const scopeLabel = scope === 'c2c' ? '私聊' : '群聊';
+  const typeLabel = isGroupReply ? '引用回复' : '纯文本';
+  return `${scopeLabel}${dirLabel}${typeLabel}`;
+}
+
+function hasDefinedField(obj: unknown, key: string): boolean {
+  return (
+    obj !== null &&
+    typeof obj === 'object' &&
+    Object.hasOwn(obj, key) &&
+    (obj as Record<string, unknown>)[key] !== undefined
+  );
+}
 
 function readVarint(bytes: Uint8Array, offset: number): { value: bigint; next: number } | null {
   let result = 0n;
@@ -178,7 +231,8 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
  *
  * 规则与实测口径：
  * - 先判 `52346.29101` 机器人（1=第三方机器人，2=小Q）；
- * - 仅限收到的消息（`40013=0`），排除本机/他端发送（含 WeqBot 硬编码 Android 骨架）；
+ * - 覆盖收到（`40013=0`）、本机发出（`40013=1`）与本账号其他端发出（`40013=2`），排除本地灰条（`3`）与转发副本（`4/5`）；
+ *   其中 `40013=2` 命中簇 A 时附带 WeqBot 默认发包骨架重合提醒（展示层对已知 `sentFromWeq/localSent` 会抑制簇 A 推断）；
  * - 私聊（`c2c`）：限 `40011/40012 = 2/1` 纯文本；
  * - 群聊（`group`）：合并全部重复 `40801` 分项后限 `2/1` 纯文本与 `9/33` 引用回复，
  *   用 `41521` 区分 A 与 C（不使用 `41532`），`!41511 && !41512 && !41521` 且存在设备分项判 B。
@@ -204,10 +258,11 @@ export function inferOfflineClientClusterFromBlob(
       basis: `40801.52346.29101=${botType}`,
       note: '来自本地消息的机器人扩展字段。',
       scope,
+      sampleLabel: scope === 'c2c' ? '私聊机器人扩展字段' : '群聊机器人扩展字段',
     };
   }
 
-  if (sendType !== 0) return null;
+  if (sendType !== 0 && sendType !== 1 && sendType !== 2) return null;
 
   const isPlainText = msgType === 2 && subType === 1;
   const isGroupReply = msgType === 9 && subType === 33;
@@ -216,7 +271,9 @@ export function inferOfflineClientClusterFromBlob(
   const has41511 = tags.has(41511);
   const has41512 = tags.has(41512);
   const has41521 = tags.has(41521);
-  const note = scope === 'c2c' ? CLUSTER_NOTE_C2C : CLUSTER_NOTE_GROUP;
+  const baseNote = scope === 'c2c' ? CLUSTER_NOTE_C2C : CLUSTER_NOTE_GROUP;
+  const androidNote = sendType === 2 ? `${baseNote}${WEQBOT_CLUSTER_A_NOTE}` : baseNote;
+  const sampleLabel = formatSampleLabel(scope, sendType, !isPlainText && isGroupReply);
 
   if (scope === 'c2c') {
     const presentExtra = ANDROID_C2C_EXTRA_TAGS.filter((tag) => tags.has(tag));
@@ -227,8 +284,9 @@ export function inferOfflineClientClusterFromBlob(
         label: 'Android 主线特征',
         originLabel: ORIGIN_LABEL,
         basis: `含 41511, 41512, ${presentExtra.join(', ')}`,
-        note,
+        note: androidNote,
         scope,
+        sampleLabel,
       };
     }
     if (has41511 && has41512 && presentExtra.length === 0) {
@@ -238,8 +296,9 @@ export function inferOfflineClientClusterFromBlob(
         label: 'iOS / iPad 特征',
         originLabel: ORIGIN_LABEL,
         basis: '含 41511, 41512，缺 41519..41525 与 41532',
-        note,
+        note: baseNote,
         scope,
+        sampleLabel,
       };
     }
     if (has41511 && !has41512 && presentExtra.length === 0) {
@@ -249,8 +308,9 @@ export function inferOfflineClientClusterFromBlob(
         label: '桌面端特征',
         originLabel: ORIGIN_LABEL,
         basis: '仅含 41511，缺 41512 与移动端扩展键',
-        note,
+        note: baseNote,
         scope,
+        sampleLabel,
       };
     }
     return null;
@@ -263,8 +323,9 @@ export function inferOfflineClientClusterFromBlob(
       label: 'Android 主线特征',
       originLabel: ORIGIN_LABEL,
       basis: '合并分项含 41521',
-      note,
+      note: androidNote,
       scope,
+      sampleLabel,
     };
   }
   if (has41511 && has41512) {
@@ -274,8 +335,9 @@ export function inferOfflineClientClusterFromBlob(
       label: 'iOS / iPad 特征',
       originLabel: ORIGIN_LABEL,
       basis: '合并分项含 41511, 41512，缺 41521',
-      note,
+      note: baseNote,
       scope,
+      sampleLabel,
     };
   }
   const hasGroupDeviceEntry =
@@ -287,11 +349,102 @@ export function inferOfflineClientClusterFromBlob(
       label: '桌面端特征',
       originLabel: ORIGIN_LABEL,
       basis: '合并分项缺 41511, 41512, 41521',
-      note,
+      note: baseNote,
       scope,
+      sampleLabel,
     };
   }
   return null;
+}
+
+/**
+ * 从实时 `MsgPush` 的 `richText.elems` 提取元素顺序并用 `generalFlags(37)` 推断参考端簇。
+ *
+ * 依据 2026-12-22 私聊 `msgType=166` 实测（含 `commonElem(53)` 保留 `41/55`）：
+ * - 簇 A（Android）：`generalFlags.19` 含 `41` 或 `55`（群聊仅采信 `41/55`，避开服务端对桌面端回填的 `51/52/54/56/71/72`）；
+ * - 簇 C（iOS / iPad，私聊）：缺 `41/55/51/52/54/56/71/72` 且含 `16` 与 `19.96`；
+ * - 簇 B（桌面端，私聊）：缺 `41/55/51/52/54/56/71/72`、`16` 与 `19.96`，含 `19` 且元素为纯文本（或 `text(1)` 在 `generalFlags(37)` 之前）。
+ */
+export function inferLiveClientClusterFromElems(
+  scope: OfflineClientClusterScope,
+  elems: readonly Record<string, unknown>[] | null | undefined,
+): LiveWireClientClusterHint {
+  if (!elems?.length) return { cluster: null, elemTags: [], basis: null };
+  const elemTags: number[] = [];
+  let generalFlags: Record<string, unknown> | null = null;
+  let onlyPlainTextElems = true;
+  for (const elem of elems) {
+    if (!elem || typeof elem !== 'object') {
+      onlyPlainTextElems = false;
+      continue;
+    }
+    const keys = Object.keys(elem).filter((key) => hasDefinedField(elem, key));
+    if (keys.some((key) => !LIVE_PLAIN_TEXT_ALLOWED_KEYS.has(key))) {
+      onlyPlainTextElems = false;
+    }
+    for (const [key, tag] of Object.entries(LIVE_ELEM_KEY_TO_TAG)) {
+      if (hasDefinedField(elem, key)) {
+        elemTags.push(tag);
+        if (key === 'generalFlags' && !generalFlags) {
+          const gf = elem.generalFlags;
+          if (gf && typeof gf === 'object') generalFlags = gf as Record<string, unknown>;
+        }
+      }
+    }
+  }
+  if (!generalFlags) return { cluster: null, elemTags, basis: null };
+  const font =
+    generalFlags.font && typeof generalFlags.font === 'object'
+      ? (generalFlags.font as Record<string, unknown>)
+      : null;
+  const has41 = hasDefinedField(font, 'flag41');
+  const has55 = hasDefinedField(font, 'flag55');
+  if (has41 || has55) {
+    const present = [has41 ? '41' : '', has55 ? '55' : ''].filter(Boolean).join(', ');
+    return {
+      cluster: 'android-main',
+      elemTags,
+      basis: `generalFlags.19 含 ${present}`,
+    };
+  }
+  if (scope !== 'c2c') return { cluster: null, elemTags, basis: null };
+
+  const hasAndroidFontFlags =
+    hasDefinedField(font, 'flag51') ||
+    hasDefinedField(font, 'flag52') ||
+    hasDefinedField(font, 'flag54') ||
+    hasDefinedField(font, 'fontId1') ||
+    hasDefinedField(font, 'flag71') ||
+    hasDefinedField(font, 'flag72');
+  if (hasAndroidFontFlags) return { cluster: null, elemTags, basis: null };
+
+  const hasFlag16 = hasDefinedField(generalFlags, 'flag16');
+  const hasFlag96 = hasDefinedField(font, 'flag96');
+  if (hasFlag16 && hasFlag96) {
+    return {
+      cluster: 'ios-ipad',
+      elemTags,
+      basis: 'generalFlags 含 16 与 19.96，缺 41/51..72',
+    };
+  }
+
+  const textIndex = elemTags.indexOf(1);
+  const gfIndex = elemTags.indexOf(37);
+  if (
+    !hasFlag16 &&
+    !hasFlag96 &&
+    font &&
+    onlyPlainTextElems &&
+    textIndex >= 0 &&
+    textIndex < gfIndex
+  ) {
+    return {
+      cluster: 'desktop',
+      elemTags,
+      basis: 'elemTags 文本先于 generalFlags，且缺 16、19.96 与 41/51..72',
+    };
+  }
+  return { cluster: null, elemTags, basis: null };
 }
 
 /** 面向消息详情原始列记录（BLOB 或 `{ data: hex }`）的便捷封装。 */

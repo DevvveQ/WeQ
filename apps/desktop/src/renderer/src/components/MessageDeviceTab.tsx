@@ -80,11 +80,13 @@ export function MessageDeviceTab({
   const catalog = dirQuery.data?.catalog ?? bundledQqClientBuildCatalog;
   const overrides = dirQuery.data?.overrides;
   const override = query.data?.override ?? null;
+  const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent);
   const resolved = resolveDeviceSourcePresentation(
     live,
     catalog,
     overrides,
     message.offlineDeviceCluster ?? null,
+    { isSentFromWeq },
   );
   const offline = query.data?.offlineCluster ?? null;
   const subAppId = resolved?.fromInstId ?? null;
@@ -198,52 +200,76 @@ export function MessageDeviceTab({
     <div className="weq-message-device-detail">
       <section className="weq-message-device-section">
         <h3>实时来源记录</h3>
-        {resolved && resolved.matchKind !== 'offline-40801' ? (
+        {(resolved && resolved.matchKind !== 'offline-40801') || live ? (
           <table className="weq-message-detail-table">
             <tbody>
               <tr>
                 <th scope="row">识别结果</th>
                 <td>
-                  <span className="weq-message-device-summary">
-                    {resolved.iconKind ? (
-                      <MessageDeviceIcon
-                        kind={resolved.iconKind}
-                        label={resolved.iconLabel ?? resolved.platformLabel}
-                      />
-                    ) : null}
-                    <span>{resolved.menuLabel ?? resolved.platformLabel}</span>
-                  </span>
+                  {resolved && resolved.matchKind !== 'offline-40801' ? (
+                    <span className="weq-message-device-summary">
+                      {resolved.iconKind ? (
+                        <MessageDeviceIcon
+                          kind={resolved.iconKind}
+                          label={resolved.iconLabel ?? resolved.platformLabel}
+                        />
+                      ) : null}
+                      <span>{resolved.menuLabel ?? resolved.platformLabel}</span>
+                    </span>
+                  ) : (
+                    <span>未据此判定发送端</span>
+                  )}
                 </td>
               </tr>
-              <tr>
-                <th scope="row">来源说明</th>
-                <td>{resolved.originLabel}</td>
-              </tr>
-              <tr>
-                <th scope="row">平台</th>
-                <td>{resolved.platformLabel}</td>
-              </tr>
-              {resolved.versionLabel ? (
-                <tr>
-                  <th scope="row">版本</th>
-                  <td>
-                    <NumericText>{resolved.versionLabel}</NumericText>
-                  </td>
-                </tr>
+              {resolved && resolved.matchKind !== 'offline-40801' ? (
+                <>
+                  <tr>
+                    <th scope="row">来源说明</th>
+                    <td>{resolved.originLabel}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">平台</th>
+                    <td>{resolved.platformLabel}</td>
+                  </tr>
+                  {resolved.versionLabel ? (
+                    <tr>
+                      <th scope="row">版本</th>
+                      <td>
+                        <NumericText>{resolved.versionLabel}</NumericText>
+                      </td>
+                    </tr>
+                  ) : null}
+                </>
               ) : null}
-              {resolved.fromInstId ? (
+              {live?.fromInstId ? (
                 <tr>
                   <th scope="row">原始构建 ID</th>
                   <td>
-                    <span className="weq-number weq-number-inherit">{resolved.fromInstId}</span>
+                    <span className="weq-number weq-number-inherit">{live.fromInstId}</span>
                   </td>
                 </tr>
               ) : null}
-              {resolved.fromAppId ? (
+              {live?.fromAppId ? (
                 <tr>
                   <th scope="row">来源标识（from_appid）</th>
                   <td>
-                    <span className="weq-number weq-number-inherit">{resolved.fromAppId}</span>
+                    <span className="weq-number weq-number-inherit">{live.fromAppId}</span>
+                  </td>
+                </tr>
+              ) : null}
+              {live?.elemTags?.length ? (
+                <tr>
+                  <th scope="row">线包元素顺序</th>
+                  <td>
+                    <NumericText>{`[${live.elemTags.join(', ')}]`}</NumericText>
+                  </td>
+                </tr>
+              ) : null}
+              {live?.clientSeq ? (
+                <tr>
+                  <th scope="row">发送端序号（clientSeq）</th>
+                  <td>
+                    <span className="weq-number weq-number-inherit">{live.clientSeq}</span>
                   </td>
                 </tr>
               ) : null}
@@ -256,7 +282,7 @@ export function MessageDeviceTab({
                   </td>
                 </tr>
               ) : null}
-              {override && autoInfo ? (
+              {resolved && override && autoInfo ? (
                 <tr>
                   <th scope="row">自动匹配原值</th>
                   <td>
@@ -446,7 +472,10 @@ export function MessageDeviceTab({
               </tr>
               <tr>
                 <th scope="row">样本范围</th>
-                <td>{offline.scope === 'c2c' ? '私聊收到纯文本' : '群聊收到纯文本'}</td>
+                <td>
+                  {offline.sampleLabel ??
+                    (offline.scope === 'c2c' ? '私聊纯文本' : '群聊纯文本或引用回复')}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -456,7 +485,7 @@ export function MessageDeviceTab({
 
       {!resolved && !offline ? (
         <p className="weq-message-device-note">
-          当前消息没有可用的实时来源记录，也不满足本地纯文本特征参考条件。
+          当前消息没有可用的实时来源记录，也不满足本地消息特征参考条件。
         </p>
       ) : null}
     </div>

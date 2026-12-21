@@ -245,7 +245,7 @@ import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { withMessageDeviceSources } from '../message_device_sources';
-import { getClientBuildOverrideStore } from '../../message_device_sources';
+import { getClientBuildOverrideStore, toDeviceSourceWire } from '../../message_device_sources';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
 import {
   inferOfflineClientCluster,
@@ -7558,13 +7558,7 @@ export const accountRouter = router({
                 ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq)
                 : null;
             const enriched = deviceSource
-              ? {
-                  ...row,
-                  deviceSource: {
-                    ...(deviceSource.fromAppId ? { fromAppId: deviceSource.fromAppId } : {}),
-                    ...(deviceSource.fromInstId ? { fromInstId: deviceSource.fromInstId } : {}),
-                  },
-                }
+              ? { ...row, deviceSource: toDeviceSourceWire(deviceSource) }
               : row;
             return confirmed?.has(m)
               ? { ...enriched, noticeIdentity: proxyNoticeIdentity(enriched) }
@@ -7577,13 +7571,7 @@ export const accountRouter = router({
                 ? deviceStore.getForMessage('group', row.conv, row.msgSeq)
                 : null;
             const enriched = deviceSource
-              ? {
-                  ...row,
-                  deviceSource: {
-                    ...(deviceSource.fromAppId ? { fromAppId: deviceSource.fromAppId } : {}),
-                    ...(deviceSource.fromInstId ? { fromInstId: deviceSource.fromInstId } : {}),
-                  },
-                }
+              ? { ...row, deviceSource: toDeviceSourceWire(deviceSource) }
               : row;
             return {
               ...enriched,

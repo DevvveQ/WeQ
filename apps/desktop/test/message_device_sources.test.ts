@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -283,7 +284,47 @@ describe('resolveDeviceSourcePresentation', () => {
       matchKind: 'unknown',
     });
 
-    // 无实时构建号（含私聊 166 仅有 from_appid=1001）时回落 40801 参考端簇且单列来源
+    // 无实时构建号（含私聊 166 仅有 from_appid=1001）时优先回落实时特征，再回落 40801 参考端簇
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromAppId: 1001, liveCluster: 'desktop', elemTags: [1, 9, 37], clientSeq: 33018 },
+        undefined,
+        undefined,
+        'ios-ipad',
+      ),
+    ).toMatchObject({
+      iconKind: 'desktop',
+      menuLabel: '桌面端',
+      originLabel: '根据实时消息特征推断',
+      matchKind: 'live-flags',
+      offlineCluster: null,
+    });
+    // 已知 WeQ 本端发出时，抑制易与 WeqBot 骨架重合的 Android 特征推断，但保留真实构建号与非簇 A 端
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromAppId: 1001, liveCluster: 'android-main' },
+        undefined,
+        undefined,
+        'android-main',
+        { isSentFromWeq: true },
+      ),
+    ).toBeNull();
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromAppId: 1001, fromInstId: 537391628, liveCluster: 'android-main' },
+        undefined,
+        undefined,
+        'android-main',
+        { isSentFromWeq: true },
+      ),
+    ).toMatchObject({ iconKind: 'windows', matchKind: 'verified' });
+    // 未收录 fromAppId（如 3214）配已知构建号时仍按构建表识别
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 3214, fromInstId: 537402558 }),
+    ).toMatchObject({
+      iconKind: 'android',
+      matchKind: 'inferred',
+    });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001 }, undefined, undefined, 'ios-ipad'),
     ).toMatchObject({
@@ -299,6 +340,87 @@ describe('resolveDeviceSourcePresentation', () => {
       originLabel: '根据本地消息特征推断',
       matchKind: 'offline-40801',
     });
+  });
+
+  it('旧版 message-device-sources.sqlite 自动补列并兼容 liveCluster / elemTags / clientSeq 读写与汇总', () => {
+    const dir = makeTempDir();
+    const dbPath = join(dir, 'legacy-device-sources.sqlite');
+    const req = createRequire(import.meta.url);
+    const { DatabaseSync } = req('node:sqlite') as typeof import('node:sqlite');
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`CREATE TABLE message_device_sources (
+      kind TEXT NOT NULL,
+      conv TEXT NOT NULL,
+      msg_seq TEXT NOT NULL,
+      msg_random TEXT NOT NULL DEFAULT '',
+      from_app_id INTEGER,
+      from_inst_id INTEGER,
+      captured_at INTEGER NOT NULL,
+      PRIMARY KEY (kind, conv, msg_seq)
+    );
+    INSERT INTO message_device_sources VALUES ('c2c', 'u_peer', '10', '', 1001, NULL, 1766330000000);`);
+    legacy.close();
+
+    const store = new MessageDeviceSourceStore(dbPath);
+    try {
+      expect(store.getForMessage('c2c', 'u_peer', '10')).toEqual({
+        fromAppId: 1001,
+        capturedAt: 1766330000_000,
+      });
+      store.recordBatch([
+        {
+          kind: 'c2c',
+          conv: 'u_peer',
+          msgSeq: '11',
+          fromAppId: 1001,
+          liveCluster: 'desktop',
+          elemTags: [1, 9, 37],
+          clientSeq: 33018,
+          capturedAt: 1766330001_000,
+        },
+        {
+          kind: 'c2c',
+          conv: 'u_peer',
+          msgSeq: '12',
+          fromAppId: 1001,
+          liveCluster: 'android-main',
+          elemTags: [37, 9, 1],
+          isSelf: true,
+          capturedAt: 1766330002_000,
+        },
+      ]);
+      // 延时重复写入不应把 captured_at 往前挪到新时间窗
+      store.recordBatch([
+        {
+          kind: 'c2c',
+          conv: 'u_peer',
+          msgSeq: '11',
+          fromAppId: 1001,
+          liveCluster: 'desktop',
+          capturedAt: 1766339999_000,
+        },
+      ]);
+      expect(store.getForMessage('c2c', 'u_peer', '11')).toEqual({
+        fromAppId: 1001,
+        liveCluster: 'desktop',
+        elemTags: [1, 9, 37],
+        clientSeq: 33018,
+        capturedAt: 1766330001_000,
+      });
+      const summary = summarizeLiveDevicesForReport(
+        store,
+        bundledQqClientBuildCatalog,
+        {},
+        1766329000,
+        1766331000,
+      );
+      expect(summary?.total).toBe(1);
+      expect(summary?.platforms).toEqual([
+        { kind: 'desktop', label: '桌面端特征', count: 1, share: 1 },
+      ]);
+    } finally {
+      store.dispose();
+    }
   });
 });
 

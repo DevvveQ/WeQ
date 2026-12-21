@@ -208,6 +208,25 @@ describe('QQ 发送端构建表', () => {
       matchKind: 'inferred',
       inferred: { platform: 'android', versions: ['9.3.85.43200'] },
     });
+    // 未收录 fromAppId（如实见 3214）或缺失 fromAppId 时，仍应识别 L1 / L2 已知构建号
+    expect(
+      classifyQqMessageSource(undefined, 537402558, bundledQqClientBuildCatalog, {
+        allowInference: true,
+      }),
+    ).toMatchObject({
+      kind: 'human',
+      matchKind: 'inferred',
+      inferred: { platform: 'android', versions: ['9.3.85.43200'] },
+    });
+    expect(
+      classifyQqMessageSource(3214, 537402558, bundledQqClientBuildCatalog, {
+        allowInference: true,
+      }),
+    ).toMatchObject({
+      kind: 'human',
+      matchKind: 'inferred',
+      inferred: { platform: 'android', versions: ['9.3.85.43200'] },
+    });
   });
 
   it('公开上游共享解析器：识别 TIM 4.x、Mips64、版本折叠并纠偏 t.me 错标', async () => {

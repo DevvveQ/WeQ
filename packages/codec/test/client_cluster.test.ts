@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  inferLiveClientClusterFromElems,
   inferOfflineClientCluster,
   inferOfflineClientClusterFromBlob,
   parse40801MergedFields,
@@ -34,7 +35,7 @@ function hex(bytes: Uint8Array): string {
 }
 
 describe('40801 离线端簇推断（合并重复分项）', () => {
-  it('私聊 2/1 收到纯文本正确区分 Android / iOS·iPad / 桌面端并排除本人发送与非文本', () => {
+  it('私聊 2/1 纯文本覆盖收到与本人发出（40013=0/1/2），排除转发/灰条与非文本', () => {
     const android = wrap40801([
       ...fieldVarint(41511, 0),
       ...fieldVarint(41512, 0),
@@ -48,21 +49,48 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       kind: 'android-main',
       shortLabel: 'Android',
       originLabel: '根据本地消息特征推断',
+      sampleLabel: '私聊收到纯文本',
     });
     expect(inferOfflineClientClusterFromBlob('c2c', ios, 2, 1, 0)).toMatchObject({
       kind: 'ios-ipad',
       shortLabel: 'iOS / iPad',
       originLabel: '根据本地消息特征推断',
+      sampleLabel: '私聊收到纯文本',
     });
     expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 1, 0)).toMatchObject({
       kind: 'desktop',
       shortLabel: '桌面端',
       originLabel: '根据本地消息特征推断',
+      sampleLabel: '私聊收到纯文本',
     });
 
-    // 本人发送（40013=1/2）与非纯文本（2/2 图片、9/33 引用）不用于私聊端簇推断
-    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 1)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 2)).toBeNull();
+    // 本机发送（40013=1）与本账号他端发送（40013=2）纳入识别；40013=2 命中簇 A 时附带 WeqBot 提醒
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 1)).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊本机发出纯文本',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 1)?.note).not.toContain(
+      'WeqBot',
+    );
+    const otherDeviceAndroid = inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 2);
+    expect(otherDeviceAndroid).toMatchObject({
+      kind: 'android-main',
+      sampleLabel: '私聊本账号他端发出纯文本',
+    });
+    expect(otherDeviceAndroid?.note).toContain('WeqBot');
+    expect(inferOfflineClientClusterFromBlob('c2c', ios, 2, 1, 2)).toMatchObject({
+      kind: 'ios-ipad',
+      sampleLabel: '私聊本账号他端发出纯文本',
+    });
+    expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 1, 2)).toMatchObject({
+      kind: 'desktop',
+      sampleLabel: '私聊本账号他端发出纯文本',
+    });
+
+    // 本地灰条（3）、自己转发（4/5）与私聊非纯文本（2/2 图片、9/33 引用）不用于私聊端簇推断
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 3)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 4)).toBeNull();
+    expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 1, 5)).toBeNull();
     expect(inferOfflineClientClusterFromBlob('c2c', android, 2, 2, 0)).toBeNull();
     expect(inferOfflineClientClusterFromBlob('c2c', android, 9, 33, 0)).toBeNull();
   });
@@ -142,6 +170,102 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       kind: 'bot',
       botType: 2,
       shortLabel: '小Q',
+    });
+  });
+
+  it('实时 generalFlags + elemTags 区分私聊三端（含 commonElem），群聊避开服务端回填干扰', () => {
+    const androidText = [
+      {
+        generalFlags: {
+          bubbleDiyTextId: 0,
+          flag16: 0,
+          widgetId: 0,
+          font: {
+            flag41: 0,
+            flag51: 0,
+            flag52: 0,
+            flag54: 0,
+            flag55: 0,
+            fontId1: 0,
+            flag71: 0,
+            flag72: 0,
+            flag96: 0,
+          },
+        },
+      },
+      { bubble: { id: 0 } },
+      { text: { str: 'hi' } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', androidText)).toEqual({
+      cluster: 'android-main',
+      elemTags: [37, 9, 1],
+      basis: 'generalFlags.19 含 41, 55',
+    });
+
+    const androidCommonElem = [
+      { generalFlags: { flag16: 0, font: { flag41: 0, flag55: 0 } } },
+      { bubble: { id: 0 } },
+      { commonElem: { serviceType: 48 } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', androidCommonElem)).toMatchObject({
+      cluster: 'android-main',
+      elemTags: [37, 9, 53],
+    });
+
+    const iosText = [
+      { generalFlags: { bubbleDiyTextId: 0, flag16: 0, widgetId: 0, font: { flag96: 0 } } },
+      { bubble: { id: 0 } },
+      { text: { str: 'hi' } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', iosText)).toMatchObject({
+      cluster: 'ios-ipad',
+      elemTags: [37, 9, 1],
+    });
+
+    const desktopText = [
+      { text: { str: 'hi' } },
+      { bubble: { id: 0 } },
+      { generalFlags: { bubbleDiyTextId: 0, widgetId: 0, font: { fontId2: 0, flag25: 0 } } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', desktopText)).toMatchObject({
+      cluster: 'desktop',
+      elemTags: [1, 9, 37],
+    });
+
+    // 非纯文本（含 commonElem 或 face 等额外元素）缺 41/55/16/96 时不猜测桌面端，仍保留 elemTags 供排障
+    const unknownImage = [
+      { commonElem: { serviceType: 48 } },
+      { generalFlags: { bubbleDiyTextId: 0, font: { fontId2: 0 } } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', unknownImage)).toEqual({
+      cluster: null,
+      elemTags: [53, 37],
+      basis: null,
+    });
+    const textWithFace = [
+      { text: { str: 'hi' } },
+      { face: { index: 1 } },
+      { generalFlags: { bubbleDiyTextId: 0, font: { fontId2: 0 } } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', textWithFace)).toEqual({
+      cluster: null,
+      elemTags: [1, 2, 37],
+      basis: null,
+    });
+
+    // 群聊服务端回填 51/52/54/56/71/72 但缺 41/55 时不可误判 Android
+    const groupMacBackfill = [
+      {
+        generalFlags: {
+          font: { flag51: 0, flag52: 16, flag54: 0, fontId1: 0, flag71: 0, flag72: 1 },
+        },
+      },
+      { text: { str: 'hi' } },
+    ];
+    expect(inferLiveClientClusterFromElems('group', groupMacBackfill)).toEqual({
+      cluster: null,
+      elemTags: [37, 1],
+      basis: null,
     });
   });
 });

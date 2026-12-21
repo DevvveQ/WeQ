@@ -14,7 +14,42 @@ import {
   type MessageDeviceOverride,
   type MessageDeviceSourceRecord,
   type MessageDeviceSourceWire,
+  type OfflineClientClusterKind,
 } from '../shared/message_device_source';
+
+const VALID_LIVE_CLUSTERS = new Set<OfflineClientClusterKind>([
+  'android-main',
+  'ios-ipad',
+  'desktop',
+  'bot',
+]);
+
+function parseLiveCluster(value: string | null | undefined): OfflineClientClusterKind | undefined {
+  return value && VALID_LIVE_CLUSTERS.has(value as OfflineClientClusterKind)
+    ? (value as OfflineClientClusterKind)
+    : undefined;
+}
+
+function parseElemTags(value: string | null | undefined): number[] | undefined {
+  if (!value) return undefined;
+  const tags = value
+    .split(',')
+    .map((part) => Number(part))
+    .filter((tag) => Number.isSafeInteger(tag) && tag > 0);
+  return tags.length ? tags : undefined;
+}
+
+export function toDeviceSourceWire(
+  record: MessageDeviceSourceWire | MessageDeviceSourceRecord,
+): MessageDeviceSourceWire {
+  return {
+    ...(record.fromAppId ? { fromAppId: record.fromAppId } : {}),
+    ...(record.fromInstId ? { fromInstId: record.fromInstId } : {}),
+    ...(record.liveCluster ? { liveCluster: record.liveCluster } : {}),
+    ...(record.elemTags?.length ? { elemTags: record.elemTags } : {}),
+    ...(record.clientSeq ? { clientSeq: record.clientSeq } : {}),
+  };
+}
 
 const requireHere = createRequire(import.meta.url);
 const LOOKUP_CHUNK_SIZE = 400;
@@ -26,12 +61,19 @@ export interface LiveDeviceSourceInput {
   msgRandom?: string;
   fromAppId?: number;
   fromInstId?: number;
+  liveCluster?: OfflineClientClusterKind;
+  elemTags?: number[];
+  clientSeq?: number;
+  /** 标记本账号自己发出（含他端与 WeQ 回推）；汇总年度报告时避免把 WeqBot 簇 A 计入好友/真实端分布。 */
+  isSelf?: boolean;
   capturedAt: number;
 }
 
 export interface LiveDeviceSourceCountRow {
   fromAppId: number | null;
   fromInstId: number | null;
+  liveCluster: OfflineClientClusterKind | null;
+  isSelf: boolean;
   count: number;
 }
 
@@ -64,11 +106,33 @@ export class MessageDeviceSourceStore {
           msg_random TEXT NOT NULL DEFAULT '',
           from_app_id INTEGER,
           from_inst_id INTEGER,
+          live_cluster TEXT,
+          elem_tags TEXT,
+          client_seq INTEGER,
+          is_self INTEGER NOT NULL DEFAULT 0,
           captured_at INTEGER NOT NULL,
           PRIMARY KEY (kind, conv, msg_seq)
         );
         CREATE INDEX IF NOT EXISTS idx_device_sources_captured_at
           ON message_device_sources(captured_at);`);
+      // 旧库按需幂等补列，保留既有实时构建号记录。
+      const columns = new Set(
+        (
+          db.prepare('PRAGMA table_info(message_device_sources)').all() as Array<{ name: string }>
+        ).map((col) => col.name),
+      );
+      if (!columns.has('live_cluster')) {
+        db.exec('ALTER TABLE message_device_sources ADD COLUMN live_cluster TEXT');
+      }
+      if (!columns.has('elem_tags')) {
+        db.exec('ALTER TABLE message_device_sources ADD COLUMN elem_tags TEXT');
+      }
+      if (!columns.has('client_seq')) {
+        db.exec('ALTER TABLE message_device_sources ADD COLUMN client_seq INTEGER');
+      }
+      if (!columns.has('is_self')) {
+        db.exec('ALTER TABLE message_device_sources ADD COLUMN is_self INTEGER NOT NULL DEFAULT 0');
+      }
       this.db = db;
       return db;
     } catch (error) {
@@ -81,12 +145,18 @@ export class MessageDeviceSourceStore {
     const valid = entries.flatMap((entry) => {
       const fromAppId = normalizePositiveInt(entry.fromAppId) ?? null;
       const fromInstId = normalizePositiveInt(entry.fromInstId) ?? null;
+      const liveCluster = parseLiveCluster(entry.liveCluster) ?? null;
+      const elemTags = entry.elemTags?.length
+        ? entry.elemTags.filter((tag) => Number.isSafeInteger(tag) && tag > 0).join(',')
+        : null;
+      const clientSeq = normalizePositiveInt(entry.clientSeq) ?? null;
+      const isSelf = entry.isSelf ? 1 : 0;
       if (
         !entry.conv ||
         !entry.msgSeq ||
         !/^\d{1,20}$/.test(entry.msgSeq) ||
         entry.msgSeq === '0' ||
-        (fromAppId === null && fromInstId === null)
+        (fromAppId === null && fromInstId === null && liveCluster === null && elemTags === null)
       )
         return [];
       return [
@@ -97,6 +167,10 @@ export class MessageDeviceSourceStore {
           msgRandom: entry.msgRandom && entry.msgRandom !== '0' ? entry.msgRandom : '',
           fromAppId,
           fromInstId,
+          liveCluster,
+          elemTags: elemTags || null,
+          clientSeq,
+          isSelf,
           capturedAt:
             Number.isSafeInteger(entry.capturedAt) && entry.capturedAt > 0
               ? entry.capturedAt
@@ -109,13 +183,17 @@ export class MessageDeviceSourceStore {
     const db = this.open();
     const insert = db.prepare(
       `INSERT INTO message_device_sources (
-        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, captured_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, captured_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(kind, conv, msg_seq) DO UPDATE SET
         msg_random = CASE WHEN excluded.msg_random != '' THEN excluded.msg_random ELSE message_device_sources.msg_random END,
         from_app_id = COALESCE(excluded.from_app_id, message_device_sources.from_app_id),
         from_inst_id = COALESCE(excluded.from_inst_id, message_device_sources.from_inst_id),
-        captured_at = excluded.captured_at`,
+        live_cluster = COALESCE(excluded.live_cluster, message_device_sources.live_cluster),
+        elem_tags = COALESCE(excluded.elem_tags, message_device_sources.elem_tags),
+        client_seq = COALESCE(excluded.client_seq, message_device_sources.client_seq),
+        is_self = MAX(message_device_sources.is_self, excluded.is_self),
+        captured_at = MIN(message_device_sources.captured_at, excluded.captured_at)`,
     );
     db.exec('BEGIN');
     try {
@@ -127,6 +205,10 @@ export class MessageDeviceSourceStore {
           row.msgRandom,
           row.fromAppId,
           row.fromInstId,
+          row.liveCluster,
+          row.elemTags,
+          row.clientSeq,
+          row.isSelf,
           row.capturedAt,
         );
       }
@@ -154,7 +236,7 @@ export class MessageDeviceSourceStore {
       const placeholders = chunk.map(() => '?').join(',');
       const rows = db
         .prepare(
-          `SELECT msg_seq, from_app_id, from_inst_id
+          `SELECT msg_seq, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq
            FROM message_device_sources
            WHERE kind = ? AND conv = ? AND msg_seq IN (${placeholders})`,
         )
@@ -162,12 +244,22 @@ export class MessageDeviceSourceStore {
         msg_seq: string;
         from_app_id: number | null;
         from_inst_id: number | null;
+        live_cluster: string | null;
+        elem_tags: string | null;
+        client_seq: number | null;
       }>;
       for (const row of rows) {
         const source: MessageDeviceSourceWire = {};
         if (row.from_app_id && row.from_app_id > 0) source.fromAppId = row.from_app_id;
         if (row.from_inst_id && row.from_inst_id > 0) source.fromInstId = row.from_inst_id;
-        if (source.fromAppId || source.fromInstId) out.set(row.msg_seq, source);
+        const liveCluster = parseLiveCluster(row.live_cluster);
+        if (liveCluster) source.liveCluster = liveCluster;
+        const elemTags = parseElemTags(row.elem_tags);
+        if (elemTags) source.elemTags = elemTags;
+        if (row.client_seq && row.client_seq > 0) source.clientSeq = row.client_seq;
+        if (source.fromAppId || source.fromInstId || source.liveCluster || source.elemTags) {
+          out.set(row.msg_seq, source);
+        }
       }
     }
     return out;
@@ -181,18 +273,32 @@ export class MessageDeviceSourceStore {
     if (!this.hasStore() || !conv || !msgSeq || msgSeq === '0') return null;
     const row = this.open()
       .prepare(
-        `SELECT from_app_id, from_inst_id, captured_at
+        `SELECT from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, captured_at
          FROM message_device_sources
          WHERE kind = ? AND conv = ? AND msg_seq = ?`,
       )
       .get(kind, conv, msgSeq) as
-      | { from_app_id: number | null; from_inst_id: number | null; captured_at: number }
+      | {
+          from_app_id: number | null;
+          from_inst_id: number | null;
+          live_cluster: string | null;
+          elem_tags: string | null;
+          client_seq: number | null;
+          captured_at: number;
+        }
       | undefined;
     if (!row) return null;
     const result: MessageDeviceSourceRecord = { capturedAt: row.captured_at };
     if (row.from_app_id && row.from_app_id > 0) result.fromAppId = row.from_app_id;
     if (row.from_inst_id && row.from_inst_id > 0) result.fromInstId = row.from_inst_id;
-    return result.fromAppId || result.fromInstId ? result : null;
+    const liveCluster = parseLiveCluster(row.live_cluster);
+    if (liveCluster) result.liveCluster = liveCluster;
+    const elemTags = parseElemTags(row.elem_tags);
+    if (elemTags) result.elemTags = elemTags;
+    if (row.client_seq && row.client_seq > 0) result.clientSeq = row.client_seq;
+    return result.fromAppId || result.fromInstId || result.liveCluster || result.elemTags
+      ? result
+      : null;
   }
 
   /** 按捕获时间窗（unix 秒，0 表示不限）分组统计实时来源分布，供年度报告复用。 */
@@ -211,19 +317,23 @@ export class MessageDeviceSourceStore {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const rows = this.open()
       .prepare(
-        `SELECT from_app_id, from_inst_id, COUNT(*) AS count
+        `SELECT from_app_id, from_inst_id, live_cluster, is_self, COUNT(*) AS count
          FROM message_device_sources
          ${where}
-         GROUP BY from_app_id, from_inst_id`,
+         GROUP BY from_app_id, from_inst_id, live_cluster, is_self`,
       )
       .all(...params) as Array<{
       from_app_id: number | null;
       from_inst_id: number | null;
+      live_cluster: string | null;
+      is_self: number;
       count: number;
     }>;
     return rows.map((row) => ({
       fromAppId: row.from_app_id && row.from_app_id > 0 ? row.from_app_id : null,
       fromInstId: row.from_inst_id && row.from_inst_id > 0 ? row.from_inst_id : null,
+      liveCluster: parseLiveCluster(row.live_cluster) ?? null,
+      isSelf: Boolean(row.is_self),
       count: Number(row.count ?? 0),
     }));
   }
@@ -386,9 +496,13 @@ export function summarizeLiveDevicesForReport(
       {
         ...(row.fromAppId ? { fromAppId: row.fromAppId } : {}),
         ...(row.fromInstId ? { fromInstId: row.fromInstId } : {}),
+        ...(row.liveCluster ? { liveCluster: row.liveCluster } : {}),
       },
       catalog,
       overrides,
+      null,
+      // 本账号发出且无构建号时跳过簇 A，避免 WeqBot 默认骨架污染年度统计。
+      row.isSelf ? { isSentFromWeq: true } : undefined,
     );
     if (!resolved) continue;
     if (row.fromAppId === 3091) {

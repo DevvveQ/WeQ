@@ -1,47 +1,51 @@
-.message-bubble:has(> .weq-repeat-content > .weq-message-repeat) {
+.message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat) {
   margin-right: 40px;
   max-width: calc(75% - 40px);
 }
 .weq-repeat-content {
   display: contents;
 }
-.weq-repeat-content:has(
-  > :is(.weq-message-repeat, .weq-message-sending, .weq-message-provenance.is-side)
-) {
+.weq-repeat-content:has(> .weq-message-side) {
   position: relative;
   display: grid;
   width: fit-content;
   min-width: 0;
   max-width: 100%;
 }
-.weq-repeat-content > :is(.weq-message-repeat, .weq-message-sending) {
+.weq-message-side {
+  display: contents;
+}
+.weq-message-side > :is(.weq-message-repeat, .weq-message-sending) {
   position: absolute;
-  right: -38px;
+  right: -36px;
   top: 50%;
   transform: translateY(-50%);
-  width: 32px;
-  height: 28px;
+  width: 30px;
+  height: var(--weq-msg-chip-height, 22px);
+  flex-shrink: 0;
 }
 .weq-message-repeat {
   display: grid;
   place-items: center;
   padding: 0;
   border: 1px solid var(--weq-border-strong);
-  border-radius: 4px;
+  border-radius: var(--weq-msg-status-radius, 6px);
   background: var(--weq-bg-surface);
   color: var(--weq-fg-secondary);
-  font: 600 12px / 1 var(--im-font-body, sans-serif);
+  font: 600 11px / 1 var(--im-font-body, sans-serif);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.message-line.mine .message-bubble:has(> .weq-repeat-content > .weq-message-repeat) {
+.message-line.mine
+  .message-bubble:has(> .weq-repeat-content > .weq-message-side > .weq-message-repeat) {
   margin-left: 40px;
   margin-right: 0;
 }
 .message-line.mine .weq-repeat-content {
   justify-items: end;
 }
-.message-line.mine .weq-repeat-content > :is(.weq-message-repeat, .weq-message-sending) {
-  left: -38px;
+.message-line.mine .weq-message-side > :is(.weq-message-repeat, .weq-message-sending) {
+  left: -36px;
   right: auto;
 }
 .weq-message-repeat:hover:not(:disabled) {
@@ -57,6 +61,11 @@
   opacity: 0.5;
 }
 html[data-theme='dark'] .weq-message-repeat {
-  background: var(--weq-bg-surface);
+  background: color-mix(in srgb, var(--weq-bg-surface) 88%, var(--weq-fg-primary));
+  border-color: color-mix(in srgb, var(--weq-fg-primary) 22%, transparent);
   color: var(--weq-fg-primary);
+}
+html[data-theme='dark'] .weq-message-repeat:hover:not(:disabled) {
+  color: var(--weq-accent-effective);
+  border-color: var(--weq-accent-effective);
 }

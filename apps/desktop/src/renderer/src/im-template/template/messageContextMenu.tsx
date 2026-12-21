@@ -161,6 +161,7 @@ export function MessageContextMenu(props: Props) {
           deviceDirectory.catalog,
           deviceDirectory.overrides,
           message.offlineDeviceCluster ?? null,
+          { isSentFromWeq: Boolean(message.sentFromWeq || message.localSent) },
         )
       : null;
   const deviceText = devicePresentation?.menuLabel ?? null;

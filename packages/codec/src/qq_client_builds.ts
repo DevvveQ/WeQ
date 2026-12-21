@@ -559,11 +559,11 @@ export function classifyQqMessageSource(
   const client = lookupQqClientBuild(fromInstId, catalog);
   if (fromAppId === 3091) return { kind: 'bot' as const, client: null };
   if (fromAppId === 1016) return { kind: 'official-account' as const, client: null };
-  if (fromAppId === 1001 || (fromAppId == null && client)) {
-    if (options.allowInference && !client) {
-      const inferred = inferQqClientBuild(fromInstId, catalog);
-      if (inferred)
-        return { kind: 'human' as const, client: null, matchKind: 'inferred' as const, inferred };
+  const inferred =
+    options.allowInference && !client ? inferQqClientBuild(fromInstId, catalog) : null;
+  if (fromAppId === 1001 || client || inferred) {
+    if (inferred) {
+      return { kind: 'human' as const, client: null, matchKind: 'inferred' as const, inferred };
     }
     return {
       kind: 'human' as const,

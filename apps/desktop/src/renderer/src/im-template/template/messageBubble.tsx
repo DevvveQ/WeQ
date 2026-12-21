@@ -38,7 +38,7 @@ import { useMessageIntentSense } from '../../components/intentSense/useMessageIn
 import { useSelfBubble, useSelfPendant } from '../../hooks/useSelfPendant';
 import { useMessageRowDress } from '../../hooks/useMessageRowDress';
 import { isFileCardMessage } from '../../lib/plainBubble';
-import { MessageProvenance } from '../../components/MessageProvenance';
+import { MessageProvenance, MessageSideSlot } from '../../components/MessageProvenance';
 import { MessageExpansion, MessageLayoutChange } from '../../components/MessageExpansion';
 import { OutgoingMessageName } from './outgoingMessageName';
 import '../../styles/message-deletion.css';
@@ -746,6 +746,15 @@ function MessageBubbleBody({
     pendingAction || showRecallTag || showDeletedTag || showQueuedTag || showOptimisticTag,
   );
   const hasSideMetadata = !standaloneMetadata;
+  const sideAction =
+    optimistic === 'sending' ? (
+      <OutgoingSendProgress
+        transferId={message.transferId}
+        outgoingToHost={message.outgoingToHost}
+      />
+    ) : (
+      repeatAction
+    );
   return (
     <div
       ref={lineRef}
@@ -857,21 +866,15 @@ function MessageBubbleBody({
         )}
         <div className="weq-repeat-content">
           {content}
-          {optimistic === 'sending' ? (
-            <OutgoingSendProgress
-              transferId={message.transferId}
-              outgoingToHost={message.outgoingToHost}
-            />
-          ) : (
-            repeatAction
-          )}
           {hasSideMetadata ? (
-            <MessageProvenance
+            <MessageSideSlot
+              action={sideAction}
               message={message}
-              placement="side"
               precision={provenancePrecision}
               animate={outgoingMetadata}
             />
+          ) : sideAction ? (
+            <div className="weq-message-side">{sideAction}</div>
           ) : null}
         </div>
         <MessageExpansion>{textResult}</MessageExpansion>
