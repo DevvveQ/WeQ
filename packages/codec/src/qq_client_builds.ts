@@ -32,6 +32,7 @@ export type QqClientBuildCatalog = {
 export type QqClientBuildInferenceRule =
   | 'android-release-39-slot'
   | 'android-beta-462-step'
+  | 'ios-near-android-11-slot'
   | 'desktop-build-40-slot';
 
 export type QqClientBuildInference = {
@@ -44,6 +45,8 @@ export type QqClientBuildInference = {
   forms?: readonly string[];
   channels?: readonly string[];
   beta?: boolean;
+  /** 启发式跨端模板的置信度（精确同平台模板缺省表示高置信）。 */
+  confidence?: 'high' | 'medium';
   inference: {
     rule: QqClientBuildInferenceRule;
     anchorId: string;
@@ -233,7 +236,8 @@ export function parseQqDecoderBuilds(value: unknown): QqClientBuildCatalog {
  * L2 同批次模板推断（仅以 L1 实包条目为锚点，不链式外推，遇冲突即放弃）：
  * 1. Android 正式版 39 槽渠道块（Pad = Phone + 39，Phone [base, base+38]、Pad [base+39, base+77]）
  * 2. Android 灰度/Beta 固定步长（正式 base - 灰度 base = 462，Pad - Phone = +11）
- * 3. 桌面端 NTQQ 同 build 号 40 槽模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS, +37..+39 Linux）
+ * 3. iOS 候选（Android 正式版前 `[base-1100, base-550]` 且按 11 槽对齐，全表零非 iOS 冲突；-968/-957 标 high，其余标 medium）
+ * 4. 桌面端 NTQQ 同 build 号 40 槽模板（+0 Win x86, +1 Win x64, +13 Win arm64, +25 macOS, +37..+39 Linux）
  */
 export function inferQqClientBuild(
   id: string | number | bigint | null | undefined,
@@ -342,6 +346,32 @@ export function inferQqClientBuild(
           label: '按正式版与灰度版固定步长推断',
         },
       });
+    } else if (
+      target >= base - 1100 &&
+      target <= base - 550 &&
+      (base - target) % 11 === 0 &&
+      !allEntries.some(
+        (row) => row.id >= base - 1100 && row.id <= base - 463 && row.entry.platform !== 'ios',
+      )
+    ) {
+      const offset = target - base;
+      const isStandardPhone = offset === -968;
+      const isStandardPad = offset === -957;
+      candidates.push({
+        platform: 'ios',
+        ...(isStandardPhone ? { forms: ['phone'] } : isStandardPad ? { forms: ['pad'] } : {}),
+        confidence: isStandardPhone || isStandardPad ? 'high' : 'medium',
+        inference: {
+          rule: 'ios-near-android-11-slot',
+          anchorId: String(base),
+          anchorVersion: version,
+          offset,
+          label:
+            isStandardPhone || isStandardPad
+              ? '按同批次 -968/-957 模板推断'
+              : '按 Android 发布前 11 槽区间推断（中高置信候选）',
+        },
+      });
     }
   }
 
@@ -408,7 +438,9 @@ export function inferQqClientBuild(
   const first = candidates[0]!;
   const sameCandidate = (c: QqClientBuildInference) =>
     c.platform === first.platform &&
+    c.confidence === first.confidence &&
     c.inference.rule === first.inference.rule &&
+    c.inference.offset === first.inference.offset &&
     c.buildNumber === first.buildNumber &&
     JSON.stringify(c.versions ?? []) === JSON.stringify(first.versions ?? []) &&
     JSON.stringify(c.forms ?? []) === JSON.stringify(first.forms ?? []);

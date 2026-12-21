@@ -93,12 +93,37 @@ describe('QQ 发送端构建表', () => {
       forms: ['phone'],
       inference: { rule: 'android-release-39-slot', offset: 7, channelSlot: 7 },
     });
-    // 未知簇 C ID 不命中模板；537408668 已实测确认为 iOS 9.3.95.616 手机
+    // 未知簇 C ID 537405222 不在任何推断窗口内；537408668 已实测确认为 iOS 9.3.95.616 手机
     expect(resolveQqClientBuild(537405222)).toEqual({ matchKind: 'unknown', build: null });
     expect(resolveQqClientBuild(537408668)).toMatchObject({
       matchKind: 'verified',
       build: { platform: 'ios', versions: ['9.3.95.616'], forms: ['phone'] },
     });
+
+    // iOS 11 槽区间推断：-968/-957 为高置信，其余 11 倍数落在 [base-1100, base-550] 为中高置信候选
+    expect(inferQqClientBuild(537406179)).toMatchObject({
+      platform: 'ios',
+      forms: ['phone'],
+      confidence: 'high',
+      inference: {
+        rule: 'ios-near-android-11-slot',
+        anchorVersion: '9.3.90.43625',
+        offset: -968,
+      },
+    });
+    expect(inferQqClientBuild(537406179)?.versions).toBeUndefined();
+    expect(inferQqClientBuild(537340728)).toMatchObject({
+      platform: 'ios',
+      forms: ['pad'],
+      confidence: 'high',
+      inference: { rule: 'ios-near-android-11-slot', offset: -957 },
+    });
+    expect(inferQqClientBuild(537305654)).toMatchObject({
+      platform: 'ios',
+      confidence: 'medium',
+      inference: { rule: 'ios-near-android-11-slot', offset: -880 },
+    });
+    expect(inferQqClientBuild(537305654)?.forms).toBeUndefined();
 
     // Android 灰度 462 步长推断（构造仅含正式版的最小目录）
     const releaseOnly = {
