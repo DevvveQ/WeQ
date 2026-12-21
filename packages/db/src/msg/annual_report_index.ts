@@ -5,19 +5,19 @@
  * 年度报告第一页（年度总览）要在「开屏即出」的前提下，把一整个统计口径的
  * 方向计数读出来：
  *
- *   SELECT "40040", COUNT(*) FROM xxx_msg_table
+ *   SELECT COUNT(*) AS n, SUM(CASE WHEN "40013" IN (1, 2, 4, 5) THEN 1 ELSE 0 END) AS sent
+ *     FROM xxx_msg_table
  *    WHERE "40050" >= ? AND "40050" < ?      -- 本地年边界，半开区间
- *    GROUP BY 1
  *
  * 但 QQ 给这两张表建的复合索引**全部以会话键打头**（`(40027,40003)`、
  * `(40027,40058)`…）。报告问的是「全库、某个时间窗」，不带会话键，这些索引
- * 一条都用不上 —— 只能全表扫描，还必须回表把 `40040` 掏出来。表一大第一页就
- * 明显卡：实测 200 万行 / 2GB 时单条查询约 0.9s，而这只是第一页的第一个查询。
+ * 一条都用不上 —— 只能全表扫描，还必须回表把 `40013` 掏出来。
  *
  * ── 这个索引是什么（以及不是什么）──────────────────────────────────────────
- * `(40050, 40040)` 是一个**纯派生覆盖索引**：过滤列（sendTime）与取值列
- * （sentSource）都在索引里，查询退化成一次索引区间扫描，不再碰表本体。实测
- * 同一查询 0.9s → 0.06s（约 15×），索引体积约为表体的 1–2%。
+ * `(40050, 40013)` 是一个**纯派生覆盖索引**：过滤列（sendTime）与发送来源列
+ * （sendType）都在索引里，查询退化成一次索引区间扫描，不再碰表本体。旧版
+ * `(40050, 40040)` 索引（`weq_annual_sendtime_dir_*`）在新索引建好后由 {@link ensure}
+ * 顺序 `DROP`，避免两份 B-tree 并存造成写放大。
  *
  * 注意这和搜索功能的 FTS 索引**不是一回事**，别混：那个的本质是「内容副本 +
  * 倒排」，要先把库解密出来、再灌一份拍平文本，还得靠水位线增量同步 —— 所以
@@ -58,13 +58,21 @@ import { QqDb } from '../qq_db';
  * ⚠️ 索引名在 SQLite 里是**整库唯一**的（index 属于库、不属于表），所以两张表
  *    必须用不同的名字 —— 否则第二条 `IF NOT EXISTS` 会被静默跳过。
  */
-const ANNUAL_INDEXES: ReadonlyArray<{ name: string; table: string }> = [
-  { name: 'weq_annual_sendtime_dir_group', table: 'group_msg_table' },
-  { name: 'weq_annual_sendtime_dir_c2c', table: 'c2c_msg_table' },
+const ANNUAL_INDEXES: ReadonlyArray<{ name: string; table: string; legacyName: string }> = [
+  {
+    name: 'weq_annual_sendtime_src_group',
+    table: 'group_msg_table',
+    legacyName: 'weq_annual_sendtime_dir_group',
+  },
+  {
+    name: 'weq_annual_sendtime_src_c2c',
+    table: 'c2c_msg_table',
+    legacyName: 'weq_annual_sendtime_dir_c2c',
+  },
 ];
 
-/** 过滤列（sendTime）在前、取值列（sentSource）在后 —— 两者都留在索引里。 */
-const INDEX_COLUMNS = '"40050","40040"';
+/** 过滤列（sendTime）在前、发送来源列（sendType）在后 —— 两者都留在索引里。 */
+const INDEX_COLUMNS = '"40050","40013"';
 
 export interface AnnualReportIndexInfo {
   name: string;
@@ -81,7 +89,7 @@ export class AnnualReportIndexDb {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
   }
 
-  /** 当前库里实际存在的年度报告索引。 */
+  /** 当前库里实际存在的现行年度报告索引。 */
   async status(): Promise<AnnualReportIndexInfo[]> {
     const placeholders = ANNUAL_INDEXES.map(() => '?').join(',');
     const rows = await this.qq.query(
@@ -93,21 +101,49 @@ export class AnnualReportIndexDb {
     return rows.map((row) => ({ name: String(row[0]), table: String(row[1]) }));
   }
 
+  private async existingIndexNames(): Promise<Set<string>> {
+    const names = ANNUAL_INDEXES.flatMap((index) => [index.name, index.legacyName]);
+    const placeholders = names.map(() => '?').join(',');
+    const rows = await this.qq.query(
+      `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (${placeholders})`,
+      names,
+    );
+    return new Set(rows.map((row) => String(row[0])));
+  }
+
   /**
-   * 缺哪个建哪个；宿主可在每条不可抢占的 DDL 前等待空闲或取消。
-   * 已存在的索引不重复提交写入，也不关闭共享的读侧连接。
+   * 先建缺失的 `("40050","40013")` 新索引，确认存在后再删除旧的 `("40050","40040")` 索引。
+   * 宿主可在每条不可抢占的 DDL 前等待空闲或取消；已迁移完成时不重复提交写入。
    */
   async ensure(
     options: { beforeCreate?: () => Promise<boolean> } = {},
   ): Promise<AnnualReportIndexInfo[]> {
-    const installed = await this.status();
+    const present = await this.existingIndexNames();
+    const installed: AnnualReportIndexInfo[] = [];
     for (const index of ANNUAL_INDEXES) {
-      if (installed.some((present) => present.name === index.name)) continue;
-      if (options.beforeCreate && !(await options.beforeCreate())) return installed;
-      await this.qq.write(
-        `CREATE INDEX IF NOT EXISTS ${index.name} ON ${index.table}(${INDEX_COLUMNS})`,
-      );
-      installed.push({ ...index });
+      let hasCurrent = present.has(index.name);
+      if (!hasCurrent) {
+        const columns = await this.qq.tableColumns(index.table);
+        if (!columns.has('40013')) continue;
+        if (options.beforeCreate && !(await options.beforeCreate())) {
+          return installed.sort((a, b) => a.name.localeCompare(b.name));
+        }
+        await this.qq.write(
+          `CREATE INDEX IF NOT EXISTS ${index.name} ON ${index.table}(${INDEX_COLUMNS})`,
+        );
+        present.add(index.name);
+        hasCurrent = true;
+      }
+      if (hasCurrent) {
+        installed.push({ name: index.name, table: index.table });
+        if (present.has(index.legacyName)) {
+          if (options.beforeCreate && !(await options.beforeCreate())) {
+            return installed.sort((a, b) => a.name.localeCompare(b.name));
+          }
+          await this.qq.write(`DROP INDEX IF EXISTS ${index.legacyName}`);
+          present.delete(index.legacyName);
+        }
+      }
     }
     return installed.sort((a, b) => a.name.localeCompare(b.name));
   }

@@ -104,3 +104,47 @@ it('私聊方向统计优先按 40013 归类，避免漏计 40040=0 的他端补
   }
   expect(speeches).toHaveLength(4);
 });
+
+it('群聊方向与时段统计优先按 40013 归类，并单独扣除同步占位空壳', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'weq-report-group-sendtype-'));
+  const path = join(dir, 'nt_msg.db');
+  const sql = fixtureDb(path);
+  const ts = Date.parse('2026-06-01T12:00:00+08:00') / 1000;
+  sql.exec(
+    `CREATE TABLE group_msg_table (
+      "40001" INTEGER,"40003" INTEGER,"40011" INTEGER,"40012" INTEGER,"40013" INTEGER,
+      "40020" TEXT,"40027" TEXT,"40033" INTEGER,"40040" INTEGER,"40050" INTEGER,"40800" BLOB
+    )`,
+  );
+  const add = sql.prepare(`INSERT INTO group_msg_table VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const body = Buffer.from([0x08, 0x01]);
+  // 收到通话：40013=0, 40040=1
+  add.run(1, 1, 19, 0, 0, 'u_peer', '88888', 20002, 1, ts, body);
+  // 本机发出
+  add.run(2, 2, 2, 1, 1, 'u_self', '88888', 10001, 1, ts + 10, body);
+  // 他端漫游补拉：40013=2, 40040=0
+  add.run(3, 3, 2, 1, 2, 'u_self', '88888', 10001, 0, ts + 20, body);
+  // 同步水位占位空壳（须扣除）
+  add.run(4, 4, 1, 1, 0, '88888', '88888', 0, 0, ts + 30, null);
+  // 本人合并转发
+  add.run(5, 5, 8, 0, 5, 'u_self', '88888', 10001, 1, ts + 40, body);
+  // 普通收到
+  add.run(6, 6, 2, 1, 0, 'u_peer', '88888', 20002, 0, ts + 50, body);
+
+  const group = new GroupMsgDb(createSqliteStub(), { dbPath: path });
+  expect(await group.countByDirection({ startTime: ts, endTime: ts + 3600 })).toEqual({
+    sent: 3,
+    received: 2,
+  });
+  expect(
+    (
+      await group.sentWeekdayHourlyTallies({
+        senderUid: 'u_self',
+        startTime: ts,
+        endTime: ts + 3600,
+      })
+    )
+      .flat()
+      .reduce((a, b) => a + b, 0),
+  ).toBe(3);
+});

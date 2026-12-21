@@ -230,6 +230,19 @@ export class GroupMsgDb {
     return this.senderNameIndex?.pending ?? false;
   }
 
+  private hasSendTypeColumnCache: Promise<boolean> | null = null;
+
+  /** 检测表是否含 `40013`（sendType）列；兼容精简夹具或旧库。 */
+  private hasSendTypeColumn(): Promise<boolean> {
+    if (!this.hasSendTypeColumnCache) {
+      this.hasSendTypeColumnCache = this.qq
+        .tableColumns('group_msg_table')
+        .then((cols) => cols.has('40013'))
+        .catch(() => false);
+    }
+    return this.hasSendTypeColumnCache;
+  }
+
   private async syncPlaceholderExcludeSql(): Promise<string> {
     return (await hasGroupSyncPlaceholderColumns(this.qq)) ? NOT_GROUP_SYNC_PLACEHOLDER_SQL : '';
   }
@@ -1094,8 +1107,9 @@ export class GroupMsgDb {
     if (!opts.senderUid && !(opts.selfUin !== undefined && opts.selfUin > 0n)) {
       return buildWeekdayHourlyGrid([]);
     }
-    // 复用 `weq_annual_sendtime_dir_group("40050","40040")` 覆盖索引，零回表且口径与总览页一致。
-    const conditions: string[] = [`"40050" > 0`, `"40040" = 1`];
+    // 复用 `weq_annual_sendtime_src_group("40050","40013")` 覆盖索引，零回表且口径与总览页一致。
+    const sentExpr = (await this.hasSendTypeColumn()) ? `"40013" IN (1, 2, 4, 5)` : `"40040" = 1`;
+    const conditions: string[] = [`"40050" > 0`, sentExpr];
     const params: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
       conditions.push(`"40050" >= ?`);
@@ -1341,40 +1355,49 @@ export class GroupMsgDb {
   }
 
   /**
-   * Split the whole table's rows in a time window into sent / received, in ONE
-   * pass using the `weq_annual_sendtime_dir_group("40050","40040")` covering
-   * index (~0.9s vs ~50s for a 11.7M-row year scan without an index on 40013).
-   * Note: `40040 = 1` includes self-forwards and some incoming `40011=19` call
-   * rows and misses a small slice of `40013=2, 40040=0` sync rows (~5.7% in
-   * one 2026 sample); switching requires a `("40050","40013")` covering index.
+   * 统计时间窗内群消息的发出与收到数量。
+   *
+   * 拆成两段纯索引查询，避免把 `40027` / `40800` / `40011` / `40012` 过滤塞进主扫描
+   * 导致覆盖索引退化为千万级回表（实测 2026 年 1,171 万行曾达 45s）：
+   *   1. 裸 `("40050","40013")` 覆盖扫描算出 `(total, sent)`；
+   *   2. 复用 QQ 既有 `group_msg_table_idx40011_40012_40027` 扣除同步占位空壳。
+   *
+   * 实测 2026 年仅 9 条非 `(1,1)` 的 `40027` 脏分区行（0.00008%），年度概览不为此回表。
+   * 精简夹具缺 `40013` 时退回 `"40040" = 1`。
    */
   async countByDirection(
     opts: { startTime?: number; endTime?: number } = {},
   ): Promise<{ sent: number; received: number }> {
-    const conditions: string[] = [VALID_GROUP_PARTITION_SQL];
-    const exclude = await this.syncPlaceholderExcludeSql();
-    if (exclude) conditions.push(exclude);
+    const timeConditions: string[] = [];
     const whereParams: SqlValue[] = [];
     if (opts.startTime != null && opts.startTime > 0) {
-      conditions.push(`"40050" >= ?`);
+      timeConditions.push(`"40050" >= ?`);
       whereParams.push(BigInt(opts.startTime));
     }
     if (opts.endTime != null && opts.endTime > 0) {
-      conditions.push(`"40050" < ?`);
+      timeConditions.push(`"40050" < ?`);
       whereParams.push(BigInt(opts.endTime));
     }
-    const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
-    // 一次条件聚合，不用 `GROUP BY`：分组会多一个临时 B-tree，而 `40040` 的取值
-    // 只有 0/1，总数与「发出的」两条一算，收到数就是它们的差。年度报告第一页要
-    // 求开屏即出，这条查询在三张表 × 多个页面里被反复调用，值得省这一趟排序。
+    const timeWhere = timeConditions.length > 0 ? ` WHERE ${timeConditions.join(' AND ')}` : '';
+    const sentExpr = (await this.hasSendTypeColumn()) ? `"40013" IN (1, 2, 4, 5)` : `"40040" = 1`;
     const rows = await this.qq.query(
-      `SELECT COUNT(*) AS n, SUM(CASE WHEN "40040" = 1 THEN 1 ELSE 0 END) AS sent
-       FROM group_msg_table${where}`,
+      `SELECT COUNT(*) AS n, SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS sent
+       FROM group_msg_table${timeWhere}`,
       whereParams,
     );
-    const total = Number(rows[0]?.[0] ?? 0);
-    const sent = Number(rows[0]?.[1] ?? 0);
-    const received = total - sent;
+    let total = Number(rows[0]?.[0] ?? 0);
+    let sent = Number(rows[0]?.[1] ?? 0);
+    if (await hasGroupSyncPlaceholderColumns(this.qq)) {
+      const syncConditions = [`"40011" = 1`, `"40012" = 1`, `"40800" IS NULL`, ...timeConditions];
+      const syncRows = await this.qq.query(
+        `SELECT COUNT(*) AS n, SUM(CASE WHEN ${sentExpr} THEN 1 ELSE 0 END) AS sent
+         FROM group_msg_table WHERE ${syncConditions.join(' AND ')}`,
+        whereParams,
+      );
+      total = Math.max(0, total - Number(syncRows[0]?.[0] ?? 0));
+      sent = Math.max(0, sent - Number(syncRows[0]?.[1] ?? 0));
+    }
+    const received = Math.max(0, total - sent);
     return { sent, received };
   }
 
