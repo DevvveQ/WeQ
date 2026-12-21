@@ -25,6 +25,7 @@ import { useToastApi } from './Toast.shared';
 import {
   isMessageRecordIdentifier,
   messageRecordField,
+  messageRecordSyncHint,
   messageSnapshotField,
   snapshotRecordFields,
   type MessageRecordFields,
@@ -86,6 +87,7 @@ function RecordValue({ value, numberFont }: { value: string | number; numberFont
 
 function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?: boolean }) {
   const describe = snapshot ? messageSnapshotField : messageRecordField;
+  const syncHint = snapshot ? null : messageRecordSyncHint(record);
   const [blob, setBlob] = useState<{ hex: string; columnName: string }>();
   return (
     <>
@@ -98,6 +100,17 @@ function Metadata({ record, snapshot }: { record: MessageRecordFields; snapshot?
           </tr>
         </thead>
         <tbody>
+          {syncHint ? (
+            <tr>
+              <th scope="row">
+                <span>{syncHint.name}</span>
+              </th>
+              <td>{syncHint.display}</td>
+              <td>
+                <NumericText>{syncHint.basis}</NumericText>
+              </td>
+            </tr>
+          ) : null}
           {Object.entries(record.columns).map(([field, value]) => {
             const { name, display } = describe(field, value, record);
             const isScalar = typeof value === 'string' || typeof value === 'number';

@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import {
   messageRecordField,
+  messageRecordSyncHint,
   type MessageRecordFields,
 } from '../src/renderer/src/components/MessageDetails.shared';
 
@@ -29,4 +30,66 @@ it('私聊 40009 不沿用群 total_seq 名称，群引用源时间 0 不显示�
   expect(messageRecordField('40009', 1, record('c2c_msg_table')).name).toBe('私聊标记（未闭合）');
   expect(messageRecordField('40009', 1, record('group_msg_table')).name).toBe('总序号有效标志');
   expect(messageRecordField('40851', 0, record('group_msg_table')).display).toBe('0');
+});
+
+it('仅对真实库记录的 40013=2 且 40040=0 标注疑似漫游补拉', () => {
+  const hint = messageRecordSyncHint({
+    table: 'c2c_msg_table',
+    columns: { '40013': 2, '40040': 0 },
+    elements: [],
+    cache: [],
+  });
+  expect(hint).toEqual({
+    name: '同步方式',
+    display: '疑似漫游补拉（非实时推送）',
+    basis: '40013=2, 40040=0',
+  });
+  expect(
+    messageRecordSyncHint({
+      table: 'group_msg_table',
+      columns: { '40013': '2', '40040': '0' },
+      elements: [],
+      cache: [],
+    })?.display,
+  ).toBe('疑似漫游补拉（非实时推送）');
+  expect(
+    messageRecordSyncHint({
+      table: 'c2c_msg_table',
+      columns: { '40013': 2, '40040': 1 },
+      elements: [],
+      cache: [],
+    }),
+  ).toBeNull();
+  expect(
+    messageRecordSyncHint({
+      table: 'c2c_msg_table',
+      columns: { '40013': 0, '40040': 0 },
+      elements: [],
+      cache: [],
+    }),
+  ).toBeNull();
+  expect(
+    messageRecordSyncHint({
+      table: 'c2c_msg_table',
+      columns: { '40013': 2, '40040': null },
+      elements: [],
+      cache: [],
+    }),
+  ).toBeNull();
+  expect(
+    messageRecordSyncHint({
+      table: 'c2c_msg_table',
+      columns: { '40013': 2 },
+      elements: [],
+      cache: [],
+    }),
+  ).toBeNull();
+  expect(
+    messageRecordSyncHint({
+      table: '',
+      columns: { '40013': 2, '40040': 0 },
+      elements: [],
+      cache: [],
+    }),
+  ).toBeNull();
 });

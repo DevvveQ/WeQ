@@ -195,6 +195,30 @@ export function messageRecordField(
   return { name, display: enums[field] ? enums[field][numeric] : String(value) };
 }
 
+function recordInt(value: MessageFieldValue | undefined): number | null {
+  if (typeof value === 'number' && Number.isInteger(value)) return value;
+  if (typeof value === 'string' && /^-?\d+$/.test(value)) return Number(value);
+  return null;
+}
+
+/** 仅对真实库记录的 40013=2 且 40040=0 给出排障标注（不用于转发快照）。 */
+export function messageRecordSyncHint(
+  record: MessageRecordFields,
+): { name: string; display: string; basis: string } | null {
+  if (!record.table) return null;
+  if (
+    recordInt(record.columns['40013']) === SendType.OTHER_CLIENT &&
+    recordInt(record.columns['40040']) === 0
+  ) {
+    return {
+      name: '同步方式',
+      display: '疑似漫游补拉（非实时推送）',
+      basis: '40013=2, 40040=0',
+    };
+  }
+  return null;
+}
+
 const snapshotFields: Record<string, string> = {
   msgId: '40001',
   msgRandom: '40002',
