@@ -173,6 +173,7 @@ it('disconnectAll（WeQ 退出）不杀 daemon：socket 仍在，可被重新接
 it('宿主实际退出后 daemon 继续运行，断开日志不触发 EPIPE，重启可接管同一配置', async () => {
   const manager = new URL('../src/main/bot_runtime/manager.ts', import.meta.url).href;
   const service = new URL('../../../packages/service/src/index.ts', import.meta.url).href;
+  // 宿主和 daemon 分别启动 Node/tsx；CI 还要与同片测试争用 worker。
   const host = spawn(
     process.execPath,
     [
@@ -200,23 +201,31 @@ it('宿主实际退出后 daemon 继续运行，断开日志不触发 EPIPE，�
   host.stderr?.on('data', (chunk) => {
     output += chunk.toString();
   });
-  const [code] = await once(host, 'exit');
-  expect(code, output).toBe(0);
-  expect(output).toContain('ready');
-  expect(await readdir(join(dir, 'logs'))).toContain('weqbot-daemon.log');
-  const logPath = join(dir, 'logs', 'weqbot-daemon.log');
-  await waitFor(() => {
-    try {
-      return readFileSync(logPath, 'utf8').includes('client disconnected');
-    } catch {
-      return false;
-    }
-  });
-  const next = makeRuntime();
-  expect(await next.getOneBot('10002')).toMatchObject({ configured: true });
-  if (process.platform !== 'win32') expect(existsSync(socketOf('10002'))).toBe(true);
-  await next.shutdown('10002', 'test');
-});
+  try {
+    const [code] = await once(host, 'close');
+    expect(code, output).toBe(0);
+    expect(output).toContain('ready');
+    expect(await readdir(join(dir, 'logs'))).toContain('weqbot-daemon.log');
+    const logPath = join(dir, 'logs', 'weqbot-daemon.log');
+    await waitFor(() => {
+      try {
+        return readFileSync(logPath, 'utf8').includes('client disconnected');
+      } catch {
+        return false;
+      }
+    });
+    const next = makeRuntime();
+    expect(await next.getOneBot('10002')).toEqual({
+      configured: true,
+      config: { networks: { wsServers: [], wsClients: [], httpServers: [], httpClients: [] } },
+      listeners: [],
+    });
+    if (process.platform !== 'win32') expect(existsSync(socketOf('10002'))).toBe(true);
+    await next.shutdown('10002', 'test');
+  } finally {
+    if (host.exitCode === null && host.signalCode === null) host.kill();
+  }
+}, 20_000);
 
 it('真正残留的 Unix socket 可以恢复，普通文件不会被清掉', async () => {
   if (process.platform === 'win32') return;
