@@ -100,6 +100,8 @@ export interface GroupMsg {
   msgRandom?: bigint;
   /** Per-message decoration (column 40801): bubble/font/widget itemIds. */
   decoration?: MsgDecoration;
+  /** 列 40013：本机发送／其他端同步／收到。 */
+  sendType?: bigint;
   /** 本地合并 `40801` 参考端簇推断（群聊 2/1 或 9/33 且 40013∈{0,1,2}，与实时构建号严格分开）。 */
   offlineDeviceCluster?: OfflineClientClusterKind;
   /**

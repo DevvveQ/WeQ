@@ -1832,6 +1832,7 @@ function rowToGroupMsg(row: SqlRow): GroupMsg {
     decoration: decodeDress(row[10]),
     ...(offlineDeviceCluster ? { offlineDeviceCluster } : {}),
     msgRandom: toBigint(row[11]),
+    ...(sendTypeRaw !== null ? { sendType: BigInt(sendTypeRaw) } : {}),
     ...(row[5] == null && msgType === 1n && subType === 1n ? { syncPlaceholder: true } : {}),
   };
   if (row.length > SELECT_COLUMN_NAMES.length) {

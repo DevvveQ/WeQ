@@ -7558,7 +7558,11 @@ export const accountRouter = router({
                 ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq)
                 : null;
             const enriched = deviceSource
-              ? { ...row, deviceSource: toDeviceSourceWire(deviceSource) }
+              ? {
+                  ...row,
+                  deviceSource: toDeviceSourceWire(deviceSource),
+                  ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
+                }
               : row;
             return confirmed?.has(m)
               ? { ...enriched, noticeIdentity: proxyNoticeIdentity(enriched) }
@@ -7571,7 +7575,11 @@ export const accountRouter = router({
                 ? deviceStore.getForMessage('group', row.conv, row.msgSeq)
                 : null;
             const enriched = deviceSource
-              ? { ...row, deviceSource: toDeviceSourceWire(deviceSource) }
+              ? {
+                  ...row,
+                  deviceSource: toDeviceSourceWire(deviceSource),
+                  ...(deviceSource.sentFromWeq ? { sentFromWeq: true as const } : {}),
+                }
               : row;
             return {
               ...enriched,

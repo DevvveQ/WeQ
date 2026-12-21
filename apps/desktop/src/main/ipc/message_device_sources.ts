@@ -3,6 +3,7 @@ import type { MessageDeviceSourceStore } from '../message_device_sources';
 
 interface DeviceSourceCarrier {
   msgSeq?: string;
+  sentFromWeq?: true;
   deviceSource?: MessageDeviceSourceWire;
 }
 
@@ -23,6 +24,9 @@ export function withMessageDeviceSources<T extends DeviceSourceCarrier>(
   return rows.map((row) => {
     if (row.deviceSource || !row.msgSeq) return row;
     const source = found.get(row.msgSeq);
-    return source ? Object.assign({}, row, { deviceSource: source }) : row;
+    if (!source) return row;
+    return source.sentFromWeq && !row.sentFromWeq
+      ? Object.assign({}, row, { deviceSource: source, sentFromWeq: true as const })
+      : Object.assign({}, row, { deviceSource: source });
   });
 }

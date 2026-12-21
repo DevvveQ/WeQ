@@ -299,7 +299,10 @@ describe('resolveDeviceSourcePresentation', () => {
       matchKind: 'live-flags',
       offlineCluster: null,
     });
-    // 已知 WeQ 本端发出时，抑制易与 WeqBot 骨架重合的 Android 特征推断，但保留真实构建号与非簇 A 端
+    // 已知 WeQ 本端发出时，抑制易与 WeqBot 骨架重合的 Android 特征推断：
+    // - 无真实构建号时识别为 WeQ 本端；
+    // - 仅有 isSelf（未确认是否来自 WeQ，如年度报告）时仅抑制簇 A、返回 null；
+    // - 保留真实构建号与非簇 A 端。
     expect(
       resolveDeviceSourcePresentation(
         { fromAppId: 1001, liveCluster: 'android-main' },
@@ -308,7 +311,28 @@ describe('resolveDeviceSourcePresentation', () => {
         'android-main',
         { isSentFromWeq: true },
       ),
+    ).toMatchObject({
+      iconKind: 'weq',
+      iconLabel: 'WeQ',
+      menuLabel: 'WeQ',
+      originLabel: '本机 WeQ 发送记录',
+      matchKind: 'weq-local',
+    });
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromAppId: 1001, liveCluster: 'android-main' },
+        undefined,
+        undefined,
+        'android-main',
+        { isSelf: true },
+      ),
     ).toBeNull();
+    expect(
+      resolveDeviceSourcePresentation({ sentFromWeq: true }, undefined, undefined, 'android-main'),
+    ).toMatchObject({
+      iconKind: 'weq',
+      matchKind: 'weq-local',
+    });
     expect(
       resolveDeviceSourcePresentation(
         { fromAppId: 1001, fromInstId: 537391628, liveCluster: 'android-main' },
@@ -318,6 +342,24 @@ describe('resolveDeviceSourcePresentation', () => {
         { isSentFromWeq: true },
       ),
     ).toMatchObject({ iconKind: 'windows', matchKind: 'verified' });
+    // 本机 QQ NT 直发（40013=1）且无 40801 / 实时记录时，如实标为本机 QQ 客户端
+    expect(
+      resolveDeviceSourcePresentation(null, undefined, undefined, null, { sendType: '1' }),
+    ).toMatchObject({
+      iconKind: 'desktop',
+      iconLabel: '本机 QQ',
+      menuLabel: '本机 QQ',
+      platformLabel: '本机 QQ 客户端',
+      originLabel: '根据本地发送来源记录',
+      matchKind: 'local-client',
+    });
+    // 已有离线端簇或实时构建号时，不覆盖已有结果
+    expect(
+      resolveDeviceSourcePresentation(null, undefined, undefined, 'desktop', { sendType: '1' }),
+    ).toMatchObject({
+      iconKind: 'desktop',
+      matchKind: 'offline-40801',
+    });
     // 未收录 fromAppId（如 3214）配已知构建号时仍按构建表识别
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 3214, fromInstId: 537402558 }),
@@ -388,7 +430,19 @@ describe('resolveDeviceSourcePresentation', () => {
           isSelf: true,
           capturedAt: 1766330002_000,
         },
+        {
+          kind: 'c2c',
+          conv: 'u_peer',
+          msgSeq: '13',
+          msgRandom: '9988',
+          sentFromWeq: true,
+          capturedAt: 1766330003_000,
+        },
       ]);
+      expect(store.getForMessage('c2c', 'u_peer', '13')).toEqual({
+        sentFromWeq: true,
+        capturedAt: 1766330003_000,
+      });
       // 延时重复写入不应把 captured_at 往前挪到新时间窗
       store.recordBatch([
         {

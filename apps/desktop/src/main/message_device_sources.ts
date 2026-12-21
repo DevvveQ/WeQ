@@ -48,6 +48,7 @@ export function toDeviceSourceWire(
     ...(record.liveCluster ? { liveCluster: record.liveCluster } : {}),
     ...(record.elemTags?.length ? { elemTags: record.elemTags } : {}),
     ...(record.clientSeq ? { clientSeq: record.clientSeq } : {}),
+    ...(record.sentFromWeq ? { sentFromWeq: true as const } : {}),
   };
 }
 
@@ -66,6 +67,8 @@ export interface LiveDeviceSourceInput {
   clientSeq?: number;
   /** 标记本账号自己发出（含他端与 WeQ 回推）；汇总年度报告时避免把 WeqBot 簇 A 计入好友/真实端分布。 */
   isSelf?: boolean;
+  /** 标记本机 WeQ 确认发送的消息（无实时构建号时直接识别为 WeQ 并抑制簇 A）。 */
+  sentFromWeq?: boolean;
   capturedAt: number;
 }
 
@@ -74,6 +77,7 @@ export interface LiveDeviceSourceCountRow {
   fromInstId: number | null;
   liveCluster: OfflineClientClusterKind | null;
   isSelf: boolean;
+  sentFromWeq: boolean;
   count: number;
 }
 
@@ -110,6 +114,7 @@ export class MessageDeviceSourceStore {
           elem_tags TEXT,
           client_seq INTEGER,
           is_self INTEGER NOT NULL DEFAULT 0,
+          sent_from_weq INTEGER NOT NULL DEFAULT 0,
           captured_at INTEGER NOT NULL,
           PRIMARY KEY (kind, conv, msg_seq)
         );
@@ -133,6 +138,11 @@ export class MessageDeviceSourceStore {
       if (!columns.has('is_self')) {
         db.exec('ALTER TABLE message_device_sources ADD COLUMN is_self INTEGER NOT NULL DEFAULT 0');
       }
+      if (!columns.has('sent_from_weq')) {
+        db.exec(
+          'ALTER TABLE message_device_sources ADD COLUMN sent_from_weq INTEGER NOT NULL DEFAULT 0',
+        );
+      }
       this.db = db;
       return db;
     } catch (error) {
@@ -150,13 +160,18 @@ export class MessageDeviceSourceStore {
         ? entry.elemTags.filter((tag) => Number.isSafeInteger(tag) && tag > 0).join(',')
         : null;
       const clientSeq = normalizePositiveInt(entry.clientSeq) ?? null;
-      const isSelf = entry.isSelf ? 1 : 0;
+      const sentFromWeq = entry.sentFromWeq ? 1 : 0;
+      const isSelf = entry.isSelf || entry.sentFromWeq ? 1 : 0;
       if (
         !entry.conv ||
         !entry.msgSeq ||
         !/^\d{1,20}$/.test(entry.msgSeq) ||
         entry.msgSeq === '0' ||
-        (fromAppId === null && fromInstId === null && liveCluster === null && elemTags === null)
+        (fromAppId === null &&
+          fromInstId === null &&
+          liveCluster === null &&
+          elemTags === null &&
+          sentFromWeq === 0)
       )
         return [];
       return [
@@ -171,6 +186,7 @@ export class MessageDeviceSourceStore {
           elemTags: elemTags || null,
           clientSeq,
           isSelf,
+          sentFromWeq,
           capturedAt:
             Number.isSafeInteger(entry.capturedAt) && entry.capturedAt > 0
               ? entry.capturedAt
@@ -183,8 +199,8 @@ export class MessageDeviceSourceStore {
     const db = this.open();
     const insert = db.prepare(
       `INSERT INTO message_device_sources (
-        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, captured_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, sent_from_weq, captured_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(kind, conv, msg_seq) DO UPDATE SET
         msg_random = CASE WHEN excluded.msg_random != '' THEN excluded.msg_random ELSE message_device_sources.msg_random END,
         from_app_id = COALESCE(excluded.from_app_id, message_device_sources.from_app_id),
@@ -193,6 +209,7 @@ export class MessageDeviceSourceStore {
         elem_tags = COALESCE(excluded.elem_tags, message_device_sources.elem_tags),
         client_seq = COALESCE(excluded.client_seq, message_device_sources.client_seq),
         is_self = MAX(message_device_sources.is_self, excluded.is_self),
+        sent_from_weq = MAX(message_device_sources.sent_from_weq, excluded.sent_from_weq),
         captured_at = MIN(message_device_sources.captured_at, excluded.captured_at)`,
     );
     db.exec('BEGIN');
@@ -209,6 +226,7 @@ export class MessageDeviceSourceStore {
           row.elemTags,
           row.clientSeq,
           row.isSelf,
+          row.sentFromWeq,
           row.capturedAt,
         );
       }
@@ -236,7 +254,7 @@ export class MessageDeviceSourceStore {
       const placeholders = chunk.map(() => '?').join(',');
       const rows = db
         .prepare(
-          `SELECT msg_seq, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq
+          `SELECT msg_seq, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq
            FROM message_device_sources
            WHERE kind = ? AND conv = ? AND msg_seq IN (${placeholders})`,
         )
@@ -247,6 +265,7 @@ export class MessageDeviceSourceStore {
         live_cluster: string | null;
         elem_tags: string | null;
         client_seq: number | null;
+        sent_from_weq: number;
       }>;
       for (const row of rows) {
         const source: MessageDeviceSourceWire = {};
@@ -257,7 +276,14 @@ export class MessageDeviceSourceStore {
         const elemTags = parseElemTags(row.elem_tags);
         if (elemTags) source.elemTags = elemTags;
         if (row.client_seq && row.client_seq > 0) source.clientSeq = row.client_seq;
-        if (source.fromAppId || source.fromInstId || source.liveCluster || source.elemTags) {
+        if (row.sent_from_weq) source.sentFromWeq = true;
+        if (
+          source.fromAppId ||
+          source.fromInstId ||
+          source.liveCluster ||
+          source.elemTags ||
+          source.sentFromWeq
+        ) {
           out.set(row.msg_seq, source);
         }
       }
@@ -273,7 +299,7 @@ export class MessageDeviceSourceStore {
     if (!this.hasStore() || !conv || !msgSeq || msgSeq === '0') return null;
     const row = this.open()
       .prepare(
-        `SELECT from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, captured_at
+        `SELECT from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq, captured_at
          FROM message_device_sources
          WHERE kind = ? AND conv = ? AND msg_seq = ?`,
       )
@@ -284,6 +310,7 @@ export class MessageDeviceSourceStore {
           live_cluster: string | null;
           elem_tags: string | null;
           client_seq: number | null;
+          sent_from_weq: number;
           captured_at: number;
         }
       | undefined;
@@ -296,7 +323,12 @@ export class MessageDeviceSourceStore {
     const elemTags = parseElemTags(row.elem_tags);
     if (elemTags) result.elemTags = elemTags;
     if (row.client_seq && row.client_seq > 0) result.clientSeq = row.client_seq;
-    return result.fromAppId || result.fromInstId || result.liveCluster || result.elemTags
+    if (row.sent_from_weq) result.sentFromWeq = true;
+    return result.fromAppId ||
+      result.fromInstId ||
+      result.liveCluster ||
+      result.elemTags ||
+      result.sentFromWeq
       ? result
       : null;
   }
@@ -317,16 +349,17 @@ export class MessageDeviceSourceStore {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const rows = this.open()
       .prepare(
-        `SELECT from_app_id, from_inst_id, live_cluster, is_self, COUNT(*) AS count
+        `SELECT from_app_id, from_inst_id, live_cluster, is_self, sent_from_weq, COUNT(*) AS count
          FROM message_device_sources
          ${where}
-         GROUP BY from_app_id, from_inst_id, live_cluster, is_self`,
+         GROUP BY from_app_id, from_inst_id, live_cluster, is_self, sent_from_weq`,
       )
       .all(...params) as Array<{
       from_app_id: number | null;
       from_inst_id: number | null;
       live_cluster: string | null;
       is_self: number;
+      sent_from_weq: number;
       count: number;
     }>;
     return rows.map((row) => ({
@@ -334,6 +367,7 @@ export class MessageDeviceSourceStore {
       fromInstId: row.from_inst_id && row.from_inst_id > 0 ? row.from_inst_id : null,
       liveCluster: parseLiveCluster(row.live_cluster) ?? null,
       isSelf: Boolean(row.is_self),
+      sentFromWeq: Boolean(row.sent_from_weq),
       count: Number(row.count ?? 0),
     }));
   }
@@ -501,10 +535,15 @@ export function summarizeLiveDevicesForReport(
       catalog,
       overrides,
       null,
-      // 本账号发出且无构建号时跳过簇 A，避免 WeqBot 默认骨架污染年度统计。
-      row.isSelf ? { isSentFromWeq: true } : undefined,
+      // 本账号发出且无构建号时跳过簇 A，避免 WeqBot 默认骨架污染年度统计；已标 WeQ 本端发出的同样不计入真实 QQ 端汇总。
+      row.isSelf || row.sentFromWeq
+        ? {
+            ...(row.isSelf ? { isSelf: true } : {}),
+            ...(row.sentFromWeq ? { isSentFromWeq: true } : {}),
+          }
+        : undefined,
     );
-    if (!resolved) continue;
+    if (!resolved || resolved.matchKind === 'weq-local') continue;
     if (row.fromAppId === 3091) {
       botCount += row.count;
       continue;

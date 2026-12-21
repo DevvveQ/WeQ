@@ -92,6 +92,7 @@ export type MessageWire = {
   livePush?: true;
   deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
   offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  sendType?: string;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;
@@ -154,6 +155,7 @@ export type ChatMsgWire = {
   livePush?: true;
   deviceSource?: import('../../../../shared/message_device_source').MessageDeviceSourceWire;
   offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  sendType?: string;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;

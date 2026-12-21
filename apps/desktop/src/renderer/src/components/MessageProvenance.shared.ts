@@ -42,6 +42,7 @@ export type MessageProvenanceSource = Pick<
   | 'recall'
   | 'deviceSource'
   | 'offlineDeviceCluster'
+  | 'sendType'
 >;
 
 export function showsRoamingSource(message: MessageProvenanceSource) {

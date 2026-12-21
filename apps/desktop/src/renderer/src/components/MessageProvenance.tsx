@@ -215,17 +215,23 @@ function useMessageProvenanceNode({
           ? 'always'
           : 'off'
       : 'off';
+  const isSentFromWeq = Boolean(
+    message.sentFromWeq || message.localSent || message.deviceSource?.sentFromWeq,
+  );
   const devicePresentation =
     !standalone &&
     !system &&
     deviceMode !== 'off' &&
-    (message.deviceSource || message.offlineDeviceCluster)
+    (message.deviceSource ||
+      message.offlineDeviceCluster ||
+      isSentFromWeq ||
+      message.sendType === '1')
       ? resolveDeviceSourcePresentation(
           message.deviceSource,
           deviceDirectory.catalog,
           deviceDirectory.overrides,
           message.offlineDeviceCluster ?? null,
-          { isSentFromWeq: Boolean(message.sentFromWeq || message.localSent) },
+          { isSentFromWeq, sendType: message.sendType },
         )
       : null;
   const effectiveDeviceMode =

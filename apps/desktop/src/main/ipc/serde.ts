@@ -302,6 +302,8 @@ export interface ChatMsgWire {
   deviceSource?: import('../../shared/message_device_source').MessageDeviceSourceWire;
   /** 本地 `40801` 参考端簇推断（无实时记录时供主聊天流与菜单兜底，底层与构建表推断分开）。 */
   offlineDeviceCluster?: import('@weq/codec').OfflineClientClusterKind;
+  /** 本地消息列 `40013` 发送来源（`1` 为写入当前数据库的本机 QQ 客户端）。 */
+  sendType?: string;
   sourceFormat?: 'native' | 'protocol';
   source?: 'roaming';
   ntSeqVerified?: boolean;
@@ -474,6 +476,7 @@ export function c2cMsgToWire(m: RenderC2cMsg): ChatMsgWire {
     recall: m.recall,
     decoration: m.decoration,
     ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
+    ...(m.sendType !== undefined ? { sendType: m.sendType.toString() } : {}),
   };
 }
 
@@ -496,6 +499,7 @@ export function groupMsgToWire(m: RenderGroupMsg): ChatMsgWire {
     recall: m.recall,
     decoration: m.decoration,
     ...(m.offlineDeviceCluster ? { offlineDeviceCluster: m.offlineDeviceCluster } : {}),
+    ...(m.sendType !== undefined ? { sendType: m.sendType.toString() } : {}),
   };
 }
 

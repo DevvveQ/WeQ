@@ -66,6 +66,29 @@ function TimGlyph() {
   );
 }
 
+function WeqGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <rect
+        x="1.2"
+        y="1.2"
+        width="9.6"
+        height="9.6"
+        rx="2.6"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M3.2 4.1 4.4 8l1.6-2.9L7.6 8l1.2-3.9"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function MessageDeviceIcon({ kind, label }: { kind: DeviceSourceIconKind; label: string }) {
   let glyph: ReactNode;
   switch (kind) {
@@ -101,6 +124,9 @@ export function MessageDeviceIcon({ kind, label }: { kind: DeviceSourceIconKind;
       break;
     case 'official':
       glyph = <Megaphone size={12} strokeWidth={1.9} aria-hidden="true" />;
+      break;
+    case 'weq':
+      glyph = <WeqGlyph />;
       break;
     case 'unknown':
       glyph = <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />;

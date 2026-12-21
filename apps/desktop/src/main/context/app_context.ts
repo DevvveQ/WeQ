@@ -3280,6 +3280,33 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           async (message) => {
             await gapHistory.retainForBatch([message]);
             if (getAppContext().account !== session) return;
+            try {
+              if (
+                message.localSent &&
+                message.msgSeq &&
+                message.msgSeq !== '0' &&
+                message.conv &&
+                (message.kind === 'group' || message.ntSeqVerified === true)
+              ) {
+                const sendTimeSec = Number(message.sendTime);
+                this.services?.deviceSources.recordBatch([
+                  {
+                    kind: message.kind,
+                    conv: message.conv,
+                    msgSeq: message.msgSeq,
+                    msgRandom: message.msgRandom,
+                    isSelf: true,
+                    sentFromWeq: true,
+                    capturedAt:
+                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                        ? sendTimeSec * 1000
+                        : Date.now(),
+                  },
+                ]);
+              }
+            } catch {
+              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+            }
             this.services?.unreadInfo.invalidateSent(message.kind, message.conv);
             this.services?.qqClientSync?.sent(message);
             dbEventBus.emit('roaming', {
@@ -4374,6 +4401,33 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           async (message) => {
             await gapHistory.retainForBatch([message]);
             if (getAppContext().account !== session) return;
+            try {
+              if (
+                message.localSent &&
+                message.msgSeq &&
+                message.msgSeq !== '0' &&
+                message.conv &&
+                (message.kind === 'group' || message.ntSeqVerified === true)
+              ) {
+                const sendTimeSec = Number(message.sendTime);
+                this.services?.deviceSources.recordBatch([
+                  {
+                    kind: message.kind,
+                    conv: message.conv,
+                    msgSeq: message.msgSeq,
+                    msgRandom: message.msgRandom,
+                    isSelf: true,
+                    sentFromWeq: true,
+                    capturedAt:
+                      Number.isFinite(sendTimeSec) && sendTimeSec > 0
+                        ? sendTimeSec * 1000
+                        : Date.now(),
+                  },
+                ]);
+              }
+            } catch {
+              // 来源索引为辅助元数据，写入失败不影响发消息主流程。
+            }
             this.services?.unreadInfo.invalidateSent(message.kind, message.conv);
             this.services?.qqClientSync?.sent(message);
             dbEventBus.emit('roaming', {

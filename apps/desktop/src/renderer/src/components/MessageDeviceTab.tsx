@@ -80,13 +80,13 @@ export function MessageDeviceTab({
   const catalog = dirQuery.data?.catalog ?? bundledQqClientBuildCatalog;
   const overrides = dirQuery.data?.overrides;
   const override = query.data?.override ?? null;
-  const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent);
+  const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent || live?.sentFromWeq);
   const resolved = resolveDeviceSourcePresentation(
     live,
     catalog,
     overrides,
     message.offlineDeviceCluster ?? null,
-    { isSentFromWeq },
+    { isSentFromWeq, sendType: message.sendType },
   );
   const offline = query.data?.offlineCluster ?? null;
   const subAppId = resolved?.fromInstId ?? null;

@@ -34,6 +34,8 @@ export interface MessageDeviceSourceWire {
   elemTags?: number[];
   /** 私聊 `msgType=166` 实时 `contentHead.sequence`（同人不同端各自独立跳号）。 */
   clientSeq?: number;
+  /** 已知为本机 WeQ 发出的消息标记（持久化于来源索引，首帧即可识别）。 */
+  sentFromWeq?: true;
 }
 
 export interface MessageDeviceSourceRecord extends MessageDeviceSourceWire {
@@ -61,6 +63,7 @@ export type DeviceSourceIconKind =
   | 'pad'
   | 'watch'
   | 'official'
+  | 'weq'
   | 'unknown';
 
 export type DeviceSourceMatchKind =
@@ -70,11 +73,17 @@ export type DeviceSourceMatchKind =
   | 'app-id'
   | 'live-flags'
   | 'offline-40801'
+  | 'weq-local'
+  | 'local-client'
   | 'unknown';
 
 export interface ResolveDeviceSourceOptions {
-  /** 已知为本机 WeQ 发出的消息时，不采信易与 WeqBot 默认骨架重合的簇 A（Android）特征推断。 */
+  /** 已知为本机 WeQ 发出的消息（`localSent` / `sentFromWeq`）：抑制簇 A 误报并在无真实构建号时标为 WeQ。 */
   isSentFromWeq?: boolean;
+  /** 已知为本账号发出但未确认是否来自 WeQ（如年度报告汇总）：仅抑制簇 A，不冒称 WeQ。 */
+  isSelf?: boolean;
+  /** QQ 本地数据库 `40013` 发送来源（`1` 表示写入当前数据库的本机 QQ 客户端）。 */
+  sendType?: number | string;
 }
 
 export interface DeviceSourcePresentation {
@@ -126,6 +135,12 @@ export function normalizePositiveInt(value: unknown): number | undefined {
     if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
   }
   return undefined;
+}
+
+function normalizeSendType(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === 'string' && /^\d{1,3}$/.test(value)) return Number(value);
+  return null;
 }
 
 function platformLabelOf(
@@ -258,6 +273,34 @@ function resolveClusterFallback(
   }
 }
 
+function resolveWeqLocalFallback(fromAppId: number | null): DeviceSourcePresentation {
+  return {
+    iconKind: 'weq',
+    iconLabel: 'WeQ',
+    menuLabel: 'WeQ',
+    platformLabel: 'WeQ 客户端',
+    versionLabel: null,
+    originLabel: '本机 WeQ 发送记录',
+    matchKind: 'weq-local',
+    fromInstId: null,
+    fromAppId,
+  };
+}
+
+function resolveLocalClientFallback(fromAppId: number | null): DeviceSourcePresentation {
+  return {
+    iconKind: 'desktop',
+    iconLabel: '本机 QQ',
+    menuLabel: '本机 QQ',
+    platformLabel: '本机 QQ 客户端',
+    versionLabel: null,
+    originLabel: '根据本地发送来源记录',
+    matchKind: 'local-client',
+    fromInstId: null,
+    fromAppId,
+  };
+}
+
 /**
  * 将实时捕获的 `(fromAppId, fromInstId, liveCluster)` 与可选的本地 `40801` 参考端簇解析为展示信息。
  * 不向主展示与常规菜单暴露内部规则名、层号或置信度术语。
@@ -272,7 +315,9 @@ export function resolveDeviceSourcePresentation(
   const fromAppId = normalizePositiveInt(source?.fromAppId) ?? null;
   const fromInstIdNum = normalizePositiveInt(source?.fromInstId);
   const fromInstId = fromInstIdNum ? String(fromInstIdNum) : null;
-  const suppressAndroidCluster = Boolean(options?.isSentFromWeq);
+  const knownWeq = Boolean(options?.isSentFromWeq || source?.sentFromWeq);
+  const suppressAndroidCluster = Boolean(knownWeq || options?.isSelf);
+  const sendType = normalizeSendType(options?.sendType);
   const usableLiveCluster =
     source?.liveCluster && !(suppressAndroidCluster && source.liveCluster === 'android-main')
       ? source.liveCluster
@@ -283,9 +328,11 @@ export function resolveDeviceSourcePresentation(
       : null;
 
   if (!fromAppId && !fromInstId && !usableLiveCluster) {
-    return usableOfflineCluster
-      ? resolveClusterFallback(usableOfflineCluster, null, 'offline-40801')
-      : null;
+    if (usableOfflineCluster)
+      return resolveClusterFallback(usableOfflineCluster, null, 'offline-40801');
+    if (knownWeq) return resolveWeqLocalFallback(null);
+    if (sendType === 1 && !suppressAndroidCluster) return resolveLocalClientFallback(null);
+    return null;
   }
 
   if (fromAppId === 3091) {
@@ -385,6 +432,12 @@ export function resolveDeviceSourcePresentation(
   }
   if (!fromInstId && usableOfflineCluster) {
     return resolveClusterFallback(usableOfflineCluster, fromAppId, 'offline-40801');
+  }
+  if (!fromInstId && knownWeq) {
+    return resolveWeqLocalFallback(fromAppId);
+  }
+  if (!fromInstId && sendType === 1 && !suppressAndroidCluster) {
+    return resolveLocalClientFallback(fromAppId);
   }
 
   if (fromInstId) {

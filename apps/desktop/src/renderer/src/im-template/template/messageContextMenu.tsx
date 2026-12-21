@@ -154,14 +154,21 @@ export function MessageContextMenu(props: Props) {
   useEffect(() => {
     if (hasDeviceInstId) deviceDirectory.ensureLoaded?.();
   }, [hasDeviceInstId, deviceDirectory.ensureLoaded]);
+  const isSentFromWeq = Boolean(
+    message.sentFromWeq || message.localSent || message.deviceSource?.sentFromWeq,
+  );
   const devicePresentation =
-    props.metadataPrecision && (message.deviceSource || message.offlineDeviceCluster)
+    props.metadataPrecision &&
+    (message.deviceSource ||
+      message.offlineDeviceCluster ||
+      isSentFromWeq ||
+      message.sendType === '1')
       ? resolveDeviceSourcePresentation(
           message.deviceSource,
           deviceDirectory.catalog,
           deviceDirectory.overrides,
           message.offlineDeviceCluster ?? null,
-          { isSentFromWeq: Boolean(message.sentFromWeq || message.localSent) },
+          { isSentFromWeq, sendType: message.sendType },
         )
       : null;
   const deviceText = devicePresentation?.menuLabel ?? null;
