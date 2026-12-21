@@ -8,6 +8,10 @@
  * 参数与真的 daemon 一致：`--account <uin> --socket <path>`。
  */
 
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { listenControlSocket, controlFailure, controlSuccess } from '@weqbot/control';
 
 const args = process.argv.slice(2);
@@ -21,13 +25,35 @@ const uin = arg('--account');
 
 let onebot = null;
 let opened = 'none';
+let mode;
 let finish;
 const done = new Promise((resolve) => {
   finish = resolve;
 });
 
+function resolveBuildId() {
+  if (process.env.FAKE_DAEMON_BUILD_ID !== undefined)
+    return process.env.FAKE_DAEMON_BUILD_ID || undefined;
+  const nativeDir = process.env.WEQBOT_NATIVE_DIR;
+  if (!nativeDir) return undefined;
+  const nativePath = join(nativeDir, 'nt_helper.node');
+  if (!existsSync(nativePath)) return undefined;
+  return createHash('sha256')
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update('\0')
+    .update(readFileSync(nativePath))
+    .digest('hex');
+}
+
+const buildId = resolveBuildId();
+if (process.env.FAKE_DAEMON_MODE === 'standalone') {
+  opened = 'login';
+  mode = 'standalone';
+}
+
 const status = () => ({
   uin,
+  ...(mode ? { mode } : {}),
   state: opened === 'none' ? 'idle' : 'online',
   sessionId: opened === 'none' ? null : 1,
   lastEventAt: null,
@@ -43,7 +69,7 @@ const server = await listenControlSocket({
       try {
         switch (envelope.method) {
           case 'ping':
-            return reply({ pid: process.pid, ts: Date.now() });
+            return reply({ pid: process.pid, ts: Date.now(), ...(buildId ? { buildId } : {}) });
           case 'status':
             return reply(status());
           case 'login':
@@ -52,6 +78,7 @@ const server = await listenControlSocket({
               throw new Error('ALREADY_ONLINE');
             }
             opened = envelope.method;
+            mode = envelope.method === 'attach' ? 'attached' : 'standalone';
             return reply(status());
           case 'onebot.get':
             return reply({ configured: onebot !== null, config: onebot, listeners: [] });
@@ -64,6 +91,14 @@ const server = await listenControlSocket({
               throw new Error('当前账号的 OneBot 尚未上线或启用。');
             return reply({ entries: [], nextOffset: null });
           case 'shutdown':
+            if (envelope.params?.unlessMode === 'standalone' && mode === 'standalone') {
+              return peer.send(
+                controlFailure(envelope.id, {
+                  code: 'ALREADY_ONLINE',
+                  message: '当前 daemon 正在以独立模式运行，已跳过关闭',
+                }),
+              );
+            }
             peer.send(controlSuccess(envelope.id, null));
             await new Promise((resolve) => setTimeout(resolve, 40));
             await server.close();

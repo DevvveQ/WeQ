@@ -281,6 +281,60 @@ it('attach 成功后同一进程再 attach 返回错误', async () => {
   await expect(runtime.attach('10002', params)).rejects.toThrow(/ALREADY_ONLINE/);
 });
 
+it('buildId 一致时复用 daemon，native 变更后自动重启旧 daemon', async () => {
+  const nativeFile = join(dir, 'nt_helper.node');
+  await writeFile(nativeFile, 'native-v1');
+  const firstPeer = await runtime.ensure('10002');
+  const firstPing = await firstPeer.peer.request('ping', {});
+  expect(firstPing.buildId).toMatch(/^[a-f0-9]{64}$/);
+  await runtime.attach('10002', {
+    pid: 1234,
+    uid: 'uid-1',
+    guid: 'guid-1',
+    a2: 'aa',
+    d2: 'bb',
+    d2Key: 'cc',
+    subAppId: 537403759,
+  });
+  runtime.disconnectAll();
+
+  const same = makeRuntime();
+  const samePeer = await same.ensure('10002');
+  expect((await samePeer.peer.request('ping', {})).pid).toBe(firstPing.pid);
+  same.disconnectAll();
+
+  await writeFile(nativeFile, 'native-v2');
+  const next = makeRuntime();
+  const replaced = await next.ensure('10002');
+  const replacedPing = await replaced.peer.request('ping', {});
+  expect(replacedPing.pid).not.toBe(firstPing.pid);
+  expect(replacedPing.buildId).not.toBe(firstPing.buildId);
+  await next.shutdown('10002', 'test');
+});
+
+it('独立模式旧 daemon 不自动重启，保留在线会话', async () => {
+  const nativeFile = join(dir, 'nt_helper.node');
+  await writeFile(nativeFile, 'native-v2');
+  const old = spawn(
+    process.execPath,
+    ['--import', 'tsx', FAKE_DAEMON, '--account', '10002', '--socket', socketOf('10002')],
+    {
+      stdio: 'ignore',
+      env: { ...process.env, FAKE_DAEMON_BUILD_ID: 'old-build', FAKE_DAEMON_MODE: 'standalone' },
+    },
+  );
+  try {
+    await waitFor(() => existsSync(socketOf('10002')));
+    const adopted = await runtime.ensure('10002');
+    const ping = await adopted.peer.request('ping', {});
+    expect(ping.pid).toBe(old.pid);
+    expect(ping.buildId).toBe('old-build');
+    await runtime.shutdown('10002', 'test');
+  } finally {
+    if (old.exitCode === null && old.signalCode === null) old.kill();
+  }
+});
+
 async function waitFor(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
