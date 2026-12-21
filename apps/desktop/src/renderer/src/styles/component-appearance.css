@@ -632,13 +632,19 @@ html:where([data-weq-layout='single'])[data-density='compact']
   outline-offset: 3px;
 }
 .weq-style-option-label {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 14px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 3px;
   min-width: 0;
   min-height: 20px;
+  padding-inline: 17px;
   font-size: 13px;
+  text-align: center;
+}
+.weq-style-option-label > svg {
+  position: absolute;
+  inset-inline-end: 0;
 }
 .weq-style-options-pair {
   grid-template-columns: repeat(2, minmax(0, 1fr));
