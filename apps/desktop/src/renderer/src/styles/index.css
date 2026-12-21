@@ -12000,6 +12000,10 @@ html[data-theme='dark'] .weq-provider-modal {
   margin-top: -2.6em;
   width: 5.2em;
   height: 5.2em;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   pointer-events: auto;
   cursor: grab;
   touch-action: none;

@@ -16,6 +16,29 @@ function subscribePhase(listener: () => void) {
   return () => window.removeEventListener(phaseEvent, listener);
 }
 const usePhase = () => useSyncExternalStore(subscribePhase, () => phase);
+const source = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
+rpcFixture.set('account.getAccountConfig.useQuery', () => ({
+  data: { uin: source.expectedAccountUin, configId: source.expectedAccountConfigId },
+}));
+rpcFixture.set('account.getGroupAlbumAccessState.useQuery', () => ({
+  data: {
+    source,
+    qqOnline: true,
+    attachEnabled: true,
+    hasA2: true,
+    hasD2: true,
+    hasD2Key: true,
+    hasGuid: true,
+    ssoReady: true,
+  },
+}));
+rpcFixture.set('account.profileExtras.personalityPhotos.useInfiniteQuery', () => ({}));
+rpcFixture.set('account.profileExtras.personalityLabels.useQuery', () => ({
+  data: {
+    targetUin: source.expectedAccountUin,
+    labels: [{ id: 'music', text: '音乐', likes: 0, photos: [], photoCount: 0 }],
+  },
+}));
 
 export function useContactQqShow() {
   return {

@@ -271,6 +271,49 @@ try {
       assert.deepEqual(currentGreeting, greetingBaseline, `首页阶段 ${phase} 移动了问候语`);
     }
   }
+  await page.setViewportSize({ width: 1000, height: 700 });
+  for (const layout of ['yunli', 'ring']) {
+    await page.goto(new URL('/test/browser/home-backdrop.html?plain&' + layout, page.url()).href);
+    const tag = page.getByRole('button', { name: '音乐', exact: true });
+    await tag.waitFor();
+    const album = page.getByRole('region', { name: '音乐相册' });
+    assert.equal(await album.count(), 0);
+    await tag.click();
+    await album
+      .getByText('暂无照片')
+      .waitFor({ timeout: 5000 })
+      .catch(async (error) => {
+        throw new Error(
+          JSON.stringify({
+            layout,
+            errors,
+            album: await album.allTextContents(),
+            expanded: await tag.getAttribute('aria-expanded').catch(() => null),
+          }),
+          { cause: error },
+        );
+      });
+    await page.keyboard.press('Escape');
+    await album.waitFor({ state: 'hidden' });
+    // 等待圆环力导稳定，以同一标签的实际位置衡量拖动距离。
+    const box = await tag.boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const dx = x < 500 ? 220 : -220;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + 120);
+    try {
+      const dragged = await tag.boundingBox();
+      assert.ok(Math.abs(dragged.x - box.x - dx) < 12, layout + ' 标签横向没有跟手');
+      assert.ok(Math.abs(dragged.y - box.y - 120) < 12, layout + ' 标签纵向没有跟手');
+    } finally {
+      await page.mouse.up();
+    }
+    assert.equal(await tag.getAttribute('aria-expanded'), 'false');
+    await tag.press('Enter');
+    await album.getByText('暂无照片').waitFor();
+  }
   console.log(JSON.stringify({ report, errors }));
   assert.deepEqual(errors, []);
   for (const result of report) {

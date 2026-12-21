@@ -370,7 +370,10 @@ async function run() {
       const question = page.locator('.weq-extras-list > article').first();
       const questionLikes = question.getByTitle('查看点赞名单', { exact: true });
       await questionLikes.click();
-      await page.getByRole('region', { name: '点赞列表' }).getByText('合成昵称').waitFor();
+      await page
+        .getByRole('region', { name: '点赞列表' })
+        .getByText('合成昵称', { exact: true })
+        .waitFor();
       await questionLikes.click();
       await question.getByRole('button', { name: '评论 2', exact: true }).click();
       await page.getByRole('button', { name: '加载更多评论', exact: true }).click();

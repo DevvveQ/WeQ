@@ -1,5 +1,5 @@
 import { eventTimeFormatter } from '@weq/time';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
   ChevronRight,
@@ -577,7 +577,6 @@ export function ProfileLabelAlbum({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [photoRevision, setPhotoRevision] = useState(0);
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   const title = label.text || '未命名标签';
@@ -594,48 +593,80 @@ export function ProfileLabelAlbum({
       >
         {title}
       </button>
-      {open ? (
-        <OverlayLayer presentation="popover" anchor={anchor.current} onClose={() => setOpen(false)}>
-          <section
-            id={id}
-            className="weq-label-album"
-            aria-label={`${title}相册`}
-            data-privacy-sensitive
-          >
-            <header className="weq-extras-header">
-              <h2>{title}</h2>
-              <button
-                type="button"
-                title="关闭相册"
-                aria-label="关闭标签相册"
-                onClick={() => setOpen(false)}
-              >
-                <X size={16} />
-              </button>
-            </header>
-            <div className="weq-label-album-content">
-              <ProfileLabelLikes users={label.likeUsers ?? []} total={label.likes} />
-              {input.uin === input.expectedAccountUin ? (
-                <PersonalityPhotoUploader
-                  input={input}
-                  label={label}
-                  online={online}
-                  refresh={async () => {
-                    await refresh();
-                    setPhotoRevision((value) => value + 1);
-                  }}
-                />
-              ) : null}
-              <Photos
-                key={`${label.id}:${photoRevision}`}
-                input={input}
-                online={online}
-                label={label}
-              />
-            </div>
-          </section>
-        </OverlayLayer>
+      {open && (
+        <ProfileLabelAlbumPopover
+          id={id}
+          title={title}
+          anchor={anchor.current}
+          onClose={() => setOpen(false)}
+        >
+          <ProfileLabelAlbumContent input={input} online={online} label={label} refresh={refresh} />
+        </ProfileLabelAlbumPopover>
+      )}
+    </>
+  );
+}
+
+export function ProfileLabelAlbumPopover({
+  id,
+  title,
+  anchor,
+  onClose,
+  children,
+}: {
+  id: string;
+  title: string;
+  anchor: HTMLElement | null;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <OverlayLayer presentation="popover" anchor={anchor} onClose={onClose}>
+      <section
+        id={id}
+        className="weq-label-album"
+        aria-label={`${title}相册`}
+        data-privacy-sensitive
+      >
+        <header className="weq-extras-header">
+          <h2>{title}</h2>
+          <button type="button" title="关闭相册" aria-label="关闭标签相册" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </header>
+        <div className="weq-label-album-content">{children}</div>
+      </section>
+    </OverlayLayer>
+  );
+}
+
+export function ProfileLabelAlbumContent({
+  input,
+  online,
+  label,
+  refresh,
+}: {
+  input: Target;
+  online: boolean;
+  label: PersonalityLabel;
+  refresh: () => Promise<unknown>;
+}) {
+  const [photoRevision, setPhotoRevision] = useState(0);
+  return (
+    <>
+      <ProfileLabelLikes users={label.likeUsers ?? []} total={label.likes} />
+      {input.uin === input.expectedAccountUin ? (
+        <PersonalityPhotoUploader
+          input={input}
+          label={label}
+          online={online}
+          refresh={async () => {
+            await refresh();
+            setPhotoRevision((value) => value + 1);
+          }}
+        />
       ) : null}
+      <Photos key={`${label.id}:${photoRevision}`} input={input} online={online} label={label} />
     </>
   );
 }
