@@ -96,6 +96,14 @@ export function withDatabaseWorkPhase<T>(
   return withDatabaseRequest(phase, () => context.run({ ...context.getStore(), phase }, run));
 }
 
+export function safeQuerySource(source?: QuerySource): QuerySource {
+  return {
+    fingerprint:
+      source && /^[a-f0-9]{16}$/.test(source.fingerprint) ? source.fingerprint : 'unknown',
+    caller: source && /^[\w.$]{1,100}$/.test(source.caller) ? source.caller : 'unknown',
+  };
+}
+
 export function beginQueryTrace(
   path: string,
   priority: DatabasePriority,
@@ -107,11 +115,7 @@ export function beginQueryTrace(
   if (scope?.request) scope.request.queryCount++;
   const trace: QueryTrace = {
     id: ++nextQuery,
-    source: {
-      fingerprint:
-        source && /^[a-f0-9]{16}$/.test(source.fingerprint) ? source.fingerprint : 'unknown',
-      caller: source && /^[\w.$]{1,100}$/.test(source.caller) ? source.caller : 'unknown',
-    },
+    source: safeQuerySource(source),
     request: scope?.request,
     phase: scope?.phase,
     priority,

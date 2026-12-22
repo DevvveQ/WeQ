@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { app, ipcMain, ipcRenderer, webContents, webFrame } from 'electron';
+import { app, BrowserWindow, ipcMain, ipcRenderer, webContents, webFrame } from 'electron';
 import { createDesktopCollector } from '../src/main/performance_monitor';
 import { labelPerformanceWindow } from '../src/main/performance_process_labels';
 import { installPerformanceSampling } from '../src/preload/performance_monitor';
@@ -9,6 +9,7 @@ import type { MonitorCollector } from '@weq/service/performance';
 
 vi.mock('electron', () => ({
   app: Object.assign(new EventEmitter(), { getAppMetrics: vi.fn(() => []) }),
+  BrowserWindow: { fromWebContents: vi.fn() },
   ipcMain: new EventEmitter(),
   ipcRenderer: Object.assign(new EventEmitter(), { send: vi.fn() }),
   webFrame: { getResourceUsage: vi.fn(() => ({})) },
@@ -41,6 +42,13 @@ afterEach(() => {
 });
 
 function mainFixture() {
+  const window = {
+    isDestroyed: () => false,
+    isMinimized: vi.fn(() => false),
+    isVisible: vi.fn(() => true),
+    isFocused: vi.fn(() => true),
+  };
+  vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(window as unknown as BrowserWindow);
   const contents = {
     id: 1,
     pid: 100,
@@ -71,7 +79,7 @@ function mainFixture() {
     event,
   );
   collector.activate('full');
-  return { contents, event, collector };
+  return { contents, event, collector, window };
 }
 function preloadFixture() {
   const document = {
@@ -119,11 +127,52 @@ describe('旧诊断退役后的正式采样契约', () => {
       pid: 100,
       metrics: { residentBytes: 1024 * 1024, heapBytes: 900 },
       details: {
+        privateBytes: 16 * 1024,
         resources: { retainedImages: 2 },
         renderer: { caches: { images: { count: 2, sizeBytes: 1024 } } },
       },
     });
     expect(JSON.stringify(sample)).not.toContain('secret');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('轻量与详情超时保留发出及到期时的窗口状态，已有进程指标不丢失', async () => {
+    const f = mainFixture();
+    f.collector.activate('light');
+    const light = f.collector.collect(false);
+    await Promise.resolve();
+    f.window.isMinimized.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await light).processes[0]?.details).toEqual({
+      rendererTimeout: {
+        detailed: false,
+        windowAtRequest: 'focused',
+        windowAtTimeout: 'minimized',
+      },
+    });
+
+    f.collector.activate('full');
+    f.window.isMinimized.mockReturnValue(false);
+    f.window.isVisible.mockReturnValue(false);
+    const full = f.collector.collect(true);
+    await Promise.resolve();
+    f.window.isVisible.mockReturnValue(true);
+    f.window.isFocused.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await full).processes[0]?.details).toEqual({
+      privateBytes: 16 * 1024,
+      rendererTimeout: { detailed: true, windowAtRequest: 'hidden', windowAtTimeout: 'visible' },
+    });
+  });
+
+  it('进程退出立即记录缺测，不误记成等待超时', async () => {
+    const f = mainFixture();
+    const pending = f.collector.collect(false);
+    await Promise.resolve();
+    app.emit('render-process-gone', {}, f.contents, { reason: 'crashed', exitCode: 5 });
+    const sample = await pending;
+    expect(sample.unavailable).toContain('renderer');
+    expect(sample.processes[0]?.details).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
 

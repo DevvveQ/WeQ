@@ -1,4 +1,4 @@
-import { app, ipcMain, webContents } from 'electron';
+import { app, BrowserWindow, ipcMain, webContents } from 'electron';
 import { cpus } from 'node:os';
 import { databaseStartupSnapshot, observeDatabaseStartup } from '@weq/db/startup-diagnostics';
 import { createNodeCollector } from '@weq/service/performance-node';
@@ -11,6 +11,16 @@ import {
   normalizeDevelopmentSample,
   normalizeRendererSample,
 } from '../shared/renderer_diagnostics';
+
+// 以宿主所见状态区分前台超时和后台缺测，不依赖已超时的渲染回复。
+function windowState(contents: Electron.WebContents) {
+  if (contents.isDestroyed()) return 'destroyed';
+  const window = BrowserWindow.fromWebContents(contents);
+  if (!window || window.isDestroyed()) return 'unavailable';
+  if (window.isMinimized()) return 'minimized';
+  if (!window.isVisible()) return 'hidden';
+  return window.isFocused() ? 'focused' : 'visible';
+}
 
 export function createDesktopCollector(
   mainId: () => number | undefined,
@@ -145,12 +155,17 @@ export function createDesktopCollector(
         detailSyncMs = local.detailSyncMs ?? 0;
       const unavailable: string[] = [];
       if (main && proc && !main.isDestroyed() && !main.isCrashed()) {
+        const windowAtRequest = windowState(main);
         const began = performance.now();
         let timeout: ReturnType<typeof setTimeout> | undefined;
         const response = await new Promise<Record<string, unknown> | null>((resolve) => {
           pending = { sequence: ++sequence, contents: main, pid: proc.pid, resolve };
           timeout = setTimeout(() => {
             pending = undefined;
+            proc.details = {
+              ...proc.details,
+              rendererTimeout: { detailed, windowAtRequest, windowAtTimeout: windowState(main) },
+            };
             resolve(null);
           }, 3000);
           main.send(MONITOR_REQUEST, sequence, detailed);
@@ -165,6 +180,7 @@ export function createDesktopCollector(
           proc.metrics.heapBytes = sample.jsHeapUsedBytes;
           proc.metrics.externalBytes = sample.externalBytes;
           proc.details = {
+            ...proc.details,
             resources: sample.resources,
             ...(detailed ? { renderer: normalizeDevelopmentSample(response.development) } : {}),
           };

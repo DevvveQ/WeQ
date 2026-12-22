@@ -37,6 +37,7 @@ import type {
   SqlValue,
 } from '@weq/native';
 import { isLikelyCorruptionError } from './errors';
+import { queryDiagnosticSource } from './query_diagnostics';
 import { aliasDatabaseBinding, scheduleDatabase } from './query_schedule';
 import { executeNativeRead } from './native_read';
 
@@ -739,7 +740,7 @@ export async function runSalvageScan(
         : nt.executeSqlSalvageScan(target.dbPath, sql, request.params ?? null, options, level);
     },
     nt,
-    undefined,
+    queryDiagnosticSource(sql),
     { read: true, bulk: true },
   );
 
