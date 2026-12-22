@@ -1178,7 +1178,7 @@ function useAlbumGridSelection({
       ...multi.rootProps,
       ...marquee.handlers,
       onPointerDownCapture: (event: PointerEvent<HTMLDivElement>) => {
-        multi.rootProps.onPointerDownCapture();
+        multi.rootProps.onPointerDownCapture(event);
         marquee.handlers.onPointerDownCapture(event);
       },
     },

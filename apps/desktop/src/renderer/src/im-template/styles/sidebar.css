@@ -135,9 +135,14 @@
   cursor: pointer;
 }
 
-.sidebar-add:hover,
 .sidebar-add.active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+@media (hover: hover) {
+  .sidebar-add:not(.active):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  }
 }
 
 .sidebar-add-wrap {
@@ -177,8 +182,10 @@
   cursor: pointer;
 }
 
-.sidebar-add-menu button:hover {
-  background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
+@media (hover: hover) {
+  .sidebar-add-menu button:hover {
+    background: color-mix(in srgb, var(--weq-accent-effective) 6%, transparent);
+  }
 }
 
 .contact-tools {

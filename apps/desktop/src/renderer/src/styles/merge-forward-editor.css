@@ -175,14 +175,16 @@
   background: var(--weq-bg-elevated);
 }
 
-.weq-mf-soft:hover:not(:disabled),
 .weq-mf-soft[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, transparent);
   color: var(--weq-accent-effective);
-}
-
-.weq-mf-soft[aria-pressed='true'] {
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-elevated));
+}
+@media (hover: hover) {
+  .weq-mf-soft:not(:disabled, [aria-pressed='true']):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, var(--weq-border-subtle));
+    background: color-mix(in srgb, var(--weq-fg-primary) 4%, var(--weq-bg-elevated));
+  }
 }
 
 .weq-mf-primary {
@@ -450,11 +452,17 @@ html[data-theme='dark'] .weq-mf-preview {
     background 0.14s ease;
 }
 
-.weq-mf-tool:hover,
 .weq-mf-tool.active {
   border-color: var(--weq-accent-effective);
   color: var(--weq-accent-effective);
-  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+}
+@media (hover: hover) {
+  .weq-mf-tool:not(.active):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 38%, var(--weq-border-subtle));
+    color: var(--weq-fg-primary);
+    background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  }
 }
 
 .weq-mf-error {
@@ -961,8 +969,10 @@ html[data-theme='dark'] .weq-mf-preview {
   cursor: pointer;
 }
 
-.weq-mf-tool:hover:not(:disabled) {
-  border-style: solid;
+@media (hover: hover) {
+  .weq-mf-tool:not(:disabled):hover {
+    border-style: solid;
+  }
 }
 
 .weq-mf-tool:disabled {
@@ -1349,15 +1359,17 @@ html[data-theme='dark'] .weq-mf-preview {
   opacity: 1;
 }
 
-.weq-mf-row-dress:hover,
-.weq-mf-row-dress.is-on {
-  color: var(--weq-accent-effective);
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
-}
-
 .weq-mf-row-dress.is-on {
   opacity: 1;
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-accent-effective);
+  border-color: color-mix(in srgb, var(--weq-accent-effective) 48%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+@media (hover: hover) {
+  .weq-mf-row-dress:not(.is-on):hover {
+    color: var(--weq-fg-primary);
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, var(--weq-border-subtle));
+  }
 }
 
 /* 遮罩层：卡片居中，点空白关闭。 */

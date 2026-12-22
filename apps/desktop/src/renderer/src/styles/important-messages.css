@@ -156,14 +156,25 @@ div.weq-history-summary {
 html[data-theme='dark'] .weq-search-scope.weq-important-filters button[data-important-kind] {
   color: var(--weq-important-ink);
 }
-.weq-search-scope.weq-important-filters button[data-important-kind]:hover,
 .weq-search-scope.weq-important-filters button[data-important-kind][aria-pressed='true'],
-html[data-theme='dark'] .weq-search-scope.weq-important-filters button[data-important-kind]:hover,
 html[data-theme='dark']
   .weq-search-scope.weq-important-filters
   button[data-important-kind][aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--weq-important-ink) 48%, var(--weq-border-subtle));
-  background: color-mix(in srgb, var(--weq-important-ink) 10%, transparent);
+  background: color-mix(in srgb, var(--weq-important-ink) 12%, transparent);
+}
+@media (hover: hover) {
+  .weq-search-scope.weq-important-filters
+    button[data-important-kind]:not([aria-pressed='true']):hover {
+    border-color: color-mix(in srgb, var(--weq-important-ink) 32%, var(--weq-border-subtle));
+    background: transparent;
+  }
+  html[data-theme='dark']
+    .weq-search-scope.weq-important-filters
+    button[data-important-kind]:not([aria-pressed='true']):hover {
+    border-color: color-mix(in srgb, var(--weq-important-ink) 32%, var(--weq-border-strong));
+    background: transparent;
+  }
 }
 .weq-search-scope.weq-important-filters button[data-important-kind][aria-pressed='true'] > svg {
   color: inherit;

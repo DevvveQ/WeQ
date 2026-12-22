@@ -2368,8 +2368,10 @@ html[data-theme='dark'] .weq-mface-detail-nav {
       color 140ms ease,
       box-shadow 140ms ease;
   }
-  .weq-source-tab:hover {
-    color: #16344f;
+  @media (hover: hover) {
+    .weq-source-tab:not(.is-active):hover {
+      color: #16344f;
+    }
   }
   .weq-source-tab.is-active {
     color: #0a4d80;

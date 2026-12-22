@@ -353,9 +353,14 @@
   cursor: pointer;
 }
 
-.ai-session-switcher-item:hover,
 .ai-session-switcher-item.is-active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+}
+
+@media (hover: hover) {
+  .ai-session-switcher-item:not(.is-active):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  }
 }
 
 .ai-session-switcher-item-title {

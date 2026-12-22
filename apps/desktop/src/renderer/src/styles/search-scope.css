@@ -90,9 +90,11 @@
   flex: none;
 }
 
-.weq-search-scope button:hover {
-  border-color: color-mix(in srgb, var(--weq-accent-effective) 40%, var(--weq-border-subtle));
-  color: var(--weq-fg-primary);
+@media (hover: hover) {
+  .weq-search-scope button:not([aria-pressed='true']):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 32%, var(--weq-border-subtle));
+    color: var(--weq-fg-primary);
+  }
 }
 
 .weq-search-scope button[aria-pressed='true'] {
@@ -278,12 +280,14 @@ html[data-theme='dark'] .weq-search-failure button {
 html[data-theme='dark'] .weq-search-scope button {
   border-color: var(--weq-border-strong);
 }
-html[data-theme='dark'] .weq-search-scope button:hover,
 html[data-theme='dark'] .weq-search-scope button[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--weq-accent-effective) 60%, var(--weq-border-strong));
-}
-html[data-theme='dark'] .weq-search-scope button[aria-pressed='true'] {
   background: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+}
+@media (hover: hover) {
+  html[data-theme='dark'] .weq-search-scope button:not([aria-pressed='true']):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective) 36%, var(--weq-border-strong));
+  }
 }
 .weq-search-section .weq-search-index-hint,
 .weq-search-more-modal > .weq-search-index-hint {

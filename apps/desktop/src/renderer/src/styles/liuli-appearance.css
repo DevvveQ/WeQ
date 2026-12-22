@@ -538,22 +538,33 @@ html[data-theme][data-component-style='liuli'] body .composer-tools button {
   border-radius: var(--weq-radius-control);
 }
 
-html[data-theme][data-component-style='liuli'] body .composer-tools button:hover:not(:disabled),
 html[data-theme][data-component-style='liuli'] body .composer-tools button.active {
   background: var(--weq-liuli-brand-soft);
   color: var(--weq-liuli-brand-strong);
+}
+
+@media (hover: hover) {
+  html[data-theme][data-component-style='liuli']
+    body
+    .composer-tools
+    button:not(:disabled, .active):hover {
+    background: color-mix(in srgb, var(--weq-liuli-brand) 8%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 html[data-theme][data-component-style='liuli'] body :is(.composer-send, .composer-send-expanded) {
   border-radius: var(--weq-radius-control);
 }
 
-html[data-theme][data-component-style='liuli']
-  body
-  :is(.mention-menu, .weq-slash-emoji-menu)
-  :is(button, [role='option']):hover {
-  border-radius: var(--weq-radius-inset);
-  background: var(--weq-liuli-brand-soft);
+@media (hover: hover) {
+  html[data-theme][data-component-style='liuli']
+    body
+    :is(.mention-menu, .weq-slash-emoji-menu)
+    :is(button, [role='option']):hover {
+    border-radius: var(--weq-radius-inset);
+    background: var(--weq-liuli-brand-soft);
+  }
 }
 
 /* ── 设置页 ───────────────────────────────────────────────────── */
@@ -756,11 +767,13 @@ html[data-theme][data-component-style='liuli']
   border-radius: var(--weq-radius-inset);
 }
 
-html[data-theme][data-component-style='liuli']
-  body
-  .message-menu-v2.message-context-menu
-  button:hover:not(:disabled):not([aria-disabled='true']) {
-  background: color-mix(in srgb, var(--weq-liuli-indicator) 10%, transparent);
+@media (hover: hover) {
+  html[data-theme][data-component-style='liuli']
+    body
+    .message-menu-v2.message-context-menu
+    button:hover:not(:disabled):not([aria-disabled='true']) {
+    background: color-mix(in srgb, var(--weq-liuli-indicator) 10%, transparent);
+  }
 }
 
 html[data-theme][data-component-style='liuli'] body .weq-window-resize {

@@ -111,9 +111,11 @@
     color 0.15s ease;
 }
 
-.weq-lucky-word-tabs button:hover {
-  color: var(--weq-fg-primary);
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+@media (hover: hover) {
+  .weq-lucky-word-tabs button:not([aria-pressed='true']):hover {
+    color: var(--weq-fg-primary);
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  }
 }
 
 .weq-lucky-word-tabs button[aria-pressed='true'] {

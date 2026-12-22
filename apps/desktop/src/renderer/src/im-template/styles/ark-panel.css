@@ -459,9 +459,14 @@
   cursor: pointer;
 }
 
-.ark-suggest-item.active,
-.ark-suggest-item:hover {
+.ark-suggest-item.active {
   background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 12%, transparent);
+}
+
+@media (hover: hover) {
+  .ark-suggest-item:not(.active):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  }
 }
 
 .ark-suggest-title {
@@ -587,9 +592,14 @@
   cursor: pointer;
 }
 
-.ark-contact-row.active,
-.ark-contact-row:hover {
+.ark-contact-row.active {
   background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 12%, transparent);
+}
+
+@media (hover: hover) {
+  .ark-contact-row:not(.active):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  }
 }
 
 .ark-contact-row img,

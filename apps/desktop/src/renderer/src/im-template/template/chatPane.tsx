@@ -7141,7 +7141,7 @@ function ChatPaneContent({
       data-group-info-motion={groupInfoMotionId === conversation.id ? '' : undefined}
       style={paneStyle}
       onPointerDownCapture={(event) => {
-        multi.rootProps.onPointerDownCapture();
+        multi.rootProps.onPointerDownCapture(event);
         handleReadGesture(event);
       }}
       onClickCapture={(event) => {

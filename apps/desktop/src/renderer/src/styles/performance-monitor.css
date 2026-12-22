@@ -44,9 +44,13 @@ html[data-theme='dark'] .weq-perf {
 .weq-perf button:where(:not(.weq-select-trigger)) {
   justify-content: center;
 }
-.weq-perf button:hover:not(:disabled),
 .weq-perf button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--weq-accent-effective) 10%, var(--weq-bg-surface));
+  background: color-mix(in srgb, var(--weq-accent-effective) 12%, var(--weq-bg-surface));
+}
+@media (hover: hover) {
+  .weq-perf button:not(:disabled, [aria-pressed='true']):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, var(--weq-bg-surface));
+  }
 }
 .weq-perf button:disabled {
   opacity: 0.5;

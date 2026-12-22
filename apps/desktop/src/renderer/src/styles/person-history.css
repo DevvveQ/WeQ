@@ -125,11 +125,13 @@
   color: var(--weq-fg-secondary);
 }
 
-.weq-person-history-toolbar
-  > .weq-segmented
-  > button:hover:not(:disabled):not([aria-checked='true']) {
-  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
-  color: var(--weq-fg-primary);
+@media (hover: hover) {
+  .weq-person-history-toolbar
+    > .weq-segmented
+    > button:hover:not(:disabled):not([aria-checked='true']) {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 .weq-person-history-toolbar > .weq-segmented > button[aria-checked='true'] {
@@ -388,14 +390,15 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
     background-color 140ms ease,
     color 140ms ease;
 }
-
 .weq-history-stat.is-child {
   min-height: 28px;
   padding-block: 3px;
 }
 
-.weq-history-stat:hover {
-  background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+@media (hover: hover) {
+  .weq-history-stat:not([aria-pressed='true']):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  }
 }
 
 .weq-history-stat[aria-pressed='true'] {

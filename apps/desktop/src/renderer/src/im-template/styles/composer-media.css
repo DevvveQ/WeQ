@@ -321,13 +321,14 @@ button.composer-single-thumb {
   cursor: pointer;
 }
 
-.voice-mode-switch button:hover:not(:disabled),
 .voice-mode-switch button[aria-pressed='true'] {
   color: var(--weq-accent-effective);
-}
-
-.voice-mode-switch button[aria-pressed='true'] {
   font-weight: 600;
+}
+@media (hover: hover) {
+  .voice-mode-switch button:not(:disabled, [aria-pressed='true']):hover {
+    color: var(--weq-fg-primary);
+  }
 }
 
 .voice-mode-switch button:focus-visible,
@@ -2492,10 +2493,16 @@ html[data-theme='dark'] .poke-combo-btn:not(:where(.is-active, :hover)) {
     color 130ms ease;
 }
 
-.redpacket-chip:hover,
 .redpacket-chip.is-active {
   border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 60%, transparent);
+  background: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 10%, transparent);
   color: var(--weq-accent-effective, #0099ff);
+}
+@media (hover: hover) {
+  .redpacket-chip:not(.is-active):hover {
+    border-color: color-mix(in srgb, var(--weq-accent-effective, #0099ff) 36%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 /* 口令池没取到时给一句明确交代，不留一块空白。 */

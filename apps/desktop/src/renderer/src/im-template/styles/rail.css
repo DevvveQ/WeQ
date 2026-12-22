@@ -157,14 +157,19 @@
   opacity: 0;
 }
 
-.rail-nav button:not(.weq-reminder-count):hover,
 .rail-nav button:not(.weq-reminder-count).active {
   background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  color: var(--weq-accent-effective, #0099f7);
 }
 
-.rail-nav button:not(.weq-reminder-count).active,
-.rail-footer button:not(.weq-reminder-count):hover {
-  color: var(--weq-accent-effective, #0099f7);
+@media (hover: hover) {
+  .rail-nav button:not(.weq-reminder-count, .active):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+  }
+
+  .rail-footer button:not(.weq-reminder-count):hover {
+    color: var(--weq-accent-effective, #0099f7);
+  }
 }
 
 .rail-label {

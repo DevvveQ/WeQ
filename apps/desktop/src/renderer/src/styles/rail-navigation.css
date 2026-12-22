@@ -31,14 +31,16 @@ html .weq-rail-button {
   place-items: center;
 }
 
-html .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']),
-html
-  .app-shell
-  .app-rail
-  :is(.rail-nav, .rail-footer)
-  .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']) {
-  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
-  color: var(--weq-fg-primary);
+@media (hover: hover) {
+  html .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']),
+  html
+    .app-shell
+    .app-rail
+    :is(.rail-nav, .rail-footer)
+    .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']) {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 html .weq-rail-button:is([aria-current='page'], [aria-expanded='true']),
@@ -114,14 +116,16 @@ html .app-shell .app-rail :is(.weq-rail-button, .rail-message-entry) > .weq-remi
   right: 4px;
 }
 
-html[data-theme='dark']
-  .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']),
-html[data-theme='dark']
-  .app-shell
-  .app-rail
-  :is(.rail-nav, .rail-footer)
-  .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']) {
-  background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+@media (hover: hover) {
+  html[data-theme='dark']
+    .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']),
+  html[data-theme='dark']
+    .app-shell
+    .app-rail
+    :is(.rail-nav, .rail-footer)
+    .weq-rail-button:hover:not(:disabled):not([aria-current='page']):not([aria-expanded='true']) {
+    background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+  }
 }
 
 html[data-theme='dark'] .weq-rail-button:is([aria-current='page'], [aria-expanded='true']),

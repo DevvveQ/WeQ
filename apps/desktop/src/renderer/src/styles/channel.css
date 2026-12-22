@@ -198,10 +198,15 @@
   flex: none;
 }
 
-.weq-channel-native button:hover:enabled,
 .weq-channel-native button[aria-pressed='true'] {
   background: var(--weq-control-selected-background);
   color: var(--weq-accent-ink, var(--weq-fg-primary));
+}
+@media (hover: hover) {
+  .weq-channel-native button:enabled:not([aria-pressed='true']):hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+    color: var(--weq-fg-primary);
+  }
 }
 
 .weq-channel-native button:disabled {

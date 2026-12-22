@@ -78,8 +78,10 @@
   height: 18px;
   stroke-width: 1.75;
 }
-.message-menu-v2.message-context-menu button:hover {
-  background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+@media (hover: hover) {
+  .message-menu-v2.message-context-menu button:hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 8%, transparent);
+  }
 }
 .message-menu-v2.message-context-menu button:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
@@ -177,6 +179,8 @@
 html[data-theme='dark'] .message-menu-v2.message-context-menu {
   border-color: var(--weq-border-strong);
 }
-html[data-theme='dark'] .message-menu-v2.message-context-menu button:hover {
-  background: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
+@media (hover: hover) {
+  html[data-theme='dark'] .message-menu-v2.message-context-menu button:hover {
+    background: color-mix(in srgb, var(--weq-fg-primary) 10%, transparent);
+  }
 }

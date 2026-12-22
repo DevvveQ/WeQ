@@ -474,15 +474,19 @@ html[data-component-style][data-theme]:not(
   )
   body
   .weq-directory-toolbar
-  button:hover,
-html[data-component-style][data-theme]:not(
-    [data-component-style='classic'],
-    :is([data-component-style='qqnt'], [data-component-style='yunli'])
-  )
-  body
-  .weq-directory-toolbar
   button[aria-pressed='true'] {
   color: var(--weq-accent-ink);
+}
+@media (hover: hover) {
+  html[data-component-style][data-theme]:not(
+      [data-component-style='classic'],
+      :is([data-component-style='qqnt'], [data-component-style='yunli'])
+    )
+    body
+    .weq-directory-toolbar
+    button:not([aria-pressed='true']):hover {
+    color: var(--weq-fg-primary);
+  }
 }
 html[data-component-style='retro']
   body

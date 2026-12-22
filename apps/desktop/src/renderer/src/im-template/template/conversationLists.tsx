@@ -681,7 +681,7 @@ export function ConversationList({
         multi.rootProps.ref(element);
       }}
       onPointerDownCapture={(event) => {
-        multi.rootProps.onPointerDownCapture();
+        multi.rootProps.onPointerDownCapture(event);
         if (event.pointerType === 'mouse') interruptUnreadCycle(event);
       }}
       onClickCapture={interruptUnreadCycle}

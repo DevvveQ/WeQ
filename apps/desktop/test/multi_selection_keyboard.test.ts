@@ -347,3 +347,77 @@ it('从工具行进入多选后焦点落到候选项，Space 可直接选取', (
     host.remove();
   }
 });
+
+it('触屏轻点切换时不强行抢焦点，鼠标点击仍保留焦点以衔接键盘范围操作', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  function Fixture() {
+    const [selected, setSelected] = useState(new Set<string>(['a']));
+    const selection = useMultiSelection({
+      ids: ['a', 'b'],
+      selected,
+      onChange: setSelected,
+    });
+    return h(
+      'div',
+      selection.rootProps,
+      ...['a', 'b'].map((id) =>
+        h('button', { key: id, ...selection.itemProps(id), 'aria-pressed': selected.has(id) }, id),
+      ),
+    );
+  }
+  try {
+    act(() => root.render(h(Fixture)));
+    const a = host.querySelector<HTMLButtonElement>('[data-weq-select-id="a"]')!;
+    const b = host.querySelector<HTMLButtonElement>('[data-weq-select-id="b"]')!;
+    const focusSpyA = vi.spyOn(a, 'focus');
+    const focusSpyB = vi.spyOn(b, 'focus');
+    act(() => {
+      a.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerId: 1,
+          button: 0,
+          pointerType: 'touch',
+        }),
+      );
+      a.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail: 1 }));
+    });
+    expect(a.getAttribute('aria-pressed')).toBe('false');
+    expect(focusSpyA).not.toHaveBeenCalled();
+    // 即使 WebKit 合成的 click 不带 touch pointerType，也以最近 pointerdown 为准
+    act(() => {
+      a.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerId: 2,
+          button: 0,
+          pointerType: 'touch',
+          shiftKey: true,
+        }),
+      );
+      a.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail: 1 }));
+    });
+    expect(a.getAttribute('aria-pressed')).toBe('true');
+    expect(focusSpyA).not.toHaveBeenCalled();
+    // 鼠标点击仍聚焦，便于随后 Shift+Arrow / Space
+    act(() => {
+      b.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerId: 3,
+          button: 0,
+          pointerType: 'mouse',
+        }),
+      );
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail: 1 }));
+    });
+    expect(b.getAttribute('aria-pressed')).toBe('true');
+    expect(focusSpyB).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

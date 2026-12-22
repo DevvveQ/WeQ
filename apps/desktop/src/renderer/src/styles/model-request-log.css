@@ -83,9 +83,13 @@
   background: transparent;
   cursor: pointer;
 }
-.weq-model-log-tools button:hover,
 .weq-model-log-tools button[aria-pressed='true'] {
   background: var(--weq-log-border);
+}
+@media (hover: hover) {
+  .weq-model-log-tools button:not([aria-pressed='true']):hover {
+    background: color-mix(in srgb, var(--weq-log-fg) 8%, transparent);
+  }
 }
 .weq-model-log:focus-visible,
 .weq-model-log :is(button, summary):focus-visible {

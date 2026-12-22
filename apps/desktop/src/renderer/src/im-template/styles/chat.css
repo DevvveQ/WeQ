@@ -480,8 +480,10 @@ html[data-component-style='yunli']:not(
   cursor: pointer;
 }
 
-.icon-button:hover {
-  background: #eeeeee;
+@media (hover: hover) {
+  .icon-button:hover {
+    background: #eeeeee;
+  }
 }
 
 .icon-button.active {
@@ -1822,8 +1824,10 @@ html[data-theme='dark']
   opacity: 0.82;
 }
 
-.message-context-menu button:hover {
-  background: #f1f1f1;
+@media (hover: hover) {
+  .message-context-menu button:hover {
+    background: #f1f1f1;
+  }
 }
 
 /* 不可用的菜单项（如「引用」遇到系统消息 / 缺少会话内序号）：置灰且不跟着高亮。
@@ -2685,8 +2689,10 @@ html[data-theme='dark'] .member-role-badge.admin {
   cursor: pointer;
 }
 
-.composer-tools button:hover {
-  background: #eeeeee;
+@media (hover: hover) {
+  .composer-tools button:hover {
+    background: #eeeeee;
+  }
 }
 
 .composer-tools button.active {
@@ -2842,9 +2848,14 @@ html[data-theme='dark'] .composer-send:disabled {
   cursor: pointer;
 }
 
-.mention-menu button.active,
-.mention-menu button:hover {
-  background: #f1f1f2;
+.mention-menu button.active {
+  background: #eceef2;
+}
+
+@media (hover: hover) {
+  .mention-menu button:not(.active):hover {
+    background: #f5f6f8;
+  }
 }
 
 .mention-menu .avatar {

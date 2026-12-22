@@ -440,8 +440,10 @@
   text-align: left;
 }
 
-.kaomoji-grid button:hover {
-  background: color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 8%, transparent);
+@media (hover: hover) {
+  .kaomoji-grid button:hover {
+    background: color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 8%, transparent);
+  }
 }
 
 .kaomoji-grid span {
@@ -488,9 +490,11 @@ html[data-theme='dark'] .emoji-panel {
   color: var(--weq-fg-secondary, #666666);
 }
 
-.emoji-tabs button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 10%, transparent);
-  color: var(--weq-accent-effective, #12a8ff);
+@media (hover: hover) {
+  .emoji-tabs button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--weq-accent-effective, #12a8ff) 10%, transparent);
+    color: var(--weq-accent-effective, #12a8ff);
+  }
 }
 
 .emoji-tabs button:disabled {
