@@ -203,6 +203,41 @@ it('普通快照先供页面恢复，空闲合并写入，重置不会让待写�
   expect(snapshots.read('existing', pageValue.string)).toBe('keep');
 });
 
+it('定时刷盘不重复取消已触发定时器，窗口销毁或替换后丢弃晚到待写', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestIdleCallback', undefined);
+  const originalWindow = window;
+  const clearSpy = vi.spyOn(originalWindow, 'clearTimeout');
+  try {
+    const storage = new Storage();
+    const snapshots = createPageSnapshotStorage(() => storage);
+    const onError = vi.fn();
+    snapshots.scheduleWrite('k1', 'v1', onError);
+    vi.advanceTimersByTime(50);
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(snapshots.read('k1', pageValue.string)).toBe('v1');
+    expect(onError).not.toHaveBeenCalled();
+
+    snapshots.scheduleWrite('k2', 'v2', onError);
+    vi.stubGlobal('window', {});
+    expect(() => vi.advanceTimersByTime(50)).not.toThrow();
+    expect(onError).not.toHaveBeenCalled();
+    snapshots.flush();
+    expect(snapshots.read('k2', pageValue.string)).toBeUndefined();
+
+    vi.stubGlobal('window', originalWindow);
+    snapshots.scheduleWrite('k3', 'v3', onError);
+    vi.stubGlobal('window', undefined);
+    expect(() => vi.advanceTimersByTime(50)).not.toThrow();
+    expect(onError).not.toHaveBeenCalled();
+    snapshots.flush();
+    expect(snapshots.read('k3', pageValue.string)).toBeUndefined();
+  } finally {
+    clearSpy.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it('坏快照和不匹配的类型不覆盖原件；写入容量有界且草稿不被页面缓存淘汰', () => {
   const storage = new Storage();
   const snapshots = createPageSnapshotStorage(() => storage);
