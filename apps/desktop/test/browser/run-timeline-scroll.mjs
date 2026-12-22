@@ -102,8 +102,10 @@ try {
       ? route.continue()
       : route.abort(),
   );
-  if (gapRecovery) await checkGapRecovery(page);
-  else if (layoutMotion) await checkLayoutMotion(page);
+  if (gapRecovery) {
+    await checkGapRecovery(page);
+    await checkTouchPaging(page);
+  } else if (layoutMotion) await checkLayoutMotion(page);
   else await checkScroll(page);
 } finally {
   await browser?.close();
@@ -580,6 +582,42 @@ async function checkLayoutMotion(page) {
   const first = await sample('row-1001', '.message-line');
   assert.match(first?.frames[0].transform, /translateY\([1-9]/);
   console.log('实时收发、撤回与删除、译文与转写、发送失败、会话移位及减少动态效果通过');
+}
+
+async function checkTouchPaging(page) {
+  // 群聊首批 25 条翻页时切入虚拟列表，私聊首批 50 条已经虚拟化。
+  for (const count of [25, 50]) {
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/test/browser/timeline.html?count=${count}&mobile-input&entry&touch-paging`,
+    );
+    const scroll = page.locator('.message-scroll');
+    await page.locator(`[data-message-id="row-${1000 + count}"]`).waitFor();
+    const result = await scroll.evaluate(async (element, count) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const touch = (type) => element.dispatchEvent(new TouchEvent(type, { bubbles: true }));
+      element.scrollTop = 250;
+      for (let i = 0; i < 10; i++) await frame();
+      touch('touchstart');
+      touch('touchmove');
+      element.scrollTop = 60;
+      const top = () =>
+        element.querySelector('[data-message-id="row-1001"]').getBoundingClientRect().top;
+      const before = top();
+      if (count === 50) touch('touchend');
+      const drift = [];
+      for (let i = 0; i < 8; i++) {
+        await frame();
+        drift.push(top() - before);
+      }
+      if (count === 25) touch('touchend');
+      return { drift, requests: window.timelineTest.olderRequests() };
+    }, count);
+    assert.ok(
+      result.drift.every((delta) => Math.abs(delta) <= 1),
+      JSON.stringify({ count, result }),
+    );
+    assert.equal(result.requests, 1, '手势期间补入旧页后重复请求历史消息');
+  }
 }
 
 async function checkGapRecovery(page) {

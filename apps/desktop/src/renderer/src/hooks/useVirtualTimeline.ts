@@ -410,11 +410,19 @@ export function useVirtualTimeline({
   useLayoutEffect(() => {
     mountedIndexes.current = new Set(virtualItems?.map(({ index }) => index));
   }, [virtualItems]);
+  const headKey = keys[0];
+  const previousHead = useRef({ scope, key: headKey });
   const resizedAnchorIndex = useRef(-1);
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
     if (!enabled) return false;
-    // 缺口条在锚点正文之前，即使两者位于同一虚拟行也需要补偿。
+    // 缺口条和时间分隔线在锚点正文之前，即使两者位于同一虚拟行也需要补偿。
     if (item.index === resizedAnchorIndex.current) return true;
+    if (
+      item.index > 0 &&
+      previousHead.current.scope === scope &&
+      item.key === previousHead.current.key
+    )
+      return true;
     const offset = instance.scrollOffset ?? 0;
     // 已经完全滚过的行增高时，连同位置一起补偿，向上滚动时也保住正在读的消息。
     return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
@@ -606,6 +614,10 @@ export function useVirtualTimeline({
     };
     const release = registerTimelineViewport(scroll, {
       scrollRevision: () => scrollRevision.current,
+      distanceFromStart: () =>
+        context.current.windowed
+          ? (context.current.virtualizer.scrollOffset ?? scroll.scrollTop)
+          : scroll.scrollTop,
       isUserScrolling: () =>
         touching.current ||
         (context.current.virtualizer.isScrolling &&
@@ -722,6 +734,18 @@ export function useVirtualTimeline({
       suspendedAnchor.current = undefined;
     }
   }, [active, scope, scrollRef, settleLocation, virtualizer]);
+
+  useLayoutEffect(() => {
+    const previous = previousHead.current;
+    // 翻页时原首行可能失去时间分隔线。空闲时 ref 已经测量，滚动中则在
+    // 本次提交内补测，保留原首行身份直到两条路径都完成，再恢复阅读位置。
+    if (active && enabled && previous.scope === scope && previous.key && previous.key !== headKey) {
+      const row = virtualizer.elementsCache.get(previous.key);
+      const scroll = scrollRef.current;
+      if (scroll && row?.isConnected) timelineViewport(scroll)?.measureRows?.([row]);
+    }
+    previousHead.current = { scope, key: headKey };
+  }, [active, enabled, headKey, scope, scrollRef, virtualizer]);
 
   useLayoutEffect(() => {
     const saved = thresholdAnchor.current;
