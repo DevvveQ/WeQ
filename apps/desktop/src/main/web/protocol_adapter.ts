@@ -39,6 +39,8 @@ export function toProtocolRequest(
 
   const headers = new Headers();
   headers.set('x-weq-web', '1');
+  if (req.method === 'GET' && scheme === 'weq-media' && req.headers['x-weq-direct'] === '1')
+    headers.set('x-weq-direct', '1');
   for (const name of ['range', 'if-range', 'if-modified-since', 'if-none-match'] as const) {
     const value = req.headers[name];
     if (typeof value === 'string') headers.set(name, value);

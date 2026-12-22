@@ -205,6 +205,16 @@ describe('verified media publication', () => {
       }),
     );
     const service = new MediaDownloadService(config, directory);
+    expect(service.directImageUrl('tok-scene', [GROUP_IMAGE_RKEY_TYPE])).toBe(
+      'https://multimedia.nt.qq.com.cn/download?appid=1407&fileid=tok-scene&spec=0&rkey=grp',
+    );
+    expect(service.directImageUrl('123')).toBeNull();
+    expect(
+      new MediaDownloadService(config, directory, undefined, () => false).directImageUrl(
+        'tok-scene',
+      ),
+    ).toBeNull();
+    expect(requested).toHaveLength(0);
     const saved = await service.download('tok-scene', {
       rkeyTypes: [GROUP_IMAGE_RKEY_TYPE, PRIVATE_IMAGE_RKEY_TYPE],
     });

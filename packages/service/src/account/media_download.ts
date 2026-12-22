@@ -539,6 +539,14 @@ export class MediaDownloadService {
     return null;
   }
 
+  /** 只用当前账号尚未过期的图片凭据，不触发补取或文件下载。 */
+  directImageUrl(fileToken: string, rkeyTypes = IMAGE_RKEY_TYPES): string | null {
+    if (!fileToken || isAllDigits(fileToken) || !this.allowOnline() || !scopedNetworkAllowed())
+      return null;
+    const key = this.validRkeys(rkeyTypes.filter((type) => IMAGE_RKEY_TYPES.includes(type)))[0];
+    return key ? composeMediaDownloadUrl(fileToken, key) : null;
+  }
+
   private validRkeys(allowedTypes: number[]): DownloadRkey[] {
     const rkeys = this.accountConfig.getRecord()?.rkeys ?? [];
     const now = Date.now();

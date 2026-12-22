@@ -59,6 +59,7 @@ import { existsSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  tryGetHost,
   PRIVATE_PTT_RKEY_TYPE,
   GROUP_PTT_RKEY_TYPE,
   managedMediaDownload as downloadUrlToFile,
@@ -768,8 +769,9 @@ export async function resolveChatImageFile(
   q: URLSearchParams,
   check = () => mediaBinding.getStore()?.(),
   signal?: AbortSignal,
+  direct?: DirectMode,
 ) {
-  const resolved = await resolveChatImageFileInner(q, check, signal);
+  const resolved = await resolveChatImageFileInner(q, check, signal, direct);
   if (resolved.path) {
     autoOcrController.observeCachedImage({
       path: resolved.path,
@@ -786,6 +788,7 @@ async function resolveChatImageFileInner(
   q: URLSearchParams,
   check = () => mediaBinding.getStore()?.(),
   signal?: AbortSignal,
+  direct?: DirectMode,
 ) {
   check();
   const services = getAppContext().services;
@@ -837,6 +840,7 @@ async function resolveChatImageFileInner(
   const restricted = await hostDataSaver(q.get('ds') === '1');
   check();
   const behavior = transferBehavior();
+  if (direct === 'only' && restricted) return { path: null, variant: 'unknown' as const };
   if (q.get('autoOriginal') === '1' && restricted)
     return { path: null, variant: 'unknown' as const, deferred: true };
   if (
@@ -884,6 +888,11 @@ async function resolveChatImageFileInner(
   }
   const scene = q.get('scene');
   const rkeyTypes = scene === 'group' ? [20, 10] : scene === 'c2c' ? [10, 20] : undefined;
+  if (direct && !restricted) {
+    const directUrl = services.mediaDownload.directImageUrl(token, rkeyTypes);
+    if (directUrl || direct === 'only')
+      return { path: null, variant: 'unknown' as const, directUrl };
+  }
   const opts = {
     originalUrl: q.get('orig') ?? '',
     signal,
@@ -955,15 +964,59 @@ export function resolveOcrChatImageFile(
   return resolveChatImageFileInner(q, check, signal);
 }
 
+type DirectMode = 'prefer' | 'only';
+type DirectMedia = { url: string; kind: 'image' | 'video' };
+const DIRECT_TYPE = 'application/x-weq-direct+json';
+
+function directResponse(url: string, kind: DirectMedia['kind']) {
+  return Response.json(
+    { url, kind },
+    { headers: { 'Content-Type': DIRECT_TYPE, 'Cache-Control': 'no-store' } },
+  );
+}
+
+/** 保存前只查本地缓存和临时链接。命中缓存或不支持时交给已有保存任务。 */
+export async function resolveDirectMedia(
+  request: Request,
+  check: () => void,
+): Promise<DirectMedia | null> {
+  const url = new URL(request.url);
+  if (url.protocol !== 'weq-media:' || !['pic', 'video'].includes(url.hostname)) return null;
+  const response = await handleMediaRequest(request, check, {
+    cacheVideo: false,
+    directOnly: true,
+  });
+  if (response.headers.get('content-type') !== DIRECT_TYPE) {
+    await response.body?.cancel();
+    return null;
+  }
+  const result = (await response.json()) as DirectMedia;
+  check();
+  return result;
+}
+
 export async function handleMediaRequest(
   request: Request,
   check?: () => void,
-  options?: { cacheVideo?: boolean },
+  options?: { cacheVideo?: boolean; directOnly?: boolean },
 ): Promise<Response> {
   try {
     const query = new URL(request.url).searchParams;
     const kind = new URL(request.url).hostname;
     const restricted = await hostDataSaver(query.get('ds') === '1');
+    const direct =
+      (options?.directOnly || request.headers.get('x-weq-direct') === '1') &&
+      !restricted &&
+      tryGetHost()?.remoteClient &&
+      (kind === 'video' ||
+        (kind === 'pic' &&
+          query.get('v') !== 'thumb' &&
+          query.get('recv') !== '1' &&
+          query.get('preview') !== '1')) &&
+      query.get('localOnly') !== '1' &&
+      query.get('cacheOnly') !== '1' &&
+      getAppContext().bootstrap?.userConfig.getSettings().preferRemoteCdn;
+    if (options?.directOnly && !direct) return new Response(null, { status: 204 });
     const intent =
       query.get('intent') === 'interactive'
         ? 'interactive'
@@ -1000,7 +1053,12 @@ export async function handleMediaRequest(
         },
         () =>
           currentRequest.run(request, async () => {
-            const response = await routeMediaRequest(request, options?.cacheVideo);
+            const response = await routeMediaRequest(
+              request,
+              options?.cacheVideo,
+              direct ? (options?.directOnly ? 'only' : 'prefer') : undefined,
+            );
+            if (response.headers.get('content-type') === DIRECT_TYPE) return response;
             return withCors(
               request.headers.get('x-weq-web') === '1'
                 ? new ManagedDownload().response(response)
@@ -1017,7 +1075,11 @@ export async function handleMediaRequest(
   }
 }
 
-async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promise<Response> {
+async function routeMediaRequest(
+  request: Request,
+  cacheVideo?: boolean,
+  direct?: DirectMode,
+): Promise<Response> {
   {
     const url = new URL(request.url);
     const kind = url.hostname;
@@ -1256,7 +1318,7 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
           const services = context.services;
           const configId = services?.accountConfig?.getRecord()?.configId;
           const scope =
-            request.headers.get('x-weq-web') === '1' && configId && context.account
+            (direct || request.headers.get('x-weq-web') === '1') && configId && context.account
               ? JSON.stringify([String(context.account.context.uin), configId])
               : undefined;
           const scopedUrl = q.get('cacheScope');
@@ -1271,11 +1333,12 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             )
               throw new Error('账号数据源已切换');
           };
-          const { path, deferred } = await bounded(
-            resolveChatImageFile(q, check, request.signal),
+          const { path, deferred, directUrl } = await bounded(
+            resolveChatImageFile(q, check, request.signal, direct),
             request.signal,
           );
           check();
+          if (directUrl) return directResponse(directUrl, 'image');
           const thumbCacheRoot = context.platform?.appDataRoot();
           const thumbCacheDir = thumbCacheRoot
             ? join(thumbCacheRoot, 'cache', 'chat-thumbs')
@@ -1404,6 +1467,8 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             }
             checkCover();
             if (!coverUrl) return notFound('video cover not found');
+            if (direct && coverUrl.startsWith('https://')) return directResponse(coverUrl, 'image');
+            if (direct === 'only') return notFound('unsupported cover source');
             const coverDownload = await bounded(
               downloadUrlToFile(coverUrl, coverCachePath, { reportActivity: false }),
               request.signal,
@@ -1607,6 +1672,8 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
             const signed = await bounded(url, request.signal);
             checkPlayback();
             if (!signed) return notFound('video OIDB returned empty url');
+            if (direct && signed.startsWith('https://')) return directResponse(signed, 'video');
+            if (direct === 'only') return notFound('unsupported video source');
             const response = await videoPreviewResponse(
               signed,
               cachePath,
