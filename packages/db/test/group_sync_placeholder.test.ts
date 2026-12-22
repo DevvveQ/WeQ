@@ -153,11 +153,13 @@ describe('群聊 total_seq 同步水位占位与 40027=0 脏分区过滤', () =>
     expect(defaultLatest.map((m) => m.msgId)).toEqual([102n, 101n]);
 
     const withPlaceholders = await db.listLatest('88888', 50, true);
-    expect(withPlaceholders.map((m) => [m.msgId, Boolean(m.syncPlaceholder)])).toEqual([
-      [104n, true],
-      [102n, false],
-      [103n, true],
-      [101n, false],
+    expect(
+      withPlaceholders.map((m) => [m.msgId, Boolean(m.syncPlaceholder), m.offlineDeviceCluster]),
+    ).toEqual([
+      [104n, true, undefined],
+      [102n, false, undefined],
+      [103n, true, undefined],
+      [101n, false, undefined],
     ]);
 
     const seqs = await db.listSeqDesc('88888');

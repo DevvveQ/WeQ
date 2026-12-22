@@ -218,6 +218,8 @@ function chatMessagePageFor(settingId: string): SettingsPageId {
     [
       'custom-message-display',
       'group-consecutive-messages',
+      'collapse-consecutive-gray-tips',
+      'collapse-gray-tips-threshold',
       'show-empty-messages',
       'show-reaction-events',
       'show-input-status-events',
@@ -1216,6 +1218,15 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
       ['auto-transcribe-voice', '语音消息自动转文字', '语音自动识别'],
       ['custom-message-display', '消息样式与预览', '内容显示', '自定义消息显示'],
       ['group-consecutive-messages', '合并连续发言', '连续发言分组', '消息分组'],
+      [
+        'collapse-consecutive-gray-tips',
+        '自动折叠连续灰条',
+        '折叠灰条',
+        '合并灰条',
+        '折叠系统提示',
+        '连续灰条',
+      ],
+      ['collapse-gray-tips-threshold', '连续灰条折叠阈值', '灰条阈值', '折叠条数'],
       ['show-empty-messages', '显示无正文消息', '无正文占位', '空消息', '占位消息'],
       [
         'show-reaction-events',

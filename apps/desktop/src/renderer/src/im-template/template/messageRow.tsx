@@ -314,6 +314,7 @@ export const MessageRow = memo(function MessageRow({
           alwaysShowTime={alwaysShowTime}
           alwaysShowDate={alwaysShowDate}
           showMetadata={gt.kind === 'emptyMessage'}
+          showDevice={gt.kind !== 'emptyMessage' || gt.el.data?.emptyKind !== 'syncPlaceholder'}
         >
           <GrayTipLine
             gt={gt}

@@ -89,6 +89,7 @@ export function SystemMessageContent({
   alwaysShowTime = false,
   alwaysShowDate = false,
   showMetadata = false,
+  showDevice = true,
 }: {
   message: MessageMetadataSource;
   conversation?: Conversation | null;
@@ -96,6 +97,7 @@ export function SystemMessageContent({
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
   showMetadata?: boolean;
+  showDevice?: boolean;
 }) {
   const showDate = useContext(ShowMessageDateContext);
   const showTime = useContext(ShowMessageTimeContext);
@@ -114,6 +116,7 @@ export function SystemMessageContent({
         placement="heading"
         alwaysShowTime={alwaysShowTime}
         alwaysShowDate={alwaysShowDate}
+        showDevice={showDevice}
         allowHoverFade={false}
       />
     </div>
@@ -191,6 +194,7 @@ export function MessageProvenance(props: {
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
   showSequence?: boolean;
+  showDevice?: boolean;
   allowHoverFade?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
@@ -208,6 +212,7 @@ function useMessageProvenanceNode({
   alwaysShowTime = false,
   alwaysShowDate = false,
   showSequence = true,
+  showDevice = true,
   allowHoverFade = true,
   onOpenDeviceDetails,
 }: {
@@ -221,6 +226,7 @@ function useMessageProvenanceNode({
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
   showSequence?: boolean;
+  showDevice?: boolean;
   allowHoverFade?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
@@ -256,7 +262,7 @@ function useMessageProvenanceNode({
   const { presentation: devicePresentation } = resolveMessageDeviceView(
     message,
     deviceDirectory,
-    !system && policy.device !== 'off' && deviceMode !== 'off',
+    !system && showDevice && policy.device !== 'off' && deviceMode !== 'off',
   );
   const effectiveDeviceMode =
     devicePresentation?.iconKind && (allowHoverFade || deviceMode === 'always')

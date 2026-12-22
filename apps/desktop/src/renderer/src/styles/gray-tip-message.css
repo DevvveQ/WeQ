@@ -37,3 +37,34 @@
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
 }
+
+.weq-graytip-fold-row {
+  cursor: default;
+}
+
+.weq-graytip-fold-row[data-weq-fold-role='collapsed']:not(.selection-mode) {
+  cursor: pointer;
+}
+
+.weq-graytip-fold-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: 0.55em;
+  row-gap: 2px;
+}
+
+.weq-graytip-fold-action {
+  color: inherit;
+  opacity: 0.82;
+}
+
+.weq-graytip-fold-action:hover {
+  opacity: 1;
+}
+
+.weq-graytip-fold-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
