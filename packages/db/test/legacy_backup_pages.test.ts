@@ -662,3 +662,41 @@ it('高密度同名块保留长时段，频繁改名分小块且详情从本地�
     db.close();
   }
 });
+
+it('资料历史按来源群隔离并跳过同步占位，缺少客户端、昵称列仍保留群内称呼', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+      "40001" INTEGER, "40003" INTEGER, "40020" TEXT, "40027" INTEGER,
+      "40011" INTEGER, "40050" INTEGER, "40090" TEXT
+    );
+    INSERT INTO group_msg_table VALUES
+      (1,1,'u_member',111,2,100,' 甲 '),
+      (2,1,'u_member',222,2,101,'乙'),
+      (3,2,'u_member',111,1,102,'占位'),
+      (4,3,'u_member',111,5,103,'灰条'),
+      (5,3,'u_other',111,2,103,'丙'),
+      (6,4,'u_member',0,2,104,'无效');
+    CREATE INDEX group_part ON group_msg_table("40027","40003")`);
+  const db = new GroupMsgDb(nt, opts);
+  const input = { kind: 'group' as const, self: false, uid: 'u_member', limit: 10 };
+  const all = await db.personHistoryPage(input);
+  expect(all.rows).toMatchObject([
+    { conv: '222', card: '乙' },
+    { conv: '111', card: '甲' },
+  ]);
+  const scoped = await db.personHistoryPage({ ...input, groupCode: '111' });
+  expect(scoped.rows).toEqual([
+    {
+      kind: 'group',
+      msgId: '1',
+      seq: '1',
+      time: 100,
+      conv: '111',
+      isSelf: false,
+      card: '甲',
+      clientSeq: 0,
+    },
+  ]);
+  const missingTable = new C2cMsgDb(nt, opts);
+  expect((await missingTable.personHistoryPage({ ...input, kind: 'c2c' })).rows).toEqual([]);
+});

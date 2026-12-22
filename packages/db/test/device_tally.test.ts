@@ -151,3 +151,53 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
     });
   });
 });
+
+it('按人跨私聊读取本人消息，保留原消息、客户端和称呼，续读只使用物理行号', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-person-history-'));
+  const dbPath = join(root, 'msg.db');
+  const sql = fixtureDb(dbPath);
+  sql.exec(`CREATE TABLE c2c_msg_table (
+    "40001" INTEGER,"40003" INTEGER,"40005" INTEGER,"40020" TEXT,"40021" TEXT,
+    "40011" INTEGER,"40012" INTEGER,"40013" INTEGER,"40050" INTEGER,"40093" TEXT,"40801" BLOB
+  );
+  INSERT INTO c2c_msg_table VALUES
+    (9007199254740995,NULL,123,'u_me','u_b',2,1,1,30,' 本人 ',NULL),
+    (5,4,124,'u_me','u_a',2,1,2,40,'以前',NULL),
+    (7,6,125,'u_a','u_a',2,1,0,41,'收到',NULL),
+    (8,6,125,'u_me','u_a',5,1,2,42,'灰条',NULL);
+  `);
+  sql
+    .prepare('UPDATE c2c_msg_table SET "40801"=? WHERE "40001"=5')
+    .run(wrap40801([...fieldVarint(41511, 0), ...fieldVarint(41512, 0)]));
+  const db = new C2cMsgDb(createSqliteStub(), { dbPath });
+  const input = { kind: 'c2c' as const, self: true, uid: 'u_me', limit: 2 };
+  const first = await db.personHistoryPage(input);
+  expect(first).toEqual({ rows: [], scanned: 2, nextCursor: '3', highWater: '4' });
+  sql.exec(`INSERT INTO c2c_msg_table VALUES (1,0,40,'u_me','u_me',2,1,1,20,'漫游',NULL)`);
+  const second = await db.personHistoryPage({ ...input, cursor: first.nextCursor });
+  expect(second.rows).toMatchObject([
+    {
+      kind: 'c2c',
+      isSelf: true,
+      msgId: '5',
+      seq: '4',
+      conv: 'u_a',
+      clientSeq: 124,
+      time: 40,
+      nickname: '以前',
+      sendType: 2,
+      cluster: 'ios-ipad',
+    },
+    { msgId: '9007199254740995', seq: '0', conv: 'u_b', time: 30, nickname: '本人', sendType: 1 },
+  ]);
+  const last = await db.personHistoryPage({ ...input, cursor: second.nextCursor });
+  expect(last.nextCursor).toBeUndefined();
+  expect(last.scanned).toBe(0);
+  const added = await db.personHistoryPage({ ...input, after: first.highWater });
+  expect(added.rows).toMatchObject([{ msgId: '1', conv: 'u_me', time: 20 }]);
+  expect(added.nextCursor).toBeUndefined();
+  expect(added.highWater).toBe('5');
+  const peer = await db.personHistoryPage({ ...input, self: false, uid: 'u_a', limit: 8 });
+  expect(peer.rows).toMatchObject([{ msgId: '7', isSelf: false, nickname: '收到' }]);
+  await expect(db.personHistoryPage({ ...input, signal: AbortSignal.abort() })).rejects.toThrow();
+});

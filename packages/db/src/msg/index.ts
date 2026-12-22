@@ -14,6 +14,7 @@ export { GroupMsgDb } from './group';
 export { withRecordedGroupSenderNames } from './group_sender_history';
 export { isSenderUid } from './group';
 export type { GroupMsgDbOptions } from './group';
+export type { PersonHistoryPage, PersonHistoryRequest, PersonHistoryRow } from './person_history';
 
 export { ForwardMsgDb } from './forward';
 export type { ForwardMsgDbOptions, ForwardCacheKind } from './forward';

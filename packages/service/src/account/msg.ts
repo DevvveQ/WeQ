@@ -28,6 +28,7 @@ import {
 import type {
   C2cMsg,
   CalendarSenderFilter,
+  PersonHistoryRequest,
   GroupMsg,
   BrowseCursor,
   HistoryCursor,
@@ -291,6 +292,11 @@ export class MsgService {
 
   recordedC2cSenderNames(conv: string, ids: readonly string[]) {
     return this.session.c2cMsgs.recordedSenderNames(conv, ids);
+  }
+
+  personHistoryPage(request: PersonHistoryRequest) {
+    const db = request.kind === 'group' ? this.session.groupMsgs : this.session.c2cMsgs;
+    return db.personHistoryPage(request);
   }
 
   async contactDeviceSamples(uid: string, groupCode?: string) {
