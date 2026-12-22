@@ -5,6 +5,7 @@ import type { QQWriteBinding } from '../../hooks/useQQWriteSession';
 import { resolveAvatar } from '../../lib/avatarResolver';
 import { client } from '../../trpc/client';
 import { EmptyState } from '../EmptyState';
+import { AutoPageSentinel } from '../AutoPageSentinel';
 import { SearchAvatar } from './SearchResultCard';
 import { groupAvatarSrc } from './SearchResultCard.shared';
 import { SearchListSkeleton } from './SearchSkeleton';
@@ -58,8 +59,8 @@ function Matches({
               scanned: (last?.scanned ?? 0) + result.scanned,
               hits: [...(last?.hits ?? []), ...result.hits],
             }));
+            if (result.cursor && result.cursor === cursor) throw new Error('搜索进度未推进');
             if (!result.cursor || result.hits.length) break;
-            if (result.cursor === cursor) throw new Error('搜索进度未推进');
             cursor = result.cursor;
           }
         } catch (e) {
@@ -134,7 +135,16 @@ function Matches({
           </button>
         );
       })}
-      {!loading && !error && page?.cursor && (
+      {page?.cursor && page.hits.length > 0 ? (
+        <AutoPageSentinel
+          hasMore
+          loading={loading}
+          error={Boolean(error)}
+          loadingText="正在搜索…"
+          onLoad={() => setBefore(page.cursor!)}
+          resetKey={page.cursor}
+        />
+      ) : !loading && !error && page?.cursor ? (
         <div className="weq-regex-more">
           <button
             type="button"
@@ -144,7 +154,7 @@ function Matches({
             继续搜索{sectionLabel}
           </button>
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

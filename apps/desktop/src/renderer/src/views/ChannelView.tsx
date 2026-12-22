@@ -31,6 +31,7 @@ import {
 import type { inferRouterOutputs } from '@trpc/server';
 import { formatListTimestamp } from '@weq/time';
 import type { AppRouter } from '../../../shared/router';
+import { AutoPageSentinel } from '../components/AutoPageSentinel';
 import { EmptyState } from '../components/EmptyState';
 import { FaceEmoji } from '../components/FaceEmoji';
 import { GuildCommentsDialog, type GuildCommentsTarget } from '../components/GuildCommentsDialog';
@@ -573,15 +574,18 @@ export function ChannelView({
       refetchOnReconnect: false,
     },
   );
-  const searchHits = useMemo(() => {
-    const seen = new Set<string>();
-    return (search.data?.pages ?? []).flatMap((page) =>
-      page.items.filter((hit) => {
-        if (seen.has(hit.id)) return false;
-        seen.add(hit.id);
-        return true;
-      }),
-    );
+  const { searchHits, searchCanContinueAutomatically } = useMemo(() => {
+    const pages = search.data?.pages ?? [];
+    const unique = new Map<string, (typeof pages)[number]['items'][number]>();
+    let previousCount = 0;
+    for (const page of pages) {
+      previousCount = unique.size;
+      for (const hit of page.items) unique.set(hit.id, hit);
+    }
+    return {
+      searchHits: [...unique.values()],
+      searchCanContinueAutomatically: pages.length === 1 || unique.size > previousCount,
+    };
   }, [search.data]);
 
   // 文字子频道滚到顶部附近就自动续旧消息；滚动位置由上面的锚点补偿。
@@ -1000,7 +1004,18 @@ export function ChannelView({
                     );
                   })
                 )}
-                {search.hasNextPage && (
+                <AutoPageSentinel
+                  active={enabled && searchKeyword.length > 0 && searchCanContinueAutomatically}
+                  hasMore={Boolean(search.hasNextPage)}
+                  loading={search.isFetchingNextPage}
+                  error={search.isError}
+                  root={contentRef}
+                  loadingText="正在加载…"
+                  onLoad={() => void search.fetchNextPage({ cancelRefetch: false })}
+                  onRetry={() => void search.fetchNextPage({ cancelRefetch: false })}
+                  resetKey={search.data?.pages.length ?? 0}
+                />
+                {search.hasNextPage && !searchCanContinueAutomatically && !search.isError && (
                   <div className="weq-channel-pagination">
                     <button
                       type="button"

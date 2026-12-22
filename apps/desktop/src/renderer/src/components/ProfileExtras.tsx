@@ -1,7 +1,6 @@
 import { eventTimeFormatter } from '@weq/time';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowDown,
   ChevronRight,
   GraduationCap,
   History,
@@ -11,6 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PersonalityLabel, PersonalityPhoto } from '@weqbot/protocol';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { Modal } from './Dialog';
 import { OverlayLayer } from './OverlayLayer';
 import { SegmentedControl } from './SegmentedControl';
@@ -385,6 +385,7 @@ function More({
   error,
   hasMore,
   warning,
+  resetKey,
   load,
 }: {
   online: boolean;
@@ -392,8 +393,10 @@ function More({
   error: unknown;
   hasMore: boolean;
   warning: string | null;
+  resetKey: string | number;
   load: () => void;
 }) {
+  const failed = Boolean(error || warning);
   return (
     <footer className="weq-extras-more">
       {warning ? (
@@ -401,15 +404,21 @@ function More({
       ) : error ? (
         <p role="status">本页读取失败，已加载内容保留。</p>
       ) : null}
-      {hasMore || error || warning || loading ? (
-        <button
-          className="weq-set-btn weq-set-btn-soft"
-          type="button"
-          disabled={!online || loading}
-          onClick={load}
-        >
-          {error || warning ? <RefreshCw size={14} aria-hidden /> : <ArrowDown size={14} />}
-          {loading ? '读取中…' : error || warning ? '重试本页' : '加载更多'}
+      <AutoPageSentinel
+        active={online}
+        hasMore={hasMore}
+        loading={loading}
+        error={failed}
+        loadingText="读取中…"
+        retryLabel="重试本页"
+        onLoad={load}
+        onRetry={online ? load : undefined}
+        resetKey={resetKey}
+      />
+      {failed && !online ? (
+        <button className="weq-set-btn weq-set-btn-soft" type="button" disabled>
+          <RefreshCw size={14} aria-hidden />
+          重试本页
         </button>
       ) : null}
     </footer>
@@ -464,6 +473,7 @@ function Signatures({ input, online }: { input: Target; online: boolean }) {
           error={query.error}
           hasMore={Boolean(query.hasNextPage)}
           warning={warning}
+          resetKey={items.length}
           load={() =>
             void (warning
               ? query.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })
@@ -553,6 +563,7 @@ function QuestionList({
           error={query.error}
           hasMore={Boolean(query.hasNextPage)}
           warning={warning}
+          resetKey={items.length}
           load={() =>
             void (warning
               ? query.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })
@@ -732,6 +743,7 @@ function Photos({
           error={query.error}
           hasMore={Boolean(query.hasNextPage)}
           warning={warning}
+          resetKey={items.length}
           load={() =>
             void (warning
               ? query.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })

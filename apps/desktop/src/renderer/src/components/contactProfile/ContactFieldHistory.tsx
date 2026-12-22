@@ -5,6 +5,7 @@ import { useQQWriteSession } from '../../hooks/useQQWriteSession';
 import { client } from '../../trpc/client';
 import { useTabActive } from '../RetainedTabs.shared';
 import { Modal } from '../Dialog';
+import { AutoPageSentinel } from '../AutoPageSentinel';
 import { lazyPanel } from '../../lib/lazyPanel';
 import { ContactFieldHistoryContext as Context } from '../../lib/contactFieldHistoryContext.shared';
 import { fieldPhotoHistoryValue } from '../../lib/contactFieldPresentation';
@@ -203,16 +204,17 @@ function FieldHistoryDialog({
           />
         )}
         {query.error && rows.length ? <p role="alert">后续历史读取失败，已加载记录保留。</p> : null}
-        {query.hasNextPage ? (
-          <button
-            type="button"
-            className="weq-profile-section-action"
-            disabled={query.isFetching}
-            onClick={() => void query.fetchNextPage()}
-          >
-            {query.isFetchingNextPage ? '正在读取…' : query.error ? '重试加载' : '加载更多'}
-          </button>
-        ) : null}
+        <AutoPageSentinel
+          active={active}
+          hasMore={Boolean(query.hasNextPage)}
+          loading={query.isFetchingNextPage}
+          error={Boolean(query.error)}
+          loadingText="正在读取…"
+          retryLabel="重试加载"
+          onLoad={() => void query.fetchNextPage()}
+          onRetry={() => void query.fetchNextPage()}
+          resetKey={rows.length}
+        />
       </div>
     </Modal>
   );

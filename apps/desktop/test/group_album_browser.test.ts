@@ -13,6 +13,7 @@ import { MediaPreview } from '../src/renderer/src/components/MediaPreview';
 import { PageSnapshots } from '../src/renderer/src/components/PageSnapshots';
 import { PAGE_REENTRY_STALE_MS } from '../src/renderer/src/lib/pageDataCache';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 import { resolve } from 'node:path';
 import type { QQWriteBinding, QQWriteOutcome } from '../src/renderer/src/hooks/useQQWriteSession';
 
@@ -377,6 +378,7 @@ it('只有显式实况位显示标识，预览静音；普通视频与缺失字�
   expect(document.body.textContent).toContain('实况');
 });
 it('大相册分批展示但连续预览可导航到当前批次外，不冒充网络分页', async () => {
+  const io = mockAutoPageObserver();
   state.media.mockResolvedValueOnce(
     Array.from({ length: 241 }, (_, index) => picture(`photo-${index}`)),
   );
@@ -389,10 +391,7 @@ it('大相册分批展示但连续预览可导航到当前批次外，不冒充�
     'photo-120.jpg',
   );
   act(() => button('关闭预览').click());
-  const more = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === '显示更多',
-  )!;
-  act(() => more.click());
+  await io.triggerAll();
   expect(document.querySelectorAll('.group-album-media-card')).toHaveLength(240);
   expect(state.media).toHaveBeenCalledOnce();
 });
@@ -671,12 +670,13 @@ it('Web 群相册预览只提供一个服务器保存动作', async () => {
   expect(state.save).toHaveBeenCalledOnce();
 });
 it('返回大相册列表时保留已展开批次，打开项仍可恢复焦点', async () => {
+  const io = mockAutoPageObserver();
   state.albums.mockResolvedValueOnce(
     Array.from({ length: 241 }, (_, index) => album(String(index))),
   );
   await mount();
   expect(document.querySelectorAll('.group-album-card')).toHaveLength(120);
-  act(() => document.querySelector<HTMLButtonElement>('.group-album-more')!.click());
+  await io.triggerAll();
   expect(document.querySelectorAll('.group-album-card')).toHaveLength(240);
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[data-album-id="150"]')!.click(),

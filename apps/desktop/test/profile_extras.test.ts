@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProfileExtras, ProfileLabelAlbum } from '../src/renderer/src/components/ProfileExtras';
 import type { PersonalityLabel } from '@weqbot/protocol';
 import { ProfileNavigationContext } from '../src/renderer/src/lib/profileNavigation';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 
 const openProfile = vi.fn();
 
@@ -135,6 +136,7 @@ it('接口返回能量等级时仍只显示能量值', async () => {
   expect(host.textContent).not.toContain('987');
 });
 it('签名入口按需在触发点旁打开无遮罩详情，保留时间地点并支持翻页', async () => {
+  const io = mockAutoPageObserver();
   await render('signature');
   expect(state.signatures).not.toHaveBeenCalled();
   await click('历史签名');
@@ -146,7 +148,7 @@ it('签名入口按需在触发点旁打开无遮罩详情，保留时间地点�
   expect(host.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
   expect(document.body.textContent).toContain('合成历史签名');
   expect(document.body.textContent).toContain('合成位置');
-  await click('加载更多');
+  await io.triggerAll();
   expect(state.next).toHaveBeenCalledTimes(1);
 });
 it('重复点击签名入口收起历史，关闭按钮同样有效', async () => {

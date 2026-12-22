@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ContactFieldHistoryProvider } from '../src/renderer/src/components/contactProfile/ContactFieldHistory';
 import { ContactRow } from '../src/renderer/src/components/contactProfile/ContactRow';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 vi.mock('../src/renderer/src/lib/contactHistoryVisibility', () => ({
   CONTACT_HISTORY_DISPLAY_ENABLED: true,
 }));
@@ -117,17 +118,14 @@ it('原始版本补齐失败仍显示照片引用，不使整页历史失败', a
   expect(dialog.textContent).not.toContain('历史读取失败');
 });
 it('后续分页失败保留已加载记录，重试成功后向前追加', async () => {
+  const io = mockAutoPageObserver();
   rpc.versions
     .mockResolvedValueOnce({ rows: [row(3, [{ photoId: 'newer' }])], nextBefore: 3 })
     .mockRejectedValueOnce(new Error('分页失败'))
     .mockResolvedValueOnce({ rows: [row(2, [{ photoId: 'older' }])], nextBefore: null });
   rpc.version.mockResolvedValue({ value: {} });
   const dialog = await open();
-  await act(async () =>
-    [...dialog.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === '加载更多')!
-      .click(),
-  );
+  await io.triggerAll();
   await settle();
   await settle();
   expect(dialog.textContent).toContain('后续历史读取失败，已加载记录保留');

@@ -19,6 +19,7 @@ import { trpc } from '../trpc/client';
 import { Avatar, EmptyState } from '../im-template/template/primitives';
 import type { ContactRequest, GroupJoinRequest, User } from '../im-template/template/types';
 import { displayUserName } from '../im-template/template/user';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { PageShell } from './PageShell';
 import { RequestActions } from './qq-actions/RequestActions';
 import { useNoticeOperations } from './qq-actions/RequestActions.shared';
@@ -471,24 +472,26 @@ function GroupNoticeDialogBody({
                 onOpenGroupProfile={onOpenGroupProfile}
               />
             ))}
-          {onlineInbox?.loadMoreNormal && (
-            <button
-              type="button"
-              disabled={onlineInbox.loading}
-              onClick={onlineInbox.loadMoreNormal}
-            >
-              加载更多普通申请
-            </button>
-          )}
-          {onlineInbox?.loadMoreFiltered && (
-            <button
-              type="button"
-              disabled={onlineInbox.loading}
-              onClick={onlineInbox.loadMoreFiltered}
-            >
-              加载更多可疑申请
-            </button>
-          )}
+          <AutoPageSentinel
+            active={open}
+            hasMore={Boolean(onlineInbox?.loadMoreNormal || onlineInbox?.loadMoreFiltered)}
+            loading={Boolean(onlineInbox?.loading)}
+            error={Boolean(onlineInbox?.error)}
+            loadingText="正在加载更多申请…"
+            retryLabel="重试加载更多"
+            onLoad={() => {
+              if (onlineInbox?.loadMoreNormal) onlineInbox.loadMoreNormal();
+              else onlineInbox?.loadMoreFiltered?.();
+            }}
+            onRetry={() => {
+              if (onlineInbox?.loadMoreNormal) onlineInbox.loadMoreNormal();
+              else onlineInbox?.loadMoreFiltered?.();
+            }}
+            resetKey={
+              onlineInbox?.nextCursorKey ??
+              `${requests.length}:${remaining.length}:${Boolean(onlineInbox?.loadMoreNormal)}:${Boolean(onlineInbox?.loadMoreFiltered)}`
+            }
+          />
         </div>
       </PageShell>
     </section>

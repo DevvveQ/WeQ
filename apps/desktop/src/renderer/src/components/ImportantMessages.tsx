@@ -16,6 +16,7 @@ import { eventTimeFormatter } from '@weq/time';
 import { FEATURE_ICONS } from '../lib/featureIcons.shared';
 import { client, trpc } from '../trpc/client';
 import { useViewState } from '../state/view';
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { MessageHistorySurface } from './MessageHistorySurface';
 import {
   highlightLabel,
@@ -132,6 +133,7 @@ export function ImportantMessagesList({
   const [locating, setLocating] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [locateError, setLocateError] = useState('');
+  const [readyKey, setReadyKey] = useState('');
   const list = useRef<HTMLUListElement>(null);
   const scrollTop = useRef(0);
   const initialized = useRef(false);
@@ -271,6 +273,7 @@ export function ImportantMessagesList({
   }, [open, source, expectedAccountUin, expectedAccountConfigId, groupCode, kinds, request]);
   const currentSeq = activeSeq ?? selected;
   const focusedSeq = useRef<string | null>(null);
+  const autoPageScope = `${source}:${[...kinds].sort().join(',')}`;
   useLayoutEffect(() => {
     if (open && list.current) list.current.scrollTop = scrollTop.current;
   }, [open, mobile]);
@@ -290,7 +293,8 @@ export function ImportantMessagesList({
     }
     initialized.current = true;
     scrollTop.current = element.scrollTop;
-  }, [open, page.items]);
+    setReadyKey((previous) => (previous === autoPageScope ? previous : autoPageScope));
+  }, [open, page.items, autoPageScope]);
   useLayoutEffect(() => {
     if (!open || !currentSeq || focusedSeq.current === currentSeq) return;
     const item = [
@@ -388,18 +392,6 @@ export function ImportantMessagesList({
         <p role="alert">{locateError || locateMenu.error}</p>
       ) : null}
       {page.contentUnavailable ? <p role="status">原消息摘要暂时不可用</p> : null}
-      {page.nextBefore ? (
-        <button
-          type="button"
-          className="weq-important-more"
-          disabled={pending}
-          onClick={() => {
-            setRequest((old) => ({ id: old.id + 1, before: page.nextBefore! }));
-          }}
-        >
-          加载更早消息
-        </button>
-      ) : null}
       <ul
         ref={list}
         aria-label="重要消息列表"
@@ -408,6 +400,22 @@ export function ImportantMessagesList({
           scrollTop.current = event.currentTarget.scrollTop;
         }}
       >
+        <AutoPageSentinel
+          as="li"
+          direction="up"
+          root={list}
+          active={open && (readyKey === autoPageScope || (!pending && page.items.length === 0))}
+          hasMore={Boolean(page.nextBefore)}
+          loading={pending}
+          error={Boolean(error)}
+          loadingText="正在读取更早消息…"
+          onLoad={() => {
+            if (page.nextBefore)
+              setRequest((old) => ({ id: old.id + 1, before: page.nextBefore! }));
+          }}
+          resetKey={page.nextBefore ?? ''}
+          className="weq-important-sentinel"
+        />
         {page.items
           .slice()
           .reverse()

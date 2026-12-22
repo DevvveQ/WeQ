@@ -127,35 +127,19 @@
 }
 
 .weq-guild-members-footer {
-  display: grid;
+  display: flex;
   flex: none;
-  grid-template-columns: 1fr auto 1fr;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  justify-content: center;
+  gap: 8px 12px;
   padding: 10px clamp(12px, 4vw, 18px);
   border-top: 1px solid var(--weq-border-subtle);
 }
 
-.weq-guild-members-footer button {
-  justify-self: start;
-  white-space: nowrap;
-}
-
-.weq-guild-members-footer button:last-child {
-  justify-self: end;
-}
-
 .weq-guild-members-footer p {
-  grid-column: 1 / -1;
   margin: 0;
   color: var(--weq-fg-secondary);
   font-size: 12px;
   text-align: center;
-}
-
-.weq-guild-members-page {
-  color: var(--weq-fg-secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }

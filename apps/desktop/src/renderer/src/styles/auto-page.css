@@ -1,0 +1,22 @@
+.weq-auto-page {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 1px;
+  padding: 6px 12px;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+  list-style: none;
+}
+
+.weq-auto-page:empty {
+  padding: 0;
+}
+
+.weq-auto-page-status,
+.weq-auto-page-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

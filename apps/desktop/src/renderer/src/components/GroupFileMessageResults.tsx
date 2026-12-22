@@ -1,3 +1,4 @@
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { EmptyState } from './EmptyState';
 import { NumericText } from './NumericText';
 import { useEffect, useRef, useState } from 'react';
@@ -81,7 +82,7 @@ export function GroupFileMessageResults({
           <X size={16} />
         </button>
       </header>
-      {pending && <p role="status">正在查找原消息…</p>}
+      {pending && !page.messages.length && <p role="status">正在查找原消息…</p>}
       {error && <p role="alert">{error}</p>}
       {!pending && !error && !page.messages.length && !page.nextBefore && (
         <EmptyState compact role="status" icon={<SearchX />} title="本地未找到对应消息" />
@@ -104,6 +105,24 @@ export function GroupFileMessageResults({
             </button>
           </li>
         ))}
+        {!error ? (
+          <AutoPageSentinel
+            as="li"
+            hasMore={Boolean(page.nextBefore)}
+            loading={pending}
+            error={Boolean(error)}
+            loadingText="正在查找更早记录…"
+            onLoad={() => {
+              if (page.nextBefore)
+                setRequest((old) => ({ before: page.nextBefore!, id: old.id + 1 }));
+            }}
+            resetKey={
+              page.nextBefore
+                ? `${page.nextBefore.sendTime}:${page.nextBefore.msgId}`
+                : page.messages.length
+            }
+          />
+        ) : null}
       </ul>
       {error ? (
         <button
@@ -114,14 +133,6 @@ export function GroupFileMessageResults({
           onClick={() => setRequest((old) => ({ ...old, id: old.id + 1 }))}
         >
           <RefreshCw size={16} aria-hidden />
-        </button>
-      ) : page.nextBefore ? (
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => setRequest((old) => ({ before: page.nextBefore!, id: old.id + 1 }))}
-        >
-          查找更早记录
         </button>
       ) : null}
     </section>

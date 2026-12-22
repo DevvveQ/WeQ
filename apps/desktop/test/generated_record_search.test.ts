@@ -12,6 +12,7 @@ import {
 import { changeInput } from './support/form-controls';
 import { usePreviews } from '../src/renderer/src/components/mediaPreviewStore.shared';
 import { useGroupMemberRosterOrder } from '../src/renderer/src/lib/groupMemberRosterOrder';
+import { mockAutoPageObserver } from './helpers/intersection_observer';
 
 const nativeReads = vi.hoisted(() => vi.fn());
 vi.mock('../src/renderer/src/trpc/client', async () => {
@@ -928,7 +929,9 @@ it('会话正则保留原始空格和转义，关闭后恢复普通关键字搜�
 
 it('全局正则拦截无效语法，两类结果独立，可续查和打开原消息', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const io = mockAutoPageObserver();
   const box = document.createElement('div');
+  document.body.append(box);
   const root = createRoot(box);
   const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'fixture' };
   const open = vi.fn();
@@ -963,7 +966,7 @@ it('全局正则拦截无效语法，两类结果独立，可续查和打开原�
       await vi.advanceTimersByTimeAsync(360);
     });
     expect(box.querySelectorAll('mark')).toHaveLength(2);
-    await act(async () => box.querySelector<HTMLButtonElement>('.weq-set-btn')!.click());
+    await io.triggerAll();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
     });
@@ -977,5 +980,6 @@ it('全局正则拦截无效语法，两类结果独立，可续查和打开原�
     );
   } finally {
     act(() => root.unmount());
+    box.remove();
   }
 });

@@ -16,6 +16,7 @@ import * as timeFormat from '@weq/time';
 import { useMemo, useState, type ReactElement } from 'react';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { CornerUpRight, RotateCcw, Search, RefreshCw } from 'lucide-react';
+import { AutoPageSentinel } from '../AutoPageSentinel';
 import { MessageHistorySurface } from '../MessageHistorySurface';
 import { MessageHistoryRow } from './MessageHistoryRow';
 import { ConvContext, ForwardKindContext } from '../../state/messageContext';
@@ -280,10 +281,16 @@ export function RecalledMessagesModal({
     </button>
   ) : null;
   const more =
-    hasMore && !error ? (
-      <button type="button" className="weq-important-more" disabled={loading} onClick={onLoadMore}>
-        {loading ? '正在读取更早消息…' : '加载更早消息'}
-      </button>
+    hasMore && onLoadMore ? (
+      <AutoPageSentinel
+        as={embedded ? 'div' : 'li'}
+        hasMore={hasMore}
+        loading={loading}
+        error={Boolean(error)}
+        loadingText="正在读取更早消息…"
+        onLoad={onLoadMore}
+        resetKey={rows.length}
+      />
     ) : null;
   const initialLoading = loading && !rows.length && !hasMore;
   const emptyLabel = hasMore
@@ -307,18 +314,40 @@ export function RecalledMessagesModal({
             {retry}
           </p>
         ) : null}
-        {more}
         {initialLoading ? (
           <p role="status">正在读取已撤回消息…</p>
         ) : !filtered.length && !error ? (
-          <p role="status">
-            {emptyLabel}
-            {filtering ? (
-              <button type="button" className="weq-msglist-reset" onClick={resetFilters}>
-                清除筛选
-              </button>
+          <>
+            <p role="status">
+              {emptyLabel}
+              {filtering ? (
+                <button type="button" className="weq-msglist-reset" onClick={resetFilters}>
+                  清除筛选
+                </button>
+              ) : null}
+            </p>
+            {hasMore && onLoadMore ? (
+              filtering ? (
+                <button
+                  type="button"
+                  className="weq-important-more"
+                  disabled={loading}
+                  onClick={onLoadMore}
+                >
+                  {loading ? '正在读取更早消息…' : '继续查找更早消息'}
+                </button>
+              ) : (
+                <AutoPageSentinel
+                  hasMore={hasMore}
+                  loading={loading}
+                  error={Boolean(error)}
+                  loadingText="正在读取更早消息…"
+                  onLoad={onLoadMore}
+                  resetKey={rows.length}
+                />
+              )
             ) : null}
-          </p>
+          </>
         ) : filtered.length ? (
           <ul aria-label="已撤回消息列表">
             {filtered.map((row) => (
@@ -331,6 +360,7 @@ export function RecalledMessagesModal({
                 onLocate={onJumpToMessage}
               />
             ))}
+            {more}
           </ul>
         ) : null}
       </MessageHistorySurface>

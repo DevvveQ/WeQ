@@ -14,6 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { GroupCallSnapshot } from '@weq/service';
@@ -25,6 +26,7 @@ import { RenderDocumentContext } from '../../lib/renderDocument';
 import { IS_WEB } from '../../lib/target.shared';
 import { useAppLock } from '../../state/lock';
 import { client, trpc } from '../../trpc/client';
+import { AutoPageSentinel } from '../AutoPageSentinel';
 import { Modal } from '../Dialog';
 import { NumericText } from '../NumericText';
 import { QqAvatar } from '../QqAvatar';
@@ -63,33 +65,62 @@ export function GroupCallInvite({
   const titleId = useId();
   const [keyword, setKeyword] = useState('');
   const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(new Map<string, string>());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setPage(0);
       setQuery(keyword.trim());
     }, 180);
     return () => window.clearTimeout(timer);
   }, [keyword]);
-  const args = {
-    groupCode: groupId,
-    expectedAccountUin: selfUin,
-    limit: PAGE_SIZE,
-    offset: page * PAGE_SIZE,
-  };
-  const members = trpc.account.listGroupMembers.useQuery(args, { enabled: !query });
-  const search = trpc.account.searchGroupMembers.useQuery(
-    { ...args, keyword: query },
-    { enabled: Boolean(query) },
-  );
-  const rows = query ? search.data?.members : members.data;
-  const fetching = query ? search.isFetching : members.isFetching;
-  const hasMore = query
-    ? (search.data?.total ?? 0) > (page + 1) * PAGE_SIZE
-    : rows?.length === PAGE_SIZE;
+  const members = useInfiniteQuery({
+    queryKey: ['group-call-invite-members', groupId, selfUin],
+    enabled: !query,
+    queryFn: ({ pageParam = 0 }) =>
+      client.account.listGroupMembers.query({
+        groupCode: groupId,
+        expectedAccountUin: selfUin,
+        limit: PAGE_SIZE,
+        offset: pageParam,
+      }),
+    getNextPageParam: (last, pages) =>
+      last.length === PAGE_SIZE ? pages.reduce((sum, page) => sum + page.length, 0) : undefined,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const search = useInfiniteQuery({
+    queryKey: ['group-call-invite-search', groupId, selfUin, query],
+    enabled: Boolean(query),
+    queryFn: ({ pageParam = 0 }) =>
+      client.account.searchGroupMembers.query({
+        groupCode: groupId,
+        expectedAccountUin: selfUin,
+        keyword: query,
+        limit: PAGE_SIZE,
+        offset: pageParam,
+      }),
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.members.length, 0);
+      return loaded < last.total && last.members.length > 0 ? loaded : undefined;
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const activeQuery = query ? search : members;
+  const rows = useMemo(() => {
+    const seen = new Set<string>();
+    const items = query
+      ? (search.data?.pages.flatMap((page) => page.members) ?? [])
+      : (members.data?.pages.flat() ?? []);
+    return items.filter((row) => {
+      if (seen.has(row.uid)) return false;
+      seen.add(row.uid);
+      return true;
+    });
+  }, [query, search.data, members.data]);
+  const fetching = activeQuery.isFetching;
+  const hasMore = Boolean(activeQuery.hasNextPage);
   async function submit() {
     setError('');
     setPending(true);
@@ -146,31 +177,22 @@ export function GroupCallInvite({
                 </label>
               );
             })}
-          {fetching ? <p>正在查找群成员…</p> : null}
-          {!fetching && !rows?.length ? (
-            <p>{(query ? search.error : members.error)?.message || '没有找到群成员'}</p>
+          {fetching && !activeQuery.isFetchingNextPage ? <p>正在查找群成员…</p> : null}
+          {!fetching && !rows.length ? (
+            <p>
+              {activeQuery.error instanceof Error ? activeQuery.error.message : '没有找到群成员'}
+            </p>
           ) : null}
+          <AutoPageSentinel
+            hasMore={hasMore}
+            loading={activeQuery.isFetchingNextPage}
+            error={Boolean(activeQuery.error && rows.length)}
+            loadingText="正在加载更多成员…"
+            onLoad={() => void activeQuery.fetchNextPage()}
+            onRetry={() => void activeQuery.fetchNextPage()}
+            resetKey={`${query}:${rows.length}`}
+          />
         </div>
-        {page || hasMore ? (
-          <div className="weq-group-call-pages">
-            <button
-              className="weq-set-btn"
-              type="button"
-              disabled={!page || fetching}
-              onClick={() => setPage(page - 1)}
-            >
-              上一页
-            </button>
-            <button
-              className="weq-set-btn"
-              type="button"
-              disabled={!hasMore || fetching}
-              onClick={() => setPage(page + 1)}
-            >
-              下一页
-            </button>
-          </div>
-        ) : null}
         {checkedCount ? (
           <div className="weq-group-call-selected" aria-label="已选择">
             {[...selected]

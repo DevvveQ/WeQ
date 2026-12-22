@@ -1,3 +1,4 @@
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { usePageDataCache } from './PageSnapshots.shared';
 import { NumericText } from './NumericText';
 import { eventTimeFormatter } from '@weq/time';
@@ -367,15 +368,12 @@ function GroupAlbumFeedBody({ target, binding, groupName, onClose, onOpenAlbum }
                   );
                 })}
               </div>
-              {page.media.length > visibleMedia ? (
-                <button
-                  type="button"
-                  className="weq-set-btn weq-set-btn-soft"
-                  onClick={() => setVisibleMedia((value) => value + 60)}
-                >
-                  显示更多媒体
-                </button>
-              ) : null}
+              <AutoPageSentinel
+                hasMore={page.media.length > visibleMedia}
+                loading={false}
+                onLoad={() => setVisibleMedia((value) => value + 60)}
+                resetKey={`${page.media.length}:${visibleMedia}`}
+              />
               <p className="group-feed-muted">
                 本次返回 <span className="weq-number weq-number-inherit">{page.media.length}</span>{' '}
                 项媒体
@@ -409,19 +407,18 @@ function GroupAlbumFeedBody({ target, binding, groupName, onClose, onOpenAlbum }
                   {page.totalComments === 0 ? '暂无评论' : '本次响应未返回评论'}
                 </p>
               )}
-              {page.hasMore && page.nextCursor ? (
-                <button
-                  type="button"
-                  className="weq-set-btn weq-set-btn-soft"
-                  disabled={loading || !activity.enabled}
-                  onClick={() => {
-                    setCursor(page.nextCursor!);
-                    setRevision((value) => value + 1);
-                  }}
-                >
-                  {loading ? <Loader2 size={14} className="weq-spin" /> : null}加载更多评论
-                </button>
-              ) : null}
+              <AutoPageSentinel
+                active={activity.enabled}
+                hasMore={Boolean(page.hasMore && page.nextCursor)}
+                loading={loading}
+                error={Boolean(error)}
+                loadingText="正在加载评论…"
+                onLoad={() => {
+                  setCursor(page.nextCursor!);
+                  setRevision((value) => value + 1);
+                }}
+                resetKey={page.nextCursor ?? ''}
+              />
             </>
           ) : null}
         </div>

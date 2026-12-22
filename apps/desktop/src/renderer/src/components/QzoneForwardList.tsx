@@ -1,3 +1,4 @@
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { NumericText } from './NumericText';
 import { EmptyState } from './EmptyState';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -141,11 +142,17 @@ export function QzoneForwardList({
           )}
         </p>
       ) : null}
-      {page?.nextCursor && !error && !paused ? (
-        <QzonePageButton
-          label="加载更多"
-          loading={loading}
-          onClick={() => void load(page.nextCursor)}
+      {!paused ? (
+        <AutoPageSentinel
+          active={open && enabled && !paused}
+          hasMore={Boolean(page?.nextCursor)}
+          loading={loading && Boolean(page?.nextCursor)}
+          error={Boolean(error)}
+          loadingText="正在读取转发者…"
+          onLoad={() => {
+            if (page?.nextCursor) void load(page.nextCursor);
+          }}
+          resetKey={page?.nextCursor ? JSON.stringify(page.nextCursor) : ''}
         />
       ) : null}
       {page && !page.nextCursor && !loading ? (

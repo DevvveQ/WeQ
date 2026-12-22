@@ -127,16 +127,14 @@ async function checkMembers(page, name, output) {
   assert.ok(x >= 0 && y >= 0 && x + width <= viewport.width && y + height <= viewport.height);
   if (output) await dialog.screenshot({ path: resolve(output, `members-${name}.png`) });
 
-  const next = dialog.getByRole('button', { name: '下一页' });
-  await next.click();
-  await dialog.getByText('下一页加载失败，点击「下一页」重试。').waitFor();
+  await list.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await dialog.getByText('更多成员加载失败，请重试。').waitFor();
   assert.equal(await badge.isVisible(), true);
-  await next.click();
-  await dialog.getByText('第 2 页').waitFor();
-  assert.equal(await next.isDisabled(), true);
-  assert.deepEqual(await dialog.getByRole('listitem').allTextContents(), ['小季普通成员']);
-  await dialog.getByRole('button', { name: '上一页' }).click();
-  await badge.waitFor();
+  await dialog.getByRole('button', { name: '重试加载更多' }).click();
+  await dialog.getByText('小季', { exact: true }).waitFor();
+  assert.equal(await badge.isVisible(), true);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
 }

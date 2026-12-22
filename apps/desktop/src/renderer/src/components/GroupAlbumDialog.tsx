@@ -1,3 +1,4 @@
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { usePreferenceState } from '../lib/clientPreferences';
 import { ToolbarLabel } from './CompactToolbar';
 import { filterByName } from '../lib/nameSearch';
@@ -643,12 +644,12 @@ function AlbumListView({
           ))}
         </div>
       )}
-      {filtered.length > visibleCount && (
-        <button type="button" className="group-album-more" onClick={onMore}>
-          显示更多（<span className="weq-number weq-number-inherit">{visibleCount}</span> /{' '}
-          <span className="weq-number weq-number-inherit">{filtered.length}</span>）
-        </button>
-      )}
+      <AutoPageSentinel
+        hasMore={filtered.length > visibleCount}
+        loading={false}
+        onLoad={onMore}
+        resetKey={`${search}:${sort}:${filtered.length}:${visibleCount}`}
+      />
     </>
   );
 }
@@ -940,15 +941,12 @@ function AlbumMediaView({
           )}
         </p>
       )}
-      {filtered.length > visibleCount && (
-        <button
-          type="button"
-          className="group-album-more"
-          onClick={() => setVisibleCount((count) => count + 120)}
-        >
-          显示更多
-        </button>
-      )}
+      <AutoPageSentinel
+        hasMore={filtered.length > visibleCount}
+        loading={false}
+        onLoad={() => setVisibleCount((count) => count + 120)}
+        resetKey={`${search}:${kind}:${filtered.length}:${visibleCount}`}
+      />
       {preview && (
         <MediaPreview
           key={preview.key}

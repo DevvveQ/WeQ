@@ -1,17 +1,8 @@
+import { AutoPageSentinel } from './AutoPageSentinel';
 import { NumericText } from './NumericText';
 import { eventTimeFormatter } from '@weq/time';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  ArrowDown,
-  ImagePlus,
-  Reply,
-  RefreshCw,
-  Send,
-  ThumbsUp,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
+import { ImagePlus, Reply, RefreshCw, Send, ThumbsUp, Trash2, Upload, X } from 'lucide-react';
 import type {
   AnonymousQuestion,
   HistoricalSignature,
@@ -395,17 +386,15 @@ export function SignatureInteractions({
                 重试读取点赞人
               </button>
             ) : null}
-            {likes.hasNextPage && !likes.error ? (
-              <button
-                className="weq-set-btn weq-set-btn-soft"
-                type="button"
-                disabled={likes.isFetching}
-                onClick={() => void likes.fetchNextPage()}
-              >
-                <ArrowDown size={14} />
-                加载更多
-              </button>
-            ) : null}
+            <AutoPageSentinel
+              active={online}
+              hasMore={Boolean(likes.hasNextPage)}
+              loading={likes.isFetchingNextPage}
+              error={Boolean(likes.error)}
+              loadingText="读取中…"
+              onLoad={() => void likes.fetchNextPage()}
+              resetKey={likes.data?.pages.length ?? 0}
+            />
           </div>
         </QzoneLikesPopover>
         <QzoneCommentToggle
@@ -557,21 +546,19 @@ function QuestionComments({
       {!items.length && !first.hasMore ? (
         <p className="weq-profile-like-summary">暂无评论</p>
       ) : null}
-      {more.error || more.hasNextPage ? (
-        <button
-          className="weq-set-btn weq-set-btn-soft"
-          type="button"
-          disabled={more.isFetching}
-          onClick={() =>
-            void (more.error
-              ? more.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })
-              : more.fetchNextPage())
-          }
-        >
-          <ArrowDown size={14} />
-          {more.error ? '重试本页' : '加载更多评论'}
-        </button>
-      ) : null}
+      <AutoPageSentinel
+        active={online}
+        hasMore={Boolean(more.hasNextPage)}
+        loading={more.isFetchingNextPage}
+        error={Boolean(more.error)}
+        loadingText="正在加载评论…"
+        retryLabel="重试本页"
+        onLoad={() => void more.fetchNextPage()}
+        onRetry={() =>
+          void more.refetch({ refetchPage: (_page, index, pages) => index === pages.length - 1 })
+        }
+        resetKey={more.data?.pages.length ?? 0}
+      />
     </>
   );
 }

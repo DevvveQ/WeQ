@@ -98,7 +98,9 @@ async function run() {
       await page.getByRole('button', { name: '历史签名', exact: true }).click();
       assert.equal(await page.locator('[aria-modal="true"]').count(), 0);
       assert.equal(await page.locator('.weq-dialog-layer.is-anchored-popover').count(), 1);
-      await page.getByRole('button', { name: '加载更多', exact: true }).click();
+      await page.locator('.weq-extras-dialog').evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+      });
       await page.getByText('第二页签名', { exact: true }).waitFor();
       const firstSignature = page.locator('.weq-extras-list > article').first();
       await firstSignature.getByRole('button', { name: '点赞签名', exact: true }).click();
@@ -376,7 +378,6 @@ async function run() {
         .waitFor();
       await questionLikes.click();
       await question.getByRole('button', { name: '评论 2', exact: true }).click();
-      await page.getByRole('button', { name: '加载更多评论', exact: true }).click();
       await page.getByText('末页评论', { exact: false }).waitFor();
       assert.equal(
         await page.getByRole('button', { name: '加载更多评论', exact: true }).count(),
