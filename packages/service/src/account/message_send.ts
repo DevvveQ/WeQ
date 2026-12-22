@@ -580,6 +580,24 @@ function needsFaceText(element: SendElement): element is SendFaceElement {
 
 const C2C_MESSAGE_ID_HIGH = 0x0100_0000n << 32n;
 
+export type VideoCoverExtractor = (input: {
+  source: string | Uint8Array;
+  fileName?: string;
+}) => Promise<Uint8Array | null>;
+
+function hasNonEmptyThumb(thumb: string | Uint8Array | undefined): boolean {
+  if (typeof thumb === 'string') return thumb.trim().length > 0;
+  return thumb instanceof Uint8Array && thumb.byteLength > 0;
+}
+
+function canExtractCoverSource(source: string | Uint8Array): boolean {
+  if (typeof source === 'string') {
+    const trimmed = source.trim();
+    return Boolean(trimmed) && !/^https?:\/\//i.test(trimmed);
+  }
+  return source instanceof Uint8Array && source.byteLength > 0;
+}
+
 export class MessageSendService {
   private fontWireCache?: { fontId: number; raw: number | undefined; checkedAt: number };
   private fontWirePending?: { fontId: number; promise: Promise<number | undefined> };
@@ -629,6 +647,7 @@ export class MessageSendService {
       path: string,
     ) => void,
     private readonly retainSentFile?: (entry: SentFileRecord) => Promise<void>,
+    private readonly extractVideoCover?: VideoCoverExtractor,
   ) {}
 
   private recordConfirmed(
@@ -974,6 +993,42 @@ export class MessageSendService {
         },
       };
     });
+  }
+
+  private async fillVideoCovers(elements: SendElement[], params: SendElementsParams) {
+    for (const [index, element] of elements.entries()) {
+      if (element.kind !== 'video' && element.kind !== 'bubbleVideo') continue;
+      if (element.fingerprint) continue;
+      if (hasNonEmptyThumb(element.thumb)) continue;
+      if (element.thumb !== undefined) {
+        const { thumb: _empty, ...rest } = element;
+        elements[index] = rest;
+      }
+      if (!this.extractVideoCover || !canExtractCoverSource(element.source)) continue;
+      params.beforeSend?.();
+      try {
+        const cover = await this.extractVideoCover({
+          source: element.source,
+          ...(element.fileName ? { fileName: element.fileName } : {}),
+        });
+        params.beforeSend?.();
+        if (cover && cover.byteLength > 0) {
+          elements[index] = { ...(elements[index] as typeof element), thumb: cover };
+          logger.debug('已由宿主端补抽视频首帧', {
+            event: 'video-cover-fallback',
+            fileName: element.fileName,
+            bytes: cover.byteLength,
+          });
+        }
+      } catch (error) {
+        params.beforeSend?.();
+        logger.warn('视频首帧兜底提取失败', {
+          event: 'video-cover-fallback',
+          fileName: element.fileName,
+          error: String(error),
+        });
+      }
+    }
   }
 
   private async prepareSentMedia(elements: SendElement[], params: SendElementsParams) {
@@ -2090,6 +2145,12 @@ export class MessageSendService {
     const staged = await this.prepareSentMedia(outgoing, params);
     const discardStaging = () =>
       Promise.all([...staged.values()].map(({ file }) => file.discard()));
+    try {
+      await this.fillVideoCovers(outgoing, params);
+    } catch (error) {
+      await discardStaging();
+      throw error;
+    }
     const receipt = await sendMessage(guardedNative(this.nt, params.beforeSend), pid, {
       ...(clientSequence !== undefined ? { clientSequence } : {}),
       ...(device

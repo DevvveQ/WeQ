@@ -15,7 +15,7 @@ import { promises as fsp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gunzipSync, inflateSync } from 'node:zlib';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   decode,
   encode,
@@ -33,6 +33,7 @@ import {
   DATALINE_UPLOAD_REQUEST,
   DATALINE_UPLOAD_RESPONSE,
   makeSolidPng,
+  NTV2_UPLOAD_REQ_TOP,
   NTV2_UPLOAD_RESP_TOP,
   type SendImageElement,
 } from '@weqbot/protocol';
@@ -3416,5 +3417,203 @@ describe('私聊引用 pbReserve 与 clientSequence 水位', () => {
       subType: 1,
       atTargetUid: 'all',
     });
+  });
+});
+
+describe('视频封面兜底提取', () => {
+  const TINY_MP4 = Uint8Array.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0x00, 0x00, 0x00, 0x00,
+    0x6d, 0x70, 0x34, 0x32, 0x69, 0x73, 0x6f, 0x6d,
+  ]);
+  const TINY_JPEG = Buffer.from(
+    '/9j/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAADAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCgFICf/9k=',
+    'base64',
+  );
+
+  function makeVideoNtMock() {
+    const oidbBodies: Uint8Array[] = [];
+    const base = fakeNative();
+    return {
+      oidbBodies,
+      native: {
+        ...base,
+        async sendOidbPacket(
+          _pid: number,
+          command: number,
+          _subCommand: number,
+          body: Buffer,
+        ): Promise<Buffer> {
+          oidbBodies.push(new Uint8Array(body));
+          if (command === 0x11e9 || command === 0x11ea) {
+            return Buffer.from(
+              encode(NTV2_UPLOAD_RESP_TOP, {
+                respHead: { retCode: 0 },
+                upload: {
+                  msgInfo: {
+                    msgInfoBody: [
+                      { index: { fileUuid: 'mock-video-uuid' }, fileExist: true },
+                      { index: { fileUuid: 'mock-cover-uuid' }, fileExist: true },
+                    ],
+                  },
+                },
+              }),
+            );
+          }
+          return Buffer.alloc(0);
+        },
+      },
+    };
+  }
+
+  function coverInfoFromReq(body: Uint8Array) {
+    const req = decode(NTV2_UPLOAD_REQ_TOP, body) as {
+      upload?: {
+        uploadInfo?: Array<{
+          fileInfo?: { fileName?: string; fileSize?: number; type?: { picFormat?: number } };
+        }>;
+      };
+    };
+    return req.upload?.uploadInfo?.[1]?.fileInfo;
+  }
+
+  function makeService(
+    native: ReturnType<typeof makeVideoNtMock>['native'],
+    extractVideoCover: NonNullable<ConstructorParameters<typeof MessageSendService>[17]>,
+  ) {
+    return new MessageSendService(
+      native as never,
+      fakeSession(),
+      () => 1,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      extractVideoCover,
+    );
+  }
+
+  it('缺少封面时调用宿主兜底提取并按 JPEG 上 wire，支持空 thumb 与 bubbleVideo', async () => {
+    const { oidbBodies, native } = makeVideoNtMock();
+    const extractVideoCover = vi.fn().mockResolvedValue(new Uint8Array(TINY_JPEG));
+    const svc = makeService(native, extractVideoCover);
+
+    const outcome = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          fileName: 'IMG_2048.mov',
+          thumb: new Uint8Array(0),
+          width: 358,
+          height: 472,
+          duration: 19,
+        },
+        {
+          kind: 'bubbleVideo',
+          source: TINY_MP4,
+          fileName: 'bubble.mov',
+          width: 358,
+          height: 472,
+          duration: 3,
+        },
+      ],
+    });
+    expect(outcome.ok).toBe(true);
+    expect(extractVideoCover).toHaveBeenCalledTimes(2);
+    expect(extractVideoCover).toHaveBeenNthCalledWith(1, {
+      source: TINY_MP4,
+      fileName: 'IMG_2048.mov',
+    });
+    expect(coverInfoFromReq(oidbBodies[0]!)).toMatchObject({
+      fileSize: TINY_JPEG.byteLength,
+      type: { picFormat: 1000 },
+    });
+    expect(coverInfoFromReq(oidbBodies[1]!)).toMatchObject({
+      fileSize: TINY_JPEG.byteLength,
+      type: { picFormat: 1000 },
+    });
+  });
+
+  it('已有封面或秒传指纹时跳过宿主提取；提取失败或返回 null 不阻断发送', async () => {
+    const { oidbBodies, native } = makeVideoNtMock();
+    const extractVideoCover = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('decoder error'))
+      .mockResolvedValueOnce(null);
+    const svc = makeService(native, extractVideoCover);
+
+    const withThumb = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          thumb: new Uint8Array(TINY_JPEG),
+          fileName: 'has-cover.mov',
+          width: 358,
+          height: 472,
+        },
+      ],
+    });
+    expect(withThumb.ok).toBe(true);
+    expect(extractVideoCover).not.toHaveBeenCalled();
+
+    const withFingerprint = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: '',
+          fileName: 'forward.mp4',
+          fingerprint: {
+            md5Hex: '00'.repeat(16),
+            sha1Hex: '00'.repeat(20),
+            fileSize: 123,
+          },
+        },
+      ],
+    });
+    expect(withFingerprint.ok).toBe(true);
+    expect(extractVideoCover).not.toHaveBeenCalled();
+
+    const failedFallback = await svc.sendElements({
+      peerType: 'c2c',
+      targetId: '20002',
+      elements: [
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          thumb: new Uint8Array(0),
+          fileName: 'bad1.mov',
+          width: 358,
+          height: 472,
+        },
+        {
+          kind: 'video',
+          source: TINY_MP4,
+          fileName: 'bad2.mov',
+          width: 358,
+          height: 472,
+        },
+      ],
+    });
+    expect(failedFallback.ok).toBe(true);
+    expect(extractVideoCover).toHaveBeenCalledTimes(2);
+    expect(coverInfoFromReq(oidbBodies[2]!)?.fileName?.endsWith('.png')).toBe(true);
+    expect(coverInfoFromReq(oidbBodies[3]!)?.fileName?.endsWith('.png')).toBe(true);
   });
 });
