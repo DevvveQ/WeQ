@@ -285,8 +285,30 @@ function Results({
       void controlRef.current('start');
     }
   }, [active, loaded, taskStatus, taskBackground, taskPausedByUser]);
+  const coexistingByPlatform = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const h of data?.hints ?? []) {
+      if (!h.labels.length) continue;
+      const set = map.get(h.platform) ?? new Set<string>();
+      for (const label of h.labels) set.add(label);
+      map.set(h.platform, set);
+    }
+    return map;
+  }, [data?.hints]);
   const groups = useMemo(() => {
-    const result = new Map<string, { name: string; items: HistoryStat[] }>();
+    type GroupEntry =
+      | { kind: 'stat'; row: HistoryStat }
+      | { kind: 'leftover'; platform: string; rows: HistoryStat[] };
+    const result = new Map<string, { name: string; entries: GroupEntry[] }>();
+    const versionsByPlatform = new Map<string, HistoryStat[]>();
+    if (!names) {
+      for (const row of data?.rows ?? []) {
+        if (row.field !== 'version' || !row.platform) continue;
+        const list = versionsByPlatform.get(row.platform) ?? [];
+        list.push(row);
+        versionsByPlatform.set(row.platform, list);
+      }
+    }
     const q = search.trim().toLocaleLowerCase();
     for (const row of data?.rows ?? []) {
       if (row.field === 'version') continue;
@@ -302,11 +324,29 @@ function Results({
       )
         continue;
       const id = row.groupCode || '';
-      if (!result.has(id)) result.set(id, { name: names ? title : '', items: [] });
-      result.get(id)!.items.push(row);
+      if (!result.has(id)) result.set(id, { name: names ? title : '', entries: [] });
+      const entry = result.get(id)!;
+      const coexisting = !names ? coexistingByPlatform.get(row.value) : undefined;
+      const allVersions = coexisting ? (versionsByPlatform.get(row.value) ?? []) : [];
+      const activeVersions = coexisting
+        ? allVersions
+            .filter((v) => coexisting.has(v.value))
+            .sort((a, b) => b.last.time - a.last.time)
+        : [];
+      if (coexisting && activeVersions.length >= 2) {
+        for (const version of activeVersions) entry.entries.push({ kind: 'stat', row: version });
+        const remainingVersions = allVersions
+          .filter((v) => !coexisting.has(v.value))
+          .sort((a, b) => b.last.time - a.last.time);
+        if (remainingVersions.length) {
+          entry.entries.push({ kind: 'leftover', platform: row.value, rows: remainingVersions });
+        }
+      } else {
+        entry.entries.push({ kind: 'stat', row });
+      }
     }
     return [...result.values()];
-  }, [data, search, target.groupCode, target.groupName, names]);
+  }, [data, search, target.groupCode, target.groupName, names, coexistingByPlatform]);
   const count = data?.count ?? 0;
   const preview = useContext(CalendarPreviewContextProvider);
   function conversation(point: HistoryPoint): CalendarTarget {
@@ -328,7 +368,7 @@ function Results({
   function jump(point: HistoryPoint) {
     locate(conversation(point), point);
   }
-  const more = groups.reduce((sum, g) => sum + g.items.length, 0) > size[tab];
+  const more = groups.reduce((sum, g) => sum + g.entries.length, 0) > size[tab];
   let remaining = size[tab];
   const scanPos = formatScanPosition(task?.scanned, target.scope);
   const statusLabel = data
@@ -453,19 +493,24 @@ function Results({
             {!data && !query.isError ? <LoadingIndicator /> : null}
             {!names && data ? (
               <p className="weq-history-note">
-                只统计能识别客户端的消息。同一台设备升级后可能出现多个版本。
+                只统计能识别客户端的消息。单向升级合并显示，短期内来回切换的版本按多台并存拆开。渠道来自安装包分发来源。
               </p>
             ) : null}
-            {data?.hints.map((h) => (
-              <p className="weq-history-hint" key={h.platform + h.labels.join('/')}>
-                {h.platform} ·{' '}
-                {h.labels.length
-                  ? `${h.labels.join(' 和 ')} 交替发言`
-                  : `私聊中有 ${h.groupCount} 组消息序号交替递增`}
-                （{formatDate(h.start * 1000)} 至 {formatDate(h.end * 1000)}
-                ）。无法据此确定设备数量。
-              </p>
-            ))}
+            {data?.hints.map((h) => {
+              const startDate = formatDate(h.start * 1000);
+              const endDate = formatDate(h.end * 1000);
+              const range =
+                startDate === endDate
+                  ? `${startDate} 来回切换`
+                  : `${startDate} 至 ${endDate} 期间来回切换`;
+              return (
+                <p className="weq-history-hint" key={`${h.platform}:${h.labels.join('/')}`}>
+                  {h.labels.length
+                    ? `${h.labels.length} 台 ${h.platform}（${h.labels.join('、')}，${range}）`
+                    : `${h.platform} · 私聊中有 ${h.groupCount} 组消息序号交替递增（${startDate === endDate ? startDate : `${startDate} 至 ${endDate}`}）。`}
+                </p>
+              );
+            })}
             {data && !groups.length ? (
               <ContactEmptyState>
                 {names && search
@@ -476,32 +521,50 @@ function Results({
               </ContactEmptyState>
             ) : null}
             {groups.map((group) => {
-              const items = group.items.slice(0, Math.max(0, remaining));
-              remaining -= group.items.length;
+              const items = group.entries.slice(0, Math.max(0, remaining));
+              remaining -= group.entries.length;
               if (!items.length) return null;
+              const firstStat = items.find((item) => item.kind === 'stat');
               return (
                 <ContactSection
-                  key={group.items[0]?.groupCode || 'main'}
+                  key={firstStat?.row.groupCode || group.name || 'main'}
                   title={group.name}
                   hideTitle={!names}
                 >
                   <ul className="weq-history-list">
-                    {items.map((row) => (
-                      <Stat
-                        key={row.value}
-                        row={row}
-                        binding={binding}
-                        target={target}
-                        confirmed={!names && confirmed}
-                        selected={filter}
-                        select={setSelected}
-                        jump={jump}
-                        revision={count}
-                        versions={
-                          names ? [] : (data?.rows.filter((r) => r.platform === row.value) ?? [])
-                        }
-                      />
-                    ))}
+                    {items.map((item) =>
+                      item.kind === 'leftover' ? (
+                        <HistoricalVersions
+                          key={`leftover:${item.platform}`}
+                          platform={item.platform}
+                          rows={item.rows}
+                          binding={binding}
+                          target={target}
+                          confirmed={confirmed}
+                          selected={filter}
+                          select={setSelected}
+                          jump={jump}
+                          revision={count}
+                        />
+                      ) : (
+                        <Stat
+                          key={`${item.row.field}:${item.row.platform ?? ''}:${item.row.value}`}
+                          row={item.row}
+                          binding={binding}
+                          target={target}
+                          confirmed={!names && confirmed}
+                          selected={filter}
+                          select={setSelected}
+                          jump={jump}
+                          revision={count}
+                          versions={
+                            names || item.row.field === 'version'
+                              ? []
+                              : (data?.rows.filter((r) => r.platform === item.row.value) ?? [])
+                          }
+                        />
+                      ),
+                    )}
                   </ul>
                 </ContactSection>
               );
@@ -555,6 +618,10 @@ function Stat(props: StatProps) {
     props;
   const [open, setOpen] = useState(false);
   const name = row.field === 'nickname' || row.field === 'card';
+  const displayLabel =
+    !name && !isChild && row.field === 'version' && row.platform
+      ? `${row.platform} · ${row.value}`
+      : row.value;
   const filter: HistoryFilter = {
     field: row.field,
     value: row.value,
@@ -583,12 +650,12 @@ function Stat(props: StatProps) {
         {row.icon ? (
           <MessageDeviceIcon
             kind={row.icon}
-            form={row.form}
+            form={row.form === 'pad' ? 'pad' : undefined}
             inferred={row.inferred === row.count ? 'weak' : undefined}
-            label={row.value}
+            label={displayLabel}
           />
         ) : null}
-        <span className="weq-history-stat-label">{row.value}</span>
+        <span className="weq-history-stat-label">{displayLabel}</span>
         {row.field === 'nickname' && target.nickname === row.value ? (
           <span className="weq-history-current-tag">当前</span>
         ) : null}
@@ -631,6 +698,69 @@ function Stat(props: StatProps) {
               ))}
             </ul>
           )}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function HistoricalVersions({
+  platform,
+  rows,
+  binding,
+  target,
+  confirmed,
+  selected,
+  select,
+  jump,
+  revision,
+}: Request & {
+  platform: string;
+  rows: HistoryStat[];
+  confirmed: boolean;
+  selected?: HistoryFilter;
+  revision: number;
+  select: (filter: HistoryFilter) => void;
+  jump: (point: HistoryPoint) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const total = rows.reduce((sum, r) => sum + r.count, 0);
+  return (
+    <li className="weq-history-item">
+      <div className="weq-history-meta is-device">
+        <span>{platform} · 其他历史版本</span>
+      </div>
+      <div className="weq-history-meta is-device">
+        <span className="weq-history-range">{total.toLocaleString()} 条消息</span>
+        <button
+          type="button"
+          className="weq-history-expand"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span>{open ? '收起' : '查看版本'}</span>
+          <ChevronDown size={13} aria-hidden />
+        </button>
+      </div>
+      {open ? (
+        <div className="weq-history-children is-device">
+          <ul className="weq-history-list">
+            {rows.map((version) => (
+              <Stat
+                key={`${version.field}:${version.platform ?? ''}:${version.value}`}
+                row={version}
+                versions={[]}
+                binding={binding}
+                target={target}
+                confirmed={confirmed}
+                selected={selected}
+                select={select}
+                jump={jump}
+                revision={revision}
+                isChild
+              />
+            ))}
+          </ul>
         </div>
       ) : null}
     </li>

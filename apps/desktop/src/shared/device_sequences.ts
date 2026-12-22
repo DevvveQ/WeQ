@@ -164,11 +164,56 @@ export function alternatingVersions(rows: { time: number; label: string }[]) {
     (a, b) => a.label === b.label,
     (a, b) => a.label !== b.label,
   );
-  if (groups.length < 2) return;
-  const peak = peakOverlap(groups.map((group) => group.flatMap((run) => run.rows)));
-  return {
-    start: Math.min(...peak.map((g) => g[0]!.time)),
-    end: Math.max(...peak.map((g) => g.at(-1)!.time)),
-    labels: [...new Set(peak.map((g) => g[0]!.label))],
-  };
+  if (groups.length >= 2) {
+    const peak = peakOverlap(groups.map((group) => group.flatMap((run) => run.rows)));
+    return {
+      start: Math.min(...peak.map((g) => g[0]!.time)),
+      end: Math.max(...peak.map((g) => g.at(-1)!.time)),
+      labels: [...new Set(peak.map((g) => g[0]!.label))],
+    };
+  }
+  // 24 小时内出现 A → B → A 来回切换（即使某段仅 1 条），也视为多版本并存而非单向升级。
+  const runs: { label: string; first: number; last: number }[] = [];
+  for (const row of rows) {
+    if (!(row.time > 0) || !row.label) continue;
+    const prev = runs.at(-1);
+    if (prev && prev.label === row.label && row.time >= prev.last) prev.last = row.time;
+    else runs.push({ label: row.label, first: row.time, last: row.time });
+  }
+  const windows: { start: number; end: number; labels: string[] }[] = [];
+  for (let i = 0; i < runs.length - 2; i++) {
+    const a = runs[i]!;
+    for (let k = runs.length - 1; k > i + 1; k--) {
+      const c = runs[k]!;
+      if (c.last - a.first > 86400) continue;
+      if (a.label !== c.label) continue;
+      const between = runs
+        .slice(i + 1, k)
+        .filter((b) => b.label !== a.label && a.last < b.first && b.last < c.first);
+      if (!between.length) continue;
+      windows.push({
+        start: a.first,
+        end: c.last,
+        labels: [...new Set([c.label, ...between.map((b) => b.label)])],
+      });
+      break;
+    }
+  }
+  if (!windows.length) return;
+  windows.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: { start: number; end: number; labels: Set<string> }[] = [];
+  for (const w of windows) {
+    const last = merged.at(-1);
+    if (last && w.start < last.end) {
+      last.end = Math.max(last.end, w.end);
+      for (const label of w.labels) last.labels.add(label);
+    } else {
+      merged.push({ start: w.start, end: w.end, labels: new Set(w.labels) });
+    }
+  }
+  let best = merged[0]!;
+  for (const item of merged.slice(1)) {
+    if (item.labels.size >= best.labels.size) best = item;
+  }
+  return { start: best.start, end: best.end, labels: [...best.labels] };
 }

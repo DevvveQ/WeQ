@@ -52,5 +52,6 @@ export interface HistoryStat extends HistoryFilter {
   last: HistoryPoint;
   icon?: DeviceSourceIconKind;
   form?: DeviceSourceForm;
+  channel?: string;
   groupName?: string;
 }

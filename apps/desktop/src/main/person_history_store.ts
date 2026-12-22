@@ -13,6 +13,7 @@ export interface Observation extends PersonHistoryRow {
   version?: string;
   icon?: DeviceSourceIconKind;
   form?: HistoryStat['form'];
+  channel?: string;
   inferred?: boolean;
   verifiedVersion?: boolean;
 }
@@ -36,7 +37,7 @@ function openIndex(load: NodeRequire, path: string) {
   db.exec(`PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
     CREATE TABLE IF NOT EXISTS messages(
       uid TEXT,kind TEXT,conv TEXT,id TEXT,seq TEXT,time INTEGER,stamp TEXT,
-      nickname TEXT,card TEXT,platform TEXT,version TEXT,icon TEXT,form TEXT,inferred INTEGER,
+      nickname TEXT,card TEXT,platform TEXT,version TEXT,icon TEXT,form TEXT,channel TEXT,inferred INTEGER,
       clientSeq INTEGER,cluster TEXT,verified INTEGER,
       PRIMARY KEY(uid,kind,conv,id));
     CREATE INDEX IF NOT EXISTS timeline ON messages(uid,stamp DESC);
@@ -49,11 +50,18 @@ function openIndex(load: NodeRequire, path: string) {
     END;
     UPDATE messages SET platform='本机 QQ', icon='desktop', inferred=0
     WHERE icon='weq' OR platform='WeQ';`);
-  const upsert = db.prepare(`INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (!cols.has('channel')) db.exec('ALTER TABLE messages ADD COLUMN channel TEXT');
+  const upsert = db.prepare(`INSERT INTO messages(
+      uid,kind,conv,id,seq,time,stamp,nickname,card,platform,version,icon,form,channel,inferred,clientSeq,cluster,verified
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(uid,kind,conv,id) DO UPDATE SET
       seq=excluded.seq,time=excluded.time,stamp=excluded.stamp,nickname=excluded.nickname,
       card=excluded.card,platform=excluded.platform,version=excluded.version,icon=excluded.icon,form=excluded.form,
-      inferred=excluded.inferred,clientSeq=excluded.clientSeq,cluster=excluded.cluster,verified=excluded.verified`);
+      channel=excluded.channel,inferred=excluded.inferred,clientSeq=excluded.clientSeq,cluster=excluded.cluster,
+      verified=excluded.verified`);
   function cursor(target: HistoryTarget, kind: Kind): Cursor {
     const row = db
       .prepare('SELECT data FROM cursors WHERE uid=? AND kind=? AND grp=?')
@@ -121,8 +129,9 @@ function openIndex(load: NodeRequire, path: string) {
       value: String(r.value),
       groupCode: r.grp ? String(r.grp) : undefined,
       platform: r.parent ? String(r.parent) : undefined,
-      icon: r.icon as DeviceSourceIconKind | undefined,
-      form: r.form as HistoryStat['form'],
+      icon: r.icon ? (r.icon as DeviceSourceIconKind) : undefined,
+      form: r.form ? (r.form as HistoryStat['form']) : undefined,
+      channel: r.channel ? String(r.channel) : undefined,
       first: point(r.first),
       last: point(r.last),
       count: Number(r.n),
@@ -170,6 +179,7 @@ function openIndex(load: NodeRequire, path: string) {
               r.version ?? null,
               r.icon ?? null,
               r.form ?? null,
+              r.channel ?? null,
               Number(!!r.inferred),
               r.clientSeq,
               r.cluster ?? null,
@@ -198,7 +208,7 @@ function openIndex(load: NodeRequire, path: string) {
         const extra =
           field === 'card' ? ',conv AS grp' : field === 'version' ? ',platform AS parent' : '';
         const by = field === 'card' ? ',conv' : field === 'version' ? ',platform' : '';
-        const device = t.tab === 'devices' ? ',icon,form,sum(inferred) AS inferred' : '';
+        const device = t.tab === 'devices' ? ',icon,form,channel,sum(inferred) AS inferred' : '';
         return stats(
           db
             .prepare(`SELECT ${field} AS value,${totals}${extra}${device} FROM messages
