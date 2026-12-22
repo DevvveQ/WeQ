@@ -85,7 +85,7 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
     ]);
     const c2cTotal = humanTotal(raw.c2c.totals);
     const groupTotal = humanTotal(raw.group.totals);
-    // 群聊只剩 Android 参考特征，混入占比会系统性高估 Android。
+    // 群聊的桌面端覆盖率较低，命中条数单列，不混入私聊占比。
     const clusterTotal = c2cTotal;
     const botTotal = raw.c2c.totals.bot + raw.group.totals.bot;
     const { friendCounts, friendTotal, multiDeviceFriendCount } = summarizePeers(raw.c2c.peers);

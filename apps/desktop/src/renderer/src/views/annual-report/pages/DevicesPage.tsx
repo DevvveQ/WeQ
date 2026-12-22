@@ -94,8 +94,8 @@ export function DevicesPage({
             </p>
             <p className="weq-dev-note">
               {data.live
-                ? '实时记录与私聊推测分开计算。群聊的 Android 线索不计入私聊占比。'
-                : '根据收到的私聊纯文本推测平台。群聊的 Android 线索不计入占比。'}
+                ? '实时记录与私聊推测分开计算。群聊线索不计入私聊占比。'
+                : '根据收到的私聊纯文本推测平台。群聊线索不计入占比。'}
             </p>
           </div>
 
@@ -168,7 +168,7 @@ export function DevicesPage({
                   </span>
                 </div>
                 <div className="weq-dev-band-cell">
-                  <span className="weq-dev-band-dt">群聊 Android 线索</span>
+                  <span className="weq-dev-band-dt">群聊设备线索</span>
                   <span className="weq-dev-band-dd">
                     <b className="weq-number">{fmt(data.groupTotal)}</b>
                     <i>条</i>

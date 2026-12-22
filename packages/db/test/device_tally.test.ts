@@ -96,6 +96,14 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
       ...fieldVarint(41532, 0),
     ]);
     const groupDesktop = wrap40801(badge, [...fieldVarint(41502, 0), ...fieldVarint(41531, 0)]);
+    const groupIos = wrap40801(
+      badge,
+      [41511, 41512, 41528].flatMap((t) => fieldVarint(t, 0)),
+    );
+    const groupPc = wrap40801(
+      badge,
+      [41528, 41531].flatMap((t) => fieldVarint(t, 0)),
+    );
     const groupBot = wrap40801(badge, [
       ...fieldVarint(41502, 22),
       ...fieldLen(52346, fieldVarint(29101, 1)),
@@ -108,6 +116,10 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
     insertGroup.run(9, 33, 0, 1010, groupIos41532);
     insertGroup.run(2, 1, 0, 1020, groupDesktop);
     insertGroup.run(2, 1, 0, 1030, groupBot);
+    for (const blob of [groupIos, groupPc]) {
+      insertGroup.run(2, 1, 0, 1031, blob);
+      insertGroup.run(9, 33, 0, 1032, blob);
+    }
     // 排除图片/表情包/本人发送
     insertGroup.run(2, 2, 0, 1040, groupDesktop);
     insertGroup.run(2, 4096, 0, 1050, groupDesktop);
@@ -127,7 +139,7 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
     );
 
     const groupResult = await group.tallyClientClusters({ startTime: 500, endTime: 5000 });
-    expect(groupResult.totals).toEqual({ android: 1, ios: 0, desktop: 0, bot: 1 });
+    expect(groupResult.totals).toEqual({ android: 1, ios: 1, desktop: 1, bot: 1 });
   });
 
   it('缺少 40013 列时安全返回空统计', async () => {

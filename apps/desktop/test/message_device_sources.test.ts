@@ -692,6 +692,40 @@ describe('resolveDeviceSourcePresentation', () => {
 });
 
 describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
+  it('群纯文本手动标注、精确构建和同批次推断优先于消息特征，未知编号只补大类', () => {
+    const hint = inferOfflineClientCluster('group_msg_table', {
+      '40011': 2,
+      '40012': 1,
+      '40013': 0,
+      '40801': wrap40801([41528, 41531].flatMap((t) => varintField(t, 0))),
+    });
+    expect(hint?.kind).toBe('desktop');
+    const show = (fromInstId: number) =>
+      resolveDeviceSourcePresentation({ fromInstId, fromAppId: 1001 }, undefined, null, hint?.kind);
+    expect(show(537408668)).toMatchObject({ matchKind: 'verified', iconKind: 'ios' });
+    expect(show(537406179)).toMatchObject({ matchKind: 'inferred', iconKind: 'ios' });
+    expect(show(537900123)).toMatchObject({
+      matchKind: 'offline-40801',
+      iconKind: 'desktop',
+      versionLabel: null,
+    });
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromInstId: 537406179, fromAppId: 1001, liveCluster: 'desktop' },
+        undefined,
+        {
+          '537406179': {
+            subAppId: '537406179',
+            platform: 'windows',
+            label: '自定义',
+            updatedAt: 1,
+          },
+        },
+        hint?.kind,
+      ),
+    ).toMatchObject({ matchKind: 'override', iconKind: 'windows' });
+  });
+
   it('群聊的气泡、子字体、挂件不再单独推断苹果或桌面', () => {
     const badge = varintField(41502, 2);
     const iosTrap = [

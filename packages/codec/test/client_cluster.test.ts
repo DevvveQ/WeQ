@@ -147,7 +147,7 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 3, 0)).toBeNull();
   });
 
-  it('群聊只保留四项同时出现的 Android 参考特征，区分显式零与缺失', () => {
+  it('群聊 Android 四项联合，非纯文本不套用苹果和桌面组合', () => {
     const badge = fieldVarint(41502, 2);
     const entry = fieldVarint(41502, 0);
     const four = [41511, 41512, 41521, 41532];
@@ -172,15 +172,18 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       for (const bubble of [0, 1]) {
         for (const keys of [[], [41511, 41512], [41511], [41512]]) {
           for (const extra of [[], [41528], [41531], [41528, 41531]]) {
-            expect(
-              infer(
-                wrap40801(badge, [
-                  ...entry,
-                  ...fieldVarint(41510, bubble),
-                  ...[...keys, ...extra].flatMap((tag) => fieldVarint(tag, 0)),
-                ]),
-              ),
-            ).toBeNull();
+            const result = infer(
+              wrap40801(badge, [
+                ...entry,
+                ...fieldVarint(41510, bubble),
+                ...[...keys, ...extra].flatMap((tag) => fieldVarint(tag, 0)),
+              ]),
+            );
+            if (type === 2 && sub === 1 && keys.length === 2 && extra.includes(41528))
+              expect(result?.kind).toBe('ios-ipad');
+            else if (type === 2 && sub === 1 && !keys.length && extra.length === 2)
+              expect(result?.kind).toBe('desktop');
+            else expect(result).toBeNull();
           }
         }
       }
@@ -190,6 +193,53 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       [11, 0],
     ] as const)
       expect(inferOfflineClientClusterFromBlob('group', android, type, sub, 0)).toBeNull();
+  });
+
+  it('群纯文本的六项字段全部 64 种组合在实时和落库后结果一致', () => {
+    // 位顺序：气泡文字、子气泡、会员标记、子字体、挂件、字体。
+    const expected = new Map<number, string>();
+    for (const mask of [15, 31, 47, 63]) expected.set(mask, 'android-main');
+    for (const mask of [19, 23, 27, 43, 51, 55, 59]) expected.set(mask, 'ios-ipad');
+    expected.set(48, 'desktop');
+    for (let mask = 0; mask < 64; mask++) {
+      const has = (bit: number) => Boolean(mask & (1 << bit));
+      const flags = {
+        ...(has(0) && { bubbleDiyTextId: 0 }),
+        ...(has(1) && { flag16: 0 }),
+        ...(has(4) && { widgetId: 0 }),
+        font: {
+          ...(has(2) && { flag55: 0 }),
+          ...(has(3) && { flag41: 0 }),
+          ...(has(5) && { fontId2: 0 }),
+        },
+      };
+      const elems = [
+        { text: {} },
+        { bubble: { id: 1 } },
+        { generalFlags: flags },
+        { extraInfo: {} },
+      ];
+      const live = inferLiveClientClusterFromElems('group', elems);
+      const tags = [41511, 41512, 41521, 41532, 41528, 41531].filter((_, i) => has(i));
+      const blob = wrap40801(
+        fieldVarint(41502, 2),
+        fieldVarint(41510, 1),
+        tags.flatMap((tag) => fieldVarint(tag, 0)),
+      );
+      const offline = inferOfflineClientClusterFromBlob('group', blob, 2, 1, 0);
+      expect(offline?.kind, String(mask)).toBe(expected.get(mask));
+      expect(live.cluster, String(mask)).toBe(expected.get(mask) ?? null);
+      expect(live.elemTags).toEqual([1, 9, 37, 16]);
+      // 非纯文本沿用实时双项规则，不使用群纯文本的苹果或桌面分支。
+      const nonText = has(2) && has(3) ? 'android-main' : null;
+      expect(
+        inferLiveClientClusterFromElems('group', [...elems, { replyElement: {} }]).cluster,
+      ).toBe(nonText);
+      expect(
+        inferLiveClientClusterFromElems('group', [{ generalFlags: flags }, { commonElem: {} }])
+          .cluster,
+      ).toBe(nonText);
+    }
   });
 
   it('实时仅有子字体或 55 时两端都不猜，保留元素顺序', () => {

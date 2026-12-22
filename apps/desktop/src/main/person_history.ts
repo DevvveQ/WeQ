@@ -49,7 +49,7 @@ export function historyStore(services: AccountServices) {
       .update(
         JSON.stringify([
           // 索引存有计算后的平台和版本。规则更换时按需重建，避免复用旧判断。
-          'device-evidence-v2',
+          'device-evidence-v3',
           session.context.uin,
           services.accountConfig.getRecord()?.configId,
           session.msgDbPath,

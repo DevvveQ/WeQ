@@ -121,14 +121,22 @@ export async function tallyClientClustersFromTable(
   }
 
   const rows = await db.query(
-    `SELECT "40801", COUNT(*) FROM ${table} WHERE ${filter} GROUP BY "40801"`,
+    `SELECT "40801", COUNT(*), "40011", "40012" FROM ${table} WHERE ${filter}
+     GROUP BY "40801", "40011", "40012"`,
     params,
   );
   for (const row of rows) {
     const blob = row[0];
     const count = Number(row[1] ?? 0);
     if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
-    const kind = classifyBlob(blob);
+    // 引用和纯文本可能有相同装扮，只有后者能推断苹果或桌面。
+    const kind = inferOfflineClientClusterFromBlob(
+      scope,
+      blob,
+      Number(row[2]),
+      Number(row[3]),
+      0,
+    )?.kind;
     if (!kind) continue;
     addCluster(totals, kind, count);
   }

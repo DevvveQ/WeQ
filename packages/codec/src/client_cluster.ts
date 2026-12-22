@@ -250,6 +250,25 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
   return { tags, protoVersions, botType, entryCount };
 }
 
+// 群纯文本的同一组属性有线上和落库两种编号。显式零也算出现。
+// 这组组合仅判断平台大类，不推断系统版本、手机或平板。
+function groupTextCluster(fields: {
+  diyText: boolean;
+  subBubble: boolean;
+  club: boolean;
+  subFont: boolean;
+  pendant: boolean;
+  font: boolean;
+}): Exclude<OfflineClientClusterKind, 'bot'> | null {
+  const { diyText, subBubble, club, subFont, pendant, font } = fields;
+  if (diyText && subBubble) {
+    if (club && subFont) return 'android-main';
+    if (pendant || (font && subFont)) return 'ios-ipad';
+  }
+  if (!diyText && !subBubble && !club && !subFont && pendant && font) return 'desktop';
+  return null;
+}
+
 /**
  * 基于已提取的 `40801` BLOB 和消息类型/方向列，给出参考端簇推断结果。
  *
@@ -260,7 +279,7 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
  * - 私聊（`c2c`）：A 需同时含 `41511, 41512` 与 `41519..41525`（不含单独 `41532`）；
  *   `2/1`、`9/33`、`2/17` 可区分三簇，`6/0` 语音的 B 缺 `41512`（可同时缺 `41511`）；
  *   `2/2` 图片、`2/4096` 表情包、`2/16` 表情、`2/3` 图文仅在保留 `41511+41512` 时判 C，缺 `41512` 返回 `null`；
- * - 群聊只保留同时含 41511、41512、41521、41532 的 Android 参考特征。
+ * - 群聊纯文本使用 groupTextCluster，其他受支持类型只保留 Android 四项联合特征。
  *   仅靠气泡字段的出现或缺失会把同一构建分别判成苹果和桌面，挂件和字体也不能消除重叠。
  * - 合并转发（`8/0`）与 `11/0` 返回 `null`。
  */
@@ -359,26 +378,52 @@ export function inferOfflineClientClusterFromBlob(
     return null;
   }
 
-  if (has41511 && has41512 && has41521 && has41532) {
-    return {
-      kind: 'android-main',
-      shortLabel: 'Android',
-      label: 'Android 主线特征',
-      originLabel: ORIGIN_LABEL,
-      basis: '合并分项含 41511, 41512, 41521, 41532',
-      note: androidNote,
-      scope,
-      sampleLabel,
-    };
+  const pendant = tags.has(41528);
+  const kind = groupTextCluster({
+    diyText: has41511,
+    subBubble: has41512,
+    club: has41521,
+    subFont: has41532,
+    pendant,
+    font: tags.has(41531),
+  });
+  if (!kind || (kind !== 'android-main' && (msgType !== 2 || subType !== 1))) return null;
+  const common = { originLabel: ORIGIN_LABEL, note: baseNote, scope, sampleLabel };
+  switch (kind) {
+    case 'android-main':
+      return {
+        ...common,
+        kind,
+        shortLabel: 'Android',
+        label: 'Android 主线特征',
+        basis: '合并分项含 41511, 41512, 41521, 41532',
+        note: androidNote,
+      };
+    case 'ios-ipad':
+      return {
+        ...common,
+        kind,
+        shortLabel: 'iOS / iPad',
+        label: 'iOS / iPad 特征',
+        basis: `含 41511, 41512 和 ${pendant ? '41528' : '41531, 41532'}，41521 与 41532 未同时出现`,
+      };
+    case 'desktop':
+      return {
+        ...common,
+        kind,
+        shortLabel: '桌面端',
+        label: '桌面端特征',
+        basis: '含 41528, 41531，缺 41511, 41512, 41521, 41532',
+      };
   }
-  return null;
 }
 
 /**
  * 从实时 `MsgPush` 的 `richText.elems` 提取元素顺序并用 `generalFlags(37)` 推断参考端簇。
  *
  * 依据 2026-12-22 私聊 `msgType=166` 实测（含 `commonElem(53)` 保留 `41/55`）：
- * - 簇 A（Android）：`generalFlags.19` 同时含 `41` 和 `55`。单项在 iOS 也会出现，不能按 Android 或其他平台回落；
+ * - 群纯文本与本地判据共用同一组合，允许群附加信息 extraInfo。
+ * - 其余消息仅同时含 `generalFlags.19` 的 `41` 和 `55` 才给出 Android 参考；
  * - 簇 C（iOS / iPad，私聊）：缺 `41/55/51/52/54/56/71/72` 且含 `16` 与 `19.96`；
  * - 簇 B（桌面端，私聊）：缺 `41/55/51/52/54/56/71/72`、`16` 与 `19.96`，含 `19` 且元素为纯文本（或 `text(1)` 在 `generalFlags(37)` 之前）。
  */
@@ -396,7 +441,12 @@ export function inferLiveClientClusterFromElems(
       continue;
     }
     const keys = Object.keys(elem).filter((key) => hasDefinedField(elem, key));
-    if (keys.some((key) => !LIVE_PLAIN_TEXT_ALLOWED_KEYS.has(key))) {
+    if (
+      keys.some(
+        (key) =>
+          !LIVE_PLAIN_TEXT_ALLOWED_KEYS.has(key) && !(scope === 'group' && key === 'extraInfo'),
+      )
+    ) {
       onlyPlainTextElems = false;
     }
     for (const [key, tag] of Object.entries(LIVE_ELEM_KEY_TO_TAG)) {
@@ -416,6 +466,26 @@ export function inferLiveClientClusterFromElems(
       : null;
   const has41 = hasDefinedField(font, 'flag41');
   const has55 = hasDefinedField(font, 'flag55');
+  if (scope === 'group' && onlyPlainTextElems && elemTags.includes(1)) {
+    const pendant = hasDefinedField(generalFlags, 'widgetId');
+    const cluster = groupTextCluster({
+      diyText: hasDefinedField(generalFlags, 'bubbleDiyTextId'),
+      subBubble: hasDefinedField(generalFlags, 'flag16'),
+      club: has55,
+      subFont: has41,
+      pendant,
+      font: hasDefinedField(font, 'fontId2'),
+    });
+    const basis =
+      cluster === 'android-main'
+        ? '含 1, 16, 19.41, 19.55'
+        : cluster === 'ios-ipad'
+          ? `含 1, 16 和 ${pendant ? '17' : '19.15, 19.41'}，19.41 与 19.55 未同时出现`
+          : cluster === 'desktop'
+            ? '含 17, 19.15，缺 1, 16, 19.41, 19.55'
+            : null;
+    return { cluster, elemTags, basis: basis ? `generalFlags ${basis}` : null };
+  }
   if (has41 !== has55) return { cluster: null, elemTags, basis: null };
   if (has41 && has55) {
     return {
