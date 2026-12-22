@@ -367,6 +367,8 @@ jobs:
           set -uo pipefail
           code=0
           node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import fs from "node:fs";
             import { createRequire } from "node:module";
             const require = createRequire(process.cwd() + "/");
             const nt = require(process.env.NATIVE_MODULE);
@@ -377,6 +379,25 @@ jobs:
             } catch (error) {
               result.error = String((error && error.message) || error);
             }
+            try {
+              const raw = execFileSync(
+                process.execPath,
+                [
+                  "scripts/extract-qq-desktop-build.mjs",
+                  process.env.WRAPPER,
+                  "--platform",
+                  process.env.PLATFORM,
+                  "--version",
+                  process.env.VERSION,
+                  "--url",
+                  process.env.INSTALLER_URL,
+                ],
+                { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+              );
+              result.desktopBuild = JSON.parse(raw.trim());
+            } catch (error) {
+              console.warn("提取桌面端 subAppId 跳过：", error && error.message ? error.message : error);
+            }
             const r = result.report;
             // 「兼容」= sign_core 定位到了，并且三次签名都成功。
             result.ok = Boolean(r && r.signCoreRva !== undefined && r.failures === 0 &&
@@ -386,7 +407,6 @@ jobs:
             result.vmDirect = Boolean(r && r.vmRva !== undefined && r.pathUsed === "vm");
             // 只把 JSON 写进文件：native 的 checkSigner 会往 stdout 打签名 hex，
             // 一起 tee 进 result.json 会让下游 JSON.parse 直接炸（踩过一次）。
-            const fs = require("node:fs");
             fs.writeFileSync(
               process.env.RUNNER_TEMP + "/qq/result.json",
               JSON.stringify(result, null, 2),
