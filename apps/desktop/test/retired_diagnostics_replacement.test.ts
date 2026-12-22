@@ -174,6 +174,54 @@ describe('旧诊断退役后的正式采样契约', () => {
     ]);
   });
 
+  it('隐藏窗口不等待空闲回调，恢复可见后继续采集页面详情', async () => {
+    const document = preloadFixture();
+    document.visibilityState = 'hidden';
+    ipcRenderer.emit(MONITOR_REQUEST, {}, 1, true);
+    expect(ipcRenderer.send).toHaveBeenCalledWith(
+      MONITOR_RESPONSE,
+      1,
+      expect.objectContaining({
+        jsHeapUsedBytes: 12 * 1024,
+        development: expect.objectContaining({ documentVisible: false }),
+      }),
+    );
+    expect(process.getProcessMemoryInfo).not.toHaveBeenCalled();
+    expect(document.querySelectorAll).not.toHaveBeenCalled();
+    document.visibilityState = 'visible';
+    ipcRenderer.emit(MONITOR_REQUEST, {}, 2, true);
+    await vi.runAllTimersAsync();
+    expect(document.querySelectorAll).toHaveBeenCalled();
+    expect(ipcRenderer.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('等待空闲期间隐藏窗口时取消详情，立即交付本轮基础指标', async () => {
+    const document = preloadFixture();
+    const events = new EventTarget();
+    Object.assign(document, {
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+    });
+    const cancel = vi.fn();
+    vi.stubGlobal('requestIdleCallback', () => 7);
+    vi.stubGlobal('cancelIdleCallback', cancel);
+    ipcRenderer.emit(MONITOR_REQUEST, {}, 1, true);
+    await vi.advanceTimersByTimeAsync(0);
+    document.visibilityState = 'hidden';
+    events.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledWith(7);
+    expect(ipcRenderer.send).toHaveBeenCalledWith(
+      MONITOR_RESPONSE,
+      1,
+      expect.objectContaining({
+        jsHeapUsedBytes: 12 * 1024,
+        development: expect.objectContaining({ documentVisible: false }),
+      }),
+    );
+    expect(document.querySelectorAll).not.toHaveBeenCalled();
+  });
+
   it('preload 完整采样异步等待期间不叠加，原生 KB 和缓存失败仍保留其他指标', async () => {
     preloadFixture();
     const native = vi.fn(() => new Promise<Electron.ProcessMemoryInfo>(() => {}));
@@ -183,17 +231,26 @@ describe('旧诊断退役后的正式采样契约', () => {
     });
     ipcRenderer.emit(MONITOR_REQUEST, {}, 1, true);
     ipcRenderer.emit(MONITOR_REQUEST, {}, 2, true);
+    ipcRenderer.emit(MONITOR_REQUEST, {}, 3, false);
     expect(native).toHaveBeenCalledOnce();
+    expect(ipcRenderer.send).toHaveBeenCalledTimes(2);
+    for (const sequence of [2, 3]) {
+      expect(ipcRenderer.send).toHaveBeenCalledWith(
+        MONITOR_RESPONSE,
+        sequence,
+        expect.objectContaining({ jsHeapUsedBytes: 12 * 1024 }),
+      );
+    }
     await vi.runAllTimersAsync();
-    expect(ipcRenderer.send).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(ipcRenderer.send).mock.calls[0]?.[2]).toMatchObject({
+    expect(ipcRenderer.send).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(ipcRenderer.send).mock.calls[2]?.[2]).toMatchObject({
       jsHeapUsedBytes: 12 * 1024,
       development: { processMemory: null, caches: null },
     });
-    ipcRenderer.emit(MONITOR_REQUEST, {}, 3, true);
+    ipcRenderer.emit(MONITOR_REQUEST, {}, 4, true);
     await vi.runAllTimersAsync();
     expect(native).toHaveBeenCalledOnce();
-    expect(ipcRenderer.send).toHaveBeenCalledTimes(2);
+    expect(ipcRenderer.send).toHaveBeenCalledTimes(4);
   });
 
   it('preload 不把字符串开关当作完整采样，非法序号不采样，异常后可以继续', async () => {

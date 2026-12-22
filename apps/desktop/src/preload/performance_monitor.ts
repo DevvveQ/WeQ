@@ -7,21 +7,50 @@ import {
 import { RESOURCE_DIAGNOSTIC_ID } from '../shared/renderer_diagnostics';
 import { collectBatchedDevelopmentDetails, type MonitorDocument } from './development_diagnostics';
 
+interface SamplingDocument extends MonitorDocument {
+  addEventListener(type: string, listener: () => void, options: { once: true }): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+const hiddenWindow = Symbol('hiddenWindow');
+
+function waitForIdle(document: SamplingDocument) {
+  const host = globalThis as typeof globalThis & {
+    requestIdleCallback?: (callback: () => void, options: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  return new Promise<void>((resolve, reject) => {
+    if (document.visibilityState !== 'visible') return reject(hiddenWindow);
+    if (!host.requestIdleCallback) {
+      setTimeout(resolve, 0);
+      return;
+    }
+    const onHide = () => {
+      host.cancelIdleCallback?.(id);
+      reject(hiddenWindow);
+    };
+    const id = host.requestIdleCallback(
+      () => {
+        document.removeEventListener('visibilitychange', onHide);
+        resolve();
+      },
+      { timeout: 50 },
+    );
+    document.addEventListener('visibilitychange', onHide, { once: true });
+  });
+}
+
 /** 同步区间仅由隔离验收入口启用；日常入口不额外保留追踪数组。 */
 export function installPerformanceSampling(options?: { recordSpans?: boolean }) {
-  let collecting = false;
+  let collectingDetails = false;
   let memoryAvailable = true;
   ipcRenderer.on(MONITOR_REQUEST, async (_event, sequence: unknown, detailed: unknown) => {
-    if (
-      typeof sequence !== 'number' ||
-      !Number.isSafeInteger(sequence) ||
-      sequence < 1 ||
-      collecting
-    )
-      return;
-    collecting = true;
+    if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 1) return;
+    const document = (globalThis as typeof globalThis & { document: SamplingDocument }).document;
+    // 隐藏窗口的空闲回调可能长期挂起。详情未结束时，新请求仍立即返回基础指标。
+    const visible = document.visibilityState === 'visible';
+    const collectDetails = detailed === true && visible && !collectingDetails;
+    if (collectDetails) collectingDetails = true;
     try {
-      const document = (globalThis as typeof globalThis & { document: MonitorDocument }).document;
       const spans: Array<{ at: number; duration: number }> = [];
       const recordSpan = (started: number, duration = performance.now() - started) => {
         if (options?.recordSpans && spans.length < 256)
@@ -45,7 +74,7 @@ export function installPerformanceSampling(options?: { recordSpans?: boolean }) 
       syncMs += recordSpan(start);
       let development: Record<string, unknown> | undefined;
       let detailSyncMs = 0;
-      if (detailed === true) {
+      if (collectDetails) {
         let processMemory: object | null = null;
         if (memoryAvailable) {
           start = performance.now();
@@ -79,37 +108,36 @@ export function installPerformanceSampling(options?: { recordSpans?: boolean }) 
             waitMs += Math.max(0, performance.now() - start - (nativeSync ?? 0));
           }
         }
-        const idle = (
-          globalThis as typeof globalThis & {
-            requestIdleCallback?: (callback: () => void, options: { timeout: number }) => number;
-          }
-        ).requestIdleCallback;
         const details = await collectBatchedDevelopmentDetails(
           document,
           options?.recordSpans ? recordSpan : undefined,
-          () =>
-            new Promise<void>((resolve) => {
-              if (idle) idle.call(globalThis, resolve, { timeout: 50 });
-              else setTimeout(resolve, 0);
-            }),
-        );
-        detailSyncMs += details.syncMs;
-        waitMs += details.waitMs;
-        start = performance.now();
-        let caches: Electron.ResourceUsage | null = null;
-        try {
-          caches = webFrame.getResourceUsage();
-        } catch {
-          /* 指标缺失不冒充零。 */
+          () => waitForIdle(document),
+        ).catch((error) => {
+          if (error !== hiddenWindow) throw error;
+          return undefined;
+        });
+        if (details) {
+          detailSyncMs += details.syncMs;
+          waitMs += details.waitMs;
+          start = performance.now();
+          let caches: Electron.ResourceUsage | null = null;
+          try {
+            caches = webFrame.getResourceUsage();
+          } catch {
+            /* 指标缺失不冒充零。 */
+          }
+          detailSyncMs += recordSpan(start);
+          development = {
+            ...details.value,
+            caches,
+            processMemory,
+            heap,
+            documentVisible: document.visibilityState === 'visible',
+          };
         }
-        detailSyncMs += recordSpan(start);
-        development = {
-          ...details.value,
-          caches,
-          processMemory,
-          heap,
-          documentVisible: document.visibilityState === 'visible',
-        };
+      }
+      if (detailed === true && !development) {
+        development = { heap, documentVisible: document.visibilityState === 'visible' };
       }
       ipcRenderer.send(MONITOR_RESPONSE, sequence, {
         jsHeapUsedBytes: heap.usedHeapSize * 1024,
@@ -124,7 +152,7 @@ export function installPerformanceSampling(options?: { recordSpans?: boolean }) 
     } catch {
       ipcRenderer.send(MONITOR_RESPONSE, sequence, null);
     } finally {
-      collecting = false;
+      if (collectDetails) collectingDetails = false;
     }
   });
 }
