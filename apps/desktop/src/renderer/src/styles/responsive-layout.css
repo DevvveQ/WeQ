@@ -114,6 +114,8 @@ html[data-weq-mobile-client='true'][data-weq-layout='wide'] .app-shell .chat-pan
 }
 
 html[data-weq-mobile-client='true'][data-weq-layout='wide'] .chat-header {
+  position: relative;
+  z-index: 4;
   min-width: 0;
   gap: 6px;
   padding: 0 8px;

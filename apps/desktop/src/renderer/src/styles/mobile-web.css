@@ -59,6 +59,8 @@
 
 :where(html[data-weq-layout='single']) .weq-web-shell :is(.weq-mobile-header, .chat-header),
 :where(html[data-weq-layout='single']) .weq-web-shell .chat-pane.has-compact-header > .chat-header {
+  position: relative;
+  z-index: 4;
   height: var(--weq-mobile-header-height);
   min-height: var(--weq-mobile-header-height);
   align-items: center;
