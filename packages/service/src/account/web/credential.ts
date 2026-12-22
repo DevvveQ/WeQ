@@ -255,21 +255,34 @@ export class WebCredentialProvider {
           : isFreshClientKey(resolvedClientKey)
             ? resolvedClientKey
             : undefined;
-        const key = cached ?? (await fetchClientKey(this.nt, pid, this.uin));
         const requestKey = JSON.stringify([pid, this.uin]);
-        const result = await webSkeyReads.run(this.nt, requestKey, () =>
-          this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
-        );
-        if (this.trackCapabilityMode() !== mode)
-          throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
-        if (!result.success || !result.skey)
-          throw new OperationError(result.msg || '获取全局 skey 失败。', 'unavailable');
+        let lastMessage = '获取全局 skey 失败。';
+        let skey = '';
+        let cookie: string | undefined;
+        // 首次优先用缓存 clientKey；失败后用新拉的 clientKey 立即重试一次，
+        // 避免偶发 ptlogin2 拒票或缓存票失效时先打告警、再等 60 秒退避自愈。
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const key =
+            attempt === 0 && cached ? cached : await fetchClientKey(this.nt, pid, this.uin);
+          const result = await webSkeyReads.run(this.nt, requestKey, () =>
+            this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
+          );
+          if (this.trackCapabilityMode() !== mode)
+            throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
+          if (result.success && result.skey) {
+            skey = result.skey;
+            cookie = result.cookie;
+            break;
+          }
+          lastMessage = result.msg || lastMessage;
+        }
+        if (!skey) throw new OperationError(lastMessage, 'unavailable');
         if (this.resolvePid() !== pid)
           throw new OperationError('在线来源已变化，已丢弃旧 skey。', 'expected');
-        this.skey = result.skey;
+        this.skey = skey;
         this.skeyPid = pid;
         this.skeySource = 'oidb-jump';
-        if (result.cookie) this.cookieByDomain.set(QZONE_DOMAIN, result.cookie);
+        if (cookie) this.cookieByDomain.set(QZONE_DOMAIN, cookie);
       } else {
         if (!this.options.isPtLoginEnabled?.())
           throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
