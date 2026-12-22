@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   extractRuntimeSpecifiers,
+  formatAffectedSummary,
+  isTriviaOnlyChange,
   resolveAffectedPackageDirs,
   selectAffectedTests,
 } from './affected-tests.mjs';
@@ -229,6 +231,141 @@ test('selectAffectedTests 支持别名、子路径 exports、仅改 exports 与�
       baseRef: 'HEAD',
     });
     assert.equal(rootDepsRes.get('apps/desktop').mode, 'all');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('isTriviaOnlyChange 跳过纯注释/格式变更并保留语义变更、CSS 字符串与测试文件', () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-affected-trivia-'));
+  try {
+    writeFiles(root, {
+      'package.json': JSON.stringify({ name: 'fixture', private: true }),
+      'apps/desktop/package.json': JSON.stringify({
+        name: '@weq/desktop',
+        scripts: { test: 'vitest run' },
+      }),
+      'apps/desktop/src/helper.ts': "export const label = 'a';\n",
+      'apps/desktop/src/style.css': ".a, .b {\n  content: 'x  y';\n  color: red;\n}\n",
+      'apps/desktop/test/helper.test.ts':
+        "import { label } from '../src/helper';\nexport { label };\n",
+    });
+
+    execFileSync('git', ['-C', root, 'init'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', root, 'config', 'user.email', 'test@example.com'], {
+      stdio: 'ignore',
+    });
+    execFileSync('git', ['-C', root, 'config', 'user.name', 'Test'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', root, 'add', '.'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', root, 'commit', '-m', 'init'], { stdio: 'ignore' });
+
+    // 1. TS 纯注释/换行/引号格式变更 -> 跳过。
+    writeFiles(root, {
+      'apps/desktop/src/helper.ts': '// 说明注释\nexport const label =\n  "a"\n',
+    });
+    assert.equal(isTriviaOnlyChange(root, 'apps/desktop/src/helper.ts', 'HEAD'), true);
+    const tsTriviaRes = selectAffectedTests(
+      root,
+      ['apps/desktop/src/helper.ts'],
+      ['apps/desktop'],
+      {
+        baseRef: 'HEAD',
+      },
+    );
+    assert.deepEqual(tsTriviaRes.get('apps/desktop'), {
+      mode: 'files',
+      files: [],
+      totalCount: 1,
+      skippedTriviaCount: 1,
+    });
+
+    // 2. TS 语义变更 -> 保留。
+    writeFiles(root, {
+      'apps/desktop/src/helper.ts': "export const label = 'b';\n",
+    });
+    assert.equal(isTriviaOnlyChange(root, 'apps/desktop/src/helper.ts', 'HEAD'), false);
+
+    // 3. CSS 纯注释与换行格式变更 -> 跳过（保留 `:` 后语义敏感空白，不误吞选择器空白）。
+    writeFiles(root, {
+      'apps/desktop/src/style.css':
+        "/* comment */\n.a,\n.b {\n  content: 'x  y';\n  color: red ;\n}\n",
+    });
+    assert.equal(isTriviaOnlyChange(root, 'apps/desktop/src/style.css', 'HEAD'), true);
+
+    // 4. CSS 引号内空白变更或后代选择器空白变更 -> 保留。
+    writeFiles(root, {
+      'apps/desktop/src/style.css': ".a, .b { content: 'x y'; color: red; }\n",
+    });
+    assert.equal(isTriviaOnlyChange(root, 'apps/desktop/src/style.css', 'HEAD'), false);
+
+    // 5. 测试文件即使仅改注释也保留。
+    writeFiles(root, {
+      'apps/desktop/test/helper.test.ts':
+        "// 注释\nimport { label } from '../src/helper';\nexport { label };\n",
+    });
+    assert.equal(isTriviaOnlyChange(root, 'apps/desktop/test/helper.test.ts', 'HEAD'), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('selectAffectedTests 对高扇入改动默认按跳数裁剪，--deep 恢复全传递传播', () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-affected-cap-'));
+  try {
+    writeFiles(root, {
+      'package.json': JSON.stringify({ name: 'fixture', private: true }),
+      'apps/desktop/package.json': JSON.stringify({
+        name: '@weq/desktop',
+        scripts: { test: 'vitest run' },
+      }),
+      'apps/desktop/src/core.ts': 'export const core = 1;\n',
+      'apps/desktop/src/mid.ts': "export { core } from './core';\n",
+      'apps/desktop/test/direct.test.ts': "import { core } from '../src/core';\n",
+      'apps/desktop/test/hop2-a.test.ts': "import { core } from '../src/mid';\n",
+      'apps/desktop/test/hop2-b.test.ts': "import { core } from '../src/mid';\n",
+      'apps/desktop/test/hop2-c.test.ts': "import { core } from '../src/mid';\n",
+      'apps/desktop/test/unrelated.test.ts': 'export const ok = true;\n',
+    });
+
+    const capped = selectAffectedTests(root, ['apps/desktop/src/core.ts'], ['apps/desktop'], {
+      maxTests: 2,
+    }).get('apps/desktop');
+    assert.deepEqual(capped, {
+      mode: 'files',
+      files: ['test/direct.test.ts'],
+      totalCount: 5,
+      cappedFrom: 4,
+      reason: 'high-fan-in-capped',
+    });
+    assert.match(formatAffectedSummary('apps/desktop', capped), /原 4/);
+    assert.match(formatAffectedSummary('apps/desktop', capped), /--deep/);
+
+    const deep = selectAffectedTests(root, ['apps/desktop/src/core.ts'], ['apps/desktop'], {
+      deep: true,
+      maxTests: 2,
+    }).get('apps/desktop');
+    assert.equal(deep.mode, 'all');
+    assert.equal(deep.reason, 'majority-affected');
+    assert.equal(deep.matchedCount, 4);
+
+    // 无直接测试且 hop2 超阈值时保留前 maxTests 个，不静默清空为 0。
+    writeFiles(root, {
+      'apps/desktop/src/leaf.ts': 'export const leaf = 1;\n',
+      'apps/desktop/src/mid-leaf.ts': "export { leaf } from './leaf';\n",
+      'apps/desktop/test/hop2-leaf-a.test.ts': "import { leaf } from '../src/mid-leaf';\n",
+      'apps/desktop/test/hop2-leaf-b.test.ts': "import { leaf } from '../src/mid-leaf';\n",
+      'apps/desktop/test/hop2-leaf-c.test.ts': "import { leaf } from '../src/mid-leaf';\n",
+    });
+    const noDirect = selectAffectedTests(root, ['apps/desktop/src/leaf.ts'], ['apps/desktop'], {
+      maxTests: 2,
+    }).get('apps/desktop');
+    assert.deepEqual(noDirect, {
+      mode: 'files',
+      files: ['test/hop2-leaf-a.test.ts', 'test/hop2-leaf-b.test.ts'],
+      totalCount: 8,
+      cappedFrom: 3,
+      reason: 'high-fan-in-capped',
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
