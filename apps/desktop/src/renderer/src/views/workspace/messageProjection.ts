@@ -26,7 +26,7 @@ import type {
   OptimisticArk,
   OptimisticMessage,
 } from './types';
-import { toIsoTime } from './identity';
+import { secondsToIsoTime, toIsoTime } from './identity';
 
 export function toMessageWire(w: ChatMsgWire): MessageWire {
   seedMessageBubbles(w.cachedBubbles);
@@ -265,7 +265,6 @@ export function messageToTemplate(
         ? '[漫游空消息]'
         : '[消息内容暂未解析]';
   }
-  const hasValidTime = Boolean(message.sendTime && message.sendTime !== '0');
   return {
     id: timelineRowKey(message),
     sourceFormat: message.sourceFormat,
@@ -287,7 +286,7 @@ export function messageToTemplate(
     // 闪照：本地库只剩一句兜底文案（元素本体从没落库）。打上标记，让聊天窗按需走
     // 协议拉取把真正的元素补回来；拉不到就继续显示这句话。
     ...(isFlashPhotoPlaceholder(message.elements) ? { flashPhotoPlaceholder: true } : {}),
-    createdAt: emptyKind === 'deleted' && !hasValidTime ? '' : toIsoTime(message.sendTime),
+    createdAt: emptyKind ? (secondsToIsoTime(message.sendTime) ?? '') : toIsoTime(message.sendTime),
     // Raw render-view elements for the QQ face renderer (qqFaceMessageRenderer).
     // `body` stays the text fallback for previews and non-face messages.
     qqElements: elements,

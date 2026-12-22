@@ -246,6 +246,7 @@ import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { finalizeMessageWires } from '../message_wire_enrichment';
+import { canAttachDeviceSource } from '../message_device_sources';
 import { getClientBuildOverrideStore, toDeviceSourceWire } from '../../message_device_sources';
 import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
@@ -7610,7 +7611,7 @@ export const accountRouter = router({
           ...change.c2c.map((m) => {
             const row = c2cMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
             const deviceSource =
-              deviceStore && row.msgSeq && row.msgSeq !== '0'
+              deviceStore && canAttachDeviceSource(row, 'c2c', row.conv)
                 ? deviceStore.getForMessage('c2c', row.conv, row.msgSeq)
                 : null;
             const enriched = deviceSource
@@ -7627,7 +7628,7 @@ export const accountRouter = router({
           ...change.group.map((m) => {
             const row = groupMsgToWire({ ...m, elements: toObservedRenderElements(m.elements) });
             const deviceSource =
-              deviceStore && row.msgSeq && row.msgSeq !== '0'
+              deviceStore && canAttachDeviceSource(row, 'group', row.conv)
                 ? deviceStore.getForMessage('group', row.conv, row.msgSeq)
                 : null;
             const enriched = deviceSource

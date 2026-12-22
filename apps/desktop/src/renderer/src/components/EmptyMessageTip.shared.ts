@@ -166,3 +166,17 @@ export function resolveEmptyMessageSender(
     name: fallback,
   };
 }
+
+/** 同步水位空壳、已删除空槽及无发送者且无有效时间的空占位不展示设备来源图标。 */
+export function shouldShowEmptyMessageDevice(
+  emptyKind: EmptyMessageKind,
+  message?: Message,
+  conversation?: Conversation,
+  user?: User,
+): boolean {
+  if (emptyKind === 'syncPlaceholder' || emptyKind === 'deleted') return false;
+  if (emptyKind === 'placeholder' && message && !message.createdAt) {
+    return resolveEmptyMessageSender(emptyKind, message, conversation, user) !== null;
+  }
+  return true;
+}

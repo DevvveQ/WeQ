@@ -161,10 +161,47 @@ describe('连续灰条折叠偏好与设备来源保护', () => {
           ],
         ]),
     };
-    const rows = [{ msgSeq: '10', emptyKind: 'syncPlaceholder' }, { msgSeq: '10' }];
+    const rows = [
+      { msgSeq: '10', emptyKind: 'syncPlaceholder' },
+      { msgSeq: '10', emptyKind: 'deleted' },
+      {
+        msgSeq: '10',
+        emptyKind: 'placeholder',
+        senderUid: '',
+        senderUin: '0',
+        sendTime: '0',
+      },
+      {
+        msgSeq: '10',
+        emptyKind: 'placeholder',
+        senderUid: '',
+        senderUin: '0',
+        sendTime: '-1',
+      },
+      {
+        msgSeq: '10',
+        emptyKind: 'placeholder',
+        senderUid: '88888',
+        senderUin: '0',
+        sendTime: 'bad',
+      },
+      {
+        msgSeq: '10',
+        emptyKind: 'placeholder',
+        senderUid: '',
+        senderUin: '0',
+        sendTime: '1797924411',
+      },
+      { msgSeq: '10' },
+    ];
     const enriched = withMessageDeviceSources('group', '88888', rows, store as never);
     expect((enriched[0] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
-    expect((enriched[1] as { deviceSource?: unknown }).deviceSource).toBeDefined();
+    expect((enriched[1] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
+    expect((enriched[2] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
+    expect((enriched[3] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
+    expect((enriched[4] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
+    expect((enriched[5] as { deviceSource?: unknown }).deviceSource).toBeDefined();
+    expect((enriched[6] as { deviceSource?: unknown }).deviceSource).toBeDefined();
   });
 });
 

@@ -20,6 +20,7 @@ import { GrayTipFileRecvMessage } from '../../components/GrayTipFileRecvMessage'
 import { GrayTipTempSessionMessage } from '../../components/GrayTipTempSessionMessage';
 import { GroupCallEndedMessage } from '../../components/GroupCallEndedMessage';
 import { EmptyMessageTip } from '../../components/EmptyMessageTip';
+import { shouldShowEmptyMessageDevice } from '../../components/EmptyMessageTip.shared';
 import { ReactionEventTip, type ReactionEventTipData } from '../../components/ReactionEventTip';
 import {
   InputStatusEventTip,
@@ -314,7 +315,15 @@ export const MessageRow = memo(function MessageRow({
           alwaysShowTime={alwaysShowTime}
           alwaysShowDate={alwaysShowDate}
           showMetadata={gt.kind === 'emptyMessage'}
-          showDevice={gt.kind !== 'emptyMessage' || gt.el.data?.emptyKind !== 'syncPlaceholder'}
+          showDevice={
+            gt.kind !== 'emptyMessage' ||
+            shouldShowEmptyMessageDevice(
+              (gt.el.data?.emptyKind as EmptyMessageKind | undefined) ?? 'unsupported',
+              message,
+              conversation,
+              user,
+            )
+          }
         >
           <GrayTipLine
             gt={gt}
