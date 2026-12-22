@@ -265,6 +265,7 @@ function useMessageProvenanceNode({
       <MessageDeviceIcon
         key="device"
         kind={devicePresentation.iconKind}
+        inferred={devicePresentation.matchKind === 'sequence'}
         label={devicePresentation.iconLabel ?? devicePresentation.platformLabel}
       />,
     );

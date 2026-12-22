@@ -8,79 +8,21 @@ import {
 } from '../shared/message_device_source';
 import type { MessageDeviceSourceStore } from './message_device_sources';
 
-interface Sample {
-  time: number;
-  clientSeq: number;
-  cluster?: OfflineClientClusterKind;
-}
-
-interface Run {
-  start: number;
-  end: number;
-  first: number;
-  last: number;
-  count: number;
-  label: string;
-}
-
-function consecutive(a: number, b: number) {
-  return b > a && b - a <= 32;
-}
-
-// 四段都要有独立的连续发言。单次升级、重登或序号回绕不足以说明交替使用。
-function alternating(runs: Run[], versions: boolean) {
-  for (let i = runs.length - 4; i >= 0; i--) {
-    const a = runs[i]!;
-    const b = runs[i + 1]!;
-    const c = runs[i + 2]!;
-    const d = runs[i + 3]!;
-    if (
-      [a, b, c, d].some((r) => r.count < 2) ||
-      d.end - a.start > 86400 ||
-      a.end >= b.start ||
-      b.end >= c.start ||
-      c.end >= d.start
-    )
-      continue;
-    if (
-      versions
-        ? a.label !== b.label && a.label === c.label && b.label === d.label
-        : Math.abs(a.last - b.first) > 512 &&
-          consecutive(a.last, c.first) &&
-          consecutive(b.last, d.first)
-    ) {
-      return { start: a.start, end: d.end, labels: versions ? [a.label, b.label] : [] };
-    }
-  }
-  return null;
-}
+import {
+  alternatingVersions,
+  neighborPlatform,
+  sequenceGroups,
+  type SequenceSample as Sample,
+} from '../shared/device_sequences';
 
 export function sequenceEvidence(rows: readonly Sample[]) {
-  const runs = new Map<OfflineClientClusterKind, Run[]>();
-  for (const { time, clientSeq, cluster } of rows) {
-    if (
-      !cluster ||
-      cluster === 'bot' ||
-      !Number.isSafeInteger(clientSeq) ||
-      clientSeq <= 0 ||
-      time <= 0
-    )
-      continue;
-    const list = runs.get(cluster) ?? [];
-    const last = list.at(-1);
-    if (last && time >= last.end && time - last.end <= 600 && consecutive(last.last, clientSeq)) {
-      last.last = clientSeq;
-      last.end = time;
-      last.count++;
-    } else {
-      list.push({ start: time, end: time, first: clientSeq, last: clientSeq, count: 1, label: '' });
-    }
-    runs.set(cluster, list);
-  }
-  return Array.from(runs).flatMap(([cluster, list]) => {
-    const evidence = alternating(list, false);
-    return evidence ? [{ cluster, ...evidence }] : [];
-  });
+  return sequenceGroups(rows).map(({ cluster, peak: groups }) => ({
+    cluster,
+    groupCount: groups.length,
+    start: Math.min(...groups.map((g) => g[0]!.time)),
+    end: Math.max(...groups.map((g) => g.at(-1)!.time)),
+    labels: [] as string[],
+  }));
 }
 
 export function contactDevices(
@@ -100,15 +42,17 @@ export function contactDevices(
       last: number;
       count: number;
       inferred: boolean;
+      supplemented: number;
     }
   >();
-  const versions = new Map<string, Run[]>();
+  const versions = new Map<string, { time: number; label: string }[]>();
   const group = store.recentGroupSources(uid);
   const inGroup = new Map(
     group.filter((item) => item.conv === groupCode).map((item) => [item.seq, item]),
   );
-  const privateSamples: Sample[] = [];
+  const privateSamples: (Sample & { source?: MessageDeviceSourceWire })[] = [];
   const events: {
+    supplemented?: boolean;
     time: number;
     source?: MessageDeviceSourceWire;
     cluster?: OfflineClientClusterKind;
@@ -154,15 +98,20 @@ export function contactDevices(
               (cluster === 'ios-ipad' && platform === 'ios') ||
               (cluster === 'desktop' && ['macos', 'windows', 'linux'].includes(platform ?? ''))))
         )
-          privateSamples.push({ ...row, cluster });
+          privateSamples.push({ ...row, cluster, source });
       }
       events.push({ ...row, source });
     }
   }
   addLocal(samples.privateRows, 'c2c', uid);
+  privateSamples.forEach((sample, i) => {
+    if (sample.source?.fromInstId) return;
+    const cluster = neighborPlatform(privateSamples, i)?.platform;
+    if (cluster) events.push({ time: sample.time, cluster, supplemented: true });
+  });
   if (groupCode) addLocal(samples.groupRows, 'group', groupCode);
   events.push(...inGroup.values());
-  for (const { time, source, cluster } of events.sort((a, b) => a.time - b.time)) {
+  for (const { time, source, cluster, supplemented } of events.sort((a, b) => a.time - b.time)) {
     if (!(time > 0) || source?.sentFromWeq || cluster === 'bot' || source?.liveCluster === 'bot')
       continue;
     const match = resolve(source, cluster);
@@ -181,10 +130,12 @@ export function contactDevices(
       first: time,
       last: time,
       count: 0,
+      supplemented: 0,
       inferred: match.matchKind === 'inferred',
     };
     entry.last = time;
     entry.count++;
+    if (supplemented) entry.supplemented++;
     entries.set(id, entry);
     if (
       match.matchKind !== 'verified' ||
@@ -193,22 +144,19 @@ export function contactDevices(
     )
       continue;
     const list = versions.get(match.platformLabel) ?? [];
-    const last = list.at(-1);
-    if (last && last.label === label && time - last.end <= 600) {
-      last.count++;
-      last.end = time;
-    } else list.push({ start: time, end: time, label, count: 1, first: 0, last: 0 });
+    list.push({ time, label });
     versions.set(match.platformLabel, list);
   }
-  const hints = sequenceEvidence(privateSamples).map(({ cluster, start, end }) => ({
+  const hints = sequenceEvidence(privateSamples).map(({ cluster, start, end, groupCount }) => ({
+    groupCount,
     start,
     end,
     platform: resolveDeviceSourcePresentation(null, catalog, overrides, cluster)?.menuLabel ?? '',
     labels: [] as string[],
   }));
   for (const [platform, runs] of versions) {
-    const pair = alternating(runs, true);
-    if (pair) hints.push({ platform, ...pair });
+    const pair = alternatingVersions(runs);
+    if (pair) hints.push({ platform, groupCount: pair.labels.length, ...pair });
   }
   return {
     entries: Array.from(entries.values())

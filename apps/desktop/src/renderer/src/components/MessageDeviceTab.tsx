@@ -79,14 +79,25 @@ export function MessageDeviceTab({
   const saveMutation = trpc.account.setDeviceBuildOverride.useMutation();
   const clearMutation = trpc.account.deleteDeviceBuildOverride.useMutation();
 
-  const live = query.data?.live ?? message.deviceSource ?? null;
+  const source = message.deviceSource;
+  const hint = source?.sequenceHint;
+  const live =
+    query.data?.live ??
+    (hint &&
+    !source.fromAppId &&
+    !source.fromInstId &&
+    !source.liveCluster &&
+    !source.elemTags?.length
+      ? null
+      : source) ??
+    null;
   const catalog = dirQuery.data?.catalog ?? bundledQqClientBuildCatalog;
   const overrides = dirQuery.data?.overrides;
   const override = query.data?.override ?? null;
   const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent || live?.sentFromWeq);
   const offline = query.data?.offlineCluster ?? null;
   const resolved = resolveDeviceSourcePresentation(
-    live,
+    hint ? { ...live, sequenceHint: hint } : live,
     catalog,
     overrides,
     offline?.kind ?? message.offlineDeviceCluster ?? null,
@@ -195,6 +206,7 @@ export function MessageDeviceTab({
     return <p role="status">正在读取设备来源…</p>;
   }
 
+  const fromSequence = resolved?.matchKind === 'sequence';
   const autoInfo = resolved?.autoBuild ?? null;
   const evidence = deviceBuildEvidence(autoInfo, catalog);
   const liveClusterLabel = liveDeviceClusterLabel(live?.liveCluster);
@@ -203,8 +215,17 @@ export function MessageDeviceTab({
 
   return (
     <div className="weq-message-device-detail">
+      {hint?.group && resolved?.menuLabel ? (
+        <section className="weq-message-device-section">
+          <h3>私聊发言分组</h3>
+          <p className="weq-message-device-note">
+            {resolved.menuLabel}
+            。当前窗口内，同平台有多组消息序号交替递增。分组随加载范围变化，不能据此确定设备数量。
+          </p>
+        </section>
+      ) : null}
       <section className="weq-message-device-section">
-        <h3>实时来源记录</h3>
+        <h3>{fromSequence ? '根据相邻消息推测' : '实时来源记录'}</h3>
         {(resolved && resolved.matchKind !== 'offline-40801') || live ? (
           <table className="weq-message-detail-table">
             <tbody>
@@ -278,11 +299,13 @@ export function MessageDeviceTab({
                   </td>
                 </tr>
               ) : null}
-              {live?.clientSeq ? (
+              {live?.clientSeq || message.clientSeq ? (
                 <tr>
                   <th scope="row">发送端序号（clientSeq）</th>
                   <td>
-                    <span className="weq-number weq-number-inherit">{live.clientSeq}</span>
+                    <span className="weq-number weq-number-inherit">
+                      {live?.clientSeq ?? message.clientSeq}
+                    </span>
                   </td>
                 </tr>
               ) : null}

@@ -53,22 +53,25 @@ function DeviceHistory({ uid, groupCode }: { uid: string; groupCode?: string }) 
   if (!entries.length) return <ContactEmptyState>近期消息里没有可识别的客户端</ContactEmptyState>;
   return (
     <div className="weq-contact-devices" data-privacy-sensitive>
-      {hints.map(({ platform, labels, start, end }) => (
+      {hints.map(({ platform, labels, start, end, groupCount }) => (
         <div key={platform + labels.join('/')}>
           <strong>{labels.length ? '同平台版本交替' : `${platform} 可能有多个客户端`}</strong>
           <small>
             {dates(start, end)}，
-            {labels.length ? `${labels.join(' 和 ')} 交替发言` : '私聊中有两组消息序号交替递增'}
-            。应用分身也可能出现这种情况。
+            {labels.length
+              ? `${labels.join(' 和 ')} 交替发言`
+              : `私聊中有${groupCount > 2 ? groupCount : '两'}组消息序号交替递增`}
+            。分组只描述发言记录，应用分身也可能留下类似记录。
           </small>
         </div>
       ))}
-      {entries.map(({ kind, label, first, last, count, inferred }) => (
+      {entries.map(({ kind, label, first, last, count, inferred, supplemented }) => (
         <div key={`${kind}/${label}`}>
           <MessageDeviceIcon kind={kind} label={label} /> {label}
           {inferred ? '（推测）' : ''}
           <small>
             {dates(first, last)} · {count} 条消息
+            {supplemented ? `（含 ${supplemented} 条按前后消息推测）` : null}
           </small>
         </div>
       ))}

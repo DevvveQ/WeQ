@@ -222,7 +222,7 @@ it('删除候选页用会话索引，按发送时间及完整 ID 续页，不读
   ]);
 });
 
-it('联系人设备样本只读目标分区本人发来的纯文本，群内序号不用作客户端序号', async () => {
+it('联系人设备样本只读目标分区本人发来的文本和媒体，群内序号不用作客户端序号', async () => {
   root = mkdtempSync(join(tmpdir(), 'weq-device-samples-'));
   const dbPath = join(root, 'msg.db');
   const db = fixtureDb(dbPath);
@@ -240,9 +240,11 @@ it('联系人设备样本只读目标分区本人发来的纯文本，群内序�
   expect(await new C2cMsgDb(nt, { dbPath }).contactDeviceSamples(7n, 'u_peer')).toMatchObject([
     { seq: '1', clientSeq: 201, time: 100 },
     { seq: '2', clientSeq: 202, time: 110 },
+    { seq: '6', clientSeq: 206, time: 150 },
   ]);
   expect(await new GroupMsgDb(nt, { dbPath }).contactDeviceSamples('7', 'u_peer')).toMatchObject([
     { seq: '1', clientSeq: 0 },
     { seq: '2', clientSeq: 0 },
+    { seq: '6', clientSeq: 0 },
   ]);
 });

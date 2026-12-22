@@ -26,6 +26,12 @@ export {
 };
 
 export interface MessageDeviceSourceWire {
+  /** 只在当前私聊窗口派生，不写回实时来源索引。 */
+  sequenceHint?: {
+    platform: OfflineClientClusterKind;
+    group?: number;
+    side?: 'previous' | 'next' | 'both';
+  };
   fromAppId?: number;
   fromInstId?: number;
   /** 实时 MsgPush 经 `generalFlags(37)` / `elemTags` 推断出的粗略端簇（私聊 166 缺 `from_instid` 时尤为关键）。 */
@@ -67,6 +73,7 @@ export type DeviceSourceIconKind =
   | 'unknown';
 
 export type DeviceSourceMatchKind =
+  | 'sequence'
   | 'verified'
   | 'inferred'
   | 'override'
@@ -310,6 +317,53 @@ function resolveLocalClientFallback(fromAppId: number | null): DeviceSourcePrese
 export function resolveDeviceSourcePresentation(
   source: MessageDeviceSourceWire | null | undefined,
   catalog: QqClientBuildCatalog = bundledQqClientBuildCatalog,
+  overrides?: Readonly<Record<string, MessageDeviceOverride>> | null,
+  offlineCluster?: OfflineClientClusterKind | null,
+  options?: ResolveDeviceSourceOptions,
+): DeviceSourcePresentation | null {
+  const hint = source?.sequenceHint;
+  const direct = resolveDirectSource(source, catalog, overrides, offlineCluster, options);
+  if (
+    !hint ||
+    options?.isSelf ||
+    options?.isSentFromWeq ||
+    source?.sentFromWeq ||
+    (options?.sendType != null && Number(options.sendType) !== 0)
+  )
+    return direct;
+  if (!direct && !source?.fromInstId && !source?.liveCluster && !offlineCluster) {
+    const inferred = resolveClusterFallback(
+      hint.platform,
+      source?.fromAppId ?? null,
+      'offline-40801',
+    );
+    return {
+      ...inferred,
+      offlineCluster: null,
+      matchKind: 'sequence',
+      iconLabel: `${inferred.iconLabel}（推测）`,
+      menuLabel: `${inferred.menuLabel}（推测）`,
+      originLabel:
+        hint.side === 'previous' || hint.side === 'next'
+          ? `仅参考对方的${hint.side === 'previous' ? '上一条' : '下一条'}消息，时间差不超过 60 秒，发送端序号相差 1 至 4`
+          : '前后私聊消息的平台一致，两侧时间差各不超过 60 秒，发送端序号各相差 1 至 4',
+    };
+  }
+  if (
+    !hint.group ||
+    !direct?.iconKind ||
+    !direct.menuLabel ||
+    !direct.iconLabel ||
+    !['live-flags', 'offline-40801', 'verified'].includes(direct.matchKind)
+  )
+    return direct;
+  const suffix = ` · 本段第 ${hint.group} 组`;
+  return { ...direct, menuLabel: direct.menuLabel + suffix, iconLabel: direct.iconLabel + suffix };
+}
+
+function resolveDirectSource(
+  source: MessageDeviceSourceWire | null | undefined,
+  catalog: QqClientBuildCatalog,
   overrides?: Readonly<Record<string, MessageDeviceOverride>> | null,
   offlineCluster?: OfflineClientClusterKind | null,
   options?: ResolveDeviceSourceOptions,

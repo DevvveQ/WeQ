@@ -371,6 +371,11 @@ html[data-theme='dark'] {
   opacity: 0.82;
 }
 
+.weq-message-device-icon[data-inferred] {
+  border-bottom: 1px dotted currentColor;
+  box-sizing: border-box;
+}
+
 .weq-message-roaming {
   white-space: nowrap;
 }

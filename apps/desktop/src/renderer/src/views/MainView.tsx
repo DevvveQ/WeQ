@@ -4,6 +4,7 @@
  */
 import { videoCoverBytes } from '../lib/videoCover';
 import type { ProfilePoint } from '../lib/profileCardMotion';
+import { withWindowDevices } from './workspace/deviceWindow';
 import { usePendingTransfers } from './workspace/usePendingTransfers';
 import { useMessageWindowState } from './workspace/useMessageWindowState';
 import {
@@ -5853,7 +5854,7 @@ function MainWorkspace(): ReactElement {
   );
   // 恢复缓存窗口时不会再切换 loading，补查前就要初始化本次会话的读取范围。
   useMessageReadSelection(messageWindow, { selectedUid, isDirect, isGroup });
-  const displayWires = usePendingTransfers(
+  const transferWires = usePendingTransfers(
     loadedMessageWires,
     messagesTabActive && isDirect && !messagesLoading ? selectedUid : undefined,
     messageScope,
@@ -5861,6 +5862,10 @@ function MainWorkspace(): ReactElement {
     selectionRef,
     hasOlder,
     anchoredToLatest,
+  );
+  const displayWires = useMemo(
+    () => (isDirect ? withWindowDevices(transferWires, selectedUid) : transferWires),
+    [isDirect, selectedUid, transferWires],
   );
   const reactionRange = useMemo(
     () =>

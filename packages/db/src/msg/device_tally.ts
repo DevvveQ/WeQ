@@ -144,21 +144,21 @@ export async function readContactDeviceSamples(
 ) {
   const table = scope === 'group' ? 'group_msg_table' : 'c2c_msg_table';
   const rows = await db.query(
-    `SELECT "40003", "40005", "40050", "40801" FROM (
+    `SELECT "40003", "40005", "40050", "40801","40011","40012" FROM (
        SELECT "40003","40005","40050","40801","40020","40013","40011","40012","40001"
        FROM ${table} WHERE "40027" = ?
        ORDER BY "40003" DESC, "40050" DESC, "40001" DESC LIMIT 4096
-     ) WHERE "40020" = ? AND "40013" = 0 AND "40011" = 2 AND "40012" = 1
+     ) WHERE "40020" = ? AND "40013" = 0 AND "40011" IN (2,6,8,9)
      ORDER BY "40003", "40050", "40001"`,
     [partition, uid],
   );
-  return rows.map(([seq, clientSeq, time, blob]) => ({
+  return rows.map(([seq, clientSeq, time, blob, type, sub]) => ({
     seq: String(seq),
     clientSeq: scope === 'c2c' ? Number(clientSeq) : 0,
     time: Number(time),
     cluster:
       blob instanceof Uint8Array
-        ? inferOfflineClientClusterFromBlob(scope, blob, 2, 1, 0)?.kind
+        ? inferOfflineClientClusterFromBlob(scope, blob, Number(type), Number(sub), 0)?.kind
         : undefined,
   }));
 }

@@ -89,7 +89,15 @@ function WeqGlyph() {
   );
 }
 
-export function MessageDeviceIcon({ kind, label }: { kind: DeviceSourceIconKind; label: string }) {
+export function MessageDeviceIcon({
+  kind,
+  label,
+  inferred,
+}: {
+  kind: DeviceSourceIconKind;
+  label: string;
+  inferred?: boolean;
+}) {
   let glyph: ReactNode;
   switch (kind) {
     case 'windows':
@@ -133,7 +141,13 @@ export function MessageDeviceIcon({ kind, label }: { kind: DeviceSourceIconKind;
       break;
   }
   return (
-    <span className="weq-message-device-icon" role="img" aria-label={label} title={label}>
+    <span
+      className="weq-message-device-icon"
+      data-inferred={inferred || undefined}
+      role="img"
+      aria-label={label}
+      title={label}
+    >
       {glyph}
     </span>
   );

@@ -28,7 +28,10 @@ function metadata(
   alwaysShowTime = false,
   roaming: MessageMetaDisplayMode = 'off',
   device: MessageMetaDisplayMode = 'off',
-  extra: { source?: 'roaming'; deviceSource?: { fromAppId?: number; fromInstId?: number } } = {},
+  extra: {
+    source?: 'roaming';
+    deviceSource?: import('../src/shared/message_device_source').MessageDeviceSourceWire;
+  } = {},
 ) {
   return renderToStaticMarkup(
     createElement(
@@ -120,6 +123,14 @@ describe('消息元信息', () => {
     );
     expect(box.textContent).toBe('');
 
+    box.innerHTML = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { sequenceHint: { platform: 'desktop' } },
+    });
+    expect(box.querySelector('.weq-message-device-icon')?.getAttribute('title')).toBe(
+      '桌面端（推测）',
+    );
+    expect(box.textContent).toBe('');
+    expect(box.querySelector('.weq-message-device-icon[data-inferred]')).not.toBeNull();
     const unknown = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
       deviceSource: { fromAppId: 1001, fromInstId: 537405222 },
     });

@@ -1,3 +1,7 @@
+import { alternatingVersions } from '../src/shared/device_sequences';
+import { resolveDeviceSourcePresentation } from '../src/shared/message_device_source';
+import { withWindowDevices } from '../src/renderer/src/views/workspace/deviceWindow';
+import type { MessageWire } from '../src/renderer/src/views/workspace/types';
 import { describe, expect, it } from 'vitest';
 import { bundledQqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import { contactDevices, sequenceEvidence } from '../src/main/contact_devices';
@@ -14,7 +18,7 @@ const pattern = [200, 201, 9000, 9001, 203, 204, 9003, 9004];
 describe('私聊序号交替', () => {
   it('缺少构建号时仍可发现同平台交替，序号不传给名片', () => {
     expect(sequenceEvidence(series(pattern))).toEqual([
-      { cluster: 'android-main', start: 100, end: 107, labels: [] },
+      { cluster: 'android-main', start: 100, end: 107, labels: [], groupCount: 2 },
     ]);
   });
   it('跳号、回绕、单次回切、异平台、跨日和同秒乱序均不拆分', () => {
@@ -121,4 +125,128 @@ it('同一群消息的实时记录缺少平台信息时，沿用本地特征且�
     {},
   );
   expect(summary.entries).toMatchObject([{ kind: 'android', count: 1 }]);
+});
+
+it('三组同平台序号或三个版本都能分别接续', () => {
+  const seq = [100, 101, 900, 901, 2000, 2001, 102, 103, 902, 903, 2002, 2003];
+  expect(sequenceEvidence(series(seq))).toMatchObject([{ groupCount: 3 }]);
+  const labels = ['v1', 'v1', 'v2', 'v2', 'v3', 'v3', 'v1', 'v1', 'v2', 'v2', 'v3', 'v3'];
+  expect(alternatingVersions(labels.map((label, i) => ({ label, time: i + 100 })))?.labels).toEqual(
+    ['v1', 'v2', 'v3'],
+  );
+});
+
+function messages(seq: number[]): MessageWire[] {
+  return series(seq).map((r) => ({
+    clientSeq: String(r.clientSeq),
+    msgSeq: r.seq,
+    sendTime: String(r.time),
+    msgId: r.seq,
+    senderUid: 'u_peer',
+    senderUin: '12345',
+    sendType: '0',
+    offlineDeviceCluster: r.cluster,
+    elements: [],
+  }));
+}
+
+it('窗口补全只用前后直接证据，不跨会话、不改原消息，不级联补全', () => {
+  const rows = messages([1, 2, 3, 4]);
+  const m = rows[1]!;
+  delete m.offlineDeviceCluster;
+  m.deviceSource = { fromAppId: 1001 };
+  const projected = withWindowDevices(rows, 'u_peer');
+  expect(projected[1]).not.toBe(m);
+  expect(projected[0]).toBe(rows[0]);
+  expect(withWindowDevices(rows, 'u_peer')[1]).toBe(projected[1]);
+  expect(resolveDeviceSourcePresentation(projected[1]?.deviceSource)).toMatchObject({
+    matchKind: 'sequence',
+    iconKind: 'android',
+    menuLabel: 'Android（推测）',
+    iconLabel: 'Android（推测）',
+    versionLabel: null,
+  });
+  expect(withWindowDevices(rows, 'u_other')).toBe(rows);
+  expect(withWindowDevices(rows.slice(0, 2), 'u_peer')[1]?.deviceSource?.sequenceHint?.side).toBe(
+    'previous',
+  );
+  const third = rows[2]!;
+  third.offlineDeviceCluster = 'desktop';
+  expect(withWindowDevices(rows, 'u_peer')).toBe(rows);
+  delete third.offlineDeviceCluster;
+  expect(withWindowDevices(rows, 'u_peer')[1]?.deviceSource?.sequenceHint?.platform).toBe(
+    'android-main',
+  );
+  rows[3]!.clientSeq = '99';
+  expect(withWindowDevices(rows, 'u_peer')[2]).toBe(third);
+  rows[3]!.clientSeq = '4';
+  third.offlineDeviceCluster = 'android-main';
+  m.sendType = '2';
+  expect(withWindowDevices(rows, 'u_peer')).toBe(rows);
+  m.sendType = '0';
+  m.deviceSource = { fromInstId: 537391628 };
+  expect(withWindowDevices(rows, 'u_peer')).toBe(rows);
+});
+
+it('图标提示与菜单共用私聊交替分组，组号不写回原始消息', () => {
+  const rows = messages(pattern);
+  const annotated = withWindowDevices(rows, 'u_peer');
+  expect(annotated.map((m) => m.deviceSource?.sequenceHint?.group)).toEqual([
+    1, 1, 2, 2, 1, 1, 2, 2,
+  ]);
+  expect(
+    resolveDeviceSourcePresentation(
+      annotated[0]?.deviceSource,
+      undefined,
+      undefined,
+      'android-main',
+    ),
+  ).toMatchObject({ iconLabel: 'Android · 本段第 1 组', menuLabel: 'Android · 本段第 1 组' });
+  expect(rows[0]?.deviceSource).toBeUndefined();
+});
+
+it('两次分离的双端交替不累加为四组', () => {
+  const twice = [
+    ...series(pattern),
+    ...series(pattern.map((n) => n + 500)).map((r) => ({ ...r, time: r.time + 90000 })),
+  ];
+  expect(sequenceEvidence(twice)).toMatchObject([{ groupCount: 2, start: 90100, end: 90107 }]);
+});
+
+it('名片区分直接识别和序号补充，不串用下一条推测', () => {
+  const privateRows = series([11, 12, 13, 14, 15]).map((r, i) => ({
+    ...r,
+    cluster: i === 0 || i === 4 ? r.cluster : undefined,
+  }));
+  const summary = contactDevices(
+    { privateRows, groupRows: [] },
+    { lookupBatch: () => new Map(), recentGroupSources: () => [] },
+    'u_peer',
+    undefined,
+    bundledQqClientBuildCatalog,
+    {},
+  );
+  expect(summary.entries).toMatchObject([{ kind: 'android', count: 5, supplemented: 3 }]);
+});
+
+it('单侧补全接受 60 秒和差 4，拒绝超界、倒序、回绕与跨多条接力', () => {
+  for (const seq of [
+    [1, 6],
+    [45, 44],
+    [65534, 1],
+    [0, 1],
+    [1, 1],
+  ]) {
+    const rows = messages(seq);
+    delete rows[1]!.offlineDeviceCluster;
+    expect(withWindowDevices(rows, 'u_peer')).toBe(rows);
+  }
+  const rows = messages([1, 5]);
+  delete rows[0]!.offlineDeviceCluster;
+  rows[1]!.sendTime = '160';
+  const next = withWindowDevices(rows, 'u_peer')[0]?.deviceSource;
+  expect(next?.sequenceHint?.side).toBe('next');
+  expect(resolveDeviceSourcePresentation(next)?.originLabel).toContain('下一条');
+  rows[1]!.sendTime = '161';
+  expect(withWindowDevices(rows, 'u_peer')).toBe(rows);
 });
