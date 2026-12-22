@@ -201,8 +201,88 @@ it('旧索引中的 WeQ 平台行打开时迁移为本机 QQ 并合并计数', a
         ],
       }),
     ]);
+    const checkDb = new DatabaseSync(path);
+    try {
+      const cols = (
+        checkDb.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
+      ).map((c) => c.name);
+      expect(cols).not.toContain('stamp');
+      expect(
+        (checkDb.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+      ).toBe(2);
+    } finally {
+      checkDb.close();
+    }
   } finally {
     migrated.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('紧凑整数结构精确保留 64 位正负 msgId 排序且只读查询不污染字典表', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'weq-history-int64-'));
+  const path = join(dir, 'compact.sqlite');
+  const store = new PersonHistoryStore(path);
+  try {
+    const minId = '-9223372036854775808';
+    const highId = '7680572303912054325';
+    await store.call('write', target, [
+      {
+        kind: 'group',
+        rows: [
+          row(1, { msgId: minId, seq: '10', time: 2000 }),
+          row(2, { msgId: '-1', seq: '11', time: 2000 }),
+          row(3, { msgId: '0', seq: '12', time: 2000 }),
+          row(4, { msgId: highId, seq: '9007199254740993', time: 2000 }),
+        ],
+      },
+    ]);
+    const selected = { target, filter: { field: 'nickname' as const, value: '小明' } };
+    expect((await store.call('messages', selected, 'group', '10003', 0)).map((r) => r.id)).toEqual([
+      highId,
+      '0',
+      '-1',
+      minId,
+    ]);
+    expect((await store.call('periods', selected, 0)).rows[0]).toMatchObject({
+      first: { id: minId, seq: '10' },
+      last: { id: highId, seq: '9007199254740993' },
+      count: 4,
+    });
+    expect(
+      (await store.call('messages', { target, hidden: [highId, minId] }, 'group', '10003', 0)).map(
+        (r) => r.id,
+      ),
+    ).toEqual(['0', '-1']);
+    await store.call('write', target, [
+      {
+        kind: 'group',
+        rows: [
+          row(5, { msgId: '50', seq: '50', time: -2 }),
+          row(6, { msgId: '60', seq: '60', time: -1 }),
+        ],
+      },
+    ]);
+    expect((await store.call('periods', selected, 0)).rows[0]).toMatchObject({
+      first: { id: '50', time: -2 },
+      last: { id: highId, time: 2000 },
+      count: 6,
+    });
+    expect((await store.call('summary', { ...target, uid: 'u_absent' }, false)).count).toBe(0);
+    const { DatabaseSync } = createRequire(import.meta.url)(
+      'node:sqlite',
+    ) as typeof import('node:sqlite');
+    const checkDb = new DatabaseSync(path);
+    try {
+      expect(checkDb.prepare("SELECT 1 FROM dict_str WHERE val='u_absent'").get()).toBeUndefined();
+      expect(
+        (checkDb.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+      ).toBe(2);
+    } finally {
+      checkDb.close();
+    }
+  } finally {
+    store.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -178,8 +178,8 @@ function historyStorePath(services: AccountServices) {
   const id = createHash('sha256')
     .update(
       JSON.stringify([
-        // 索引存有计算后的平台、形态、渠道和版本。规则更换时按需重建，避免复用旧判断。
-        'device-evidence-v8',
+        // 索引存有计算后的平台、形态、渠道和版本。规则或表结构更换时按需重建，避免复用旧判断。
+        'device-evidence-v9',
         session.context.uin,
         services.accountConfig.getRecord()?.configId,
         session.msgDbPath,
