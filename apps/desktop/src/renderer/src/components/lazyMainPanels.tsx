@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { Images, X } from 'lucide-react';
+import { Clapperboard, Images, X } from 'lucide-react';
 import { lazyPanel } from '../lib/lazyPanel';
 import type { OverlayAnchor } from '../lib/overlayAnchor.shared';
 import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
@@ -15,11 +15,17 @@ import { MessageHistorySurface } from './MessageHistorySurface';
 import { WorkspacePage } from './WorkspacePages';
 import { GAP_MESSAGES_WIDTH, GROUP_SPEECH_PREVIEW_WIDTH } from './compose/GapMessagesModal.shared';
 import { GroupFeatureSurface, type GroupFeaturePresentation } from './GroupFeatureSurface';
+import {
+  GROUP_EVENTS_FRAME,
+  GROUP_FEATURE_FRAMES,
+  GROUP_LEFT_MEMBERS_FRAME,
+} from './groupDialogFrames.shared';
 import { OverlayLayer } from './OverlayLayer';
 import { ChatRecordsHeader } from './search/ChatRecordsHeader';
 import { ConversationRenderBoundary } from './ConversationRenderBoundary';
 import '../styles/composition-workspace.css';
 import '../styles/conversation-settings.css';
+import '../styles/group-events-frame.css';
 import '../styles/group-left-members.css';
 import '../styles/group-sign.css';
 
@@ -270,17 +276,6 @@ export const MediaPreview = lazyPanel<ComponentProps<typeof import('./MediaPrevi
   },
 );
 
-const groupLoadingFrames = {
-  announcements: ['群公告', 'group-announcements-dialog', 'modal-scrim group-announcements-scrim'],
-  essence: ['群精华', 'group-essence-dialog', 'modal-scrim group-essence-scrim'],
-  sign: ['群打卡', 'weq-group-sign-page', 'weq-group-sign-layer'],
-  leftMembers: [
-    '已退群成员',
-    'group-info-detail-dialog weq-group-left-members',
-    'modal-scrim group-info-detail-scrim weq-group-left-members-layer',
-  ],
-} as const;
-
 function GroupFeatureLoading({
   feature,
   groupName,
@@ -289,55 +284,122 @@ function GroupFeatureLoading({
   anchor,
   presentation,
 }: {
-  feature: keyof typeof groupLoadingFrames;
+  feature: keyof typeof GROUP_FEATURE_FRAMES;
+  groupCode: string;
   groupName: string;
   onClose: () => void;
   embedded?: boolean;
   anchor?: HTMLElement | null;
   presentation?: GroupFeaturePresentation;
 }) {
-  const [title, frameClass, layerClass] = groupLoadingFrames[feature];
-  const content = (
-    <section className={frameClass} role={embedded ? 'region' : 'dialog'} aria-label={title}>
-      <header>
-        <div>
-          <strong>{title}</strong>
-          <span>{groupName}</span>
-        </div>
-        <button
-          className="icon-button"
-          type="button"
-          title="关闭"
-          aria-label={`关闭${title}`}
-          onClick={onClose}
-        >
-          <X size={18} />
-        </button>
-      </header>
-      <PanelLoading startup={false} />
-    </section>
+  const frame = GROUP_FEATURE_FRAMES[feature];
+  return (
+    <GroupFeatureSurface
+      embedded={embedded}
+      anchor={anchor}
+      presentation={presentation}
+      title={frame.title}
+      className={frame.layerClass(presentation)}
+      onClose={onClose}
+    >
+      <section
+        className={frame.frameClass}
+        role={frame.role(embedded)}
+        aria-label={frame.ariaLabel(groupName)}
+      >
+        <header>
+          <div>
+            <strong>{frame.title}</strong>
+            <span>{groupName}</span>
+          </div>
+          <button
+            className="icon-button"
+            type="button"
+            title={frame.closeTitle}
+            aria-label={frame.closeLabel}
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </header>
+        <PanelLoading startup={false} />
+      </section>
+    </GroupFeatureSurface>
   );
-  return feature === 'leftMembers' ? (
+}
+
+function GroupEventsLoading({ groupName, onClose }: { groupName: string; onClose: () => void }) {
+  const { title, presentation, frameClass, layerClass, ariaLabel, closeTitle, closeLabel } =
+    GROUP_EVENTS_FRAME;
+  return (
     <OverlayLayer
-      presentation="popover"
+      presentation={presentation}
       fade={false}
       title={title}
       className={layerClass}
       onClose={onClose}
     >
-      {content}
+      <section className={frameClass} role="dialog" aria-label={ariaLabel(groupName)}>
+        <header className="weq-group-events-head">
+          <div className="weq-group-events-title">
+            <Clapperboard size={18} aria-hidden />
+            <div>
+              <strong>{title}</strong>
+              <span title={groupName}>{groupName}</span>
+            </div>
+          </div>
+          <button
+            className="icon-button"
+            type="button"
+            title={closeTitle}
+            aria-label={closeLabel}
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </header>
+        <PanelLoading startup={false} />
+      </section>
     </OverlayLayer>
-  ) : (
-    <GroupFeatureSurface
-      embedded={embedded}
-      anchor={anchor}
+  );
+}
+
+function GroupLeftMembersLoading({
+  groupName,
+  onClose,
+}: {
+  groupName: string;
+  onClose: () => void;
+}) {
+  const { title, presentation, frameClass, layerClass, closeTitle, closeLabel } =
+    GROUP_LEFT_MEMBERS_FRAME;
+  return (
+    <OverlayLayer
       presentation={presentation}
+      fade={false}
       title={title}
       className={layerClass}
       onClose={onClose}
     >
-      {content}
-    </GroupFeatureSurface>
+      <section className={frameClass} role="dialog" aria-label={title}>
+        <header>
+          <div>
+            <strong>{title}</strong>
+            <span>{groupName}</span>
+          </div>
+          <button
+            className="icon-button"
+            type="button"
+            title={closeTitle}
+            aria-label={closeLabel}
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </header>
+        <PanelLoading startup={false} />
+      </section>
+    </OverlayLayer>
   );
 }
 
@@ -357,14 +419,14 @@ export const GroupEventsDialog = lazyPanel<
   ComponentProps<typeof import('./GroupEventsDialog').GroupEventsDialog>
 >(
   () => import('./GroupEventsDialog').then((m) => ({ default: m.GroupEventsDialog })),
-  (props) => <GroupFeatureLoading {...props} feature="leftMembers" />,
+  (props) => <GroupEventsLoading {...props} />,
 );
 
 export const GroupLeftMembersDialog = lazyPanel<
   ComponentProps<typeof import('./GroupLeftMembersDialog').GroupLeftMembersDialog>
 >(
   () => import('./GroupLeftMembersDialog').then((m) => ({ default: m.GroupLeftMembersDialog })),
-  (props) => <GroupFeatureLoading {...props} feature="leftMembers" />,
+  (props) => <GroupLeftMembersLoading {...props} />,
 );
 export const AddMessageModal = lazyPanel<
   ComponentProps<typeof import('./compose/AddMessageModal').AddMessageModal>

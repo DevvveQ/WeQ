@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { ChatAvatarMenuContext, type ChatAvatarMenuOpen } from '../lib/chatNavigation';
 import { GroupFeatureSurface, type GroupFeaturePresentation } from './GroupFeatureSurface';
+import { GROUP_FEATURE_FRAMES } from './groupDialogFrames.shared';
 import { GroupReadTools } from './qq-actions/GroupReadTools';
 import { withQQAccountScope } from './qq-actions/shared.shared';
 import '../styles/group-sign.css';
@@ -28,21 +29,25 @@ function GroupSignDialogBody({
         embedded={embedded}
         presentation={presentation}
         anchor={anchor}
-        title="群打卡"
-        className={presentation === 'popover' ? 'weq-group-sign-layer' : undefined}
+        title={GROUP_FEATURE_FRAMES.sign.title}
+        className={GROUP_FEATURE_FRAMES.sign.layerClass(presentation)}
         onClose={onClose}
       >
-        <section className="weq-group-sign-page" aria-label="群打卡">
+        <section
+          className={GROUP_FEATURE_FRAMES.sign.frameClass}
+          role={GROUP_FEATURE_FRAMES.sign.role(embedded)}
+          aria-label={GROUP_FEATURE_FRAMES.sign.ariaLabel(groupName)}
+        >
           <header>
             <div>
-              <strong>群打卡</strong>
+              <strong>{GROUP_FEATURE_FRAMES.sign.title}</strong>
               <span>{groupName}</span>
             </div>
             <button
               type="button"
               className="icon-button"
-              title="关闭群打卡"
-              aria-label="关闭群打卡"
+              title={GROUP_FEATURE_FRAMES.sign.closeTitle}
+              aria-label={GROUP_FEATURE_FRAMES.sign.closeLabel}
               onClick={onClose}
             >
               <X size={18} />

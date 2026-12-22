@@ -1,0 +1,73 @@
+/* 群聊事件弹窗外壳样式（`GroupEventsDialog` 与 `lazyMainPanels` 加载占位共用，避免首屏引入完整业务样式）。 */
+.weq-group-events-scrim {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.weq-group-events {
+  display: flex;
+  flex-direction: column;
+  width: min(900px, calc(100vw - 32px));
+  max-height: min(88vh, 920px);
+  min-height: 0;
+  border-radius: 16px;
+  background: var(--weq-bg-elevated, var(--weq-bg, #fff));
+  color: var(--weq-fg-primary);
+  border: 1px solid var(--weq-border, rgba(127, 127, 127, 0.25));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+
+.weq-group-events-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--weq-border, rgba(127, 127, 127, 0.2));
+}
+
+.weq-group-events-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.weq-group-events-title > svg {
+  flex-shrink: 0;
+}
+
+.weq-group-events-title > div {
+  display: grid;
+  min-width: 0;
+}
+
+.weq-group-events-title strong {
+  font-size: 15px;
+}
+
+.weq-group-events-title span {
+  font-size: 12px;
+  color: var(--weq-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .weq-group-events-scrim {
+    padding: 8px;
+    place-items: center stretch;
+  }
+
+  .weq-group-events-head {
+    flex-wrap: wrap;
+  }
+
+  .weq-group-events {
+    width: 100%;
+    max-height: calc(100vh - 16px);
+  }
+}
