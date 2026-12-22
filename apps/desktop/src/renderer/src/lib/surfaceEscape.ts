@@ -1,7 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useMobileBack } from '../hooks/useMobileNavigation';
+import { getInputModality, setInputModality } from './inputModality';
 import { hasOverlayDescendant } from './overlayStack';
 import { compareSurfaceLayers } from './surfaceOrder';
+
+function captureFocusReturn(document: Document) {
+  const previous = document.activeElement;
+  const previousModality = getInputModality(document);
+  return {
+    previous,
+    restore(element: HTMLElement, excludeSelf = false) {
+      if (
+        !(element.contains(document.activeElement) || document.activeElement === document.body) ||
+        !previous?.isConnected ||
+        (excludeSelf && element.contains(previous)) ||
+        !('focus' in previous)
+      )
+        return;
+      // 指针焦点在弹窗内按过 Tab 后由 Esc 归还时，还原 pointer 模态，避免浏览器把归还焦点标为 focus-visible。
+      if (
+        previousModality === 'pointer' &&
+        previous !== document.body &&
+        document.documentElement.hasAttribute('data-weq-input-modality')
+      )
+        setInputModality('pointer', document);
+      (previous as HTMLElement).focus({ preventScroll: true });
+    },
+  };
+}
 
 const ESCAPE_SURFACE = '[data-weq-escape-surface]';
 const SURFACES =
@@ -110,16 +136,8 @@ export function useSurfaceEscapeDismissal(
     const element = ref.current;
     if (!active || !element || !restoreFocus) return;
     const document = element.ownerDocument;
-    const previous = document.activeElement;
-    return () => {
-      if (
-        (element.contains(document.activeElement) || document.activeElement === document.body) &&
-        previous?.isConnected &&
-        !element.contains(previous) &&
-        'focus' in previous
-      )
-        (previous as HTMLElement).focus({ preventScroll: true });
-    };
+    const focusReturn = captureFocusReturn(document);
+    return () => focusReturn.restore(element, true);
   }, [ref, active, restoreFocus]);
   useEffect(() => {
     const element = ref.current;
@@ -166,7 +184,8 @@ export function useSurfaceEscape(
     const element = ref.current;
     if (!active || !element) return;
     const document = element.ownerDocument;
-    const previous = document.activeElement;
+    const focusReturn = captureFocusReturn(document);
+    const { previous } = focusReturn;
     returnFocus.current = previous;
     // 同次挂载时子层已领号但 DOM 层号尚未提交，父窗不能夺走子窗刚取得的焦点。
     const focusedAbove =
@@ -201,12 +220,7 @@ export function useSurfaceEscape(
     }
     return () => {
       // 常驻宿主关闭 Portal 时，节点可能先移除，浏览器已将焦点放回 body。
-      if (
-        (element.contains(document.activeElement) || document.activeElement === document.body) &&
-        previous?.isConnected &&
-        'focus' in previous
-      )
-        (previous as HTMLElement).focus({ preventScroll: true });
+      focusReturn.restore(element);
     };
   }, [active, modal, ref, layerScope, focusContainerOnOpen]);
 
