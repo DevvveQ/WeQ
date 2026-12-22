@@ -442,3 +442,35 @@ test('云端 autofix 工作流检出子模块、防循环触发并优雅降级�
   assert.equal(checkout.with.submodules, 'recursive');
   assert.match(checkout.with.token, /secrets\.WEQ_AUTOFIX_TOKEN \|\| github\.token/);
 });
+
+test('所有 Vitest 包经 run-vitest.mjs 拦截误传 -- 并保留 vitest 标识', () => {
+  const vitestPackages = [
+    'apps/desktop',
+    'packages/agentlab',
+    'packages/bot',
+    'packages/codec',
+    'packages/db',
+    'packages/native',
+    'packages/network',
+    'packages/platform',
+    'packages/service',
+  ];
+  for (const pkgDir of vitestPackages) {
+    const manifest = JSON.parse(
+      readFileSync(new URL(`../${pkgDir}/package.json`, import.meta.url), 'utf8'),
+    );
+    assert.equal(
+      manifest.scripts.test,
+      'node ../../scripts/run-vitest.mjs',
+      `${pkgDir} 应使用 scripts/run-vitest.mjs`,
+    );
+  }
+  const scriptPath = fileURLToPath(new URL('./run-vitest.mjs', import.meta.url));
+  const blocked = spawnSync(process.execPath, [scriptPath, '--', 'test/a.test.ts'], {
+    encoding: 'utf8',
+    env: { ...process.env, npm_package_name: '@weq/desktop' },
+  });
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /已阻止/);
+  assert.match(blocked.stderr, /pnpm --filter @weq\/desktop exec vitest run test\/a\.test\.ts/);
+});
