@@ -861,6 +861,15 @@ describe('MessageSendService.sendText（离线集成）', () => {
     nested73: { flag1: 0, flag2: 0, flag3: 0, flag4: 0, flag7: 0 },
     flag96: 0,
   };
+  const minimalFontWireFields = {
+    fontId2: 0x10000,
+    flag25: 0,
+    flag30: 0,
+    flag31: 0,
+    flag34: 0,
+    nested73: { flag2: 0 },
+    flag96: 0,
+  };
   const defaultDress = [
     { generalFlags: { bubbleDiyTextId: 0, flag16: 0, widgetId: 0, font: fontWireFields } },
     { bubble: { id: 0 } },
@@ -974,9 +983,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
         elements: [{ kind: 'text', textContent: '账号气泡' }],
         preparedChatFont: preview.font,
       });
-      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual([
-        { bubble: { id: 0 } },
-      ]);
+      expect(elemsOf(native.calls[0]!.body).filter((elem) => 'bubble' in elem)).toEqual([]);
       expect(saved[0]).toMatchObject({
         localSent: true,
         decoration: { bubbleId: 2116371, fontId: peerType === 'group' ? 31001 : 0 },
@@ -1046,7 +1053,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
             bubbleDiyTextId: 0,
             flag16: 0,
             widgetId: 22,
-            font: fontWireFields,
+            font: minimalFontWireFields,
           },
         },
         { bubble: { id: 11 } },
@@ -1082,7 +1089,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
       generalFlags: {
         bubbleDiyTextId: 0,
-        flag16: 0,
         widgetId: 0,
         font: { ...fontWireFields, fontId2: 72057 },
       },
@@ -1093,10 +1099,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       elements: [{ kind: 'text', textContent: '明确不带字体' }],
       preparedChatFont: null,
     });
-    expect(elemsOf(native.calls[1]!.body)).toEqual([
-      ...defaultDress,
-      { text: { str: '明确不带字体' } },
-    ]);
+    expect(elemsOf(native.calls[1]!.body)).toEqual([{ text: { str: '明确不带字体' } }]);
     expect(saved[1]!.decoration).toBeUndefined();
   });
 
@@ -1154,21 +1157,23 @@ describe('MessageSendService.sendText（离线集成）', () => {
         const body = decode(SEND_MESSAGE_REQUEST, call.body) as {
           messageBody: { richText: { elems: Record<string, unknown>[] } };
         };
-        expect(body.messageBody.richText.elems).toEqual([
-          {
-            generalFlags: {
-              bubbleDiyTextId: 0,
-              flag16: 0,
-              widgetId: 0,
-              font: {
-                ...fontWireFields,
-                fontId2: peerType === 'group' ? [72057, 66173][index] : 0x10000,
-              },
-            },
-          },
-          { bubble: { id: 0 } },
-          { text: { str: ['第一条', '第二条'][index] } },
-        ]);
+        expect(body.messageBody.richText.elems).toEqual(
+          peerType === 'group'
+            ? [
+                {
+                  generalFlags: {
+                    bubbleDiyTextId: 0,
+                    widgetId: 0,
+                    font: {
+                      ...fontWireFields,
+                      fontId2: [72057, 66173][index],
+                    },
+                  },
+                },
+                { text: { str: ['第一条', '第二条'][index] } },
+              ]
+            : [{ text: { str: ['第一条', '第二条'][index] } }],
+        );
       }
     },
   );
@@ -1301,7 +1306,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
     expect(request.messageBody.richText.elems[0]).toEqual({
       generalFlags: {
         bubbleDiyTextId: 0,
-        flag16: 0,
         widgetId: 0,
         font: { ...fontWireFields, fontId2: 0x01017684 },
       },
@@ -1337,10 +1341,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     const request = decode(SEND_MESSAGE_REQUEST, native.calls[0]!.body) as {
       messageBody: { richText: { elems: Record<string, unknown>[] } };
     };
-    expect(request.messageBody.richText.elems).toEqual([
-      ...defaultDress,
-      { text: { str: '缺少当前原值' } },
-    ]);
+    expect(request.messageBody.richText.elems).toEqual([{ text: { str: '缺少当前原值' } }]);
   });
 
   it('同款并发发送合并历史原值查询', async () => {
@@ -1433,10 +1434,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(result.hint).toBeUndefined();
       expect(historyReads).toBe(1); // 私聊发送水位查询，不是字体历史。
       expect(snapshotReads).toBe(0);
-      expect(elemsOf(native.calls[0]!.body)).toEqual([
-        ...(tempGroupCode ? [] : defaultDress),
-        { text: { str: '普通字体' } },
-      ]);
+      expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '普通字体' } }]);
       expect(saved[0]!.decoration).toBeUndefined();
     },
   );
@@ -1482,7 +1480,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
         generalFlags: {
           bubbleDiyTextId: 0,
-          flag16: 0,
           widgetId: 0,
           font: { ...fontWireFields, fontId2: 0x10000 | 0x11d56 },
         },
@@ -1521,7 +1518,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
         generalFlags: {
           bubbleDiyTextId: 0,
-          flag16: 0,
           widgetId: 0,
           font: { ...fontWireFields, fontId2: 72057 },
         },
@@ -1540,7 +1536,6 @@ describe('MessageSendService.sendText（离线集成）', () => {
       expect(elemsOf(native.calls[0]!.body)[0]).toEqual({
         generalFlags: {
           bubbleDiyTextId: 0,
-          flag16: 0,
           widgetId: 0,
           font: { ...fontWireFields, fontId2: 0x10000 | 0x7684 },
         },
@@ -1550,10 +1545,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     it('选用的 itemId 超出 16 位时不发送，避免截断成另一款', async () => {
       const { native, svc } = withDressFont({ activeFontId: 0x10000, useAccountFont: false });
       await svc.sendText({ ...group, text: '超范围' });
-      expect(elemsOf(native.calls[0]!.body)).toEqual([
-        ...defaultDress,
-        { text: { str: '超范围' } },
-      ]);
+      expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '超范围' } }]);
     });
 
     it('准备阶段与真实请求使用同一份装扮字体，本地回显跟着写', async () => {
@@ -1636,9 +1628,13 @@ describe('MessageSendService.sendText（离线集成）', () => {
         });
       }
       await svc.sendElements({ ...group, elements });
-      expect(elemsOf(native.calls[2]!.body)[0]).toMatchObject({
-        generalFlags: { font: { fontId2: sample.itemId ? 0x10acd : 0x10000, flag34: 0 } },
-      });
+      if (sample.itemId) {
+        expect(elemsOf(native.calls[2]!.body)[0]).toMatchObject({
+          generalFlags: { font: { fontId2: 0x10acd, flag34: 0 } },
+        });
+      } else {
+        expect(elemsOf(native.calls[2]!.body)).toEqual([{ text: { str: '字号特效' } }]);
+      }
     });
 
     it.each([
@@ -1670,10 +1666,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
           preparedChatFont: { fontId: 22045, fontId2Raw: 0x11d56 },
           dress: { fontId2Raw: 0x11d56 },
         });
-        expect(elemsOf(native.calls[0]!.body)).toEqual([
-          ...defaultDress,
-          { text: { str: '普通字体' } },
-        ]);
+        expect(elemsOf(native.calls[0]!.body)).toEqual([{ text: { str: '普通字体' } }]);
         await svc.sendText({ ...group, text: '装扮字体' });
         expect(elemsOf(native.calls[1]!.body)[0]).toMatchObject({
           generalFlags: { font: { fontId2: 0x11d56 } },
@@ -2021,7 +2014,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       for (const text of [' ', '\n', '\n\n', ' \t\r\n ', '\n 正文 \n']) {
         await svc.sendText({ peerType, targetId: '20002', text });
         const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
-        expect(body.messageBody.richText.elems).toEqual([...defaultDress, { text: { str: text } }]);
+        expect(body.messageBody.richText.elems).toEqual([{ text: { str: text } }]);
       }
       await svc.sendText({ peerType, targetId: '20002', text: '', replyToMsgSeq: 7 });
       const body = decode(SEND_MESSAGE_REQUEST, native.calls.at(-1)!.body);
@@ -2082,7 +2075,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
     ]);
   });
 
-  it('群聊未指定装扮时保留默认气泡和字体骨架', async () => {
+  it('群聊纯文本未指定装扮时不附带默认气泡和字体骨架', async () => {
     const native = fakeNative();
     const svc = new MessageSendService(native as never, fakeSession(), () => 1);
     await svc.sendText({ peerType: 'group', targetId: '2863253201', text: '你好' });
@@ -2091,7 +2084,7 @@ describe('MessageSendService.sendText（离线集成）', () => {
       messageBody?: { richText?: { elems?: Record<string, unknown>[] } };
     };
     const elems = body.messageBody?.richText?.elems ?? [];
-    expect(elems).toEqual([...defaultDress, { text: { str: '你好' } }]);
+    expect(elems).toEqual([{ text: { str: '你好' } }]);
   });
 
   it('非法装扮 id：联网之前就拦下', async () => {
