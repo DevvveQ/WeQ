@@ -96,28 +96,40 @@ it('primes one global skey and keeps the jump CookieJar scoped to QZone', async 
   expect(nt.probePtLoginPort).not.toHaveBeenCalled();
 });
 
-it('retries skey preload once with a fresh clientKey when cached clientKey is rejected', async () => {
+it('primes skey on demand via waitForSkey after a background preload failed', async () => {
   const ptFetchWebSkey = vi
     .fn()
     .mockResolvedValueOnce({ success: false, msg: 'clientKey 被拒', skey: '', cookie: '' })
-    .mockResolvedValueOnce({ success: true, msg: 'ok', skey: 'fresh-s', cookie: 'pt4_token=T' });
+    .mockResolvedValueOnce({
+      success: true,
+      msg: 'ok',
+      skey: 'recovered-s',
+      cookie: 'pt4_token=T',
+    });
   const nt = native({ ptFetchWebSkey });
   const provider = new WebCredentialProvider(nt, '10001', () => 42, undefined, {
     resolveClientKey: () => ({
-      clientKey: 'stale-ck',
+      clientKey: 'cached-ck',
       keyIndex: '4',
       ttlSeconds: 1800,
       fetchedAt: Date.now(),
     }),
   });
-  await provider.primeSkey(42);
-  expect(ptFetchWebSkey).toHaveBeenNthCalledWith(1, '10001', 'stale-ck', '4');
-  expect(ptFetchWebSkey).toHaveBeenNthCalledWith(2, '10001', 'ck', '9');
-  expect(await provider.waitForSkey()).toBe('fresh-s');
-  expect(nt.ptFetchClientKey).toHaveBeenCalledTimes(1);
+  await expect(provider.primeSkey(42)).rejects.toThrow('clientKey 被拒');
+  expect(await provider.waitForSkey()).toBe('recovered-s');
+  expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
+  expect(await provider.waitForSkey()).toBe('recovered-s');
+  expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
 });
 
-it('stops after two skey attempts and surfaces the last failure reason', async () => {
+it('primes skey on demand via waitForSkey when preload never ran', async () => {
+  const nt = native();
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  expect(await provider.waitForSkey()).toBe('global-s');
+  expect(nt.ptFetchWebSkey).toHaveBeenCalledOnce();
+});
+
+it('performs one jump attempt per skey read and surfaces its failure reason', async () => {
   const ptFetchWebSkey = vi.fn(async () => ({
     success: false,
     msg: 'ptlogin2 jump 未下发 skey',
@@ -134,8 +146,28 @@ it('stops after two skey attempts and surfaces the last failure reason', async (
     }),
   });
   await expect(provider.primeSkey(42)).rejects.toThrow('ptlogin2 jump 未下发 skey');
+  expect(ptFetchWebSkey).toHaveBeenCalledTimes(1);
+  expect(nt.ptFetchClientKey).not.toHaveBeenCalled();
+});
+
+it('acquires QZone full CookieJar on demand after background preload failed', async () => {
+  const ptFetchWebSkey = vi
+    .fn()
+    .mockResolvedValueOnce({ success: false, msg: 'jump 未下发 skey', skey: '', cookie: '' })
+    .mockResolvedValueOnce({
+      success: true,
+      msg: 'ok',
+      skey: 's2',
+      cookie: 'uin=o10001; p_uin=o10001; skey=s2; RK=R2; pt4_token=T2',
+    });
+  const nt = native({ ptFetchWebSkey });
+  const provider = new WebCredentialProvider(nt, '10001', () => 42);
+  await expect(provider.primeSkey(42)).rejects.toThrow('jump 未下发 skey');
+  const qzone = await provider.forDomain('qzone.qq.com', { requireFullCookie: true });
+  expect(qzone.skey).toBe('s2');
+  expect(qzone.cookie).toContain('pt4_token=T2');
+  expect(qzone.cookie).toContain('RK=R2');
   expect(ptFetchWebSkey).toHaveBeenCalledTimes(2);
-  expect(nt.ptFetchClientKey).toHaveBeenCalledTimes(1);
 });
 
 it('QZone full-cookie operation uses the QZone jar and replaces only its domain p_skey', async () => {

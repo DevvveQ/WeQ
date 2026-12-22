@@ -198,9 +198,11 @@ export class WebCredentialProvider {
     const pid = this.resolvePid();
     this.trackPid(pid);
     this.trackCapabilityMode();
-    if (this.skeyTask?.pid === pid) await this.skeyTask.task;
+    if (this.skeyPid === pid && this.skey) return this.skey;
+    // 后台预热只是预热：真正需要 skey 时按需单飞拉取，不依赖监视器下一轮重试。
+    await this.primeSkey(pid);
     if (this.skeyPid !== pid || !this.skey)
-      throw new OperationError('全局 skey 尚未在 QQ 在线会话就绪时预取。', 'unavailable');
+      throw new OperationError('全局 skey 暂不可用，请稍后重试。', 'unavailable');
     return this.skey;
   }
 
@@ -255,34 +257,21 @@ export class WebCredentialProvider {
           : isFreshClientKey(resolvedClientKey)
             ? resolvedClientKey
             : undefined;
+        const key = cached ?? (await fetchClientKey(this.nt, pid, this.uin));
         const requestKey = JSON.stringify([pid, this.uin]);
-        let lastMessage = '获取全局 skey 失败。';
-        let skey = '';
-        let cookie: string | undefined;
-        // 首次优先用缓存 clientKey；失败后用新拉的 clientKey 立即重试一次，
-        // 避免偶发 ptlogin2 拒票或缓存票失效时先打告警、再等 60 秒退避自愈。
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const key =
-            attempt === 0 && cached ? cached : await fetchClientKey(this.nt, pid, this.uin);
-          const result = await webSkeyReads.run(this.nt, requestKey, () =>
-            this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
-          );
-          if (this.trackCapabilityMode() !== mode)
-            throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
-          if (result.success && result.skey) {
-            skey = result.skey;
-            cookie = result.cookie;
-            break;
-          }
-          lastMessage = result.msg || lastMessage;
-        }
-        if (!skey) throw new OperationError(lastMessage, 'unavailable');
+        const result = await webSkeyReads.run(this.nt, requestKey, () =>
+          this.nt.ptFetchWebSkey(this.uin, key.clientKey, key.keyIndex),
+        );
+        if (this.trackCapabilityMode() !== mode)
+          throw new OperationError('QQ 能力档位已变化，已丢弃旧 skey。', 'expected');
+        if (!result.success || !result.skey)
+          throw new OperationError(result.msg || '获取全局 skey 失败。', 'unavailable');
         if (this.resolvePid() !== pid)
           throw new OperationError('在线来源已变化，已丢弃旧 skey。', 'expected');
-        this.skey = skey;
+        this.skey = result.skey;
         this.skeyPid = pid;
         this.skeySource = 'oidb-jump';
-        if (cookie) this.cookieByDomain.set(QZONE_DOMAIN, cookie);
+        if (result.cookie) this.cookieByDomain.set(QZONE_DOMAIN, result.cookie);
       } else {
         if (!this.options.isPtLoginEnabled?.())
           throw new OperationError('低档位 pt_login 凭据选项未开启。', 'unavailable');
@@ -352,9 +341,13 @@ export class WebCredentialProvider {
     if (!requireFullCookie) return undefined;
     if (domain !== QZONE_DOMAIN)
       throw new OperationError('该域没有可用的完整 CookieJar。', 'unavailable');
-    if (this.skeyTask?.pid === pid) await this.skeyTask.task;
-    const cookie = this.cookieByDomain.get(domain);
-    if (!cookie) throw new OperationError('QZone 完整 CookieJar 尚未预取。', 'unavailable');
+    let cookie = this.cookieByDomain.get(domain);
+    if (!cookie) {
+      await this.primeSkey(pid).catch(() => undefined);
+      cookie = this.cookieByDomain.get(domain);
+    }
+    if (!cookie)
+      throw new OperationError('QZone 完整 CookieJar 获取失败，请稍后重试。', 'unavailable');
     return cookie;
   }
 

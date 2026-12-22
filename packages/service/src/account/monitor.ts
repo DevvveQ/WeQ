@@ -116,7 +116,12 @@ export class AccountMonitorService {
   private credentialIssueState: OnlineCredentialIssue | null = null;
   private ptLoginCredentialAttempt: { pid: number; retryAt: number; complete: boolean } | null =
     null;
-  private webSkeyAttempt: { pid: number; retryAt: number; complete: boolean } | null = null;
+  private webSkeyAttempt: {
+    pid: number;
+    retryAt: number;
+    complete: boolean;
+    failures?: number;
+  } | null = null;
   /** 每个 QQ 进程只自动拉一次 clientKey（供启动预热 skey），避免每 25 分钟周期发 0x102a_1。 */
   private clientKeyHarvestedPid: number | null = null;
   /** 每个 QQ 进程只自动拉一次主页装扮快照，不随 rkey 续期反复请求。 */
@@ -545,9 +550,13 @@ export class AccountMonitorService {
       this.webSkeyAttempt = { pid, retryAt: Number.POSITIVE_INFINITY, complete: true };
     } catch (error) {
       if (!this.isCurrent(generation, pid)) return;
-      this.logger.warn('failed to preload Web skey', {
+      const failures = (previous?.pid === pid ? (previous.failures ?? 0) : 0) + 1;
+      this.webSkeyAttempt = { pid, retryAt: Date.now() + 60_000, complete: false, failures };
+      // 后台预热失败由业务侧按需拉取兜底；持续失败（约 5 分钟）才升级为告警。
+      this.logger[failures >= 5 ? 'warn' : 'debug']('failed to preload Web skey', {
         event: 'preload-web-skey-failed',
         pid,
+        failures,
         ...logErrorContext(error),
       });
     }

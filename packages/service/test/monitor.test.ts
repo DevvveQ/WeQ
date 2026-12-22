@@ -24,7 +24,11 @@ vi.mock('../src/account/user_config', () => ({
 
 const material = { a2: 'aa', d2: 'bb', d2Key: 'cc'.repeat(16), secToken: 'g0Re+NHuibp5' };
 
-function fixture(stored = false, onCredentialsReady?: () => void) {
+function fixture(
+  stored = false,
+  onCredentialsReady?: () => void,
+  onWebSkeyReady?: () => Promise<void>,
+) {
   let pid: number | null = 42;
   let enabled = true;
   let registered = false;
@@ -94,6 +98,8 @@ function fixture(stored = false, onCredentialsReady?: () => void) {
     hook as AttachHook,
     undefined,
     onCredentialsReady,
+    undefined,
+    onWebSkeyReady,
   );
   return {
     monitor,
@@ -1135,6 +1141,43 @@ describe('account monitor closed-session isolation', () => {
       expect(prepare).toHaveBeenCalledWith(99);
       expect(f.monitor.credentialIssue).toBeNull();
       expect(f.nt.setSsoSession).toHaveBeenCalled();
+    } finally {
+      f.monitor.stop();
+    }
+  });
+
+  it('keeps transient Web skey preload failures at debug and warns only after sustained failures', async () => {
+    const logger = getLogger().child({});
+    const debug = vi.spyOn(logger, 'debug');
+    const warn = vi.spyOn(logger, 'warn');
+    const child = vi.spyOn(getLogger(), 'child').mockReturnValueOnce(logger);
+    const onWebSkeyReady = vi.fn(async () => {
+      throw new Error('ptlogin2 jump 未下发 skey');
+    });
+    const f = fixture(false, undefined, onWebSkeyReady);
+    child.mockRestore();
+    const driver = f.monitor as unknown as {
+      preloadWebSkey: (pid: number, generation: number) => Promise<void>;
+      generation: number;
+    };
+    const preloadEvents = () =>
+      [...debug.mock.calls, ...warn.mock.calls].filter(
+        ([, context]) => context?.event === 'preload-web-skey-failed',
+      );
+    const warnEvents = () =>
+      warn.mock.calls.filter(([, context]) => context?.event === 'preload-web-skey-failed');
+
+    try {
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        await driver.preloadWebSkey(42, driver.generation);
+        expect(preloadEvents()).toHaveLength(attempt);
+        expect(warnEvents()).toHaveLength(0);
+        vi.setSystemTime(Date.now() + 61_000);
+      }
+      await driver.preloadWebSkey(42, driver.generation);
+      expect(preloadEvents()).toHaveLength(5);
+      expect(warnEvents()).toHaveLength(1);
+      expect(warn.mock.calls.at(-1)?.[1]).toMatchObject({ failures: 5 });
     } finally {
       f.monitor.stop();
     }
