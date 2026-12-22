@@ -222,14 +222,20 @@ function GroupWorkspace({
                   retrying={detail.isFetching}
                 />
               ) : null}
-              {row || source ? (
-                <ContactGroupContent person={person} settings={DEFAULT_CONTACT_CARD} full />
-              ) : (
-                <ContactEmptyState>
-                  {groups.isFetching ? '正在读取群内资料…' : '没有已保存的成员资料。'}
-                </ContactEmptyState>
-              )}
-              <PersonHistory person={person} groupCode={code} />
+              <div className="weq-profile-data weq-contact-sections">
+                {row || source ? (
+                  <div className="weq-profile-section-block">
+                    <ContactGroupContent person={person} settings={DEFAULT_CONTACT_CARD} full />
+                  </div>
+                ) : (
+                  <div className="weq-profile-section-block">
+                    <ContactEmptyState>
+                      {groups.isFetching ? '正在读取群内资料…' : '没有已保存的成员资料。'}
+                    </ContactEmptyState>
+                  </div>
+                )}
+                <PersonHistory person={person} groupCode={code} />
+              </div>
             </div>
           ) : !groups.isFetching && !groups.error ? (
             <ContactEmptyState>没有可显示的群内资料。</ContactEmptyState>

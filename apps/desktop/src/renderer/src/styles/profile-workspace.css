@@ -316,9 +316,94 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
   display: none;
 }
 
+/* ---------- 对话框入口行（历史称呼 / 使用过的客户端等） ---------- */
+
+.weq-profile-entry-list {
+  display: grid;
+  gap: 0;
+}
+
+.weq-profile-entry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: calc(100% + 16px);
+  min-height: 36px;
+  margin-inline: -8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.weq-profile-entry-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.weq-profile-entry-row > svg {
+  flex: none;
+  color: var(--weq-fg-muted);
+  transition:
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.weq-profile-entry-row + .weq-profile-entry-row {
+  position: relative;
+}
+
+.weq-profile-entry-row + .weq-profile-entry-row::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--weq-border-subtle) 75%, transparent);
+  pointer-events: none;
+}
+
+.weq-profile-entry-row:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
+  color: var(--weq-accent-effective);
+}
+
+.weq-profile-entry-row:hover > svg {
+  color: var(--weq-accent-effective);
+  transform: translateX(1px);
+}
+
+.weq-profile-entry-row:hover::before,
+.weq-profile-entry-row:hover + .weq-profile-entry-row::before {
+  opacity: 0;
+}
+
+.weq-profile-entry-row:focus-visible {
+  outline: 2px solid var(--weq-accent-effective);
+  outline-offset: -2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .weq-profile-disclosure-trigger > svg {
+  .weq-profile-disclosure-trigger > svg,
+  .weq-profile-entry-row,
+  .weq-profile-entry-row > svg {
     transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .weq-profile-entry-row {
+    min-height: 44px;
   }
 }
 

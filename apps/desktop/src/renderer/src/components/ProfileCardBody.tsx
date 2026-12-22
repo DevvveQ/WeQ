@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-const fieldSelector = '.weq-profile-data-row, .weq-profile-section-head, .weq-contact-description';
+const fieldSelector =
+  '.weq-profile-data-row, .weq-profile-section-head, .weq-contact-description, .weq-profile-entry-row';
 const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 type FieldPosition = { top: number; offset: number; animation?: Animation };

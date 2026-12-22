@@ -1100,6 +1100,7 @@ export function ContactContent({
   onNavigateToSpace,
   localOnly = false,
   leading,
+  trailing,
   preview = false,
   technicalDetails = full,
 }: {
@@ -1113,6 +1114,8 @@ export function ContactContent({
   localOnly?: boolean;
   /** 名片宿主的补充分区（群内资料）：显示在「个人资料」之前。 */
   leading?: ReactNode;
+  /** 宿主附加分区（如历史记录入口）：留在 `.weq-contact-sections` 内共用分隔线与空态规则。 */
+  trailing?: ReactNode;
   /** 设置页预览：只渲染内容，不提供跳转。 */
   preview?: boolean;
   technicalDetails?: boolean;
@@ -1535,7 +1538,7 @@ export function ContactContent({
   const sectioned = titled.length > 1;
   return (
     <>
-      {titled.length || leading ? (
+      {titled.length || leading || trailing ? (
         <div className="weq-profile-data weq-contact-sections">
           {leading}
           {titled.map((block) =>
@@ -1554,6 +1557,7 @@ export function ContactContent({
           ) : techBlock ? (
             <ContactTechnicalDetails>{techBlock.rows}</ContactTechnicalDetails>
           ) : null}
+          {trailing}
         </div>
       ) : null}
       {!visibleBlocks.length ? (

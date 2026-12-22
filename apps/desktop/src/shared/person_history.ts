@@ -16,6 +16,7 @@ export const historyTargetInput = z
       .regex(/^[1-9]\d{0,19}$/)
       .optional(),
     groupName: z.string().max(512).optional(),
+    namesOnly: z.boolean().optional(),
   })
   .refine((t) => t.scope !== 'current' || Boolean(t.groupCode), '请选择群聊');
 

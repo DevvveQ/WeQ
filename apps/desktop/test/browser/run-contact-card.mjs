@@ -375,11 +375,11 @@ try {
       ),
     );
     await history.click();
-    const names = page.getByRole('radio', { name: '历史称呼', exact: true });
-    const devices = page.getByRole('radio', { name: '使用过的客户端', exact: true });
+    const names = page.getByRole('tab', { name: '历史称呼', exact: true });
+    const devices = page.getByRole('tab', { name: '使用过的客户端', exact: true });
     const scope = (name) => page.getByRole('radio', { name, exact: true });
     await page.getByText('旧群昵称', { exact: true }).waitFor();
-    assert.equal(await names.getAttribute('aria-checked'), 'true');
+    assert.equal(await names.getAttribute('aria-selected'), 'true');
     assert.equal(await scope('全部').getAttribute('aria-checked'), 'true');
     await scope('群聊').click();
     await devices.click();
@@ -406,7 +406,7 @@ try {
       qa.configure({ ...qa.settings, visible: { ...qa.settings.visible, clientHistory: true } });
     });
     await card.getByRole('button', { name: '使用过的客户端' }).click();
-    assert.equal(await devices.getAttribute('aria-checked'), 'true');
+    assert.equal(await devices.getAttribute('aria-selected'), 'true');
     assert.equal(await scope('本群').getAttribute('aria-checked'), 'true');
     await page.getByRole('button', { name: '查看版本' }).click();
     await page.getByText('9.9.26', { exact: true }).click();
@@ -1153,7 +1153,7 @@ try {
       ),
       'u_self',
     );
-    await page.getByRole('radio', { name: '使用过的客户端' }).click();
+    await page.getByRole('tab', { name: '使用过的客户端' }).click();
     await page.getByText('Windows QQ', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     report.push({ kind: 'identity-matrix', calls: [] });

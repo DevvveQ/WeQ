@@ -73,7 +73,7 @@ export function ContactWorkspace({
     onTabChange?.(key);
   }
   const opened = detail ?? requested;
-  function content(fields: ContactCardContent[]) {
+  function content(fields: ContactCardContent[], trailing?: ReactNode) {
     return (
       <ContactContent
         person={contact}
@@ -81,6 +81,7 @@ export function ContactWorkspace({
         full
         technicalDetails={false}
         fields={fields}
+        trailing={trailing}
         onSection={select}
         onNavigateToSpace={onNavigate}
       />
@@ -93,33 +94,35 @@ export function ContactWorkspace({
         <>
           {self?.feedback}
           {identityBody}
-          {content([
-            'gender',
-            'age',
-            'birthday',
-            'constellation',
-            'zodiac',
-            'bloodType',
-            'relationshipStatus',
-            'region',
-            'occupation',
-            'school',
-            'company',
-            'companyRegion',
-            'companyAddress',
-            'description',
-            'email',
-            'level',
-            'likes',
-            'privileges',
-            'energy',
-            'sports',
-            'qzoneName',
-            'qzoneDescription',
-            'botDescription',
-            'botFeatures',
-          ])}
-          <PersonHistory person={contact} />
+          {content(
+            [
+              'gender',
+              'age',
+              'birthday',
+              'constellation',
+              'zodiac',
+              'bloodType',
+              'relationshipStatus',
+              'region',
+              'occupation',
+              'school',
+              'company',
+              'companyRegion',
+              'companyAddress',
+              'description',
+              'email',
+              'level',
+              'likes',
+              'privileges',
+              'energy',
+              'sports',
+              'qzoneName',
+              'qzoneDescription',
+              'botDescription',
+              'botFeatures',
+            ],
+            <PersonHistory person={contact} />,
+          )}
         </>
       );
     if (key === 'marks')

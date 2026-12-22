@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
-import { ChevronRight, ListTodo, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ListTodo, X } from 'lucide-react';
 import { formatDate } from '@weq/time';
 import type { CalendarTarget } from '@weq/service/conversation-calendar';
 import type {
@@ -30,7 +30,6 @@ import '../../styles/conversation-overview-calendar.css';
 import '../../styles/contact-workspace.css';
 import '../../styles/person-history.css';
 
-type Tab = HistoryTarget['tab'];
 type Scope = HistoryTarget['scope'];
 type Request = { target: HistoryTarget; binding: QQWriteBinding };
 type Selection = Request & { filter: HistoryFilter };
@@ -44,7 +43,7 @@ const scopes = [
   { value: 'group', label: '群聊' },
 ] as const;
 const queryOptions = { retry: false, refetchOnWindowFocus: false, cacheTime: 60000 } as const;
-const actionClass = 'weq-set-btn weq-set-btn-soft';
+const actionClass = 'weq-set-btn weq-history-action';
 const api = client.account.personHistory;
 
 export default function PersonHistoryDialog({
@@ -59,8 +58,12 @@ export default function PersonHistoryDialog({
   namesOnly?: boolean;
 }) {
   const { binding } = useQQWriteSession(`person-history:${initial.uid}`, true);
-  const [target, setTarget] = useState(initial);
+  const effectiveNamesOnly = Boolean(namesOnly || initial.namesOnly);
+  const [target, setTarget] = useState<HistoryTarget>(() =>
+    effectiveNamesOnly ? { ...initial, tab: 'names' } : initial,
+  );
   const id = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const navigate = useContext(CalendarNavigationContext);
   const locate: CalendarNavigate = (conversation, anchor, record) => {
     if (!navigate) return;
@@ -72,29 +75,58 @@ export default function PersonHistoryDialog({
     <Modal
       onClose={onClose}
       labelledBy={id}
-      width="min(960px, calc(100vw - 24px))"
-      className="weq-overview-calendar-modal weq-person-history"
+      width="min(920px, calc(100vw - 24px))"
+      className="weq-person-history-modal"
       centered
     >
-      <div className="weq-overview-calendar">
-        <header>
+      <div className="weq-person-history">
+        <header className="weq-person-history-head">
           <h3 id={id}>
             <span data-privacy-sensitive>{target.name}</span> · 聊天记录
           </h3>
-          <button type="button" className="weq-dialog-x" aria-label="关闭" onClick={onClose}>
+          <button type="button" className="weq-compose-x" aria-label="关闭" onClick={onClose}>
             <X size={16} />
           </button>
         </header>
-        <div className="weq-history-toolbar">
-          {!namesOnly ? (
-            <SegmentedControl<Tab>
-              label="记录类型"
-              value={target.tab}
-              options={tabs}
-              onChange={(tab) => setTarget({ ...target, tab })}
-            />
+        <div className="weq-person-history-toolbar">
+          {!effectiveNamesOnly ? (
+            <div className="weq-history-tabs" role="tablist" aria-label="记录类型">
+              {tabs.map((option, index) => {
+                const selected = target.tab === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    ref={(node) => {
+                      tabRefs.current[index] = node;
+                    }}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    className="weq-history-tab"
+                    onClick={() => setTarget({ ...target, tab: option.value })}
+                    onKeyDown={(event) => {
+                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                      event.preventDefault();
+                      const next =
+                        event.key === 'Home'
+                          ? 0
+                          : event.key === 'End'
+                            ? tabs.length - 1
+                            : (index + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) %
+                              tabs.length;
+                      const nextOption = tabs[next]!;
+                      setTarget({ ...target, tab: nextOption.value });
+                      tabRefs.current[next]?.focus();
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
           ) : (
-            <strong>历史称呼</strong>
+            <strong className="weq-history-tab-static">历史称呼</strong>
           )}
           <SegmentedControl<Scope>
             label="会话范围"
@@ -294,7 +326,7 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
             disabled={busy}
             onClick={() => void control('background')}
           >
-            <ListTodo size={15} />
+            <ListTodo size={14} aria-hidden />
             后台进行
           </button>
         ) : null}
@@ -315,7 +347,11 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
                   : '扫描全部历史'}
         </button>
       </div>
-      {error || task?.error ? <div role="alert">{error || task?.error}</div> : null}
+      {error || task?.error ? (
+        <div className="weq-history-alert" role="alert">
+          {error || task?.error}
+        </div>
+      ) : null}
       {query.isError ? (
         <ContactInlineError message="聊天记录读取失败" onRetry={() => void query.refetch()} />
       ) : null}
@@ -334,26 +370,31 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
               }}
             />
           ) : (
-            <SegmentedControl
-              label="识别结果"
-              options={[
-                { value: 'all', label: '全部结果' },
-                { value: 'confirmed', label: '仅看已确认' },
-              ]}
-              value={confirmed ? 'confirmed' : 'all'}
-              onChange={(v) => {
-                setConfirmed(v === 'confirmed');
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={confirmed}
+              className={`weq-history-filter-check${confirmed ? ' is-checked' : ''}`}
+              onClick={() => {
+                setConfirmed((prev) => !prev);
                 setSelected(undefined);
               }}
-            />
+            >
+              <span className="weq-history-filter-box" aria-hidden>
+                {confirmed ? <Check size={11} strokeWidth={2.8} /> : null}
+              </span>
+              <span>仅看已确认</span>
+            </button>
           )}
           <div ref={scroll} className="weq-history-scroll" data-privacy-sensitive>
             {!data && !query.isError ? <LoadingIndicator /> : null}
             {!names && data ? (
-              <small>只统计能识别客户端的消息。同一台设备升级后可能出现多个版本。</small>
+              <p className="weq-history-note">
+                只统计能识别客户端的消息。同一台设备升级后可能出现多个版本。
+              </p>
             ) : null}
             {data?.hints.map((h) => (
-              <p key={h.platform + h.labels.join('/')}>
+              <p className="weq-history-hint" key={h.platform + h.labels.join('/')}>
                 {h.platform} ·{' '}
                 {h.labels.length
                   ? `${h.labels.join(' 和 ')} 交替发言`
@@ -381,7 +422,7 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
                   title={group.name}
                   hideTitle={!names}
                 >
-                  <ul className="weq-profile-message-names">
+                  <ul className="weq-history-list">
                     {items.map((row) => (
                       <Stat
                         key={row.value}
@@ -412,18 +453,24 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
             />
           </div>
         </div>
-        {filter ? (
-          <Messages
-            key={JSON.stringify(filter)}
-            revision={count}
-            target={target}
-            binding={binding}
-            filter={filter}
-            conversation={conversation}
-            locate={locate}
-            close={() => setSelected(undefined)}
-          />
-        ) : null}
+        <div className="weq-history-messages">
+          {filter ? (
+            <Messages
+              key={JSON.stringify(filter)}
+              revision={count}
+              target={target}
+              binding={binding}
+              filter={filter}
+              conversation={conversation}
+              locate={locate}
+              close={() => setSelected(undefined)}
+            />
+          ) : (
+            <div className="weq-history-messages-empty">
+              <ContactEmptyState>选择左侧条目预览匹配消息</ContactEmptyState>
+            </div>
+          )}
+        </div>
       </div>
     </>
   );
@@ -435,11 +482,14 @@ type StatProps = Request & {
   selected?: HistoryFilter;
   confirmed: boolean;
   revision: number;
+  isChild?: boolean;
   select: (filter: HistoryFilter) => void;
   jump: (point: HistoryPoint) => void;
 };
+
 function Stat(props: StatProps) {
-  const { row, versions, binding, target, select, selected, confirmed, jump, revision } = props;
+  const { row, versions, binding, target, select, selected, confirmed, jump, revision, isChild } =
+    props;
   const [open, setOpen] = useState(false);
   const name = row.field === 'nickname' || row.field === 'card';
   const filter: HistoryFilter = {
@@ -460,10 +510,10 @@ function Stat(props: StatProps) {
     versions.length > 1 ||
     (versions.length === 1 && versions[0]!.value !== '版本未知');
   return (
-    <li className="weq-profile-message-name">
+    <li className={`weq-history-item${isChild ? ' is-child' : ''}`}>
       <button
         type="button"
-        className="weq-history-stat"
+        className={`weq-history-stat${isChild ? ' is-child' : ''}`}
         aria-pressed={!!active}
         onClick={() => select(filter)}
       >
@@ -475,29 +525,34 @@ function Stat(props: StatProps) {
             label={row.value}
           />
         ) : null}
-        <span className="weq-profile-message-name-value">{row.value}</span>
-        {row.field === 'nickname' && target.nickname === row.value ? <small>当前</small> : null}
-        <span>{row.count.toLocaleString()} 条消息</span>
-        <ChevronRight size={14} />
+        <span className="weq-history-stat-label">{row.value}</span>
+        {row.field === 'nickname' && target.nickname === row.value ? (
+          <span className="weq-history-current-tag">当前</span>
+        ) : null}
+        <span className="weq-history-count">{row.count.toLocaleString()} 条消息</span>
+        <ChevronRight size={14} aria-hidden />
       </button>
-      <div className="weq-profile-message-name-dates">
+      <div className={`weq-history-meta${!name && !isChild ? ' is-device' : ''}`}>
         <Dates row={row} jump={jump} />
         {row.inferred ? (
-          <span>{row.inferred === row.count ? '推测' : `含 ${row.inferred} 条推测`}</span>
+          <span className="weq-history-inferred">
+            {row.inferred === row.count ? '推测' : `含 ${row.inferred} 条推测`}
+          </span>
         ) : null}
         {expandable ? (
           <button
             type="button"
-            className="weq-profile-section-action"
+            className="weq-history-expand"
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
-            {open ? '收起' : name ? '查看使用时段' : '查看版本'}
+            <span>{open ? '收起' : name ? '查看使用时段' : '查看版本'}</span>
+            <ChevronDown size={13} aria-hidden />
           </button>
         ) : null}
       </div>
       {open ? (
-        <div className="weq-profile-message-name-periods">
+        <div className={`weq-history-children${!name ? ' is-device' : ''}`}>
           {name ? (
             <Periods
               binding={binding}
@@ -507,9 +562,9 @@ function Stat(props: StatProps) {
               revision={revision}
             />
           ) : (
-            <ul className="weq-profile-message-names">
+            <ul className="weq-history-list">
               {versions.map((version) => (
-                <Stat {...props} key={version.value} row={version} versions={[]} />
+                <Stat {...props} key={version.value} row={version} versions={[]} isChild />
               ))}
             </ul>
           )}
@@ -522,7 +577,7 @@ function Stat(props: StatProps) {
 function Dates({ row, jump }: { row: HistoryStat; jump: (p: HistoryPoint) => void }) {
   const date = (p: HistoryPoint, label: string) => (
     <button
-      className="weq-profile-section-action"
+      className="weq-history-date-link"
       type="button"
       title={`定位到${label}的消息`}
       onClick={() => jump(p)}
@@ -531,12 +586,13 @@ function Dates({ row, jump }: { row: HistoryStat; jump: (p: HistoryPoint) => voi
     </button>
   );
   return (
-    <span className="weq-profile-message-name-range">
+    <span className="weq-history-range">
       {date(row.first, row.count === 1 ? '出现' : '首次')}
       {row.count > 1 ? date(row.last, '末次') : null}
     </span>
   );
 }
+
 function Periods({
   binding,
   target,
@@ -555,7 +611,7 @@ function Periods({
     getNextPageParam: (p) => p.nextOffset,
   });
   return (
-    <div className="weq-profile-message-name-dates">
+    <div className="weq-history-periods">
       {query.isInitialLoading ? <LoadingIndicator /> : null}
       {query.data?.pages
         .flatMap((p) => p.rows)
@@ -602,8 +658,8 @@ function Messages({
   const list = query.data ?? [];
   const current = list.find((c) => c.last.conv === chosen) ?? list[0];
   return (
-    <div className="weq-history-messages">
-      <div className="weq-history-toolbar">
+    <>
+      <div className="weq-history-messages-bar">
         {list.length > 1 ? (
           <FormSelect
             aria-label="选择会话"
@@ -641,6 +697,6 @@ function Messages({
           onLocateMessage={locate}
         />
       ) : null}
-    </div>
+    </>
   );
 }

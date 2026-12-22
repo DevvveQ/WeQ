@@ -340,7 +340,11 @@ html[data-theme='dark'] .weq-contact-card {
 
 .weq-contact-card
   .weq-contact-identity-body:not(:empty)
-  + .weq-contact-sections:has(.weq-profile-data-row, .weq-profile-disclosure) {
+  + .weq-contact-sections:has(
+    .weq-profile-data-row,
+    .weq-profile-disclosure,
+    .weq-profile-entry-row
+  ) {
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--weq-border-subtle);
@@ -351,7 +355,7 @@ html[data-theme='dark'] .weq-contact-card {
 .weq-contact-card .weq-contact-sections
   > .weq-profile-section-block:not(:last-child):not(
     .weq-profile-section-block--fields:not(
-      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure)
+      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure, .weq-profile-entry-row)
     )
   ) {
   padding-bottom: 10px;
@@ -369,7 +373,7 @@ html[data-theme='dark'] .weq-contact-card {
   .weq-contact-sections
   > .weq-profile-section-block:not(
     .weq-profile-section-block--fields:not(
-      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure)
+      :has(.weq-profile-row-slot > *, > .weq-profile-disclosure, .weq-profile-entry-row)
     )
   )
   ~ .weq-profile-section-block {
@@ -386,7 +390,13 @@ html[data-theme='dark'] .weq-contact-card {
 
 .weq-contact-card
   .weq-contact-sections:not(
-    :has(.weq-profile-data-row, .weq-profile-disclosure, .weq-profile-tech, .weq-empty-state)
+    :has(
+      .weq-profile-data-row,
+      .weq-profile-disclosure,
+      .weq-profile-entry-row,
+      .weq-profile-tech,
+      .weq-empty-state
+    )
   ) {
   display: none;
 }
@@ -395,6 +405,7 @@ html[data-theme='dark'] .weq-contact-card {
   .weq-contact-sections:has(
     .weq-profile-data-row,
     .weq-profile-disclosure,
+    .weq-profile-entry-row,
     .weq-profile-tech,
     .weq-empty-state
   )

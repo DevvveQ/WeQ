@@ -125,14 +125,14 @@ export function MemberProfileCard({
                         onNavigate={onClose}
                       />
                     }
-                  />
-                ) : null}
-                {!localClone ? (
-                  <PersonHistory
-                    person={person}
-                    groupCode={person.profileContext?.groupCode}
-                    settings={settings}
-                    onNavigate={onClose}
+                    trailing={
+                      <PersonHistory
+                        person={person}
+                        groupCode={person.profileContext?.groupCode}
+                        settings={settings}
+                        onNavigate={onClose}
+                      />
+                    }
                   />
                 ) : null}
               </ProfileCardBody>
