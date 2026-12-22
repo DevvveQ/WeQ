@@ -10,6 +10,7 @@ import {
   summarizeLiveDevicesForReport,
 } from '../src/main/message_device_sources';
 import {
+  deviceBuildEvidence,
   inferOfflineClientCluster,
   resolveDeviceSourcePresentation,
 } from '../src/shared/message_device_source';
@@ -495,11 +496,33 @@ describe('resolveDeviceSourcePresentation', () => {
       matchKind: 'offline-40801',
     });
 
+    const harmony = resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537405222 });
+    expect(harmony).toMatchObject({
+      iconKind: 'harmonyos',
+      iconForm: 'pad',
+      menuLabel: 'HarmonyOS 平板 QQ',
+      versionLabel: null,
+      matchKind: 'inferred',
+      originLabel: '根据多项证据推断',
+    });
+    expect(deviceBuildEvidence(harmony?.autoBuild)).toMatchObject({
+      versions: [],
+      inference: { versionHint: { version: '9.2.90' } },
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537390542 }),
+    ).toMatchObject({
+      iconKind: 'harmonyos',
+      iconForm: 'pad',
+      matchKind: 'verified',
+      versionLabel: '9.2.71',
+    });
+
     // 未知构建号在主聊天流用中性问号占位图标
-    const unknown = resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537405222 });
+    const unknown = resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537405695 });
     expect(unknown).toMatchObject({
       iconKind: 'unknown',
-      menuLabel: '未知端 537405222',
+      menuLabel: '未知端 537405695',
       matchKind: 'unknown',
     });
 

@@ -36,7 +36,10 @@ export type QqClientBuildInferenceRule =
   | 'android-beta-462-step'
   | 'android-release-48-slot'
   | 'ios-near-android-11-slot'
-  | 'desktop-build-40-slot';
+  | 'desktop-build-40-slot'
+  | 'harmony-cross-evidence';
+
+type VersionHint = { version: string; confidence: 'medium' | 'medium-low' };
 
 export type QqClientBuildInference = {
   platform: QqClientPlatform;
@@ -50,14 +53,21 @@ export type QqClientBuildInference = {
   beta?: boolean;
   /** 启发式跨端模板的置信度（精确同平台模板缺省表示高置信）。 */
   confidence?: 'high' | 'medium';
-  inference: {
-    rule: QqClientBuildInferenceRule;
-    anchorId: string;
-    anchorVersion: string;
-    offset: number;
-    channelSlot?: number;
-    label: string;
-  };
+  inference:
+    | {
+        rule: 'harmony-cross-evidence';
+        label: string;
+        /** 只在设备详情中展示，不能用作版本统计或推断锚点。 */
+        versionHint?: VersionHint;
+      }
+    | {
+        rule: Exclude<QqClientBuildInferenceRule, 'harmony-cross-evidence'>;
+        anchorId: string;
+        anchorVersion: string;
+        offset: number;
+        channelSlot?: number;
+        label: string;
+      };
 };
 
 export type QqClientBuildResolution =
@@ -248,6 +258,46 @@ export function mergeQqClientBuildCatalog(
         : remote.updatedAt,
     sources: { ...remote.sources, ...local.sources },
     entries,
+  };
+}
+
+// 限定到有多项证据的编号。相差 11 也见于 iOS 和 Android 灰度版，不能向相邻编号外推。
+const harmonyCandidates = new Map<
+  string,
+  {
+    form: 'phone' | 'pad';
+    confidence: 'high' | 'medium';
+    versionHint?: VersionHint;
+  }
+>([
+  [
+    '537405211',
+    { form: 'phone', confidence: 'high', versionHint: { version: '9.2.90', confidence: 'medium' } },
+  ],
+  [
+    '537405222',
+    {
+      form: 'pad',
+      confidence: 'medium',
+      versionHint: { version: '9.2.90', confidence: 'medium-low' },
+    },
+  ],
+  ['537405563', { form: 'phone', confidence: 'medium' }],
+  ['537405574', { form: 'pad', confidence: 'medium' }],
+]);
+
+function inferHarmonyBuild(key: string): QqClientBuildInference | null {
+  const record = harmonyCandidates.get(key);
+  if (!record) return null;
+  return {
+    platform: 'harmonyos',
+    forms: [record.form],
+    confidence: record.confidence,
+    inference: {
+      rule: 'harmony-cross-evidence',
+      label: '群消息特征和同一账号交替使用的两个编号，与鸿蒙 QQ 手机和平板的规律相符。',
+      ...(record.versionHint ? { versionHint: record.versionHint } : {}),
+    },
   };
 }
 
@@ -479,12 +529,16 @@ export function inferQqClientBuild(
     });
   }
 
-  if (!candidates.length) return null;
+  const harmony = inferHarmonyBuild(key);
+  if (!candidates.length) return harmony;
+  if (harmony) return null;
   const first = candidates[0]!;
   const sameCandidate = (c: QqClientBuildInference) =>
     c.platform === first.platform &&
     c.confidence === first.confidence &&
     c.inference.rule === first.inference.rule &&
+    'offset' in c.inference &&
+    'offset' in first.inference &&
     c.inference.offset === first.inference.offset &&
     c.buildNumber === first.buildNumber &&
     JSON.stringify(c.versions ?? []) === JSON.stringify(first.versions ?? []) &&
@@ -493,7 +547,7 @@ export function inferQqClientBuild(
   return first;
 }
 
-/** 双层查表：优先 L1 实包核验，未命中时再尝试 L2 同批次模板推断。 */
+/** 双层查表：优先 L1 精确记录，未命中时再尝试 L2 同批次或多项证据推断。 */
 export function resolveQqClientBuild(
   id: string | number | bigint | null | undefined,
   catalog: QqClientBuildCatalog = bundledQqClientBuildCatalog,

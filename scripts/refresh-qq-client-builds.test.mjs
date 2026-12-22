@@ -610,3 +610,21 @@ test('iOS App Store Lookup 哨兵解析、去重合并与未匹配版本检测�
     [],
   );
 });
+
+test('公开鸿蒙配置只登记 9.2.71 手机和平板，刷新不会提升候选编号', () => {
+  const catalog = serializeCatalog(importWeqAnchors());
+  for (const [id, form] of [
+    ['537390531', 'phone'],
+    ['537390542', 'pad'],
+  ]) {
+    assert.deepEqual(catalog.entries[id], {
+      platform: 'harmonyos',
+      versions: ['9.2.71'],
+      forms: [form],
+      sources: ['harmony-profiles'],
+    });
+  }
+  assert.match(catalog.sources['harmony-profiles'], /harmony\.ts/);
+  for (const id of [537405211, 537405222, 537405563, 537405574])
+    assert.equal(catalog.entries[id], undefined);
+});

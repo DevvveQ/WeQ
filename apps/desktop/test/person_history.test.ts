@@ -350,6 +350,30 @@ it('单群索引游标不继承全群 rowid 游标，并支持跳过已完成来
   expect(await store.call('cursor', current, 'group')).toEqual({ after: '88' });
 });
 
+it('鸿蒙候选版本不进入名片统计，仅看已确认时只保留精确编号', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-harmony-'));
+  fixture.account.msgDbPath = fixture.root;
+  const ids = [537405211, 537405222, 537405563, 537405574, 537390542];
+  const rows = ids.map((_, i) =>
+    row(i + 1, { time: 1797948142 + i, isSelf: false, card: undefined }),
+  );
+  const bySeq = new Map(
+    ids.map((fromInstId, i) => [String(i + 1), { fromAppId: 1001, fromInstId }]),
+  );
+  fixture.services = {
+    accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
+    msgs: { personHistoryRecent: async () => rows, hiddenNativeMessageIds: () => [] },
+    deviceSources: { lookupBatch: () => bySeq, recentGroupSources: () => [] },
+  } as unknown as AccountServices;
+  const req = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'group' as const };
+  const summary = await historySummary(fixture.services, req, true, false);
+  expect(summary.rows).toMatchObject([{ value: 'HarmonyOS', count: 5, inferred: 4 }]);
+  expect(JSON.stringify(summary.rows)).not.toContain('9.2.90');
+  const confirmed = await historySummary(fixture.services, req, false, true);
+  expect(confirmed.rows).toMatchObject([{ value: 'HarmonyOS', count: 1, inferred: 0 }]);
+  expect(JSON.stringify(confirmed.rows)).toContain('9.2.71');
+});
+
 it('保留手机/平板形态与分发渠道，24 小时内回跳的 L1/L2 小米手机版本输出两台并存线索', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-xiaomi-'));
   fixture.account.msgDbPath = fixture.root;
