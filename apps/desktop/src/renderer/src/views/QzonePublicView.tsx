@@ -38,6 +38,7 @@ import {
 import { useSearchTargetFocus } from '../hooks/useSearchTargetFocus';
 import type { ContentSearchTarget } from '../components/search/types';
 import { client } from '../trpc/client';
+import { isMobileClient } from '../lib/responsiveLayout';
 import { normalizeQzonePublicRefreshCooldown } from '@weq/service/qzone-public-settings';
 import { PageDataCache } from '../lib/pageDataCache';
 import { QqAvatar } from '../components/QqAvatar';
@@ -916,10 +917,13 @@ function PublicFeedDetail({
     comment: PublicCommentView;
     reply?: PublicCommentView;
   } | null>(null);
+  const hasFocusComment = Boolean(focusComment);
   useEffect(() => {
+    // 仅在桌面端或明确点击回复时聚焦，避免移动端打开评论区或取消回复时弹出软键盘。
+    if (!replyTarget && (hasFocusComment || isMobileClient())) return;
     composer.current?.focus();
     if (replyTarget) composer.current?.scrollIntoView({ block: 'nearest' });
-  }, [replyTarget]);
+  }, [replyTarget, hasFocusComment]);
   useEffect(
     () => () => {
       pageRequest.current?.abort();

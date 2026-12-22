@@ -18,6 +18,7 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { QzoneLikesPopover } from './QzoneLikesPopover';
 import { QzoneActionsRow, QzoneCommentToggle } from './QzoneActionsRow';
 import { ConversationDirectoryContext } from '../lib/conversationDirectory';
+import { isMobileClient } from '../lib/responsiveLayout';
 import { chooseBrowserFiles, stageAccountFile } from '../lib/accountFilePicker';
 import { profileLikeSummary } from '../lib/profileInteractionPresentation';
 import { mergeExtrasPages, nextExtrasCursor } from '../lib/profileExtrasPages';
@@ -258,7 +259,8 @@ export function SignatureInteractions({
   const reply = comments.find((comment) => comment.id === selectedReplyId) ?? null;
   const replyId = reply?.id;
   useEffect(() => {
-    if (expanded) composerRef.current?.focus();
+    if (!expanded || (!replyId && isMobileClient())) return;
+    composerRef.current?.focus();
   }, [expanded, replyId]);
   async function reload() {
     try {
