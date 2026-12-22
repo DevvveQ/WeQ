@@ -963,6 +963,7 @@ function mountDbWatch(session: AccountSession): void {
         if (!confirmed?.sameText || row.setEmojiList?.length) groups.add(row.targetGroupCode);
       }
       autoOcrController.observeNewMessages(change);
+      ctx.services?.interactionBadges.observeStoredMessages(change);
       dbEventBus.emit('new', change, confirmedNotices);
       notification.publishTargets(change.file, [
         ...[...c2c].map((conv) => ({ kind: 'c2c' as const, conv })),

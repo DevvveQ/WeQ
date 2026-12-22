@@ -603,3 +603,134 @@ it('持续落库期间合并连续全量互动扫描，空闲后首轮仍保持 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('全量冷却期内收到含互动的新增消息时 250ms 内定向扫描，普通或本人消息不额外读库', async () => {
+  vi.useFakeTimers();
+  const dir = mkdtempSync(join(tmpdir(), 'weq-interaction-stored-scoped-'));
+  const sentAt = Math.floor(Date.now() / 1000);
+  let rows: Awaited<ReturnType<RecentContactDb['recentInteractionWindow']>>['tips'] = [];
+  const recentInteractionWindow = vi.fn<RecentContactDb['recentInteractionWindow']>(
+    async (kind, _since, conversations) => ({
+      latest: new Map(kind === 'group' ? [['10002', 20n]] : [['u_peer', 11n]]),
+      tips:
+        kind === 'group'
+          ? rows.filter((tip) => !conversations || conversations.includes(tip.conv))
+          : [],
+    }),
+  );
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    recentContacts: { recentInteractionWindow, recentInteractionAnchors: async () => new Map() },
+  } as unknown as AccountSession;
+  const badges = new ConversationInteractionBadges(
+    session,
+    join(dir, 'badges.json'),
+    () => true,
+    () => ({
+      getUnreadInfos: async (targets) =>
+        targets.map((target) => ({
+          ...target,
+          peer: `${target.chatType}_${target.uid}`,
+          latestSeq: '20',
+          readSeq: '19',
+        })),
+      onCountsChanged: () => () => {},
+    }),
+  );
+  try {
+    badges.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 触发一轮全量扫描进入 3000ms 冷却期
+    badges.requestScan();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 冷却期内持续落库：普通文本与本人发出的戳一戳/无序号消息不触发定向读库
+    badges.requestScan();
+    badges.observeStoredMessages({
+      c2c: [
+        {
+          targetUid: 'u_peer',
+          msgSeq: 12n,
+          senderUid: 'u_peer',
+          elements: [{ kind: 'text', text: '普通消息' }],
+        },
+        {
+          targetUid: 'u_peer',
+          msgSeq: 0n,
+          senderUid: 'u_self',
+          elements: [{ kind: 'text', text: '本人无序号' }],
+        },
+      ],
+      group: [
+        {
+          targetGroupCode: '10002',
+          msgSeq: 20n,
+          senderUid: 'u_self',
+          elements: [
+            {
+              kind: 'grayTipPoke',
+              detailedId: 1061,
+              grayTipXmlContent: '<qq uid="u_self"/><nor txt="拍了拍"/><qq uid="u_peer"/>',
+            },
+          ],
+        },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+
+    // 冷却期内收到他人戳一戳：250ms 内仅定向扫目标群并立刻生成红点，不等 3000ms 冷却
+    const incomingPoke = [
+      {
+        kind: 'grayTipPoke' as const,
+        detailedId: 1061,
+        grayTipXmlContent: '<qq uid="u_peer"/><nor txt="拍了拍"/><qq uid="u_self"/>',
+      },
+    ];
+    rows = [
+      {
+        conv: '10002',
+        msgId: '9001',
+        seq: 20n,
+        sentAt,
+        senderUid: 'u_peer',
+        elements: incomingPoke,
+      },
+    ] as typeof rows;
+    badges.observeStoredMessages({
+      group: [
+        {
+          targetGroupCode: '10002',
+          msgSeq: 20n,
+          senderUid: 'u_peer',
+          elements: incomingPoke,
+        },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(recentInteractionWindow.mock.calls.map(([kind, , targets]) => [kind, targets])).toEqual([
+      ['group', ['10002']],
+    ]);
+    expect(badges.badgeEvents.map((event) => event.msgId)).toEqual(['9001']);
+    recentInteractionWindow.mockClear();
+
+    // 原计划的全量兜底校准仍在 3000ms 冷却边界触发，未被定向扫描额外推迟
+    await vi.advanceTimersByTimeAsync(2249);
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(recentInteractionWindow.mock.calls.map(([kind, , targets]) => [kind, targets])).toEqual([
+      ['c2c', undefined],
+      ['group', undefined],
+    ]);
+  } finally {
+    badges.dispose();
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
