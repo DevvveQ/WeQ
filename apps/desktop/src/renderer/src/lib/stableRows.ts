@@ -1,5 +1,11 @@
 const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
-type Row = { top: number; height: number; offset: number; animation?: Animation };
+type Row = {
+  top: number;
+  height: number;
+  offset: number;
+  entering?: boolean;
+  animation?: Animation;
+};
 
 function shift(row: Row) {
   return row.offset * (1 - (row.animation?.effect?.getComputedTiming().progress ?? 1));
@@ -25,9 +31,14 @@ export function stabilizeRows(
   let lastScroll = body.scrollTop;
   let target: Element | null = null;
   let pressed = false;
+  let scrollingUntil = 0;
+  let down = false;
 
   function onScroll() {
     if (lastScroll === body.scrollTop) return;
+    down = body.scrollTop > lastScroll;
+    // 滚轮和惯性滚动分多次发事件，只在布局更新时判断是否仍在连续滚动。
+    scrollingUntil = performance.now() + 160;
     lastScroll = body.scrollTop;
     if (!pressed) target = null;
   }
@@ -53,6 +64,9 @@ export function stabilizeRows(
     const max = body.scrollHeight - body.clientHeight;
     // 收起字段时浏览器可能已将 scrollTop 截到新上限，位移仍按收起前的位置算。
     const before = lastScroll > max && body.scrollTop >= max - 1 ? lastScroll : body.scrollTop;
+    // 同一帧内 DOM 可能先于 scroll 事件更新。被收起的内容截断时仍沿用原方向。
+    if (before === body.scrollTop) onScroll();
+    const scrolling = performance.now() < scrollingUntil;
     const origin = body.getBoundingClientRect().top - body.scrollTop;
     const stable = width > 0 && bounds.width === width;
     const animate = stable && motion.matches && typeof body.animate === 'function';
@@ -65,9 +79,12 @@ export function stabilizeRows(
       next.set(field, { top, height: rect.height, offset: 0 });
     }
 
-    let anchor = target && next.has(target) && rows.has(target) ? target : null;
+    let anchor =
+      (pressed || !scrolling) && target && next.has(target) && rows.has(target) ? target : null;
     const bottom = limit > 0 && before >= limit - 1;
     if (!anchor && before > 0 && !bottom) {
+      // 向下滚时保护即将读到的下沿，避免中间插入的行把它推回屏幕外。
+      // 向上滚或静止阅读时保持上沿。行按文档顺序排列。
       for (const [field, row] of rows) {
         if (
           row.top + row.height > before &&
@@ -75,7 +92,7 @@ export function stabilizeRows(
           next.has(field)
         ) {
           anchor = field;
-          break;
+          if (!scrolling || !down) break;
         }
       }
     }
@@ -83,8 +100,10 @@ export function stabilizeRows(
     if (stable) {
       if (anchor) {
         const old = rows.get(anchor)!;
-        body.scrollTop = before + next.get(anchor)!.top - old.top - shift(old);
-      } else if (bottom) body.scrollTop = max;
+        const movement = next.get(anchor)!.top - old.top;
+        const desired = before + movement - (scrolling && !pressed ? 0 : shift(old));
+        if (Math.abs(desired - body.scrollTop) >= 0.5) body.scrollTop = desired;
+      } else if (bottom && body.scrollTop !== max) body.scrollTop = max;
     }
     const scroll = body.scrollTop;
     const end = scroll + body.clientHeight;
@@ -92,7 +111,15 @@ export function stabilizeRows(
     const duration = bounds.height < height ? 160 : 210;
     for (const [field, row] of next) {
       const old = rows.get(field);
-      if (animate && old && Math.abs(old.top - row.top + delta) < 0.5 && field !== anchor) {
+      // 滚动时旧行只随正文走。否则反向滚动会接住上一段尚未结束的位移动画。
+      if (
+        animate &&
+        old &&
+        (!scrolling || old.entering) &&
+        Math.abs(old.top - row.top + delta) < 0.5 &&
+        field !== anchor
+      ) {
+        row.entering = old.entering;
         row.offset = old.offset;
         row.animation = old.animation;
         continue;
@@ -100,7 +127,8 @@ export function stabilizeRows(
       const offset = old ? old.top + shift(old) - row.top + delta : -3;
       old?.animation?.cancel();
       if (!animate || row.top + row.height <= scroll || row.top >= end) continue;
-      if (!old || (field !== anchor && Math.abs(offset) >= 1)) {
+      if (!old || (!scrolling && field !== anchor && Math.abs(offset) >= 1)) {
+        row.entering = !old;
         row.offset = offset;
         row.animation = field.animate(
           old

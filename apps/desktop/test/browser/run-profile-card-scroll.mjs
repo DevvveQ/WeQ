@@ -196,6 +196,7 @@ try {
           });
           assert.equal(animated, reducedMotion === 'no-preference');
           await page.waitForTimeout(240);
+          await checkWheel(page, body);
           const middle = body.locator('.weq-profile-data-row').nth(5);
           await middle.evaluate((row) => row.scrollIntoView({ block: 'center' }));
           await checkPosition(middle, '.weq-contact-card-body');
@@ -255,4 +256,45 @@ async function checkPosition(locator, selector) {
     return worst;
   }, selector);
   assert.ok(drift <= 1, `分批补全或收起资料时，目标移动了 ${drift}px`);
+}
+
+async function checkWheel(page, body) {
+  const bounds = await body.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await body.evaluate((node) => {
+    node.scrollTop = Math.round((node.scrollHeight - node.clientHeight) / 2);
+  });
+  for (const step of [16, 16, 16, -16, -16]) {
+    const start = await body.evaluate((node) => node.scrollTop);
+    await page.mouse.wheel(0, step);
+    const drift = await body.evaluate(
+      async (node, { start, step }) => {
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        for (let i = 0; node.scrollTop === start && i < 30; i++) await frame();
+        if (node.scrollTop !== start + step) throw new Error('未收到完整滚轮输入');
+        const box = node.getBoundingClientRect();
+        const visible = [...node.querySelectorAll('.weq-profile-data-row')].filter((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.height && rect.top >= box.top && rect.bottom <= box.bottom;
+        });
+        if (visible.length < 3) throw new Error(`可见行不足：${visible.length}`);
+        const target = step > 0 ? visible.at(-1) : visible[0];
+        const top = target.getBoundingClientRect().top;
+        const field = document.createElement('div');
+        field.className = 'weq-profile-data-row';
+        field.textContent = '新到的资料';
+        visible[Math.floor(visible.length / 2)].before(field);
+        let worst = 0;
+        for (let i = 0; i < 4; i++) {
+          await frame();
+          worst = Math.max(worst, Math.abs(target.getBoundingClientRect().top - top));
+        }
+        field.remove();
+        await frame();
+        return Math.max(worst, Math.abs(target.getBoundingClientRect().top - top));
+      },
+      { start, step },
+    );
+    assert.ok(drift <= 1, `滚动 ${step}px 途中补全或收起可见字段时，前方的行偏移了 ${drift}px`);
+  }
 }
