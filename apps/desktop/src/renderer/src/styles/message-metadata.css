@@ -144,6 +144,33 @@ html[data-theme='dark'] {
   color: var(--weq-msg-meta-color);
 }
 
+/* ── 窄预览面板（日历/历史、批量确认、名片预览、撤回列表、搜索气泡）预留外侧元数据宽度，避免宽窗口下被裁切 ── */
+:is(
+  .weq-overview-calendar-preview,
+  .weq-message-batch-preview,
+  .weq-private-preview-inline,
+  .weq-deleted-scroll,
+  .weq-ar-tool .weq-recalled,
+  .weq-chatrecords-msg.is-bubble
+) {
+  --weq-msg-meta-max-width: 96px;
+}
+
+html:not([data-weq-layout='single'])
+  :is(
+    .weq-overview-calendar-preview,
+    .weq-message-batch-preview,
+    .weq-private-preview-inline,
+    .weq-deleted-scroll,
+    .weq-ar-tool .weq-recalled,
+    .weq-chatrecords-msg.is-bubble
+  )
+  .message-bubble:has(
+    > .weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side:not(.is-hover-only)
+  ) {
+  max-width: min(75%, calc(100% - 154px));
+}
+
 /* ── 气泡外侧轻元数据列（宽屏置对方右侧／本人左侧；单栏/窄屏落至气泡下沿同行避免裁切） ── */
 .weq-message-provenance.is-side {
   position: relative;

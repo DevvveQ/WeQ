@@ -525,10 +525,11 @@ export function CalendarDayPreview({
       aria-label={history ? '匹配消息预览' : '当天消息预览'}
     >
       <GapMessagesModal
-        key={`${day}:${targetKey}:${senderKey ?? ''}`}
+        key={`${day ?? 'history'}:${targetKey}:${senderKey ?? ''}`}
         preview
         embedded
         independent={Boolean(history || effectiveSender)}
+        showTimeDividers={!effectiveSender}
         initialScrollTop={initialScrollTop}
         onScrollPositionChange={onScrollPositionChange}
         title={target.name || target.conv}

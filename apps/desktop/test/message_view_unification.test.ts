@@ -69,7 +69,7 @@ describe('统一消息视图与元信息契约', () => {
       MESSAGE_META_SURFACE_POLICY.timeline,
     );
     expect(MESSAGE_META_SURFACE_POLICY.independent).toMatchObject({
-      placement: 'heading',
+      placement: 'side',
       time: 'always',
       seq: 'follow',
       roaming: 'follow',
@@ -234,6 +234,30 @@ describe('统一消息视图与元信息契约', () => {
     expect(independentDoc.body.textContent).toContain('seq 99');
     expect(independentDoc.body.textContent).toContain('漫游');
     expect(independentCont).toContain('weq-message-device-icon');
+
+    const independentBubble = wrap(
+      createElement(MessageRow, {
+        message: msg,
+        conversation: direct,
+        user,
+        surface: 'independent',
+        alwaysShowSenderName: true,
+        alwaysShowTime: true,
+        embeddedInItem: true,
+        intentEnabled: false,
+      }),
+    );
+    const bubbleDoc = new DOMParser().parseFromString(independentBubble, 'text/html');
+    expect(bubbleDoc.querySelector('.weq-message-heading .weq-message-provenance')).toBeNull();
+    expect(
+      bubbleDoc.querySelector(
+        '.weq-repeat-content > .weq-message-side > .weq-message-provenance.is-side',
+      ),
+    ).not.toBeNull();
+    expect(bubbleDoc.body.textContent).toContain('seq 99');
+    expect(bubbleDoc.body.textContent).toContain('01:02:03');
+    expect(bubbleDoc.body.textContent).toContain('漫游');
+    expect(independentBubble).toContain('weq-message-device-icon');
   });
 
   it('MessageContextMenu 与 MessageProvenance 读出口统一覆盖', () => {

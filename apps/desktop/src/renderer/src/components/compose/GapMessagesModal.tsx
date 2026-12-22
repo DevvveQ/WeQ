@@ -124,6 +124,7 @@ export function GapMessagesModal({
   actions,
   showSenderProfiles = true,
   independent = !preview,
+  showTimeDividers = !independent,
   deletedIds,
   hiddenIds,
 }: {
@@ -177,6 +178,8 @@ export function GapMessagesModal({
   showSenderProfiles?: boolean;
   /** 仅看某个成员、缺少可靠会话位置等选区逐条展示作者与时间。 */
   independent?: boolean;
+  /** 按时间间隔插入居中日期／时间分割线；默认在非 independent 视图开启。 */
+  showTimeDividers?: boolean;
   deletedIds?: ReadonlySet<string>;
   hiddenIds?: ReadonlySet<string>;
 }): ReactElement {
@@ -666,7 +669,7 @@ export function GapMessagesModal({
                         }}
                       >
                         {selection ? <MessageSelectionMark selected={selected} /> : null}
-                        {!independent ? (
+                        {showTimeDividers ? (
                           <MessageTimeDivider
                             value={message.createdAt}
                             visible={shouldShowMessageTime(
@@ -691,6 +694,7 @@ export function GapMessagesModal({
                           deletedKind={message.deletedKind}
                           recallRevokerName={message.recallRevokerName}
                           grayTipClassName="weq-preview-system-row"
+                          onOpenDeviceDetails={menu.openDeviceDetails}
                           onAvatarClick={preview && showSenderProfiles ? openMember : undefined}
                           textResult={
                             translation ? (

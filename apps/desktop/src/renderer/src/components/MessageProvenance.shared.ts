@@ -56,7 +56,7 @@ export interface MessageMetaSurfacePolicy {
   device: MessageMetaFieldPolicy;
 }
 
-/** 各类消息表面的元信息显示策略单源；非选择器/非系统灰条统一跟随用户设置。 */
+/** 各类消息表面的元信息显示策略单源；全部气泡表面统一置外侧，仅无气泡纯文本、选择器、编辑态与系统灰条置 heading。 */
 export const MESSAGE_META_SURFACE_POLICY: Readonly<
   Record<MessageDisplaySurface, MessageMetaSurfacePolicy>
 > = {
@@ -101,7 +101,7 @@ export const MESSAGE_META_SURFACE_POLICY: Readonly<
     device: 'follow',
   },
   independent: {
-    placement: 'heading',
+    placement: 'side',
     date: 'follow',
     time: 'always',
     seq: 'follow',

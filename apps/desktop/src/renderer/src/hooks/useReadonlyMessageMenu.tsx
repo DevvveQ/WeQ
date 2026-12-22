@@ -6,6 +6,7 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from 'react';
+import type { MessageDetailsTab } from '../components/MessageDetails';
 import { MessageDetails } from '../components/lazyMainPanels';
 import { useMediaSave } from '../components/MediaSaveControls.shared';
 import { useToast } from '../components/Toast.shared';
@@ -62,6 +63,7 @@ export function useReadonlyMessageMenu({
   const [state, setState] = useState<(RecordMenuMessage & { scope: string }) | null>(null);
   const [details, setDetails] = useState<{
     selection: MessageDetailsSelection;
+    initialTab?: MessageDetailsTab;
     scope: string;
   } | null>(null);
   const press = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> }>(
@@ -263,15 +265,27 @@ export function useReadonlyMessageMenu({
       />
     );
   }
+  const openDeviceDetails = useCallback(
+    (message: Message) =>
+      setDetails({
+        selection: { message, cardElements: message.qqElements ?? [] },
+        initialTab: 'device',
+        scope,
+      }),
+    [scope],
+  );
   return {
     rowProps,
     mediaSave,
+    openDeviceDetails,
     menu: (
       <>
         {state?.scope === scope ? showMenu(state) : null}
         {details?.scope === scope && conversation ? (
           <MessageDetails
+            key={`${details.selection.message.id}:${details.initialTab ?? 'body'}`}
             selection={details.selection}
+            initialTab={details.initialTab}
             conversation={conversation}
             user={user ?? undefined}
             target={

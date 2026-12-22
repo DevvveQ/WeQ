@@ -61,6 +61,7 @@ import { isSelfIdentity, selfIdentityValues } from '../../lib/selfIdentity';
 import { MessageSelectionMark } from '../MessageSelectionMark';
 import { MessageTranslationResult } from '../MessageTextResult';
 import { IntentSenseContext } from '../intentSense/context.shared';
+import type { MessageDetailsTab } from '../MessageDetails';
 import { MessageDetails } from '../lazyMainPanels';
 import { pickMessageMetaFields } from '../MessageProvenance.shared';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
@@ -183,7 +184,11 @@ export function ChatRecordsModal({
   const [category, setCategory] = useState<ConversationRecordType | ''>('');
   const { trigger: recordTrigger, cancelPress: cancelRecordPress } = useRecordMenuTrigger();
   const [contextMenu, setContextMenu] = useState<RecordMenuMessage | null>(null);
-  const [details, setDetails] = useState<MessageDetailsSelection | null>(null);
+  const [detailsState, setDetailsState] = useState<{
+    selection: MessageDetailsSelection;
+    initialTab?: MessageDetailsTab;
+  } | null>(null);
+  const details = detailsState?.selection ?? null;
   const [recordBodies, setRecordBodies] = useState<
     ReadonlyMap<string, NonNullable<Message['qqElements']>>
   >(() => new Map());
@@ -1254,6 +1259,15 @@ export function ChatRecordsModal({
                                           alwaysShowDate={!fixed}
                                           deletedKind={message.deletedKind}
                                           recallRevokerName={message.recallRevokerName}
+                                          onOpenDeviceDetails={(row) =>
+                                            setDetailsState({
+                                              selection: {
+                                                message: row,
+                                                cardElements: row.qqElements ?? [],
+                                              },
+                                              initialTab: 'device',
+                                            })
+                                          }
                                           textResult={
                                             translation ? (
                                               <MessageTranslationResult
@@ -1374,15 +1388,16 @@ export function ChatRecordsModal({
             selectionAnchor.current = contextMenu.message.id;
             setSelection((selected) => new Set([...(selected ?? []), contextMenu.message.id]));
           }}
-          onDetails={setDetails}
+          onDetails={(selection) => setDetailsState({ selection })}
           onResolveBody={resolveRecordBody}
           onClose={() => setContextMenu(null)}
         />
       ) : null}
       {details ? (
         <MessageDetails
-          key={details.message.id}
+          key={`${details.message.id}:${detailsState?.initialTab ?? 'body'}`}
           selection={details}
+          initialTab={detailsState?.initialTab}
           conversation={actionConversation}
           user={recordUser}
           target={messageDetailsTarget(accountBinding, actionConversation, details.message)}
@@ -1390,7 +1405,7 @@ export function ChatRecordsModal({
             new Set(selfIdentityValues(recordUser)),
             details.message.senderId,
           )}
-          onClose={() => setDetails(null)}
+          onClose={() => setDetailsState(null)}
         />
       ) : null}
     </div>

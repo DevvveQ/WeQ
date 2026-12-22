@@ -714,7 +714,8 @@ function MessageBubbleBody({
     renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
   const effectiveSurface: MessageDisplaySurface =
     surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
-  const metaPlacement = MESSAGE_META_SURFACE_POLICY[effectiveSurface].placement;
+  const metaPlacement =
+    variant === 'plain' ? 'heading' : MESSAGE_META_SURFACE_POLICY[effectiveSurface].placement;
   const provenancePrecision =
     conversation.generated || message.optimistic ? 'millisecond' : 'second';
   const intentSense = useMessageIntentSense({
