@@ -377,6 +377,22 @@ html[data-theme][data-component-style='liuli']
 
 /* ── 聊天区 ───────────────────────────────────────────────────── */
 
+/* 头像按钮只承载头像本身，不套通用控件的玻璃外框。 */
+html[data-theme][data-component-style='liuli'] body
+  :is(.message-avatar-button, .weq-profile-avatar-button) {
+  --weq-control-bg: transparent;
+  --weq-control-border-width: 0px;
+  --weq-control-shadow: none;
+}
+
+html[data-theme][data-component-style='liuli'] body .weq-profile-avatar-button {
+  --weq-control-radius: 6px;
+}
+
+html[data-theme][data-component-style='liuli'] body .message-avatar-button {
+  --weq-control-radius: 50%;
+}
+
 html[data-theme][data-component-style='liuli'] body :is(.chat-header, .composer, .weq-int-suggest) {
   border-color: var(--weq-liuli-hairline);
   background: var(--weq-bar-surface);
