@@ -1,6 +1,8 @@
 import { createElement } from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MessageMetaDisplayMode } from '@weq/service/client-preferences';
 import { MessageProvenance } from '../src/renderer/src/components/MessageProvenance';
 import {
@@ -69,6 +71,9 @@ describe('消息元信息', () => {
     const seq = document.createElement('div');
     seq.innerHTML = metadata('always', 'off');
     expect(seq.textContent).toBe('seq 42');
+    expect(seq.querySelector('.weq-message-seq button.weq-message-seq-copy')?.textContent).toBe(
+      'seq 42',
+    );
     expect(seq.querySelector('.weq-message-seq .weq-number')?.textContent).toBe('42');
     expect(metadata('always', 'off')).not.toContain('<time');
     expect(metadata('off', 'always')).toContain('01:02:03');
@@ -172,6 +177,46 @@ describe('消息元信息', () => {
       deviceSource: { fromAppId: 3091 },
     });
     expect(bot).toBe('');
+  });
+
+  it('主聊天流设备来源图标传入回调时可点击并阻止冒泡', () => {
+    const reactEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnv = reactEnv.IS_REACT_ACT_ENVIRONMENT;
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const onOpenDeviceDetails = vi.fn();
+    const onParentClick = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(
+          createElement(
+            'div',
+            { onClick: onParentClick },
+            createElement(
+              ShowMessageDeviceContext.Provider,
+              { value: 'always' },
+              createElement(MessageProvenance, {
+                placement: 'side',
+                message: { deviceSource: { fromAppId: 1001, fromInstId: 537391628 } },
+                onOpenDeviceDetails,
+              }),
+            ),
+          ),
+        );
+      });
+      const iconButton = host.querySelector<HTMLButtonElement>('button.weq-message-device-icon');
+      expect(iconButton).not.toBeNull();
+      expect(iconButton?.getAttribute('aria-label')).toContain('Windows QQ');
+      act(() => iconButton?.click());
+      expect(onOpenDeviceDetails).toHaveBeenCalledOnce();
+      expect(onParentClick).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      reactEnv.IS_REACT_ACT_ENVIRONMENT = previousActEnv;
+    }
   });
 });
 

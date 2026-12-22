@@ -1,5 +1,5 @@
 import { CircleHelp, Megaphone, Monitor, Tablet } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import type {
   DeviceSourceForm,
   DeviceSourceIconKind,
@@ -299,11 +299,13 @@ export function MessageDeviceIcon({
   form,
   label,
   inferred,
+  onClick,
 }: {
   kind: DeviceSourceIconKind;
   form?: DeviceSourceForm;
   label: string;
   inferred?: DeviceSourceInferredKind;
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const isPad =
     form === 'pad' &&
@@ -350,9 +352,24 @@ export function MessageDeviceIcon({
       glyph = <CircleHelp size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />;
       break;
   }
+  const className = isPad ? 'weq-message-device-icon is-pad' : 'weq-message-device-icon';
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className={className}
+        data-inferred={inferred || undefined}
+        aria-label={`${label}，查看设备来源`}
+        title={`${label}（点击查看设备来源）`}
+        onClick={onClick}
+      >
+        {glyph}
+      </button>
+    );
+  }
   return (
     <span
-      className={isPad ? 'weq-message-device-icon is-pad' : 'weq-message-device-icon'}
+      className={className}
       data-inferred={inferred || undefined}
       role="img"
       aria-label={label}

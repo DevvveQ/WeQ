@@ -363,7 +363,7 @@ import { animateReactionConfirmation } from '../../components/SetEmojiReactions.
 import type { MessageContextMenuState, MessageDetailsSelection } from './messageContextMenu';
 import { messageCardElements } from './messageContextMenu.shared';
 import { isForceClick, runForceClick } from '../../lib/forceClick';
-import type { MessageRecordEdited } from '../../components/MessageDetails';
+import type { MessageDetailsTab, MessageRecordEdited } from '../../components/MessageDetails';
 import type { MessageRenderer } from './messageRenderers';
 import { filterMentionMembers, mentionText } from './mentions';
 import { canRepeatMessage, repeatTarget } from '../../lib/messageRepeat';
@@ -1477,10 +1477,13 @@ function ChatPaneContent({
     setContextMenu(null);
   };
   const messageDetailsScope = JSON.stringify([user.id, conversation?.id, accountBinding()]);
+  const messageDetailsOpenSeq = useRef(0);
   const [messageDetails, setMessageDetails] = useState<{
     scope: string;
     selection: MessageDetailsSelection;
     target?: Parameters<typeof client.account.messageRecordDetails.query>[0];
+    initialTab?: MessageDetailsTab;
+    openSeq: number;
   } | null>(null);
   // Local "清空聊天记录" hide set (localStorage). Per-message delete no longer
   // touches this — deleted messages stay visible under an overlay; this set
@@ -2101,6 +2104,16 @@ function ChatPaneContent({
   const rowRestore = useStableCallback(onRestoreMessage);
   const rowSwipeReply = useStableCallback(startQuote);
   const rowContext = useStableCallback(openMessageMenu);
+  const rowOpenDeviceDetails = useStableCallback((message: Message) => {
+    openMessageDetails(
+      {
+        message,
+        cardElements: messageCardElements({ message }),
+      },
+      'device',
+    );
+    setContextMenu(null);
+  });
   const quoteSearchMessage = useStableCallback((message: Message) => {
     if (tabActive && !restrictedSource && !readOnly && message.conversationId === conversation?.id)
       startQuote(message);
@@ -6322,13 +6335,19 @@ function ChatPaneContent({
     }
   }
 
-  function openMessageDetails(selection: MessageDetailsSelection) {
+  function openMessageDetails(selection: MessageDetailsSelection, initialTab?: MessageDetailsTab) {
     const binding = accountBinding() ?? recallBinding;
     const target =
       binding?.expectedAccountUin === user.identityValue
         ? messageDetailsTarget(binding, conversation, selection.message)
         : undefined;
-    setMessageDetails({ scope: messageDetailsScope, selection, target });
+    setMessageDetails({
+      scope: messageDetailsScope,
+      selection,
+      target,
+      initialTab,
+      openSeq: ++messageDetailsOpenSeq.current,
+    });
   }
 
   function _requestClearConversationMessages() {
@@ -7335,6 +7354,7 @@ function ChatPaneContent({
                           onStartOutgoing={
                             !sendAvailable || currentPreference.blocked ? undefined : rowStart
                           }
+                          onOpenDeviceDetails={rowOpenDeviceDetails}
                           repeatAction={
                             !selectionMode &&
                             onRepeatMessage &&
@@ -9088,7 +9108,7 @@ function ChatPaneContent({
       ) : null}
       {messageDetails && messageDetails.scope === messageDetailsScope ? (
         <MessageDetails
-          key={messageDetails.selection.message.id}
+          key={`${messageDetails.selection.message.id}:${messageDetails.openSeq}`}
           selection={messageDetails.selection}
           conversation={conversation ?? undefined}
           user={user}
@@ -9098,6 +9118,7 @@ function ChatPaneContent({
             new Set(selfIdentityValues(user)),
             messageDetails.selection.message.senderId,
           )}
+          initialTab={messageDetails.initialTab}
           onClose={() => setMessageDetails(null)}
         />
       ) : null}
