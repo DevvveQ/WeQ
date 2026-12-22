@@ -173,3 +173,49 @@ it('取消手势的菜单兜底到期后解除，期间不抑制下一次轻触'
     target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
   ).toBe(true);
 });
+
+it('菜单弹出后副手指误触、pointerout 或 pointercancel 停顿超过 800ms 仍拦截原手指松手点击', () => {
+  const menu = vi.fn((event: Event) => event.preventDefault());
+  const click = vi.fn();
+  target.addEventListener('contextmenu', menu);
+  target.addEventListener('click', click);
+
+  // 副手指/手掌误触
+  pointer('pointerdown');
+  vi.advanceTimersByTime(460);
+  pointer('pointerdown', { pointerId: 2, isPrimary: false }, document.body);
+  pointer('pointerup');
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  expect(click).not.toHaveBeenCalled();
+
+  // pointerout(!relatedTarget) 后停顿超过 800ms 再抬手
+  pointer('pointerdown');
+  vi.advanceTimersByTime(460);
+  target.dispatchEvent(
+    new PointerEvent('pointerout', {
+      bubbles: true,
+      pointerType: 'touch',
+      pointerId: 1,
+      isPrimary: true,
+      relatedTarget: null,
+    }),
+  );
+  vi.advanceTimersByTime(950);
+  pointer('pointerup');
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  expect(click).not.toHaveBeenCalled();
+
+  // pointercancel 后停顿超过 800ms 仍拦截尾随 click，且下一次主点击正常放行
+  pointer('pointerdown');
+  vi.advanceTimersByTime(460);
+  pointer('pointercancel');
+  vi.advanceTimersByTime(950);
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  expect(click).not.toHaveBeenCalled();
+
+  pointer('pointerdown');
+  pointer('pointerup');
+  target.click();
+  expect(click).toHaveBeenCalledOnce();
+  expect(menu).toHaveBeenCalledTimes(3);
+});

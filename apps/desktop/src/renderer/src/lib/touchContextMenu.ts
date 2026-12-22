@@ -5,6 +5,7 @@ export function installTouchContextMenu(document: Document, selector?: string): 
   let hold: { id: number; target: Element; x: number; y: number } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let synthetic: Event | undefined;
+  let suppressedPointerId: number | null = null;
   let suppressUntil = 0;
   let nativeContextUntil = 0;
   const editable = (target: EventTarget | null) =>
@@ -17,8 +18,11 @@ export function installTouchContextMenu(document: Document, selector?: string): 
     hold = undefined;
   };
   const start = (event: PointerEvent) => {
+    // 菜单已由长按弹出且主手指尚未抬起时，忽略副手指/手掌误触，避免提前解除点击拦截。
+    if (timer === undefined && suppressedPointerId !== null && !event.isPrimary) return;
     cancel();
     suppressUntil = 0;
+    suppressedPointerId = null;
     nativeContextUntil = 0;
     if (event.pointerType !== 'touch' || !(event.target instanceof Element)) return;
     if (selector && !event.target.closest(selector)) return;
@@ -40,6 +44,7 @@ export function installTouchContextMenu(document: Document, selector?: string): 
     timer = setTimeout(() => {
       timer = undefined;
       if (!current.target.isConnected) return cancel();
+      suppressedPointerId = current.id;
       suppressUntil = Number.POSITIVE_INFINITY;
       synthetic = new MouseEvent('contextmenu', {
         bubbles: true,
@@ -64,11 +69,20 @@ export function installTouchContextMenu(document: Document, selector?: string): 
       cancel();
   };
   const end = (event: PointerEvent) => {
-    if (hold?.id !== event.pointerId) return;
-    if (suppressUntil) {
-      event.preventDefault();
-      suppressUntil = Date.now() + 800;
+    const matchesHold = hold?.id === event.pointerId;
+    const matchesSuppressed = suppressedPointerId === event.pointerId;
+    if (!matchesHold && !matchesSuppressed) return;
+    if (event.type === 'pointerup') {
+      if (suppressUntil) {
+        event.preventDefault();
+        suppressUntil = Date.now() + 800;
+      }
+      suppressedPointerId = null;
+      cancel();
+      return;
     }
+    // 菜单已弹出后，WebView 可能因浮层挂载派发 pointercancel/lostpointercapture；
+    // 保留拦截直到真正抬手或下一次主按下，避免停顿超过 800ms 后松手穿透成点击。
     cancel();
   };
   const context = (event: MouseEvent) => {
@@ -91,19 +105,25 @@ export function installTouchContextMenu(document: Document, selector?: string): 
     if (Date.now() >= suppressUntil) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (suppressedPointerId !== null && !hold) {
+      suppressedPointerId = null;
+      suppressUntil = Date.now() + 800;
+    }
   };
   const selection = (event: Event) => {
     if (hold && !editable(event.target)) event.preventDefault();
   };
   const interrupt = () => {
     cancel();
+    suppressedPointerId = null;
     if (suppressUntil) suppressUntil = Date.now() + 800;
   };
   const scroll = () => {
     if (timer !== undefined) cancel();
   };
   const leave = (event: PointerEvent) => {
-    if (!event.relatedTarget) interrupt();
+    // 浮层弹出在手指下方时 WebKit/Chromium 可能派发 pointerout(!relatedTarget)，不能降级已开启菜单的点击拦截。
+    if (!event.relatedTarget && timer !== undefined) cancel();
   };
   if (!selector) document.documentElement.classList.add('weq-touch-context-menu');
   document.addEventListener('pointerdown', start, true);

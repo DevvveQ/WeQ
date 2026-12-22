@@ -7,21 +7,39 @@ const eventSurfaces = new WeakMap<Event, HTMLElement | undefined>();
 function consumeOutsidePress(document: Document, event: PointerEvent) {
   event.preventDefault();
   event.stopImmediatePropagation();
+  const pointerId = event.pointerId;
+  const hadPrimary = event.isPrimary;
+  let timer: number | undefined;
+  const scheduleCleanup = () => {
+    if (timer !== undefined) return;
+    timer = document.defaultView?.setTimeout(cleanup, 1000);
+  };
   // 关闭时卡片可能立刻卸载，后续 click 不能落到背后的导航或危险按钮上。
   const consumeClick = (click: MouseEvent) => {
     click.preventDefault();
     click.stopImmediatePropagation();
     cleanup();
   };
+  const onPointerEnd = (end: PointerEvent) => {
+    if (end.pointerId === pointerId) scheduleCleanup();
+  };
+  const onNextPointerDown = (next: PointerEvent) => {
+    // 忽略同一次主按压期间的副手指/手掌误触，避免提前解除原始手指的 click 拦截。
+    if (hadPrimary && !next.isPrimary && next.pointerId !== pointerId) return;
+    cleanup();
+  };
   const cleanup = () => {
     document.removeEventListener('click', consumeClick, true);
-    document.removeEventListener('pointerdown', cleanup, true);
-    document.defaultView?.clearTimeout(timer);
+    document.removeEventListener('pointerup', onPointerEnd, true);
+    document.removeEventListener('pointercancel', onPointerEnd, true);
+    document.removeEventListener('pointerdown', onNextPointerDown, true);
+    if (timer !== undefined) document.defaultView?.clearTimeout(timer);
   };
-  const timer = document.defaultView?.setTimeout(cleanup, 1000);
   document.addEventListener('click', consumeClick, true);
-  // WebKit 可能因 preventDefault 取消尾随 click；新的按下不属于上次手势。
-  document.addEventListener('pointerdown', cleanup, true);
+  document.addEventListener('pointerup', onPointerEnd, true);
+  document.addEventListener('pointercancel', onPointerEnd, true);
+  // WebKit 可能因 preventDefault 取消尾随 click；新的主按下不属于上次手势。
+  document.addEventListener('pointerdown', onNextPointerDown, true);
 }
 
 export function useSurfaceOutside(

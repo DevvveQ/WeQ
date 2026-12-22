@@ -337,3 +337,65 @@ it('侧栏添加菜单不受外部默认行为及冒泡拦截影响', async () =
   press(host);
   expect(host.querySelector('.sidebar-add-menu')).toBeNull();
 });
+
+it('关闭菜单的外部按压忽略副手指误触且抬手前超时不放行尾随点击', () => {
+  vi.useFakeTimers();
+  try {
+    const onClose = vi.fn();
+    const underlyingClick = vi.fn();
+    const host = mount(
+      h(MessageContextMenu, {
+        state: { x: 10, y: 10, message: createTemplateDemoData().messages[0]! },
+        onClose,
+        onCopy: vi.fn(),
+        onSetReaction: vi.fn(),
+        reactionCatalog: DEFAULT_REACTIONS,
+      }),
+    );
+    const button = document.createElement('button');
+    button.addEventListener('click', underlyingClick);
+    host.append(button);
+    act(() =>
+      button.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          pointerId: 1,
+          isPrimary: true,
+          pointerType: 'touch',
+        }),
+      ),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+    act(() => {
+      button.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          pointerId: 2,
+          isPrimary: false,
+          pointerType: 'touch',
+        }),
+      );
+    });
+    vi.advanceTimersByTime(1500);
+    act(() => {
+      button.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          pointerId: 1,
+          isPrimary: true,
+          pointerType: 'touch',
+        }),
+      );
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(underlyingClick).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
