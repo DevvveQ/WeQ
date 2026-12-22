@@ -10,6 +10,10 @@ import {
   resolveFoldSelectionState,
 } from '../src/renderer/src/im-template/template/grayTipFold';
 import {
+  isSameMessageCalendarDay,
+  shouldShowMessageTime,
+} from '../src/renderer/src/im-template/template/messageTime.shared';
+import {
   GROUP_CLASSROOM_ENDED,
   GROUP_VIDEO_ENDED,
   GROUP_VOICE_ENDED,
@@ -783,5 +787,70 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
       ...buildGrayTipFoldProjection(badges, { enabled: true, threshold: 2 }).groups.values(),
     ][0]!;
     expect(gBadge.summary.text).toBe('2 条「畅聊之火」互动标识');
+  });
+
+  it('跨时间分割线继续折叠，但在北京时间跨自然日或时间缺失时断开', () => {
+    const dayBreak = (previous: Message, message: Message) =>
+      !isSameMessageCalendarDay(previous.createdAt, message.createdAt);
+
+    // 2026-12-22 18:59（4 条）→ 19:17（4 条）→ 20:33（1 条），相邻段间隔 ≥ 5 分钟但仍属同日
+    const sameDayTimes = [
+      '2026-12-22T10:59:12.000Z',
+      '2026-12-22T10:59:13.000Z',
+      '2026-12-22T11:00:58.000Z',
+      '2026-12-22T11:00:59.000Z',
+      '2026-12-22T11:17:54.000Z',
+      '2026-12-22T11:17:54.000Z',
+      '2026-12-22T11:17:58.000Z',
+      '2026-12-22T11:18:41.000Z',
+      '2026-12-22T12:33:38.000Z',
+    ];
+    expect(shouldShowMessageTime(sameDayTimes[3]!, sameDayTimes[4]!)).toBe(true);
+    expect(shouldShowMessageTime(sameDayTimes[7]!, sameDayTimes[8]!)).toBe(true);
+    const sameDay = sameDayTimes.map((createdAt, idx) =>
+      reactionEv(`sd${idx + 1}`, {
+        targetSeq: '100',
+        operatorUid: 'u_alice',
+        emojiCode: '128077',
+        eventTime: Math.floor(Date.parse(createdAt) / 1000),
+      }),
+    );
+    sameDay.forEach((msg, idx) => {
+      msg.createdAt = sameDayTimes[idx]!;
+    });
+    const pSameDay = buildGrayTipFoldProjection(sameDay, {
+      enabled: true,
+      threshold: 5,
+      conversation: groupConv,
+      user: selfUser,
+      breakBefore: dayBreak,
+    });
+    expect(pSameDay.groups.size).toBe(1);
+    const merged = pSameDay.groups.get('fold:sd1')!;
+    expect(merged.members).toHaveLength(9);
+    expect(merged.summary.timeSpan?.label).toBe('18:59–20:33');
+
+    // 北京时间跨零点（23:59 → 次日 00:01）：虽不足 5 分钟，仍必须断开
+    const beforeMidnight = '2026-12-22T15:59:00.000Z';
+    const afterMidnight = '2026-12-22T16:01:00.000Z';
+    expect(shouldShowMessageTime(beforeMidnight, afterMidnight)).toBe(false);
+    expect(isSameMessageCalendarDay(beforeMidnight, afterMidnight)).toBe(false);
+    const crossDay = [
+      baseMsg('cd1', { emptyKind: 'syncPlaceholder', createdAt: '2026-12-22T15:58:00.000Z' }),
+      baseMsg('cd2', { emptyKind: 'syncPlaceholder', createdAt: beforeMidnight }),
+      baseMsg('cd3', { emptyKind: 'syncPlaceholder', createdAt: afterMidnight }),
+      baseMsg('cd4', { emptyKind: 'syncPlaceholder', createdAt: '2026-12-22T16:02:00.000Z' }),
+    ];
+    const pCrossDay = buildGrayTipFoldProjection(crossDay, {
+      enabled: true,
+      threshold: 2,
+      breakBefore: dayBreak,
+    });
+    expect(pCrossDay.groups.size).toBe(2);
+    expect(pCrossDay.groups.get('fold:cd1')?.memberIds).toEqual(['cd1', 'cd2']);
+    expect(pCrossDay.groups.get('fold:cd3')?.memberIds).toEqual(['cd3', 'cd4']);
+
+    expect(isSameMessageCalendarDay(undefined, afterMidnight)).toBe(false);
+    expect(isSameMessageCalendarDay('invalid', afterMidnight)).toBe(false);
   });
 });

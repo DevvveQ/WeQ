@@ -417,7 +417,7 @@ import '../../styles/new-message-preview.css';
 import '../../styles/conversation-loading.css';
 import type { ConversationReadingPosition } from '../../lib/conversationReadingPosition';
 import { MessageTimeDivider } from './messageTime';
-import { shouldShowMessageTime } from './messageTime.shared';
+import { isSameMessageCalendarDay, shouldShowMessageTime } from './messageTime.shared';
 import { MessageGapDivider, MessageLoadFailure } from './messageGap';
 import { indexEmptySequences, isSeqBetween, messageGapCount } from './messageGap.shared';
 import { defaultConversationPreference } from './preferences';
@@ -1897,7 +1897,7 @@ function ChatPaneContent({
         breakBefore: (previous, message) =>
           timelineGaps.has(message.id) ||
           message.id === unreadBoundaryId ||
-          shouldShowMessageTime(previous.createdAt, message.createdAt),
+          !isSameMessageCalendarDay(previous.createdAt, message.createdAt),
       }),
     [
       visibleMessages,
