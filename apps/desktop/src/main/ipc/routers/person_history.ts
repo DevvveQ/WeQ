@@ -5,7 +5,7 @@ import { manageHistoryTask } from '../../person_history_tasks';
 import type { AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
 import { c2cMsgToWire, groupMsgToWire } from '../serde';
-import { withMessageBubbles } from '../message_bubbles';
+import { finalizeMessageWires } from '../message_wire_enrichment';
 import { exportAccountBindingInput } from './export_save';
 
 const base = exportAccountBindingInput.required().extend({ target: historyTargetInput });
@@ -102,7 +102,7 @@ export function personHistoryRouter(
         });
         return {
           mode: 'qq' as const,
-          items: withMessageBubbles(items, services.dressInstall),
+          items: finalizeMessageWires(services, kind, conv, items),
           deletedIds: services.msgs.getDeletedMsgIds(kind, conv),
           hiddenIds,
           hasMore: points.length > 50,
