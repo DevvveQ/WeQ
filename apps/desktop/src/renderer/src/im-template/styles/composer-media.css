@@ -2741,7 +2741,7 @@ html[data-theme='dark'] .redpacket-step {
 
 .voice-recording-bubble {
   position: fixed;
-  z-index: 3600;
+  z-index: 950;
   top: 0;
   left: 0;
   transform: translate3d(

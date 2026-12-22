@@ -223,7 +223,7 @@ function OpenOverlayLayer({
         presentation !== 'modal' && 'weq-nonmodal-layer',
         presentation === 'panel' && 'weq-centered-panel',
         presentation === 'popover' && 'is-popover',
-        placement.position && 'is-anchored-popover',
+        placement.anchored && 'is-anchored-popover',
       )}
       role={role}
       data-weq-surface-motion={fade && !profileCard ? 'enter' : undefined}

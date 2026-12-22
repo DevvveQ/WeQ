@@ -42,6 +42,7 @@ export function useOverlayAnchor(
   if (source.current?.element && source.current.element.ownerDocument !== document)
     source.current = null;
   const anchor = source.current;
+  const anchored = active && enabled && Boolean(anchor);
   const [position, setPosition] = useState<CSSProperties>();
   useLayoutEffect(() => {
     const layer = ref.current;
@@ -138,5 +139,5 @@ export function useOverlayAnchor(
     const control = event.target.closest<HTMLElement>('button, a, input, [role="button"]');
     if (control) trigger.current = { element: control, rect: control.getBoundingClientRect() };
   };
-  return { trigger, capture, position, anchor };
+  return { trigger, capture, position, anchor, anchored };
 }

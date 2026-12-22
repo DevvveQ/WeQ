@@ -4154,18 +4154,6 @@ html[data-theme='dark'] .weq-filerow-name {
  * 整体资源分析弹窗
  * ════════════════════════════════════════════════════════════════════════ */
 
-.weq-ra-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 28px;
-  background: rgba(10, 14, 20, 0.5);
-  backdrop-filter: blur(3px);
-}
-
 .weq-ra-dialog {
   display: flex;
   flex-direction: column;

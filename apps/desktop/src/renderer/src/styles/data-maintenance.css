@@ -61,7 +61,6 @@
 @media (prefers-reduced-motion: reduce) {
   .weq-maintenance-dialog.weq-anim-pop,
   .weq-dialog-layer:has(> .weq-maintenance-dialog),
-  .weq-ra-layer.weq-anim-fade,
   .weq-ra-dialog.weq-anim-pop {
     animation: none;
   }
