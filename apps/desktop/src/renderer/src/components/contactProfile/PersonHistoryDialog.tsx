@@ -18,6 +18,7 @@ import {
 } from '../../lib/calendarNavigation';
 import { client } from '../../trpc/client';
 import { Modal } from '../Dialog';
+import { AutoPageSentinel } from '../AutoPageSentinel';
 import { FormSelect } from '../FormSelect';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { MessageDeviceIcon } from '../MessageDeviceIcon';
@@ -346,16 +347,7 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
               }}
             />
           )}
-          <div
-            ref={scroll}
-            className="weq-history-scroll"
-            data-privacy-sensitive
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              if (el.scrollHeight - el.scrollTop - el.clientHeight < 120 && more)
-                setSize((s) => ({ ...s, [tab]: s[tab] + 50 }));
-            }}
-          >
+          <div ref={scroll} className="weq-history-scroll" data-privacy-sensitive>
             {!data && !query.isError ? <LoadingIndicator /> : null}
             {!names && data ? (
               <small>只统计能识别客户端的消息。同一台设备升级后可能出现多个版本。</small>
@@ -410,15 +402,14 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
                 </ContactSection>
               );
             })}
-            {more ? (
-              <button
-                className={actionClass}
-                type="button"
-                onClick={() => setSize({ ...size, [tab]: size[tab] + 50 })}
-              >
-                加载更多
-              </button>
-            ) : null}
+            <AutoPageSentinel
+              active={active}
+              root={scroll}
+              hasMore={more}
+              loading={false}
+              resetKey={`${tab}:${size[tab]}`}
+              onLoad={() => setSize((s) => ({ ...s, [tab]: s[tab] + 50 }))}
+            />
           </div>
         </div>
         {filter ? (
@@ -553,7 +544,9 @@ function Periods({
   jump,
   revision,
 }: Selection & { jump: (p: HistoryPoint) => void; revision: number }) {
+  const active = useTabActive();
   const query = useInfiniteQuery({
+    enabled: active,
     ...queryOptions,
     queryKey: ['person-history-periods', binding, target, filter, revision],
     keepPreviousData: true,
@@ -569,16 +562,14 @@ function Periods({
         .map((row) => (
           <Dates key={`${row.first.conv}:${row.first.id}`} row={row} jump={jump} />
         ))}
-      {query.hasNextPage ? (
-        <button
-          type="button"
-          className={actionClass}
-          disabled={query.isFetching}
-          onClick={() => void query.fetchNextPage()}
-        >
-          更多时段
-        </button>
-      ) : null}
+      <AutoPageSentinel
+        hasMore={!!query.hasNextPage}
+        loading={query.isFetchingNextPage}
+        active={!query.isFetching && !query.isPreviousData && active}
+        error={query.isError}
+        resetKey={query.data?.pages.at(-1)?.nextOffset ?? 0}
+        onLoad={() => void query.fetchNextPage()}
+      />
       {query.isError ? (
         <ContactInlineError message="读取时段失败" onRetry={() => void query.refetch()} />
       ) : null}
