@@ -1,6 +1,6 @@
 name: Docs
 
-# 文档站的构建与部署在 `weq-devs/WeqDocs` 自己的 CI 里，不在这个仓库。
+# 文档站的构建与部署在 `DevvveQ/WeqDocs` 自己的 CI 里，不在这个仓库。
 #
 # 这里只做两件事：
 #   1. **确认 submodule 指针指向的是已推送的提交** —— 忘记推 docs 仓就提交指针，

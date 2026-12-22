@@ -1,6 +1,6 @@
 # 官方公告维护
 
-正式版本由 `weq-devs/WeQ` 的发版工作流自动发布公告。手动发布、修订、撤回只由官方仓库的维护者或管理员执行；两种方式均使用项目发布签名密钥，客户端没有发布入口。
+正式版本由 `DevvveQ/WeQ` 的发版工作流自动发布公告。手动发布、修订、撤回只由官方仓库的维护者或管理员执行；两种方式均使用项目发布签名密钥，客户端没有发布入口。
 
 ## 正式版自动公告
 
@@ -24,7 +24,7 @@ node scripts/publish-announcements.mjs publish /path/to/announcements.json
   {
     "id": "maintenance-example",
     "title": "服务维护通知",
-    "body": "维护期间可继续浏览本地记录。\n\n[查看项目说明](https://weq-devs.github.io/WeqDocs/guide/)",
+    "body": "维护期间可继续浏览本地记录。\n\n[查看项目说明](https://devvveq.github.io/WeqDocs/guide/)",
     "publishedAt": "2026-11-18T16:00:00Z",
     "level": "important",
     "remindUntil": "2026-11-19T16:00:00Z",
@@ -40,4 +40,4 @@ node scripts/publish-announcements.mjs publish /path/to/announcements.json
 
 `check` 只做本地校验。`publish` 先核已登录 `gh` 在官方仓库的角色（`MAINTAIN` 或 `ADMIN`），再使用现有 `WEQ_RELEASE_SIGNING_KEY`。未设置该变量时，macOS 读取 `~/Library/Application Support/WeQ-release/release-metadata-ed25519.pem`。脚本只更新 `weq-update-feed` 下的 `announcements-v1.json`，读回验签才报成功。一次只运行一个发布进程。
 
-替换前的签名文件保存在 `WEQ_ANNOUNCEMENT_BACKUP_DIR`，默认为 `~/Library/Application Support/WeQ-release/announcements`。如果脚本确认线上文件因替换失败而缺失，使用报告的备份路径执行 `gh release upload weq-update-feed /path/to/announcements-v1.json --repo weq-devs/WeQ` 恢复，再重新发布；线上文件仍在时不用旧修订覆盖。已运行的客户端每 15 分钟检查一次，也可在公告页手动刷新。
+替换前的签名文件保存在 `WEQ_ANNOUNCEMENT_BACKUP_DIR`，默认为 `~/Library/Application Support/WeQ-release/announcements`。如果脚本确认线上文件因替换失败而缺失，使用报告的备份路径执行 `gh release upload weq-update-feed /path/to/announcements-v1.json --repo DevvveQ/WeQ` 恢复，再重新发布；线上文件仍在时不用旧修订覆盖。已运行的客户端每 15 分钟检查一次，也可在公告页手动刷新。

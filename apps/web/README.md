@@ -19,7 +19,7 @@
 
 推荐 **Node.js 24 LTS** 的 `24.22.3` 或更新补丁版（不内置）。正在使用 Node.js 22 的部署，使用 **`22.23.5` 或更新的 22.x** 即可，无需切换主版本。
 
-从 [Releases](https://github.com/weq-devs/WeQ/releases) 下载与运行机器匹配的压缩包，解压后：
+从 [Releases](https://github.com/DevvveQ/WeQ/releases) 下载与运行机器匹配的压缩包，解压后：
 
 > 每个平台一个包，请按运行机器选择：
 > - Windows x64 → `weq-web-<版本>-win32-x64.tar.gz`
@@ -54,7 +54,7 @@
 
 每个压缩包只包含自己平台的原生模块（`native/`），因此不要跨平台解压使用。
 
-装扮离线索引由 [dress-resources](https://github.com/weq-devs/dress-resources) 独立分发，压缩包不携带三份 `.dat`。
+装扮离线索引由 [dress-resources](https://github.com/DevvveQ/dress-resources) 独立分发，压缩包不携带三份 `.dat`。
 首次需要未缓存的气泡、字体或挂件时，由 Web 服务宿主按固定清单自动获取对应类别；任务列表显示进度和失败重试，
 连接同一宿主的浏览器和 Remote 共用缓存，不在各客户端重复下载完整索引。已下载素材直接复用；
 QQ 在线协议补全不等待索引下载，完全断网时只能使用本机已有素材。详见[表情与装扮资源](../../docs/guide/emoji-resources.md)。

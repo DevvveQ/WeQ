@@ -2,7 +2,7 @@
 /**
  * 把主仓的 QQ 版本清单同步进文档目录。
  *
- * 文档站是独立仓库（`weq-devs/WeQDocs`），读不到主仓的 `versions/`。主仓里
+ * 文档站是独立仓库（`DevvveQ/WeQDocs`），读不到主仓的 `versions/`。主仓里
  * `docs/versions/` 通过这个脚本生成，并被 `.gitignore` 排除 —— 权威数据仍然只有
  * 主仓 `versions/*.json` 一份，这里只是构建期的副本。
  *

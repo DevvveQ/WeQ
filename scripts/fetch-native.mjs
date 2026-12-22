@@ -4,7 +4,7 @@ import * as timeFormat from '../packages/time/src/index.mjs';
  * 拉取 / 校验 nt_helper 原生产物（5 个平台的 `nt_helper.node` 与权限助手）。
  *
  * 这两类文件**不再入库**：仓库里只留加载器与布局约定，二进制由 native 私仓
- * `weq-devs/nt_helper` 构建后发布到公开仓 `weq-devs/nt_helper_release`，这里按需取回。
+ * `DevvveQ/nt_helper` 构建后发布到公开仓 `DevvveQ/nt_helper_release`，这里按需取回。
  *
  * 为什么仍须配套：装扮资源 `.dat` 的 AES key 由构建 commit 派生
  * （nt_helper 的 `build.rs`，CI 将源码 commit 作为 `DRESS_KEY_SEED`）并烘焙进 `.node`，
@@ -46,7 +46,7 @@ import * as timeFormat from '../packages/time/src/index.mjs';
  *   pnpm native:fetch --dry-run            # 只打印将要写入的文件
  *
  * 环境变量：
- *   NT_HELPER_RELEASE_REPO      发布仓，默认 weq-devs/nt_helper_release
+ *   NT_HELPER_RELEASE_REPO      发布仓，默认 DevvveQ/nt_helper_release
  *   NT_HELPER_RELEASE_BASE_URL  下载前缀（镜像 / 代理），默认 GitHub Releases
  *   NT_HELPER_REQUIRE_MANIFEST_SIG  默认远程和本地均须验签。设为 0 可读取显式本地夹具或已固定清单哈希的旧版本。
  *   NT_HELPER_VERSION           钉死 tag（等价于 --version；CI 里临时试构建用）

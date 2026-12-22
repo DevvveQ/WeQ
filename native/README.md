@@ -4,7 +4,7 @@
 
 | 路径 | 是否入库 | 从哪来 | 怎么更新 |
 | --- | --- | --- | --- |
-| `<platform>/<arch>/nt_helper.node` | **不入库** | 私仓 `weq-devs/nt_helper`（Rust/napi-rs）构建后发布到公开仓 [`weq-devs/nt_helper_release`](https://github.com/weq-devs/nt_helper_release) | `pnpm native:fetch`（默认只取 native）/ release 流水线打包前自动取 |
+| `<platform>/<arch>/nt_helper.node` | **不入库** | 私仓 `DevvveQ/nt_helper`（Rust/napi-rs）构建后发布到公开仓 [`DevvveQ/nt_helper_release`](https://github.com/DevvveQ/nt_helper_release) | `pnpm native:fetch`（默认只取 native）/ release 流水线打包前自动取 |
 | `<platform>/<arch>/weq-authorization-helper[.exe]` | **不入库** | 同一私有 native 仓构建，沿用 native release 清单分发 | 清单包含助手时由 `pnpm native:fetch` 获取；桌面 release 强制校验，Web 包排除 |
 | `pinned.json` | 入库 | 已验证 native release 的版本锚 | 对同一明确 tag 验证后使用 `--write-pin` 更新 |
 | `.installed.json` | **不入库** | fetch 脚本记录本机安装的 tag 与资产校验信息 | fetch 自动维护 |
