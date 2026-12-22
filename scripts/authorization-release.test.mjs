@@ -215,7 +215,11 @@ test('桌面五个平台强制助手，Web 不取助手，打包前后均有门�
   );
   assert.match(
     await readFile(join(root, 'apps/desktop/electron-builder.yml'), 'utf8'),
-    /afterSign: ..\/..\/scripts\/verify-desktop-authorization.mjs/,
+    /afterSign: \.\/build\/hooks\/after-sign\.mjs/,
+  );
+  assert.match(
+    await readFile(join(root, 'apps/desktop/build/hooks/after-sign.mjs'), 'utf8'),
+    /verify-desktop-authorization\.mjs/,
   );
   assert.match(
     await readFile(join(root, 'scripts/verify-desktop-authorization.mjs'), 'utf8'),
