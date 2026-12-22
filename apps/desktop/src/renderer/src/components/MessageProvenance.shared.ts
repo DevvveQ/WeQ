@@ -249,6 +249,92 @@ export function showsRoamingSource(message: MessageProvenanceSource) {
   );
 }
 
+export type SideMetaLayoutMode = 'inline' | 'stacked' | 'below';
+
+export interface SideMetaItemSize {
+  width: number;
+  height: number;
+}
+
+export interface SideMetaLayoutResult {
+  mode: SideMetaLayoutMode;
+  stackedWidth?: number;
+}
+
+/**
+ * 单栏消息侧边元信息排布决策：
+ * 1. 优先单行横排（inline），要求宽度放得下且不高于消息正文；
+ * 2. 其次允许按行竖叠（stacked），同样要求总高度不超过消息正文；
+ * 3. 否则落到气泡下方（below），避免撑高消息行或横向裁切。
+ */
+export function chooseSideMetaLayout({
+  availableWidth,
+  messageHeight,
+  items,
+  actionWidth = 0,
+  actionHeight = 0,
+  actionGap = 6,
+  metaGapX = 6,
+  metaGapY = 2,
+  bottomInset = 2,
+}: {
+  availableWidth: number;
+  messageHeight: number;
+  items: readonly SideMetaItemSize[];
+  actionWidth?: number;
+  actionHeight?: number;
+  actionGap?: number;
+  metaGapX?: number;
+  metaGapY?: number;
+  bottomInset?: number;
+}): SideMetaLayoutResult {
+  const epsilon = 0.5;
+  if (items.length === 0) return { mode: 'inline' };
+  const reservedActionWidth = actionWidth > 0 ? actionWidth + actionGap : 0;
+  const maxMetaWidth = availableWidth - reservedActionWidth;
+  if (maxMetaWidth <= 0) return { mode: 'below' };
+  if (actionHeight > messageHeight + epsilon) return { mode: 'below' };
+
+  const maxMetaHeight = messageHeight - bottomInset + epsilon;
+  const totalInlineWidth =
+    items.reduce((sum, item) => sum + item.width, 0) + metaGapX * (items.length - 1);
+  const inlineHeight = items.reduce((max, item) => Math.max(max, item.height), 0);
+
+  if (totalInlineWidth <= maxMetaWidth + epsilon && inlineHeight <= maxMetaHeight) {
+    return { mode: 'inline' };
+  }
+
+  let lineCount = 0;
+  let lineWidth = 0;
+  let lineHeight = 0;
+  let maxLineWidth = 0;
+  let totalHeight = 0;
+  for (const item of items) {
+    if (item.width > maxMetaWidth + epsilon) return { mode: 'below' };
+    if (lineCount === 0) {
+      lineCount = 1;
+      lineWidth = item.width;
+      lineHeight = item.height;
+    } else if (lineWidth + metaGapX + item.width <= maxMetaWidth + epsilon) {
+      lineWidth += metaGapX + item.width;
+      lineHeight = Math.max(lineHeight, item.height);
+    } else {
+      maxLineWidth = Math.max(maxLineWidth, lineWidth);
+      totalHeight += lineHeight + metaGapY;
+      lineCount += 1;
+      lineWidth = item.width;
+      lineHeight = item.height;
+    }
+  }
+  maxLineWidth = Math.max(maxLineWidth, lineWidth);
+  totalHeight += lineHeight;
+
+  if (totalHeight <= maxMetaHeight) {
+    return { mode: 'stacked', stackedWidth: Math.ceil(maxLineWidth + 0.5) };
+  }
+  return { mode: 'below' };
+}
+
 /** 唯一设备来源解析入口，供 MessageProvenance 与 MessageContextMenu 共用。 */
 export function resolveMessageDeviceView(
   message: Pick<

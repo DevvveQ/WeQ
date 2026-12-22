@@ -11,6 +11,7 @@ import {
   ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
+  chooseSideMetaLayout,
   messageLocatorText,
 } from '../src/renderer/src/components/MessageProvenance.shared';
 import type { Conversation } from '../src/renderer/src/im-template/template/types';
@@ -406,6 +407,105 @@ describe('消息元信息', () => {
       writeText.mockRestore();
       reactEnv.IS_REACT_ACT_ENVIRONMENT = previousActEnv;
     }
+  });
+
+  it('单栏侧边元信息排布优先横排、允许不超消息高度的竖叠，否则落到下方', () => {
+    const icon = { width: 16, height: 16 };
+    const time = { width: 48, height: 14 };
+    const seq = { width: 46, height: 14 };
+    const roaming = { width: 22, height: 14 };
+
+    // 短气泡有充足宽度：单行横排
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 120,
+        messageHeight: 39,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'inline' });
+
+    // 中等气泡放不下横排（70px）但放得下两行竖叠（48px，32+2=34px <= 39px）
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 56,
+        messageHeight: 39,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'stacked', stackedWidth: 49 });
+
+    // 长气泡宽度不足以容纳最宽单项：落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 40,
+        messageHeight: 39,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 单行气泡 + 3 项需折成 3 行（48+2=50px > 39px）：不得撑高气泡，落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 60,
+        messageHeight: 39,
+        items: [icon, seq, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 图片等高气泡（124px）+ 4 项竖叠仍远小于消息高度：保留在侧边
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 60,
+        messageHeight: 124,
+        items: [icon, roaming, seq, time],
+      }),
+    ).toEqual({ mode: 'stacked', stackedWidth: 49 });
+
+    // 极矮气泡（24px）放不下竖叠（34px）且宽度不足横排：落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 56,
+        messageHeight: 24,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 极矮气泡（16px）连底部 2px 留白后都会超出：即便够宽也落到下方
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 120,
+        messageHeight: 16,
+        items: [icon, time],
+      }),
+    ).toEqual({ mode: 'below' });
+
+    // 预留 +1 按钮宽度与高度：总宽足够时保持横排，不够时自动降级
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 110,
+        messageHeight: 39,
+        items: [icon, time],
+        actionWidth: 30,
+        actionHeight: 22,
+      }),
+    ).toEqual({ mode: 'inline' });
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 92,
+        messageHeight: 39,
+        items: [icon, time],
+        actionWidth: 30,
+        actionHeight: 22,
+      }),
+    ).toEqual({ mode: 'stacked', stackedWidth: 49 });
+    expect(
+      chooseSideMetaLayout({
+        availableWidth: 78,
+        messageHeight: 39,
+        items: [icon, time],
+        actionWidth: 30,
+        actionHeight: 22,
+      }),
+    ).toEqual({ mode: 'below' });
   });
 });
 

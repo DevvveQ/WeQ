@@ -1,8 +1,9 @@
 import { TimeLabel } from './TimeLabel';
 import { clockFormatter, formatDateTime, timeDate } from '@weq/time';
-import { useContext, type ReactNode, type Ref } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { beijingDay } from '../lib/messageCalendar';
 import { useOutgoingMetadataMotion } from '../hooks/useOutgoingMetadataMotion';
+import { subscribeResponsiveLayout } from '../lib/responsiveLayout';
 import type { Conversation, Message } from '../im-template/template/types';
 import { deviceSourceInferredKind } from '../../../shared/message_device_source';
 import '../styles/message-metadata.css';
@@ -16,6 +17,7 @@ import {
   ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
+  chooseSideMetaLayout,
   messageSequence,
   messageLocatorText,
   resolveMessageDeviceView,
@@ -138,6 +140,73 @@ function roamingNode(message: MessageMetadataSource) {
   );
 }
 
+function clearSideMetaLayout(side: HTMLDivElement) {
+  delete side.dataset.sideMetaLayout;
+  side.style.removeProperty('--weq-side-meta-width');
+}
+
+function measureAndApplySideMetaLayout(side: HTMLDivElement) {
+  if (document.documentElement.dataset.weqLayout !== 'single') {
+    clearSideMetaLayout(side);
+    return;
+  }
+  const row = side.parentElement;
+  const content = row?.querySelector<HTMLElement>(':scope > .message-content');
+  const alwaysGroup = side.querySelector<HTMLElement>(
+    ':scope > .weq-message-provenance.is-side > .weq-meta-always-group',
+  );
+  if (!row || !content || !alwaysGroup || alwaysGroup.children.length === 0) {
+    clearSideMetaLayout(side);
+    return;
+  }
+  const rowWidth = row.clientWidth;
+  if (rowWidth <= 0) {
+    clearSideMetaLayout(side);
+    return;
+  }
+  const contentRect = content.getBoundingClientRect();
+  const contentStyle = getComputedStyle(content);
+  const trimStart = Math.min(0, Number.parseFloat(contentStyle.marginTop) || 0);
+  const trimEnd = Math.min(0, Number.parseFloat(contentStyle.marginBottom) || 0);
+  const messageHeight = Math.max(0, contentRect.height + trimStart + trimEnd);
+  const rowStyle = getComputedStyle(row);
+  const sideGap = Number.parseFloat(rowStyle.columnGap) || 6;
+  const actionEl = side.querySelector<HTMLElement>(
+    ':scope > :is(.weq-message-repeat, .weq-message-sending)',
+  );
+  const actionRect = actionEl?.getBoundingClientRect();
+  const actionGap = actionEl ? Number.parseFloat(getComputedStyle(side).columnGap) || 6 : 0;
+  const groupStyle = getComputedStyle(alwaysGroup);
+  const metaGapX = Number.parseFloat(groupStyle.columnGap) || 6;
+  const metaGapY = Number.parseFloat(groupStyle.rowGap) || 2;
+  const items = Array.from(alwaysGroup.children, (child) => {
+    const rect = child.getBoundingClientRect();
+    return { width: rect.width, height: rect.height };
+  });
+  const result = chooseSideMetaLayout({
+    availableWidth: rowWidth - contentRect.width - sideGap,
+    messageHeight,
+    items,
+    actionWidth: actionRect?.width ?? 0,
+    actionHeight: actionRect?.height ?? 0,
+    actionGap,
+    metaGapX,
+    metaGapY,
+    bottomInset: 2,
+  });
+  if (side.dataset.sideMetaLayout !== result.mode) {
+    side.dataset.sideMetaLayout = result.mode;
+  }
+  if (result.mode === 'stacked' && result.stackedWidth !== undefined) {
+    const nextWidth = `${result.stackedWidth}px`;
+    if (side.style.getPropertyValue('--weq-side-meta-width') !== nextWidth) {
+      side.style.setProperty('--weq-side-meta-width', nextWidth);
+    }
+  } else {
+    side.style.removeProperty('--weq-side-meta-width');
+  }
+}
+
 export function MessageSideSlot({
   action,
   message,
@@ -161,7 +230,11 @@ export function MessageSideSlot({
   allowHoverFade?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
-  const provenance = useMessageProvenanceNode({
+  const {
+    node: provenance,
+    hasAlwaysMeta,
+    layoutKey,
+  } = useMessageProvenanceNode({
     message,
     conversation,
     surface,
@@ -173,9 +246,44 @@ export function MessageSideSlot({
     allowHoverFade,
     onOpenDeviceDetails,
   });
+  const sideRef = useRef<HTMLDivElement>(null);
+  const [singleLayout, setSingleLayout] = useState(
+    () =>
+      typeof document !== 'undefined' && document.documentElement.dataset.weqLayout === 'single',
+  );
+  const hasAction = Boolean(action);
+
+  useLayoutEffect(() => {
+    const side = sideRef.current;
+    if (!side) return;
+    if (!hasAlwaysMeta) {
+      clearSideMetaLayout(side);
+      return;
+    }
+    const update = () => {
+      const nextSingle = document.documentElement.dataset.weqLayout === 'single';
+      setSingleLayout((prev) => (prev === nextSingle ? prev : nextSingle));
+      measureAndApplySideMetaLayout(side);
+    };
+    update();
+    const unsubscribe = subscribeResponsiveLayout(update);
+    const row = side.parentElement;
+    const content = row?.querySelector<HTMLElement>(':scope > .message-content');
+    const observer =
+      singleLayout && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    if (observer && row) {
+      observer.observe(row);
+      if (content) observer.observe(content);
+    }
+    return () => {
+      unsubscribe();
+      observer?.disconnect();
+    };
+  }, [hasAlwaysMeta, hasAction, layoutKey, singleLayout]);
+
   if (!action && !provenance) return null;
   return (
-    <div className="weq-message-side">
+    <div ref={sideRef} className="weq-message-side">
       {action}
       {provenance}
     </div>
@@ -198,7 +306,7 @@ export function MessageProvenance(props: {
   allowHoverFade?: boolean;
   onOpenDeviceDetails?: () => void;
 }) {
-  return useMessageProvenanceNode(props);
+  return useMessageProvenanceNode(props).node;
 }
 
 function useMessageProvenanceNode({
@@ -367,24 +475,38 @@ function useMessageProvenanceNode({
     }
   }
 
-  if (alwaysNodes.length === 0 && hoverNodes.length === 0) return null;
+  if (alwaysNodes.length === 0 && hoverNodes.length === 0) {
+    return { node: null, hasAlwaysMeta: false, layoutKey: '' };
+  }
+
+  const layoutKey = `${effectiveDeviceMode === 'always' ? (devicePresentation?.iconKind ?? '') : ''}|${effectiveDeviceMode === 'always' ? (devicePresentation?.iconForm ?? '') : ''}|${effectiveRoamingMode === 'always' ? '1' : ''}|${effectiveSeqMode === 'always' ? (seqValue ?? '') : ''}|${effectiveDateMode === 'always' || effectiveTimeMode === 'always' ? (combinedTimeText ?? `${effectiveDateMode === 'always' ? (day ?? '') : ''}/${effectiveTimeMode === 'always' ? (clock ?? '') : ''}`) : ''}`;
 
   if (placement === 'side') {
     const hoverOnly = alwaysNodes.length === 0;
-    return (
-      <span className={`weq-message-provenance is-side${hoverOnly ? ' is-hover-only' : ''}`}>
-        {hoverNodes.length > 0 ? <span className="weq-meta-hover-group">{hoverNodes}</span> : null}
-        {alwaysNodes.length > 0 ? (
-          <span className="weq-meta-always-group">{alwaysNodes}</span>
-        ) : null}
-      </span>
-    );
+    return {
+      hasAlwaysMeta: !hoverOnly,
+      layoutKey,
+      node: (
+        <span className={`weq-message-provenance is-side${hoverOnly ? ' is-hover-only' : ''}`}>
+          {hoverNodes.length > 0 ? (
+            <span className="weq-meta-hover-group">{hoverNodes}</span>
+          ) : null}
+          {alwaysNodes.length > 0 ? (
+            <span className="weq-meta-always-group">{alwaysNodes}</span>
+          ) : null}
+        </span>
+      ),
+    };
   }
 
-  return (
-    <span className="weq-message-provenance">
-      {alwaysNodes}
-      {hoverNodes.length > 0 ? <span className="weq-meta-hover-item">{hoverNodes}</span> : null}
-    </span>
-  );
+  return {
+    hasAlwaysMeta: alwaysNodes.length > 0,
+    layoutKey,
+    node: (
+      <span className="weq-message-provenance">
+        {alwaysNodes}
+        {hoverNodes.length > 0 ? <span className="weq-meta-hover-item">{hoverNodes}</span> : null}
+      </span>
+    ),
+  };
 }
