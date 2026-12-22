@@ -1,13 +1,137 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, posix, resolve } from 'node:path';
 
+const require = createRequire(import.meta.url);
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 const ASSET_EXTENSIONS = ['.json', '.css', '.md'];
 const RESOLVE_EXTENSIONS = [...SOURCE_EXTENSIONS, ...ASSET_EXTENSIONS];
 const SCAN_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
 const TEST_FILE_RE = /\.test\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'out', '.git']);
+
+export const DEFAULT_HIGH_FAN_IN_LIMIT = 120;
+
+let cachedTs;
+function loadTsAst() {
+  if (cachedTs !== undefined) return cachedTs;
+  try {
+    cachedTs = require('typescript-ast');
+  } catch {
+    cachedTs = null;
+  }
+  return cachedTs;
+}
+
+function getScriptKind(ts, filePath) {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith('.tsx')) return ts.ScriptKind.TSX;
+  if (lower.endsWith('.jsx')) return ts.ScriptKind.JSX;
+  if (lower.endsWith('.ts') || lower.endsWith('.mts') || lower.endsWith('.cts')) {
+    return ts.ScriptKind.TS;
+  }
+  return ts.ScriptKind.JS;
+}
+
+function normalizeScriptForComparison(filePath, source) {
+  const ts = loadTsAst();
+  if (!ts) return null;
+  const sf = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    getScriptKind(ts, filePath),
+  );
+  if (sf.parseDiagnostics?.length > 0) return null;
+  const printer = ts.createPrinter({ removeComments: true });
+  return printer.printFile(sf);
+}
+
+function normalizeCssForComparison(source) {
+  const parts = [];
+  let raw = '';
+  let quote = '';
+  const flushRaw = () => {
+    if (!raw) return;
+    parts.push({ quoted: false, text: raw });
+    raw = '';
+  };
+
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      raw += ch;
+      if (ch === '\\' && next !== undefined) {
+        raw += next;
+        i++;
+      } else if (ch === quote) {
+        quote = '';
+        parts.push({ quoted: true, text: raw });
+        raw = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      flushRaw();
+      quote = ch;
+      raw = ch;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) break;
+      // 注释可能充当 token 分隔符，用单个空格占位避免拼接成新选择器。
+      raw += ' ';
+      i = end + 1;
+      continue;
+    }
+    raw += ch;
+  }
+  if (raw) parts.push({ quoted: Boolean(quote), text: raw });
+
+  return parts
+    .map((part) => {
+      if (part.quoted) return part.text;
+      // 仅折叠空白并收紧 `{` `}` `;` `,` 两侧空白，保留 `:`、`+`、`-` 与 `(...)` 内的语义空白。
+      return part.text.replace(/\s+/g, ' ').replace(/ *([{};,]) */g, '$1');
+    })
+    .join('')
+    .trim();
+}
+
+/**
+ * 判断文件相对 `baseRef` 是否仅修改了注释、空白或纯格式化（无语义变更）。
+ * 文本完全相同（如调用方未改盘做模拟筛选）、缺失、解析失败或测试文件本身均保守返回 `false`。
+ */
+export function isTriviaOnlyChange(root, filePath, baseRef) {
+  const normalized = normalizePath(filePath);
+  if (!baseRef || TEST_FILE_RE.test(normalized)) return false;
+  const isCss = normalized.toLowerCase().endsWith('.css');
+  const isScript = SCAN_EXT_RE.test(normalized);
+  if (!isCss && !isScript) return false;
+
+  const fullPath = join(root, normalized);
+  if (!existsSync(fullPath)) return false;
+  const oldRaw = tryGit(root, 'show', `${baseRef}:${normalized}`);
+  if (oldRaw === null) return false;
+  let newRaw;
+  try {
+    newRaw = readFileSync(fullPath, 'utf8');
+  } catch {
+    return false;
+  }
+  if (oldRaw === newRaw) return false;
+
+  if (isCss) {
+    return normalizeCssForComparison(oldRaw) === normalizeCssForComparison(newRaw);
+  }
+  const oldNorm = normalizeScriptForComparison(normalized, oldRaw);
+  const newNorm = normalizeScriptForComparison(normalized, newRaw);
+  return oldNorm !== null && newNorm !== null && oldNorm === newNorm;
+}
 
 const JS_TO_TS_EXTS = {
   '.js': ['.ts', '.tsx', '.js', '.jsx'],
@@ -426,7 +550,12 @@ function isRootManifestScriptsOnlyChange(root, baseRef) {
 /**
  * 为多个目标包（如 `apps/desktop`、`packages/service`）一次性计算受影响的 Vitest 测试文件。
  */
-export function selectAffectedTests(root, changedFiles, targetPkgDirs, { baseRef = 'HEAD' } = {}) {
+export function selectAffectedTests(
+  root,
+  changedFiles,
+  targetPkgDirs,
+  { baseRef = 'HEAD', deep = false, maxTests = DEFAULT_HIGH_FAN_IN_LIMIT } = {},
+) {
   const normalizedChanged = [...new Set(changedFiles.map(normalizePath).filter(Boolean))];
   const results = new Map();
 
@@ -446,6 +575,7 @@ export function selectAffectedTests(root, changedFiles, targetPkgDirs, { baseRef
   const graph = buildReverseDependencyGraph(root);
   const seedFiles = new Set();
   const unsafePkgDirs = new Set();
+  let skippedTriviaCount = 0;
 
   for (const file of normalizedChanged) {
     if (file.endsWith('/package.json')) {
@@ -465,17 +595,28 @@ export function selectAffectedTests(root, changedFiles, targetPkgDirs, { baseRef
         continue;
       }
     }
+    if (isTriviaOnlyChange(root, file, baseRef)) {
+      skippedTriviaCount++;
+      continue;
+    }
     seedFiles.add(file);
   }
 
-  // 反向 BFS 得到所有直接/间接依赖改动文件的模块与测试。
-  const affected = new Set(seedFiles);
-  const queue = [...seedFiles];
-  while (queue.length > 0) {
-    const current = queue.shift();
+  // 反向 BFS 记录最小跳数，供高扇入场景按距离裁剪。
+  const distance = new Map();
+  const queue = [];
+  for (const seed of seedFiles) {
+    if (distance.has(seed)) continue;
+    distance.set(seed, 0);
+    queue.push(seed);
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head++];
+    const nextDist = distance.get(current) + 1;
     for (const importer of graph.reverse.get(current) ?? []) {
-      if (affected.has(importer)) continue;
-      affected.add(importer);
+      if (distance.has(importer)) continue;
+      distance.set(importer, nextDist);
       queue.push(importer);
     }
   }
@@ -497,10 +638,36 @@ export function selectAffectedTests(root, changedFiles, targetPkgDirs, { baseRef
       continue;
     }
 
-    const matched = allPkgTests
-      .filter((testFile) => affected.has(testFile))
-      .map((testFile) => testFile.slice(pkgDir.length + 1))
-      .sort();
+    const matchedEntries = allPkgTests
+      .filter((testFile) => distance.has(testFile))
+      .map((testFile) => ({ file: testFile.slice(pkgDir.length + 1), hop: distance.get(testFile) }))
+      .sort((a, b) => a.file.localeCompare(b.file));
+
+    if (!deep && maxTests > 0 && matchedEntries.length > maxTests) {
+      const direct = matchedEntries.filter((entry) => entry.hop <= 1);
+      const hop2 = matchedEntries.filter((entry) => entry.hop === 2);
+      let selected;
+      if (direct.length > 0) {
+        selected = direct.length + hop2.length <= maxTests ? [...direct, ...hop2] : direct;
+      } else if (hop2.length > 0) {
+        selected = hop2.slice(0, maxTests);
+      } else {
+        const shallowestHop = Math.min(...matchedEntries.map((entry) => entry.hop));
+        selected = matchedEntries.filter((entry) => entry.hop === shallowestHop).slice(0, maxTests);
+      }
+      const files = selected.map((entry) => entry.file).sort();
+      results.set(pkgDir, {
+        mode: 'files',
+        files,
+        totalCount: allPkgTests.length,
+        cappedFrom: matchedEntries.length,
+        reason: 'high-fan-in-capped',
+        ...(skippedTriviaCount > 0 ? { skippedTriviaCount } : {}),
+      });
+      continue;
+    }
+
+    const matched = matchedEntries.map((entry) => entry.file);
 
     // 当受影响测试超过 60% 或在 Windows 上可能逼近命令行长度限制时，直接运行全包（仍跳过 --changed 扫描）。
     const totalArgChars = matched.reduce((sum, file) => sum + file.length + 1, 0);
@@ -523,6 +690,7 @@ export function selectAffectedTests(root, changedFiles, targetPkgDirs, { baseRef
       mode: 'files',
       files: matched,
       totalCount: allPkgTests.length,
+      ...(skippedTriviaCount > 0 ? { skippedTriviaCount } : {}),
     });
   }
 
@@ -541,5 +709,13 @@ export function hasVitestScript(root, pkgDir) {
 
 export function formatAffectedSummary(pkgDir, selection) {
   if (selection.mode === 'all') return `${pkgDir}: 全包运行 (${selection.reason})`;
-  return `${pkgDir}: ${selection.files.length}/${selection.totalCount} 个文件`;
+  const notes = [];
+  if (selection.cappedFrom != null) {
+    notes.push(`高扇入已按跳数裁剪，原 ${selection.cappedFrom}，完整传播加 --deep`);
+  }
+  if (selection.skippedTriviaCount > 0) {
+    notes.push(`跳过 ${selection.skippedTriviaCount} 个纯注释/格式文件`);
+  }
+  const suffix = notes.length > 0 ? `（${notes.join('；')}）` : '';
+  return `${pkgDir}: ${selection.files.length}/${selection.totalCount} 个文件${suffix}`;
 }

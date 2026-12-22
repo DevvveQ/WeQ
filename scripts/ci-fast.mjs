@@ -9,6 +9,8 @@
  *   pnpm ci:fast --base origin/dev  # 指定对比基准
  *   pnpm ci:fast --skip-typecheck   # 跳过增量 TypeScript 类型检查（配合 pre-commit 快速门禁）
  *   pnpm ci:fast --skip-tests       # 跳过单测与脚本测试，保留 Biome、文档、清单与增量类型检查
+ *   pnpm ci:fast --deep             # 高扇入改动仍执行全传递依赖单测筛选（不做跳数裁剪）
+ *   pnpm ci:fast --continue         # 前置检查或类型检查失败后仍继续执行后续单测
  *   pnpm ci:fast --quiet            # 安静模式：通过时仅输出精简摘要，失败时回显子命令日志
  *   pnpm ci:fast --fix           # 先对命中的源码跑 Biome 自动修复，再执行检查
  *   pnpm ci:fast --list          # 只打印命中的检查计划，不执行
@@ -177,8 +179,36 @@ export function resolveVitestWorkers(pkg, env = process.env, cpuCount = cpus().l
   const override = Number.parseInt(env.WEQ_CI_FAST_WORKERS ?? '', 10);
   if (Number.isFinite(override) && override > 0) return override;
   const cores = Math.max(1, cpuCount);
-  if (pkg === 'desktop') return Math.max(2, Math.min(4, Math.floor(cores / 2) || 2));
+  if (pkg === 'desktop') return Math.max(2, Math.min(6, Math.floor(cores * 0.6)));
   return Math.max(2, Math.min(6, Math.max(2, cores - 2)));
+}
+
+export function buildVitestArgs(
+  vitestEntry,
+  { files = [], workers, isTTY = Boolean(process.stdout.isTTY) } = {},
+) {
+  return [
+    vitestEntry,
+    'run',
+    ...files,
+    `--maxWorkers=${workers}`,
+    '--minWorkers=1',
+    '--bail=1',
+    ...(isTTY ? [] : ['--reporter=dot']),
+  ];
+}
+
+export function evaluatePhase3Skip(phase1, phase2, { continueOnError = false } = {}) {
+  if (continueOnError) return null;
+  const anyTypecheckFailed = [...phase1, ...phase2].some(
+    ({ step, result }) => step.id.startsWith('typecheck-') && !result.ok,
+  );
+  if (anyTypecheckFailed) return '类型检查未通过';
+  const failedPreflight = phase1.filter(({ result }) => !result.ok);
+  if (failedPreflight.length > 0) {
+    return `前置检查未通过（${failedPreflight.map(({ step }) => step.name).join('、')}）`;
+  }
+  return null;
 }
 
 export function resolveTestConcurrency(cpuCount = cpus().length) {
@@ -608,6 +638,7 @@ export function parseCliArgs(argv) {
   let listOnly = false;
   let failFast = false;
   let continueOnError = false;
+  let deep = false;
   let help = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -620,6 +651,7 @@ export function parseCliArgs(argv) {
     else if (arg === '--quiet' || arg === '-q') quiet = true;
     else if (arg === '--fix') fix = true;
     else if (arg === '--list') listOnly = true;
+    else if (arg === '--deep') deep = true;
     else if (arg === '--fail-fast' || arg === '--bail') failFast = true;
     else if (arg === '--continue' || arg === '--no-bail') continueOnError = true;
     else if (arg === '--base') {
@@ -640,6 +672,7 @@ export function parseCliArgs(argv) {
     quiet,
     fix,
     listOnly,
+    deep,
     failFast,
     continueOnError,
     help,
@@ -848,7 +881,12 @@ async function runStep(step, cwd, { quiet = false, buffered = false, signal } = 
   });
 }
 
-function optimizeTestSteps(steps, root, changedFiles, { baseRef, quiet = false } = {}) {
+function optimizeTestSteps(
+  steps,
+  root,
+  changedFiles,
+  { baseRef, deep = false, quiet = false, isTTY = Boolean(process.stdout.isTTY) } = {},
+) {
   const vitestTargets = [];
   for (const step of steps) {
     if (step.id === 'test-desktop-changed') {
@@ -869,7 +907,7 @@ function optimizeTestSteps(steps, root, changedFiles, { baseRef, quiet = false }
       root,
       changedFiles,
       vitestTargets.map((item) => item.pkgDir),
-      { baseRef },
+      { baseRef, deep },
     );
     if (!quiet) {
       const summary = vitestTargets
@@ -911,14 +949,11 @@ function optimizeTestSteps(steps, root, changedFiles, { baseRef, quiet = false }
     const vitestEntry = resolvePackageVitestEntry(root, target.pkgDir);
     if (!vitestEntry) return step;
     const workers = resolveVitestWorkers(target.pkgName);
-    const vitestArgs = [
-      vitestEntry,
-      'run',
-      ...(selection.mode === 'files' ? selection.files : []),
-      `--maxWorkers=${workers}`,
-      '--minWorkers=1',
-      '--bail=1',
-    ];
+    const vitestArgs = buildVitestArgs(vitestEntry, {
+      files: selection.mode === 'files' ? selection.files : [],
+      workers,
+      isTTY,
+    });
     return {
       ...step,
       name:
@@ -1012,8 +1047,9 @@ async function main() {
         '  --base <ref>      指定对比基准（默认自动检测 @{upstream}）',
         '  --skip-typecheck  跳过增量 TypeScript 类型检查',
         '  --skip-tests      跳过单测与脚本测试，保留 Biome、文档、清单与增量类型检查',
+        '  --deep            高扇入改动仍执行全传递依赖单测筛选（不做跳数裁剪）',
         '  --fail-fast, --bail  任一步骤失败立即中止',
-        '  --continue      类型检查失败后仍继续执行后续单测',
+        '  --continue      前置检查或类型检查失败后仍继续执行后续单测',
         '  --quiet, -q     安静模式：通过时仅输出精简摘要，失败时回显子命令日志',
         '  --fix           先对命中的源码运行 Biome 自动修复，再执行检查',
         '  --list          只列出命中的检查计划，不执行',
@@ -1123,22 +1159,23 @@ async function main() {
     });
     completed.push(...phase2);
 
-    const anyTypecheckFailed = [...phase1, ...phase2].some(
-      ({ step, result }) => step.id.startsWith('typecheck-') && !result.ok,
-    );
+    const skipPhase3Reason = evaluatePhase3Skip(phase1, phase2, {
+      continueOnError: options.continueOnError,
+    });
     const phase2Failed = phase2.some(({ result }) => !result.ok);
 
     if (!(options.failFast && phase2Failed) && phases.tests.length > 0) {
-      if (anyTypecheckFailed && !options.continueOnError) {
+      if (skipPhase3Reason) {
         if (!options.quiet) {
           console.log(
-            `\n提示：类型检查未通过，跳过 ${phases.tests.length} 项增量单测（可加 --continue 强制运行）。`,
+            `\n提示：${skipPhase3Reason}，跳过 ${phases.tests.length} 项增量单测（可加 --continue 强制运行）。`,
           );
         }
       } else {
         // Phase 3：先用静态依赖图精准筛选受影响 Vitest 文件（跳过 vitest --changed 的慢速全图转换），再按核数并发跑包
         const testQueue = optimizeTestSteps(phases.tests, repoRoot, changedFiles, {
           baseRef,
+          deep: options.deep,
           quiet: options.quiet,
         });
         const phase3 = await runBatch(testQueue, repoRoot, {

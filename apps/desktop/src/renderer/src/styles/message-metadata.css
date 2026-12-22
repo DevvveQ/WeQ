@@ -323,24 +323,47 @@ html[data-theme='dark'] {
   transition: opacity 140ms ease;
 }
 
-/* 悬停热区覆盖消息行与微信息位本身，键盘聚焦视同悬停，多选模式下同样生效。 */
-.message-line:is(:hover, :focus-visible) .weq-message-provenance.is-side.is-hover-only,
+/* 悬停热区覆盖消息行与微信息位本身；聚焦态仅在非指针模式下视同悬停，避免重按/Esc 归还焦点或点击复制后常驻。 */
+.message-line:hover .weq-message-provenance.is-side.is-hover-only,
 .message-line:has(> .message-bubble.context-active) .weq-message-provenance.is-side.is-hover-only,
-.weq-message-side:is(:hover, :focus-within) > .weq-message-provenance.is-side.is-hover-only,
-.weq-message-provenance.is-side.is-hover-only:is(:hover, :focus-within),
-.message-line:is(:hover, :focus-visible)
-  .weq-message-provenance.is-side:not(.is-hover-only)
-  > .weq-meta-hover-group,
+.weq-message-side:hover > .weq-message-provenance.is-side.is-hover-only,
+.weq-message-provenance.is-side.is-hover-only:hover,
+.message-line:hover .weq-message-provenance.is-side:not(.is-hover-only) > .weq-meta-hover-group,
 .message-line:has(> .message-bubble.context-active)
   .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-.weq-message-side:is(:hover, :focus-within)
+.weq-message-side:hover
   > .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-.weq-message-provenance.is-side:not(.is-hover-only):is(:hover, :focus-within)
+.weq-message-provenance.is-side:not(.is-hover-only):hover > .weq-meta-hover-group,
+.message-line:hover .weq-message-provenance .weq-meta-hover-item,
+.weq-message-provenance:hover .weq-meta-hover-item,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:focus-visible
+  .weq-message-provenance.is-side.is-hover-only,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-side:focus-within
+  > .weq-message-provenance.is-side.is-hover-only,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-provenance.is-side.is-hover-only:focus-within,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:focus-visible
+  .weq-message-provenance.is-side:not(.is-hover-only)
   > .weq-meta-hover-group,
-.message-line:is(:hover, :focus-visible) .weq-message-provenance .weq-meta-hover-item,
-.weq-message-provenance:is(:hover, :focus-within) .weq-meta-hover-item {
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-side:focus-within
+  > .weq-message-provenance.is-side:not(.is-hover-only)
+  > .weq-meta-hover-group,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-provenance.is-side:not(.is-hover-only):focus-within
+  > .weq-meta-hover-group,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .message-line:focus-visible
+  .weq-message-provenance
+  .weq-meta-hover-item,
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-message-provenance:focus-within
+  .weq-meta-hover-item {
   opacity: 1;
   pointer-events: auto;
 }

@@ -129,6 +129,34 @@ it('普通非模态页面失焦后不响应 Esc，重新聚焦页面才关闭', 
   expect(f.close).toHaveBeenCalledOnce();
 });
 
+it('指针打开浮窗后即使在窗内按过 Tab，Esc 归还焦点时仍还原 pointer 模态；键盘打开则保留 keyboard', () => {
+  const root = document.documentElement;
+  const previousAttr = root.getAttribute('data-weq-input-modality');
+  try {
+    root.setAttribute('data-weq-input-modality', 'pointer');
+    const pointerOpened = mount((close) =>
+      h(Modal, { presentation: 'popover', onClose: close }, h('input')),
+    );
+    root.setAttribute('data-weq-input-modality', 'keyboard');
+    pressEscape();
+    expect(pointerOpened.close).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(pointerOpened.trigger);
+    expect(root.getAttribute('data-weq-input-modality')).toBe('pointer');
+
+    root.setAttribute('data-weq-input-modality', 'keyboard');
+    const keyboardOpened = mount((close) =>
+      h(Modal, { presentation: 'popover', onClose: close }, h('input')),
+    );
+    pressEscape();
+    expect(keyboardOpened.close).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(keyboardOpened.trigger);
+    expect(root.getAttribute('data-weq-input-modality')).toBe('keyboard');
+  } finally {
+    if (previousAttr === null) root.removeAttribute('data-weq-input-modality');
+    else root.setAttribute('data-weq-input-modality', previousAttr);
+  }
+});
+
 it.each([{ isComposing: true }, { keyCode: 229 }])('失焦弹窗不消费输入法的 Esc：%j', (init) => {
   const f = mount((close) => h(Modal, { presentation: 'popover', onClose: close }, h('input')));
   act(() => (document.activeElement as HTMLElement).blur());

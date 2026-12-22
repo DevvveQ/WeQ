@@ -418,4 +418,27 @@ describe('控件焦点样式', () => {
 
     expect(leaks, leaks.join('\n')).toEqual([]);
   });
+
+  it('消息悬停元数据与撤回重编标签的聚焦显隐仅在非指针模态生效', () => {
+    for (const rel of ['styles/message-metadata.css', 'styles/composer-reedit.css']) {
+      const leaks: string[] = [];
+      for (const rule of parseCssRules(`src/renderer/src/${rel}`)) {
+        const reveals = rule.declarations.some(
+          ({ prop, value }) =>
+            (prop === 'opacity' && value === '1') ||
+            (prop === 'visibility' && (value === 'visible' || value === 'hidden')),
+        );
+        if (!reveals) continue;
+        for (const branch of splitTopLevelSelectors(rule.selector)) {
+          if (
+            /:focus(?:-visible|-within)?\b/.test(branch) &&
+            !branch.includes('data-weq-input-modality')
+          ) {
+            leaks.push(`${rel}:${rule.line} | ${branch.replace(/\s+/g, ' ').trim()}`);
+          }
+        }
+      }
+      expect(leaks, leaks.join('\n')).toEqual([]);
+    }
+  });
 });
