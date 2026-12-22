@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from 'react';
 import { LoaderCircle, Play, RefreshCw, Settings } from 'lucide-react';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
+import { IS_WEB } from '../lib/target.shared';
 import { trpc } from '../trpc/client';
 import { QQ_DEBUG_COPY_SWITCH_GUIDE } from './RestrictedQqAction.shared';
 import { useTabActive } from './RetainedTabs.shared';
@@ -15,6 +16,16 @@ export function QqProxySettingsLink({
   beforeNavigate?: () => void;
 }) {
   const navigate = useContext(SettingsNavigateContext);
+  if (IS_WEB) {
+    return (
+      <>
+        <p className="weq-set-note" role="status">
+          请在电脑端打开或重启 QQ 后重试。
+        </p>
+        {children ? <div className="weq-restricted-actions">{children}</div> : null}
+      </>
+    );
+  }
   return (
     <button
       type="button"
@@ -68,6 +79,16 @@ export function QqProxyRecovery({
     !launch.isLoading && (restart.isLoading || qqProcess.data?.restarting === true);
   const busy = opening || restarting;
   const failure = restart.error ?? launch.error;
+  if (IS_WEB) {
+    return (
+      <>
+        <p className="weq-set-note" role="status">
+          请在电脑端打开或重启 QQ 后重试。
+        </p>
+        {children ? <div className="weq-restricted-actions">{children}</div> : null}
+      </>
+    );
+  }
   return (
     <>
       {canRestart && qqProcess.data?.switchingToDebugCopy && (

@@ -25,6 +25,8 @@ const lockoutAndRepairProcedures = new Set([
   'remote.setAccountConfigIds',
   'remote.accounts',
   'remote.pairingAccounts',
+  'bootstrap.launchQq',
+  'bootstrap.restartQq',
   'bootstrap.backupRestart',
   'dbRepair.resumeReport',
   'dbRepair.scanAccount',
