@@ -2,13 +2,14 @@ import { ipcRenderer, webFrame } from 'electron';
 import {
   MONITOR_REQUEST,
   MONITOR_RESPONSE,
+  MONITOR_VISIBILITY,
   RESOURCE_LIGHT_REQUEST,
 } from '../shared/performance_monitor';
 import { RESOURCE_DIAGNOSTIC_ID } from '../shared/renderer_diagnostics';
 import { collectBatchedDevelopmentDetails, type MonitorDocument } from './development_diagnostics';
 
 interface SamplingDocument extends MonitorDocument {
-  addEventListener(type: string, listener: () => void, options: { once: true }): void;
+  addEventListener(type: string, listener: () => void, options?: { once?: true }): void;
   removeEventListener(type: string, listener: () => void): void;
 }
 const hiddenWindow = Symbol('hiddenWindow');
@@ -39,10 +40,19 @@ function waitForIdle(document: SamplingDocument) {
   });
 }
 
+/** 原生内存查询单次超时/失败后退避冷却，避免长期永久丧失进程内存指标。 */
+const MEMORY_INFO_RETRY_COOLDOWN_MS = 5 * 60_000;
+
 /** 同步区间仅由隔离验收入口启用；日常入口不额外保留追踪数组。 */
 export function installPerformanceSampling(options?: { recordSpans?: boolean }) {
   let collectingDetails = false;
-  let memoryAvailable = true;
+  let memoryRetryAt = 0;
+  const hostDocument = (globalThis as typeof globalThis & { document?: SamplingDocument }).document;
+  if (typeof hostDocument?.addEventListener === 'function') {
+    hostDocument.addEventListener('visibilitychange', () => {
+      ipcRenderer.send(MONITOR_VISIBILITY, hostDocument.visibilityState === 'visible');
+    });
+  }
   ipcRenderer.on(MONITOR_REQUEST, async (_event, sequence: unknown, detailed: unknown) => {
     if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 1) return;
     const document = (globalThis as typeof globalThis & { document: SamplingDocument }).document;
@@ -76,7 +86,9 @@ export function installPerformanceSampling(options?: { recordSpans?: boolean }) 
       let detailSyncMs = 0;
       if (collectDetails) {
         let processMemory: object | null = null;
-        if (memoryAvailable) {
+        const now = Date.now();
+        if (memoryRetryAt > now + MEMORY_INFO_RETRY_COOLDOWN_MS) memoryRetryAt = 0;
+        if (now >= memoryRetryAt) {
           start = performance.now();
           let timer: ReturnType<typeof setTimeout> | undefined;
           let nativeSync: number | undefined;
@@ -96,13 +108,13 @@ export function installPerformanceSampling(options?: { recordSpans?: boolean }) 
                 sharedKB: info.shared,
                 residentSetKB: info.residentSet,
               };
-            else memoryAvailable = false;
+            else memoryRetryAt = Date.now() + MEMORY_INFO_RETRY_COOLDOWN_MS;
           } catch {
             if (nativeSync === undefined) {
               nativeSync = recordSpan(start);
               detailSyncMs += nativeSync;
             }
-            memoryAvailable = false;
+            memoryRetryAt = Date.now() + MEMORY_INFO_RETRY_COOLDOWN_MS;
           } finally {
             clearTimeout(timer);
             waitMs += Math.max(0, performance.now() - start - (nativeSync ?? 0));
@@ -142,6 +154,7 @@ export function installPerformanceSampling(options?: { recordSpans?: boolean }) 
       ipcRenderer.send(MONITOR_RESPONSE, sequence, {
         jsHeapUsedBytes: heap.usedHeapSize * 1024,
         jsHeapTotalBytes: heap.totalHeapSize * 1024,
+        documentVisible: document.visibilityState === 'visible',
         resources,
         development,
         syncMs: syncMs + detailSyncMs,

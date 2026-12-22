@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { QqDb, withDatabasePriority, databasePerformance } from '@weq/db';
+import { QqDb, withDatabasePriority, withDatabaseReadBudget, databasePerformance } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import { DEFAULT_MONITOR_SETTINGS, PerformanceMonitor } from '@weq/service/performance';
 import { createNodeCollector } from '@weq/service/performance-node';
@@ -101,8 +101,8 @@ it('完整 JSONL 在批量任务尚未结束时记录最长在途和排队，短
   }
 });
 
-it('完整采样从原有失败总数中区分执行中取消和超时，不记录错误原文', async () => {
-  const before = databasePerformance(path).failed;
+it('完整采样从原有失败总数中区分执行中取消、短预算超时和脱敏失败分类，不记录错误原文', async () => {
+  const before = databasePerformance(path, { sampleSlowJobs: true });
   const db = new QqDb(
     {
       executeDatabaseRead: async ({ sql }: { sql: string }) => ({
@@ -116,18 +116,32 @@ it('完整采样从原有失败总数中区分执行中取消和超时，不记�
     'database_query_cancelled',
     'database_query_execution_timeout',
     'database_query_wait_timeout',
+    'database is locked',
+    'no such table: weq_secret_tbl',
+    'database disk image is malformed',
     'private-db-error',
   ])
     await expect(db.query(error)).rejects.toThrow();
+  await expect(
+    withDatabaseReadBudget(15, () => db.query('database_query_execution_timeout')),
+  ).rejects.toThrow();
   const snapshot = performanceDatabaseDetails().database;
   expect(snapshot).toMatchObject({
-    failed: before + 4,
-    cancelled: 1,
-    timedOut: 2,
-    nativeQueueMs: { totalMs: 4 },
-    connectionWait: { totalMs: 8 },
-    connectionOpen: { totalMs: 12 },
-    nativeExecutionMs: { totalMs: 16 },
+    failed: before.failed + 8,
+    cancelled: (before.cancelled ?? 0) + 1,
+    timedOut: (before.timedOut ?? 0) + 3,
+    budgetTimedOut: (before.budgetTimedOut ?? 0) + 1,
+    failureKinds: {
+      busy: (before.failureKinds?.busy ?? 0) + 1,
+      schema: (before.failureKinds?.schema ?? 0) + 1,
+      corrupt: (before.failureKinds?.corrupt ?? 0) + 1,
+      other: (before.failureKinds?.other ?? 0) + 1,
+    },
+    nativeQueueMs: { totalMs: 8 },
+    connectionWait: { totalMs: 16 },
+    connectionOpen: { totalMs: 24 },
+    nativeExecutionMs: { totalMs: 32 },
   });
   expect(JSON.stringify(snapshot)).not.toContain('private-db-error');
+  expect(JSON.stringify(snapshot)).not.toContain('weq_secret_tbl');
 });

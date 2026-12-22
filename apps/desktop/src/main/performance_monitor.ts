@@ -3,7 +3,11 @@ import { cpus } from 'node:os';
 import { databaseStartupSnapshot, observeDatabaseStartup } from '@weq/db/startup-diagnostics';
 import { createNodeCollector } from '@weq/service/performance-node';
 import type { MonitorCollector, MonitorProcess } from '@weq/service/performance';
-import { MONITOR_REQUEST, MONITOR_RESPONSE } from '../shared/performance_monitor';
+import {
+  MONITOR_REQUEST,
+  MONITOR_RESPONSE,
+  MONITOR_VISIBILITY,
+} from '../shared/performance_monitor';
 import { normalizeRendererExitReason } from './renderer_recovery';
 import { performanceRendererLabels, performanceUtilityLabel } from './performance_process_labels';
 import {
@@ -45,6 +49,20 @@ export function createDesktopCollector(
       }
     | undefined;
   const previous = new Map<string, { cpu: number; at: number }>();
+  let mainVisibility: { id: number; pid: number; visible: boolean } | undefined;
+  const lastDocumentVisible = (contents: Electron.WebContents, pid: number) =>
+    mainVisibility && mainVisibility.id === contents.id && mainVisibility.pid === pid
+      ? mainVisibility.visible
+      : undefined;
+  const receiveVisibility = (source: Electron.IpcMainEvent, visible: unknown) => {
+    if (
+      typeof visible !== 'boolean' ||
+      source.sender.id !== mainId() ||
+      source.senderFrame !== source.sender.mainFrame
+    )
+      return;
+    mainVisibility = { id: source.sender.id, pid: source.sender.getOSProcessId(), visible };
+  };
   const receive = (source: Electron.IpcMainEvent, seq: unknown, raw: unknown) => {
     if (
       !pending ||
@@ -54,7 +72,15 @@ export function createDesktopCollector(
       source.sender.getOSProcessId() !== pending.pid
     )
       return;
-    pending.resolve(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null);
+    const payload = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+    if (typeof payload?.documentVisible === 'boolean') {
+      mainVisibility = {
+        id: source.sender.id,
+        pid: pending.pid,
+        visible: payload.documentVisible,
+      };
+    }
+    pending.resolve(payload);
     pending = undefined;
   };
   const gone = (
@@ -62,6 +88,7 @@ export function createDesktopCollector(
     contents: Electron.WebContents,
     details?: Electron.RenderProcessGoneDetails,
   ) => {
+    if (mainVisibility?.id === contents.id) mainVisibility = undefined;
     if (pending && pending.contents === contents) {
       pending.resolve(null);
       pending = undefined;
@@ -70,6 +97,7 @@ export function createDesktopCollector(
       event('renderer-exit', normalizeRendererExitReason(details?.reason ?? 'unknown'));
   };
   ipcMain.on(MONITOR_RESPONSE, receive);
+  ipcMain.on(MONITOR_VISIBILITY, receiveVisibility);
   app.on('render-process-gone', gone);
   return {
     host: 'desktop',
@@ -163,15 +191,23 @@ export function createDesktopCollector(
       const unavailable: string[] = [];
       if (main && proc && !main.isDestroyed() && !main.isCrashed()) {
         const windowAtRequest = windowState(main);
+        const documentVisibleAtRequest = lastDocumentVisible(main, proc.pid);
         const began = performance.now();
         let timeout: ReturnType<typeof setTimeout> | undefined;
         const response = await new Promise<Record<string, unknown> | null>((resolve) => {
           pending = { sequence: ++sequence, contents: main, pid: proc.pid, resolve };
           timeout = setTimeout(() => {
             pending = undefined;
+            const documentVisibleAtTimeout = lastDocumentVisible(main, proc.pid);
             proc.details = {
               ...proc.details,
-              rendererTimeout: { detailed, windowAtRequest, windowAtTimeout: windowState(main) },
+              rendererTimeout: {
+                detailed,
+                windowAtRequest,
+                windowAtTimeout: windowState(main),
+                ...(documentVisibleAtRequest === undefined ? {} : { documentVisibleAtRequest }),
+                ...(documentVisibleAtTimeout === undefined ? {} : { documentVisibleAtTimeout }),
+              },
             };
             resolve(null);
           }, 3000);
@@ -206,10 +242,12 @@ export function createDesktopCollector(
     dispose() {
       mode = 'off';
       observeDatabaseStartup(false);
+      mainVisibility = undefined;
       pending?.resolve(null);
       pending = undefined;
       node.dispose();
       ipcMain.off(MONITOR_RESPONSE, receive);
+      ipcMain.off(MONITOR_VISIBILITY, receiveVisibility);
       app.off('render-process-gone', gone);
     },
   };

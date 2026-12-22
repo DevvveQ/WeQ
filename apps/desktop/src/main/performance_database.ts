@@ -18,6 +18,8 @@ export function performanceDatabaseDetails(): Record<string, unknown> {
       failed: data.failed,
       cancelled: data.cancelled,
       timedOut: data.timedOut,
+      budgetTimedOut: data.budgetTimedOut,
+      failureKinds: data.failureKinds,
       recallTimeIndexed: services?.antiRecall.recallTimeIndexed,
       nativeQueueMs: data.nativeQueueMs,
       connectionWait: data.connectionWait,
