@@ -151,7 +151,13 @@ function value(path: string, input: Record<string, unknown>) {
             ],
     };
   }
-  if (path === 'account.personHistory.conversations') return [{ last: anchor, count: 1 }];
+  if (path === 'account.personHistory.conversations')
+    return (input.filter as { field: string }).field === 'nickname'
+      ? [
+          { last: anchor, count: 1 },
+          { last: { ...anchor, conv: '10004' }, count: 2 },
+        ]
+      : [{ last: anchor, count: 1 }];
   if (path === 'account.personHistory.periods')
     return { rows: [{ first: anchor, last: anchor, count: 1 }] };
   if (path === 'account.personHistory.preview')
@@ -164,7 +170,7 @@ function value(path: string, input: Record<string, unknown>) {
       items: [
         {
           kind: 'group',
-          conv: '10003',
+          conv: input.conv,
           msgId: '102',
           msgSeq: '52',
           msgRandom: '12',
@@ -181,6 +187,14 @@ function value(path: string, input: Record<string, unknown>) {
     const rows =
       target.tab === 'names' && target.scope !== 'c2c'
         ? [
+            {
+              field: 'nickname',
+              value: '旧昵称',
+              first: point,
+              last: point,
+              count: 3,
+              inferred: 0,
+            },
             {
               field: 'card',
               groupCode: '10003',

@@ -110,6 +110,7 @@ export function GapMessagesModal({
   anchor: popoverAnchor,
   onRetry,
   title,
+  titleContent,
   subtitle: providedSubtitle,
   backLabel = '返回资料',
   backButtonClassName,
@@ -159,6 +160,7 @@ export function GapMessagesModal({
   anchor?: HTMLElement;
   onRetry?: () => void;
   title?: string;
+  titleContent?: ReactNode;
   subtitle?: string;
   backLabel?: string;
   backButtonClassName?: string;
@@ -485,7 +487,7 @@ export function GapMessagesModal({
           ) : null}
           <div className="weq-compose-titlewrap">
             <strong id={titleId} className="weq-compose-title">
-              {title ?? (preview ? '预览消息' : '缺失消息')}
+              {titleContent ?? title ?? (preview ? '预览消息' : '缺失消息')}
             </strong>
             <span className="weq-compose-sub">{subtitle}</span>
           </div>

@@ -392,7 +392,30 @@ try {
     if (output) await page.screenshot({ path: resolve(output, 'history-names.png') });
     await page.getByText('旧群昵称', { exact: true }).click();
     await page.getByText('按称呼筛选的消息', { exact: true }).first().waitFor();
-    await page.getByRole('button', { name: '返回统计' }).click();
+    assert.equal(await page.getByTitle('切换会话').count(), 0);
+    const back = page.getByRole('button', { name: '返回统计' });
+    await back.click();
+    await page.getByText('旧昵称', { exact: true }).click();
+    const picker = page.getByTitle('切换会话');
+    await picker.click();
+    const search = page.getByRole('searchbox', { name: '搜索会话' });
+    await search.waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '搜索会话',
+    );
+    await search.fill('合成群');
+    await page.getByRole('button', { name: /合成群.*1 条/, pressed: true }).waitFor();
+    await search.fill('无匹配');
+    await page.getByText('未找到匹配会话').waitFor();
+    await search.fill('10004');
+    await page.getByRole('button', { name: /10004.*2 条/ }).click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.conv === '10004',
+    );
+    assert.equal(await picker.textContent(), '10004');
+    await back.click();
     await page.getByText('旧群昵称', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await names.waitFor({ state: 'detached' });

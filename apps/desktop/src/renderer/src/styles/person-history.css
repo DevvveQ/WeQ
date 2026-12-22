@@ -228,21 +228,55 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   padding-inline-start: 0;
 }
 
-.weq-history-messages-bar {
+.weq-history-title,
+.weq-history-option {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.weq-history-messages-bar:empty {
-  display: none;
-}
-
-.weq-history-messages-bar > * {
-  max-width: 100%;
+  gap: 4px;
   min-width: 0;
+  max-width: 100%;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.weq-history-title > span,
+.weq-history-option > span[title] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-history-title > svg {
+  flex: none;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-history-option {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto 16px;
+  gap: 8px;
+  padding: 6px 8px;
+  text-align: start;
+  font-size: 14px;
+}
+
+.weq-history-option small {
+  color: var(--weq-fg-secondary);
+}
+
+.weq-history-title:is(:hover, [aria-expanded='true']),
+.weq-history-option:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+}
+
+.weq-history-option[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
+  color: var(--weq-accent-effective);
 }
 
 .weq-history-stats > .weq-set-input {
