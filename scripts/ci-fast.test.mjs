@@ -84,6 +84,57 @@ test('改动开发脚本与工作流时触发对应脚本单测', () => {
   assert.ok(ids.includes('test-dev-bootstrap'));
 });
 
+test('改动普通脚本只运行同名单测，编排与发布脚本才运行整组 test:ci-scripts', () => {
+  const scriptTestFiles = new Set([
+    'scripts/refresh-qq-client-builds.test.mjs',
+    'scripts/publish-aur.test.mjs',
+  ]);
+
+  const targeted = planFastChecks(['scripts/refresh-qq-client-builds.mjs'], {
+    baseRef: 'origin/dev',
+    scriptTestFiles,
+  });
+  assert.ok(!targeted.some((step) => step.id === 'test-ci-scripts'));
+  const targetedStep = targeted.find((step) => step.id === 'test-scripts-targeted');
+  assert.ok(targetedStep);
+  assert.deepEqual(targetedStep.args, ['--test', 'scripts/refresh-qq-client-builds.test.mjs']);
+  assert.deepEqual(
+    groupStepsByPhase(targeted).typechecks.map((s) => s.id),
+    ['test-scripts-targeted'],
+  );
+
+  const testOnly = planFastChecks(['scripts/publish-aur.test.mjs'], {
+    baseRef: 'origin/dev',
+    scriptTestFiles,
+  });
+  assert.deepEqual(testOnly.find((step) => step.id === 'test-scripts-targeted')?.args, [
+    '--test',
+    'scripts/publish-aur.test.mjs',
+  ]);
+
+  const noTest = planFastChecks(['scripts/sso_send.ts'], {
+    baseRef: 'origin/dev',
+    scriptTestFiles,
+  });
+  assert.ok(!noTest.some((step) => step.id === 'test-ci-scripts'));
+  assert.ok(!noTest.some((step) => step.id === 'test-scripts-targeted'));
+
+  for (const fullFile of [
+    'scripts/ci-fast.mjs',
+    'scripts/affected-tests.mjs',
+    'scripts/check-submodules.mjs',
+    'scripts/release-control.mjs',
+    '.github/workflows/ci.yml',
+  ]) {
+    const fullSteps = planFastChecks([fullFile], { baseRef: 'origin/dev', scriptTestFiles });
+    assert.ok(
+      fullSteps.some((step) => step.id === 'test-ci-scripts'),
+      `${fullFile} 应触发整组 test-ci-scripts`,
+    );
+    assert.ok(!fullSteps.some((step) => step.id === 'test-scripts-targeted'));
+  }
+});
+
 test('push 阶段设置 submodulesVerified 时跳过重复子模块校验但保留其余门禁', () => {
   const pushSteps = planFastChecks(['vendor/weqbot', 'native/pinned.json', 'scripts/ci-fast.mjs'], {
     mode: 'push',

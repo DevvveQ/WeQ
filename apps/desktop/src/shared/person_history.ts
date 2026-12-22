@@ -1,5 +1,5 @@
 import { z } from 'zod/v3';
-import type { DeviceSourceIconKind } from './message_device_source';
+import type { DeviceSourceIconKind, DeviceSourceForm } from './message_device_source';
 
 export const historyTargetInput = z
   .object({
@@ -44,5 +44,6 @@ export interface HistoryStat extends HistoryFilter {
   first: HistoryPoint;
   last: HistoryPoint;
   icon?: DeviceSourceIconKind;
+  form?: DeviceSourceForm;
   groupName?: string;
 }

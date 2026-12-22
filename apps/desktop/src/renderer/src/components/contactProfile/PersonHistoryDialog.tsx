@@ -462,7 +462,14 @@ function Stat(props: StatProps) {
         aria-pressed={!!active}
         onClick={() => select(filter)}
       >
-        {row.icon ? <MessageDeviceIcon kind={row.icon} label={row.value} /> : null}
+        {row.icon ? (
+          <MessageDeviceIcon
+            kind={row.icon}
+            form={row.form}
+            inferred={row.inferred === row.count ? 'weak' : undefined}
+            label={row.value}
+          />
+        ) : null}
         <span className="weq-profile-message-name-value">{row.value}</span>
         {row.field === 'nickname' && target.nickname === row.value ? <small>当前</small> : null}
         <span>{row.count.toLocaleString()} 条消息</span>

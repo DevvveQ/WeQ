@@ -134,6 +134,7 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
       const row: Observation = { ...r, cluster: r.cluster ?? source?.liveCluster };
       if (m?.iconKind && m.iconKind !== 'official' && m.iconKind !== 'unknown' && m.menuLabel) {
         row.icon = m.iconKind;
+        row.form = m.iconForm;
         row.inferred = !['verified', 'override', 'weq-local', 'local-client'].includes(m.matchKind);
         row.platform = m.platformLabel.replace(/ 主线特征$| 特征$| 客户端$/, '');
         if (row.platform === 'Android') row.platform = 'Android QQ';

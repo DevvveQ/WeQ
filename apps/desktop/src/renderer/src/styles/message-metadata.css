@@ -393,8 +393,12 @@ html[data-theme='dark'] {
   height: var(--weq-msg-device-icon-size);
   flex-shrink: 0;
   color: var(--weq-msg-meta-color);
-  opacity: 0.82;
+  opacity: 0.88;
   vertical-align: -0.2em;
+}
+
+.weq-message-device-icon.is-pad {
+  width: calc(var(--weq-msg-device-icon-size) * 1.25);
 }
 
 .weq-message-device-icon > svg {
@@ -403,7 +407,15 @@ html[data-theme='dark'] {
   display: block;
 }
 
-.weq-message-device-icon[data-inferred]::after {
+.weq-message-device-icon[data-inferred='weak'] {
+  opacity: 0.56;
+}
+
+.weq-message-device-icon[data-inferred='sequence'] {
+  opacity: 0.58;
+}
+
+.weq-message-device-icon[data-inferred='sequence']::after {
   content: '';
   position: absolute;
   inset-inline: 1px;

@@ -1,6 +1,7 @@
 import type { QqClientBuildCatalog } from '@weq/codec/qq-client-builds';
 import {
   resolveDeviceSourcePresentation,
+  type DeviceSourceForm,
   type DeviceSourceIconKind,
   type MessageDeviceOverride,
   type MessageDeviceSourceWire,
@@ -38,6 +39,7 @@ export function contactDevices(
     {
       label: string;
       kind: DeviceSourceIconKind;
+      form?: DeviceSourceForm;
       first: number;
       last: number;
       count: number;
@@ -122,11 +124,12 @@ export function contactDevices(
       !match.menuLabel
     )
       continue;
-    const { menuLabel: label, iconKind: kind } = match;
-    const id = `${kind}/${label}`;
+    const { menuLabel: label, iconKind: kind, iconForm: form } = match;
+    const id = `${kind}/${form ?? ''}/${label}`;
     const entry = entries.get(id) ?? {
       label,
       kind,
+      ...(form ? { form } : {}),
       first: time,
       last: time,
       count: 0,

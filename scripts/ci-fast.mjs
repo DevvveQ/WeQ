@@ -17,7 +17,7 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,6 +114,56 @@ const DRESS_MANIFEST_TRIGGERS = [
   'resources/dress/index-manifest.json',
   'scripts/dress-artifacts.mjs',
 ];
+
+const CI_SCRIPTS_FULL_TRIGGERS = [
+  '.github/workflows/',
+  'scripts/ci-fast',
+  'scripts/ci-local',
+  'scripts/affected-tests',
+  'scripts/test-ci',
+  'scripts/test-timing-reporter',
+  'scripts/check-',
+  'scripts/release-',
+];
+
+const SCRIPT_TEST_EXTENSIONS = ['.mjs', '.cjs', '.js'];
+
+function listRepoScriptTests(root) {
+  const scriptsDir = resolve(root, 'scripts');
+  if (!existsSync(scriptsDir)) return new Set();
+  const tests = new Set();
+  for (const name of readdirSync(scriptsDir)) {
+    if (/\.test\.(?:mjs|cjs|js)$/i.test(name)) {
+      tests.add(`scripts/${name}`);
+    }
+  }
+  return tests;
+}
+
+function resolveTargetedScriptTests(files, { scriptTestFiles = null, root = repoRoot } = {}) {
+  const hasTestFile = (candidate) =>
+    scriptTestFiles ? scriptTestFiles.has(candidate) : existsSync(resolve(root, candidate));
+  const matched = new Set();
+
+  for (const file of files) {
+    if (!file.startsWith('scripts/')) continue;
+    const rel = file.slice('scripts/'.length);
+    if (rel.includes('/')) continue;
+    if (/\.test\.(?:mjs|cjs|js)$/i.test(rel)) {
+      if (hasTestFile(file)) matched.add(file);
+      continue;
+    }
+    const ext = extname(rel);
+    if (!ext || rel.includes('.test.')) continue;
+    const stem = rel.slice(0, -ext.length);
+    for (const testExt of SCRIPT_TEST_EXTENSIONS) {
+      const candidate = `scripts/${stem}.test${testExt}`;
+      if (hasTestFile(candidate)) matched.add(candidate);
+    }
+  }
+
+  return [...matched].sort();
+}
 
 const RELEASE_GATE_TRIGGERS = [
   'scripts/release-control.mjs',
@@ -228,6 +278,7 @@ export function planFastChecks(
     hasDirtyTrackedSource = false,
     submodulesVerified = false,
     existingFiles = null,
+    scriptTestFiles = null,
   } = {},
 ) {
   const files = [...new Set(changedFiles.map(normalizePath).filter(Boolean))].sort();
@@ -480,7 +531,10 @@ export function planFastChecks(
     });
   }
 
-  if (files.some((file) => file.startsWith('scripts/') || file.startsWith('.github/workflows/'))) {
+  const needsFullCiScripts = files.some((file) =>
+    CI_SCRIPTS_FULL_TRIGGERS.some((prefix) => file.startsWith(prefix)),
+  );
+  if (needsFullCiScripts) {
     steps.push({
       id: 'test-ci-scripts',
       name: 'CI 编排与脚本测试',
@@ -489,6 +543,20 @@ export function planFastChecks(
       args: ['run', 'test:ci-scripts'],
       fixHint: '运行 pnpm run test:ci-scripts 修复脚本或工作流回归',
     });
+  } else {
+    const targetedScriptTests = resolveTargetedScriptTests(files, { scriptTestFiles });
+    if (targetedScriptTests.length > 0) {
+      const labels = targetedScriptTests.map((file) => file.slice('scripts/'.length));
+      const preview = labels.length <= 3 ? labels.join(', ') : `${labels.length} 个文件`;
+      steps.push({
+        id: 'test-scripts-targeted',
+        name: `脚本单测（${preview}）`,
+        kind: 'exec',
+        command: process.execPath,
+        args: ['--test', ...targetedScriptTests],
+        fixHint: `运行 node --test ${targetedScriptTests.join(' ')} 修复脚本回归`,
+      });
+    }
   }
 
   if (
@@ -608,6 +676,7 @@ const DOWNSTREAM_TYPECHECK_IDS = new Set([
 
 const SCRIPT_TEST_IDS = new Set([
   'test-ci-scripts',
+  'test-scripts-targeted',
   'test-dev-bootstrap',
   'test-packaging-scripts',
   'test-export-schema',
@@ -1067,6 +1136,7 @@ async function main() {
   }
 
   const existingFiles = new Set(changedFiles.filter((file) => existsSync(resolve(repoRoot, file))));
+  const scriptTestFiles = listRepoScriptTests(repoRoot);
   const dirtySource =
     options.mode === 'push' && !options.skipTests ? hasDirtyTrackedSourceFiles(repoRoot) : false;
   const submodulesVerified = options.mode === 'push' && process.env.WEQ_SUBMODULES_VERIFIED === '1';
@@ -1081,6 +1151,7 @@ async function main() {
     hasDirtyTrackedSource: dirtySource,
     submodulesVerified,
     existingFiles,
+    scriptTestFiles,
   });
 
   if (submodulesVerified && hasSubmoduleChanges && !options.quiet) {

@@ -29,7 +29,7 @@
 ## 实现与验证
 
 - 首次克隆或切换环境后运行 `pnpm hooks:install`，启用轻量 `pre-commit`/`commit-msg`/`pre-push` 门禁与 Git 原生子模块推送检查（`push.recurseSubmodules=check`）。
-- 改动收尾统一先跑 `pnpm ci:fast`（按 Diff 自动路由 Biome、子模块、生成文档、装扮清单、受影响包类型检查与增量单测）；全量复核用 `pnpm ci:local`。按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)补充针对性用例，单测保持离线并使用脱敏样本与明文 SQLite 夹具。
+- 按[最小充分验证](./docs/develop/testing.md#日常开发选择最小充分验证)选检查项，不默认重复跑门禁（`pre-commit` 已自动跑 Biome/文档，`pre-push` 已自动跑增量类型检查、文档与子模块校验，线上 CI 跑全量）：文案、图标、局部样式、普通文档或 ≤2 个代码文件的局部小修只跑相关已有用例（有则跑），直接提交推送由 hooks 兜底；改 `packages/*`、共享模块、≥3 个源码文件或需本地全验时再主动跑 `pnpm ci:fast`（全量复核用 `pnpm ci:local`）。单测保持离线并使用脱敏样本与明文 SQLite 夹具。
 - 高频联动防呆：
   - 改设置注册表 / 功能目录 → `pnpm docs:sync`，并在 `docs` 提交推送后再更新主仓指针；
   - 改 `docs` 或 `vendor/weqbot` 子模块 → 先推送对应子模块，再推送主仓（可用 `pnpm submodules:check` 核对）；

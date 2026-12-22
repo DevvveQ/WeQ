@@ -48,10 +48,15 @@ export interface MessageDeviceSourceRecord extends MessageDeviceSourceWire {
   capturedAt: number;
 }
 
+export type DeviceSourceForm = 'phone' | 'pad';
+
+export type DeviceSourceInferredKind = 'weak' | 'sequence';
+
 export interface MessageDeviceOverride {
   subAppId: string;
   platform: QqClientPlatform | 'unknown';
   product?: QqClientProduct;
+  form?: DeviceSourceForm;
   label: string;
   updatedAt: number;
 }
@@ -96,6 +101,8 @@ export interface ResolveDeviceSourceOptions {
 export interface DeviceSourcePresentation {
   /** 主聊天流展示图标；机器人返回 null（由发言者行 .bot-badge 承担）。 */
   iconKind: DeviceSourceIconKind | null;
+  /** 可区分的硬件形态角标（仅明确为平板时输出 'pad'，粗簇不补造）。 */
+  iconForm?: DeviceSourceForm;
   /** 主聊天流图标悬停提示与无障碍名称。 */
   iconLabel: string | null;
   /** 右键／长按菜单底部元数据行的简洁文案（平台 + 可用版本号或构建号）。 */
@@ -135,6 +142,25 @@ const PRODUCT_LABELS: Readonly<Record<QqClientProduct, string>> = {
   hd: 'QQ HD',
 };
 
+export const DEVICE_FORM_LABELS: Readonly<Record<DeviceSourceForm, string>> = {
+  phone: '手机',
+  pad: '平板',
+};
+
+export function supportsDeviceForm(
+  platform: QqClientPlatform | 'unknown',
+  product?: QqClientProduct,
+): boolean {
+  if (product === 'watch') return false;
+  if (product === 'tim') return true;
+  return (
+    platform === 'android' ||
+    platform === 'ios' ||
+    platform === 'harmonyos' ||
+    platform === 'unknown'
+  );
+}
+
 export function normalizePositiveInt(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value;
   if (typeof value === 'string' && /^\d{1,12}$/.test(value)) {
@@ -155,38 +181,62 @@ function platformLabelOf(
   product?: QqClientProduct,
   forms?: readonly string[],
 ): string {
+  const isPad = forms?.length === 1 && forms[0] === 'pad' && supportsDeviceForm(platform, product);
   if (product === 'watch') return 'QQ 手表';
   if (product === 'tim') {
-    return platform === 'unknown' ? 'TIM' : `${PLATFORM_LABELS[platform]} TIM`;
+    if (platform === 'unknown') return isPad ? 'TIM 平板' : 'TIM';
+    return isPad ? `${PLATFORM_LABELS[platform]} 平板 TIM` : `${PLATFORM_LABELS[platform]} TIM`;
   }
-  if (forms?.length === 1 && forms[0] === 'pad') {
+  if (isPad) {
     if (platform === 'ios') return 'iPad QQ';
     if (platform === 'android') return 'Android 平板 QQ';
+    if (platform === 'harmonyos') return 'HarmonyOS 平板 QQ';
+    if (platform === 'unknown') return '平板 QQ';
   }
   if (product === 'hd') return `${PLATFORM_LABELS[platform]} QQ HD`;
   if (platform === 'unknown') return '未知平台';
   return `${PLATFORM_LABELS[platform]} QQ`;
 }
 
-function iconKindForPlatform(
+function iconMetaForPlatform(
   platform: QqClientPlatform | 'unknown',
   product?: QqClientProduct,
   forms?: readonly string[],
-): DeviceSourceIconKind {
-  if (product === 'watch') return 'watch';
-  if (product === 'tim') return 'tim';
-  if (forms?.length === 1 && forms[0] === 'pad') return 'pad';
+): { iconKind: DeviceSourceIconKind; iconForm?: DeviceSourceForm } {
+  const isPad = forms?.length === 1 && forms[0] === 'pad' && supportsDeviceForm(platform, product);
+  if (product === 'watch') return { iconKind: 'watch' };
+  if (product === 'tim') {
+    return { iconKind: 'tim', ...(isPad ? { iconForm: 'pad' as const } : {}) };
+  }
   switch (platform) {
     case 'windows':
     case 'macos':
     case 'linux':
+      return { iconKind: platform };
     case 'android':
     case 'ios':
     case 'harmonyos':
-      return platform;
+      return { iconKind: platform, ...(isPad ? { iconForm: 'pad' as const } : {}) };
     default:
-      return 'unknown';
+      return isPad ? { iconKind: 'pad' } : { iconKind: 'unknown' };
   }
+}
+
+export function deviceSummaryKey(
+  presentation: Pick<DeviceSourcePresentation, 'iconKind' | 'iconForm'>,
+): string {
+  const base = presentation.iconKind ?? 'unknown';
+  return presentation.iconForm === 'pad' ? `${base}:pad` : base;
+}
+
+export function deviceSourceInferredKind(
+  matchKind: DeviceSourceMatchKind,
+): DeviceSourceInferredKind | undefined {
+  if (matchKind === 'sequence') return 'sequence';
+  if (matchKind === 'inferred' || matchKind === 'live-flags' || matchKind === 'offline-40801') {
+    return 'weak';
+  }
+  return undefined;
 }
 
 function formatBuildVersion(
@@ -423,11 +473,17 @@ function resolveDirectSource(
 
   if (override) {
     const label = override.label.trim();
-    const iconKind = iconKindForPlatform(override.platform, override.product);
-    const fallbackPlatform = platformLabelOf(override.platform, override.product);
+    const overrideForms = override.form ? [override.form] : undefined;
+    const { iconKind, iconForm } = iconMetaForPlatform(
+      override.platform,
+      override.product,
+      overrideForms,
+    );
+    const fallbackPlatform = platformLabelOf(override.platform, override.product, overrideForms);
     const menuLabel = label || fallbackPlatform;
     return {
       iconKind,
+      ...(iconForm ? { iconForm } : {}),
       iconLabel: menuLabel,
       menuLabel,
       platformLabel: fallbackPlatform,
@@ -447,8 +503,10 @@ function resolveDirectSource(
       const b = auto.build;
       const version = formatBuildVersion(b);
       const menuLabel = compactMenuText(b.platform, b.product, b.forms, version);
+      const { iconKind, iconForm } = iconMetaForPlatform(b.platform, b.product, b.forms);
       return {
-        iconKind: iconKindForPlatform(b.platform, b.product, b.forms),
+        iconKind,
+        ...(iconForm ? { iconForm } : {}),
         iconLabel: menuLabel,
         menuLabel,
         platformLabel: platformLabelOf(b.platform, b.product, b.forms),
@@ -466,8 +524,10 @@ function resolveDirectSource(
       const version = formatBuildVersion(b);
       const isBuildOnly = !b.versions?.length && Boolean(b.buildNumber);
       const menuLabel = compactMenuText(b.platform, b.product, b.forms, version, isBuildOnly);
+      const { iconKind, iconForm } = iconMetaForPlatform(b.platform, b.product, b.forms);
       return {
-        iconKind: iconKindForPlatform(b.platform, b.product, b.forms),
+        iconKind,
+        ...(iconForm ? { iconForm } : {}),
         iconLabel: menuLabel,
         menuLabel,
         platformLabel: platformLabelOf(b.platform, b.product, b.forms),

@@ -4,7 +4,10 @@ import { useContext, type ReactNode, type Ref } from 'react';
 import { beijingDay } from '../lib/messageCalendar';
 import { useOutgoingMetadataMotion } from '../hooks/useOutgoingMetadataMotion';
 import type { Message } from '../im-template/template/types';
-import { resolveDeviceSourcePresentation } from '../../../shared/message_device_source';
+import {
+  deviceSourceInferredKind,
+  resolveDeviceSourcePresentation,
+} from '../../../shared/message_device_source';
 import '../styles/message-metadata.css';
 import { CopyButton } from './CopyButton';
 import { MessageDeviceIcon } from './MessageDeviceIcon';
@@ -265,7 +268,8 @@ function useMessageProvenanceNode({
       <MessageDeviceIcon
         key="device"
         kind={devicePresentation.iconKind}
-        inferred={devicePresentation.matchKind === 'sequence'}
+        form={devicePresentation.iconForm}
+        inferred={deviceSourceInferredKind(devicePresentation.matchKind)}
         label={devicePresentation.iconLabel ?? devicePresentation.platformLabel}
       />,
     );
