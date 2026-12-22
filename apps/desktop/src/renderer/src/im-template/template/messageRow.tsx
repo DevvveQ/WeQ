@@ -294,6 +294,7 @@ export const MessageRow = memo(function MessageRow({
         data-message-id={embeddedInItem ? undefined : message.id}
         data-weq-select-id={!embeddedInItem && selectionMode ? message.id : undefined}
         data-weq-selection-id={!embeddedInItem && selectionMode ? message.id : undefined}
+        data-weq-touch-context={!embeddedInItem && onContextMenu && !selectionMode ? '' : undefined}
         tabIndex={embeddedInItem ? undefined : selectionMode ? 0 : -1}
         onContextMenu={onContextMenu ? (event) => onContextMenu(event, message) : undefined}
         onClickCapture={

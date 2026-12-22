@@ -31,6 +31,7 @@ import { NumericText } from '../../components/NumericText';
 import { MessageMenuButton } from '../../components/MessageMenuButton';
 import { MessageMenuContext } from '../../components/MessageMenuButton.shared';
 import { MessageSequenceLabel } from '../../components/MessageProvenance';
+import { inputStatusTimeRange } from '../../components/InputStatusEventTip.shared';
 import {
   MessageDeviceDirectoryContext,
   messageSequence,
@@ -143,7 +144,8 @@ export function MessageContextMenu(props: Props) {
   const messageKey = messageLogicalKey(message);
   const metadataId = useId();
   const time = props.metadataPrecision
-    ? formatDateTime(message.createdAt, props.metadataPrecision)
+    ? (inputStatusTimeRange(message, props.metadataPrecision) ??
+      formatDateTime(message.createdAt, props.metadataPrecision))
     : '';
   const seq = props.metadataPrecision
     ? messageSequence(props.metadataSequence ?? message.msgSeq)

@@ -292,6 +292,38 @@ describe('系统消息共用行', () => {
     expect(line?.hasAttribute('data-time-detail')).toBe(false);
     expect(doc.querySelector('.weq-message-seq')).toBeNull();
   });
+  it('灰条行在有右键菜单且非多选模式时启用触屏长按菜单标记', () => {
+    const system = { ...message, qqElements: [{ type: 'grayTipRevoke', data: {} }] };
+    const normal = new DOMParser().parseFromString(
+      renderToStaticMarkup(
+        createElement(MessageRow, {
+          message: system,
+          conversation: group,
+          user,
+          onContextMenu: () => {},
+        }),
+      ),
+      'text/html',
+    );
+    expect(
+      normal.querySelector('.weq-system-message-row')?.hasAttribute('data-weq-touch-context'),
+    ).toBe(true);
+    const selecting = new DOMParser().parseFromString(
+      renderToStaticMarkup(
+        createElement(MessageRow, {
+          message: system,
+          conversation: group,
+          user,
+          selectionMode: true,
+          onContextMenu: () => {},
+        }),
+      ),
+      'text/html',
+    );
+    expect(
+      selecting.querySelector('.weq-system-message-row')?.hasAttribute('data-weq-touch-context'),
+    ).toBe(false);
+  });
   it('未开启日期和时间时不增加时间提示或键盘停靠点，日期单独开启也可查看完整时间', () => {
     const system = { ...message, qqElements: [{ type: 'grayTipRevoke', data: {} }] };
     for (const showDate of [false, true]) {

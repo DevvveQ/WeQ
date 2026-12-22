@@ -29,26 +29,11 @@
   cursor: wait;
 }
 
-.weq-graytip-time-toggle {
-  display: inline;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: inherit;
-  cursor: pointer;
+.weq-graytip-time-hint {
+  border-radius: 3px;
 }
 
-.weq-graytip-time-toggle:focus-visible {
+.weq-graytip-time-hint:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
-}
-
-.weq-graytip-time-detail {
-  margin-top: 2px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.78;
 }

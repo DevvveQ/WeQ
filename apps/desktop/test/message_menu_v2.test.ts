@@ -357,3 +357,35 @@ it('操作结果保留在菜单内，但不占用图标网格', async () => {
   );
   expect(document.querySelector('.message-action-row [role="alert"]')).toBeNull();
 });
+
+it('输入状态灰条菜单底部展示完整起止时间段', async () => {
+  const start = Date.UTC(2026, 11, 20, 1, 0, 0);
+  await render({
+    metadataPrecision: 'second',
+    state: {
+      message: {
+        ...message,
+        createdAt: new Date(start).toISOString(),
+        qqElements: [
+          {
+            type: 'inputStatusEvent',
+            data: {
+              id: 1,
+              uid: 'u_peer',
+              at: start,
+              endedAt: start + 45_000,
+              sampleCount: 3,
+              stopped: true,
+              status: 'unsent',
+            },
+          },
+        ],
+      },
+      x: 10,
+      y: 10,
+    },
+  });
+  const text = document.querySelector('.message-menu-metadata')?.textContent ?? '';
+  expect(text).toContain('–');
+  expect(text).toContain('（北京时间）');
+});

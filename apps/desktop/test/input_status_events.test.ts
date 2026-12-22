@@ -12,6 +12,7 @@ import {
   InputStatusEventTip,
   type InputStatusEventTipData,
 } from '../src/renderer/src/components/InputStatusEventTip';
+import { inputStatusTimeRange } from '../src/renderer/src/components/InputStatusEventTip.shared';
 import type { Message } from '../src/renderer/src/im-template/template/types';
 
 function makeMessage(
@@ -301,7 +302,7 @@ describe('inputStatusEvents', () => {
     });
   });
 
-  it('灰条正文不写时间，悬停 title 保留时间，点击可展开时间详情，有跨度才显示粗略时长', () => {
+  it('灰条正文不写时间且无内联展开，改由 data-time-detail 浮层承载起止时间并供菜单复用', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -309,7 +310,7 @@ describe('inputStatusEvents', () => {
       act(() => root.render(createElement(InputStatusEventTip, { data })));
     try {
       const start = Date.UTC(2026, 11, 20, 1, 0, 0);
-      render({
+      const ranged: InputStatusEventTipData = {
         id: 1,
         uid: 'u_peer',
         at: start,
@@ -317,21 +318,23 @@ describe('inputStatusEvents', () => {
         sampleCount: 3,
         stopped: true,
         status: 'unsent',
-      });
+      };
+      render(ranged);
       const tip = host.querySelector('.weq-graytip')!;
       expect(tip.textContent).toBe('对方曾输入（未发送，约 45 秒）');
-      expect(tip.getAttribute('title')).toContain('–');
-      const toggle = tip.querySelector('button.weq-graytip-time-toggle') as HTMLButtonElement;
-      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(tip.querySelector('button')).toBeNull();
       expect(tip.querySelector('.weq-graytip-time-detail')).toBeNull();
-      act(() => toggle.click());
-      expect(toggle.getAttribute('aria-expanded')).toBe('true');
-      expect(tip.querySelector('.weq-graytip-time-detail')?.textContent).toBe(
-        tip.getAttribute('title'),
+      const hint = tip.querySelector<HTMLElement>('[data-time-detail]')!;
+      expect(hint.getAttribute('tabindex')).toBe('0');
+      expect(hint.hasAttribute('data-hover-delay')).toBe(false);
+      expect(hint.getAttribute('title')).toContain('–');
+      expect(hint.getAttribute('title')).toContain('（北京时间）');
+      expect(
+        inputStatusTimeRange({ qqElements: [{ type: 'inputStatusEvent', data: ranged }] }),
+      ).toContain('–');
+      expect(inputStatusTimeRange({ qqElements: [{ type: 'text', data: { text: 'hi' } }] })).toBe(
+        null,
       );
-      act(() => toggle.click());
-      expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(tip.querySelector('.weq-graytip-time-detail')).toBeNull();
 
       render({
         id: 2,
@@ -343,9 +346,11 @@ describe('inputStatusEvents', () => {
         status: 'unsent',
       });
       const single = host.querySelector('.weq-graytip')!;
+      const singleHint = single.querySelector<HTMLElement>('[data-time-detail]')!;
       expect(single.textContent).toBe('对方曾输入（未发送）');
-      expect(single.getAttribute('title')).toBeTruthy();
-      expect(single.getAttribute('title')).not.toContain('–');
+      expect(singleHint.getAttribute('title')).toBeTruthy();
+      expect(singleHint.getAttribute('title')).not.toContain('–');
+      expect(singleHint.getAttribute('title')).toContain('（北京时间）');
 
       render({
         id: 3,
