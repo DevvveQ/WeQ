@@ -1,0 +1,294 @@
+import { Worker } from 'node:worker_threads';
+import type { PersonHistoryRow } from '@weq/db';
+import type {
+  HistoryFilter,
+  HistoryPoint,
+  HistoryStat,
+  HistoryTarget,
+} from '../shared/person_history';
+import type { DeviceSourceIconKind } from '../shared/message_device_source';
+
+export interface Observation extends PersonHistoryRow {
+  platform?: string;
+  version?: string;
+  icon?: DeviceSourceIconKind;
+  inferred?: boolean;
+  verifiedVersion?: boolean;
+}
+type Cursor = { after?: string; cursor?: string; high?: string };
+type Kind = HistoryPoint['kind'];
+type Write = { kind: Kind; rows: Observation[]; previous?: Cursor; next?: Cursor };
+type Where = { target: HistoryTarget; filter: HistoryFilter };
+
+// 与资料历史一样在独立线程里执行 SQLite 汇总和窗口查询。只缓存定位信息，不保存消息正文。
+function openIndex(load: NodeRequire, path: string) {
+  const { DatabaseSync } = load('node:sqlite') as typeof import('node:sqlite');
+  if (path !== ':memory:')
+    load('node:fs').mkdirSync(load('node:path').dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(`PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+    CREATE TABLE IF NOT EXISTS messages(
+      uid TEXT,kind TEXT,conv TEXT,id TEXT,seq TEXT,time INTEGER,stamp TEXT,
+      nickname TEXT,card TEXT,platform TEXT,version TEXT,icon TEXT,inferred INTEGER,
+      clientSeq INTEGER,cluster TEXT,verified INTEGER,
+      PRIMARY KEY(uid,kind,conv,id));
+    CREATE INDEX IF NOT EXISTS timeline ON messages(uid,stamp DESC);
+    CREATE INDEX IF NOT EXISTS conversation ON messages(uid,kind,conv,stamp DESC);
+    CREATE TABLE IF NOT EXISTS cursors(uid TEXT,kind TEXT,grp TEXT,data TEXT,PRIMARY KEY(uid,kind,grp));
+    CREATE TABLE IF NOT EXISTS counts(uid TEXT,kind TEXT,conv TEXT,n INTEGER,PRIMARY KEY(uid,kind,conv));
+    CREATE TRIGGER IF NOT EXISTS count_insert AFTER INSERT ON messages BEGIN
+      INSERT INTO counts VALUES(new.uid,new.kind,new.conv,1)
+      ON CONFLICT(uid,kind,conv) DO UPDATE SET n=n+1;
+    END;`);
+  const upsert = db.prepare(`INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(uid,kind,conv,id) DO UPDATE SET
+      seq=excluded.seq,time=excluded.time,stamp=excluded.stamp,nickname=excluded.nickname,
+      card=excluded.card,platform=excluded.platform,version=excluded.version,icon=excluded.icon,
+      inferred=excluded.inferred,clientSeq=excluded.clientSeq,cluster=excluded.cluster,verified=excluded.verified`);
+  function cursor(target: HistoryTarget, kind: Kind): Cursor {
+    const row = db
+      .prepare('SELECT data FROM cursors WHERE uid=? AND kind=? AND grp=?')
+      .get(target.uid, kind, target.scope === 'current' ? target.groupCode! : '');
+    return row ? JSON.parse(String(row.data)) : {};
+  }
+  function where(t: HistoryTarget, f?: HistoryFilter) {
+    let sql = 'uid=?';
+    const args = [t.uid];
+    if (t.scope !== 'all') {
+      sql += ' AND kind=?';
+      args.push(t.scope === 'current' ? 'group' : t.scope);
+    }
+    if (t.scope === 'current') {
+      sql += ' AND conv=?';
+      args.push(t.groupCode!);
+    }
+    if (f) {
+      const field = {
+        card: 'card',
+        nickname: 'nickname',
+        version: 'version',
+        platform: 'platform',
+      }[f.field];
+      sql += ` AND ${field}=?`;
+      args.push(f.value);
+      if (f.field === 'card') {
+        sql += " AND kind='group' AND conv=?";
+        args.push(f.groupCode ?? '');
+      }
+      if (f.field === 'version') {
+        sql += ' AND platform=?';
+        args.push(f.platform ?? '');
+      }
+      if (f.confirmed) sql += ' AND inferred=0';
+    }
+    return { sql, args };
+  }
+  function count(t: HistoryTarget) {
+    const { sql, args } = where(t);
+    return Number(db.prepare(`SELECT sum(n) AS n FROM counts WHERE ${sql}`).get(...args)?.n ?? 0);
+  }
+  function point(stamp: unknown): HistoryPoint {
+    const [time, , kind, conv, id, seq] = String(stamp).split('|');
+    return { time: Number(time), kind: kind as Kind, conv: conv!, id: id!, seq: seq! };
+  }
+  function stats(rows: Record<string, unknown>[], field: HistoryFilter['field']): HistoryStat[] {
+    return rows.map((r) => ({
+      field,
+      value: String(r.value),
+      groupCode: r.grp ? String(r.grp) : undefined,
+      platform: r.parent ? String(r.parent) : undefined,
+      icon: r.icon as DeviceSourceIconKind | undefined,
+      first: point(r.first),
+      last: point(r.last),
+      count: Number(r.n),
+      inferred: Number(r.inferred ?? 0),
+    }));
+  }
+  const totals = 'min(stamp) AS first,max(stamp) AS last,count(*) AS n';
+  return {
+    cursor,
+    write(t: HistoryTarget, batches: Write[]) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const { kind, rows, previous, next } of batches) {
+          // 多个范围可能同时补同一段历史，迟到的批次不能覆盖已推进的游标。
+          if (previous && JSON.stringify(cursor(t, kind)) !== JSON.stringify(previous)) continue;
+          for (const r of rows) {
+            const stamp = [
+              String(r.time).padStart(14, '0'),
+              r.msgId.padStart(21, '0'),
+              kind,
+              r.conv,
+              r.msgId,
+              r.seq,
+            ].join('|');
+            upsert.run(
+              t.uid,
+              kind,
+              r.conv,
+              r.msgId,
+              r.seq,
+              r.time,
+              stamp,
+              r.nickname ?? null,
+              r.card ?? null,
+              r.platform ?? null,
+              r.version ?? null,
+              r.icon ?? null,
+              Number(!!r.inferred),
+              r.clientSeq,
+              r.cluster ?? null,
+              Number(!!r.verifiedVersion),
+            );
+          }
+          if (next)
+            db.prepare('INSERT OR REPLACE INTO cursors VALUES(?,?,?,?)').run(
+              t.uid,
+              kind,
+              t.scope === 'current' ? t.groupCode! : '',
+              JSON.stringify(next),
+            );
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      return count(t);
+    },
+    summary(t: HistoryTarget, confirmed: boolean) {
+      const { sql, args } = where(t);
+      const source = sql + (t.tab === 'devices' && confirmed ? ' AND inferred=0' : '');
+      function group(field: HistoryFilter['field']) {
+        const extra =
+          field === 'card' ? ',conv AS grp' : field === 'version' ? ',platform AS parent' : '';
+        const by = field === 'card' ? ',conv' : field === 'version' ? ',platform' : '';
+        const device = t.tab === 'devices' ? ',icon,sum(inferred) AS inferred' : '';
+        return stats(
+          db
+            .prepare(`SELECT ${field} AS value,${totals}${extra}${device} FROM messages
+          WHERE ${source} AND ${field} IS NOT NULL GROUP BY ${field}${by} ORDER BY last DESC`)
+            .all(...args),
+          field,
+        );
+      }
+      const rows =
+        t.tab === 'names'
+          ? [...group('nickname'), ...group('card')]
+          : [...group('platform'), ...group('version')];
+      const recent =
+        t.tab === 'devices'
+          ? db
+              .prepare(`SELECT kind,conv,time,clientSeq,cluster,platform,version,verified
+        FROM messages WHERE ${source} ORDER BY stamp DESC LIMIT 4096`)
+              .all(...args)
+              .reverse()
+          : [];
+      const complete = (['c2c', 'group'] as const).every((kind) => {
+        if (t.scope !== 'all' && kind !== (t.scope === 'current' ? 'group' : t.scope)) return true;
+        const c = cursor(t, kind);
+        return c.after !== undefined && !c.cursor;
+      });
+      return { rows, count: count(t), complete, recent };
+    },
+    periods({ target, filter }: Where, offset: number) {
+      const field = filter.field === 'card' ? 'card' : 'nickname';
+      const { sql, args } = where(target);
+      const scope = field === 'card' ? " AND kind='group' AND conv=?" : '';
+      if (scope) args.push(filter.groupCode ?? '');
+      const rows = db
+        .prepare(`WITH changes AS (
+        SELECT stamp,${field} AS value,lag(${field}) OVER (ORDER BY stamp) IS NOT ${field} AS changed
+        FROM messages WHERE ${sql}${scope} AND ${field} IS NOT NULL
+        ), periods AS (SELECT *,sum(changed) OVER (ORDER BY stamp) AS period FROM changes)
+        SELECT value,${totals} FROM periods WHERE value=? GROUP BY period ORDER BY last DESC LIMIT 51 OFFSET ?`)
+        .all(...args, filter.value, offset);
+      return {
+        rows: stats(rows.slice(0, 50), field),
+        nextOffset: rows.length > 50 ? offset + 50 : undefined,
+      };
+    },
+    conversations({ target, filter }: Where) {
+      const { sql, args } = where(target, filter);
+      return db
+        .prepare(
+          `SELECT count(*) AS n,max(stamp) AS last FROM messages WHERE ${sql} GROUP BY kind,conv ORDER BY last DESC`,
+        )
+        .all(...args)
+        .map((row) => ({ last: point(row.last), count: Number(row.n) }));
+    },
+    messages({ target, filter }: Where, kind: Kind, conv: string, offset: number) {
+      const { sql, args } = where(target, filter);
+      return db
+        .prepare(
+          `SELECT stamp FROM messages WHERE ${sql} AND kind=? AND conv=? ORDER BY stamp DESC LIMIT 51 OFFSET ?`,
+        )
+        .all(...args, kind, conv, offset)
+        .map((row) => point(row.stamp));
+    },
+  };
+}
+
+type Index = ReturnType<typeof openIndex>;
+function serve(load: NodeRequire, open: typeof openIndex) {
+  const { parentPort, workerData } = load(
+    'node:worker_threads',
+  ) as typeof import('node:worker_threads');
+  const index = open(load, workerData);
+  parentPort!.on('message', ({ id, method, args }) => {
+    try {
+      const operation = index[method as keyof Index] as (...values: unknown[]) => unknown;
+      parentPort!.postMessage({ id, result: operation(...args) });
+    } catch (error) {
+      parentPort!.postMessage({ id, error });
+    }
+  });
+}
+
+export class PersonHistoryStore {
+  private worker?: Worker;
+  private serial = 0;
+  private waiting = new Map<
+    number,
+    { resolve: (result: unknown) => void; reject: (error: Error) => void }
+  >();
+  constructor(private path: string) {}
+  call<K extends keyof Index>(
+    method: K,
+    ...args: Parameters<Index[K]>
+  ): Promise<ReturnType<Index[K]>> {
+    if (!this.worker) {
+      const worker = new Worker(`(${serve.toString()})(require,${openIndex.toString()})`, {
+        eval: true,
+        workerData: this.path,
+      });
+      this.worker = worker;
+      worker.on('message', ({ id, error, result }) => {
+        const entry = this.waiting.get(id);
+        this.waiting.delete(id);
+        if (error) entry?.reject(error);
+        else entry?.resolve(result);
+      });
+      worker.on('error', (error) => this.close(error));
+      worker.on('exit', () => {
+        if (this.worker === worker) this.close();
+      });
+      worker.unref();
+    }
+    const id = ++this.serial;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, {
+        resolve: (result) => resolve(result as ReturnType<Index[K]>),
+        reject,
+      });
+      this.worker!.postMessage({ id, method, args });
+    });
+  }
+  close(error = new Error('账号已切换')) {
+    const worker = this.worker;
+    this.worker = undefined;
+    void worker?.terminate();
+    for (const entry of this.waiting.values()) entry.reject(error);
+    this.waiting.clear();
+  }
+}

@@ -1,0 +1,104 @@
+import { z } from 'zod/v3';
+import { historyFilterInput, historyTargetInput } from '../../../shared/person_history';
+import { historyStore, historySummary } from '../../person_history';
+import { manageHistoryTask } from '../../person_history_tasks';
+import type { AccountServices } from '../../context/app_context';
+import { procedure, router } from '../trpc';
+import { c2cMsgToWire, groupMsgToWire } from '../serde';
+import { withMessageBubbles } from '../message_bubbles';
+import { exportAccountBindingInput } from './export_save';
+
+const base = exportAccountBindingInput.required().extend({ target: historyTargetInput });
+const selected = base.extend({ filter: historyFilterInput });
+const offset = z.number().int().nonnegative().default(0);
+export function personHistoryRouter(
+  requireExpectedAccount: (uin: string, config: string) => AccountServices,
+) {
+  function current(input: z.infer<typeof base>) {
+    return requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+  }
+  return router({
+    control: procedure
+      .input(
+        base.extend({
+          action: z.enum(['start', 'pause', 'background', 'close']),
+          pageId: z.string().uuid().optional(),
+        }),
+      )
+      .mutation(({ input }) =>
+        manageHistoryTask(current(input), input.target, input.action, input.pageId),
+      ),
+    summary: procedure
+      .input(base.extend({ recent: z.boolean(), confirmed: z.boolean() }))
+      .query(async ({ input }) => {
+        // 先读任务状态，扫描在汇总途中完成时，下一次轮询会取到最后一批。
+        const task = manageHistoryTask(current(input), input.target, 'status');
+        const data = await historySummary(
+          current(input),
+          input.target,
+          input.recent,
+          input.confirmed,
+        );
+        current(input);
+        return { ...data, task };
+      }),
+    periods: procedure
+      .input(selected.extend({ offset }))
+      .query(({ input }) => historyStore(current(input)).call('periods', input, input.offset)),
+    conversations: procedure
+      .input(selected)
+      .query(({ input }) => historyStore(current(input)).call('conversations', input)),
+    preview: procedure
+      .input(
+        selected.extend({
+          kind: z.enum(['group', 'c2c']),
+          conv: z.string().min(1).max(128),
+          offset,
+        }),
+      )
+      .query(async ({ input }) => {
+        const { kind, conv } = input;
+        const services = current(input);
+        const points = await historyStore(services).call(
+          'messages',
+          input,
+          kind,
+          conv,
+          input.offset,
+        );
+        const ids = points
+          .slice(0, 50)
+          .reverse()
+          .map((p) => BigInt(p.id));
+        const rows = await services.msgs.readHistoryRecordBodies(kind, conv, ids);
+        current(input);
+        const hiddenIds = services.msgs.getHiddenDeletedMsgIds(kind, conv);
+        const hidden = new Set(hiddenIds);
+        const byId = new Map(
+          rows.flatMap((row) => {
+            if ('targetGroupCode' in row)
+              return kind === 'group' && row.targetGroupCode === conv
+                ? [[String(row.msgId), groupMsgToWire(row)] as const]
+                : [];
+            return kind === 'c2c' && row.targetUid === conv
+              ? [[String(row.msgId), c2cMsgToWire(row)] as const]
+              : [];
+          }),
+        );
+        const items = ids.flatMap((id) => {
+          const wire = byId.get(String(id));
+          return wire && !hidden.has(wire.msgId) && wire.senderUid === input.target.uid
+            ? [wire]
+            : [];
+        });
+        return {
+          mode: 'qq' as const,
+          items: withMessageBubbles(items, services.dressInstall),
+          deletedIds: services.msgs.getDeletedMsgIds(kind, conv),
+          hiddenIds,
+          hasMore: points.length > 50,
+          nextCursor: points.length > 50 ? { offset: input.offset + 50 } : null,
+        };
+      }),
+  });
+}

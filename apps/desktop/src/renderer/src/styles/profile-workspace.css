@@ -381,7 +381,7 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
   color: var(--weq-fg-secondary);
 }
 
-.weq-profile-data-row:has(> .weq-profile-data-value > .weq-qq-level) {
+.weq-profile-data-row:has(> .weq-profile-data-value > :is(.weq-qq-level, .weq-profile-privileges)) {
   align-items: center;
 }
 
@@ -396,10 +396,7 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
 
 .weq-profile-data-value > .weq-profile-privileges {
   justify-content: flex-start;
-  /* 特权图标 22px、行文字行高 20.8px：把容器收到 21px 并居中，图标与字段名同一水平中线
-     （此前差 0.6px，看起来像图标比字段名低一点）。 */
   align-items: center;
-  height: 21px;
   margin-top: 0;
 }
 
@@ -637,20 +634,4 @@ html[data-theme='dark'] .weq-profile-directory-tab[aria-selected='true'] {
   .weq-profile-directory-tab {
     min-height: 44px;
   }
-}
-
-.weq-contact-devices {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.weq-contact-devices small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--weq-fg-secondary);
-  line-height: 1.55;
 }

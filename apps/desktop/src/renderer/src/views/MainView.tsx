@@ -459,6 +459,7 @@ import {
   GroupProfileDialog,
   GroupTodos,
 } from '../components/lazyMainPanels';
+import { HistoryTaskResult } from '../components/contactProfile/PersonHistory';
 import type { CalendarPreviewContext } from '../components/CalendarDayPreview.shared';
 import { GroupAlbumCardNavigationProvider } from '../components/GroupAlbumCardNavigation';
 import type { GroupBulletinWire } from '../components/GroupAnnouncementsDialog';
@@ -581,6 +582,7 @@ import { encodeSelectedDressFont, isDatalineUid } from '@weq/codec';
 import type { CalendarTarget as OverviewCalendarTarget } from '@weq/service/conversation-calendar';
 import {
   CalendarNavigationContext,
+  CalendarPreviewContextProvider,
   PersonCalendarNavigationContext,
   type CalendarNavigate,
   type CalendarTaskOpening,
@@ -15392,6 +15394,7 @@ function MainWorkspace(): ReactElement {
                       onClose={() => setActiveGroupCall(null)}
                     />
                   ) : null}
+                  <HistoryTaskResult key={JSON.stringify([openedUin, configId])} />
                   {activeCall ? (
                     <CallWindow initial={activeCall} onClose={() => setActiveCall(null)} />
                   ) : null}
@@ -15426,7 +15429,9 @@ function MainWorkspace(): ReactElement {
                   messagesTabActive && selectedUid && messageScope ? openGroupNoticeCard : null
                 }
               >
-                {workspace}
+                <CalendarPreviewContextProvider.Provider value={calendarPreviewContext}>
+                  {workspace}
+                </CalendarPreviewContextProvider.Provider>
               </GroupNoticeCardNavigationContext.Provider>
             </GroupHistoryNavigationContext.Provider>
           </FileTransferTipScopeContext.Provider>

@@ -1,0 +1,634 @@
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useMemo } from 'react';
+import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
+import { ChevronRight, ListTodo, X } from 'lucide-react';
+import { formatDate } from '@weq/time';
+import type { CalendarTarget } from '@weq/service/conversation-calendar';
+import type {
+  HistoryFilter,
+  HistoryPoint,
+  HistoryStat,
+  HistoryTarget,
+} from '../../../../shared/person_history';
+import { useQQWriteSession, type QQWriteBinding } from '../../hooks/useQQWriteSession';
+import { useTaskPage } from '../../hooks/useTaskPage';
+import {
+  CalendarNavigationContext,
+  CalendarPreviewContextProvider,
+  type CalendarNavigate,
+} from '../../lib/calendarNavigation';
+import { client } from '../../trpc/client';
+import { Modal } from '../Dialog';
+import { FormSelect } from '../FormSelect';
+import { LoadingIndicator } from '../LoadingIndicator';
+import { MessageDeviceIcon } from '../MessageDeviceIcon';
+import { SegmentedControl } from '../SegmentedControl';
+import { useTabActive } from '../RetainedTabs.shared';
+import { ContactEmptyState, ContactInlineError, ContactSection } from './ContactRow';
+import { CalendarDayPreview } from '../CalendarDayPreview';
+import '../../styles/conversation-overview-calendar.css';
+import '../../styles/contact-workspace.css';
+import '../../styles/person-history.css';
+
+type Tab = HistoryTarget['tab'];
+type Scope = HistoryTarget['scope'];
+type Request = { target: HistoryTarget; binding: QQWriteBinding };
+type Selection = Request & { filter: HistoryFilter };
+const tabs = [
+  { value: 'names', label: '历史称呼' },
+  { value: 'devices', label: '使用过的客户端' },
+] as const;
+const scopes = [
+  { value: 'all', label: '全部' },
+  { value: 'c2c', label: '私聊' },
+  { value: 'group', label: '群聊' },
+] as const;
+const queryOptions = { retry: false, refetchOnWindowFocus: false, cacheTime: 60000 } as const;
+const actionClass = 'weq-set-btn weq-set-btn-soft';
+const api = client.account.personHistory;
+
+export default function PersonHistoryDialog({
+  initial,
+  onClose,
+  onNavigate,
+  namesOnly,
+}: {
+  initial: HistoryTarget;
+  onClose: () => void;
+  onNavigate?: () => void;
+  namesOnly?: boolean;
+}) {
+  const { binding } = useQQWriteSession(`person-history:${initial.uid}`, true);
+  const [target, setTarget] = useState(initial);
+  const id = useId();
+  const navigate = useContext(CalendarNavigationContext);
+  const locate: CalendarNavigate = (conversation, anchor, record) => {
+    if (!navigate) return;
+    onClose();
+    onNavigate?.();
+    navigate(conversation, anchor, record);
+  };
+  return (
+    <Modal
+      onClose={onClose}
+      labelledBy={id}
+      width="min(960px, calc(100vw - 24px))"
+      className="weq-overview-calendar-modal weq-person-history"
+      centered
+    >
+      <div className="weq-overview-calendar">
+        <header>
+          <h3 id={id}>
+            <span data-privacy-sensitive>{target.name}</span> · 聊天记录
+          </h3>
+          <button type="button" className="weq-dialog-x" aria-label="关闭" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </header>
+        <div className="weq-history-toolbar">
+          {!namesOnly ? (
+            <SegmentedControl<Tab>
+              label="记录类型"
+              value={target.tab}
+              options={tabs}
+              onChange={(tab) => setTarget({ ...target, tab })}
+            />
+          ) : (
+            <strong>历史称呼</strong>
+          )}
+          <SegmentedControl<Scope>
+            label="会话范围"
+            value={target.scope}
+            options={target.groupCode ? [...scopes, { value: 'current', label: '本群' }] : scopes}
+            onChange={(scope) => setTarget({ ...target, scope })}
+          />
+        </div>
+        {binding ? (
+          <Results
+            key={JSON.stringify([binding, target.scope])}
+            binding={binding}
+            target={target}
+            locate={locate}
+          />
+        ) : (
+          <ContactEmptyState>暂时无法读取聊天记录</ContactEmptyState>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Results({ binding, target, locate }: Request & { locate: CalendarNavigate }) {
+  const active = useTabActive();
+  const [confirmed, setConfirmed] = useState(false);
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<HistoryFilter>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [size, setSize] = useState({ names: 50, devices: 50 });
+  const tab = target.tab;
+  const names = tab === 'names';
+  const filter =
+    selected && (selected.field === 'card' || selected.field === 'nickname') === names
+      ? selected
+      : undefined;
+  const scroll = useRef<HTMLDivElement>(null);
+  const offsets = useRef({ names: 0, devices: 0 });
+  const getPage = useTaskPage(active);
+  const owner = useRef<string | undefined>(undefined);
+  const live = useRef(false);
+  const foreground = useRef<(() => void) | undefined>(undefined);
+  const key = ['person-history', binding, target, confirmed && !names];
+  const [sampled, setSampled] = useState(false);
+  const cached = useQuery({
+    ...queryOptions,
+    queryKey: [...key, 'stored'],
+    enabled: active && !sampled,
+    queryFn: ({ signal }) =>
+      api.summary.query(
+        { ...binding, target, recent: false, confirmed: !names && confirmed },
+        { signal },
+      ),
+  });
+  const query = useQuery({
+    ...queryOptions,
+    queryKey: key,
+    enabled: active && (sampled || cached.isFetched),
+    queryFn: async ({ signal }) => {
+      const update = !sampled;
+      const data = await api.summary.query(
+        { ...binding, target, recent: update, confirmed: !names && confirmed },
+        { signal },
+      );
+      if (!signal?.aborted) setSampled(true);
+      return data;
+    },
+    refetchInterval: (data) =>
+      data?.task.status === 'running' ? 1200 : data?.task.status === 'paused' ? 3000 : false,
+  });
+  const data = query.data ?? (cached.data?.count ? cached.data : undefined);
+  const task = data?.task;
+  const running = task?.status === 'running';
+  useEffect(() => {
+    live.current = active;
+    return () => {
+      live.current = false;
+      foreground.current?.();
+      foreground.current = undefined;
+    };
+  }, [active]);
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (el) el.scrollTop = offsets.current[tab];
+    return () => {
+      if (el) offsets.current[tab] = el.scrollTop;
+    };
+  }, [tab]);
+  async function control(action: 'start' | 'pause' | 'background') {
+    setBusy(true);
+    setError('');
+    try {
+      if (action === 'start') {
+        owner.current = await getPage();
+        if (!live.current) return;
+        foreground.current = () => {
+          void api.control
+            .mutate({ ...binding, target, action: 'close', pageId: owner.current })
+            .catch(() => {});
+        };
+      }
+      await api.control.mutate({ ...binding, target, action, pageId: owner.current });
+      if (action !== 'start') foreground.current = undefined;
+      await query.refetch();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '操作失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const groups = useMemo(() => {
+    const result = new Map<string, { name: string; items: HistoryStat[] }>();
+    const q = search.trim().toLocaleLowerCase();
+    for (const row of data?.rows ?? []) {
+      if (row.field === 'version') continue;
+      const title =
+        row.groupName ||
+        (row.groupCode === target.groupCode ? target.groupName : undefined) ||
+        row.groupCode ||
+        'QQ 昵称';
+      if (
+        names &&
+        q &&
+        ![title, row.value, row.groupCode].some((s) => s?.toLocaleLowerCase().includes(q))
+      )
+        continue;
+      const id = row.groupCode || '';
+      if (!result.has(id)) result.set(id, { name: names ? title : '', items: [] });
+      result.get(id)!.items.push(row);
+    }
+    return [...result.values()];
+  }, [data, search, target.groupCode, target.groupName, names]);
+  const count = data?.count ?? 0;
+  const preview = useContext(CalendarPreviewContextProvider);
+  function conversation(point: HistoryPoint): CalendarTarget {
+    const { kind, conv } = point;
+    const item = preview?.conversations.find((c) => c.id === conv);
+    const name =
+      item?.type === 'group'
+        ? item.group.name
+        : item?.type === 'direct'
+          ? item.otherUser.displayName
+          : kind === 'group'
+            ? (target.groupCode === conv ? target.groupName : undefined) ||
+              data?.rows.find((r) => r.groupCode === conv)?.groupName
+            : conv === target.uid
+              ? target.name
+              : preview?.profileByUid.get(conv)?.nick;
+    return { kind, conv, name: name || conv, avatar: null, ancestors: [] };
+  }
+  function jump(point: HistoryPoint) {
+    locate(conversation(point), point);
+  }
+  const more = groups.reduce((sum, g) => sum + g.items.length, 0) > size[tab];
+  let remaining = size[tab];
+  return (
+    <>
+      <div className="weq-history-status">
+        <span role="status" data-privacy-sensitive>
+          {target.scope === 'current' ? `${target.groupName || target.groupCode} · ` : null}
+          {data ? (
+            <>
+              {running
+                ? task.background
+                  ? '后台扫描中'
+                  : '扫描中'
+                : task?.status === 'paused'
+                  ? '已暂停'
+                  : task?.status === 'failed'
+                    ? '扫描中断'
+                    : data.complete
+                      ? '已扫描本地记录'
+                      : '近期及已扫描记录'}{' '}
+              · {count.toLocaleString()} 条消息
+            </>
+          ) : null}
+        </span>
+        {running && !task.background ? (
+          <button
+            className={actionClass}
+            type="button"
+            disabled={busy}
+            onClick={() => void control('background')}
+          >
+            <ListTodo size={15} />
+            后台进行
+          </button>
+        ) : null}
+        <button
+          type="button"
+          disabled={busy || !data}
+          className={actionClass}
+          onClick={() => void control(running ? 'pause' : 'start')}
+        >
+          {running
+            ? '暂停'
+            : task?.status === 'paused'
+              ? '继续扫描'
+              : task?.status === 'failed'
+                ? '重试扫描'
+                : data?.complete
+                  ? '扫描新增消息'
+                  : '扫描全部历史'}
+        </button>
+      </div>
+      {error || task?.error ? <div role="alert">{error || task?.error}</div> : null}
+      {query.isError ? (
+        <ContactInlineError message="聊天记录读取失败" onRetry={() => void query.refetch()} />
+      ) : null}
+      <div className={`weq-history-body${filter ? ' has-preview' : ''}`}>
+        <div className="weq-history-stats">
+          {names ? (
+            <input
+              className="weq-set-input"
+              type="search"
+              aria-label="搜索群名或称呼"
+              placeholder="搜索群名或称呼"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                if (scroll.current) scroll.current.scrollTop = 0;
+              }}
+            />
+          ) : (
+            <SegmentedControl
+              label="识别结果"
+              options={[
+                { value: 'all', label: '全部结果' },
+                { value: 'confirmed', label: '仅看已确认' },
+              ]}
+              value={confirmed ? 'confirmed' : 'all'}
+              onChange={(v) => {
+                setConfirmed(v === 'confirmed');
+                setSelected(undefined);
+              }}
+            />
+          )}
+          <div
+            ref={scroll}
+            className="weq-history-scroll"
+            data-privacy-sensitive
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 120 && more)
+                setSize((s) => ({ ...s, [tab]: s[tab] + 50 }));
+            }}
+          >
+            {!data && !query.isError ? <LoadingIndicator /> : null}
+            {!names && data ? (
+              <small>只统计能识别客户端的消息。同一台设备升级后可能出现多个版本。</small>
+            ) : null}
+            {data?.hints.map((h) => (
+              <p key={h.platform + h.labels.join('/')}>
+                {h.platform} ·{' '}
+                {h.labels.length
+                  ? `${h.labels.join(' 和 ')} 交替发言`
+                  : `私聊中有 ${h.groupCount} 组消息序号交替递增`}
+                （{formatDate(h.start * 1000)} 至 {formatDate(h.end * 1000)}
+                ）。无法据此确定设备数量。
+              </p>
+            ))}
+            {data && !groups.length ? (
+              <ContactEmptyState>
+                {names && search
+                  ? '未找到匹配的群或称呼'
+                  : names
+                    ? '未找到保存的称呼'
+                    : '未找到符合条件的客户端'}
+              </ContactEmptyState>
+            ) : null}
+            {groups.map((group) => {
+              const items = group.items.slice(0, Math.max(0, remaining));
+              remaining -= group.items.length;
+              if (!items.length) return null;
+              return (
+                <ContactSection
+                  key={group.items[0]?.groupCode || 'main'}
+                  title={group.name}
+                  hideTitle={!names}
+                >
+                  <ul className="weq-profile-message-names">
+                    {items.map((row) => (
+                      <Stat
+                        key={row.value}
+                        row={row}
+                        binding={binding}
+                        target={target}
+                        confirmed={!names && confirmed}
+                        selected={filter}
+                        select={setSelected}
+                        jump={jump}
+                        revision={count}
+                        versions={
+                          names ? [] : (data?.rows.filter((r) => r.platform === row.value) ?? [])
+                        }
+                      />
+                    ))}
+                  </ul>
+                </ContactSection>
+              );
+            })}
+            {more ? (
+              <button
+                className={actionClass}
+                type="button"
+                onClick={() => setSize({ ...size, [tab]: size[tab] + 50 })}
+              >
+                加载更多
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {filter ? (
+          <Messages
+            key={JSON.stringify(filter)}
+            revision={count}
+            target={target}
+            binding={binding}
+            filter={filter}
+            conversation={conversation}
+            locate={locate}
+            close={() => setSelected(undefined)}
+          />
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+type StatProps = Request & {
+  row: HistoryStat;
+  versions: HistoryStat[];
+  selected?: HistoryFilter;
+  confirmed: boolean;
+  revision: number;
+  select: (filter: HistoryFilter) => void;
+  jump: (point: HistoryPoint) => void;
+};
+function Stat(props: StatProps) {
+  const { row, versions, binding, target, select, selected, confirmed, jump, revision } = props;
+  const [open, setOpen] = useState(false);
+  const name = row.field === 'nickname' || row.field === 'card';
+  const filter: HistoryFilter = {
+    field: row.field,
+    value: row.value,
+    groupCode: row.groupCode,
+    platform: row.platform,
+    confirmed,
+  };
+  const active =
+    selected &&
+    selected.field === row.field &&
+    selected.value === row.value &&
+    selected.groupCode === row.groupCode &&
+    selected.platform === row.platform;
+  const expandable =
+    (name && row.count > 1) ||
+    versions.length > 1 ||
+    (versions.length === 1 && versions[0]!.value !== '版本未知');
+  return (
+    <li className="weq-profile-message-name">
+      <button
+        type="button"
+        className="weq-history-stat"
+        aria-pressed={!!active}
+        onClick={() => select(filter)}
+      >
+        {row.icon ? <MessageDeviceIcon kind={row.icon} label={row.value} /> : null}
+        <span className="weq-profile-message-name-value">{row.value}</span>
+        {row.field === 'nickname' && target.nickname === row.value ? <small>当前</small> : null}
+        <span>{row.count.toLocaleString()} 条消息</span>
+        <ChevronRight size={14} />
+      </button>
+      <div className="weq-profile-message-name-dates">
+        <Dates row={row} jump={jump} />
+        {row.inferred ? (
+          <span>{row.inferred === row.count ? '推测' : `含 ${row.inferred} 条推测`}</span>
+        ) : null}
+        {expandable ? (
+          <button
+            type="button"
+            className="weq-profile-section-action"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? '收起' : name ? '查看使用时段' : '查看版本'}
+          </button>
+        ) : null}
+      </div>
+      {open ? (
+        <div className="weq-profile-message-name-periods">
+          {name ? (
+            <Periods
+              binding={binding}
+              target={target}
+              filter={filter}
+              jump={jump}
+              revision={revision}
+            />
+          ) : (
+            <ul className="weq-profile-message-names">
+              {versions.map((version) => (
+                <Stat {...props} key={version.value} row={version} versions={[]} />
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function Dates({ row, jump }: { row: HistoryStat; jump: (p: HistoryPoint) => void }) {
+  const date = (p: HistoryPoint, label: string) => (
+    <button
+      className="weq-profile-section-action"
+      type="button"
+      title={`定位到${label}的消息`}
+      onClick={() => jump(p)}
+    >
+      {label} {formatDate(p.time * 1000)}
+    </button>
+  );
+  return (
+    <span className="weq-profile-message-name-range">
+      {date(row.first, row.count === 1 ? '出现' : '首次')}
+      {row.count > 1 ? date(row.last, '末次') : null}
+    </span>
+  );
+}
+function Periods({
+  binding,
+  target,
+  filter,
+  jump,
+  revision,
+}: Selection & { jump: (p: HistoryPoint) => void; revision: number }) {
+  const query = useInfiniteQuery({
+    ...queryOptions,
+    queryKey: ['person-history-periods', binding, target, filter, revision],
+    keepPreviousData: true,
+    queryFn: ({ pageParam = 0, signal }) =>
+      api.periods.query({ ...binding, target, filter, offset: pageParam }, { signal }),
+    getNextPageParam: (p) => p.nextOffset,
+  });
+  return (
+    <div className="weq-profile-message-name-dates">
+      {query.isInitialLoading ? <LoadingIndicator /> : null}
+      {query.data?.pages
+        .flatMap((p) => p.rows)
+        .map((row) => (
+          <Dates key={`${row.first.conv}:${row.first.id}`} row={row} jump={jump} />
+        ))}
+      {query.hasNextPage ? (
+        <button
+          type="button"
+          className={actionClass}
+          disabled={query.isFetching}
+          onClick={() => void query.fetchNextPage()}
+        >
+          更多时段
+        </button>
+      ) : null}
+      {query.isError ? (
+        <ContactInlineError message="读取时段失败" onRetry={() => void query.refetch()} />
+      ) : null}
+    </div>
+  );
+}
+
+function Messages({
+  binding,
+  target,
+  filter,
+  conversation,
+  revision,
+  locate,
+  close,
+}: Selection & {
+  revision: number;
+  conversation: (p: HistoryPoint) => CalendarTarget;
+  locate: CalendarNavigate;
+  close: () => void;
+}) {
+  const context = useContext(CalendarPreviewContextProvider);
+  const [chosen, setChosen] = useState('');
+  const query = useQuery({
+    ...queryOptions,
+    queryKey: ['person-history-conversations', binding, target, filter, revision],
+    keepPreviousData: true,
+    queryFn: ({ signal }) => api.conversations.query({ ...binding, target, filter }, { signal }),
+  });
+  const list = query.data ?? [];
+  const current = list.find((c) => c.last.conv === chosen) ?? list[0];
+  return (
+    <div className="weq-history-messages">
+      <div className="weq-history-toolbar">
+        {list.length > 1 ? (
+          <FormSelect
+            aria-label="选择会话"
+            value={current?.last.conv}
+            onChange={(e) => setChosen(e.target.value)}
+          >
+            {list.map((c) => (
+              <option key={c.last.conv} value={c.last.conv}>
+                {conversation(c.last).name} · {c.count} 条
+              </option>
+            ))}
+          </FormSelect>
+        ) : null}
+        {!current || !context ? (
+          <button className={actionClass} onClick={close} type="button">
+            返回统计
+          </button>
+        ) : null}
+      </div>
+      {query.isInitialLoading ? <LoadingIndicator /> : null}
+      {query.isError ? (
+        <ContactInlineError message="读取消息失败" onRetry={() => void query.refetch()} />
+      ) : null}
+      {query.isSuccess && !current ? <ContactEmptyState>未找到匹配消息</ContactEmptyState> : null}
+      {current && context ? (
+        <CalendarDayPreview
+          key={current.last.conv}
+          target={conversation(current.last)}
+          history={{ target, filter, count: current.count }}
+          binding={binding}
+          context={context}
+          locating={false}
+          onClose={close}
+          onJumpToConversation={() => locate(conversation(current.last), current.last)}
+          onLocateMessage={locate}
+        />
+      ) : null}
+    </div>
+  );
+}

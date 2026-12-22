@@ -241,6 +241,7 @@ import { mediaResourceRouter } from './media_resource';
 import { mediaSaveRouter } from './media_save';
 import { resourceCleanupRouter } from './resource_cleanup';
 import { conversationCalendarRouter } from './conversation_calendar';
+import { personHistoryRouter } from './person_history';
 import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
@@ -1728,6 +1729,7 @@ export const accountRouter = router({
     return runtime;
   }),
   calendarOverview: conversationCalendarRouter,
+  personHistory: personHistoryRouter(requireExpectedAccount),
   onWebNotice: procedure.input(browserFileBinding).subscription(({ input }) => {
     const services = requireExpectedAccount(
       input.expectedAccountUin,

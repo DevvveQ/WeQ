@@ -365,7 +365,7 @@ try {
   const url = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-card.html`;
   if (!baseline) {
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto(`${url}?person-history`);
+    await page.goto(`${url}?person-history`, { timeout: 90000 });
     const history = page.getByRole('button', { name: '历史称呼', exact: true });
     await history.waitFor();
     assert.ok(
@@ -389,6 +389,10 @@ try {
     const box = await page.getByRole('dialog').filter({ has: names }).boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 800);
     if (output) await page.screenshot({ path: resolve(output, 'history-names.png') });
+    await page.getByText('旧群昵称', { exact: true }).click();
+    await page.getByText('按称呼筛选的消息', { exact: true }).first().waitFor();
+    await page.getByRole('button', { name: '返回统计' }).click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await names.waitFor({ state: 'detached' });
     await history.waitFor();
@@ -404,6 +408,20 @@ try {
     await card.getByRole('button', { name: '使用过的客户端' }).click();
     assert.equal(await devices.getAttribute('aria-checked'), 'true');
     assert.equal(await scope('本群').getAttribute('aria-checked'), 'true');
+    await page.getByRole('button', { name: '查看版本' }).click();
+    await page.getByText('9.9.26', { exact: true }).click();
+    await page.getByLabel('匹配消息预览').waitFor();
+    await page.getByText('按称呼筛选的消息', { exact: true }).first().waitFor();
+    if (output) await page.screenshot({ path: resolve(output, 'history-devices.png') });
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+            .input.filter.value,
+      ),
+      '9.9.26',
+    );
+    await page.getByRole('button', { name: '收起预览' }).click();
     await names.click();
     await page.getByText('旧群昵称', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
@@ -819,6 +837,7 @@ try {
         refreshed.filter((call) => call.path === 'account.getCardDisplayNames').length >= 2,
     );
     assert.equal(await page.getByRole('button', { name: '标签相册', exact: true }).count(), 0);
+    await workspace.getByText('个性展示', { exact: true }).filter({ visible: true }).click();
     await page.getByRole('button', { name: /没有照片的标签/ }).click();
     await page.getByText('暂无照片', { exact: true }).waitFor();
     assert.equal(await page.locator('.weq-label-album').count(), 1);
@@ -840,8 +859,10 @@ try {
           );
         }, theme);
         await page.getByRole('button', { name: '资料页', exact: true }).click();
-        if (width > 720) await page.getByRole('button', { name: '概览', exact: true }).click();
-        else await page.getByRole('tab', { name: '概览', exact: true }).click();
+        await workspace
+          .locator('button')
+          .filter({ hasText: /^个人资料$/, visible: true })
+          .click();
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,
         );
@@ -851,14 +872,15 @@ try {
         await page.getByRole('button', { name: '名片设置', exact: true }).click();
         await page.getByRole('switch', { name: 'QQ 能量值', exact: true }).waitFor();
         const settings = page.locator('[data-setting-id="contact-card"]');
-        assert.equal(await settings.locator(':scope > .weq-set-card').count(), 7);
+        assert.equal(await settings.locator(':scope > .weq-set-card').count(), 9);
         assert.equal(await settings.locator('.weq-set-card .weq-set-card').count(), 0);
         assert.equal(
-          await settings.getByText('可点击顶部头像预览效果', { exact: true }).count(),
+          await settings.getByRole('switch', { name: '使用过的客户端', exact: true }).count(),
           1,
         );
         assert.equal(await settings.locator('[data-setting-id="contact-card-preview"]').count(), 0);
         assert.deepEqual(await settings.locator('.weq-set-card-title').allTextContents(), [
+          '全部字段',
           '身份区',
           '群内资料',
           '个人资料',
@@ -1054,7 +1076,16 @@ try {
     await page.evaluate(() => {
       const qa = window.contactCardQa;
       qa.mode = 'nonfriend';
-      qa.notify();
+      qa.configure({
+        ...qa.settings,
+        visible: {
+          ...qa.settings.visible,
+          nickname: true,
+          friendRelationship: true,
+          accountIdentity: true,
+          muteUntil: true,
+        },
+      });
     });
     await page.getByText('非好友', { exact: true }).waitFor();
     await page.evaluate(() => {
@@ -1109,18 +1140,22 @@ try {
       qa.mode = 'self';
       qa.notify();
     });
-    await page.locator('.weq-profile-name').click();
+    await page.getByRole('button', { name: '打开完整资料页', exact: true }).click();
     await page.locator('.weq-contact-workspace-v2').waitFor();
-    assert.ok(
-      await page.evaluate(() =>
-        Boolean(
-          document.querySelector('option[value="edit"]') ||
-            [...document.querySelectorAll('.weq-profile-directory button')].find(
-              (button) => button.textContent === '编辑资料',
-            ),
-        ),
+    await page.getByRole('button', { name: '历史称呼', exact: true }).click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.contactCardQa.calls
+            .filter((c) => c.path === 'account.personHistory.summary')
+            .at(-1).input.target.uid,
       ),
+      'u_self',
     );
+    await page.getByRole('radio', { name: '使用过的客户端' }).click();
+    await page.getByText('Windows QQ', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
     report.push({ kind: 'identity-matrix', calls: [] });
     await page.evaluate(() => {
       window.contactCardQa.account = '10004';

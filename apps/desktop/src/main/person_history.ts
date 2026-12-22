@@ -1,0 +1,250 @@
+import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AccountSession } from '@weq/account';
+import type { PersonHistoryRow } from '@weq/db';
+import type { HistoryTarget, HistoryPoint } from '../shared/person_history';
+import {
+  resolveDeviceSourcePresentation,
+  type MessageDeviceSourceWire,
+  type OfflineClientClusterKind,
+} from '../shared/message_device_source';
+import {
+  alternatingVersions,
+  neighborPlatform,
+  type SequenceSample,
+} from '../shared/device_sequences';
+import { sequenceEvidence } from './contact_devices';
+import {
+  accountRuntimeCacheRoot,
+  getAppContext,
+  requirePlatform,
+  type AccountServices,
+} from './context/app_context';
+import { onAccountClosing } from './context/account_runtime';
+import { getClientBuildOverrideStore } from './message_device_sources';
+import { getQqClientBuildCatalogCached } from './qq_client_builds';
+import { PersonHistoryStore, type Observation } from './person_history_store';
+
+const stores = new WeakMap<AccountSession, PersonHistoryStore>();
+onAccountClosing((session) => {
+  if (session) {
+    stores.get(session)?.close();
+    stores.delete(session);
+  }
+});
+
+function sessionFor(services: AccountServices) {
+  const { account, services: current } = getAppContext();
+  if (!account || services !== current) throw new Error('账号或数据源已切换');
+  return account;
+}
+export function historyStore(services: AccountServices) {
+  const session = sessionFor(services);
+  let store = stores.get(session);
+  if (!store) {
+    const root = accountRuntimeCacheRoot(getAppContext());
+    const file = statSync(session.msgDbPath);
+    const id = createHash('sha256')
+      .update(
+        JSON.stringify([
+          session.context.uin,
+          services.accountConfig.getRecord()?.configId,
+          session.msgDbPath,
+          file.dev,
+          file.ino,
+          file.birthtimeMs,
+        ]),
+      )
+      .digest('hex');
+    store = new PersonHistoryStore(
+      root ? join(root, 'person-history', `${id}.sqlite`) : ':memory:',
+    );
+    stores.set(session, store);
+  }
+  return store;
+}
+function sources(services: AccountServices, target: HistoryTarget) {
+  const session = sessionFor(services);
+  const self =
+    target.uid === session.selfUid ||
+    session.uidMap.uinByUid(target.uid)?.toString() === session.context.uin;
+  const kinds: HistoryPoint['kind'][] =
+    target.scope === 'all' ? ['c2c', 'group'] : [target.scope === 'c2c' ? 'c2c' : 'group'];
+  return kinds.map((kind) => ({
+    kind,
+    uid: target.uid,
+    self,
+    groupCode: target.scope === 'current' ? target.groupCode : undefined,
+  }));
+}
+
+function observations(services: AccountServices, rows: PersonHistoryRow[]) {
+  if (!rows.length) return [];
+  const root = requirePlatform().appDataRoot();
+  const catalog = getQqClientBuildCatalogCached(root);
+  const overrides = getClientBuildOverrideStore(root).listOverrides();
+  const conversations = new Map<string, PersonHistoryRow[]>();
+  for (const row of rows) {
+    const list = conversations.get(row.conv) ?? [];
+    if (!list.length) conversations.set(row.conv, list);
+    list.push(row);
+  }
+  const output: Observation[] = [];
+  const matches = new Map<string, ReturnType<typeof resolveDeviceSourcePresentation>>();
+  for (const [conv, list] of conversations) {
+    const kind = list[0]!.kind;
+    const live = services.deviceSources.lookupBatch(
+      kind,
+      conv,
+      list.map((r) => r.seq),
+    );
+    const hidden = new Set(services.msgs.getHiddenDeletedMsgIds(kind, conv));
+    const privatePeer = kind === 'c2c' && !list[0]!.isSelf;
+    if (privatePeer) list.sort((a, b) => Number(a.seq) - Number(b.seq));
+    const samples = privatePeer
+      ? list.map((r) => ({ ...r, cluster: r.cluster ?? live.get(r.seq)?.liveCluster }))
+      : [];
+    for (const [index, r] of list.entries()) {
+      if (hidden.has(r.msgId)) continue;
+      let source: MessageDeviceSourceWire | undefined = live.get(r.seq);
+      if (privatePeer && !source?.fromInstId && !r.cluster && !source?.liveCluster) {
+        const hint = neighborPlatform(samples, index);
+        if (hint) source = { ...source, sequenceHint: hint };
+      }
+      const key = [
+        source?.fromAppId,
+        source?.fromInstId,
+        source?.liveCluster,
+        source?.sentFromWeq,
+        source?.sequenceHint?.platform,
+        r.cluster,
+        r.sendType,
+      ].join('/');
+      if (!matches.has(key)) {
+        matches.set(
+          key,
+          resolveDeviceSourcePresentation(source, catalog, overrides, r.cluster, {
+            isSelf: r.isSelf && (r.sendType !== 1 || !!r.cluster || !!source?.liveCluster),
+            sendType: r.sendType,
+          }),
+        );
+      }
+      const m = matches.get(key);
+      const row: Observation = { ...r, cluster: r.cluster ?? source?.liveCluster };
+      if (m?.iconKind && m.iconKind !== 'official' && m.iconKind !== 'unknown' && m.menuLabel) {
+        row.icon = m.iconKind;
+        row.inferred = !['verified', 'override', 'weq-local', 'local-client'].includes(m.matchKind);
+        row.platform = m.platformLabel.replace(/ 主线特征$| 特征$| 客户端$/, '');
+        if (row.platform === 'Android') row.platform = 'Android QQ';
+        row.version = m.versionLabel || '版本未知';
+        row.verifiedVersion = m.matchKind === 'verified' && m.autoBuild?.versions?.length === 1;
+      }
+      output.push(row);
+    }
+  }
+  return output;
+}
+
+export async function scanHistoryBatch(services: AccountServices, target: HistoryTarget) {
+  const store = historyStore(services);
+  const batches = await Promise.all(
+    sources(services, target).map(async (request) => {
+      const { kind } = request;
+      const previous = await store.call('cursor', target, kind);
+      const page = await services.msgs.personHistoryPage({
+        ...request,
+        limit: 1024,
+        after: previous.after,
+        cursor: previous.cursor,
+      });
+      sessionFor(services);
+      const high = previous.high ?? page.highWater ?? previous.after ?? '0';
+      const next = page.nextCursor
+        ? { after: previous.after, cursor: page.nextCursor, high }
+        : { after: high };
+      return { kind, previous, next, rows: observations(services, page.rows) };
+    }),
+  );
+  const done = batches.every((b) => !b.next.cursor);
+  const count = await store.call('write', target, batches);
+  return { done, count };
+}
+
+async function readRecent(services: AccountServices, target: HistoryTarget) {
+  const batches = await Promise.all(
+    sources(services, target).map(async (request) => {
+      const rows = await services.msgs.personHistoryRecent({ ...request, limit: 4096 });
+      if (request.kind === 'group' && !request.self && !request.groupCode) {
+        const groupSources = services.deviceSources.recentGroupSources(request.uid);
+        if (groupSources.length) {
+          const recent = await services.msgs.personHistoryRecent({
+            ...request,
+            limit: 2048,
+            groupSources,
+          });
+          rows.push(...recent);
+        }
+      }
+      sessionFor(services);
+      return { kind: request.kind, rows: observations(services, rows) };
+    }),
+  );
+  await historyStore(services).call('write', target, batches);
+}
+
+function deviceHints(recent: Record<string, unknown>[], self: boolean) {
+  const versions = new Map<string, { time: number; label: string }[]>();
+  const privateSamples: SequenceSample[] = [];
+  for (const r of recent) {
+    const time = Number(r.time);
+    if (!self && r.kind === 'c2c')
+      privateSamples.push({
+        time,
+        clientSeq: Number(r.clientSeq),
+        cluster: r.cluster as OfflineClientClusterKind | undefined,
+      });
+    if (!r.verified) continue;
+    const platform = String(r.platform);
+    const list = versions.get(platform) ?? [];
+    list.push({ time, label: String(r.version) });
+    versions.set(platform, list);
+  }
+  const hints = sequenceEvidence(privateSamples).map(({ cluster, start, end, groupCount }) => ({
+    platform: resolveDeviceSourcePresentation(null, undefined, undefined, cluster)?.menuLabel ?? '',
+    start,
+    end,
+    groupCount,
+    labels: [] as string[],
+  }));
+  for (const [platform, list] of versions) {
+    const pair = alternatingVersions(list);
+    if (pair) hints.push({ platform, ...pair, groupCount: pair.labels.length });
+  }
+  return hints;
+}
+
+export async function historySummary(
+  services: AccountServices,
+  target: HistoryTarget,
+  recent: boolean,
+  confirmed: boolean,
+) {
+  const store = historyStore(services);
+  if (recent) await readRecent(services, target);
+  const { recent: samples, ...summary } = await store.call('summary', target, confirmed);
+  const codes = [...new Set(summary.rows.flatMap((r) => (r.groupCode ? [r.groupCode] : [])))];
+  const names = new Map<string, string>();
+  for (let i = 0; i < codes.length; i += 500) {
+    const chunk = codes.slice(i, i + 500).map((c) => BigInt(c));
+    const groups = await services.groupInfo.listAllGroups(chunk.length, 0, chunk);
+    for (const group of groups)
+      names.set(
+        String(group.groupCode),
+        group.remark?.trim() || group.groupName?.trim() || String(group.groupCode),
+      );
+  }
+  for (const row of summary.rows) if (row.groupCode) row.groupName = names.get(row.groupCode);
+  const self = sources(services, target)[0]!.self;
+  return { ...summary, hints: deviceHints(samples, self) };
+}

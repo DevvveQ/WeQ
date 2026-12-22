@@ -1,0 +1,146 @@
+.weq-modal.weq-person-history:not(:has(.has-preview)) {
+  max-width: min(620px, calc(100vw - 24px));
+}
+.weq-person-history .weq-overview-calendar > header {
+  margin-bottom: 10px;
+  flex-wrap: nowrap;
+}
+.weq-person-history .weq-overview-calendar > header h3 {
+  flex-basis: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.weq-history-toolbar,
+.weq-history-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.weq-history-status {
+  margin: 12px 0;
+  color: var(--weq-fg-secondary);
+  font-size: 12px;
+}
+.weq-history-status > span {
+  flex: 1;
+  min-width: 90px;
+  overflow-wrap: anywhere;
+}
+.weq-history-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--weq-border-subtle);
+  padding-top: 14px;
+}
+.weq-history-body.has-preview {
+  grid-template-columns: minmax(290px, 39%) minmax(0, 1fr);
+  gap: 16px;
+}
+.weq-history-stats,
+.weq-history-messages {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 10px;
+}
+.weq-history-messages > .weq-overview-calendar-preview {
+  flex: 1;
+}
+.weq-history-messages .weq-history-toolbar:empty {
+  display: none;
+}
+.weq-history-messages .weq-history-toolbar > * {
+  max-width: 100%;
+  min-width: 0;
+}
+.weq-history-stats > .weq-set-input {
+  width: 100%;
+  box-sizing: border-box;
+  flex: none;
+}
+.weq-history-stats > .weq-segmented {
+  align-self: flex-start;
+}
+.weq-history-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 2px 6px 12px 2px;
+  font-size: 13px;
+}
+.weq-history-scroll small,
+.weq-history-scroll p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--weq-fg-secondary);
+}
+.weq-history-scroll .weq-profile-subtitle {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.weq-history-stat {
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 32px;
+  font: inherit;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: start;
+  border-radius: 6px;
+  padding: 2px 4px;
+}
+.weq-history-stat:is(:hover, [aria-pressed='true']) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-accent-effective);
+}
+.weq-history-stat .weq-profile-message-name-value {
+  font-size: 14px;
+  font-weight: 500;
+  flex: 1;
+}
+.weq-history-stat > span:last-of-type {
+  color: var(--weq-accent-effective);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.weq-history-scroll .weq-profile-message-name-dates {
+  padding-inline-start: 4px;
+}
+.weq-history-scroll .weq-profile-message-name-range {
+  gap: 10px;
+}
+.weq-history-scroll .weq-profile-message-name-range button:not(:hover) {
+  color: var(--weq-fg-secondary);
+}
+.weq-history-scroll .weq-profile-message-name + .weq-profile-message-name {
+  border-top: 1px solid var(--weq-border-subtle);
+  padding-top: 6px;
+}
+@media (max-width: 760px) {
+  .weq-history-body.has-preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .weq-history-body.has-preview .weq-history-stats {
+    display: none;
+  }
+  .weq-history-messages .weq-overview-calendar-preview {
+    border: 0;
+    padding: 0;
+  }
+  .weq-history-toolbar > .weq-segmented {
+    flex: 1 0 auto;
+  }
+  .weq-history-toolbar > .weq-segmented > button {
+    flex: 1;
+  }
+}

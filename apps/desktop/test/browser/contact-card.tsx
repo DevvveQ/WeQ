@@ -20,7 +20,10 @@ import { sharedGroupConversation } from '../../src/renderer/src/components/ark/g
 import { readProfilePreviewPage } from '../../src/renderer/src/lib/profileMessagePreview';
 import { QzoneNavigationContext } from '../../src/renderer/src/lib/qzoneNavigation';
 import { RelationshipDirectoryContext } from '../../src/renderer/src/lib/contactRelationship';
-import { CalendarNavigationContext } from '../../src/renderer/src/lib/calendarNavigation';
+import {
+  CalendarNavigationContext,
+  CalendarPreviewContextProvider,
+} from '../../src/renderer/src/lib/calendarNavigation';
 import { DialogHost } from '../../src/renderer/src/components/Dialog';
 import { useEventContextValue } from '../../src/renderer/src/hooks/useEventContextValue';
 import { GrayTipXmlMessage } from '../../src/renderer/src/components/GrayTipXmlMessage';
@@ -248,150 +251,175 @@ function Fixture() {
   const gestureTrigger = useRef<HTMLButtonElement>(null);
   return (
     <QueryClientProvider client={cache}>
-      <CalendarNavigationContext.Provider
-        value={(target, anchor) => {
-          qa.calls.push({ path: 'fixture.navigate', input: { target, anchor } });
+      <CalendarPreviewContextProvider.Provider
+        value={{
+          user: {
+            ...sample,
+            id: 'u_self',
+            uid: 'u_self',
+            identityValue: '10001',
+            displayName: '我',
+          },
+          renderers: [],
+          conversations: [],
+          virtual: [],
+          profileByUid: new Map(),
+          botUids: new Set(),
+          resolveProfiles: () => {},
+          groupMembers: () => new Map(),
+          resolveGroupMembers: () => {},
         }}
       >
-        <DialogHost />
-        <RelationshipDirectoryContext.Provider
-          value={{
-            selfUin: qa.account,
-            selfUid: 'u_self',
-            friends: new Map(qa.mode === 'friend' ? [[target.id, {}]] : []),
-            friendsComplete: qa.mode !== 'unknown',
-            groups: new Map([['10003', { listed: qa.inGroup, role: qa.role }]]),
+        <CalendarNavigationContext.Provider
+          value={(target, anchor) => {
+            qa.calls.push({ path: 'fixture.navigate', input: { target, anchor } });
           }}
         >
-          <ConversationDirectoryContext.Provider
+          <DialogHost />
+          <RelationshipDirectoryContext.Provider
             value={{
-              real: [],
-              virtual: [],
-              onVirtual: () => {},
-              onCreate: () => {},
-              profileConversationExists: () => !qa.noConversation,
+              selfUin: qa.account,
+              selfUid: 'u_self',
+              friends: new Map(qa.mode === 'friend' ? [[target.id, {}]] : []),
+              friendsComplete: qa.mode !== 'unknown',
+              groups: new Map([['10003', { listed: qa.inGroup, role: qa.role }]]),
             }}
           >
-            <ChatNavigationContext.Provider value={() => {}}>
-              <QzoneNavigationContext.Provider value={() => {}}>
-                <ContactWorkspaceNavigationContext.Provider
-                  value={(target) => {
-                    if (target.kind === 'person') {
-                      setPerson(target.contact);
-                      setTab(target.tab ?? 'profile');
-                      setView('page');
-                    }
-                  }}
-                >
-                  <style>{`html,body,#root{height:100%;margin:0}.contact-fixture{height:100%;max-width:1120px;margin:auto;background:var(--weq-bg-surface);color:var(--weq-fg-primary);display:flex;flex-direction:column}.fixture-tools{display:flex;gap:12px;padding:8px;flex-shrink:0}.fixture-tools button{border:1px solid var(--weq-border-subtle);border-radius:4px;padding:4px 8px}.fixture-body{min-height:0;flex:1;overflow:auto}`}</style>
-                  <GroupSpeechPreviewContext.Provider value={speechPreview}>
-                    <main className="contact-fixture">
-                      <nav className="fixture-tools">
-                        {gestures ? (
+            <ConversationDirectoryContext.Provider
+              value={{
+                real: [],
+                virtual: [],
+                onVirtual: () => {},
+                onCreate: () => {},
+                profileConversationExists: () => !qa.noConversation,
+              }}
+            >
+              <ChatNavigationContext.Provider value={() => {}}>
+                <QzoneNavigationContext.Provider value={() => {}}>
+                  <ContactWorkspaceNavigationContext.Provider
+                    value={(target) => {
+                      if (target.kind === 'person') {
+                        setPerson(target.contact);
+                        setTab(target.tab ?? 'profile');
+                        setView('page');
+                      }
+                    }}
+                  >
+                    <style>{`html,body,#root{height:100%;margin:0}.contact-fixture{height:100%;max-width:1120px;margin:auto;background:var(--weq-bg-surface);color:var(--weq-fg-primary);display:flex;flex-direction:column}.fixture-tools{display:flex;gap:12px;padding:8px;flex-shrink:0}.fixture-tools button{border:1px solid var(--weq-border-subtle);border-radius:4px;padding:4px 8px}.fixture-body{min-height:0;flex:1;overflow:auto}`}</style>
+                    <GroupSpeechPreviewContext.Provider value={speechPreview}>
+                      <main className="contact-fixture">
+                        <nav className="fixture-tools">
+                          {gestures ? (
+                            <button
+                              type="button"
+                              className="message-avatar-button"
+                              style={{ marginTop: 96, width: 44, height: 44 }}
+                              aria-label="群友头像"
+                              ref={gestureTrigger}
+                              onClick={(event) =>
+                                activateProfile(event, () => setView('card'), {
+                                  landscape: () => {
+                                    setView('closed');
+                                    qa.calls.push({ path: 'fixture.chat', input: {} });
+                                  },
+                                  portrait: () =>
+                                    qa.calls.push({ path: 'fixture.poke', input: {} }),
+                                })
+                              }
+                            >
+                              <Avatar name="林同学" />
+                            </button>
+                          ) : null}
+                          {grayTip ? (
+                            <ProfileNavigationContext.Provider
+                              value={(user, _anchor, group) => {
+                                setPerson({
+                                  ...user,
+                                  createdAt: '',
+                                  profileContext: group
+                                    ? { groupCode: group.code, groupName: group.name }
+                                    : undefined,
+                                });
+                                setView('card');
+                              }}
+                            >
+                              <GrayTipXmlMessage
+                                conversation={sharedGroupConversation({
+                                  code: '10003',
+                                  name: '合成群',
+                                  avatar: '',
+                                })}
+                                element={{
+                                  type: 'grayTipXml',
+                                  data: {
+                                    grayTipXmlContent:
+                                      '<gtip><qq uin="u_sample" nm="林同学"/></gtip>',
+                                  },
+                                }}
+                              />
+                            </ProfileNavigationContext.Provider>
+                          ) : null}
+                          <button type="button" onClick={() => setView('card')}>
+                            打开名片
+                          </button>
+                          <button type="button" onClick={() => setView('page')}>
+                            资料页
+                          </button>
+                          <button type="button" onClick={() => setView('settings')}>
+                            名片设置
+                          </button>
                           <button
                             type="button"
-                            className="message-avatar-button"
-                            style={{ marginTop: 96, width: 44, height: 44 }}
-                            aria-label="群友头像"
-                            ref={gestureTrigger}
-                            onClick={(event) =>
-                              activateProfile(event, () => setView('card'), {
-                                landscape: () => {
-                                  setView('closed');
-                                  qa.calls.push({ path: 'fixture.chat', input: {} });
-                                },
-                                portrait: () => qa.calls.push({ path: 'fixture.poke', input: {} }),
-                              })
-                            }
-                          >
-                            <Avatar name="林同学" />
-                          </button>
-                        ) : null}
-                        {grayTip ? (
-                          <ProfileNavigationContext.Provider
-                            value={(user, _anchor, group) => {
-                              setPerson({
-                                ...user,
-                                createdAt: '',
-                                profileContext: group
-                                  ? { groupCode: group.code, groupName: group.name }
-                                  : undefined,
-                              });
-                              setView('card');
+                            onClick={() => {
+                              setTab('portrait');
+                              setScrollRequest((value) => value + 1);
+                              setView('page');
                             }}
                           >
-                            <GrayTipXmlMessage
-                              conversation={sharedGroupConversation({
-                                code: '10003',
-                                name: '合成群',
-                                avatar: '',
-                              })}
-                              element={{
-                                type: 'grayTipXml',
-                                data: {
-                                  grayTipXmlContent:
-                                    '<gtip><qq uin="u_sample" nm="林同学"/></gtip>',
-                                },
+                            打开互动画像
+                          </button>
+                        </nav>
+                        <div className="fixture-body">
+                          {view === 'card' ? (
+                            <MemberProfileCard
+                              member={target}
+                              anchor={{
+                                x: 16,
+                                y: 58,
+                                trigger: gestureTrigger.current ?? undefined,
                               }}
+                              groupCode={target.profileContext?.groupCode}
+                              groupName={target.profileContext?.groupName}
+                              onClose={() => setView('closed')}
+                              onOpenChat={() => {}}
+                              onPreviewChat={() => void openPreview(target)}
+                              previewContent={preview?.anchor ? null : previewContent}
                             />
-                          </ProfileNavigationContext.Provider>
-                        ) : null}
-                        <button type="button" onClick={() => setView('card')}>
-                          打开名片
-                        </button>
-                        <button type="button" onClick={() => setView('page')}>
-                          资料页
-                        </button>
-                        <button type="button" onClick={() => setView('settings')}>
-                          名片设置
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTab('portrait');
-                            setScrollRequest((value) => value + 1);
-                            setView('page');
-                          }}
-                        >
-                          打开互动画像
-                        </button>
-                      </nav>
-                      <div className="fixture-body">
-                        {view === 'card' ? (
-                          <MemberProfileCard
-                            member={target}
-                            anchor={{ x: 16, y: 58, trigger: gestureTrigger.current ?? undefined }}
-                            groupCode={target.profileContext?.groupCode}
-                            groupName={target.profileContext?.groupName}
-                            onClose={() => setView('closed')}
-                            onOpenChat={() => {}}
-                            onPreviewChat={() => void openPreview(target)}
-                            previewContent={preview?.anchor ? null : previewContent}
-                          />
-                        ) : view === 'page' ? (
-                          <ContactProfileDialog
-                            contact={target}
-                            embedded
-                            tab={tab}
-                            scrollRequest={scrollRequest}
-                            onTabChange={setTab}
-                            onClose={() => setView('closed')}
-                            onPreviewChat={(person) => void openPreview(person)}
-                            previewContent={preview?.anchor ? null : previewContent}
-                          />
-                        ) : view === 'settings' ? (
-                          <ContactCardSettings />
-                        ) : null}
-                      </div>
-                      <MediaPreviewHost />
-                    </main>
-                  </GroupSpeechPreviewContext.Provider>
-                </ContactWorkspaceNavigationContext.Provider>
-              </QzoneNavigationContext.Provider>
-            </ChatNavigationContext.Provider>
-          </ConversationDirectoryContext.Provider>
-        </RelationshipDirectoryContext.Provider>
-      </CalendarNavigationContext.Provider>
+                          ) : view === 'page' ? (
+                            <ContactProfileDialog
+                              contact={target}
+                              embedded
+                              tab={tab}
+                              scrollRequest={scrollRequest}
+                              onTabChange={setTab}
+                              onClose={() => setView('closed')}
+                              onPreviewChat={(person) => void openPreview(person)}
+                              previewContent={preview?.anchor ? null : previewContent}
+                            />
+                          ) : view === 'settings' ? (
+                            <ContactCardSettings />
+                          ) : null}
+                        </div>
+                        <MediaPreviewHost />
+                      </main>
+                    </GroupSpeechPreviewContext.Provider>
+                  </ContactWorkspaceNavigationContext.Provider>
+                </QzoneNavigationContext.Provider>
+              </ChatNavigationContext.Provider>
+            </ConversationDirectoryContext.Provider>
+          </RelationshipDirectoryContext.Provider>
+        </CalendarNavigationContext.Provider>
+      </CalendarPreviewContextProvider.Provider>
     </QueryClientProvider>
   );
 }

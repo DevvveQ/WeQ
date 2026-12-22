@@ -105,9 +105,36 @@ function value(path: string, input: Record<string, unknown>) {
       hasMore: false,
       cursor: null,
     };
+  if (path === 'account.qqActions.qzoneSpaceProfile') return null;
+  if (path === 'account.listGroupEssenceSeqs') return [];
+  const anchor = { kind: 'group', conv: '10003', id: '102', seq: '52', time: 1725217445 };
+  if (path === 'account.personHistory.conversations') return [{ last: anchor, count: 1 }];
+  if (path === 'account.personHistory.periods')
+    return { rows: [{ first: anchor, last: anchor, count: 1 }] };
+  if (path === 'account.personHistory.preview')
+    return {
+      mode: 'qq',
+      deletedIds: [],
+      hiddenIds: [],
+      hasMore: false,
+      nextCursor: null,
+      items: [
+        {
+          kind: 'group',
+          conv: '10003',
+          msgId: '102',
+          msgSeq: '52',
+          msgRandom: '12',
+          senderUid: 'u_sample',
+          senderUin: '10002',
+          sendTime: '1725217445',
+          elements: [{ type: 'text', data: { textContent: '按称呼筛选的消息' } }],
+        },
+      ],
+    };
   if (path === 'account.personHistory.summary') {
     const target = input.target as { tab: string; scope: string };
-    const point = { kind: 'group', conv: '10003', id: '102', seq: '52', time: 1725217445 };
+    const point = anchor;
     const rows =
       target.tab === 'names' && target.scope !== 'c2c'
         ? [
@@ -122,10 +149,31 @@ function value(path: string, input: Record<string, unknown>) {
               inferred: 0,
             },
           ]
-        : [];
+        : target.tab === 'devices'
+          ? [
+              {
+                field: 'platform',
+                value: 'Windows QQ',
+                icon: 'windows',
+                count: 1,
+                inferred: 0,
+                first: point,
+                last: point,
+              },
+              {
+                field: 'version',
+                value: '9.9.26',
+                platform: 'Windows QQ',
+                count: 1,
+                inferred: 0,
+                first: point,
+                last: point,
+              },
+            ]
+          : [];
     return {
       task: { status: 'idle', background: false },
-      count: rows.length,
+      count: rows.length ? 1 : 0,
       complete: false,
       rows,
       hints: [],
