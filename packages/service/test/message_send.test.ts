@@ -1235,7 +1235,12 @@ describe('MessageSendService.sendText（离线集成）', () => {
       text: '保留其他装扮',
       dress: { bubbleId: 11, widgetId: 22 },
     });
-    expect(saved[0]!.decoration).toEqual({ bubbleId: 11, widgetId: 22, fontId: 31001 });
+    expect(saved[0]!.decoration).toEqual({
+      bubbleId: 11,
+      widgetId: 22,
+      fontId: 31001,
+      fontId2Raw: 72057,
+    });
   });
 
   it('纯表情消息不读取或附加文本字体快照', async () => {

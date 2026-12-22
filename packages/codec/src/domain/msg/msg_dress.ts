@@ -22,7 +22,7 @@ const dressWireCodec = new ProtoMsg(MsgDressWire);
  * Only fields confirmed against real data are included; others remain opaque.
  *
  * 除了给显示用的 itemId（`bubbleId` / `fontId` / `widgetId`），这里**同时保留**
- * 字体两个槽位的**原始 wire 值**（{@link fontId1Raw} / {@link fontId2Raw}）。原因：
+ * 铭牌和字体的**原始 wire 值**（{@link fontId1Raw} / {@link fontId2Raw}）。原因：
  * 40801 的字段与消息元素（PushMsgBody）里的装扮是**恒等映射**（真机实测
  * `41531 = 116182` 与 `elem generalFlags.font.fontId2 = 116182` 完全相等），转发
  * 已有消息时必须原样回写，绝不能「解码出 itemId 再自己编码」——那会把绘制类型丢掉
@@ -32,7 +32,7 @@ export interface MsgDecoration {
   /** Bubble skin itemId (41510)。**原值**，与 elem `bubble.id` 恒等。0 = no bubble. */
   bubbleId: number;
   /**
-   * 解码后的聊天字体 itemId（41525 优先，否则 41531 低 16 位字节序交换）。
+   * 解码后的聊天字体 itemId（41531 低 16 位字节序交换）。
    * 仅用于显示 / 资源解析，**不要拿它反推 wire 值**（那会丢失绘制类型）。
    * 0 = no custom font.
    */
@@ -40,7 +40,7 @@ export interface MsgDecoration {
   /** Widget (挂件) itemId (41528)。**原值**，与 elem `generalFlags.widgetId` 恒等。0 = no widget. */
   widgetId: number;
   /**
-   * 41525 的**原始 wire 值**（0 = 未设置）→ elem `generalFlags.font.fontId1`(tag 56)，
+   * 41525 铭牌的**原始 wire 值**（0 = 未设置）→ elem `generalFlags.font.fontId1`(tag 56)，
    * 原样写、不换算。
    */
   fontId1Raw: number;
@@ -82,7 +82,7 @@ function dressToDecoration(d: MsgDressRecord): MsgDecoration | null {
   // 两个槽位都留原值；`fontId` 只做「给人看 / 查资源」的解码。
   const fontId1Raw = d.fontId ?? 0;
   const fontId2Raw = d.flag41531 ?? 0;
-  const fontId = fontId1Raw !== 0 ? fontId1Raw : swapFontBytes(fontId2Raw);
+  const fontId = swapFontBytes(fontId2Raw);
   const widgetId = d.widgetId ?? 0;
   const fontSizeRaw = d.flag41535 ?? 0;
   const decoration = {
@@ -93,7 +93,12 @@ function dressToDecoration(d: MsgDressRecord): MsgDecoration | null {
     fontId2Raw,
     ...(fontSizeRaw !== 0 ? { fontSizeRaw } : {}),
   };
-  return bubbleId || fontId || widgetId || fontSizeRaw || messageFontSizeEffect(decoration)
+  return bubbleId ||
+    fontId1Raw ||
+    fontId ||
+    widgetId ||
+    fontSizeRaw ||
+    messageFontSizeEffect(decoration)
     ? decoration
     : null;
 }

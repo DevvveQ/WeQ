@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { C2cMsgDb, GroupMsgDb } from '@weq/db';
-import { ProtoMsg } from '@weq/codec';
+import { ProtoMsg, encodeSelectedDressFont } from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
 import { MsgDressBody } from '@weq/codec/proto/msg/40801';
 import { closeAllFixtureDbs, createSqliteStub, fixtureDb } from '@weq/testkit';
@@ -16,7 +16,9 @@ function textBody(text: string): Uint8Array {
 }
 
 function dressBlob(bubbleId: number, fontId: number, widgetId = 0): Uint8Array {
-  return dressCodec.encode({ dress: { bubbleId, fontId, widgetId } });
+  return dressCodec.encode({
+    dress: { bubbleId, fontId: 999, flag41531: encodeSelectedDressFont(fontId), widgetId },
+  });
 }
 
 let root = '';

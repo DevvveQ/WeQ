@@ -1,3 +1,4 @@
+import { renderProtocolMessageDecoration } from '../src/account/msg_view';
 /**
  * MergeForwardDraftStore 的离线单测（tmp 目录，不碰真实缓存）。
  *
@@ -106,7 +107,27 @@ describe('MergeForwardDraftStore', () => {
     expect(list[0]?.id).toBe('draft-1');
   });
 
-  it('装扮的原始字体槽位（fontId1Raw / fontId2Raw）落盘后不丢', () => {
+  it('实时消息只带铭牌时保留原值，草稿重开不丢失', () => {
+    const path = tmpFile();
+    const decoration = renderProtocolMessageDecoration({
+      bubble: 0,
+      font: 0,
+      widget: 0,
+      fontId1Raw: 20671,
+    });
+    expect(decoration).toEqual({ bubbleId: 0, fontId: 0, widgetId: 0, fontId1Raw: 20671 });
+    new MergeForwardDraftStore(path).save({
+      id: 'nameplate',
+      nodes: [
+        { id: 'n', sender, segs: [{ t: 'text', id: 's', text: 'test' }], time: 1, decoration },
+      ],
+    });
+    expect(new MergeForwardDraftStore(path).get('nameplate')?.nodes[0]?.decoration).toEqual(
+      decoration,
+    );
+  });
+
+  it('装扮的铭牌与字体原值（fontId1Raw / fontId2Raw）落盘后不丢', () => {
     // 40801 的 41525 / 41531 与元素 tag 56 / tag 15 恒等，转发要靠这两个原值透传。
     // 旧版 normalizeDecoration 只重建 {bubbleId,fontId,widgetId}，会把它们剪掉。
     const path = tmpFile();

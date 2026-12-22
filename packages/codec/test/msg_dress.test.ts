@@ -19,12 +19,12 @@ function wire(dress: Record<string, number>): Uint8Array {
 }
 
 describe('decodeMsgDressColumn font id', () => {
-  it('prefers tag 41525', () => {
+  it('never uses the nameplate as a font', () => {
     const result = decodeMsgDressColumn(column({ fontId: 20671, flag41531: 0x1234 }));
-    expect(result?.fontId).toBe(20671);
+    expect(result?.fontId).toBe(0x3412);
   });
 
-  it('falls back to the byte-swapped tag 41531 value when 41525 is zero', () => {
+  it('decodes the byte-swapped tag 41531 value when 41525 is zero', () => {
     // stored=0x1234 -> ((0x34 << 8) | 0x12) = 0x3412.
     const result = decodeMsgDressColumn(column({ fontId: 0, flag41531: 0x1234 }));
     expect(result?.fontId).toBe(0x3412);
@@ -44,7 +44,7 @@ describe('decodeMsgDressColumn font id', () => {
  * `41531 = 116182 = 0x1C5D6`，元素 tag 15 也是 116182）。只看 `fontId`（已掩掉
  * bit 16 的解码值）再自己编码回去，标志位就没了。
  */
-describe('decodeMsgDressColumn 保留 font 两个槽位的原始 wire 值', () => {
+describe('decodeMsgDressColumn 保留铭牌和字体的原始 wire 值', () => {
   const REAL_FONT2_RAW = 116182; // 真机一行的 41531；低 16 位 0xC5D6 还原成 54981
 
   it('41531 原值连同 bit 16 一起保留（就是元素的 tag 15）', () => {
@@ -60,10 +60,10 @@ describe('decodeMsgDressColumn 保留 font 两个槽位的原始 wire 值', () =
     });
   });
 
-  it('41525（font1）非零时同样原样保留', () => {
+  it('41525（铭牌）非零时同样原样保留', () => {
     const result = decodeMsgDressColumn(column({ fontId: 20671, flag41531: 0 }));
     expect(result?.fontId1Raw).toBe(20671);
-    expect(result?.fontId).toBe(20671);
+    expect(result?.fontId).toBe(0);
   });
 
   it('只有标志位的 41531（65536，low16=0）在 bubble/widget 也为空时仍算「无装扮」', () => {
@@ -77,14 +77,14 @@ describe('decodeMsgDressWire (40900 内形态, 无外层 40801 包)', () => {
     const bytes = wire({ bubbleId: 2072805, fontId: 20671, widgetId: 104228 });
     expect(decodeMsgDressWire(bytes)).toEqual({
       bubbleId: 2072805,
-      fontId: 20671,
+      fontId: 0,
       widgetId: 104228,
       fontId1Raw: 20671,
       fontId2Raw: 0,
     });
   });
 
-  it('falls back to the byte-swapped tag 41531 value when 41525 is zero', () => {
+  it('decodes the byte-swapped tag 41531 value when 41525 is zero', () => {
     const bytes = wire({ fontId: 0, flag41531: 0x1234 });
     expect(decodeMsgDressWire(bytes)?.fontId).toBe(0x3412);
   });

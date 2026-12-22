@@ -174,19 +174,19 @@ it('同款字体只为已生效的 type 2 记录取消位图首行补偿', async
   const packedId = ((fontId & 0xff) << 8) | (fontId >>> 8);
   const bitmap = probe(false, { fontId2Raw: (1 << 16) | packedId });
   const system = probe(false, { fontId2Raw: (2 << 16) | packedId });
-  const firstSlot = probe(false, { fontId1Raw: fontId, fontId2Raw: (2 << 16) | packedId });
+  const withNameplate = probe(false, { fontId1Raw: fontId, fontId2Raw: (2 << 16) | packedId });
   try {
-    for (const view of [bitmap, system, firstSlot]) await view.render(0, fontId);
+    for (const view of [bitmap, system, withNameplate]) await view.render(0, fontId);
     expect(system.hasSystemFont()).toBe(false);
     expect(fontLoads).toBe(1);
     await act(async () => fontReady());
     expect(bitmap.hasSystemFont()).toBe(false);
     expect(system.hasSystemFont()).toBe(true);
-    expect(firstSlot.hasSystemFont()).toBe(false);
+    expect(withNameplate.hasSystemFont()).toBe(true);
     await system.render(0, fontId, { bubble: true, font: false, widget: true });
     expect(system.hasSystemFont()).toBe(false);
   } finally {
-    for (const view of [bitmap, system, firstSlot]) await view.close();
+    for (const view of [bitmap, system, withNameplate]) await view.close();
   }
 });
 

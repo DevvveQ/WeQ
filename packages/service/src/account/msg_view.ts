@@ -38,15 +38,15 @@ import type {
 
 export function renderProtocolMessageDecoration(dress: DecodedDress) {
   const fontSize = messageFontSizeEffect(dress);
-  if (!dress.bubble && !dress.font && !dress.widget && !fontSize) return undefined;
+  if (!dress.bubble && !dress.font && !dress.widget && !dress.fontId1Raw && !fontSize)
+    return undefined;
   return {
     bubbleId: dress.bubble,
     fontId: dress.font,
     widgetId: dress.widget,
-    ...(fontSize && {
-      fontId1Raw: dress.fontId1Raw,
-      fontId2Raw: dress.fontId2Raw,
-    }),
+    ...(dress.fontId1Raw !== undefined && { fontId1Raw: dress.fontId1Raw }),
+    ...((fontSize || dress.font || dress.fontId1Raw) &&
+      dress.fontId2Raw !== undefined && { fontId2Raw: dress.fontId2Raw }),
     ...(dress.fontSizeRaw !== undefined && { fontSizeRaw: dress.fontSizeRaw }),
   };
 }

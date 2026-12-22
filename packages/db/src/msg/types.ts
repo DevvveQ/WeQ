@@ -295,7 +295,7 @@ export interface DressOutfitTally {
 export interface DressTally {
   /** 气泡 itemId → 用它发出的消息条数。 */
   bubble: Record<number, number>;
-  /** 聊天字体 itemId → 条数。40801 里字体有 41525 / 41531 两个 tag，解码已归一。 */
+  /** 聊天字体 itemId → 条数。从 40801 的 41531 解码。 */
   font: Record<number, number>;
   /** 头像挂件 itemId → 条数。 */
   widget: Record<number, number>;

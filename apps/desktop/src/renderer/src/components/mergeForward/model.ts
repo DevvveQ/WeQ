@@ -302,7 +302,7 @@ export type MfSegKind = Exclude<MfSeg['t'], 'opaque'>;
 /**
  * 逐条消息装扮（列 40801 解出）。
  *
- * `fontId1Raw` / `fontId2Raw` 是字体两个槽位的**原始 wire 值**（可选 —— 旧草稿
+ * `fontId1Raw` / `fontId2Raw` 是铭牌与字体的**原始 wire 值**（可选 —— 旧草稿
  * 里没有），转发时原样抄进节点，绝不用 `fontId` 反推（那样会丢 bit 16 标志位，
  * 见 codec 的 `MsgDecoration.fontId2Raw`）。
  */
@@ -1088,7 +1088,7 @@ export function segsToSendElements(segs: MfSeg[], kind?: 'c2c' | 'group'): SendE
  * 三项全 0 / 缺省时返回 undefined —— 不传 `dress` 就不会往节点里多写一个字节
  * （见 @weqbot/protocol 的 `buildDressElems`）。
  *
- * 字体走 **原值透传**（`fontId1Raw` / `fontId2Raw`），不做任何换算：40801 的
+ * 铭牌与字体走 **原值透传**（`fontId1Raw` / `fontId2Raw`），不做任何换算：40801 的
  * `41525` / `41531` 与 elem 的 tag 56 / tag 15 是恒等映射，`fontId` 只是解码出来给
  * 人看 / 查资源的，用它反推会丢掉 `41531` 的 bit 16 标志位。
  */
@@ -1100,10 +1100,10 @@ function decorationToDress(
   if (decoration.bubbleId > 0) dress.bubbleId = decoration.bubbleId;
   const fontId1Raw = decoration.fontId1Raw ?? 0;
   const fontId2Raw = decoration.fontId2Raw ?? 0;
-  // 只在**真的有字体**时透传：`41531 = 65536`（低 16 位为 0）只是标志位、没有字体，
+  // 只有标志位且没有铭牌时不透传：`41531 = 65536`（低 16 位为 0）只是标志位、没有字体，
   // 写出去只会多一个空字体 elem。
-  const hasFont = fontId1Raw > 0 || (fontId2Raw & 0xffff) > 0;
-  if (hasFont) {
+  const hasNameplateOrFont = fontId1Raw > 0 || (fontId2Raw & 0xffff) > 0;
+  if (hasNameplateOrFont) {
     if (fontId1Raw > 0) dress.fontId1Raw = fontId1Raw;
     if (fontId2Raw > 0) dress.fontId2Raw = fontId2Raw;
   }

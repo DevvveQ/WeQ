@@ -174,7 +174,7 @@ export function useMsgDecoration(
     bubbleId: bubbleReady ? bubbleId : 0,
     fontId: fontReady ? fontId : 0,
     fontSize: enabled.font ? messageFontSizeEffect(decoration) : undefined,
-    systemFont: fontReady && !decoration?.fontId1Raw && packedFontType === 2,
+    systemFont: fontReady && packedFontType === 2,
     fontFx: fontReady ? toFontFxSkin(font) : null,
     imagePending:
       image &&
