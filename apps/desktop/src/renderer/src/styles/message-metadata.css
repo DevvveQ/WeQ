@@ -285,9 +285,10 @@ html[data-weq-layout='single']
   align-items: flex-end;
 }
 
-html[data-weq-layout='single']
-  .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only))
-  .weq-meta-always-group
+/* 不用 :has(...) 后接通配符 > *，避免 Blink 触发整棵 .chat-pane 子树样式重算。 */
+html[data-weq-layout='single'] .weq-message-side
+  > .weq-message-provenance.is-side:not(.is-hover-only)
+  > .weq-meta-always-group
   > * {
   white-space: nowrap;
 }
