@@ -194,6 +194,8 @@ function summary(data: Series) {
 interface Job {
   sequence: number;
   read: boolean;
+  /** 独立连接建索引仍与其他写入互斥，执行期间允许后来到达的短读取。 */
+  buildingIndex: boolean;
   workload: DatabaseWorkload;
   nativeTiming?: DatabaseReadTiming;
   trace?: QueryTrace;
@@ -336,7 +338,7 @@ export function scheduleDatabase<T>(
   run: () => Promise<T>,
   binding: object = defaultBinding,
   source?: QuerySource,
-  options: { read?: boolean; bulk?: boolean } = {},
+  options: { read?: boolean; bulk?: boolean; buildingIndex?: boolean } = {},
 ): Promise<T> {
   const path = resolve(dbPath),
     key = `${bindingId(binding)}:${path}`,
@@ -409,6 +411,7 @@ export function scheduleDatabase<T>(
     const job: Job = {
       sequence: ++nextJobSequence,
       read: options.read === true,
+      buildingIndex: options.buildingIndex === true,
       workload:
         signal && promotedSignals.has(signal)
           ? 'latency'
@@ -496,8 +499,11 @@ export function scheduleDatabase<T>(
     state.pump ??= () => {
       const capable =
         typeof (state.binding as Partial<NtHelperBinding>).executeDatabaseRead === 'function';
-      const limit = capable ? readConcurrency : 1;
-      if (state.active.size >= limit || [...state.active].some((item) => !item.read)) return;
+      // 写任务只在队列排空后开始，完成之前始终排在 active 首位。
+      const writer = state.current;
+      if (writer && !writer.read && !writer.buildingIndex) return;
+      const limit = (capable ? readConcurrency : 1) + (writer?.buildingIndex ? 1 : 0);
+      if (state.active.size >= limit) return;
       let bulkActive = [...state.active].some((item) => item.workload === 'bulk');
       const writeAt = state.writes
         ? Math.min(

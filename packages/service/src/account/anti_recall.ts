@@ -13,6 +13,7 @@ import {
   withDatabaseSignal,
   withDatabasePriority,
   withDatabaseReadBudget,
+  waitForDatabaseQuiet,
   assertDatabaseWritable,
   databaseUnderMaintenance,
   qqDatabaseReadOnly,
@@ -44,6 +45,7 @@ const RECALL_DRAIN_BACKOFF_MS = 5_000;
 /** Multiple windows and the settings page share the same per-source schema read. */
 const TRIGGER_CHECK_INTERVAL_MS = 60_000;
 const TRIGGER_READ_COALESCE_MS = 2_000;
+const INDEX_RETRY_MS = 5 * 60_000;
 let lastTriggerRevision = Date.now();
 
 /** Persisted anti-recall config for one account. */
@@ -200,6 +202,8 @@ export class AntiRecallService {
   private restartQqPid: number | null = null;
   private installed?: AntiRecallInstalledTrigger[];
   private triggerRead?: Promise<void>;
+  private indexTask?: Promise<void>;
+  private nextIndexAttempt = 0;
   private lastTriggerRead = -Infinity;
   private applying = false;
   private triggerWrite?: Promise<void>;
@@ -388,14 +392,78 @@ export class AntiRecallService {
     if (performance.now() - this.lastTriggerRead < maxAge) return;
     this.lastTriggerRead = performance.now();
     const signal = this.lifetimeAbort.signal;
-    this.triggerRead = withDatabasePriority('background', () => this.openDb().status(), signal)
-      .then((installed) => {
-        if (!this.applying && !signal.aborted) this.installed = installed;
+    const db = this.openDb();
+    this.triggerRead = withDatabasePriority('background', () => db.inspect(), signal)
+      .then(({ installed, missingTimeIndex }) => {
+        if (this.applying || signal.aborted) return;
+        this.installed = installed;
+        if (missingTimeIndex) this.scheduleTimeIndex(db);
       })
       .finally(() => {
         this.triggerRead = undefined;
       });
     return this.triggerRead;
+  }
+
+  /** 仅借用现有的状态核对触发，不阻塞界面，也不触碰触发器和历史记录。 */
+  private scheduleTimeIndex(db: AntiRecallDb): void {
+    const signal = this.monitorReads?.signal;
+    if (
+      !signal ||
+      this.opts.readOnly ||
+      this.opts.offline ||
+      this.indexTask ||
+      !this.platform.native.ntHelper.tryCreateIndex ||
+      performance.now() < this.nextIndexAttempt
+    )
+      return;
+    const path = this.session.msgDbPath;
+    const current = () =>
+      !signal.aborted &&
+      this.config.enabled &&
+      !this.applying &&
+      !qqDatabaseReadOnly() &&
+      !databaseUnderMaintenance(path);
+    if (!current()) return;
+    const started = performance.now();
+    const beforeCreate = async () => {
+      // 水位监听也按交互优先级读取。持续收消息时可等到队列排空的间隙，
+      // 避免因始终凑不齐连续五秒而永久跳过索引。
+      const quiet = await waitForDatabaseQuiet(
+        path,
+        () => current() && performance.now() - started < 30_000,
+      );
+      if (
+        !quiet &&
+        !(await waitForDatabaseQuiet(
+          path,
+          () => current() && performance.now() - started < TRIGGER_CHECK_INTERVAL_MS,
+          0,
+        ))
+      )
+        return false;
+      if (!current()) return false;
+      this.nextIndexAttempt = performance.now() + INDEX_RETRY_MS;
+      return true;
+    };
+    this.indexTask = withDatabasePriority(
+      'background',
+      async () => {
+        await db.tryCreateTimeIndex(beforeCreate);
+      },
+      signal,
+    )
+      .catch((error) => {
+        if (!current()) return;
+        this.nextIndexAttempt = performance.now() + INDEX_RETRY_MS;
+        logger.warn('补建撤回记录时间索引失败', {
+          event: 'anti-recall-index-failed',
+          ...logErrorContext(error),
+        });
+      })
+      .finally(() => {
+        this.indexTask = undefined;
+      });
   }
 
   /**
@@ -696,6 +764,7 @@ export class AntiRecallService {
     this.stopMonitor();
     await this.snapshotScan;
     await this.triggerRead?.catch(() => undefined);
+    await this.indexTask;
     await this.triggerWrite?.catch(() => undefined);
     await this.archive?.close();
   }

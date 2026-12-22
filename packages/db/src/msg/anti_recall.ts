@@ -102,11 +102,9 @@ export interface AntiRecallTriggerInfo {
 
 export interface AntiRecallInstalledTrigger extends AntiRecallTriggerInfo {
   sql: string;
-  missingTimeIndex?: true;
 }
 
 export interface AntiRecallRuleStatus {
-  missingTimeIndex?: true;
   state: 'none' | 'installed' | 'missing' | 'partial' | 'mismatch' | 'residual';
   byKind: Record<AntiRecallKind, 'none' | 'installed' | 'missing' | 'mismatch' | 'residual'>;
 }
@@ -552,11 +550,7 @@ export function compareAntiRecallRules(
   if (states.includes('mismatch') || (residual && (matched || missing))) state = 'mismatch';
   else if (residual) state = 'residual';
   else if (missing) state = matched ? 'partial' : 'missing';
-  else if (matched) {
-    if (installed.some((rule) => rule.missingTimeIndex))
-      return { state: 'partial', byKind, missingTimeIndex: true };
-    state = 'installed';
-  }
+  else if (matched) state = 'installed';
   return { state, byKind };
 }
 
@@ -576,24 +570,36 @@ export class AntiRecallDb {
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
   }
 
-  /** List the anti-recall triggers currently installed. */
-  async status(): Promise<AntiRecallInstalledTrigger[]> {
+  /** 触发器规则和辅助索引各自判断，沿用同一次低频 schema 读取。 */
+  async inspect() {
     const names = TABLE_SPECS.map((spec) => spec.trigger);
     const rows = await this.qq.query(
-      `SELECT name, tbl_name, sql,
-              EXISTS(SELECT 1 FROM sqlite_master WHERE type='index'
-                     AND tbl_name='${RECALL_LOG_TABLE}' AND name='${RECALL_TIME_INDEX}')
-         FROM sqlite_master
-        WHERE type = 'trigger' AND name COLLATE NOCASE IN (${names.map(() => '?').join(', ')})
+      `SELECT type, name, tbl_name, sql FROM sqlite_master
+        WHERE (type = 'trigger' AND name COLLATE NOCASE IN (${names.map(() => '?').join(', ')}))
+           OR (type = 'table' AND name = '${RECALL_LOG_TABLE}' AND NOT EXISTS (
+               SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = '${RECALL_TIME_INDEX}'))
         ORDER BY tbl_name`,
       names,
     );
-    return rows.map(([name, table, sql, hasTimeIndex]) => ({
-      name: String(name),
-      table: String(table),
-      sql: String(sql),
-      ...(Number(hasTimeIndex) === 0 ? { missingTimeIndex: true as const } : {}),
-    }));
+    const installed: AntiRecallInstalledTrigger[] = [];
+    let missingTimeIndex = false;
+    for (const [type, name, table, sql] of rows) {
+      if (type === 'table') missingTimeIndex = true;
+      else installed.push({ name: String(name), table: String(table), sql: String(sql) });
+    }
+    return { installed, missingTimeIndex };
+  }
+
+  async status(): Promise<AntiRecallInstalledTrigger[]> {
+    return (await this.inspect()).installed;
+  }
+
+  /** 只为已有撤回记录建索引；旧表缺列留给用户明确安装时处理。 */
+  async tryCreateTimeIndex(beforeCreate: () => Promise<boolean>): Promise<boolean> {
+    if (!(await this.qq.tableColumns(RECALL_LOG_TABLE)).has('recall_ts')) return false;
+    if (await this.qq.hasLeadingIndex(RECALL_LOG_TABLE, 'recall_ts')) return true;
+    if (!(await beforeCreate())) return false;
+    return this.qq.tryCreateIndex(RECALL_TIME_INDEX, RECALL_LOG_TABLE, 'recall_ts');
   }
 
   /**
@@ -791,12 +797,10 @@ export class AntiRecallDb {
       if (sql) await this.qq.write(sql);
       changed = true;
     }
-    // 旧触发器定义可能已匹配，仅补建索引时无需重装触发器或提示重启 QQ。
-    const refresh = changed || installed.some((rule) => rule.missingTimeIndex);
-    return { changed, installed: refresh ? await this.status() : installed };
+    return { changed, installed: changed ? await this.status() : installed };
   }
 
-  /** 仅在明确安装时补齐旧表缺列与索引，保留已有撤回记录和原文。 */
+  /** 仅在明确安装时建表或补齐旧表缺列，保留已有撤回记录和原文。 */
   private async ensureRecallLogSchema(): Promise<void> {
     const info = await this.qq.query(`PRAGMA table_info("${RECALL_LOG_TABLE}")`);
     if (!info.length) {

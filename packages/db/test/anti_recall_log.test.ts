@@ -75,6 +75,22 @@ function insertRow(
 }
 
 describe('AntiRecallDb recall log (offline fixture)', () => {
+  it('无记录表、缺时间列或已有等价索引时跳过自动写入', async () => {
+    createFixture(false);
+    const create = vi.spyOn(nt, 'tryCreateIndex');
+    const ready = vi.fn(async () => true);
+    expect((await db.inspect()).missingTimeIndex).toBe(false);
+    fixtureDb(dbPath).exec('CREATE TABLE weq_recall_log(msgid INTEGER PRIMARY KEY)');
+    expect(await db.tryCreateTimeIndex(ready)).toBe(false);
+    fixtureDb(dbPath).exec(
+      'ALTER TABLE weq_recall_log ADD COLUMN recall_ts INTEGER; CREATE INDEX equivalent ON weq_recall_log(recall_ts, msgid)',
+    );
+    const refreshed = new AntiRecallDb(nt, { dbPath });
+    expect(await refreshed.tryCreateTimeIndex(ready)).toBe(true);
+    expect(ready).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('旧表缺少消息 ID 时停止安装，原记录保持不变', async () => {
     createFixture(false);
     fixtureDb(dbPath).exec(`CREATE TABLE weq_recall_log(orig_body BLOB);

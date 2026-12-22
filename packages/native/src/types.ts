@@ -1140,6 +1140,15 @@ export interface NtHelperBinding {
     algo?: DatabaseAlgorithms | null,
     layout?: string | null,
   ): Promise<string>;
+  /** 仅建单列索引，独立短连接遇 SQLite 锁立即返回 false。 */
+  tryCreateIndex?(
+    dbPath: string,
+    index: string,
+    table: string,
+    column: string,
+    key?: string | null,
+    algo?: DatabaseAlgorithms | null,
+  ): Promise<boolean>;
   executeSqlWrite(dbPath: string, sql: string, params?: SqlValue[] | null): Promise<number>;
   executeSqlWriteWithKey(
     dbPath: string,
