@@ -8,6 +8,8 @@ export function MessageDeviceBuildEvidence({
   evidence: ReturnType<typeof deviceBuildEvidence>;
 }) {
   if (!evidence) return null;
+  const { inference } = evidence;
+  const hint = inference?.rule === 'harmony-cross-evidence' ? inference.versionHint : null;
   return (
     <>
       {evidence.versions.length ? (
@@ -62,30 +64,35 @@ export function MessageDeviceBuildEvidence({
           </td>
         </tr>
       ) : null}
-      {evidence.inference ? (
+      {inference ? (
+        <tr>
+          <th scope="row">推断依据</th>
+          <td>{inference.label}</td>
+        </tr>
+      ) : null}
+      {hint ? (
+        <tr>
+          <th scope="row">推测版本</th>
+          <td>
+            {hint.version}（可信度{hint.confidence === 'medium' ? '中等' : '中低'}）
+          </td>
+        </tr>
+      ) : null}
+      {inference && 'anchorId' in inference ? (
         <>
-          <tr>
-            <th scope="row">推断依据</th>
-            <td>{evidence.inference.label}</td>
-          </tr>
           <tr>
             <th scope="row">同批次锚点</th>
             <td>
-              <NumericText>{evidence.inference.anchorId}</NumericText>（
-              {evidence.inference.anchorVersion}）
+              <NumericText>{inference.anchorId}</NumericText>（{inference.anchorVersion}）
             </td>
           </tr>
           <tr>
             <th scope="row">相对锚点</th>
             <td>
               <NumericText>
-                {evidence.inference.offset > 0
-                  ? `+${evidence.inference.offset}`
-                  : String(evidence.inference.offset)}
+                {inference.offset > 0 ? `+${inference.offset}` : String(inference.offset)}
               </NumericText>
-              {evidence.inference.channelSlot !== undefined
-                ? `，渠道槽 ${evidence.inference.channelSlot}`
-                : ''}
+              {inference.channelSlot !== undefined ? `，渠道槽 ${inference.channelSlot}` : ''}
             </td>
           </tr>
         </>

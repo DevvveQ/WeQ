@@ -599,7 +599,7 @@ function resolveDirectSource(
         menuLabel,
         platformLabel: platformLabelOf(b.platform, b.product, b.forms),
         versionLabel: version,
-        originLabel: '按同批次规则推断',
+        originLabel: deviceInferenceLabel(b.inference),
         matchKind: 'inferred',
         fromInstId,
         fromAppId,
@@ -658,6 +658,7 @@ export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
   'official-android': 'QQ 官方 Android',
   'official-desktop': 'QQ 官方桌面端',
   'qq-subid-supplement': 'GuZhi223 补充表',
+  'harmony-profiles': '鸿蒙 QQ 手机和平板公开配置',
   'shirobot-presets': 'ShiroBot 预设',
   'android-store-yingyongbao': '应用宝',
   'android-store-huawei': '华为应用市场',
@@ -665,6 +666,10 @@ export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
   'android-store-appchina': '应用汇',
   'telegram-qq-updatelog': 'QQ 更新日志',
 };
+
+export function deviceInferenceLabel(inference: QqClientBuildInference['inference']): string {
+  return inference.rule === 'harmony-cross-evidence' ? '根据多项证据推断' : '按同批次规则推断';
+}
 
 export function deviceBuildEvidence(
   build: QqClientBuild | QqClientBuildInference | null | undefined,

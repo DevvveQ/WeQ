@@ -57,6 +57,8 @@ const SOURCES = {
   'qq-subid-supplement': 'https://github.com/GuZhi223/qq-subid-supplement',
   'qqnt-patcher': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
   'qqnt-patcher-android': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
+  'harmony-profiles':
+    'https://github.com/linyuchen/lucky-lillia-plugin-ntqq-protocol/blob/1dcab0fe26272a934b3b0cd1e30126476abacf35/src/qqProtocol/direct-lib/profiles/harmony.ts#L4-L27',
   'shirobot-presets':
     'https://github.com/ShirokaProject/ShiroBot.LagrangeAdapter/tree/main/src/Configuration/Presets',
   'android-store-yingyongbao': 'https://a.app.qq.com/o/simple.jsp?pkgname=com.tencent.mobileqq',
@@ -411,6 +413,9 @@ export function importWeqAnchors(previous = {}) {
   ];
   for (const [key, platform, v, arch, channel] of anchors)
     add(entries, key, platform, v, { architecture: arch, channel, source: 'weq' });
+  // 公开配置分别列出手机和平板的编号，不能仅凭 +11 补齐其他版本。
+  add(entries, 537390531, 'harmonyos', '9.2.71', { form: 'phone', source: 'harmony-profiles' });
+  add(entries, 537390542, 'harmonyos', '9.2.71', { form: 'pad', source: 'harmony-profiles' });
   // 2026-12-22 实测 iPad QQ 9.3.95.616 群消息 MsgPush from_instid=537408679（9.3.95 - 957）。
   add(entries, 537408679, 'ios', '9.3.95.616', { form: 'pad', source: 'weq' });
   // 2026-12-22 实测 iPhone QQ 9.5.0.610 群消息 MsgPush from_instid=537412119（9.5.0 - 968）。

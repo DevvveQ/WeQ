@@ -12,6 +12,7 @@ import {
   DEVICE_FORM_LABELS,
   PLATFORM_LABELS,
   deviceBuildEvidence,
+  deviceInferenceLabel,
   deviceSourceInferredKind,
   formatDeviceChannels,
   liveDeviceClusterLabel,
@@ -406,8 +407,8 @@ export function MessageDeviceTab({
                     {'versions' in autoInfo && autoInfo.versions?.length
                       ? ` · ${autoInfo.versions.join(' / ')}`
                       : ''}
-                    {resolved.autoMatchKind === 'inferred'
-                      ? '（按同批次规则推断）'
+                    {resolved.autoMatchKind === 'inferred' && evidence?.inference
+                      ? `（${deviceInferenceLabel(evidence.inference)}）`
                       : resolved.autoMatchKind === 'verified'
                         ? '（已核验记录）'
                         : ''}
