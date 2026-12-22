@@ -60,15 +60,15 @@ export const GROUP_SORTS = {
 };
 export const GROUP_GROUPS = {
   none: '不分组',
-  notify: '消息提醒方式',
   identity: '我的身份',
+  notify: '消息提醒方式',
   capacity: '群容量',
   freezeState: '冻结状态',
   grade: '群等级',
 };
 export const accountOrderDefaults = {
   friends: { grouping: 'qq', sort: 'remark', descending: false },
-  groups: { grouping: 'notify', sort: 'remark', descending: false },
+  groups: { grouping: 'identity', sort: 'remark', descending: false },
   refreshRange: 'older24h',
 } as const;
 

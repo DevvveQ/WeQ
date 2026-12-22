@@ -266,3 +266,26 @@ it.each([
   const f = mount('friends');
   expect(f.commits.every((value) => value.grouping === 'qq' && value.sort === 'remark')).toBe(true);
 });
+
+it('群聊分组默认按我的身份且不高亮，消息提醒方式排在其后并高亮', () => {
+  const g = mount('groups');
+  expect(Object.keys(g.order().groupingOptions).slice(0, 3)).toEqual([
+    'none',
+    'identity',
+    'notify',
+  ]);
+  expect(Object.values(g.order().groupingOptions).slice(0, 3)).toEqual([
+    '不分组',
+    '我的身份',
+    '消息提醒方式',
+  ]);
+  expect(g.order().preferences.grouping).toBe('identity');
+  const button = () => g.host.querySelector<HTMLButtonElement>('[aria-label="分组依据"]')!;
+  expect(button().hasAttribute('data-active')).toBe(false);
+  g.change({ grouping: 'none' });
+  expect(button().hasAttribute('data-active')).toBe(false);
+  g.change({ grouping: 'notify' });
+  expect(button().hasAttribute('data-active')).toBe(true);
+  g.change({ grouping: 'identity' });
+  expect(button().hasAttribute('data-active')).toBe(false);
+});

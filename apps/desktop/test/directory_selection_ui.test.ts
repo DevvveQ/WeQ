@@ -57,7 +57,7 @@ vi.mock('../src/renderer/src/hooks/useContactDirectoryOrder', () => ({
   useFrozenDirectory: (value: unknown) => value,
   useContactDirectoryOrder: (kind: string) => ({
     preferences: {
-      grouping: kind === 'friends' ? 'qq' : 'notify',
+      grouping: kind === 'friends' ? 'qq' : 'identity',
       sort: 'remark',
       descending: false,
     },
