@@ -12,6 +12,7 @@ import {
   PLATFORM_LABELS,
   deviceBuildEvidence,
   deviceSourceInferredKind,
+  formatDeviceChannels,
   liveDeviceClusterLabel,
   normalizePositiveInt,
   productLabel,
@@ -254,6 +255,8 @@ export function MessageDeviceTab({
       ? '本地发送记录'
       : '实时来源记录';
   const evidence = deviceBuildEvidence(autoInfo, catalog);
+  const channelsLabel =
+    autoInfo && 'channels' in autoInfo ? formatDeviceChannels(autoInfo.channels, '、') : null;
   const liveClusterLabel = liveDeviceClusterLabel(live?.liveCluster);
   const capturedAt =
     query.data?.live && 'capturedAt' in query.data.live ? query.data.live.capturedAt : null;
@@ -400,10 +403,10 @@ export function MessageDeviceTab({
                 </tr>
               ) : null}
               <MessageDeviceBuildEvidence evidence={evidence} />
-              {autoInfo && 'channels' in autoInfo && autoInfo.channels?.length ? (
+              {channelsLabel ? (
                 <tr>
                   <th scope="row">分发渠道</th>
-                  <td>{autoInfo.channels.join('、')}</td>
+                  <td>{channelsLabel}</td>
                 </tr>
               ) : null}
               {autoInfo && 'forms' in autoInfo && autoInfo.forms?.length ? (

@@ -336,6 +336,103 @@ describe('resolveDeviceSourcePresentation', () => {
       matchKind: 'inferred',
     });
 
+    // 悬停提示与菜单显示分发渠道/厂商（L1 与 L2 均不标注「推断」，未知槽位不拼空后缀）
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537413091 }),
+    ).toMatchObject({
+      iconLabel: 'Android QQ 9.5.0.44475 · 荣耀',
+      menuLabel: 'Android QQ 9.5.0.44475 · 荣耀',
+      matchKind: 'verified',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537397777 }),
+    ).toMatchObject({
+      iconLabel: 'Android QQ 9.3.75.42350 · 三星 / 应用宝 / 应用汇',
+      menuLabel: 'Android QQ 9.3.75.42350 · 三星 / 应用宝 / 应用汇',
+      matchKind: 'verified',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537403722 }),
+    ).toMatchObject({
+      iconLabel: 'Windows QQ 9.9.37-54395 · 官方',
+      menuLabel: 'Windows QQ 9.9.37-54395 · 官方',
+      matchKind: 'verified',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537401671 }),
+    ).toMatchObject({
+      iconLabel: 'iOS QQ 9.3.86.617 · App Store',
+      menuLabel: 'iOS QQ 9.3.86.617 · App Store',
+      matchKind: 'verified',
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537399652 }),
+    ).toMatchObject({
+      iconLabel: 'Android QQ 9.3.80.42670 · GrayOne / 官方',
+      menuLabel: 'Android QQ 9.3.80.42670 · GrayOne / 官方',
+      matchKind: 'verified',
+    });
+
+    const inferredAndroidCatalog = {
+      schemaVersion: 1 as const,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        '537900000': {
+          platform: 'android' as const,
+          versions: ['9.3.85.43200'],
+          forms: ['phone'],
+          channels: ['official'],
+          sources: ['test'],
+        },
+        '537900039': {
+          platform: 'android' as const,
+          versions: ['9.3.85.43200'],
+          forms: ['pad'],
+          channels: ['official'],
+          sources: ['test'],
+        },
+      },
+    };
+    const inferredChannel = resolveDeviceSourcePresentation(
+      { fromAppId: 1001, fromInstId: 537900005 },
+      inferredAndroidCatalog,
+    );
+    expect(inferredChannel).toMatchObject({
+      iconKind: 'android',
+      iconLabel: 'Android QQ 9.3.85.43200 · 小米',
+      menuLabel: 'Android QQ 9.3.85.43200 · 小米',
+      originLabel: '按同批次规则推断',
+      matchKind: 'inferred',
+    });
+    expect(inferredChannel?.iconLabel).not.toContain('推断');
+
+    const inferredUnknownSlot = resolveDeviceSourcePresentation({
+      fromAppId: 1001,
+      fromInstId: 537402558,
+    });
+    expect(inferredUnknownSlot).toMatchObject({
+      iconLabel: 'Android QQ 9.3.85.43200',
+      menuLabel: 'Android QQ 9.3.85.43200',
+      matchKind: 'inferred',
+    });
+
+    // 手动标注覆盖后悬停/菜单沿用自定义名称，不混入自动渠道
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537413091 }, undefined, {
+        '537413091': {
+          subAppId: '537413091',
+          platform: 'android',
+          label: '我的备用机',
+          updatedAt: 1,
+        },
+      }),
+    ).toMatchObject({
+      iconLabel: '我的备用机',
+      menuLabel: '我的备用机',
+      matchKind: 'override',
+    });
+
     // tim / watch / harmonyos / official 独立图标
     const timId = Object.entries(bundledQqClientBuildCatalog.entries).find(
       ([, entry]) => entry.product === 'tim',

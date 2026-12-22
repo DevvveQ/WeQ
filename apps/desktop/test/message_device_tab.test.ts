@@ -181,4 +181,44 @@ describe('MessageDeviceTab 固定三栏展示', () => {
     expect(html).toContain('<h3>本地特征参考</h3>');
     expect(html).toContain('桌面端特征');
   });
+
+  it('详情页分发渠道统一将 official 与 AppStore 格式化为直白名称，手动标注覆盖时仍保留原渠道', () => {
+    const officialHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537403722 } },
+      }),
+    );
+    expect(officialHtml).toContain('Windows QQ 9.9.37-54395 · 官方');
+    expect(officialHtml).toContain('<th scope="row">分发渠道</th><td>官方</td>');
+
+    const appStoreHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537401671 } },
+      }),
+    );
+    expect(appStoreHtml).toContain('<th scope="row">分发渠道</th><td>App Store</td>');
+
+    trpcState.dir = {
+      data: {
+        overrides: {
+          '537397777': {
+            subAppId: '537397777',
+            platform: 'android',
+            label: '自定名称',
+            updatedAt: 1,
+          },
+        },
+      },
+    };
+    const multiChannelOverrideHtml = renderToStaticMarkup(
+      createElement(MessageDeviceTab, {
+        message: { ...baseMessage, deviceSource: { fromAppId: 1001, fromInstId: 537397777 } },
+        target,
+      }),
+    );
+    expect(multiChannelOverrideHtml).toContain('<span>自定名称</span>');
+    expect(multiChannelOverrideHtml).toContain(
+      '<th scope="row">分发渠道</th><td>三星、应用宝、应用汇</td>',
+    );
+  });
 });

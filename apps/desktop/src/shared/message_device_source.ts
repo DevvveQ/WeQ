@@ -265,23 +265,44 @@ function formatBuildVersion(
   return null;
 }
 
+const DEVICE_CHANNEL_LABELS: Readonly<Record<string, string>> = {
+  official: '官方',
+  AppStore: 'App Store',
+};
+
+function formatDeviceChannelLabel(channel: string): string {
+  return DEVICE_CHANNEL_LABELS[channel] ?? channel;
+}
+
+export function formatDeviceChannels(
+  channels?: readonly string[] | null,
+  separator = ' / ',
+): string | null {
+  if (!channels?.length) return null;
+  const labels = [...new Set(channels.map(formatDeviceChannelLabel).filter(Boolean))];
+  return labels.length ? labels.join(separator) : null;
+}
+
 function compactMenuText(
   platform: QqClientPlatform | 'unknown',
   product?: QqClientProduct,
   forms?: readonly string[],
   version?: string | null,
   isBuildOnlyInference = false,
+  channels?: readonly string[] | null,
 ): string {
+  const channelText = formatDeviceChannels(channels);
+  const withChannel = (base: string) => (channelText ? `${base} · ${channelText}` : base);
   if (isBuildOnlyInference && version) {
     const shortName =
       product === 'watch' ? 'QQ 手表' : product === 'tim' ? 'TIM' : PLATFORM_LABELS[platform];
-    return `${shortName} · ${version}`;
+    return withChannel(`${shortName} · ${version}`);
   }
   if (!version && !product && (!forms || forms.length === 0)) {
-    return PLATFORM_LABELS[platform];
+    return withChannel(PLATFORM_LABELS[platform]);
   }
   const base = platformLabelOf(platform, product, forms);
-  return version ? `${base} ${version}` : base;
+  return withChannel(version ? `${base} ${version}` : base);
 }
 
 function resolveClusterFallback(
@@ -541,7 +562,7 @@ function resolveDirectSource(
     if (auto?.matchKind === 'verified') {
       const b = auto.build;
       const version = formatBuildVersion(b);
-      const menuLabel = compactMenuText(b.platform, b.product, b.forms, version);
+      const menuLabel = compactMenuText(b.platform, b.product, b.forms, version, false, b.channels);
       const { iconKind, iconForm } = iconMetaForPlatform(b.platform, b.product, b.forms);
       return {
         iconKind,
@@ -562,7 +583,14 @@ function resolveDirectSource(
       const b = auto.build;
       const version = formatBuildVersion(b);
       const isBuildOnly = !b.versions?.length && Boolean(b.buildNumber);
-      const menuLabel = compactMenuText(b.platform, b.product, b.forms, version, isBuildOnly);
+      const menuLabel = compactMenuText(
+        b.platform,
+        b.product,
+        b.forms,
+        version,
+        isBuildOnly,
+        b.channels,
+      );
       const { iconKind, iconForm } = iconMetaForPlatform(b.platform, b.product, b.forms);
       return {
         iconKind,
