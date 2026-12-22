@@ -57,6 +57,11 @@ export interface NativeBuildInfo {
    * 接口版本的旧 `.node`。
    */
   authorizationInterface?: number;
+  /**
+   * 是否通过内嵌 `.nbp_sec` 密封签名校验（由加载器在 `require` 前验算填入，
+   * 不依赖二进制自报）。缺省或 `false` 表示未密封（本地开发态或过渡期旧包）。
+   */
+  sealActive?: boolean;
 }
 
 // ---------- QQ process / login detection ---------------------------------

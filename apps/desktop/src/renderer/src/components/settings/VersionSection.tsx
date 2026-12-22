@@ -153,6 +153,7 @@ export function VersionSection(): ReactElement {
   );
   const remaining = n?.expireTime ? fmtRemaining(n.expireTime * 1000) : null;
   const expired = Boolean(n?.expireTime && n.expireTime * 1000 <= Date.now());
+  const sealed = n?.sealActive === true;
 
   async function onRefresh(): Promise<void> {
     setRefreshing(true);
@@ -307,16 +308,36 @@ export function VersionSection(): ReactElement {
                     aria-hidden
                     className="weq-nbp-guard-sub-lock"
                   />
-                  <span>鸠加固保护中</span>
+                  <span>
+                    {native.isLoading
+                      ? '正在检查保护状态…'
+                      : sealed
+                        ? '鸠加固保护中'
+                        : n?.isDev
+                          ? '本地开发构建'
+                          : n
+                            ? '基础哈希校验'
+                            : '保护状态未知'}
+                  </span>
                 </span>
                 {!native.isLoading && n ? (
                   <div className="weq-nbp-meta-row">
                     <span
                       className={`weq-nbp-mode-tag${
-                        expired ? ' weq-nbp-mode-tag-warn' : n.isDev ? ' weq-nbp-mode-tag-dev' : ''
+                        expired
+                          ? ' weq-nbp-mode-tag-warn'
+                          : n.isDev || !sealed
+                            ? ' weq-nbp-mode-tag-dev'
+                            : ''
                       }`}
                     >
-                      {expired ? '已过期' : n.isDev ? '本地开发态' : '已密封保护'}
+                      {expired
+                        ? '已过期'
+                        : n.isDev
+                          ? '本地开发态'
+                          : sealed
+                            ? '已密封保护'
+                            : '未密封过渡版'}
                     </span>
                   </div>
                 ) : null}

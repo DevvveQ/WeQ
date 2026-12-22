@@ -41,13 +41,13 @@ describe('NineBirdProtect pre-require provenance verification', () => {
         }),
       );
 
-      expect(() =>
+      expect(
         verifyAddonBeforeRequire(addonPath, nativeRoot, {
           platform: 'darwin',
           arch: 'arm64',
           env: {},
         }),
-      ).not.toThrow();
+      ).toEqual({ sealActive: false });
 
       // Tamper 1 byte -> rejected BEFORE dlopen/require!
       const tampered = Buffer.from(validBytes);
@@ -155,13 +155,13 @@ describe('NineBirdProtect pre-require provenance verification', () => {
       );
 
       // Unpackaged dev accepts matching local build
-      expect(() =>
+      expect(
         verifyAddonBeforeRequire(addonPath, nativeRoot, {
           platform: 'darwin',
           arch: 'arm64',
           env: {},
         }),
-      ).not.toThrow();
+      ).toEqual({ sealActive: false });
 
       // Packaged mode STILL ignores localBuild and rejects
       expect(() =>
