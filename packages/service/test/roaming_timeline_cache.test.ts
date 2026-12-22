@@ -12,6 +12,7 @@ import { MsgService } from '../src/account/msg';
 import { UserConfigService } from '../src/bootstrap/user_config';
 import { MessageSendService } from '../src/account/message_send';
 import { encode, MSG_CONTENT, PUSH_MSG_BODY, SEND_MESSAGE_RESPONSE } from '@weqbot/protocol';
+import { FACE_ELEM, TEXT_PB_RESERVE } from '@weqbot/protocol/msg';
 import { mergeRoamingTimeline, mergeRoamingWindow } from '../src/common/roaming_timeline';
 import { databasePerformance } from '@weq/db';
 
@@ -174,6 +175,63 @@ it('旧漫游缓存缺少 decodeVersion 时按 protocolRaw 自动重解恢复老
       },
     },
   ]);
+});
+
+it('旧 v3 漫游缓存按 protocolRaw 自动重解去掉方括号超级表情的兼容文案', async () => {
+  const { cache, history } = setup();
+  const faceText = '[休假了]';
+  const legacyBracketRow: GapFetchedMessage = {
+    ...message(42, 'c2c', true),
+    msgId: '1000001',
+    decodeVersion: 3,
+    sourceFormat: 'protocol',
+    elements: [
+      {
+        type: 'face',
+        data: { faceId: 497, faceText, AniStickerId: '99', innerId: '', subType: 3 },
+      },
+      { type: 'text', data: { textContent: faceText } },
+    ],
+    protocolRaw: Buffer.from(
+      encode(PUSH_MSG_BODY, {
+        responseHead: { fromUin: 10001, fromUid: 'u_peer', toUin: 10002, toUid: 'u_self' },
+        contentHead: { msgType: 166, msgId: 1000001, sequence: 42, timestamp: 1700000001 },
+        body: {
+          richText: {
+            elems: [
+              {
+                commonElem: {
+                  serviceType: 37,
+                  pbElem: encode(FACE_ELEM, {
+                    AniStickerId: '99',
+                    faceId: 497,
+                    superEmojiFlag1: 1,
+                    innerId: '',
+                    faceText,
+                  }),
+                },
+              },
+              {
+                text: {
+                  str: faceText,
+                  pbReserve: encode(TEXT_PB_RESERVE, {
+                    fallbackText: '[休假了]]请使用最新版手机QQ体验新功能',
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      }),
+    ).toString('base64'),
+  };
+  await cache.store([legacyBracketRow]);
+
+  const [restored] = await history.cachedTimeline('c2c', legacyBracketRow.conv, 42, 42, 1, false);
+  expect(restored?.elements).toMatchObject([
+    { type: 'face', data: { faceId: 497, faceText, AniStickerId: '99', subType: 3 } },
+  ]);
+  expect(restored?.decodeVersion).toBe(4);
 });
 
 it('消息详情仅取撤回缓存，一次索引读取保持协议优先与原生采纳状态', async () => {
