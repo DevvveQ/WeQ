@@ -13,6 +13,7 @@ import {
   deviceBuildEvidence,
   deviceSourceInferredKind,
   liveDeviceClusterLabel,
+  normalizePositiveInt,
   productLabel,
   resolveDeviceSourcePresentation,
   supportsDeviceForm,
@@ -53,10 +54,12 @@ export function MessageDeviceTab({
   message,
   target,
   offlineClusterHint,
+  isForwardSnapshot = false,
 }: {
   message: Message;
   target?: BindingTarget;
   offlineClusterHint?: import('@weq/codec').OfflineClientClusterHint | null;
+  isForwardSnapshot?: boolean;
 }) {
   const utils = trpc.useUtils();
   const toast = useToastApi();
@@ -102,7 +105,6 @@ export function MessageDeviceTab({
     null;
   const catalog = dirQuery.data?.catalog ?? bundledQqClientBuildCatalog;
   const overrides = dirQuery.data?.overrides;
-  const override = query.data?.override ?? null;
   const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent || live?.sentFromWeq);
   const offline = query.data?.offlineCluster ?? offlineClusterHint ?? null;
   const resolved = resolveDeviceSourcePresentation(
@@ -113,6 +115,12 @@ export function MessageDeviceTab({
     { isSentFromWeq, sendType: message.sendType },
   );
   const subAppId = resolved?.fromInstId ?? null;
+  const querySubAppId = normalizePositiveInt(query.data?.live?.fromInstId);
+  const override =
+    resolved?.override ??
+    (subAppId && querySubAppId && String(querySubAppId) === subAppId
+      ? (query.data?.override ?? null)
+      : null);
 
   const autoInfo = resolved?.autoBuild ?? null;
   const autoPlatform = autoInfo?.platform ?? null;
@@ -237,6 +245,8 @@ export function MessageDeviceTab({
     return <p role="status">正在读取设备来源…</p>;
   }
 
+  const detailsLoading = Boolean(target) && query.isInitialLoading;
+  const canEditOverride = Boolean(target && subAppId);
   const fromSequence = resolved?.matchKind === 'sequence';
   const sectionTitle = fromSequence
     ? '根据相邻消息推测'
@@ -247,6 +257,17 @@ export function MessageDeviceTab({
   const liveClusterLabel = liveDeviceClusterLabel(live?.liveCluster);
   const capturedAt =
     query.data?.live && 'capturedAt' in query.data.live ? query.data.live.capturedAt : null;
+  const missingOfflineReason = detailsLoading
+    ? '正在读取本地特征参考…'
+    : query.isError && target
+      ? '读取本地特征参考失败，请稍后重新打开详情查看。'
+      : !target
+        ? isForwardSnapshot || message.forwardSnapshot
+          ? '此转发快照没有可用的本地特征参考。'
+          : message.localSent
+            ? '此本地发送缓存消息没有可用的本地特征参考。'
+            : '当前来源没有可读取的本地数据库记录，暂无本地特征参考。'
+        : '当前消息不满足本地特征参考条件，未据此推断发送端。';
 
   return (
     <div className="weq-message-device-detail">
@@ -410,34 +431,34 @@ export function MessageDeviceTab({
         )}
       </section>
 
-      {target && subAppId ? (
-        <section className="weq-message-device-section">
-          <div className="weq-message-device-section-head">
-            <h3>标注与纠错</h3>
-            {!editing ? (
-              <div className="weq-message-detail-toolbar">
+      <section className="weq-message-device-section">
+        <div className="weq-message-device-section-head">
+          <h3>标注与纠错</h3>
+          {canEditOverride && !editing ? (
+            <div className="weq-message-detail-toolbar">
+              <button
+                type="button"
+                className="weq-set-btn"
+                disabled={busy}
+                onClick={() => setEditing(true)}
+              >
+                {override ? '修改标注' : '手动标注'}
+              </button>
+              {override ? (
                 <button
                   type="button"
                   className="weq-set-btn"
                   disabled={busy}
-                  onClick={() => setEditing(true)}
+                  onClick={() => void clearOverride()}
                 >
-                  {override ? '修改标注' : '手动标注'}
+                  恢复自动识别
                 </button>
-                {override ? (
-                  <button
-                    type="button"
-                    className="weq-set-btn"
-                    disabled={busy}
-                    onClick={() => void clearOverride()}
-                  >
-                    恢复自动识别
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          {editing ? (
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        {canEditOverride ? (
+          editing ? (
             <form
               className="weq-message-device-form"
               onSubmit={(event) => {
@@ -547,46 +568,56 @@ export function MessageDeviceTab({
                 </>
               ) : null}
             </p>
-          )}
-        </section>
-      ) : null}
+          )
+        ) : !subAppId && detailsLoading ? (
+          <p className="weq-message-device-empty">正在读取构建号信息…</p>
+        ) : !subAppId && query.isError && target ? (
+          <p className="weq-message-device-empty">读取构建号信息失败，请稍后重新打开详情查看。</p>
+        ) : !subAppId ? (
+          <p className="weq-message-device-empty">
+            当前消息未记录客户端构建号，暂不支持手动标注。手动标注按构建号保存在本机，所有账号共用。
+          </p>
+        ) : (
+          <p className="weq-message-device-empty">
+            当前视图不支持修改构建号（{subAppId}）的手动标注，请在原会话的消息详情中操作。
+          </p>
+        )}
+      </section>
 
-      {offline ? (
-        <section className="weq-message-device-section">
-          <h3>本地特征参考</h3>
-          <table className="weq-message-detail-table">
-            <tbody>
-              <tr>
-                <th scope="row">来源说明</th>
-                <td>{offline.originLabel}</td>
-              </tr>
-              <tr>
-                <th scope="row">参考端簇</th>
-                <td>{offline.label}</td>
-              </tr>
-              <tr>
-                <th scope="row">依据</th>
-                <td>
-                  <NumericText>{offline.basis}</NumericText>
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">样本范围</th>
-                <td>
-                  {offline.sampleLabel ?? (offline.scope === 'c2c' ? '私聊消息' : '群聊消息')}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p className="weq-message-device-note">{offline.note}</p>
-        </section>
-      ) : null}
-
-      {!resolved && !offline ? (
-        <p className="weq-message-device-note">
-          当前消息没有可用的实时来源记录，也不满足本地消息特征参考条件。
-        </p>
-      ) : null}
+      <section className="weq-message-device-section">
+        <h3>本地特征参考</h3>
+        {offline ? (
+          <>
+            <table className="weq-message-detail-table">
+              <tbody>
+                <tr>
+                  <th scope="row">来源说明</th>
+                  <td>{offline.originLabel}</td>
+                </tr>
+                <tr>
+                  <th scope="row">参考端簇</th>
+                  <td>{offline.label}</td>
+                </tr>
+                <tr>
+                  <th scope="row">依据</th>
+                  <td>
+                    <NumericText>{offline.basis}</NumericText>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">样本范围</th>
+                  <td>
+                    {offline.sampleLabel ?? (offline.scope === 'c2c' ? '私聊消息' : '群聊消息')}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="weq-message-device-note">{offline.note}</p>
+          </>
+        ) : (
+          <p className="weq-message-device-empty">{missingOfflineReason}</p>
+        )}
+      </section>
     </div>
   );
 }
