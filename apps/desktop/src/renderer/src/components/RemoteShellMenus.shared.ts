@@ -2,7 +2,11 @@ import { useEffect, useState } from 'react';
 
 declare global {
   interface Window {
-    weqRemoteShell?: { openMenu: () => void; connectionFailed?: () => void };
+    weqRemoteShell?: {
+      openMenu: () => void;
+      reloadRelease?: () => void;
+      connectionFailed?: () => void;
+    };
     weqMobileNavigation?: { back: () => boolean };
   }
 }

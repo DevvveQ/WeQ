@@ -92,7 +92,7 @@ export function BackupStartupGate({ children }: { children: ReactNode }) {
             if (state.error) sessionStorage.setItem(RUNTIME_ERROR_KEY, state.error);
             else sessionStorage.removeItem(RUNTIME_ERROR_KEY);
           } catch {}
-          if (isRemoteClient()) notifyRemoteReload(`runtime:${state.revision}`);
+          if (isRemoteClient()) notifyRemoteReload(`runtime:${state.revision}`, 'reload');
           else window.location.reload();
         }
         revision = state.revision;

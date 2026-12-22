@@ -39,7 +39,7 @@ if (import.meta.hot) {
     installDevelopmentReloadNotice(
       import.meta.hot,
       state,
-      isRemoteClient() ? notifyRemoteReload : undefined,
+      isRemoteClient() ? (id) => notifyRemoteReload(id, 'reload') : undefined,
     ),
   );
 }
