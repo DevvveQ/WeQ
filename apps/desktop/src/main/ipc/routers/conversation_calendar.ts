@@ -49,6 +49,7 @@ import {
   type GuildDirectMsgWire,
 } from '../serde';
 import { withMessageBubbles } from '../message_bubbles';
+import { finalizeMessageWires } from '../message_wire_enrichment';
 import { roamingMsgToWire } from '../roaming_message_wire';
 import {
   mergeRoamingTimeline,
@@ -1433,9 +1434,11 @@ export const conversationCalendarRouter = router({
       if (!roamingOnly.length) {
         return {
           mode: 'qq' as const,
-          items: withMessageBubbles(
+          items: finalizeMessageWires(
+            services,
+            chatKind,
+            target.conv,
             localWire.map((entry) => entry.wire).reverse(),
-            services.dressInstall,
           ),
           deletedIds,
           hiddenIds,
@@ -1481,7 +1484,7 @@ export const conversationCalendarRouter = router({
       const hasMore = !nextLocalDone || nextRoamingOffset < roamingOnly.length;
       return {
         mode: 'qq' as const,
-        items: withMessageBubbles(mergedDesc.reverse(), services.dressInstall),
+        items: finalizeMessageWires(services, chatKind, target.conv, mergedDesc.reverse()),
         deletedIds,
         hiddenIds,
         hasMore,

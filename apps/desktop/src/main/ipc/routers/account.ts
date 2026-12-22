@@ -245,7 +245,7 @@ import { personHistoryRouter } from './person_history';
 import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
-import { withMessageDeviceSources } from '../message_device_sources';
+import { finalizeMessageWires } from '../message_wire_enrichment';
 import { getClientBuildOverrideStore, toDeviceSourceWire } from '../../message_device_sources';
 import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
@@ -858,34 +858,26 @@ async function withRoamingHistory(
         )
         .catch(() => []),
     ]);
-    return withMessageDeviceSources(
+    return finalizeMessageWires(
+      services,
       kind,
       conv,
-      withMessageBubbles(
-        mergeRoamingTimeline<ChatMsgWire>(
-          kind,
-          local,
-          [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
-          {
-            min: minSeq,
-            max,
-            limit,
-            descending,
-            allowZeroSeq,
-          },
-        ),
-        services.dressInstall,
+      mergeRoamingTimeline<ChatMsgWire>(
+        kind,
+        local,
+        [...cached, ...(services.qqClientSync?.liveRows(kind, conv) ?? [])].map(roamingMsgToWire),
+        {
+          min: minSeq,
+          max,
+          limit,
+          descending,
+          allowZeroSeq,
+        },
       ),
-      services.deviceSources,
     );
   } catch {
     // A projection error must never prevent reading the original QQ history.
-    return withMessageDeviceSources(
-      kind,
-      conv,
-      withMessageBubbles(await rows, services.dressInstall),
-      services.deviceSources,
-    );
+    return finalizeMessageWires(services, kind, conv, await rows);
   }
 }
 
@@ -1685,7 +1677,10 @@ export const accountRouter = router({
           const { kind, conv } = input;
           const ids = services.interactionBadges.unsequencedIds(kind, conv);
           const rows = await services.msgs.readHistoryRecordBodies(kind, conv, ids);
-          return withMessageBubbles(
+          return finalizeMessageWires(
+            services,
+            kind,
+            conv,
             rows.flatMap((row) => {
               if (row.msgSeq !== 0n) return [];
               if ('targetGroupCode' in row)
@@ -1694,7 +1689,6 @@ export const accountRouter = router({
                   : [];
               return kind === 'c2c' && row.targetUid === conv ? [c2cMsgToWire(row)] : [];
             }),
-            services.dressInstall,
           );
         }),
       ),
@@ -4341,13 +4335,18 @@ export const accountRouter = router({
         throw new Error('账号或数据源已切换');
       return {
         ...result,
-        items: result.items.map((m) => ({
-          ...(input.kind === 'group'
-            ? groupMsgToWire(m as RenderGroupMsg)
-            : c2cMsgToWire(m as RenderC2cMsg)),
-          senderName: m.senderName,
-          content: m.content,
-        })),
+        items: finalizeMessageWires(
+          services,
+          input.kind,
+          input.conv,
+          result.items.map((m) => ({
+            ...(input.kind === 'group'
+              ? groupMsgToWire(m as RenderGroupMsg)
+              : c2cMsgToWire(m as RenderC2cMsg)),
+            senderName: m.senderName,
+            content: m.content,
+          })),
+        ),
       };
     }),
 
@@ -4447,10 +4446,15 @@ export const accountRouter = router({
         throw new Error('账号或数据源已切换');
       return {
         ...result,
-        items: result.items.map((message) =>
-          input.kind === 'group'
-            ? groupMsgToWire(message as RenderGroupMsg)
-            : c2cMsgToWire(message as RenderC2cMsg),
+        items: finalizeMessageWires(
+          services,
+          input.kind,
+          input.conv,
+          result.items.map((message) =>
+            input.kind === 'group'
+              ? groupMsgToWire(message as RenderGroupMsg)
+              : c2cMsgToWire(message as RenderC2cMsg),
+          ),
         ),
       };
     }),
@@ -4506,12 +4510,7 @@ export const accountRouter = router({
                 true,
               )
               .catch(() => []);
-            const rows = withMessageDeviceSources(
-              input.kind,
-              input.conv,
-              withMessageBubbles(await local, services.dressInstall),
-              services.deviceSources,
-            );
+            const rows = finalizeMessageWires(services, input.kind, input.conv, await local);
             localRows = rows;
             if (
               requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !==
@@ -4519,20 +4518,17 @@ export const accountRouter = router({
             )
               throw new Error('账号数据源已切换');
             if (!closed && rows.length) emit.next({ rows, complete: false });
-            return withMessageDeviceSources(
+            return finalizeMessageWires(
+              services,
               input.kind,
               input.conv,
-              withMessageBubbles(
-                mergeRoamingTimeline(input.kind, rows, (await cached).map(roamingMsgToWire), {
-                  min: allowZeroSeq ? 0n : 1n,
-                  max: 0xffffffffn,
-                  limit: input.limit,
-                  descending: true,
-                  allowZeroSeq,
-                }),
-                services.dressInstall,
-              ),
-              services.deviceSources,
+              mergeRoamingTimeline(input.kind, rows, (await cached).map(roamingMsgToWire), {
+                min: allowZeroSeq ? 0n : 1n,
+                max: 0xffffffffn,
+                limit: input.limit,
+                descending: true,
+                allowZeroSeq,
+              }),
             );
           },
           input.prefetch ? 'background' : 'interactive',
@@ -4733,12 +4729,13 @@ export const accountRouter = router({
       readMessageScope(
         input,
         async () => {
-          const rows = await requireServices().msgs.getPendingTransfers(
+          const services = requireServices();
+          const rows = await services.msgs.getPendingTransfers(
             input.conv,
             BigInt(input.from),
             BigInt(input.to),
           );
-          return rows.map(c2cMsgToWire);
+          return finalizeMessageWires(services, input.kind, input.conv, rows.map(c2cMsgToWire));
         },
         'background',
       ),
@@ -6337,12 +6334,20 @@ export const accountRouter = router({
         if (!state.qqOnline || !state.attachEnabled) {
           throw new Error('QQ 未在线或处于完全离线模式，无法拉取合并转发');
         }
-        return withMessageBubbles(
+        return finalizeMessageWires(
+          requireServices(),
+          null,
+          undefined,
           await service.fetchRemote(input.resId),
-          requireServices().dressInstall,
         );
       }
-      return withMessageBubbles(records.map(forwardRecordToWire), requireServices().dressInstall);
+      const forwardScope = input.kind === 'group' ? 'group' : 'c2c';
+      return finalizeMessageWires(
+        requireServices(),
+        null,
+        undefined,
+        records.map((record) => forwardRecordToWire(record, forwardScope)),
+      );
     }),
 
   messageRecordDetails: procedure
@@ -6425,7 +6430,9 @@ export const accountRouter = router({
           ]),
         ),
         elements: elementsToEditable(elements),
-        cache: cache.map(forwardRecordToWire),
+        cache: cache.map((record) =>
+          forwardRecordToWire(record, input.kind === 'group' ? 'group' : 'c2c'),
+        ),
         revision,
       };
     }),
@@ -6770,7 +6777,12 @@ export const accountRouter = router({
             .map((row) => ({ ...roamingMsgToWire(row), deletedKind: 'weq' as const })),
         );
       }
-      return wire.sort((a, b) => Number(b.sendTime) - Number(a.sendTime));
+      return finalizeMessageWires(
+        services,
+        input.kind,
+        input.conv,
+        wire.sort((a, b) => Number(b.sendTime) - Number(a.sendTime)),
+      );
     }),
 
   /**
@@ -6791,8 +6803,13 @@ export const accountRouter = router({
           ? (rows as RenderGroupMsg[]).map(groupMsgToWire)
           : (rows as RenderC2cMsg[]).map(c2cMsgToWire);
       const cached = await services.gapHistory.cachedRecalls(input.kind, input.conv);
-      return mergeRoamingTimeline(input.kind, wire, cached.map(roamingMsgToWire)).sort(
-        (a, b) => (b.recall?.recallTs ?? 0) - (a.recall?.recallTs ?? 0),
+      return finalizeMessageWires(
+        services,
+        input.kind,
+        input.conv,
+        mergeRoamingTimeline(input.kind, wire, cached.map(roamingMsgToWire)).sort(
+          (a, b) => (b.recall?.recallTs ?? 0) - (a.recall?.recallTs ?? 0),
+        ),
       );
     }),
 
@@ -6827,7 +6844,7 @@ export const accountRouter = router({
         requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId) !== services
       )
         throw new Error('账号或数据源已切换');
-      return rows.map(roamingMsgToWire);
+      return finalizeMessageWires(services, input.kind, input.conv, rows.map(roamingMsgToWire));
     }),
 
   roamingBackfill: router({
@@ -6956,9 +6973,11 @@ export const accountRouter = router({
       return result.ok
         ? {
             ...result,
-            messages: withMessageBubbles(
+            messages: finalizeMessageWires(
+              services,
+              input.kind,
+              input.conv,
               result.messages.map(roamingMsgToWire),
-              requireServices().dressInstall,
             ),
           }
         : result;
@@ -7444,9 +7463,11 @@ export const accountRouter = router({
             live: change.live,
             livePeer: change.livePeer,
             recallPatch: change.recallPatch,
-            messages: withMessageBubbles(
+            messages: finalizeMessageWires(
+              services,
+              change.kind,
+              change.conv,
               change.messages.map(roamingMsgToWire),
-              services.dressInstall,
             ),
           });
         };

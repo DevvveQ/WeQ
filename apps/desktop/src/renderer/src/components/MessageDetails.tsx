@@ -474,6 +474,7 @@ export function MessageDetails({
           {tab === 'device' ? (
             <MessageDeviceTab
               message={message}
+              offlineClusterHint={snapshot?.offlineDeviceHint ?? null}
               target={
                 target && (target.kind === 'group' || target.kind === 'c2c')
                   ? {

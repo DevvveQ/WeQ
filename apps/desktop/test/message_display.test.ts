@@ -99,7 +99,7 @@ describe('消息元信息', () => {
     expect(metadata('off', 'always', false, 'always', '')).toBe('');
   });
 
-  it('独立结果行强制显示北京时间且不叠加漫游与设备来源，seq 跟随设置', () => {
+  it('独立结果行强制显示北京时间且漫游与设备来源跟随设置，picker 保持关闭', () => {
     const html = metadata('always', 'off', false, 'off', undefined, true, 'always', 'always', {
       source: 'roaming',
       deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
@@ -108,8 +108,38 @@ describe('消息元信息', () => {
     box.innerHTML = html;
     expect(box.textContent).toContain('seq 42');
     expect(html).toContain('>01:02:03</time>');
-    expect(html).not.toContain('漫游');
-    expect(html).not.toContain('weq-message-device-icon');
+    expect(html).toContain('漫游');
+    expect(html).toContain('weq-message-device-icon');
+    const pickerHtml = renderToStaticMarkup(
+      createElement(
+        ShowMessageSeqContext.Provider,
+        { value: 'always' },
+        createElement(
+          ShowMessageRoamingContext.Provider,
+          { value: 'always' },
+          createElement(
+            ShowMessageDeviceContext.Provider,
+            { value: 'always' },
+            createElement(MessageProvenance, {
+              placement: 'heading',
+              surface: 'picker',
+              alwaysShowDate: true,
+              alwaysShowTime: true,
+              message: {
+                msgSeq: '42',
+                createdAt: '2026-10-16T17:02:03Z',
+                source: 'roaming',
+                deviceSource: { fromAppId: 1001, fromInstId: 537391628 },
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    expect(pickerHtml).toContain('>2026-10-17 01:02:03</time>');
+    expect(pickerHtml).not.toContain('seq 42');
+    expect(pickerHtml).not.toContain('漫游');
+    expect(pickerHtml).not.toContain('weq-message-device-icon');
     expect(metadata('always', 'off', true, 'always', undefined, true)).toContain(
       '>2026-10-17 01:02:03</time>',
     );

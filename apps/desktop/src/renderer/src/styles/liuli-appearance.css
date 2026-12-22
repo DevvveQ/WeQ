@@ -439,7 +439,7 @@ html[data-theme][data-component-style='liuli']
 /* 复用 WeQ 现有「合并连续发言」标记，只收小相邻角；未开启时不改变分组行为。 */
 html[data-theme][data-component-style='liuli'] body
   .message-line.theirs:is([data-message-group='first'], [data-message-group='middle'])
-  > :is(.message-bubble, .weq-forward-row-main)
+  > .message-bubble
   .message-content {
   border-end-start-radius: var(--weq-radius-inset);
 }
@@ -447,7 +447,7 @@ html[data-theme][data-component-style='liuli'] body
 html[data-theme][data-component-style='liuli']
   body
   .message-line.theirs:is([data-message-group='middle'], [data-message-group='last'])
-  > :is(.message-bubble, .weq-forward-row-main)
+  > .message-bubble
   .message-content {
   border-start-start-radius: var(--weq-radius-inset);
 }

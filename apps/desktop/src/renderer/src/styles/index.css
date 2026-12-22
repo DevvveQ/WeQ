@@ -9703,7 +9703,7 @@ html[data-theme='dark'] .weq-decoration-card-preview {
   color: #b54a4a;
 }
 
-.weq-forward-row {
+.weq-forward-row:where(:not(.message-line)) {
   display: flex;
   align-items: flex-start;
   gap: 10px;

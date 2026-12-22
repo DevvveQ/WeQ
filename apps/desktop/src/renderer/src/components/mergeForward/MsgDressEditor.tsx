@@ -28,10 +28,10 @@ import { DRESS_KIND_ICONS, FEATURE_ICONS } from '../../lib/featureIcons.shared';
 import { closeFromScrim } from '../../im-template/template/modalUtils';
 import { cn } from '../../im-template/template/classNames';
 import { QqMessageContent } from '../QqMessageContent';
-import { QqAvatar } from '../QqAvatar';
-import { AvatarPendantImage } from '../AvatarPendantImage';
-import { useMsgDecoration } from '../../hooks/useMsgDecoration';
-import { useBubbleFontFx } from '../../hooks/useBubbleFontFx';
+import { qqAvatarUrl } from '../QqAvatar.shared';
+import { MessageRow } from '../../im-template/template/messageRow';
+import type { MessageRenderer } from '../../im-template/template/messageRenderers';
+import type { Conversation, Message, User } from '../../im-template/template/types';
 import { segsToRenderElements, type MfDecoration, type MfSeg } from './model';
 import '../../styles/dialog-layout.css';
 
@@ -56,7 +56,46 @@ function normalize(dec: MfDecoration): MfDecoration | undefined {
 
 // ───────────────────────────── 实时预览 ─────────────────────────────
 
-/** 一张样例气泡，按当前装扮渲染（与预览行同一条装扮注入链）。 */
+const PREVIEW_CONVERSATION: Conversation = {
+  type: 'merged',
+  mergedKind: 'hidden',
+  id: 'dress-preview',
+  title: '装扮预览',
+  avatarUrl: null,
+  otherUser: null,
+  group: null,
+  members: [],
+  updatedAt: '',
+  lastMessage: null,
+};
+
+const PREVIEW_USER: User = {
+  id: '',
+  identityLabel: 'UID',
+  identityValue: '',
+  username: '',
+  displayName: '',
+  avatarUrl: null,
+};
+
+const PREVIEW_SEGS: MfSeg[] = [{ t: 'text', id: 'dress-preview', text: '装扮预览 Aa 123' }];
+const PREVIEW_ELEMENTS = segsToRenderElements(PREVIEW_SEGS);
+const PREVIEW_RENDERERS: MessageRenderer[] = [
+  {
+    id: 'dress-preview',
+    match: () => true,
+    render: ({ fontSize }) => (
+      <QqMessageContent
+        elements={PREVIEW_ELEMENTS as never}
+        sendTimeMs={0}
+        msgId="dress-preview"
+        fontSize={fontSize}
+      />
+    ),
+  },
+];
+
+/** 一张样例气泡，复用 MessageRow 与主聊天同一条装扮注入链。 */
 function DressPreview({
   decoration,
   uin,
@@ -65,45 +104,42 @@ function DressPreview({
   /** 这条消息的发送人 uin —— 头像与挂件都挂在它上面。 */
   uin?: string;
 }): ReactElement {
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  const msgDec = useMsgDecoration(
-    {
-      bubbleId: decoration.bubbleId,
-      fontId: decoration.fontId,
-      widgetId: decoration.widgetId,
-    },
-    rowRef,
-  );
-  const fontFxAttr = useBubbleFontFx(msgDec.fontFx, rowRef);
-  const previewSegs = useMemo<MfSeg[]>(
-    () => [{ t: 'text', id: 'dress-preview', text: '装扮预览 Aa 123' }],
-    [],
-  );
-  const elements = useMemo(() => segsToRenderElements(previewSegs), [previewSegs]);
+  const message = useMemo<Message>(() => {
+    const senderId = uin || 'dress-preview';
+    return {
+      id: 'dress-preview',
+      msgId: 'dress-preview',
+      conversationId: PREVIEW_CONVERSATION.id,
+      senderId,
+      sender: {
+        id: senderId,
+        identityLabel: uin ? 'QQ' : 'UID',
+        identityValue: uin || '',
+        username: senderId,
+        displayName: '',
+        avatarUrl: uin ? qqAvatarUrl(uin) : null,
+      },
+      body: '装扮预览 Aa 123',
+      qqElements: PREVIEW_ELEMENTS,
+      createdAt: '',
+      decoration,
+    };
+  }, [decoration, uin]);
 
   return (
-    <div
-      ref={rowRef}
-      className="weq-forward-row weq-mf-dress-preview"
-      data-bubble={msgDec.bubbleId || undefined}
-      data-font={msgDec.fontId || undefined}
-      data-weq-system-font={msgDec.systemFont || undefined}
-      data-fontfx={fontFxAttr}
-      data-widget={msgDec.widget ? decoration.widgetId : undefined}
-    >
-      <div className="weq-forward-avatar weq-mf-dress-preview-avatar">
-        <QqAvatar uin={uin} size={40} className="weq-mf-avatar-img" />
-        <AvatarPendantImage widget={msgDec.widget} />
-      </div>
-      <div className="weq-forward-bubble weq-mf-bubble qq-bubble-shell">
-        <QqMessageContent
-          elements={elements as never}
-          sendTimeMs={0}
-          msgId="dress-preview"
-          fontSize={msgDec.fontSize}
-        />
-      </div>
-    </div>
+    <MessageRow
+      message={message}
+      conversation={PREVIEW_CONVERSATION}
+      user={PREVIEW_USER}
+      sender={message.sender}
+      renderers={PREVIEW_RENDERERS}
+      showSenderName={false}
+      surface="timeline"
+      align="start"
+      variant="compact"
+      intentEnabled={false}
+      rowClassName="weq-forward-row weq-mf-dress-preview"
+    />
   );
 }
 

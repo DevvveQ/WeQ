@@ -6778,6 +6778,7 @@ function ChatPaneContent({
                 ) : null}
                 <MessageRow
                   {...timelineMessageAppearance(message, groupPosition)}
+                  surface="timeline"
                   alwaysShowSenderName
                 />
               </div>
@@ -7332,6 +7333,7 @@ function ChatPaneContent({
                         ) : null}
                         <MessageRow
                           {...timelineMessageAppearance(message, groupPositions?.[index])}
+                          surface="timeline"
                           active={activeContextMenu?.message.id === message.id}
                           onRestore={rowRestore}
                           onContextMenu={rowContext}
@@ -8033,6 +8035,7 @@ function ChatPaneContent({
               renderMessage={(message) => (
                 <MessageRow
                   {...timelineMessageAppearance(message)}
+                  surface="independent"
                   alwaysShowSenderName
                   alwaysShowTime
                 />

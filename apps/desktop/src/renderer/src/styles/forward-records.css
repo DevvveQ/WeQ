@@ -1,59 +1,16 @@
-.weq-forward-row.message-line {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 6px 8px;
+.weq-forward-window {
+  --weq-msg-meta-max-width: 96px;
 }
 
-.weq-forward-body > [data-forward-continuation] {
+.weq-forward-body
+  > :is(
+    [data-forward-continuation],
+    [data-message-group='middle'],
+    [data-message-group='last'],
+    [data-grouped-dress-bubble='middle'],
+    [data-grouped-dress-bubble='last']
+  ) {
   margin-block-start: calc(var(--weq-forward-group-gap) - var(--weq-forward-row-gap));
-}
-
-.weq-forward-row[data-forward-group='first'] > .weq-forward-author {
-  position: relative;
-  grid-column: 2;
-}
-
-.weq-forward-row[data-forward-group='first'] .weq-forward-avatar-link {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: 0;
-  inset-inline-end: calc(100% + 8px);
-}
-
-.weq-forward-row > .weq-forward-author {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.weq-forward-author > .weq-forward-avatar-link {
-  display: inline-flex;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-}
-
-.weq-forward-author > .weq-message-heading {
-  flex: 1;
-  min-width: 0;
-}
-
-.weq-forward-author .weq-message-heading > .weq-forward-row-name {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  line-height: 1.4;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.weq-forward-row > .weq-forward-row-main {
-  grid-column: 2;
 }
 
 .weq-forward-selectable {
@@ -74,7 +31,7 @@
   outline-offset: -2px;
 }
 
-.weq-forward-item.selection-mode :is(.weq-forward-row-name, .message-content) {
+.weq-forward-item.selection-mode :is(.message-name, .message-content) {
   user-select: none;
 }
 

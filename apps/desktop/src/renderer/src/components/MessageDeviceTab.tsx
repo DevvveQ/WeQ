@@ -52,9 +52,11 @@ type BindingTarget = {
 export function MessageDeviceTab({
   message,
   target,
+  offlineClusterHint,
 }: {
   message: Message;
   target?: BindingTarget;
+  offlineClusterHint?: import('@weq/codec').OfflineClientClusterHint | null;
 }) {
   const utils = trpc.useUtils();
   const toast = useToastApi();
@@ -101,7 +103,7 @@ export function MessageDeviceTab({
   const overrides = dirQuery.data?.overrides;
   const override = query.data?.override ?? null;
   const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent || live?.sentFromWeq);
-  const offline = query.data?.offlineCluster ?? null;
+  const offline = query.data?.offlineCluster ?? offlineClusterHint ?? null;
   const resolved = resolveDeviceSourcePresentation(
     hint ? { ...live, sequenceHint: hint } : live,
     catalog,

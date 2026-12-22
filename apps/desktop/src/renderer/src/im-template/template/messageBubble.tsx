@@ -27,10 +27,9 @@ import {
   renderDefaultMessageContent,
   type MessageRenderer,
 } from './messageRenderers';
-import { Avatar } from './primitives';
-import { ChatQqShowEnabledContext, useChatQqShow } from '../../lib/chatQqShow';
-import { qqShowUrl } from '../../lib/resourceUrl';
-import { AvatarPendantImage } from '../../components/AvatarPendantImage';
+import { SenderAvatar } from '../../components/SenderAvatar';
+import { ProfileAvatar } from '../../components/ProfileAvatar';
+import type { ProfileTarget } from '../../lib/profileNavigation';
 import type { Conversation, GroupMember, Message, MessageAction, User } from './types';
 import { cn } from './classNames';
 import { SetEmojiReactions, type ReactionInteraction } from '../../components/SetEmojiReactions';
@@ -39,6 +38,10 @@ import { useSelfBubble, useSelfPendant } from '../../hooks/useSelfPendant';
 import { useMessageRowDress } from '../../hooks/useMessageRowDress';
 import { isFileCardMessage } from '../../lib/plainBubble';
 import { MessageProvenance, MessageSideSlot } from '../../components/MessageProvenance';
+import {
+  MESSAGE_META_SURFACE_POLICY,
+  type MessageDisplaySurface,
+} from '../../components/MessageProvenance.shared';
 import { MessageExpansion, MessageLayoutChange } from '../../components/MessageExpansion';
 import { OutgoingMessageName } from './outgoingMessageName';
 import '../../styles/message-deletion.css';
@@ -59,63 +62,6 @@ import '../../styles/unsent-message.css';
 const swipeReplySlop = 10;
 const swipeReplyDistance = 59;
 const swipeReplyMaxOffset = 89;
-
-function QqShowAvatar({ src }: { src: string }) {
-  const [ready, setReady] = useState(false);
-  return (
-    <img
-      className={cn('weq-qqshow-avatar')}
-      src={src}
-      alt=""
-      hidden={!ready}
-      draggable={false}
-      onLoad={async ({ currentTarget: image }) => {
-        // URL 已返回不代表图片可绘制。解码失败时继续显示原头像。
-        try {
-          await image.decode();
-          if (image.isConnected) setReady(true);
-        } catch {
-          // QQ 秀保持隐藏。
-        }
-      }}
-    />
-  );
-}
-
-/**
- * 头像挂件叠加层。`widget.animated` 时渲染一个空 `<span>`，真正的画面由
- * `data-widget` 属性选中后注入的 CSS `@keyframes`（见 msgDecorationStyle.ts 的
- * injectWidgetCss）逐帧切 `background-image`；否则退回普通 `<img src>`（猜测的
- * newPreview URL，或 mine 消息在没有 per-message widget 时用的自己头像挂件）。
- */
-function PendantOverlay({
-  name,
-  uin,
-  avatarUrl,
-  seed,
-  widget,
-  fallbackUrl,
-}: {
-  name: string;
-  /** 发送者 QQ 号；有值时按设置查 QQ 秀形象替换头像。 */
-  uin?: string | null;
-  avatarUrl?: string | null;
-  seed?: string;
-  widget: { animated: boolean; url?: string } | null;
-  fallbackUrl?: string | null;
-}) {
-  const qqShowEnabled = useContext(ChatQqShowEnabledContext);
-  const avatarRef = useRef<HTMLSpanElement>(null);
-  const qqShowInfo = useChatQqShow(uin, qqShowEnabled, avatarRef);
-  const qqShowSrc = qqShowInfo?.url ? qqShowUrl(qqShowInfo.url, qqShowInfo.expiresAt) : '';
-  return (
-    <span ref={avatarRef} className={cn('weq-avatar-pendant')} title={qqShowSrc ? name : undefined}>
-      <Avatar name={name} avatarUrl={avatarUrl} seed={seed} resolution="small" />
-      <AvatarPendantImage widget={widget} fallbackUrl={fallbackUrl} />
-      {qqShowSrc ? <QqShowAvatar key={qqShowSrc} src={qqShowSrc} /> : null}
-    </span>
-  );
-}
 
 function OutgoingSendProgress({
   transferId,
@@ -188,6 +134,16 @@ function MessageBubbleBody({
   alwaysShowSenderName,
   alwaysShowTime,
   alwaysShowDate,
+  surface,
+  align = 'auto',
+  variant = 'timeline',
+  embeddedInItem = false,
+  profileTarget,
+  avatarOverride,
+  headingExtra,
+  rowClassName,
+  intentEnabled,
+  intentAnalyzable,
   active,
   renderers,
   deleted,
@@ -230,6 +186,19 @@ function MessageBubbleBody({
   alwaysShowSenderName?: boolean;
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
+  surface?: MessageDisplaySurface;
+  /** `'start'` 强制左对齐（用于转发窗口/合成转发预览），仍保留 `data-weq-dress-mine` 供我方装扮匹配。 */
+  align?: 'auto' | 'start';
+  /** `'compact'` 缩小头像与间距；`'plain'` 去除气泡底框（用于纯文本检索降级行）。 */
+  variant?: 'timeline' | 'compact' | 'plain';
+  /** 外层列表项已持有 `data-message-id` / 焦点 / 多选标记时跳过重复输出。 */
+  embeddedInItem?: boolean;
+  profileTarget?: ProfileTarget;
+  avatarOverride?: import('react').ReactNode;
+  headingExtra?: import('react').ReactNode;
+  rowClassName?: string;
+  intentEnabled?: boolean;
+  intentAnalyzable?: boolean;
   active: boolean;
   renderers?: MessageRenderer[];
   /** WeQ-deleted: rendered in place under a translucent overlay + restore-on-hover. */
@@ -328,13 +297,15 @@ function MessageBubbleBody({
   const outgoingMetadata = Boolean(message.optimistic || message.outgoingId);
   // 文件卡保留普通气泡，但不套个性气泡：整条消息只有一个文件卡时，装扮一律不参与
   // （连 `data-bubble` 也不挂，否则分组圆角和 retro 方框会跳过这条消息）。
-  const plainBubble = isFileCardMessage(message.qqElements);
-  const decoration = plainBubble
-    ? undefined
-    : (message.decoration ??
-      (mine && message.optimistic
-        ? { bubbleId: selfBubbleId, fontId: 0, widgetId: 0 }
-        : undefined));
+  const visualMine = align === 'start' ? false : mine;
+  const plainBubble = variant === 'plain' || isFileCardMessage(message.qqElements);
+  const decoration =
+    variant === 'plain' || plainBubble
+      ? undefined
+      : (message.decoration ??
+        (mine && message.optimistic
+          ? { bubbleId: selfBubbleId, fontId: 0, widgetId: 0 }
+          : undefined));
   const dress = useMessageRowDress(decoration, bubbleRef, {
     mine,
     pending: outgoingMetadata,
@@ -641,12 +612,40 @@ function MessageBubbleBody({
     );
   }
 
+  const avatarContent = (
+    <>
+      {!mine && conversation.generated?.kind === 'assistant' ? (
+        <span className="avatar weq-asst-avatar" aria-hidden>
+          <FEATURE_ICONS.assistant />
+        </span>
+      ) : (
+        <SenderAvatar
+          name={senderName}
+          uin={sender.identityValue}
+          avatarUrl={senderAvatarUrl}
+          seed={senderSeed}
+          widget={dress.widget}
+          fallbackUrl={dress.fallbackPendant}
+        />
+      )}
+      {!mine ? avatarBadge : null}
+    </>
+  );
   const AvatarContainer = onAvatarClick ? 'button' : 'span';
-  const avatar = groupContinuation ? null : (
+  const avatar = groupContinuation ? null : avatarOverride ? (
+    avatarOverride
+  ) : profileTarget && !onAvatarClick ? (
+    <ProfileAvatar
+      target={profileTarget}
+      className={cn('message-avatar-button', visualMine && 'is-self')}
+    >
+      {avatarContent}
+    </ProfileAvatar>
+  ) : (
     <AvatarContainer
       className={cn(
         onAvatarClick ? 'message-avatar-button' : 'message-avatar-wrap',
-        mine && 'is-self',
+        visualMine && 'is-self',
       )}
       {...(onAvatarClick
         ? {
@@ -661,21 +660,7 @@ function MessageBubbleBody({
         onAvatarContextMenu ? (event) => onAvatarContextMenu(event, sender) : undefined
       }
     >
-      {!mine && conversation.generated?.kind === 'assistant' ? (
-        <span className="avatar weq-asst-avatar" aria-hidden>
-          <FEATURE_ICONS.assistant />
-        </span>
-      ) : (
-        <PendantOverlay
-          name={senderName}
-          uin={sender.identityValue}
-          avatarUrl={senderAvatarUrl}
-          seed={senderSeed}
-          widget={dress.widget}
-          fallbackUrl={dress.fallbackPendant}
-        />
-      )}
-      {!mine ? avatarBadge : null}
+      {avatarContent}
     </AvatarContainer>
   );
   const avatarSlot = groupPosition ? (
@@ -727,13 +712,16 @@ function MessageBubbleBody({
   const renderer = (renderers ?? defaultMessageRenderers).find((item) => item.match(renderContext));
   const content =
     renderer?.render(renderContext) ?? renderDefaultMessageContent(message, dress.fontSize);
-  const standaloneMetadata = Boolean(alwaysShowTime || alwaysShowDate);
+  const effectiveSurface: MessageDisplaySurface =
+    surface ?? (alwaysShowTime || alwaysShowDate ? 'independent' : 'timeline');
+  const metaPlacement = MESSAGE_META_SURFACE_POLICY[effectiveSurface].placement;
   const provenancePrecision =
     conversation.generated || message.optimistic ? 'millisecond' : 'second';
   const intentSense = useMessageIntentSense({
     msgId: String(message.id),
     bubbleRef,
-    analyzable: messageHasIntentText(message),
+    enabled: intentEnabled ?? variant !== 'plain',
+    analyzable: intentAnalyzable ?? messageHasIntentText(message),
     inlineChip: true,
   });
   const hasReactions = Boolean(message.setEmojiList?.length || reactionInteraction?.pending?.isSet);
@@ -747,7 +735,19 @@ function MessageBubbleBody({
   const hasLifecycleRow = Boolean(
     pendingAction || showRecallTag || showDeletedTag || showQueuedTag || showOptimisticTag,
   );
-  const hasSideMetadata = !standaloneMetadata;
+  const hasSideMetadata = metaPlacement === 'side';
+  const headingProvenance =
+    metaPlacement === 'heading' ? (
+      <MessageProvenance
+        message={message}
+        surface={effectiveSurface}
+        placement="heading"
+        precision={provenancePrecision}
+        animate={outgoingMetadata}
+        alwaysShowTime={alwaysShowTime}
+        alwaysShowDate={alwaysShowDate}
+      />
+    ) : null;
   const sideAction =
     optimistic === 'sending' ? (
       <OutgoingSendProgress
@@ -762,25 +762,28 @@ function MessageBubbleBody({
       ref={lineRef}
       className={cn(
         'message-line',
-        'weq-message-selectable',
-        mine ? 'mine' : 'theirs',
+        !embeddedInItem && 'weq-message-selectable',
+        visualMine ? 'mine' : 'theirs',
         recall && 'is-recalled',
         isDeleted && 'is-deleted',
         isQqDeleted && 'is-qq-deleted',
-        selectionMode && 'selection-mode',
-        selected && 'is-selected',
+        !embeddedInItem && selectionMode && 'selection-mode',
+        !embeddedInItem && selected && 'is-selected',
+        rowClassName,
       )}
-      data-message-id={message.id}
+      data-message-id={embeddedInItem ? undefined : message.id}
+      data-message-variant={variant !== 'timeline' ? variant : undefined}
+      data-weq-dress-mine={align === 'start' && mine ? true : undefined}
       data-swipe-reply={Boolean(onSwipeReply) || undefined}
       data-message-group={dress.dressed ? undefined : groupPosition}
       data-grouped-dress-bubble={dress.dressed ? groupPosition : undefined}
       data-generated-message-id={
         conversation.generated && !message.generatedPending ? message.id : undefined
       }
-      data-weq-select-id={selectionMode ? message.id : undefined}
-      data-weq-selection-id={selectionMode ? message.id : undefined}
+      data-weq-select-id={!embeddedInItem && selectionMode ? message.id : undefined}
+      data-weq-selection-id={!embeddedInItem && selectionMode ? message.id : undefined}
       // 普通模式给 -1：不进 Tab 顺序，但允许聊天区用方向键把焦点落到消息上。
-      tabIndex={selectionMode ? 0 : -1}
+      tabIndex={embeddedInItem ? undefined : selectionMode ? 0 : -1}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -831,8 +834,10 @@ function MessageBubbleBody({
           ],
         ]}
       />
-      {selectionMode ? <MessageSelectionMark selected={selected ?? false} /> : null}
-      {!mine ? avatarSlot : null}
+      {!embeddedInItem && selectionMode ? (
+        <MessageSelectionMark selected={selected ?? false} />
+      ) : null}
+      {!visualMine ? avatarSlot : null}
       <div
         ref={bubbleRef}
         className={cn('message-bubble', active && 'context-active')}
@@ -843,9 +848,14 @@ function MessageBubbleBody({
         onDragStart={(event) => event.preventDefault()}
       >
         {groupContinuation ? (
-          <span className="sr-only" data-privacy-sensitive>
-            {senderName}
-          </span>
+          <>
+            <span className="sr-only" data-privacy-sensitive>
+              {senderName}
+            </span>
+            {headingProvenance ? (
+              <div className="weq-message-heading is-continuation">{headingProvenance}</div>
+            ) : null}
+          </>
         ) : (
           <div className="weq-message-heading">
             {senderHeading &&
@@ -854,16 +864,8 @@ function MessageBubbleBody({
               ) : (
                 <span className="message-name">{senderHeading}</span>
               ))}
-            {standaloneMetadata ? (
-              <MessageProvenance
-                message={message}
-                placement="heading"
-                precision={provenancePrecision}
-                animate={outgoingMetadata}
-                alwaysShowTime={alwaysShowTime}
-                alwaysShowDate={alwaysShowDate}
-              />
-            ) : null}
+            {headingProvenance}
+            {headingExtra}
           </div>
         )}
         <div className="weq-repeat-content">
@@ -872,6 +874,7 @@ function MessageBubbleBody({
             <MessageSideSlot
               action={sideAction}
               message={message}
+              surface={effectiveSurface}
               precision={provenancePrecision}
               animate={outgoingMetadata}
               onOpenDeviceDetails={
@@ -1094,7 +1097,7 @@ function MessageBubbleBody({
         ) : null}
       </div>
       {selectionMode ? null : renderer?.renderTrailing?.(renderContext)}
-      {mine ? avatarSlot : null}
+      {visualMine ? avatarSlot : null}
       {onSwipeReply ? (
         <span className="weq-swipe-reply-icon" aria-hidden="true">
           <Reply size={22} />

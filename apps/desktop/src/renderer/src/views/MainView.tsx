@@ -12304,9 +12304,15 @@ function MainWorkspace(): ReactElement {
       previewScope !== messageScope
     )
       return [];
+    const baseRows =
+      resolvedPreviewConversation.type === 'direct' &&
+      previewTarget?.kind === 'c2c' &&
+      previewTarget.conv.startsWith('u_')
+        ? withWindowDevices(previewRows, previewTarget.conv)
+        : previewRows;
     const rows = withPreviewRecordedSenderName
-      ? previewRows.map(withPreviewRecordedSenderName)
-      : previewRows;
+      ? baseRows.map(withPreviewRecordedSenderName)
+      : baseRows;
     const replyIndex = createReplyPreviewIndex(rows);
     const lookupByUin = createMemberUinLookup(previewMemberMap);
     return rows.map((row) =>
@@ -12328,6 +12334,8 @@ function MainWorkspace(): ReactElement {
     previewScope,
     messageScope,
     resolvedPreviewConversation,
+    previewTarget?.kind,
+    previewTarget?.conv,
     user,
     previewMemberMap,
     botUids,

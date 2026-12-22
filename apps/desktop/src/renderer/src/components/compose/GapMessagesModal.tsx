@@ -680,6 +680,7 @@ export function GapMessagesModal({
                           conversation={conversation}
                           user={user}
                           sender={sender}
+                          surface={independent ? 'independent' : 'preview'}
                           showSenderName={showSenderNames}
                           alwaysShowSenderName={independent}
                           alwaysShowTime={independent}

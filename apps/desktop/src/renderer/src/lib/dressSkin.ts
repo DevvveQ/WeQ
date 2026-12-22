@@ -137,7 +137,7 @@ const OWN_AUTHOR_LINE = '.message-line:not(:not(.mine):not([data-weq-dress-mine]
 function pendantSelector(scope: DressScope): string {
   const filter = scopeFilter(scope, 'widget');
   return scope !== 'mine'
-    ? `.message-line${filter} .weq-avatar-pendant-img, .weq-forward-row${filter} .weq-avatar-pendant-img`
+    ? `.message-line${filter} .weq-avatar-pendant-img`
     : `${OWN_AUTHOR_LINE} .weq-avatar-pendant-img`;
 }
 

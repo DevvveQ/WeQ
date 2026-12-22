@@ -162,7 +162,18 @@ export type SearchCategoryStates = Partial<
 export interface ConversationRecordHit
   extends Pick<
     import('../../views/workspace/types').MessageWire,
-    'deletedKind' | 'recall' | 'setEmojiList' | 'decoration' | 'source' | 'sourceFormat'
+    | 'deletedKind'
+    | 'recall'
+    | 'setEmojiList'
+    | 'decoration'
+    | 'source'
+    | 'sourceFormat'
+    | 'localSent'
+    | 'sentFromWeq'
+    | 'livePush'
+    | 'deviceSource'
+    | 'offlineDeviceCluster'
+    | 'sendType'
   > {
   msgId: string;
   msgSeq: string;

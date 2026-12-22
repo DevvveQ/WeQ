@@ -63,6 +63,8 @@ export function MessagePicker({
                         createdAt:
                           Number(m.sendTime) > 0 ? unixDate(m.sendTime)?.toISOString() : undefined,
                       }}
+                      placement="heading"
+                      surface="picker"
                       alwaysShowDate
                       alwaysShowTime
                       showSequence={false}

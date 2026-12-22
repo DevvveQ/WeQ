@@ -40,11 +40,13 @@ export function useMessageIntentSense({
   bubbleRef,
   analyzable,
   inlineChip = false,
+  enabled = true,
 }: {
   msgId: string;
   bubbleRef: React.RefObject<HTMLElement | null>;
   analyzable?: boolean;
   inlineChip?: boolean;
+  enabled?: boolean;
 }): { chipsNode: ReactNode; overlaysNode: ReactNode; showChips: boolean } {
   const ctx = useIntentSenseContext();
   const ownerDocument = useRenderDocument();
@@ -58,9 +60,9 @@ export function useMessageIntentSense({
 
   // 消费 version：新结果到达时重读本条。
   const version = ctx?.version ?? 0;
-  const active = Boolean(ctx?.active && tabActive);
+  const active = Boolean(enabled && ctx?.active && tabActive);
   const hoverActive = active && ctx?.hoverDisplay !== false;
-  const persistentDisplay = ctx?.persistentDisplay !== false;
+  const persistentDisplay = enabled && ctx?.persistentDisplay !== false;
   const getAnalysis = ctx?.getAnalysis;
   const isUnavailable = ctx?.isUnavailable;
   const requestAnalysis = ctx?.requestAnalysis;
@@ -279,7 +281,7 @@ export function useMessageIntentSense({
       ]}
     />
   );
-  if (!active) return { chipsNode: null, overlaysNode: layout, showChips: false };
+  if (!active) return { chipsNode: null, overlaysNode: enabled ? layout : null, showChips: false };
 
   const openDetails = (): void => {
     const bubble = bubbleRef.current;

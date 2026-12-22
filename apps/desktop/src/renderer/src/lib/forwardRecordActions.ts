@@ -2,7 +2,7 @@ import { unixDate } from '@weq/time';
 import { plainMessageText } from '@weq/service/message-plain-text';
 import type { ForwardCardTarget, ForwardRecordTarget } from '@weq/service';
 import type { ContentSelection } from '../../../shared/content_selection';
-import type { Message, User } from '../im-template/template/types';
+import type { Conversation, Message, User } from '../im-template/template/types';
 import type { ForwardRecordWire, ForwardWindowState } from '../state/forwardWindow';
 import { messageContentText } from './messageClipboard';
 import { shouldShowMessageTime } from '../im-template/template/messageTime.shared';
@@ -192,7 +192,27 @@ export function forwardSenderKey(entry: ForwardEntry) {
   );
 }
 
-export function forwardMessage(win: ForwardWindowState, entry: ForwardEntry): Message {
+export function forwardSnapshotConversation(
+  win: Pick<ForwardWindowState, 'id' | 'title' | 'kind'>,
+): Conversation {
+  return {
+    type: 'merged',
+    mergedKind: 'hidden',
+    id: `forward:${win.id}`,
+    title: win.title,
+    avatarUrl: null,
+    otherUser: null,
+    group: null,
+    members: [],
+    updatedAt: '',
+    lastMessage: null,
+  };
+}
+
+export function forwardMessage(
+  win: Pick<ForwardWindowState, 'id' | 'rootMsgId' | 'kind' | 'conv' | 'resId'>,
+  entry: ForwardEntry,
+): Message {
   const { id, record, sendTimeMs } = entry;
   const uin = /^[1-9]\d*$/.test(record.senderUin ?? '') ? record.senderUin! : '';
   const uid = forwardSenderUid(record);
@@ -213,11 +233,14 @@ export function forwardMessage(win: ForwardWindowState, entry: ForwardEntry): Me
       username: senderId,
       displayName: forwardSenderName(record),
       avatarUrl: forwardSenderAvatar(record),
+      kind: record.offlineDeviceCluster === 'bot' ? 'bot' : undefined,
     },
     body: messageContentText(record.elements),
     qqElements: record.elements,
     createdAt: sendTimeMs > 0 ? new Date(sendTimeMs).toISOString() : '',
     decoration: record.decoration,
+    offlineDeviceCluster: record.offlineDeviceCluster,
+    sendType: record.sendType,
     forwardSnapshot: {
       carrierId: win.rootMsgId,
       kind: win.kind,

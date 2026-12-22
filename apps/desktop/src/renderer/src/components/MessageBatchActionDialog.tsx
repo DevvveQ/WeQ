@@ -142,6 +142,7 @@ export function MessageBatchActionDialog({
                           message={message}
                           conversation={source}
                           user={user}
+                          surface="independent"
                           alwaysShowSenderName
                           alwaysShowTime
                           deleted={deleted?.(message)}

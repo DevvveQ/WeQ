@@ -70,8 +70,62 @@ html[data-theme='dark'] {
   gap: 2px 8px;
 }
 
+.weq-message-heading.is-continuation {
+  gap: 2px 6px;
+}
+
 .weq-message-heading:empty {
   display: none;
+}
+
+/* ── 统一消息行变体：compact（转发/编辑器/装扮预览）与 plain（检索纯文本降级行） ── */
+.message-line[data-message-variant='compact'] {
+  gap: 8px;
+}
+
+.message-line[data-message-variant='compact'] > .message-avatar-slot,
+.message-line[data-message-variant='compact'] .message-avatar-button,
+.message-line[data-message-variant='compact'] .message-avatar-wrap,
+.message-line[data-message-variant='compact'] .avatar {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+}
+
+.message-line[data-message-variant='plain'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  gap: 10px;
+}
+
+.message-line[data-message-variant='plain'] > .message-bubble {
+  flex: 1 1 auto;
+  max-width: none;
+  gap: 4px;
+}
+
+.message-line[data-message-variant='plain']
+  > .message-bubble
+  > .weq-repeat-content
+  > .message-content {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+:where(.message-line[data-message-variant='plain']) .message-content {
+  color: var(--weq-fg-secondary);
+}
+
+/* 合成转发编辑态需容纳拖拽柄与表单控件，取消气泡最大宽度限制。 */
+.message-line:is(.weq-mf-row, .weq-mf-record-msg):has(.weq-mf-row-edit) > .message-bubble {
+  max-width: 100%;
+  flex: 1 1 auto;
 }
 
 .message-line.mine .weq-message-heading {

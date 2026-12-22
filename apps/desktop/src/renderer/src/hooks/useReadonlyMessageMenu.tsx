@@ -14,6 +14,7 @@ import {
   MessageContextMenu,
   type MessageDetailsSelection,
 } from '../im-template/template/messageContextMenu';
+import { grayTipOf } from '../im-template/template/messageRow.shared';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import {
   messageContentClipboard,
@@ -209,7 +210,13 @@ export function useReadonlyMessageMenu({
     return (
       <MessageContextMenu
         state={{ ...current, mediaTarget }}
-        metadataPrecision={conversation?.generated ? 'millisecond' : 'second'}
+        metadataPrecision={
+          grayTipOf(current.message)
+            ? undefined
+            : conversation?.generated
+              ? 'millisecond'
+              : 'second'
+        }
         onClose={closeMenu}
         onCopy={async (message) => {
           closeMenu();

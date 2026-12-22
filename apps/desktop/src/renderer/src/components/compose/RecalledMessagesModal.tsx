@@ -267,6 +267,7 @@ export function RecalledMessagesModal({
       conversation={conversation}
       user={user}
       sender={row.sender}
+      surface="independent"
       alwaysShowSenderName
       alwaysShowTime
       renderers={renderers}

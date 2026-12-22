@@ -4,14 +4,12 @@ import { useContext, type ReactNode, type Ref } from 'react';
 import { beijingDay } from '../lib/messageCalendar';
 import { useOutgoingMetadataMotion } from '../hooks/useOutgoingMetadataMotion';
 import type { Message } from '../im-template/template/types';
-import {
-  deviceSourceInferredKind,
-  resolveDeviceSourcePresentation,
-} from '../../../shared/message_device_source';
+import { deviceSourceInferredKind } from '../../../shared/message_device_source';
 import '../styles/message-metadata.css';
 import { CopyButton } from './CopyButton';
 import { MessageDeviceIcon } from './MessageDeviceIcon';
 import {
+  MESSAGE_META_SURFACE_POLICY,
   MessageDeviceDirectoryContext,
   ShowMessageDateContext,
   ShowMessageDeviceContext,
@@ -19,7 +17,10 @@ import {
   ShowMessageSeqContext,
   ShowMessageTimeContext,
   messageSequence,
+  resolveMessageDeviceView,
   showsRoamingSource,
+  type MessageDisplaySurface,
+  type MessageMetaFieldPolicy,
   type MessageProvenanceSource,
 } from './MessageProvenance.shared';
 
@@ -27,6 +28,17 @@ type MessageMetadataSource = Partial<
   Pick<Message, 'msgSeq' | 'createdAt' | 'sourceFormat' | 'sentFromWeq' | 'localSent'> &
     MessageProvenanceSource
 >;
+
+function effectiveMode(
+  policy: MessageMetaFieldPolicy,
+  contextMode: 'off' | 'hover' | 'always',
+  forced: boolean,
+  allowHoverFade: boolean,
+): 'off' | 'hover' | 'always' {
+  if (forced || policy === 'always') return 'always';
+  if (policy === 'off') return 'off';
+  return allowHoverFade ? contextMode : contextMode === 'always' ? 'always' : 'off';
+}
 
 export function MessageSequenceLabel({
   seq,
@@ -79,6 +91,7 @@ export function SystemMessageContent({
       {children}
       <MessageProvenance
         message={message}
+        surface={showMetadata ? 'independent' : 'system'}
         system={!showMetadata}
         placement="heading"
         alwaysShowTime={alwaysShowTime}
@@ -107,6 +120,7 @@ function roamingNode(message: MessageMetadataSource) {
 export function MessageSideSlot({
   action,
   message,
+  surface = 'timeline',
   system = false,
   precision = 'second',
   animate = false,
@@ -116,6 +130,7 @@ export function MessageSideSlot({
 }: {
   action?: ReactNode;
   message: MessageMetadataSource;
+  surface?: MessageDisplaySurface;
   system?: boolean;
   precision?: 'second' | 'millisecond';
   animate?: boolean;
@@ -125,6 +140,7 @@ export function MessageSideSlot({
 }) {
   const provenance = useMessageProvenanceNode({
     message,
+    surface,
     system,
     placement: 'side',
     precision,
@@ -144,12 +160,12 @@ export function MessageSideSlot({
 
 export function MessageProvenance(props: {
   message: MessageMetadataSource;
+  /** 必填布局位置，避免把侧栏元数据误塞进 heading。 */
+  placement: 'side' | 'heading';
+  surface?: MessageDisplaySurface;
   system?: boolean;
-  /** 主聊天流默认置入气泡外侧留白列；独立窗口与系统灰条使用 heading。 */
-  placement?: 'side' | 'heading';
   precision?: 'second' | 'millisecond';
   animate?: boolean;
-  /** 结果与选区中的消息需要可独立识别，不附加漫游与设备来源。 */
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
   showSequence?: boolean;
@@ -161,8 +177,9 @@ export function MessageProvenance(props: {
 
 function useMessageProvenanceNode({
   message,
+  placement,
+  surface,
   system = false,
-  placement = 'side',
   precision = 'second',
   animate = false,
   alwaysShowTime = false,
@@ -172,8 +189,9 @@ function useMessageProvenanceNode({
   onOpenDeviceDetails,
 }: {
   message: MessageMetadataSource;
+  placement: 'side' | 'heading';
+  surface?: MessageDisplaySurface;
   system?: boolean;
-  placement?: 'side' | 'heading';
   precision?: 'second' | 'millisecond';
   animate?: boolean;
   alwaysShowTime?: boolean;
@@ -189,60 +207,33 @@ function useMessageProvenanceNode({
   const deviceMode = useContext(ShowMessageDeviceContext);
   const deviceDirectory = useContext(MessageDeviceDirectoryContext);
 
-  const standalone = alwaysShowTime || alwaysShowDate;
+  const resolvedSurface: MessageDisplaySurface =
+    surface ?? (system ? 'system' : placement === 'heading' ? 'independent' : 'timeline');
+  const policy = MESSAGE_META_SURFACE_POLICY[resolvedSurface];
+
   const effectiveSeqMode =
-    !system && showSequence
-      ? allowHoverFade
-        ? seqMode
-        : seqMode === 'always'
-          ? 'always'
-          : 'off'
-      : 'off';
-  const effectiveDateMode = alwaysShowDate
-    ? 'always'
-    : !system || alwaysShowTime
-      ? allowHoverFade
-        ? dateMode
-        : dateMode === 'always'
-          ? 'always'
-          : 'off'
-      : 'off';
-  const effectiveTimeMode = alwaysShowTime
-    ? 'always'
-    : !system
-      ? allowHoverFade
-        ? timeMode
-        : timeMode === 'always'
-          ? 'always'
-          : 'off'
-      : 'off';
-  const effectiveRoamingMode =
-    !standalone && showsRoamingSource(message)
-      ? allowHoverFade
-        ? roamingMode
-        : roamingMode === 'always'
-          ? 'always'
-          : 'off'
-      : 'off';
-  const isSentFromWeq = Boolean(
-    message.sentFromWeq || message.localSent || message.deviceSource?.sentFromWeq,
+    !system && showSequence ? effectiveMode(policy.seq, seqMode, false, allowHoverFade) : 'off';
+  const effectiveDateMode = system
+    ? alwaysShowDate
+      ? 'always'
+      : alwaysShowTime
+        ? effectiveMode('follow', dateMode, false, allowHoverFade)
+        : 'off'
+    : effectiveMode(policy.date, dateMode, alwaysShowDate, allowHoverFade);
+  const effectiveTimeMode = system
+    ? alwaysShowTime
+      ? 'always'
+      : 'off'
+    : effectiveMode(policy.time, timeMode, alwaysShowTime, allowHoverFade);
+  const effectiveRoamingMode = showsRoamingSource(message)
+    ? effectiveMode(policy.roaming, roamingMode, false, allowHoverFade)
+    : 'off';
+
+  const { presentation: devicePresentation } = resolveMessageDeviceView(
+    message,
+    deviceDirectory,
+    !system && policy.device !== 'off' && deviceMode !== 'off',
   );
-  const devicePresentation =
-    !standalone &&
-    !system &&
-    deviceMode !== 'off' &&
-    (message.deviceSource ||
-      message.offlineDeviceCluster ||
-      isSentFromWeq ||
-      message.sendType === '1')
-      ? resolveDeviceSourcePresentation(
-          message.deviceSource,
-          deviceDirectory.catalog,
-          deviceDirectory.overrides,
-          message.offlineDeviceCluster ?? null,
-          { isSentFromWeq, sendType: message.sendType },
-        )
-      : null;
   const effectiveDeviceMode =
     devicePresentation?.iconKind && (allowHoverFade || deviceMode === 'always')
       ? deviceMode

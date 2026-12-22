@@ -10,13 +10,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { X } from 'lucide-react';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { client } from '../trpc/client';
 import { LoadingIndicator } from './LoadingIndicator';
-import { AvatarPicture } from './AvatarPicture';
-import { AvatarPendantImage } from './AvatarPendantImage';
 import { QqMessageContent } from './QqMessageContent';
 import {
   ConvContext,
@@ -24,30 +23,28 @@ import {
   ForwardKindContext,
   type ForwardCarrier,
 } from '../state/messageContext';
-import { GrayTipLine } from '../im-template/template/messageRow';
+import { MessageRow } from '../im-template/template/messageRow';
+import type { MessageRenderer } from '../im-template/template/messageRenderers';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
 import { MessageTimeDivider } from '../im-template/template/messageTime';
-import { useMessageRowDress } from '../hooks/useMessageRowDress';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
-import type { User } from '../im-template/template/types';
-import { ProfileAvatar } from './ProfileAvatar';
+import type { Conversation, User } from '../im-template/template/types';
 import { visibleViewport } from '../lib/visibleViewport';
 import { ChatMediaGallery } from './ChatMediaGallery';
-import { MessageProvenance, SystemMessageContent } from './MessageProvenance';
 import { ForwardRecordList, type ForwardActions } from './ForwardRecordList';
 import {
   forwardAuthorIsSelf,
   forwardEntries,
+  forwardMessage,
   forwardRecordTarget,
   forwardSenderAvatar,
   forwardSenderName,
-  isForwardContinuation,
+  forwardSnapshotConversation,
   type ForwardEntry,
 } from '../lib/forwardRecordActions';
 import { textMarkdownKey } from '../state/textMarkdown';
 import { revealTimelineMessage } from '../lib/timelineViewport';
-import { MessageIntentSense } from './intentSense/MessageIntentSense';
 
 import {
   useForwardStore,
@@ -74,7 +71,16 @@ function clamp(v: number, lo: number, hi: number): number {
  * 「成员不在已加载分页里」时的同一条退路。这里给一个空成员的会话对象即可让类型与
  * 分支都成立，不会凭空造出假名字。
  */
-function forwardGrayTipConversation(kind: 'c2c' | 'group'): never {
+const EMPTY_VIEWER: User = {
+  id: '',
+  identityLabel: 'UID',
+  identityValue: '',
+  username: '',
+  displayName: '',
+  avatarUrl: null,
+};
+
+function forwardGrayTipConversation(kind: 'c2c' | 'group'): Conversation {
   const base = {
     id: '',
     updatedAt: '',
@@ -98,7 +104,7 @@ function forwardGrayTipConversation(kind: 'c2c' | 'group'): never {
         role: 'member',
       },
       otherUser: null,
-    } as never;
+    } as unknown as Conversation;
   }
   return {
     ...base,
@@ -112,7 +118,7 @@ function forwardGrayTipConversation(kind: 'c2c' | 'group'): never {
       avatarUrl: null,
     },
     group: null,
-  } as never;
+  } as unknown as Conversation;
 }
 
 // ---- single window -------------------------------------------------------
@@ -314,6 +320,7 @@ function ForwardWindowFrame({
                   viewer={viewer}
                   groupMessages={groupMessages}
                   dismissRef={dismissBody}
+                  surfaceRef={surface}
                 />
               </ChatMediaGallery>
             </ForwardCarrierContext.Provider>
@@ -331,6 +338,7 @@ function ForwardScroll({
   viewer,
   groupMessages,
   dismissRef,
+  surfaceRef,
 }: {
   win: ForwardWindowState;
   entries: ForwardEntry[];
@@ -338,6 +346,7 @@ function ForwardScroll({
   viewer?: User;
   groupMessages: boolean;
   dismissRef: { current: (() => boolean) | null };
+  surfaceRef: RefObject<HTMLElement | null>;
 }): ReactElement {
   if (win.loading) {
     return (
@@ -363,12 +372,12 @@ function ForwardScroll({
 
   const renderRow = (entry: ForwardEntry, standalone = false) => (
     <ForwardRow
+      win={win}
       entry={entry}
-      kind={win.kind === 'group' ? 'group' : 'c2c'}
-      windowId={win.id}
-      mine={forwardAuthorIsSelf(entry.record, viewer)}
+      viewer={viewer}
       interactive={Boolean(actions)}
       standalone={standalone}
+      surfaceRef={surfaceRef}
     />
   );
   if (actions)
@@ -383,7 +392,7 @@ function ForwardScroll({
       />
     );
   return (
-    <div className="weq-forward-body">
+    <div className="weq-forward-body" data-forward-window-id={win.id}>
       {entries.map((entry) => (
         <Fragment key={entry.id}>
           {entry.showTime ? <MessageTimeDivider value={entry.sendTimeMs} /> : null}
@@ -395,114 +404,78 @@ function ForwardScroll({
 }
 
 const ForwardRow = memo(function ForwardRow({
+  win,
   entry,
-  kind,
-  windowId,
-  mine,
+  viewer,
   interactive,
   standalone,
+  surfaceRef,
 }: {
+  win: ForwardWindowState;
   entry: ForwardEntry;
-  kind: 'c2c' | 'group';
-  windowId: number;
-  mine: boolean;
+  viewer?: User;
   interactive: boolean;
   standalone: boolean;
+  surfaceRef: RefObject<HTMLElement | null>;
 }): ReactElement {
   const { record, sendTimeMs, reply } = entry;
   const replyTargetId = reply?.targetId;
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  const bubbleRef = useRef<HTMLDivElement | null>(null);
-  const gray = grayTipOf(record);
-  const dress = useMessageRowDress(gray ? undefined : record.decoration, bubbleRef, { mine });
-  const avatar = forwardSenderAvatar(record);
-  const displayName = forwardSenderName(record);
-  const groupPosition = standalone ? undefined : entry.groupPosition;
-  const continuation = !standalone && isForwardContinuation(entry);
-  const metadata = {
-    msgSeq: record.msgSeq === undefined ? undefined : String(record.msgSeq),
-    createdAt: sendTimeMs > 0 ? new Date(sendTimeMs).toISOString() : undefined,
-  };
-  const profileTarget = {
-    identity: record.senderUid || record.senderUin || '',
-    uin: record.senderUin,
-    name: displayName,
-    avatarUrl: avatar,
-  };
-
-  // 灰条判定：放在所有 hook 之后（规则要求 hook 顺序稳定），命中就直接画成**居中
-  // 一行** —— 与主面板一样没有头像 / 昵称 / 气泡，而不是把这些消息硬套进转发行。
-  if (gray) {
-    // 灰条组件要 conversation / message 来把 uid 解析成昵称。转发窗口里没有会话成员表，
-    // 但灰条自带的 nick 字段 + 发送人快照够用 —— 走与主面板完全相同的分支（拿不到
-    // 成员表时它们本来就退回 nick 字段，不会凭空造名字）。
-    const graySender = {
-      id: record.senderUid || record.senderUin || '',
-      identityLabel: 'UID',
-      identityValue: record.senderUin || record.senderUid || '',
-      username: record.senderUid || record.senderUin || '',
-      displayName: record.sendNick || record.senderUin || record.senderUid || '',
-      avatarUrl: null,
-      kind: 'human' as const,
-    };
-    return (
-      <div className="weq-forward-graytip" data-message-id={interactive ? undefined : entry.id}>
-        <SystemMessageContent message={metadata} alwaysShowTime={standalone}>
-          <GrayTipLine
-            gt={gray}
-            conversation={forwardGrayTipConversation(kind)}
-            message={{ id: record.msgId, sender: graySender } as never}
-          />
-        </SystemMessageContent>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      ref={rowRef}
-      className="weq-forward-row message-line theirs"
-      data-message-id={interactive ? undefined : entry.id}
-      data-forward-group={groupPosition}
-      data-forward-continuation={continuation || undefined}
-      data-message-group={dress.dressed ? undefined : groupPosition}
-      data-grouped-dress-bubble={dress.dressed ? groupPosition : undefined}
-      data-weq-dress-mine={mine || undefined}
-      {...dress.attributes}
-    >
-      {continuation ? (
-        <span className="sr-only" data-privacy-sensitive>
-          {displayName}
-        </span>
-      ) : (
-        <header className="weq-forward-author">
-          <ProfileAvatar className="weq-forward-avatar-link" target={profileTarget}>
-            <div className="weq-forward-avatar">
-              <AvatarPicture className="weq-forward-avatar-face" src={avatar} />
-              <AvatarPendantImage widget={dress.widget} />
-            </div>
-          </ProfileAvatar>
-          <div className="weq-message-heading">
-            <span className="message-name weq-forward-row-name" data-marquee-text>
-              {displayName}
-            </span>
-            <MessageProvenance message={metadata} alwaysShowTime={standalone} />
-          </div>
-        </header>
-      )}
-      <div className="weq-forward-row-main">
-        <div ref={bubbleRef} className="weq-forward-bubble qq-bubble-shell" data-marquee-text>
+  const kind: 'c2c' | 'group' = win.kind === 'group' ? 'group' : 'c2c';
+  const isGray = Boolean(grayTipOf(record));
+  const message = useMemo(
+    () =>
+      forwardMessage(
+        {
+          id: win.id,
+          rootMsgId: win.rootMsgId,
+          kind: win.kind,
+          conv: win.conv,
+          resId: win.resId,
+        },
+        entry,
+      ),
+    [win.id, win.rootMsgId, win.kind, win.conv, win.resId, entry],
+  );
+  const conversation = useMemo(
+    () =>
+      isGray
+        ? forwardGrayTipConversation(kind)
+        : forwardSnapshotConversation({ id: win.id, title: win.title, kind: win.kind }),
+    [isGray, kind, win.id, win.title, win.kind],
+  );
+  // 灰条需要真实 viewer 以显示「你」；普通气泡按 forwardAuthorIsSelf 收敛，避免异常记录误判我方装扮。
+  const rowUser =
+    isGray || forwardAuthorIsSelf(record, viewer) ? (viewer ?? EMPTY_VIEWER) : EMPTY_VIEWER;
+  const profileIdentity = record.senderUid || record.senderUin || '';
+  const profileTarget = useMemo(
+    () =>
+      profileIdentity
+        ? {
+            identity: profileIdentity,
+            uin: record.senderUin,
+            name: forwardSenderName(record),
+            avatarUrl: forwardSenderAvatar(record),
+          }
+        : undefined,
+    [profileIdentity, record],
+  );
+  const renderers = useMemo<MessageRenderer[]>(
+    () => [
+      {
+        id: 'forward-record',
+        match: () => true,
+        render: ({ mine: isMine, fontSize }) => (
           <QqMessageContent
             elements={record.elements}
             sendTimeMs={sendTimeMs}
             msgId={record.msgId || ''}
-            fontSize={dress.fontSize}
-            isSender={mine}
+            fontSize={fontSize}
+            isSender={isMine}
             // 外层会话只负责转发素材下载，不能用作原通话录音等操作的会话身份。
             conversation={{ id: '' }}
             galleryKey={entry.id}
             textMarkdownDisplayKey={textMarkdownKey({
-              conversationId: `forward:${windowId}`,
+              conversationId: `forward:${win.id}`,
               id: entry.id,
             })}
             forwardRecord={{
@@ -512,19 +485,39 @@ const ForwardRow = memo(function ForwardRow({
                 senderName: reply.senderName,
                 onJump: replyTargetId
                   ? () => {
-                      const body = rowRef.current?.closest<HTMLElement>('.weq-forward-body');
+                      const body =
+                        surfaceRef.current?.querySelector<HTMLElement>('.weq-forward-body');
                       if (body) revealTimelineMessage(body, replyTargetId, true);
                     }
                   : undefined,
               },
             }}
           />
-        </div>
-        {interactive ? (
-          <MessageIntentSense msgId={entry.id} bubbleRef={bubbleRef} analyzable={false} />
-        ) : null}
-      </div>
-    </div>
+        ),
+      },
+    ],
+    [entry, record, sendTimeMs, reply, replyTargetId, win.id, surfaceRef],
+  );
+
+  return (
+    <MessageRow
+      message={message}
+      groupPosition={standalone ? undefined : entry.groupPosition}
+      conversation={conversation}
+      user={rowUser}
+      sender={message.sender}
+      renderers={renderers}
+      alwaysShowTime={standalone}
+      surface={standalone ? 'independent' : 'forward'}
+      align="start"
+      variant="compact"
+      embeddedInItem={interactive}
+      profileTarget={profileTarget}
+      rowClassName="weq-forward-row"
+      grayTipClassName="weq-forward-graytip"
+      intentEnabled={interactive}
+      intentAnalyzable={false}
+    />
   );
 });
 

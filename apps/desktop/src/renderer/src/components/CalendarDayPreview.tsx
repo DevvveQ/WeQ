@@ -27,6 +27,7 @@ import { AssistantReplyContent } from '../views/agentlab/AssistantReplyContent';
 import { persistedAssistantTurn } from '../views/agentlab/assistantTranscript';
 import { AgentMessageContent } from '../views/agentlab/ChatBubble';
 import { cloneChatMessages, cloneChatUser } from '../views/agentlab/cloneChatAdapter';
+import { withWindowDevices } from '../views/workspace/deviceWindow';
 import {
   extractGrayTipUids,
   messageToTemplate,
@@ -253,7 +254,11 @@ export function CalendarDayPreview({
 
   const presentation = useMemo(() => {
     if (isQqChat) {
-      const projected = withRecordedSenderName ? qqRows.map(withRecordedSenderName) : qqRows;
+      const baseRows =
+        target.kind === 'c2c' && target.conv.startsWith('u_')
+          ? withWindowDevices(qqRows, target.conv)
+          : qqRows;
+      const projected = withRecordedSenderName ? baseRows.map(withRecordedSenderName) : baseRows;
       const replyIndex = createReplyPreviewIndex(projected);
       const groupMap = isGroup
         ? new Map(conversation.members.map((member) => [member.id, member]))

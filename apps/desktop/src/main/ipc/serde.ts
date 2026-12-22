@@ -29,6 +29,7 @@ import type {
 import {
   decodeElement,
   decodeMsgDressWire,
+  inferOfflineClientClusterFromBlob,
   withFlashPhotoFlag,
   type MsgCacheRecord,
   type SetEmojiItem,
@@ -1001,14 +1002,20 @@ export function onlineStatusToWire(status: FormattedOnlineStatus): OnlineStatusW
  * everything else (msgId, senderUin, sendTime, sendNick, senderInfo, …) is
  * passed through {@link sanitize} so bigints / bytes survive IPC.
  */
-export function forwardRecordToWire(record: MsgCacheRecord): unknown {
+export function forwardRecordToWire(
+  record: MsgCacheRecord,
+  fallbackScope: 'c2c' | 'group' = 'c2c',
+): unknown {
+  const scope = record.chatType === 2 ? 'group' : record.chatType === 1 ? 'c2c' : fallbackScope;
   const elements = Array.isArray(record.elements)
     ? toRenderElements(
         withFlashPhotoFlag(record.elements, record.msgType, record.msgSubType).map(decodeElement),
       )
     : [];
   const subMsgs = Array.isArray((record as { subMsgs?: unknown }).subMsgs)
-    ? (record as { subMsgs: MsgCacheRecord[] }).subMsgs.map(forwardRecordToWire)
+    ? (record as { subMsgs: MsgCacheRecord[] }).subMsgs.map((child) =>
+        forwardRecordToWire(child, scope),
+      )
     : [];
 
   // Sanitize the carrier fields (msgId/senderUin/sendTime + sender avatar block
@@ -1026,13 +1033,28 @@ export function forwardRecordToWire(record: MsgCacheRecord): unknown {
   const carrier = sanitize(rest) as Record<string, unknown>;
   if (record.senderUin !== undefined) carrier.senderUin = String(record.senderUin);
   if (record.flag40005) carrier.clientSeq = String(record.flag40005);
+  if (typeof record.msgSubType === 'number') carrier.msgSubType = record.msgSubType;
+  if (record.sendType !== undefined) carrier.sendType = record.sendType.toString();
   const decoration = proto40801 instanceof Uint8Array ? decodeMsgDressWire(proto40801) : null;
+  const clusterHint =
+    proto40801 instanceof Uint8Array
+      ? inferOfflineClientClusterFromBlob(
+          scope,
+          proto40801,
+          record.msgType ?? null,
+          record.msgSubType ?? null,
+          record.sendType ?? null,
+        )
+      : null;
   return {
     ...carrier,
     recordIdentity: forwardCacheIdentity(record),
     elements,
     subMsgs,
     ...(decoration ? { decoration } : {}),
+    ...(clusterHint
+      ? { offlineDeviceCluster: clusterHint.kind, offlineDeviceHint: clusterHint }
+      : {}),
   };
 }
 

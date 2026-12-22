@@ -62,7 +62,7 @@ import { MessageSelectionMark } from '../MessageSelectionMark';
 import { MessageTranslationResult } from '../MessageTextResult';
 import { IntentSenseContext } from '../intentSense/context.shared';
 import { MessageDetails } from '../lazyMainPanels';
-import { MessageProvenance } from '../MessageProvenance';
+import { pickMessageMetaFields } from '../MessageProvenance.shared';
 import type { MessageRenderer } from '../../im-template/template/messageRenderers';
 import type { Conversation, GroupMember, Message, User } from '../../im-template/template/types';
 import '../../styles/qzone.css';
@@ -930,6 +930,20 @@ export function ChatRecordsModal({
     () => createSearchHighlighter(regexError ? '' : trimmedKeyword, { regex }),
     [regex, regexError, trimmedKeyword],
   );
+  const plainHighlightRenderers = useMemo<MessageRenderer[]>(
+    () => [
+      {
+        id: 'record-plain-highlight',
+        match: () => true,
+        render: ({ message }) => (
+          <span className="message-content weq-chatrecords-msg-content" data-privacy-sensitive>
+            {highlighter.render(message.body)}
+          </span>
+        ),
+      },
+    ],
+    [highlighter],
+  );
   if (suspended) return null;
   const dateLabel = startDay
     ? endDay && endDay !== startDay
@@ -1232,6 +1246,9 @@ export function ChatRecordsModal({
                                           user={recordUser}
                                           sender={message.sender}
                                           renderers={renderers}
+                                          surface="independent"
+                                          embeddedInItem
+                                          intentEnabled={!embedded}
                                           alwaysShowSenderName
                                           alwaysShowTime
                                           alwaysShowDate={!fixed}
@@ -1260,34 +1277,21 @@ export function ChatRecordsModal({
                                         ) : null}
                                       </>
                                     ) : (
-                                      <>
-                                        <RecordSenderAvatar
-                                          sender={{
-                                            id: message.senderId,
-                                            label: message.sender?.displayName ?? '',
-                                            avatar: message.sender?.avatarUrl,
-                                          }}
-                                        />
-                                        <span className="weq-chatrecords-msg-text">
-                                          <span className="weq-chatrecords-msg-meta weq-message-heading">
-                                            <span data-privacy-sensitive>
-                                              {message.historicalSenderName ||
-                                                message.sender?.displayName}
-                                            </span>
-                                            <MessageProvenance
-                                              message={message}
-                                              alwaysShowTime
-                                              alwaysShowDate={!fixed}
-                                            />
-                                          </span>
-                                          <span
-                                            className="weq-chatrecords-msg-content"
-                                            data-privacy-sensitive
-                                          >
-                                            {highlighter.render(hit.content)}
-                                          </span>
-                                        </span>
-                                      </>
+                                      <MessageRow
+                                        message={message}
+                                        conversation={conversation}
+                                        user={recordUser}
+                                        sender={message.sender}
+                                        align="start"
+                                        variant="plain"
+                                        surface="independent"
+                                        embeddedInItem
+                                        intentEnabled={false}
+                                        alwaysShowSenderName
+                                        alwaysShowTime
+                                        alwaysShowDate={!fixed}
+                                        renderers={plainHighlightRenderers}
+                                      />
                                     )}
                                   </div>
                                 );
@@ -1515,8 +1519,7 @@ function messageFromHit(
     deletedKind: hit.deletedKind,
     recall: hit.recall,
     recallRevokerName: resolveRecallRevokerName(record, conversation, members),
-    source: hit.source,
-    sourceFormat: hit.sourceFormat,
+    ...pickMessageMetaFields(hit),
   };
 }
 

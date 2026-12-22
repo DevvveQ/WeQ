@@ -1,0 +1,34 @@
+import type { DressService } from '@weq/service';
+import type { MessageDeviceSourceWire } from '../../shared/message_device_source';
+import type { MessageDeviceSourceStore } from '../message_device_sources';
+import { withMessageBubbles } from './message_bubbles';
+import { withMessageDeviceSources } from './message_device_sources';
+
+interface MessageWireEnrichable {
+  msgSeq?: string;
+  sentFromWeq?: true;
+  deviceSource?: MessageDeviceSourceWire;
+}
+
+export interface MessageWireEnrichmentServices {
+  dressInstall?: Pick<DressService, 'messageBubble'>;
+  deviceSources?: Pick<MessageDeviceSourceStore, 'lookupBatch'>;
+}
+
+/** 统一补齐消息气泡缓存与实时设备来源，避免各读路由手工拼装后漏字段。 */
+export function finalizeMessageWires<T>(
+  services: MessageWireEnrichmentServices | undefined,
+  kind: 'group' | 'c2c' | null | undefined,
+  conv: string | undefined,
+  rows: T[],
+): T[] {
+  if (!rows.length || !services) return rows;
+  const bubbled = withMessageBubbles(rows, services.dressInstall);
+  if (!kind || !conv) return bubbled;
+  return withMessageDeviceSources(
+    kind,
+    conv,
+    bubbled as Array<T & MessageWireEnrichable>,
+    services.deviceSources,
+  );
+}
