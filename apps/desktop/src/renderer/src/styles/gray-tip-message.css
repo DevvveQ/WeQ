@@ -98,7 +98,9 @@ html[data-theme='dark'] .weq-graytip-fold-pill {
   }
 }
 
-.weq-graytip-fold-row:focus-visible .weq-graytip-fold-pill {
+:where(:root:not([data-weq-input-modality='pointer']))
+  .weq-graytip-fold-row:focus-visible
+  .weq-graytip-fold-pill {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
 }
