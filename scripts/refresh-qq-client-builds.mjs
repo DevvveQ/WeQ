@@ -361,14 +361,37 @@ export function importWeqAnchors(previous = {}) {
     [537403759, 'linux', '3.2.35-54395', 'x64'],
     [537404659, 'linux', '3.2.36-55123'],
     [537404842, 'linux', '3.2.36-55173'],
+    [537410844, 'linux', '3.2.36-55723', 'x64', 'official'],
     [537382843, 'macos', '7.0.1-52892'],
     [537404076, 'macos', '7.0.4-54985'],
+    [537410832, 'macos', '7.0.6-55723', 'universal', 'official'],
     [537391628, 'windows', '9.9.36-53644', 'x64'],
+    [537410808, 'windows', '9.9.38-55723', 'x64', 'official'],
   ];
-  for (const [key, platform, v, arch] of anchors)
-    add(entries, key, platform, v, { architecture: arch, source: 'weq' });
+  for (const [key, platform, v, arch, channel] of anchors)
+    add(entries, key, platform, v, { architecture: arch, channel, source: 'weq' });
   // Android 实时端簇与公开 QQNT-Patcher 历史版本对上；同版本 Pad 是另一 ID。
   add(entries, 537260041, 'android', '9.1.25.21820', { form: 'phone', source: 'weq' });
+  // 官方 Android TIM 安装包与商店 Range 实测（TIM 4.1.0 为 Pad = Phone + 58）。
+  add(entries, 537063883, 'android', '2.5.4', { product: 'tim', form: 'phone', source: 'weq' });
+  const tim410Anchors = [
+    [537298352, 'phone', ['应用宝', '应用汇']],
+    [537298410, 'pad', ['应用宝', '应用汇']],
+    [537298353, 'phone', []],
+    [537298355, 'phone', ['华为']],
+    [537298413, 'pad', ['华为']],
+    [537298357, 'phone', ['vivo']],
+    [537298415, 'pad', ['vivo']],
+  ];
+  for (const [key, form, channels] of tim410Anchors) {
+    if (!channels.length) {
+      add(entries, key, 'android', '4.1.0', { product: 'tim', form, source: 'weq' });
+      continue;
+    }
+    for (const channel of channels) {
+      add(entries, key, 'android', '4.1.0', { product: 'tim', form, channel, source: 'weq' });
+    }
+  }
   return entries;
 }
 

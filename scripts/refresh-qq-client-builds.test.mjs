@@ -355,8 +355,14 @@ test('NapCat 只取 QUA 可核实的值，同一 ID 多版本保留而不推断�
     ids: { phone: '537413087', pad: '537413126' },
   });
   assert.deepEqual(android['537413126'].forms, ['pad']);
-  const weq = importWeqAnchors();
+  const weq = serializeCatalog(importWeqAnchors()).entries;
   assert.equal(weq['537404659'].platform, 'linux');
+  assert.deepEqual(weq['537410832'].channels, ['official']);
+  assert.deepEqual(weq['537298352'].channels, ['应用宝', '应用汇']);
+  assert.equal(weq['537298410'].product, 'tim');
+  assert.deepEqual(weq['537298410'].forms, ['pad']);
+  assert.deepEqual(weq['537298415'].channels, ['vivo']);
+  assert.deepEqual(weq['537063883'].versions, ['2.5.4']);
 });
 
 test('序列化与旧数据保留，来源可读且不存签名链接', () => {
