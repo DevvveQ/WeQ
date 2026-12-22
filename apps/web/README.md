@@ -233,5 +233,5 @@ pnpm --filter @weq/web test:dist   # 冒烟
 | `weq-avatar://fetch?src=…` | `GET /_avatar/fetch?src=…` |
 | `weq-asset://brand/logo.png` | `GET /_asset/brand/logo.png` |
 
-当前跨端能力与验证范围见[功能对齐记录](../../docs/develop/web-remote-parity-20261026.md)和
-[连接与加载优化记录](../../docs/develop/web-remote-optimization-20261026.md)。
+当前跨端能力与验证范围见[文件与报告](../../docs/guide/remote-web.md#文件与报告)和
+[连接反馈与加载](../../docs/guide/remote-web.md#连接反馈与加载)。
