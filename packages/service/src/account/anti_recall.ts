@@ -12,6 +12,7 @@ import {
   expectedAntiRecallTriggers,
   withDatabaseSignal,
   withDatabasePriority,
+  withDatabaseWorkload,
   withDatabaseReadBudget,
   waitForDatabaseQuiet,
   assertDatabaseWritable,
@@ -202,6 +203,8 @@ export class AntiRecallService {
   private restartQqPid: number | null = null;
   private installed?: AntiRecallInstalledTrigger[];
   private triggerRead?: Promise<void>;
+  private hasTimeIndex?: boolean;
+  private lastMessageDbChange = -Infinity;
   private indexTask?: Promise<void>;
   private nextIndexAttempt = 0;
   private lastTriggerRead = -Infinity;
@@ -374,6 +377,11 @@ export class AntiRecallService {
     return this.statusSnapshot();
   }
 
+  /** 最近一次结构核对的结果。性能采样不额外查库。 */
+  get recallTimeIndexed() {
+    return this.hasTimeIndex;
+  }
+
   async getTriggerNotice() {
     try {
       await this.readTriggerStatus(TRIGGER_CHECK_INTERVAL_MS);
@@ -394,9 +402,10 @@ export class AntiRecallService {
     const signal = this.lifetimeAbort.signal;
     const db = this.openDb();
     this.triggerRead = withDatabasePriority('background', () => db.inspect(), signal)
-      .then(({ installed, missingTimeIndex }) => {
+      .then(({ installed, missingTimeIndex, hasTimeIndex }) => {
         if (this.applying || signal.aborted) return;
         this.installed = installed;
+        this.hasTimeIndex = hasTimeIndex;
         if (missingTimeIndex) this.scheduleTimeIndex(db);
       })
       .finally(() => {
@@ -427,8 +436,7 @@ export class AntiRecallService {
     if (!current()) return;
     const started = performance.now();
     const beforeCreate = async () => {
-      // 水位监听也按交互优先级读取。持续收消息时可等到队列排空的间隙，
-      // 避免因始终凑不齐连续五秒而永久跳过索引。
+      // 水位查询也算交互读取。长期只有读取时允许等队列空档，持续写入时仍须避让。
       const quiet = await waitForDatabaseQuiet(
         path,
         () => current() && performance.now() - started < 30_000,
@@ -442,14 +450,15 @@ export class AntiRecallService {
         ))
       )
         return false;
-      if (!current()) return false;
+      // 零等锁只能避开已有写入。拿到写锁后，后来的 QQ 写入仍会等到建完索引。
+      if (!current() || performance.now() - this.lastMessageDbChange < 5_000) return false;
       this.nextIndexAttempt = performance.now() + INDEX_RETRY_MS;
       return true;
     };
     this.indexTask = withDatabasePriority(
       'background',
       async () => {
-        await db.tryCreateTimeIndex(beforeCreate);
+        if ((await db.tryCreateTimeIndex(beforeCreate)) && current()) this.hasTimeIndex = true;
       },
       signal,
     )
@@ -638,8 +647,10 @@ export class AntiRecallService {
       dispose: () => snapshotHook?.dispose?.(),
       onDbFileChangeHook: (file) => {
         if (generation !== this.monitorGeneration || !this.config.enabled) return;
+        this.lastMessageDbChange = performance.now();
         snapshotHook?.onDbFileChangeHook(file);
-        return this.requestRecallDrain?.();
+        // 文件监听会串行等待回调。两条路径自行合并变化，慢查撤回不能延迟下一次原文采集。
+        void this.requestRecallDrain?.();
       },
     };
     this.monitorHandle = this.monitor.mount(task);
@@ -1032,7 +1043,13 @@ export class AntiRecallService {
       running = true;
       const started = performance.now();
       try {
-        await withDatabasePriority('background', () => this.drainRecalls(reads), reads.signal);
+        // 已确认有索引的增量读取不排在整库扫描之后，未知结构和基线重试保留批量上限。
+        const workload = this.hasTimeIndex && this.lastRecall ? 'latency' : 'bulk';
+        await withDatabasePriority(
+          'background',
+          () => withDatabaseWorkload(workload, () => this.drainRecalls(reads)),
+          reads.signal,
+        );
       } finally {
         running = false;
         const now = performance.now();
@@ -1075,8 +1092,8 @@ export class AntiRecallService {
     if (this.recallBaseline) await this.recallBaseline;
     if (!this.monitorCurrent(reads)) return;
     // 只读包装复用账号连接；close 会关闭同库其他读者的 native 缓存。
-    const db = this.openDb();
     try {
+      const db = this.openDb();
       const last = this.lastRecall;
       if (last === null) {
         await this.initRecallBaseline(reads);

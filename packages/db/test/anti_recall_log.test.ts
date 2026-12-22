@@ -91,6 +91,17 @@ describe('AntiRecallDb recall log (offline fixture)', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it('不同排序规则的时间索引无法加速增量查询，仍需补建', async () => {
+    createFixture(false);
+    fixtureDb(dbPath).exec(`
+      CREATE TABLE weq_recall_log(msgid INTEGER PRIMARY KEY, recall_ts INTEGER);
+      CREATE INDEX wrong_order ON weq_recall_log(recall_ts COLLATE NOCASE);
+    `);
+    expect(await db.inspect()).toMatchObject({ missingTimeIndex: true, hasTimeIndex: false });
+    expect(await db.tryCreateTimeIndex(async () => true)).toBe(true);
+    expect(await db.inspect()).toMatchObject({ missingTimeIndex: false, hasTimeIndex: true });
+  });
+
   it('旧表缺少消息 ID 时停止安装，原记录保持不变', async () => {
     createFixture(false);
     fixtureDb(dbPath).exec(`CREATE TABLE weq_recall_log(orig_body BLOB);

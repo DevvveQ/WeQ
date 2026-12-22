@@ -10,6 +10,8 @@ import {
   configureQqDatabaseReadOnly,
   maintainDatabases,
   scheduleDatabase,
+  withDatabasePriority,
+  databasePerformance,
   databaseRequestPriority,
   type RecallBaseline,
   type RecallLogRow,
@@ -73,6 +75,7 @@ function fixture(
   );
   const nt = createSqliteStub();
   const close = vi.spyOn(nt, 'closeDb');
+  const watermarks = vi.fn(async () => []);
   const notify = vi.fn();
   const observed = vi.fn();
   const resolveQqPid = vi.fn<() => number | null>(() => null);
@@ -80,7 +83,7 @@ function fixture(
     {
       msgDbPath: path,
       context: { dbKey: '', algos: {}, uin: '10001' },
-      recentContacts: { listSeqWatermarks: async () => [] },
+      recentContacts: { listSeqWatermarks: watermarks },
     } as unknown as AccountSession,
     {
       native: { ntHelper: nt },
@@ -101,7 +104,7 @@ function fixture(
     },
   );
   services.push(service);
-  return { service, nt, path, close, notify, observed, resolveQqPid };
+  return { service, nt, path, close, notify, observed, resolveQqPid, watermarks };
 }
 function rows(count: number, start = 1): RecallLogRow[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -114,7 +117,10 @@ function rows(count: number, start = 1): RecallLogRow[] {
     recallTs: 1,
   }));
 }
-const poll = () => state.tasks.at(-1)!.onDbFileChangeHook(change);
+const poll = async () => {
+  await state.tasks.at(-1)!.onDbFileChangeHook(change);
+  await turn();
+};
 afterEach(() => {
   configureQqDatabaseReadOnly(() => false);
   for (const service of services.splice(0)) service.stopMonitor();
@@ -163,6 +169,76 @@ it('关闭时不读撤回基线，开启后及时取基线，仅将增量监听�
   expect(new Set(priorities)).toEqual(new Set(['background']));
   await service.listRecalls('group', '123456');
   expect(priorities.at(-1)).toBe('interactive');
+});
+
+it.each([true, false])(
+  '批量读取占用期间，撤回监听只放行有时间索引的短读（索引 %s）',
+  async (indexed) => {
+    const { service, nt, path, notify } = fixture();
+    nt.executeDatabaseRead = async ({ sql, params }) => ({
+      rows: await nt.executeSql(path, sql, params),
+      timing: { nativeQueueMs: 0, connectionWaitMs: 0, connectionOpenMs: 0, executionMs: 0 },
+    });
+    const db = fixtureDb(path);
+    db.exec(
+      indexed
+        ? 'CREATE INDEX by_time ON weq_recall_log(recall_ts)'
+        : 'CREATE INDEX weq_recall_by_time ON weq_recall_log(conv, recall_ts)',
+    );
+    service.startMonitor();
+    await turn();
+    await service.getStatus();
+    db.exec(
+      "INSERT INTO weq_recall_log VALUES (8,'123456','group','u_sender','u_revoker',1,1,NULL)",
+    );
+    const gate = deferred<void>();
+    const report = withDatabasePriority('background', () =>
+      scheduleDatabase(path, () => gate.promise, nt, undefined, { read: true }),
+    );
+    try {
+      void state.tasks.at(-1)!.onDbFileChangeHook(change);
+      await turn();
+      expect(notify).toHaveBeenCalledTimes(indexed ? 1 : 0);
+      expect(databasePerformance(path).queued).toBe(indexed ? 0 : 1);
+    } finally {
+      gate.resolve(undefined);
+      await report;
+    }
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+  },
+);
+
+it('撤回查询未完成时，新文件变化仍能触发原文采集，增量查询合并到最后一次', async () => {
+  const { DbWatchService } =
+    await vi.importActual<typeof import('../src/account/db_watch')>('../src/account/db_watch');
+  vi.useFakeTimers({ toFake: ['performance'] });
+  const { service, path, watermarks } = fixture(undefined, true);
+  const gate = deferred<RecallLogRow[]>();
+  const page = vi
+    .spyOn(AntiRecallDb.prototype, 'listRecallsSince')
+    .mockReturnValueOnce(gate.promise)
+    .mockResolvedValue([]);
+  const watch = new DbWatchService();
+  service.startMonitor();
+  await turn();
+  watermarks.mockClear();
+  watch.mount(state.tasks.at(-1)!);
+  try {
+    for (const n of [1, 2, 3]) {
+      writeFileSync(path + '-change', 'x'.repeat(n));
+      watch.pollNow();
+      await turn();
+    }
+    expect(page).toHaveBeenCalledOnce();
+    expect(watermarks).toHaveBeenCalledTimes(3);
+    gate.resolve([]);
+    await turn();
+    expect(page).toHaveBeenCalledTimes(2);
+  } finally {
+    watch.dispose();
+    gate.resolve([]);
+    await service.dispose();
+  }
 });
 
 it.each([
@@ -318,6 +394,27 @@ it('持续水位查询时等队列空档建索引，不抢占在途查询', asyn
   await blocking;
   await vi.advanceTimersByTimeAsync(200);
   expect(create).toHaveBeenCalledOnce();
+});
+
+it('持续收到消息时即使读取队列排空也暂缓建索引，空闲后再次核对可补建', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, nt } = fixture();
+  const create = vi.spyOn(nt, 'tryCreateIndex');
+  service.startMonitor();
+  await turn();
+  expect(service.recallTimeIndexed).toBeUndefined();
+  await service.getStatus();
+  expect(service.recallTimeIndexed).toBe(false);
+  for (let i = 0; i < 35; i++) {
+    await poll();
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+  expect(create).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(26_000);
+  await service.getTriggerNotice();
+  await turn();
+  expect(create).toHaveBeenCalledOnce();
+  expect(service.recallTimeIndexed).toBe(true);
 });
 
 it('索引遇锁后退避，状态核对不反复争锁，恢复后保留触发器原有提示', async () => {

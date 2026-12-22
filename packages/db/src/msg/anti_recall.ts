@@ -288,6 +288,11 @@ function sqlLiteral(id: string, numeric: boolean): string | null {
 
 /** 撤回记录表名（我们自己的表，QQ 不认识、不会碰）。 */
 const RECALL_LOG_TABLE = 'weq_recall_log';
+const HAS_RECALL_TIME_INDEX = `EXISTS (
+  SELECT 1 FROM pragma_index_list('${RECALL_LOG_TABLE}') i
+  JOIN pragma_index_xinfo(i.name) col ON col.seqno=0
+  WHERE i.partial=0 AND col.name='recall_ts' AND col.coll='BINARY' COLLATE NOCASE
+)`;
 
 /**
  * 撤回记录表 DDL。见 docs/anti-recall.md「记录表」。
@@ -574,20 +579,29 @@ export class AntiRecallDb {
   async inspect() {
     const names = TABLE_SPECS.map((spec) => spec.trigger);
     const rows = await this.qq.query(
-      `SELECT type, name, tbl_name, sql FROM sqlite_master
+      `SELECT type, name, tbl_name, sql,
+              CASE WHEN type = 'table' THEN ${HAS_RECALL_TIME_INDEX} END
+         FROM sqlite_master
         WHERE (type = 'trigger' AND name COLLATE NOCASE IN (${names.map(() => '?').join(', ')}))
-           OR (type = 'table' AND name = '${RECALL_LOG_TABLE}' AND NOT EXISTS (
-               SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = '${RECALL_TIME_INDEX}'))
+           OR (type = 'table' AND name = '${RECALL_LOG_TABLE}')
+           OR (type = 'index' AND name COLLATE NOCASE = '${RECALL_TIME_INDEX}')
         ORDER BY tbl_name`,
       names,
     );
     const installed: AntiRecallInstalledTrigger[] = [];
-    let missingTimeIndex = false;
-    for (const [type, name, table, sql] of rows) {
-      if (type === 'table') missingTimeIndex = true;
+    let indexed: boolean | undefined;
+    let nameTaken = false;
+    for (const [type, name, table, sql, hasIndex] of rows) {
+      if (type === 'table') indexed = Number(hasIndex) === 1;
+      else if (type === 'index') nameTaken = true;
       else installed.push({ name: String(name), table: String(table), sql: String(sql) });
     }
-    return { installed, missingTimeIndex };
+    // 同名错列索引既不能用于增量快读，也不能由 CREATE INDEX IF NOT EXISTS 修复。
+    return {
+      installed,
+      missingTimeIndex: indexed === false && !nameTaken,
+      hasTimeIndex: indexed,
+    };
   }
 
   async status(): Promise<AntiRecallInstalledTrigger[]> {
@@ -597,7 +611,8 @@ export class AntiRecallDb {
   /** 只为已有撤回记录建索引；旧表缺列留给用户明确安装时处理。 */
   async tryCreateTimeIndex(beforeCreate: () => Promise<boolean>): Promise<boolean> {
     if (!(await this.qq.tableColumns(RECALL_LOG_TABLE)).has('recall_ts')) return false;
-    if (await this.qq.hasLeadingIndex(RECALL_LOG_TABLE, 'recall_ts')) return true;
+    const [row] = await this.qq.query(`SELECT ${HAS_RECALL_TIME_INDEX}`);
+    if (Number(row?.[0]) === 1) return true;
     if (!(await beforeCreate())) return false;
     return this.qq.tryCreateIndex(RECALL_TIME_INDEX, RECALL_LOG_TABLE, 'recall_ts');
   }
