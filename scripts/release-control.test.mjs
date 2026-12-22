@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { planFromGit } from './release-control.mjs';
-import { prepareStableRelease } from './release-prepare.mjs';
+import { lintChangelogSection, prepareStableRelease } from './release-prepare.mjs';
 
 function git(cwd, args) {
   return execFileSync('git', args, {
@@ -116,6 +116,64 @@ test('planFromGit: dev 上的 beta 预发布标签不要求修改源码版本号
     const plan = planFromGit('v2.8.5-beta.1', { cwd: dir });
     assert.equal(plan.version, '2.8.5-beta.1');
     assert.equal(plan.prerelease, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('lintChangelogSection: 干净章节无告警，常见问题仅返回提示且不阻断发版', () => {
+  const clean = [
+    '### 轻快一点',
+    '',
+    '- **设备来源**：气泡显示发送端和渠道，支持手动标注。',
+    '- **浮层层级**：浮窗内打开的预览不再被父窗压住。',
+    '',
+    '**变更规模**：这是一次规模适中的更新。',
+  ].join('\n');
+  assert.deepEqual(lintChangelogSection(clean), []);
+
+  const messy = [
+    '- 漏掉加粗前缀的一条改动。',
+    '',
+    '- **旧版样式**：为 `index.css` 的 `--weq-chat-bg` 补齐回退，支持查看图片、视频、封面、闪照和相册；同时修复另一件完全无关的问题，顺带把这句话写得很长超过五十二个字符上限。',
+  ].join('\n');
+  const warnings = lintChangelogSection(messy);
+  assert.ok(warnings.some((item) => item.includes('空行')));
+  assert.ok(warnings.some((item) => item.includes('前缀')));
+  assert.ok(warnings.some((item) => item.includes('偏长')));
+  assert.ok(warnings.some((item) => item.includes('分号')));
+  assert.ok(warnings.some((item) => item.includes('顿号')));
+  assert.ok(warnings.some((item) => item.includes('内部实现标识')));
+
+  const manyBullets = Array.from({ length: 35 }, (_, idx) => `- **项目${idx}**：调整界面。`).join(
+    '\n',
+  );
+  const rawChangelog = [
+    '## 2.9.0 - 2026-12-23',
+    '',
+    manyBullets,
+    '',
+    '## 2.8.7 - 2026-12-20',
+    '',
+    '- **旧版**：一条。',
+  ].join('\n');
+  const countWarnings = lintChangelogSection(manyBullets, {
+    rawChangelog,
+    targetVersion: '2.9.0',
+  });
+  assert.ok(countWarnings.some((item) => item.includes('高于近期版本')));
+
+  const dir = initFixtureRepo('2.8.4');
+  try {
+    writeFileSync(join(dir, 'CHANGELOG.md'), `# Changelog\n\n## 2.8.5 - 2026-12-14\n\n${messy}\n`);
+    const res = prepareStableRelease({
+      repoRoot: dir,
+      rawVersion: '2.8.5',
+      branch: 'dev',
+      dryRun: true,
+    });
+    assert.equal(res.changed.length, 3);
+    assert.ok(res.changelogWarnings.length >= 5);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

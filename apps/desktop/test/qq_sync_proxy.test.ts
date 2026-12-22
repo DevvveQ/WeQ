@@ -22,12 +22,22 @@ import {
   filterDatalineEchoPush,
   hashDatalineText,
 } from '../src/main/qq_sync/dataline_echo';
-import { requestProxy, type SyncProxyConfig, type SyncProxyStatus } from '../src/main/qq_sync/ipc';
+import {
+  readQqSyncBuildId,
+  requestProxy,
+  type SyncProxyConfig,
+  type SyncProxyStatus,
+} from '../src/main/qq_sync/ipc';
+import {
+  QQ_SYNC_BUILD_ID_PLACEHOLDER,
+  computeQqSyncBuildId,
+  type QqSyncModuleInfo,
+} from '../src/main/qq_sync/build_id';
 import {
   encodeDatalineFile,
   encodeDatalineText,
 } from '../../../vendor/weqbot/packages/protocol/src/msg/dataline';
-import { isQqSyncProxyEnabled } from '../src/main/qq_sync/runtime';
+import { isQqSyncProxyEnabled, resolveExpectedQqSyncBuildId } from '../src/main/qq_sync/runtime';
 import {
   buildServerFrame,
   buildServerPlain,
@@ -737,4 +747,84 @@ it('代理在无防撤回策略时按需拦截已登记的设备文本回声，�
   upstream.write(echoOnly);
   expect(await take(echoOnly.length)).toEqual(echoOnly);
   clock.mockRestore();
+});
+
+it('qqSyncWorker buildId 仅依赖可达模块内容，不受无关模块或插入顺序影响', () => {
+  const root = mkdtempSync(join(tmpdir(), 'qq-sync-build-id-'));
+  roots.push(root);
+  const entry = join(root, 'worker.ts');
+  const helper = join(root, 'proxy.ts');
+  const unrelated = join(root, 'app_context.ts');
+  const virtualId = '\0virtual:helper';
+  writeFileSync(entry, 'import "./proxy"; import "node:net";');
+  writeFileSync(helper, 'export const version = 1;');
+  writeFileSync(unrelated, 'export const noise = "first";');
+
+  const graph = new Map<string, QqSyncModuleInfo>([
+    [entry, { importedIds: [helper, 'node:net', virtualId] }],
+    [helper, { importedIds: [] }],
+    ['node:net', { isExternal: true }],
+    [virtualId, { code: 'export const v = 1;' }],
+    [unrelated, { importedIds: [] }],
+  ]);
+  const first = computeQqSyncBuildId(root, entry, (id) => graph.get(id) ?? null);
+  expect(first).toMatch(/^[a-f0-9]{64}$/);
+
+  // 修改无关模块或调换依赖顺序不应改变 buildId。
+  writeFileSync(unrelated, 'export const noise = "second";');
+  const reordered = new Map<string, QqSyncModuleInfo>([
+    [virtualId, { code: 'export const v = 1;' }],
+    [helper, { importedIds: [] }],
+    [entry, { importedIds: [virtualId, 'node:net', helper] }],
+  ]);
+  expect(computeQqSyncBuildId(root, entry, (id) => reordered.get(id) ?? null)).toBe(first);
+
+  // 修改可达依赖或虚拟模块内容时必须生成新 buildId。
+  writeFileSync(helper, 'export const version = 2;');
+  const changedHelper = computeQqSyncBuildId(root, entry, (id) => graph.get(id) ?? null);
+  expect(changedHelper).not.toBe(first);
+
+  writeFileSync(helper, 'export const version = 1;');
+  graph.set(virtualId, { code: 'export const v = 2;' });
+  expect(computeQqSyncBuildId(root, entry, (id) => graph.get(id) ?? null)).not.toBe(first);
+
+  // 入口缺失时显式报错，不生成空哈希。
+  expect(() => computeQqSyncBuildId(root, entry, () => null)).toThrow('无法读取 qqSyncWorker');
+});
+
+it('readQqSyncBuildId 兼容 sha256 与旧 UUID，忽略占位符，expectedBuildId 在进程内固定', () => {
+  const root = mkdtempSync(join(tmpdir(), 'qq-sync-expected-id-'));
+  roots.push(root);
+  const entry = join(root, 'qqSyncWorker.mjs');
+  expect(readQqSyncBuildId(entry)).toBeUndefined();
+
+  const sha = 'a'.repeat(64);
+  writeFileSync(entry, `const __WEQ_QQ_SYNC_BUILD_ID__ = "${sha}";\nexport {};\n`);
+  expect(readQqSyncBuildId(entry)).toBe(sha);
+
+  const uuid = randomUUID();
+  writeFileSync(entry, `const __WEQ_QQ_SYNC_BUILD_ID__ = "${uuid}";\nexport {};\n`);
+  expect(readQqSyncBuildId(entry)).toBe(uuid);
+
+  const placeholderContent = `const __WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";\nexport {};\n`;
+  writeFileSync(entry, placeholderContent);
+  expect(readQqSyncBuildId(entry)).not.toBe(QQ_SYNC_BUILD_ID_PLACEHOLDER);
+  expect(readQqSyncBuildId(entry)).toMatch(/^[a-f0-9]{64}$/);
+
+  const previousGlobal = globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+  try {
+    // 优先使用主进程内置 buildId，不读取磁盘上被 watch 改写的新文件。
+    globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = 'b'.repeat(64);
+    expect(resolveExpectedQqSyncBuildId(entry)).toBe('b'.repeat(64));
+
+    // 未注入全局标识时仅首次读盘并缓存，后续磁盘覆写不改变期望值。
+    delete globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+    writeFileSync(entry, `const __WEQ_QQ_SYNC_BUILD_ID__ = "${sha}";\nexport {};\n`);
+    expect(resolveExpectedQqSyncBuildId(entry)).toBe(sha);
+    writeFileSync(entry, `const __WEQ_QQ_SYNC_BUILD_ID__ = "${'c'.repeat(64)}";\nexport {};\n`);
+    expect(resolveExpectedQqSyncBuildId(entry)).toBe(sha);
+  } finally {
+    if (previousGlobal === undefined) delete globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+    else globalThis.__WEQ_QQ_SYNC_BUILD_ID__ = previousGlobal;
+  }
 });

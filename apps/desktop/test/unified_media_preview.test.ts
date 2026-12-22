@@ -15,7 +15,7 @@ import {
   useChatMediaOpen,
 } from '../src/renderer/src/components/ChatMediaGallery.shared';
 import { QqMessageContent } from '../src/renderer/src/components/QqMessageContent';
-import { chatImageGridAt } from '../src/renderer/src/lib/chatMediaSize';
+import { chatImageGridAt, messageMediaSize } from '../src/renderer/src/lib/chatMediaSize';
 import { MessageImageContext } from '../src/renderer/src/lib/messageImageContext';
 import { MarketFaceLightbox } from '../src/renderer/src/components/MarketFaceLightbox';
 import { openMarketFaceLightbox } from '../src/renderer/src/state/marketFaceLightbox';
@@ -141,6 +141,16 @@ const markImagesLoaded = (selector: string) =>
   act(() => {
     for (const image of host.querySelectorAll(selector)) image.dispatchEvent(new Event('load'));
   });
+it('超宽图片为 3:1 缩略图留足高度，普通图片和表情仍按原比例缩放', () => {
+  const wide = { imgWidth: 3000, imgHeight: 180 };
+  expect(messageMediaSize('pic', wide)).toEqual({ width: 200, height: 67 });
+  expect(messageMediaSize('pic', { imgWidth: 600, imgHeight: 300 })).toEqual({
+    width: 200,
+    height: 100,
+  });
+  expect(messageMediaSize('pic', { ...wide, subType: 1 })).toEqual({ width: 96, height: 6 });
+});
+
 it('空间视频从所点封面预览，可切换相邻媒体，导出只提交勾选的视频', async () => {
   mocks.bound = true;
   const videos = ['甲', '乙', '丙'].map((title, index) => ({

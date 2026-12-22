@@ -205,6 +205,7 @@ export class AntiRecallService {
   private installed?: AntiRecallInstalledTrigger[];
   private triggerRead?: Promise<void>;
   private hasTimeIndex?: boolean;
+  private indexLogState?: string;
   private lastMessageDbChange = -Infinity;
   private indexTask?: Promise<void>;
   private nextIndexAttempt = 0;
@@ -415,7 +416,32 @@ export class AntiRecallService {
         this.installed = installed;
         this.hasTimeIndex = hasTimeIndex;
         clearTimeout(this.indexRetry);
-        if (missingTimeIndex) this.scheduleTimeIndex(db);
+        if (missingTimeIndex) {
+          if (!this.monitorReads || this.opts.offline || this.opts.readOnly) {
+            this.logIndexState('missing', '撤回记录时间索引缺失', 'debug', {
+              event: 'anti-recall-index-status',
+              status: 'missing',
+            });
+          }
+          this.scheduleTimeIndex(db);
+        } else if (hasTimeIndex === true) {
+          if (this.indexLogState !== 'created') {
+            this.logIndexState('ready', '撤回记录时间索引已就绪', 'debug', {
+              event: 'anti-recall-index-status',
+              status: 'ready',
+            });
+          }
+        } else if (hasTimeIndex === undefined) {
+          this.logIndexState('absent', '未检测到撤回记录表', 'debug', {
+            event: 'anti-recall-index-status',
+            status: 'absent',
+          });
+        } else {
+          this.logIndexState('name-taken', '撤回记录时间索引名称已被其他定义占用', 'debug', {
+            event: 'anti-recall-index-status',
+            status: 'name-taken',
+          });
+        }
       })
       .finally(() => {
         if (this.lifetimeAbort.signal === signal) this.triggerRead = undefined;
@@ -443,24 +469,52 @@ export class AntiRecallService {
     this.indexRetry = setTimeout(() => this.checkMonitorIndex(), delay).unref();
   }
 
+  private logIndexState(
+    state: string,
+    message: string,
+    level: 'debug' | 'info',
+    context: Record<string, unknown>,
+  ): void {
+    if (this.indexLogState === state) return;
+    this.indexLogState = state;
+    logger[level](message, context);
+  }
+
   /** 只补时间索引，不触碰触发器和历史记录。 */
   private scheduleTimeIndex(db: AntiRecallDb): void {
     const signal = this.monitorReads?.signal;
-    if (
-      !signal ||
-      this.opts.readOnly ||
-      this.opts.offline ||
-      this.indexTask ||
-      !this.platform.native.ntHelper.tryCreateIndex
-    )
+    if (!signal || this.opts.readOnly || this.opts.offline || this.indexTask) return;
+    if (!this.platform.native.ntHelper.tryCreateIndex) {
+      this.logIndexState('unsupported', '原生组件不支持后台补建撤回时间索引', 'debug', {
+        event: 'anti-recall-index-skipped',
+        reason: 'native-unsupported',
+      });
       return;
+    }
     const path = this.session.msgDbPath;
     const active = () =>
       !signal.aborted && this.config.enabled && !this.applying && !qqDatabaseReadOnly();
     const current = () => active() && !databaseUnderMaintenance(path);
     if (!active()) return;
     const recentlyChanged = () => performance.now() - this.lastMessageDbChange < 5_000;
-    if (performance.now() < this.nextIndexAttempt || recentlyChanged()) {
+    if (performance.now() < this.nextIndexAttempt) {
+      this.logIndexState('deferred:cooldown', '撤回记录时间索引冷却中，暂缓补建', 'debug', {
+        event: 'anti-recall-index-deferred',
+        reason: 'cooldown',
+      });
+      this.retryIndexCheck();
+      return;
+    }
+    if (recentlyChanged()) {
+      this.logIndexState(
+        'deferred:recent-write',
+        '近期消息库仍在写入，暂缓补建撤回时间索引',
+        'debug',
+        {
+          event: 'anti-recall-index-deferred',
+          reason: 'recent-write',
+        },
+      );
       this.retryIndexCheck();
       return;
     }
@@ -495,8 +549,31 @@ export class AntiRecallService {
         if (!active()) return;
         const indexed = await db.tryCreateTimeIndex(beforeCreate);
         if (!active()) return;
-        if (indexed) this.hasTimeIndex = true;
-        else if (canBuild) this.retryIndexCheck();
+        if (indexed) {
+          this.hasTimeIndex = true;
+          if (canBuild) {
+            this.logIndexState('created', '已补建撤回记录时间索引', 'info', {
+              event: 'anti-recall-index-ready',
+              created: true,
+            });
+          } else {
+            this.logIndexState('ready', '撤回记录时间索引已就绪', 'debug', {
+              event: 'anti-recall-index-status',
+              status: 'ready',
+            });
+          }
+        } else if (canBuild) {
+          this.logIndexState('deferred:busy', '撤回记录时间索引暂缓补建', 'debug', {
+            event: 'anti-recall-index-deferred',
+            reason: 'busy-or-recent-write',
+          });
+          this.retryIndexCheck();
+        } else {
+          this.logIndexState('missing-column', '撤回记录表缺少时间列，跳过自动补建索引', 'debug', {
+            event: 'anti-recall-index-skipped',
+            reason: 'missing-column',
+          });
+        }
       },
       signal,
     )

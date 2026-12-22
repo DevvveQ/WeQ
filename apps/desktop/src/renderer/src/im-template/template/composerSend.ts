@@ -27,6 +27,7 @@ import { videoCoverBytes } from '../../lib/videoCover';
 import { MAX_BUFFERED_COMPOSER_MEDIA_BYTES } from './composerMedia';
 import { repeatNeedsStickerCatalog, repeatSendPlan } from '../../lib/messageRepeat';
 import { plainElementText } from '@weq/service/message-plain-text';
+import { IS_WEB } from '../../lib/target.shared';
 
 /**
  * 一个待发送的本地媒体句柄。
@@ -58,7 +59,7 @@ export async function resolveComposerMedia(
   body: string,
   locals: LocalMediaRef[] = [],
 ): Promise<LocalMediaRef[]> {
-  const mediaKeys = new Set<string>();
+  const bufferedKeys = new Set<string>();
   const knownKeys = new Set(locals.map((local) => local.key));
   const savedPictures = new Map<string, Record<string, unknown>>();
   for (const part of parseMessageParts(body)) {
@@ -67,14 +68,15 @@ export async function resolveComposerMedia(
     if (!element || !['pic', 'video', 'ptt'].includes(String(element.kind))) continue;
     const key = localKeyOf(element);
     if (!key) continue;
-    mediaKeys.add(key);
+    // Web/Remote 的图片与视频直接按 File 分段上传，避免整段读入 JS 内存。
+    if (element.kind === 'ptt' || !IS_WEB) bufferedKeys.add(key);
     if (element.kind === 'pic' && key === element.localPath && !knownKeys.has(key)) {
       savedPictures.set(key, element);
     }
   }
   return Promise.all([
     ...locals.map(async (local) => {
-      if (local.path || local.bytes || !local.file || !mediaKeys.has(local.key)) return local;
+      if (local.path || local.bytes || !local.file || !bufferedKeys.has(local.key)) return local;
       return { ...local, bytes: new Uint8Array(await local.file.arrayBuffer()) };
     }),
     ...[...savedPictures].map(async ([key, element]) => {
@@ -371,11 +373,12 @@ function mapWireElement(
 function mediaSourceOf(
   element: Record<string, unknown>,
   localByKey: Map<string, LocalMediaRef>,
-): string | Uint8Array {
+): string | Uint8Array | File {
   const key = localKeyOf(element);
   const local = key ? localByKey.get(key) : undefined;
   if (local?.path) return local.path;
   if (local?.bytes) return local.bytes;
+  if (IS_WEB && local?.file) return local.file;
   throw new Error(
     `找不到本地媒体「${String(element.fileName ?? key ?? '')}」的路径或字节，无法上传发送。`,
   );
