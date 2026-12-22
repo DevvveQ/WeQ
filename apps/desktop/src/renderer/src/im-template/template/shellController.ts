@@ -91,6 +91,8 @@ export function useChatShellController({
       'mail',
       'channel',
       'annual',
+      'settings',
+      'dressup',
     ]),
   );
   const viewSnapshotKey = usePageSnapshotKey('shell:view');
@@ -168,6 +170,8 @@ export function useChatShellController({
   );
   // 连续查看不同资料时保留最初的外部来源，主动切栏目或选目录对象后清除。
   const profileReturn = useRef<(() => void) | null>(null);
+  // 设置、装扮等平级页面支持从哪来回哪去；主动切换到其他平级栏目后清除。
+  const pageReturn = useRef<(() => void) | null>(null);
   const mobileDetailReturns = useRef<Array<() => void>>([]);
   restoreRef.current = (selection) => {
     const snapshot = {
@@ -183,11 +187,13 @@ export function useChatShellController({
       expandedContact,
       expandedGroup,
       profileReturn: profileReturn.current,
+      pageReturn: pageReturn.current,
       query,
       ...selection,
     };
     return () => {
       profileReturn.current = snapshot.profileReturn;
+      pageReturn.current = snapshot.pageReturn;
       setView(snapshot.view);
       setActiveConversationId(snapshot.activeConversationId);
       setContactNotice(snapshot.contactNotice);
@@ -420,6 +426,7 @@ export function useChatShellController({
         history.replaceShell();
       }
       profileReturn.current = null;
+      pageReturn.current = null;
       if (navigation !== 'detail') history.restoreRootDetails(nextView);
       setView(nextView);
       if (isMobileNavigation() && navigation === 'detail' && nextView === 'messages') {
@@ -435,6 +442,40 @@ export function useChatShellController({
         );
     },
     [view, conversations, history, setActiveConversationId, setView],
+  );
+
+  const openPage = useCallback(
+    (nextView: 'settings' | 'dressup') => {
+      if (view === nextView) return;
+      const restore = restoreRef.current();
+      if (isMobileNavigation()) {
+        history.pushShellDetail();
+      } else {
+        history.replaceShell();
+      }
+      pageReturn.current = restore;
+      setView(nextView);
+    },
+    [view, history, setView],
+  );
+
+  const backPage = useCallback(
+    (fallbackView: MainView = 'messages') => {
+      const mobileReturn = isMobileNavigation() && mobileDetailReturns.current.at(-1);
+      if (mobileReturn) {
+        mobileReturn();
+        return;
+      }
+      const restore = pageReturn.current;
+      if (restore) {
+        pageReturn.current = null;
+        restore();
+        history.replaceShell();
+        return;
+      }
+      switchView(fallbackView);
+    },
+    [history, switchView],
   );
 
   const changeContactTab = useCallback(
@@ -459,6 +500,7 @@ export function useChatShellController({
     (kind: ContactNoticeView) => {
       history.pushShellDetail();
       profileReturn.current = null;
+      pageReturn.current = null;
       backStateRef.current = {
         ...backStateRef.current,
         contactNotice: kind,
@@ -495,6 +537,7 @@ export function useChatShellController({
       return;
     history.pushShellDetail();
     profileReturn.current = null;
+    pageReturn.current = null;
     setView('contacts');
     setSelectedContactId(null);
     setSelectedGroupConversationId(null);
@@ -518,6 +561,7 @@ export function useChatShellController({
       if (view === 'messages' && activeConversationId === conversationId) return;
       history.pushConversationDetail(conversationId);
       profileReturn.current = null;
+      pageReturn.current = null;
       setView('messages');
       setActiveConversationId(conversationId);
     },
@@ -633,6 +677,7 @@ export function useChatShellController({
         history.replaceShell();
       }
       profileReturn.current = null;
+      pageReturn.current = null;
       setView('messages');
       setActiveConversationId(conversationId);
     },
@@ -691,6 +736,7 @@ export function useChatShellController({
     backContactOverview,
     backConversation,
     backGroup,
+    backPage,
     changeContactTab,
     contactNotice,
     contactOverviewOpen,
@@ -702,6 +748,7 @@ export function useChatShellController({
     openContactNotice,
     openContactOverview,
     openConversation,
+    openPage,
     openContactDetails,
     openGroupDetails,
     profileReturnPending: view === 'contacts' && profileReturn.current !== null,

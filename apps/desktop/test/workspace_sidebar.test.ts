@@ -80,16 +80,15 @@ describe('主内容页的会话列表可见性', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     const root = createRoot(host);
-    const render = (settingsOpen: boolean) =>
+    const render = (view: 'messages' | 'settings') =>
       act(() =>
         root.render(
           h(
             WorkspacePages,
-            { navigationKey: 'chat' },
+            { navigationKey: view },
             h(ChatShell, {
-              view: 'messages',
-              settingsOpen,
-              sidebarWidth: 362,
+              view,
+              sidebarWidth: view === 'settings' ? 0 : 362,
               sidebarContent: h('input', { 'data-list-filter': true }),
               mainContent: h(WorkspaceContent, null, '原聊天'),
             }),
@@ -97,17 +96,17 @@ describe('主内容页的会话列表可见性', () => {
         ),
       );
     try {
-      render(false);
+      render('messages');
       const sidebar = host.querySelector<HTMLElement>('.sidebar')!;
       const filter = host.querySelector<HTMLInputElement>('[data-list-filter]')!;
       filter.value = '原会话筛选';
-      render(true);
+      render('settings');
       expect(sidebar.hidden).toBe(true);
       expect(
         host.querySelector<HTMLElement>('.app-shell')?.style.getPropertyValue('--sidebar-width'),
       ).toBe('0px');
       expect(host.querySelector('.sidebar-resize')).toBeNull();
-      render(false);
+      render('messages');
       expect(sidebar.hidden).toBe(false);
       expect(host.querySelector('[data-list-filter]')).toBe(filter);
       expect(filter.value).toBe('原会话筛选');
@@ -220,7 +219,7 @@ describe('主内容页的会话列表可见性', () => {
     },
   );
 
-  it.each(['home', 'collections', 'mail', 'qzone', 'annual'] as const)(
+  it.each(['home', 'collections', 'mail', 'qzone', 'annual', 'settings', 'dressup'] as const)(
     '通栏视图 %s（sidebarWidth=0）隐藏侧栏与拖拽条，避免给主区留出分栏间距',
     (view) => {
       vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

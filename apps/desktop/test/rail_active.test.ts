@@ -2,17 +2,108 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { AppRail } from '../src/renderer/src/im-template/template/rail';
+import { TitleBar } from '../src/renderer/src/im-template/template/TitleBar';
 import { createTemplateDemoData } from './support/templateDemoData';
-import { readFileSync } from 'node:fs';
 import { WorkspacePage, WorkspacePages } from '../src/renderer/src/components/WorkspacePages';
 
 vi.mock('../src/renderer/src/hooks/useDevelopmentDressTools', () => ({
   useDevelopmentDressTools: () => true,
 }));
+vi.mock('../src/renderer/src/components/RestrictedMode', () => ({
+  RestrictedModeIndicator: () => null,
+}));
 
-it('从设置进入维护工具后仍指定设置高亮，不沿用其它页面状态', () => {
-  const source = readFileSync('src/renderer/src/views/MainView.tsx', 'utf8');
-  expect(source.includes('settingsOpen || maintenanceTool')).toBe(true);
+it('主页、设置与装扮平级互斥高亮，打开维护弹窗时保留底层原页高亮', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host),
+    noop = () => {};
+  const user = createTemplateDemoData().user;
+  const props = {
+    user,
+    onViewChange: noop,
+    onOpenSettings: noop,
+    onOpenCollection: noop,
+    onOpenDressUp: noop,
+    onOpenProfile: noop,
+    onOpenAbout: noop,
+    onOpenInvite: noop,
+    onOpenWonderfulTools: noop,
+    onOpenAntiRecall: noop,
+    onOpenDbRepair: noop,
+    onOpenQzoneAlbum: noop,
+  };
+  const renderShellChrome = (view: 'home' | 'messages' | 'settings' | 'dressup') =>
+    act(() =>
+      root.render(
+        h(
+          'div',
+          null,
+          h(TitleBar, { user, windowOnly: true, homeActive: view === 'home', onGoHome: noop }),
+          h(AppRail, { ...props, view }),
+        ),
+      ),
+    );
+  try {
+    renderShellChrome('home');
+    expect(host.querySelector('.app-title-bar-logo-wrap')?.getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(host.querySelector('.app-title-bar-logo-wrap')?.classList.contains('is-active')).toBe(
+      true,
+    );
+    expect(host.querySelectorAll('.rail-tab[aria-current="page"]')).toHaveLength(0);
+
+    for (const view of ['settings', 'dressup'] as const) {
+      renderShellChrome(view);
+      expect(host.querySelector('.app-title-bar-logo-wrap')?.getAttribute('aria-current')).toBe(
+        null,
+      );
+      expect(host.querySelector('.app-title-bar-logo-wrap')?.classList.contains('is-active')).toBe(
+        false,
+      );
+      expect(host.querySelector(`.rail-tab-${view}`)?.getAttribute('aria-current')).toBe('page');
+      expect(
+        host.querySelectorAll(
+          '.app-title-bar-logo-wrap[aria-current="page"], .rail-nav .rail-tab:not(.rail-mobile-settings)[aria-current="page"], .rail-footer [aria-current="page"]',
+        ),
+      ).toHaveLength(1);
+    }
+
+    // 临时工具或维护页覆盖时，主导航仍按底层 shell.view 高亮，不再靠中文标题反查。
+    for (const title of [
+      '设置',
+      '个性装扮',
+      '数据库管理',
+      '存储占用',
+      '清理缓存',
+      '数据库修复',
+      '抓包',
+    ] as const) {
+      act(() =>
+        root.render(
+          h(
+            WorkspacePages,
+            { navigationKey: 'maintenance-test' },
+            h(TitleBar, { user, windowOnly: true, homeActive: false, onGoHome: noop }),
+            h(AppRail, { ...props, view: 'messages' }),
+            h(WorkspacePage, { title }, h('div', null, title)),
+          ),
+        ),
+      );
+      expect(host.querySelector('.rail-tab-messages')?.getAttribute('aria-current')).toBe('page');
+      expect(host.querySelector('.rail-tab-settings')?.classList.contains('active')).toBe(false);
+      expect(host.querySelector('.rail-tab-dressup')?.classList.contains('active')).toBe(false);
+      expect(
+        host.querySelectorAll(
+          '.app-title-bar-logo-wrap[aria-current="page"], .rail-nav .rail-tab:not(.rail-mobile-settings)[aria-current="page"], .rail-footer [aria-current="page"]',
+        ),
+      ).toHaveLength(1);
+    }
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });
 
 it('收藏与后部页面入口按实际页面高亮，返回消息后清除旧高亮', () => {
@@ -39,12 +130,10 @@ it('收藏与后部页面入口按实际页面高亮，返回消息后清除旧�
   try {
     act(() => root.render(h(AppRail, { ...props, view: 'collections' })));
     expect(host.querySelector('.rail-tab-collection')?.classList.contains('active')).toBe(true);
-    for (const activeRailItem of ['dressup', 'settings'] as const) {
-      act(() => root.render(h(AppRail, { ...props, view: 'messages', activeRailItem })));
+    for (const view of ['dressup', 'settings'] as const) {
+      act(() => root.render(h(AppRail, { ...props, view })));
       expect(host.querySelectorAll('.rail-tab.active')).toHaveLength(1);
-      expect(host.querySelector(`.rail-tab-${activeRailItem}`)?.getAttribute('aria-current')).toBe(
-        'page',
-      );
+      expect(host.querySelector(`.rail-tab-${view}`)?.getAttribute('aria-current')).toBe('page');
     }
     act(() => root.render(h(AppRail, { ...props, view: 'messages' })));
     expect(host.querySelector('.rail-tab-messages')?.classList.contains('active')).toBe(true);
@@ -123,8 +212,7 @@ it('收藏与后部页面入口按实际页面高亮，返回消息后清除旧�
       root.render(
         h(AppRail, {
           ...props,
-          view: 'messages',
-          activeRailItem: 'settings',
+          view: 'settings',
           onMessageBadgeClick: locate,
           onViewChange: navigate,
         }),
@@ -137,21 +225,6 @@ it('收藏与后部页面入口按实际页面高亮，返回消息后清除旧�
     act(() => host.querySelector<HTMLButtonElement>('.rail-tab-messages')!.click());
     expect(navigate).toHaveBeenCalledTimes(3);
     expect(navigate).toHaveBeenLastCalledWith('messages');
-    for (const title of ['数据库管理', '存储占用', '清理缓存', '数据库修复', '抓包'] as const) {
-      act(() =>
-        root.render(
-          h(
-            WorkspacePages,
-            { navigationKey: 'maintenance-test' },
-            h(AppRail, { ...props, view: 'messages', activeRailItem: 'settings' }),
-            h(WorkspacePage, { title }, h('div', null, title)),
-          ),
-        ),
-      );
-      expect(host.querySelectorAll('.rail-tab.active')).toHaveLength(1);
-      expect(host.querySelector('.rail-tab-settings')?.getAttribute('aria-current')).toBe('page');
-      expect(host.querySelector('.rail-tab-dressup')?.classList.contains('active')).toBe(false);
-    }
     for (const view of ['messages', 'contacts', 'qzone', 'channel', 'mail', 'tools'] as const) {
       act(() => root.render(h(AppRail, { ...props, view })));
       expect(host.querySelector(`.rail-tab-${view}`)?.getAttribute('aria-current')).toBe('page');

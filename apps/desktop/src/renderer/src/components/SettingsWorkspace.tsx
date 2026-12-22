@@ -20,6 +20,7 @@ import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import type { SettingsNavigation } from '../hooks/useSettingsNavigation';
 import { DraftCloseContext, useDraftClose } from '../lib/draftClose';
 import { pageSnapshots } from '../lib/pageSnapshots';
+import { useSurfaceEscape } from '../lib/surfaceEscape';
 import { useRemoteClient } from '../lib/remoteClient';
 import { clientSurface } from '../lib/clientSurface';
 import { flushSettingsSaves, hasPendingSettingsSaves } from '../lib/settingsSaveQueue';
@@ -28,10 +29,12 @@ import { useAppLock } from '../state/lock';
 import type { MaintenanceTool } from './settings/DataMaintenanceSection';
 import { Modal } from './Dialog';
 import { PanelLoading } from './LoadingIndicator';
-import { PageSnapshotsFallback } from './PageSnapshots';
+import { PageScrollSnapshot } from './PageScrollSnapshot';
+import { PageSnapshotScope, PageSnapshotsFallback } from './PageSnapshots';
 import { usePageSnapshotKey, usePageSnapshotReset, usePageState } from './PageSnapshots.shared';
 import { ReminderDot } from './ReminderBadge';
 import { TabActivity } from './RetainedTabs';
+import { useTabActive } from './RetainedTabs.shared';
 import { useToastApi } from './Toast.shared';
 import { WorkspacePage } from './WorkspacePages';
 import {
@@ -59,6 +62,7 @@ const SettingsSearchResults = lazy(() => import('./settings/SettingsSearchResult
 
 export type SettingsWorkspaceProps = {
   open: boolean;
+  embedded?: boolean;
   beforeLogin?: boolean;
   nativeWindow?: boolean;
   onClose: () => void;
@@ -132,6 +136,7 @@ export function SettingsPageLoading({ activePage }: Pick<SettingsPageContentProp
 
 function SettingsContent({
   open,
+  embedded = false,
   beforeLogin = false,
   nativeWindow = false,
   onClose,
@@ -175,6 +180,8 @@ function SettingsContent({
   const locked = useAppLock((state) => state.locked);
   const singleColumn = useMobileWebLayout();
   const [nav, setNav] = useState<HTMLElement | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const tabActive = useTabActive();
   const [query, setQuery] = useState<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -368,6 +375,20 @@ function SettingsContent({
     30,
     () => nav?.parentElement ?? null,
   );
+  useMobileBack(
+    embedded && tabActive && open && !closing && Boolean(onClose),
+    back,
+    20,
+    () => pageRef.current,
+  );
+  const closeOnEscape = searching ? closeSearch : requestClose;
+  useSurfaceEscape(
+    pageRef,
+    embedded ? closeOnEscape : undefined,
+    embedded && tabActive && open && !closing,
+    false,
+    false,
+  );
   const nativeCloseRef = useRef(requestClose);
   nativeCloseRef.current = requestClose;
   useEffect(() => {
@@ -440,123 +461,147 @@ function SettingsContent({
     </>
   );
 
+  const settingsSection = (
+    <section
+      className="weq-settings-dialog weq-mobile-settings"
+      data-mobile-detail={mobileDetailOpen || undefined}
+      data-mobile-back-to-directory={returnToDirectory || undefined}
+      role="region"
+      aria-label="设置"
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <header className="weq-mobile-settings-header">
+        {(!nativeWindow || mobileDetailOpen) && (
+          <button
+            type="button"
+            aria-label={backLabel}
+            title={backLabel}
+            onClick={() => mobileBack() || back()}
+          >
+            <ArrowLeft size={22} />
+          </button>
+        )}
+        {singleColumn && !mobileDetailOpen ? directoryHeader : <strong>设置</strong>}
+      </header>
+      <nav ref={setNav} className="weq-settings-nav" aria-label="设置页面">
+        {!singleColumn && <div className="weq-settings-nav-heading">{directoryHeader}</div>}
+        {keyword && (
+          <div className="weq-settings-nav-groups weq-settings-results" key={keyword}>
+            <Suspense fallback={<p role="status">正在搜索…</p>}>
+              <SettingsSearchResults keyword={keyword} surface={surface} onSelect={selectResult} />
+            </Suspense>
+          </div>
+        )}
+        <div className="weq-settings-nav-groups" hidden={Boolean(keyword)}>
+          {SETTINGS_NAV_GROUPS.map(({ id, label, sections }) => {
+            const pages = sections.filter((page) =>
+              settingFeatureAllowed({ section: page }, surface),
+            );
+            if (!pages.length) return null;
+            return (
+              <div className="weq-settings-nav-group" key={id}>
+                {id === 'overview' ? null : (
+                  <h3 className="weq-settings-nav-group-title">{label}</h3>
+                )}
+                <ul aria-label={id === 'overview' ? undefined : label}>
+                  {pages.map((page) => (
+                    <li key={page}>
+                      <button
+                        type="button"
+                        className={`weq-settings-nav-item${page === activePage ? ' is-active' : ''}`}
+                        aria-current={page === activePage ? 'page' : undefined}
+                        onPointerEnter={() => void preloadSettingsPage(page)}
+                        onFocus={() => void preloadSettingsPage(page)}
+                        onClick={() => switchSection(page, true, true)}
+                      >
+                        <span
+                          className="weq-settings-nav-icon weq-set-head-icon"
+                          aria-hidden="true"
+                        >
+                          <SettingsPageIcon page={page} />
+                        </span>
+                        <span className="weq-settings-nav-label">
+                          {SETTINGS_PAGE_LABELS[page]}
+                          {packUpdate && page === 'enhancement-packs' ? (
+                            <ReminderDot
+                              className="weq-settings-update-mark"
+                              aria-label="有增强包更新"
+                            />
+                          ) : null}
+                        </span>
+                        <ChevronRight
+                          className="weq-mobile-settings-chevron"
+                          size={18}
+                          aria-hidden
+                        />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      </nav>
+      <div className="weq-settings-pages">
+        {!singleColumn || mobileDetailOpen ? (
+          <TabActivity active={!locked}>
+            <PageContent
+              activePage={activePage}
+              target={target}
+              linkedTarget={linkedTarget}
+              searchTarget={searchTarget}
+              navigateToSetting={navigateToSetting}
+              requestClose={requestClose}
+              onOpenMaintenance={onOpenMaintenance}
+              onOpenRecalls={onOpenRecalls}
+              onOpenJoinedProjectGroup={onOpenJoinedProjectGroup}
+              recallDetails={recallDetails}
+              onCloseRecalls={onCloseRecalls}
+              isCurrentSource={isCurrentSource}
+              hasFeedbackDraft={activePage === 'overview' && feedbackSnapshots.hasDrafts()}
+            />
+          </TabActivity>
+        ) : null}
+      </div>
+    </section>
+  );
+
   return (
     <DraftCloseContext.Provider value={guard.drafts}>
-      <WorkspacePage
-        title="设置"
-        onClose={searching ? closeSearch : requestClose}
-        onNavigate={onClose}
-        onBack={back}
-        standalone
-      >
-        <section
-          className="weq-settings-dialog weq-mobile-settings"
-          data-mobile-detail={mobileDetailOpen || undefined}
-          data-mobile-back-to-directory={returnToDirectory || undefined}
+      {embedded ? (
+        <div
+          ref={pageRef}
+          className="weq-workspace-page weq-workspace-embedded-page"
           role="region"
           aria-label="设置"
-          onMouseDown={(e) => e.stopPropagation()}
+          tabIndex={-1}
         >
-          <header className="weq-mobile-settings-header">
-            {(!nativeWindow || mobileDetailOpen) && (
-              <button
-                type="button"
-                aria-label={backLabel}
-                title={backLabel}
-                onClick={() => mobileBack() || back()}
-              >
-                <ArrowLeft size={22} />
-              </button>
-            )}
-            {singleColumn && !mobileDetailOpen ? directoryHeader : <strong>设置</strong>}
-          </header>
-          <nav ref={setNav} className="weq-settings-nav" aria-label="设置页面">
-            {!singleColumn && <div className="weq-settings-nav-heading">{directoryHeader}</div>}
-            {keyword && (
-              <div className="weq-settings-nav-groups weq-settings-results" key={keyword}>
-                <Suspense fallback={<p role="status">正在搜索…</p>}>
-                  <SettingsSearchResults
-                    keyword={keyword}
-                    surface={surface}
-                    onSelect={selectResult}
-                  />
-                </Suspense>
-              </div>
-            )}
-            <div className="weq-settings-nav-groups" hidden={Boolean(keyword)}>
-              {SETTINGS_NAV_GROUPS.map(({ id, label, sections }) => {
-                const pages = sections.filter((page) =>
-                  settingFeatureAllowed({ section: page }, surface),
-                );
-                if (!pages.length) return null;
-                return (
-                  <div className="weq-settings-nav-group" key={id}>
-                    {id === 'overview' ? null : (
-                      <h3 className="weq-settings-nav-group-title">{label}</h3>
-                    )}
-                    <ul aria-label={id === 'overview' ? undefined : label}>
-                      {pages.map((page) => (
-                        <li key={page}>
-                          <button
-                            type="button"
-                            className={`weq-settings-nav-item${page === activePage ? ' is-active' : ''}`}
-                            aria-current={page === activePage ? 'page' : undefined}
-                            onPointerEnter={() => void preloadSettingsPage(page)}
-                            onFocus={() => void preloadSettingsPage(page)}
-                            onClick={() => switchSection(page, true, true)}
-                          >
-                            <span
-                              className="weq-settings-nav-icon weq-set-head-icon"
-                              aria-hidden="true"
-                            >
-                              <SettingsPageIcon page={page} />
-                            </span>
-                            <span className="weq-settings-nav-label">
-                              {SETTINGS_PAGE_LABELS[page]}
-                              {packUpdate && page === 'enhancement-packs' ? (
-                                <ReminderDot
-                                  className="weq-settings-update-mark"
-                                  aria-label="有增强包更新"
-                                />
-                              ) : null}
-                            </span>
-                            <ChevronRight
-                              className="weq-mobile-settings-chevron"
-                              size={18}
-                              aria-hidden
-                            />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
-          </nav>
-          <div className="weq-settings-pages">
-            {!singleColumn || mobileDetailOpen ? (
-              <TabActivity active={!locked}>
-                <PageContent
-                  activePage={activePage}
-                  target={target}
-                  linkedTarget={linkedTarget}
-                  searchTarget={searchTarget}
-                  navigateToSetting={navigateToSetting}
-                  requestClose={requestClose}
-                  onOpenMaintenance={onOpenMaintenance}
-                  onOpenRecalls={onOpenRecalls}
-                  onOpenJoinedProjectGroup={onOpenJoinedProjectGroup}
-                  recallDetails={recallDetails}
-                  onCloseRecalls={onCloseRecalls}
-                  isCurrentSource={isCurrentSource}
-                  hasFeedbackDraft={activePage === 'overview' && feedbackSnapshots.hasDrafts()}
-                />
-              </TabActivity>
-            ) : null}
-          </div>
-        </section>
-      </WorkspacePage>
+          <PageSnapshotScope name="workspace:main:设置">
+            <PageScrollSnapshot
+              style={{
+                display: 'flex',
+                flex: 1,
+                minWidth: 0,
+                minHeight: 0,
+                flexDirection: 'column',
+              }}
+            >
+              {settingsSection}
+            </PageScrollSnapshot>
+          </PageSnapshotScope>
+        </div>
+      ) : (
+        <WorkspacePage
+          title="设置"
+          onClose={closeOnEscape}
+          onNavigate={onClose}
+          onBack={back}
+          standalone
+        >
+          {settingsSection}
+        </WorkspacePage>
+      )}
       {pendingNavigation && (
         <Modal
           onClose={() => setPendingNavigation(null)}

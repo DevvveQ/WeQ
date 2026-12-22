@@ -560,7 +560,9 @@ export type MainView =
   | 'qzone'
   | 'mail'
   | 'channel'
-  | 'annual';
+  | 'annual'
+  | 'settings'
+  | 'dressup';
 export type ContactTab = 'friends' | 'groups';
 export type ContactNoticeView = 'friend' | 'group';
 export type SettingsTab = 'general' | 'notifications' | 'account';

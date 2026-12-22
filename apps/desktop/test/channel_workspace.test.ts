@@ -474,11 +474,10 @@ describe('主聊天区域的频道私聊', () => {
     const f = mount(
       createElement(AppRail, {
         user: createTemplateDemoData().user,
-        view: 'channel',
+        view: 'settings',
         onViewChange: changeView,
         mailBadgeCount: 2,
         onOpenSettings: settings,
-        activeRailItem: 'settings',
         footerContent: createElement('button', { 'aria-label': '菜单' }),
         onOpenCollection: collection,
         onOpenDressUp: dress,
