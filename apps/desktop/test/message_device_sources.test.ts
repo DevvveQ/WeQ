@@ -1054,7 +1054,9 @@ it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启�
     'node:sqlite',
   ) as typeof import('node:sqlite');
   const db = new DatabaseSync(path);
-  db.exec("UPDATE message_device_sources SET live_cluster = 'android-main' WHERE msg_seq = '1'");
+  db.exec(
+    "INSERT OR IGNORE INTO dict_cluster(val) VALUES('android-main'); UPDATE message_device_sources_v2 SET cluster_id = (SELECT id FROM dict_cluster WHERE val = 'android-main') WHERE msg_seq = 1;",
+  );
   db.close();
   const store = new MessageDeviceSourceStore(path);
   try {
@@ -1099,6 +1101,45 @@ it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年�
       hostPlatform: 'macos',
       capturedAt: 1766330000_000,
     });
+    const checkDb = new DatabaseSync(dbPath);
+    try {
+      expect(
+        checkDb
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_device_sources'",
+          )
+          .get(),
+      ).toBeUndefined();
+      expect(
+        (checkDb.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+      ).toBe(2);
+    } finally {
+      checkDb.close();
+    }
+    const badPath = join(dir, 'bad-legacy.sqlite');
+    const badSeed = new DatabaseSync(badPath);
+    badSeed.exec(`CREATE TABLE message_device_sources (
+      kind TEXT NOT NULL, conv TEXT NOT NULL, msg_seq TEXT NOT NULL,
+      captured_at INTEGER NOT NULL, PRIMARY KEY (kind, conv, msg_seq)
+    );
+    INSERT INTO message_device_sources VALUES ('c2c', 'u_peer', '99999999999999999999', 1766330000000);`);
+    badSeed.close();
+    const badStore = new MessageDeviceSourceStore(badPath);
+    try {
+      expect(() => badStore.getForMessage('c2c', 'u_peer', '1')).toThrow(/无法无损迁移/);
+      const verifyBad = new DatabaseSync(badPath);
+      try {
+        expect(
+          verifyBad.prepare('SELECT count(*) AS n FROM message_device_sources').get() as {
+            n: number;
+          },
+        ).toEqual({ n: 1 });
+      } finally {
+        verifyBad.close();
+      }
+    } finally {
+      badStore.dispose();
+    }
     store.recordBatch([
       {
         kind: 'c2c',

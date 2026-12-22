@@ -103,18 +103,115 @@ export interface LiveDeviceSourceCountRow {
   count: number;
 }
 
+const MAX_SQLITE_INT64 = (1n << 63n) - 1n;
+const FLAG_IS_SELF = 1;
+const FLAG_SENT_FROM_WEQ = 2;
+
+function parsePositiveInt64(value: string | null | undefined): bigint | null {
+  if (!value) return null;
+  const text = value.trim();
+  if (!/^\d{1,20}$/.test(text)) return null;
+  try {
+    const parsed = BigInt(text);
+    return parsed > 0n && parsed <= MAX_SQLITE_INT64 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseOptionalRandomInt64(value: string | null | undefined): bigint | null {
+  if (!value) return null;
+  const text = value.trim();
+  if (!text || text === '0') return null;
+  return parsePositiveInt64(text);
+}
+
+class SqliteDict {
+  private strToId = new Map<string, number>();
+  private idToStr = new Map<number, string>();
+  private readonly getIdStmt;
+  private readonly putStmt;
+  private readonly getValStmt;
+
+  constructor(db: DatabaseSync, table: string) {
+    db.exec(
+      `CREATE TABLE IF NOT EXISTS ${table}(id INTEGER PRIMARY KEY, val TEXT UNIQUE NOT NULL)`,
+    );
+    this.getIdStmt = db.prepare(`SELECT id FROM ${table} WHERE val=?`);
+    this.putStmt = db.prepare(`INSERT INTO ${table}(val) VALUES(?)`);
+    this.getValStmt = db.prepare(`SELECT val FROM ${table} WHERE id=?`);
+  }
+
+  lookup(value: string): number | undefined {
+    const cached = this.strToId.get(value);
+    if (cached !== undefined) return cached;
+    const row = this.getIdStmt.get(value) as { id: number } | undefined;
+    if (!row) return undefined;
+    const id = Number(row.id);
+    this.strToId.set(value, id);
+    this.idToStr.set(id, value);
+    return id;
+  }
+
+  intern(value: string): number {
+    const existing = this.lookup(value);
+    if (existing !== undefined) return existing;
+    const id = Number(this.putStmt.run(value).lastInsertRowid);
+    this.strToId.set(value, id);
+    this.idToStr.set(id, value);
+    return id;
+  }
+
+  internOpt(value: string | null | undefined): number | null {
+    return value ? this.intern(value) : null;
+  }
+
+  getStr(id: number | null | undefined): string | null {
+    if (id === null || id === undefined) return null;
+    const num = Number(id);
+    const cached = this.idToStr.get(num);
+    if (cached !== undefined) return cached;
+    const row = this.getValStmt.get(num) as { val: string } | undefined;
+    if (!row) return null;
+    this.idToStr.set(num, row.val);
+    this.strToId.set(row.val, num);
+    return row.val;
+  }
+
+  clear(): void {
+    this.strToId.clear();
+    this.idToStr.clear();
+  }
+}
+
+type DeviceSourceDicts = {
+  conv: SqliteDict;
+  sender: SqliteDict;
+  tags: SqliteDict;
+  cluster: SqliteDict;
+  host: SqliteDict;
+  origin: SqliteDict;
+};
+
 /**
  * 完整模式代理实时捕获的消息发送端来源索引（按账号隔离，暂不设行数上限）。
  *
  * 按需打开 SQLite：从未写入来源时不创建文件、查询直接返回空，保持零启动和零空转开销。
+ * 表结构采用整数化 + 低基数字典表 + WITHOUT ROWID + INCREMENTAL 回收，避免重度群聊下体积快速膨胀。
  */
 export class MessageDeviceSourceStore {
   private db?: DatabaseSync;
+  private dicts?: DeviceSourceDicts;
 
   constructor(private readonly path: string) {}
 
   private hasStore(): boolean {
     return this.db !== undefined || existsSync(this.path);
+  }
+
+  private clearDicts(): void {
+    if (!this.dicts) return;
+    for (const dict of Object.values(this.dicts)) dict.clear();
   }
 
   private open(): DatabaseSync {
@@ -123,64 +220,153 @@ export class MessageDeviceSourceStore {
     const { DatabaseSync } = requireHere('node:sqlite') as typeof import('node:sqlite');
     const db = new DatabaseSync(this.path);
     try {
-      db.exec(`PRAGMA journal_mode=WAL;
+      db.exec(`PRAGMA auto_vacuum=INCREMENTAL;
+        PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
-        CREATE TABLE IF NOT EXISTS message_device_sources (
-          kind TEXT NOT NULL,
-          conv TEXT NOT NULL,
-          msg_seq TEXT NOT NULL,
-          msg_random TEXT NOT NULL DEFAULT '',
+        PRAGMA journal_size_limit=4194304;
+        CREATE TABLE IF NOT EXISTS message_device_sources_v2 (
+          kind INTEGER NOT NULL,
+          conv_id INTEGER NOT NULL,
+          msg_seq INTEGER NOT NULL,
+          msg_random INTEGER,
           from_app_id INTEGER,
           from_inst_id INTEGER,
-          live_cluster TEXT,
-          elem_tags TEXT,
+          cluster_id INTEGER,
+          tags_id INTEGER,
           client_seq INTEGER,
-          is_self INTEGER NOT NULL DEFAULT 0,
-          sent_from_weq INTEGER NOT NULL DEFAULT 0,
-          host_platform TEXT,
-          send_origin TEXT,
+          flags INTEGER NOT NULL DEFAULT 0,
+          host_id INTEGER,
+          origin_id INTEGER,
           captured_at INTEGER NOT NULL,
-          PRIMARY KEY (kind, conv, msg_seq)
-        );
-        CREATE INDEX IF NOT EXISTS idx_device_sources_captured_at
-          ON message_device_sources(captured_at);`);
-      // 旧库按需幂等补列，保留既有实时构建号记录。
-      const columns = new Set(
-        (
-          db.prepare('PRAGMA table_info(message_device_sources)').all() as Array<{ name: string }>
-        ).map((col) => col.name),
+          sender_id INTEGER,
+          PRIMARY KEY (kind, conv_id, msg_seq)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_device_sources_v2_captured_at
+          ON message_device_sources_v2(captured_at);
+        CREATE INDEX IF NOT EXISTS idx_group_device_v2_sender
+          ON message_device_sources_v2(sender_id, captured_at DESC) WHERE sender_id IS NOT NULL;`);
+      const dicts: DeviceSourceDicts = {
+        conv: new SqliteDict(db, 'dict_conv'),
+        sender: new SqliteDict(db, 'dict_sender'),
+        tags: new SqliteDict(db, 'dict_tags'),
+        cluster: new SqliteDict(db, 'dict_cluster'),
+        host: new SqliteDict(db, 'dict_host'),
+        origin: new SqliteDict(db, 'dict_origin'),
+      };
+      this.dicts = dicts;
+      // 一次性迁移旧文本宽表（兼容开发/预演版存量库），迁移后原子删除旧表并回收空洞。
+      const hasLegacy = Boolean(
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_device_sources'",
+          )
+          .get(),
       );
-      if (!columns.has('live_cluster')) {
-        db.exec('ALTER TABLE message_device_sources ADD COLUMN live_cluster TEXT');
-      }
-      if (!columns.has('elem_tags')) {
-        db.exec('ALTER TABLE message_device_sources ADD COLUMN elem_tags TEXT');
-      }
-      if (!columns.has('client_seq')) {
-        db.exec('ALTER TABLE message_device_sources ADD COLUMN client_seq INTEGER');
-      }
-      if (!columns.has('is_self')) {
-        db.exec('ALTER TABLE message_device_sources ADD COLUMN is_self INTEGER NOT NULL DEFAULT 0');
-      }
-      if (!columns.has('sent_from_weq')) {
-        db.exec(
-          'ALTER TABLE message_device_sources ADD COLUMN sent_from_weq INTEGER NOT NULL DEFAULT 0',
+      if (hasLegacy) {
+        const columns = new Set(
+          (
+            db.prepare('PRAGMA table_info(message_device_sources)').all() as Array<{ name: string }>
+          ).map((col) => col.name),
         );
+        const sel = [
+          'kind',
+          'conv',
+          'msg_seq',
+          columns.has('msg_random') ? 'msg_random' : "'' AS msg_random",
+          columns.has('from_app_id') ? 'from_app_id' : 'NULL AS from_app_id',
+          columns.has('from_inst_id') ? 'from_inst_id' : 'NULL AS from_inst_id',
+          columns.has('live_cluster') ? 'live_cluster' : 'NULL AS live_cluster',
+          columns.has('elem_tags') ? 'elem_tags' : 'NULL AS elem_tags',
+          columns.has('client_seq') ? 'client_seq' : 'NULL AS client_seq',
+          columns.has('is_self') ? 'is_self' : '0 AS is_self',
+          columns.has('sent_from_weq') ? 'sent_from_weq' : '0 AS sent_from_weq',
+          columns.has('host_platform') ? 'host_platform' : 'NULL AS host_platform',
+          columns.has('send_origin') ? 'send_origin' : 'NULL AS send_origin',
+          'captured_at',
+          columns.has('sender_uid') ? 'sender_uid' : 'NULL AS sender_uid',
+        ].join(', ');
+        const insertV2 = db.prepare(`INSERT OR IGNORE INTO message_device_sources_v2 (
+          kind, conv_id, msg_seq, msg_random, from_app_id, from_inst_id, cluster_id, tags_id,
+          client_seq, flags, host_id, origin_id, captured_at, sender_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const row of db
+            .prepare(`SELECT ${sel} FROM message_device_sources`)
+            .iterate() as Iterable<{
+            kind: string;
+            conv: string;
+            msg_seq: string;
+            msg_random: string | null;
+            from_app_id: number | null;
+            from_inst_id: number | null;
+            live_cluster: string | null;
+            elem_tags: string | null;
+            client_seq: number | null;
+            is_self: number;
+            sent_from_weq: number;
+            host_platform: string | null;
+            send_origin: string | null;
+            captured_at: number;
+            sender_uid: string | null;
+          }>) {
+            const msgSeq = parsePositiveInt64(String(row.msg_seq));
+            if (!row.conv || msgSeq === null) {
+              throw new Error(`旧消息来源表包含无法无损迁移的 msg_seq: ${String(row.msg_seq)}`);
+            }
+            const rawRandom = row.msg_random?.trim() ?? '';
+            const msgRandom = parseOptionalRandomInt64(rawRandom);
+            if (rawRandom && rawRandom !== '0' && msgRandom === null) {
+              throw new Error(`旧消息来源表包含无法无损迁移的 msg_random: ${rawRandom}`);
+            }
+            const flags =
+              (row.is_self ? FLAG_IS_SELF : 0) | (row.sent_from_weq ? FLAG_SENT_FROM_WEQ : 0);
+            insertV2.run(
+              row.kind === 'group' ? 1 : 0,
+              dicts.conv.intern(row.conv),
+              msgSeq,
+              msgRandom,
+              normalizePositiveInt(row.from_app_id) ?? null,
+              normalizePositiveInt(row.from_inst_id) ?? null,
+              dicts.cluster.internOpt(row.live_cluster),
+              dicts.tags.internOpt(row.elem_tags),
+              normalizePositiveInt(row.client_seq) ?? null,
+              flags,
+              dicts.host.internOpt(row.host_platform),
+              dicts.origin.internOpt(row.send_origin),
+              Number(row.captured_at),
+              dicts.sender.internOpt(row.sender_uid),
+            );
+          }
+          db.exec('DROP TABLE message_device_sources;');
+          db.exec('COMMIT');
+        } catch (error) {
+          db.exec('ROLLBACK');
+          this.clearDicts();
+          throw error;
+        }
       }
-      if (!columns.has('host_platform')) {
-        db.exec('ALTER TABLE message_device_sources ADD COLUMN host_platform TEXT');
+      // 迁移已提交后再幂等转换 auto_vacuum / 回收空洞；遇并发读锁留待下次 open 重试，不把成功迁移报失败。
+      const mode = Number(
+        (db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum,
+      );
+      if (mode !== 2) {
+        try {
+          db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM;');
+        } catch {
+          /* 下次打开时重试 */
+        }
+      } else if (hasLegacy) {
+        try {
+          db.exec('PRAGMA incremental_vacuum;');
+        } catch {
+          /* 下次回收时重试 */
+        }
       }
-      if (!columns.has('send_origin')) {
-        db.exec('ALTER TABLE message_device_sources ADD COLUMN send_origin TEXT');
-      }
-      if (!columns.has('sender_uid')) {
-        db.exec('ALTER TABLE message_device_sources ADD COLUMN sender_uid TEXT');
-      }
-      db.exec(`CREATE INDEX IF NOT EXISTS idx_group_device_sender
-        ON message_device_sources(sender_uid, captured_at DESC) WHERE sender_uid IS NOT NULL`);
       this.db = db;
       return db;
     } catch (error) {
+      this.dicts = undefined;
       db.close();
       throw error;
     }
@@ -188,6 +374,7 @@ export class MessageDeviceSourceStore {
 
   recordBatch(entries: readonly LiveDeviceSourceInput[]): number {
     const valid = entries.flatMap((entry) => {
+      const msgSeq = parsePositiveInt64(entry.msgSeq);
       const fromAppId = normalizePositiveInt(entry.fromAppId) ?? null;
       const fromInstId = normalizePositiveInt(entry.fromInstId) ?? null;
       const liveCluster = parseLiveCluster(entry.liveCluster) ?? null;
@@ -201,9 +388,7 @@ export class MessageDeviceSourceStore {
       const isSelf = entry.isSelf || entry.sentFromWeq ? 1 : 0;
       if (
         !entry.conv ||
-        !entry.msgSeq ||
-        !/^\d{1,20}$/.test(entry.msgSeq) ||
-        entry.msgSeq === '0' ||
+        msgSeq === null ||
         (fromAppId === null &&
           fromInstId === null &&
           liveCluster === null &&
@@ -215,18 +400,17 @@ export class MessageDeviceSourceStore {
         return [];
       return [
         {
-          kind: entry.kind,
+          kind: entry.kind === 'group' ? 1 : 0,
           senderUid: entry.kind === 'group' && !isSelf ? entry.senderUid || null : null,
           conv: entry.conv,
-          msgSeq: entry.msgSeq,
-          msgRandom: entry.msgRandom && entry.msgRandom !== '0' ? entry.msgRandom : '',
+          msgSeq,
+          msgRandom: parseOptionalRandomInt64(entry.msgRandom),
           fromAppId,
           fromInstId,
-          liveCluster,
+          liveCluster: liveCluster === 'android-main' ? ANDROID_PAIR : liveCluster,
           elemTags: elemTags || null,
           clientSeq,
-          isSelf,
-          sentFromWeq,
+          flags: (isSelf ? FLAG_IS_SELF : 0) | (sentFromWeq ? FLAG_SENT_FROM_WEQ : 0),
           hostPlatform,
           sendOrigin,
           capturedAt:
@@ -239,48 +423,49 @@ export class MessageDeviceSourceStore {
     if (!valid.length) return 0;
 
     const db = this.open();
+    const dicts = this.dicts!;
     const insert = db.prepare(
-      `INSERT INTO message_device_sources (
-        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, sent_from_weq, host_platform, send_origin, captured_at, sender_uid
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(kind, conv, msg_seq) DO UPDATE SET
-        sender_uid = COALESCE(excluded.sender_uid, message_device_sources.sender_uid),
-        msg_random = CASE WHEN excluded.msg_random != '' THEN excluded.msg_random ELSE message_device_sources.msg_random END,
-        from_app_id = COALESCE(excluded.from_app_id, message_device_sources.from_app_id),
-        from_inst_id = COALESCE(excluded.from_inst_id, message_device_sources.from_inst_id),
-        live_cluster = COALESCE(excluded.live_cluster, message_device_sources.live_cluster),
-        elem_tags = COALESCE(excluded.elem_tags, message_device_sources.elem_tags),
-        client_seq = COALESCE(excluded.client_seq, message_device_sources.client_seq),
-        is_self = MAX(message_device_sources.is_self, excluded.is_self),
-        sent_from_weq = MAX(message_device_sources.sent_from_weq, excluded.sent_from_weq),
-        host_platform = COALESCE(excluded.host_platform, message_device_sources.host_platform),
-        send_origin = COALESCE(excluded.send_origin, message_device_sources.send_origin),
-        captured_at = MIN(message_device_sources.captured_at, excluded.captured_at)`,
+      `INSERT INTO message_device_sources_v2 (
+        kind, conv_id, msg_seq, msg_random, from_app_id, from_inst_id, cluster_id, tags_id,
+        client_seq, flags, host_id, origin_id, captured_at, sender_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(kind, conv_id, msg_seq) DO UPDATE SET
+        sender_id = COALESCE(excluded.sender_id, message_device_sources_v2.sender_id),
+        msg_random = COALESCE(excluded.msg_random, message_device_sources_v2.msg_random),
+        from_app_id = COALESCE(excluded.from_app_id, message_device_sources_v2.from_app_id),
+        from_inst_id = COALESCE(excluded.from_inst_id, message_device_sources_v2.from_inst_id),
+        cluster_id = COALESCE(excluded.cluster_id, message_device_sources_v2.cluster_id),
+        tags_id = COALESCE(excluded.tags_id, message_device_sources_v2.tags_id),
+        client_seq = COALESCE(excluded.client_seq, message_device_sources_v2.client_seq),
+        flags = message_device_sources_v2.flags | excluded.flags,
+        host_id = COALESCE(excluded.host_id, message_device_sources_v2.host_id),
+        origin_id = COALESCE(excluded.origin_id, message_device_sources_v2.origin_id),
+        captured_at = MIN(message_device_sources_v2.captured_at, excluded.captured_at)`,
     );
     db.exec('BEGIN');
     try {
       for (const row of valid) {
         insert.run(
           row.kind,
-          row.conv,
+          dicts.conv.intern(row.conv),
           row.msgSeq,
           row.msgRandom,
           row.fromAppId,
           row.fromInstId,
-          row.liveCluster === 'android-main' ? ANDROID_PAIR : row.liveCluster,
-          row.elemTags,
+          dicts.cluster.internOpt(row.liveCluster),
+          dicts.tags.internOpt(row.elemTags),
           row.clientSeq,
-          row.isSelf,
-          row.sentFromWeq,
-          row.hostPlatform,
-          row.sendOrigin,
+          row.flags,
+          dicts.host.internOpt(row.hostPlatform),
+          dicts.origin.internOpt(row.sendOrigin),
           row.capturedAt,
-          row.senderUid,
+          dicts.sender.internOpt(row.senderUid),
         );
       }
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
+      this.clearDicts();
       throw error;
     }
     return valid.length;
@@ -293,23 +478,40 @@ export class MessageDeviceSourceStore {
     source: MessageDeviceSourceWire;
   }> {
     if (!this.hasStore()) return [];
-    const rows = this.open()
+    const db = this.open();
+    const dicts = this.dicts!;
+    const senderId = dicts.sender.lookup(uid);
+    if (senderId === undefined) return [];
+    const rows = db
       .prepare(`
-      SELECT conv, msg_seq, captured_at, from_app_id, from_inst_id, live_cluster
-      FROM message_device_sources
-      WHERE sender_uid=? AND kind='group' AND is_self=0 AND sent_from_weq=0
+      SELECT conv_id, CAST(msg_seq AS TEXT) AS msg_seq, captured_at, from_app_id, from_inst_id, cluster_id
+      FROM message_device_sources_v2
+      WHERE sender_id=? AND kind=1 AND flags=0
       ORDER BY captured_at DESC LIMIT 2048`)
-      .all(uid);
-    return rows.map((row) => ({
-      conv: String(row.conv),
-      seq: String(row.msg_seq),
-      time: Math.floor(Number(row.captured_at) / 1000),
-      source: {
-        fromAppId: normalizePositiveInt(row.from_app_id),
-        fromInstId: normalizePositiveInt(row.from_inst_id),
-        liveCluster: readLiveCluster(row.live_cluster as string | null),
-      },
-    }));
+      .all(senderId) as Array<{
+      conv_id: number;
+      msg_seq: string;
+      captured_at: number;
+      from_app_id: number | null;
+      from_inst_id: number | null;
+      cluster_id: number | null;
+    }>;
+    return rows.flatMap((row) => {
+      const conv = dicts.conv.getStr(row.conv_id);
+      if (!conv) return [];
+      return [
+        {
+          conv,
+          seq: String(row.msg_seq),
+          time: Math.floor(Number(row.captured_at) / 1000),
+          source: {
+            fromAppId: normalizePositiveInt(row.from_app_id),
+            fromInstId: normalizePositiveInt(row.from_inst_id),
+            liveCluster: readLiveCluster(dicts.cluster.getStr(row.cluster_id)),
+          },
+        },
+      ];
+    });
   }
 
   lookupBatch(
@@ -319,43 +521,52 @@ export class MessageDeviceSourceStore {
   ): Map<string, MessageDeviceSourceWire> {
     const out = new Map<string, MessageDeviceSourceWire>();
     if (!this.hasStore() || !conv || !seqs.length) return out;
-    const unique = [...new Set(seqs.filter((seq) => seq && seq !== '0'))];
+    const unique = [
+      ...new Set(
+        seqs.map((seq) => parsePositiveInt64(seq)).filter((seq): seq is bigint => seq !== null),
+      ),
+    ];
     if (!unique.length) return out;
 
     const db = this.open();
+    const dicts = this.dicts!;
+    const convId = dicts.conv.lookup(conv);
+    if (convId === undefined) return out;
+    const kindCode = kind === 'group' ? 1 : 0;
     for (let offset = 0; offset < unique.length; offset += LOOKUP_CHUNK_SIZE) {
       const chunk = unique.slice(offset, offset + LOOKUP_CHUNK_SIZE);
       const placeholders = chunk.map(() => '?').join(',');
       const rows = db
         .prepare(
-          `SELECT msg_seq, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq, host_platform, send_origin
-           FROM message_device_sources
-           WHERE kind = ? AND conv = ? AND msg_seq IN (${placeholders})`,
+          `SELECT CAST(msg_seq AS TEXT) AS msg_seq, from_app_id, from_inst_id, cluster_id, tags_id,
+                  client_seq, flags, host_id, origin_id
+           FROM message_device_sources_v2
+           WHERE kind = ? AND conv_id = ? AND msg_seq IN (${placeholders})`,
         )
-        .all(kind, conv, ...chunk) as Array<{
+        .all(kindCode, convId, ...chunk) as Array<{
         msg_seq: string;
         from_app_id: number | null;
         from_inst_id: number | null;
-        live_cluster: string | null;
-        elem_tags: string | null;
+        cluster_id: number | null;
+        tags_id: number | null;
         client_seq: number | null;
-        sent_from_weq: number;
-        host_platform: string | null;
-        send_origin: string | null;
+        flags: number;
+        host_id: number | null;
+        origin_id: number | null;
       }>;
       for (const row of rows) {
         const source: MessageDeviceSourceWire = {};
         if (row.from_app_id && row.from_app_id > 0) source.fromAppId = row.from_app_id;
         if (row.from_inst_id && row.from_inst_id > 0) source.fromInstId = row.from_inst_id;
-        const liveCluster = readLiveCluster(row.live_cluster);
+        const liveCluster = readLiveCluster(dicts.cluster.getStr(row.cluster_id));
         if (liveCluster) source.liveCluster = liveCluster;
-        const elemTags = parseElemTags(row.elem_tags);
+        const elemTags = parseElemTags(dicts.tags.getStr(row.tags_id));
         if (elemTags) source.elemTags = elemTags;
         if (row.client_seq && row.client_seq > 0) source.clientSeq = row.client_seq;
-        if (row.sent_from_weq) source.sentFromWeq = true;
-        const hostPlatform = normalizeHostPlatform(row.host_platform);
+        if ((row.flags & FLAG_SENT_FROM_WEQ) !== 0) source.sentFromWeq = true;
+        const hostPlatform = normalizeHostPlatform(dicts.host.getStr(row.host_id));
         if (hostPlatform) source.hostPlatform = hostPlatform;
-        const sendOrigin = normalizeSendOrigin(row.send_origin);
+        const sendOrigin = normalizeSendOrigin(dicts.origin.getStr(row.origin_id));
         if (sendOrigin) source.sendOrigin = sendOrigin;
         if (
           source.fromAppId ||
@@ -378,23 +589,28 @@ export class MessageDeviceSourceStore {
     conv: string,
     msgSeq: string,
   ): MessageDeviceSourceRecord | null {
-    if (!this.hasStore() || !conv || !msgSeq || msgSeq === '0') return null;
-    const row = this.open()
+    const seq = parsePositiveInt64(msgSeq);
+    if (!this.hasStore() || !conv || seq === null) return null;
+    const db = this.open();
+    const dicts = this.dicts!;
+    const convId = dicts.conv.lookup(conv);
+    if (convId === undefined) return null;
+    const row = db
       .prepare(
-        `SELECT from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq, host_platform, send_origin, captured_at
-         FROM message_device_sources
-         WHERE kind = ? AND conv = ? AND msg_seq = ?`,
+        `SELECT from_app_id, from_inst_id, cluster_id, tags_id, client_seq, flags, host_id, origin_id, captured_at
+         FROM message_device_sources_v2
+         WHERE kind = ? AND conv_id = ? AND msg_seq = ?`,
       )
-      .get(kind, conv, msgSeq) as
+      .get(kind === 'group' ? 1 : 0, convId, seq) as
       | {
           from_app_id: number | null;
           from_inst_id: number | null;
-          live_cluster: string | null;
-          elem_tags: string | null;
+          cluster_id: number | null;
+          tags_id: number | null;
           client_seq: number | null;
-          sent_from_weq: number;
-          host_platform: string | null;
-          send_origin: string | null;
+          flags: number;
+          host_id: number | null;
+          origin_id: number | null;
           captured_at: number;
         }
       | undefined;
@@ -402,15 +618,15 @@ export class MessageDeviceSourceStore {
     const result: MessageDeviceSourceRecord = { capturedAt: row.captured_at };
     if (row.from_app_id && row.from_app_id > 0) result.fromAppId = row.from_app_id;
     if (row.from_inst_id && row.from_inst_id > 0) result.fromInstId = row.from_inst_id;
-    const liveCluster = readLiveCluster(row.live_cluster);
+    const liveCluster = readLiveCluster(dicts.cluster.getStr(row.cluster_id));
     if (liveCluster) result.liveCluster = liveCluster;
-    const elemTags = parseElemTags(row.elem_tags);
+    const elemTags = parseElemTags(dicts.tags.getStr(row.tags_id));
     if (elemTags) result.elemTags = elemTags;
     if (row.client_seq && row.client_seq > 0) result.clientSeq = row.client_seq;
-    if (row.sent_from_weq) result.sentFromWeq = true;
-    const hostPlatform = normalizeHostPlatform(row.host_platform);
+    if ((row.flags & FLAG_SENT_FROM_WEQ) !== 0) result.sentFromWeq = true;
+    const hostPlatform = normalizeHostPlatform(dicts.host.getStr(row.host_id));
     if (hostPlatform) result.hostPlatform = hostPlatform;
-    const sendOrigin = normalizeSendOrigin(row.send_origin);
+    const sendOrigin = normalizeSendOrigin(dicts.origin.getStr(row.origin_id));
     if (sendOrigin) result.sendOrigin = sendOrigin;
     return result.fromAppId ||
       result.fromInstId ||
@@ -437,29 +653,30 @@ export class MessageDeviceSourceStore {
       params.push(endSec * 1000);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const rows = this.open()
+    const db = this.open();
+    const dicts = this.dicts!;
+    const rows = db
       .prepare(
-        `SELECT from_app_id, from_inst_id, live_cluster, host_platform, is_self, sent_from_weq, COUNT(*) AS count
-         FROM message_device_sources
+        `SELECT from_app_id, from_inst_id, cluster_id, host_id, flags, COUNT(*) AS count
+         FROM message_device_sources_v2
          ${where}
-         GROUP BY from_app_id, from_inst_id, live_cluster, host_platform, is_self, sent_from_weq`,
+         GROUP BY from_app_id, from_inst_id, cluster_id, host_id, flags`,
       )
       .all(...params) as Array<{
       from_app_id: number | null;
       from_inst_id: number | null;
-      live_cluster: string | null;
-      host_platform: string | null;
-      is_self: number;
-      sent_from_weq: number;
+      cluster_id: number | null;
+      host_id: number | null;
+      flags: number;
       count: number;
     }>;
     return rows.map((row) => ({
       fromAppId: row.from_app_id && row.from_app_id > 0 ? row.from_app_id : null,
       fromInstId: row.from_inst_id && row.from_inst_id > 0 ? row.from_inst_id : null,
-      liveCluster: readLiveCluster(row.live_cluster) ?? null,
-      hostPlatform: normalizeHostPlatform(row.host_platform) ?? null,
-      isSelf: Boolean(row.is_self),
-      sentFromWeq: Boolean(row.sent_from_weq),
+      liveCluster: readLiveCluster(dicts.cluster.getStr(row.cluster_id)) ?? null,
+      hostPlatform: normalizeHostPlatform(dicts.host.getStr(row.host_id)) ?? null,
+      isSelf: (row.flags & FLAG_IS_SELF) !== 0,
+      sentFromWeq: (row.flags & FLAG_SENT_FROM_WEQ) !== 0,
       count: Number(row.count ?? 0),
     }));
   }
@@ -467,6 +684,7 @@ export class MessageDeviceSourceStore {
   dispose(): void {
     this.db?.close();
     this.db = undefined;
+    this.dicts = undefined;
   }
 }
 
@@ -488,6 +706,7 @@ export class ClientBuildOverrideStore {
     try {
       db.exec(`PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
+        PRAGMA journal_size_limit=1048576;
         CREATE TABLE IF NOT EXISTS client_build_overrides (
           sub_app_id TEXT PRIMARY KEY,
           platform TEXT NOT NULL,
