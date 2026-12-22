@@ -13,6 +13,15 @@ import {
 
 type Kind = ConversationInteraction['kind'];
 type InteractionConversation = Pick<ConversationInteraction, 'kind' | 'conv'>;
+type StoredInteractionRow = {
+  msgSeq?: bigint;
+  senderUid?: string;
+  elements: Element[];
+};
+type StoredInteractionBatch = {
+  c2c?: readonly (StoredInteractionRow & { targetUid: string })[];
+  group?: readonly (StoredInteractionRow & { targetGroupCode: string })[];
+};
 type ScanTargets = Map<Kind, Set<string>>;
 type InteractionBaseline = {
   latest: Map<string, bigint>;
@@ -48,6 +57,25 @@ export function incomingConversationInteraction(
     const [actor, target] = parsePokeDirection(element);
     if (actor && target && !self.has(actor)) return 'poke';
   }
+}
+
+function detectInteractionAction(
+  elements: Element[],
+  self: ReadonlySet<string>,
+  seq: bigint | undefined,
+  senderUid?: string,
+): ConversationInteraction['action'] | undefined {
+  return (
+    incomingConversationInteraction(elements, self) ??
+    (seq === 0n &&
+    senderUid &&
+    !self.has(senderUid) &&
+    !elements.some(
+      ({ kind }) => kind === 'grayTipPoke' || kind === 'grayTipXml' || kind === 'grayTipRevoke',
+    )
+      ? 'seqless'
+      : undefined)
+  );
 }
 
 interface InteractionState {
@@ -236,20 +264,56 @@ export class ConversationInteractionBadges {
     this.scheduleScan();
   }
 
-  observeProxyConversations(targets: readonly InteractionConversation[]): void {
-    if (this.reads.signal.aborted || !this.enabled() || !targets.length) return;
-    if (!this.watching) this.requestScan();
+  private enqueueScopedTargets(targets: readonly InteractionConversation[]): boolean {
+    let added = false;
     for (const { kind, conv } of targets) {
+      if (!conv) continue;
       let conversations = this.proxyTargets.get(kind);
       if (!conversations) {
         conversations = new Set();
         this.proxyTargets.set(kind, conversations);
       }
-      if (conversations.size < 128) conversations.add(conv);
+      if (conversations.size < 128) {
+        conversations.add(conv);
+        added = true;
+      }
     }
+    return added;
+  }
+
+  observeProxyConversations(targets: readonly InteractionConversation[]): void {
+    if (this.reads.signal.aborted || !this.enabled() || !targets.length) return;
+    if (!this.watching) this.requestScan();
+    if (!this.enqueueScopedTargets(targets)) return;
     this.targetAt ??= Date.now() + 250;
     // 代理知道目标，其他同时发生的库变化仍有固定期限校准，同时遵守全量扫描冷却上限。
     this.reconcileAt ??= Math.max(Date.now() + FULL_SCAN_MIN_INTERVAL_MS, this.nextFullScanAt ?? 0);
+    this.scheduleScan();
+  }
+
+  /**
+   * 消费数据库监听已捞出的新增消息：仅当本批消息含他人拍一拍、撤回灰条或无序号消息时，
+   * 对对应会话安排 250ms 定向扫描，绕开高频刷屏时的全量扫描冷却；普通消息零额外读库。
+   */
+  observeStoredMessages(change: StoredInteractionBatch): void {
+    if (this.reads.signal.aborted || !this.enabled()) return;
+    const targets: InteractionConversation[] = [];
+    const seen = new Set<string>();
+    const collect = (kind: Kind, conv: string, row: StoredInteractionRow) => {
+      if (!conv) return;
+      const key = `${kind}:${conv}`;
+      if (seen.has(key)) return;
+      if (!detectInteractionAction(row.elements, this.self, row.msgSeq, row.senderUid)) return;
+      seen.add(key);
+      targets.push({ kind, conv });
+    };
+    for (const row of change.c2c ?? []) collect('c2c', row.targetUid, row);
+    for (const row of change.group ?? []) collect('group', row.targetGroupCode, row);
+    if (!targets.length) return;
+    if (!this.watching) this.requestScan();
+    if (!this.baselines.size) return;
+    if (!this.enqueueScopedTargets(targets)) return;
+    this.targetAt ??= Date.now() + 250;
     this.scheduleScan();
   }
 
@@ -350,17 +414,7 @@ export class ConversationInteractionBadges {
       const old = this.baselines.get(kind);
       const idsByConversation = new Map<string, Set<string>>();
       for (const { seq, conv, msgId, sentAt, senderUid, elements } of window.tips) {
-        const action =
-          incomingConversationInteraction(elements, this.self) ??
-          (seq === 0n &&
-          senderUid &&
-          !this.self.has(senderUid) &&
-          !elements.some(
-            ({ kind }) =>
-              kind === 'grayTipPoke' || kind === 'grayTipXml' || kind === 'grayTipRevoke',
-          )
-            ? 'seqless'
-            : undefined);
+        const action = detectInteractionAction(elements, this.self, seq, senderUid);
         if (!action || !conv || !msgId || msgId === '0') continue;
         const event = { kind, conv, msgId, action };
         const id = conversationInteractionId(event);
