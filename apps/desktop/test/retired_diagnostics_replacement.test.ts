@@ -8,7 +8,10 @@ import { MONITOR_REQUEST, MONITOR_RESPONSE } from '../src/shared/performance_mon
 import type { MonitorCollector } from '@weq/service/performance';
 
 vi.mock('electron', () => ({
-  app: Object.assign(new EventEmitter(), { getAppMetrics: vi.fn(() => []) }),
+  app: Object.assign(new EventEmitter(), {
+    getAppMetrics: vi.fn(() => []),
+    getGPUFeatureStatus: vi.fn(() => ({})),
+  }),
   BrowserWindow: { fromWebContents: vi.fn() },
   ipcMain: new EventEmitter(),
   ipcRenderer: Object.assign(new EventEmitter(), { send: vi.fn() }),
@@ -200,6 +203,30 @@ describe('旧诊断退役后的正式采样契约', () => {
     expect(ipcMain.listenerCount(MONITOR_RESPONSE)).toBe(0);
     expect(app.listenerCount('render-process-gone')).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('仅完整采样记录宿主图形状态，主窗口不可用时也只保留合成与光栅化', async () => {
+    const f = mainFixture();
+    vi.mocked(webContents.getAllWebContents).mockReturnValue([]);
+    const [metric] = app.getAppMetrics();
+    vi.mocked(app.getAppMetrics).mockReturnValue([
+      { ...metric!, pid: process.pid, type: 'Browser' },
+    ]);
+    const gpu = vi.mocked(app.getGPUFeatureStatus);
+    await f.collector.collect(false);
+    expect(gpu).not.toHaveBeenCalled();
+    gpu.mockReturnValueOnce({
+      gpu_compositing: 'disabled_software',
+      rasterization: 'unavailable_software',
+      webgl: 'enabled',
+    } as Electron.GPUFeatureStatus);
+    const sample = await f.collector.collect(true);
+    expect(sample.unavailable).toContain('renderer');
+    expect(sample.processes[0]?.details?.graphics).toEqual({
+      compositing: 'disabled_software',
+      rasterization: 'unavailable_software',
+    });
+    expect((await f.collector.collect(true)).processes[0]?.details).not.toHaveProperty('graphics');
   });
 
   it('区分辅助窗口和 Chromium 服务，进程共用时仍只保留一笔内存记录', async () => {

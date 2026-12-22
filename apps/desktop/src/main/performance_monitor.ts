@@ -22,6 +22,12 @@ function windowState(contents: Electron.WebContents) {
   return window.isFocused() ? 'focused' : 'visible';
 }
 
+// 直接读取宿主已有的图形状态，主窗口超时或没有独立 GPU 进程时也能记录。
+function graphicsDetails() {
+  const { gpu_compositing: compositing, rasterization } = app.getGPUFeatureStatus();
+  return compositing || rasterization ? { graphics: { compositing, rasterization } } : {};
+}
+
 export function createDesktopCollector(
   mainId: () => number | undefined,
   extra: () => Record<string, unknown>,
@@ -135,6 +141,7 @@ export function createDesktopCollector(
             detailed || (own && startupWork)
               ? {
                   ...own?.details,
+                  ...(detailed && metric.pid === process.pid ? graphicsDetails() : {}),
                   ...(own && startupWork ? { startupWork } : {}),
                   ...(detailed
                     ? {

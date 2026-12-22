@@ -9,6 +9,9 @@ const fieldLabels: Record<string, string> = {
   ...metricLabels,
   resources: '资源缓存',
   renderer: '渲染资源',
+  graphics: '图形加速',
+  compositing: '画面合成',
+  rasterization: '光栅化',
   rendererTimeout: '主窗口采样超时',
   detailed: '请求页面详情',
   windowAtRequest: '请求时窗口状态',
@@ -109,7 +112,22 @@ const windowStates = {
   destroyed: '已销毁',
   unavailable: '不可用',
 };
+const graphicsStates = {
+  disabled_software: '软件处理（硬件加速已关闭）',
+  unavailable_software: '软件处理（硬件加速不可用）',
+  disabled_off: '已关闭',
+  disabled_off_ok: '已关闭',
+  unavailable_off: '不可用',
+  unavailable_off_ok: '不可用',
+  enabled_readback: '硬件加速（性能受限）',
+  enabled_force: '所有页面使用硬件加速',
+  enabled: '硬件加速',
+  enabled_on: '已开启',
+  enabled_force_on: '强制开启',
+};
 const detailLabels: Record<string, Record<string, string>> = {
+  compositing: graphicsStates,
+  rasterization: graphicsStates,
   windowAtRequest: windowStates,
   windowAtTimeout: windowStates,
   workload: { latency: '普通读取', bulk: '批量读取', write: '写入' },
