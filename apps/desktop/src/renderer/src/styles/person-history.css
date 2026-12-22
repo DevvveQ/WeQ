@@ -545,8 +545,30 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   font-size: 12px;
 }
 
-.weq-history-meta.is-device {
-  padding-inline-start: 22px;
+.weq-modal.weq-history-jumps {
+  padding: 5px;
+}
+.weq-history-jumps button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.weq-history-jumps button span {
+  color: var(--weq-fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.weq-history-jumps button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 9%, transparent);
 }
 
 .weq-history-range {
@@ -580,11 +602,6 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 .weq-history-date-link:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
-}
-
-.weq-history-inferred {
-  font-size: 11px;
-  color: var(--weq-fg-muted);
 }
 
 .weq-history-expand {

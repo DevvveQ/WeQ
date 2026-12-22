@@ -642,3 +642,27 @@ it('三台并存后，新版本只与一台交替时无法确定另外两台中�
     { value: '未识别设备', count: 1, children: [{ value: 'D' }] },
   ]);
 });
+
+it('只有桌面平台的消息不另算一台电脑，官方渠道只在名称中显示一次', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: [
+        row(1, { platform: 'macOS QQ', icon: 'macos', version: '版本未知' }),
+        row(2, { platform: 'macOS QQ · 官方', icon: 'macos', channel: '官方', version: '7.0.6' }),
+      ],
+    },
+  ]);
+  const data = await db.call('summary', t, false);
+  expect(data.rows).toMatchObject([
+    {
+      value: 'macOS',
+      count: 2,
+      children: [
+        { value: '电脑 · 官方', count: 1, detail: '', children: [{ value: '7.0.6' }] },
+        { value: '未识别设备', count: 1 },
+      ],
+    },
+  ]);
+});

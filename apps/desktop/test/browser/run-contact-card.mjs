@@ -452,11 +452,27 @@ try {
     assert.equal(await latest.count(), 0);
     const date = tree.getByRole('button', { name: /^小米手机 1，首次/ });
     assert.equal(await date.getAttribute('aria-expanded'), 'false');
+    const tooltip = page.locator('#weq-hover-tooltip');
+    await date.hover();
+    await tooltip.waitFor({ timeout: 5000 });
+    assert.match(await tooltip.textContent(), /首次 .*末次/);
+    const before = await latest.count();
+    const device = tree.getByText('小米手机 2', { exact: true });
+    const position = await device.boundingBox();
     await date.click();
-    await tree.getByRole('button', { name: '首次 02:44:05' }).waitFor();
-    await tree.getByRole('button', { name: '末次 03:04:05' }).waitFor();
-    await date.click();
-    assert.equal(await tree.locator('.weq-history-date-link').count(), 0);
+    await tooltip.waitFor({ state: 'hidden' });
+    const jumps = page.getByRole('dialog', { name: /^小米手机 1，首次/ });
+    await jumps.getByRole('button', { name: /定位首次消息.*02:44:05/ }).waitFor();
+    await jumps.getByRole('button', { name: /定位末次消息.*03:04:05/ }).waitFor();
+    assert.deepEqual(await device.boundingBox(), position);
+    assert.equal(await latest.count(), before);
+    await page.keyboard.press('Escape');
+    await jumps.waitFor({ state: 'detached' });
+    await date.press('Enter');
+    await jumps.waitFor();
+    await page.keyboard.press('Escape');
+    await jumps.waitFor({ state: 'detached' });
+    assert.equal(await tree.locator('.weq-history-meta').count(), 0);
     await tree.getByText('Android', { exact: true }).click();
     await page.waitForFunction(
       () =>
@@ -469,6 +485,7 @@ try {
         window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
           ?.input.filter.field === 'device',
     );
+    assert.equal(await tree.locator('.weq-history-date-link').count(), 0);
     await tree.getByRole('button', { name: '展开小米手机 1的版本' }).click();
     await latest.waitFor();
     await tree.getByRole('button', { name: '收起Android的设备' }).click();

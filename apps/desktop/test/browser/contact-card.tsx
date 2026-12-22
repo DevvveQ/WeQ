@@ -1,3 +1,4 @@
+import { HoverTooltip } from '../../src/renderer/src/components/HoverTooltip';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -276,6 +277,9 @@ function Fixture() {
           }}
         >
           <DialogHost />
+          {view === 'card' && new URLSearchParams(location.search).has('person-history') ? (
+            <HoverTooltip />
+          ) : null}
           <RelationshipDirectoryContext.Provider
             value={{
               selfUin: qa.account,

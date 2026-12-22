@@ -50,7 +50,8 @@ export function buildDeviceTree(
       const base = source.replace(/^\S+ /, '').split(' · ')[0]!;
       const product = base.endsWith('TIM') ? 'TIM' : base.endsWith('QQ HD') ? 'QQ HD' : '';
       if (platform === 'iOS' && form && !product) label = form === 'pad' ? 'iPad' : 'iPhone';
-      else if (['Windows', 'macOS', 'Linux'].includes(platform)) label = product || '电脑';
+      else if (['Windows', 'macOS', 'Linux'].includes(platform))
+        label = product || (channel || (a.version && a.version !== '版本未知') ? '电脑' : unknown);
       else label = form || product ? base : unknown;
       if (channel && label !== unknown && !label.startsWith(channel)) label += ` · ${channel}`;
     }
@@ -127,7 +128,7 @@ export function buildDeviceTree(
         node.form = rows.find((r) => r.form)?.form;
       }
       node.detail = [
-        node.channel && `安装包渠道为${node.channel}`,
+        node.channel && !label.includes(' · ') && '品牌来自安装包渠道，无法确认硬件品牌',
         split && '24 小时内版本来回切换，按并存客户端分组，可能包含应用分身',
         label === unknown && '无法判断这些消息来自哪台设备',
       ]

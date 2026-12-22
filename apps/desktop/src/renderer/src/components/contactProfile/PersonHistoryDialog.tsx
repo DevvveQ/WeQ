@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import { Check, ChevronDown, ChevronRight, ListTodo, Search, X } from 'lucide-react';
-import { formatDate, formatDateTime, formatClock } from '@weq/time';
+import { formatDate, formatDateTime } from '@weq/time';
 import type { CalendarTarget } from '@weq/service/conversation-calendar';
 import type {
   HistoryFilter,
@@ -572,22 +572,6 @@ function Stat(props: StatProps) {
   const id = JSON.stringify(filter);
   const open = folds[id] ?? field === 'platform';
   const active = selected && matches(row, selected);
-  const [showDates, setShowDates] = useState<boolean>();
-  const [dateFocused, setDateFocused] = useState(false);
-  const dateDetails = !name && (showDates ?? (active || dateFocused));
-  const from = formatDate(row.first.time * 1000);
-  const to = formatDate(row.last.time * 1000);
-  const year = formatDate(Date.now()).slice(0, 4);
-  const short = (date: string) => date.slice(date.startsWith(year) ? 5 : 2).replaceAll('-', '/');
-  const range =
-    from === to
-      ? short(from)
-      : short(from) +
-        '–' +
-        (from.slice(0, 4) === to.slice(0, 4) ? to.slice(5).replace('-', '/') : short(to));
-  const first = formatDateTime(row.first.time * 1000, 'second');
-  const last = formatDateTime(row.last.time * 1000, 'second');
-  const timeLabel = row.count === 1 ? `出现于 ${first}` : `首次 ${first}，末次 ${last}`;
   const inference =
     row.inferred && row.icon !== 'unknown'
       ? row.inferred === row.count
@@ -596,12 +580,7 @@ function Stat(props: StatProps) {
       : '';
   const expandable = name ? row.count > 1 : !!row.children?.length;
   return (
-    <li
-      className={`weq-history-item${child ? ' is-child' : ''}`}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setDateFocused(false);
-      }}
-    >
+    <li className={`weq-history-item${child ? ' is-child' : ''}`}>
       <div className={`weq-history-line${!name && field !== 'version' ? ' is-branch' : ''}`}>
         {!name && expandable ? (
           <button
@@ -619,11 +598,11 @@ function Stat(props: StatProps) {
             type="button"
             className={`weq-history-stat${child ? ' is-child' : ''}`}
             aria-pressed={!!active}
-            title={name ? undefined : [row.detail, inference, timeLabel].filter(Boolean).join('。')}
-            onClick={() => {
-              setShowDates(undefined);
-              select(filter);
-            }}
+            title={
+              [row.detail, row.inferred < row.count && inference].filter(Boolean).join('。') ||
+              undefined
+            }
+            onClick={() => select(filter)}
           >
             {row.icon ? (
               <MessageDeviceIcon
@@ -647,33 +626,13 @@ function Stat(props: StatProps) {
             </span>
             {name ? <ChevronRight size={14} aria-hidden /> : null}
           </button>
-          {!name ? (
-            <button
-              type="button"
-              className="weq-history-compact-date"
-              onFocus={(e) => {
-                setDateFocused(e.currentTarget.matches(':focus-visible'));
-              }}
-              data-time-detail
-              data-hover-delay="0"
-              aria-label={`${value}，${timeLabel}`}
-              aria-expanded={!!dateDetails}
-              title={timeLabel}
-              onClick={() => setShowDates(!dateDetails)}
-            >
-              {range}
-            </button>
-          ) : null}
+          {!name ? <DeviceDates row={row} jump={jump} /> : null}
         </div>
       </div>
-      {name || dateDetails ? (
-        <div className={`weq-history-meta${!name && field !== 'version' ? ' is-device' : ''}`}>
-          <Dates row={row} jump={jump} compact={!name} />
-          {inference && row.inferred < row.count ? (
-            <span className="weq-history-inferred">{inference}</span>
-          ) : null}
-          {row.detail ? <span className="weq-history-inferred">{row.detail}</span> : null}
-          {name && expandable ? (
+      {name ? (
+        <div className="weq-history-meta">
+          <Dates row={row} jump={jump} />
+          {expandable ? (
             <button
               type="button"
               className="weq-history-expand"
@@ -709,29 +668,72 @@ function Stat(props: StatProps) {
   );
 }
 
-function Dates({
-  row,
-  jump,
-  compact,
-}: {
-  row: HistoryStat;
-  jump: (p: HistoryPoint) => void;
-  compact?: boolean;
-}) {
-  const same = formatDate(row.first.time * 1000) === formatDate(row.last.time * 1000);
+type DateProps = { row: HistoryStat; jump: (point: HistoryPoint) => void };
+
+function DeviceDates({ row, jump }: DateProps) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const id = useId();
+  const from = formatDate(row.first.time * 1000);
+  const to = formatDate(row.last.time * 1000);
+  const year = formatDate(Date.now()).slice(0, 4);
+  const short = (date: string) => date.slice(date.startsWith(year) ? 5 : 2).replaceAll('-', '/');
+  const range =
+    from === to
+      ? short(from)
+      : short(from) +
+        '–' +
+        (from.slice(0, 4) === to.slice(0, 4) ? to.slice(5).replace('-', '/') : short(to));
+  const first = formatDateTime(row.first.time * 1000, 'second');
+  const last = formatDateTime(row.last.time * 1000, 'second');
+  const timeLabel = row.count === 1 ? `出现于 ${first}` : `首次 ${first}，末次 ${last}`;
+  return (
+    <>
+      <button
+        type="button"
+        className="weq-history-compact-date"
+        id={id}
+        data-hover-delay="0"
+        aria-label={`${row.value}，${timeLabel}`}
+        aria-haspopup={row.count > 1 ? 'dialog' : undefined}
+        aria-expanded={row.count > 1 ? !!anchor : undefined}
+        title={anchor ? undefined : timeLabel}
+        onClick={(e) => (row.count === 1 ? jump(row.first) : setAnchor(e.currentTarget))}
+      >
+        {range}
+      </button>
+      {anchor ? (
+        <Modal
+          presentation="popover"
+          anchor={anchor}
+          anchorPlacement="below"
+          className="weq-history-jumps"
+          width={240}
+          labelledBy={id}
+          onClose={() => setAnchor(null)}
+        >
+          <div data-privacy-sensitive>
+            <button type="button" data-weq-autofocus onClick={() => jump(row.first)}>
+              定位首次消息<span>{first}</span>
+            </button>
+            <button type="button" onClick={() => jump(row.last)}>
+              定位末次消息<span>{last}</span>
+            </button>
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+function Dates({ row, jump }: DateProps) {
   const date = (p: HistoryPoint, label: string) => (
     <button
       className="weq-history-date-link"
       type="button"
-      title={`定位到${label}的消息 · ${formatDateTime(p.time * 1000, 'second')}`}
+      title={`定位到${label}的消息`}
       onClick={() => jump(p)}
     >
-      {label}{' '}
-      {compact
-        ? same
-          ? formatClock(p.time * 1000)
-          : formatDateTime(p.time * 1000, 'second')
-        : formatDate(p.time * 1000)}
+      {label} {formatDate(p.time * 1000)}
     </button>
   );
   return (
