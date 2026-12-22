@@ -444,7 +444,7 @@ describe('统一当前任务', () => {
           startedAt: 1,
           updatedAt: 2,
         },
-        { opened, choosing },
+        { opened, dismiss: choosing },
       );
       expect(await action?.run()).toBe(false);
       expect(opened).toHaveBeenCalledTimes(Number(count === 1));
@@ -670,6 +670,41 @@ describe('统一当前任务', () => {
       }
     } finally {
       unsubscribe();
+    }
+  });
+  it('历史扫描结果携带联系人、页签和所选群，不从任务名称猜测目标', () => {
+    const task: BackgroundTask = {
+      id: 'history-task',
+      kind: 'person-history',
+      name: '扫描聊天记录',
+      status: 'completed',
+      actions: [],
+      startedAt: 1,
+      updatedAt: 2,
+      personHistory: {
+        uid: 'u_fixture',
+        name: '合成联系人',
+        tab: 'devices',
+        scope: 'current',
+        groupCode: '333',
+      },
+    };
+    expect(backgroundTaskNavigation(task)).toBeNull();
+    const opened = vi.fn();
+    const dismiss = vi.fn();
+    window.addEventListener('weq:open-person-history', opened);
+    try {
+      backgroundTaskNavigation(
+        {
+          ...task,
+          scope: { uin: '12345', configId: 'fixture-source' },
+        },
+        { dismiss },
+      )?.run();
+      expect(dismiss).toHaveBeenCalledOnce();
+      expect(opened).toHaveBeenCalledWith(expect.objectContaining({ detail: task.personHistory }));
+    } finally {
+      window.removeEventListener('weq:open-person-history', opened);
     }
   });
   it('体检跳转只对带明确目标和账号的桌面任务显示，不按名称猜测', () => {

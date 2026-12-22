@@ -5,6 +5,7 @@ import { procedure, router } from '../trpc';
 import { hideAnalysisReportTask, restoreAnalysisReportTasks } from './analysis_reports';
 import { getAppContext } from '../../context/app_context';
 import { removeCalendarTask, restoreCalendarTasks } from './conversation_calendar';
+import { restoreHistoryTask } from '../../person_history_tasks';
 import { getUpdateActions } from '../../update/state';
 import { watchTaskPage } from '../../task_page';
 import { forgetEnhancementTask } from '../../enhancements/tasks';
@@ -30,6 +31,7 @@ export const backgroundTasksRouter = router({
     if (input?.configId) {
       restoreRecordedTasks(input, {
         retryClone: retryRecordedClone,
+        restoreHistory: restoreHistoryTask,
         retryContacts: retryGroupMemberOrderTask,
         retryShare: retryQzoneShare,
         retryCleanup: retryResourceCleanup,

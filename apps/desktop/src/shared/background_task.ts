@@ -1,9 +1,11 @@
+import type { HistoryTarget } from './person_history';
 import type { GroupMemberSort, GroupMemberSortView } from './group_member_order';
 import type { TaskDisplay } from '@weq/service/task-display';
 
 export type BackgroundTaskKind =
   | 'analysis'
   | 'calendar'
+  | 'person-history'
   | 'clone'
   | 'contacts'
   | 'model'
@@ -73,6 +75,7 @@ export interface BackgroundTask {
     msgId: string;
     seq?: string;
   };
+  personHistory?: HistoryTarget;
   groupMemberOrder?: { groupCode: string; sort: GroupMemberSort } & GroupMemberSortView;
   clonePersonaId?: string;
   actions: { id: string; label: string }[];
@@ -96,6 +99,7 @@ export function backgroundTaskDisplay(
   const action = {
     analysis: '生成分析',
     calendar: '统计会话日历',
+    'person-history': '扫描聊天记录',
     clone: '创建好友克隆',
     contacts: '更新联系人信息',
     model: task.destination === 'enhancement-packs' ? '准备增强包' : '下载模型',
@@ -183,6 +187,7 @@ export class BackgroundTaskRegistry {
       | 'groupAlbum'
       | 'messageTarget'
       | 'groupMemberOrder'
+      | 'personHistory'
     > &
       TaskPatch,
   ) {

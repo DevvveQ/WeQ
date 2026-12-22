@@ -1184,7 +1184,7 @@ export function CurrentTaskList({
         acknowledgeResult(management.get(taskRef.id));
         resultNavigation?.dismiss();
       },
-      choosing: () => resultNavigation?.dismiss(),
+      dismiss: () => resultNavigation?.dismiss(),
     });
     let resultAction: LongTaskItem['resultAction'];
     if (
@@ -1200,6 +1200,7 @@ export function CurrentTaskList({
         navigation &&
         (task.messageTarget ||
           task.groupMemberOrder ||
+          task.personHistory ||
           task.destination === 'intent-model-resources')
       )
         resultAction = navigation;
@@ -1269,6 +1270,7 @@ export function CurrentTaskList({
       note: display.context,
       metrics:
         task.kind === 'forward' ||
+        task.kind === 'person-history' ||
         task.kind === 'album-upload' ||
         task.destination === 'intent-model-resources' ||
         (task.kind === 'contacts' && task.status !== 'failed')

@@ -1,5 +1,6 @@
 import {
   CalendarDays,
+  History,
   BarChart3,
   ArchiveRestore,
   Database,
@@ -19,6 +20,7 @@ import '../../styles/long-tasks.css';
 export const BACKGROUND_TASK_LABELS = {
   analysis: '分析报告',
   calendar: '会话日历',
+  'person-history': '聊天记录',
   clone: '好友克隆',
   contacts: '好友/群信息缓存',
   model: '模型下载',
@@ -36,6 +38,7 @@ export const BACKGROUND_TASK_LABELS = {
 export const BACKGROUND_TASK_ICONS = {
   analysis: BarChart3,
   calendar: CalendarDays,
+  'person-history': History,
   clone: Users,
   contacts: Users,
   model: Download,
