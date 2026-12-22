@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { encode, message, GetContactOnlineStatus, GetUserStep } from '@weqbot/protocol';
 import { OnlineStatusService } from '../src/account/online_status';
 
 it.each([
@@ -191,4 +192,203 @@ it('好友缺失正文时合并同一在线查询，接受省略 faceType 的回
   ]);
   expect(sendOidbPacket).toHaveBeenCalledTimes(1);
   for (const row of rows) expect(row?.displayStatus).toBe('在线 - new');
+});
+
+const WEATHER_DETAILS = message([
+  { name: 'condition', tag: 1, type: 'string' },
+  { name: 'conditionCode', tag: 2, type: 'string' },
+  { name: 'regionCode', tag: 3, type: 'uint32' },
+  { name: 'observedAt', tag: 4, type: 'uint32' },
+  { name: 'city', tag: 5, type: 'string' },
+  { name: 'district', tag: 6, type: 'string' },
+  { name: 'temperature', tag: 7, type: 'string' },
+  { name: 'tip', tag: 9, type: 'string' },
+]);
+
+it('库内天气与电量详情进入展示文案并保留解析字段', async () => {
+  const statuses = {
+    u_weather: {
+      uid: 'u_weather',
+      uin: '10001',
+      type: 10,
+      subType: 1030,
+      statusName: '',
+      weather: {
+        condition: '霾',
+        conditionCode: '208',
+        regionCode: 510781,
+        observedAt: 1797954228,
+        city: '绵阳',
+        district: '江油',
+        temperature: 2,
+        tip: '明天天空晴朗光线足，天凉秋裤要加身。',
+      },
+    },
+    u_battery: {
+      uid: 'u_battery',
+      uin: '10002',
+      type: 10,
+      subType: 1000,
+      statusName: '',
+      battery: { percent: 40, charging: false },
+    },
+  };
+  const service = new OnlineStatusService({
+    misc: { getUserOnlineStatus: async (uid) => statuses[uid as keyof typeof statuses] ?? null },
+  });
+  await expect(service.getOnlineStatus('u_weather')).resolves.toMatchObject({
+    subTypeName: '今日天气',
+    statusDetail: '今日天气 · 霾 · 绵阳 · 江油 · 2°C',
+    displayStatus: '在线 - 今日天气 · 霾 · 绵阳 · 江油 · 2°C',
+    weather: {
+      condition: '霾',
+      city: '绵阳',
+      district: '江油',
+      temperature: 2,
+      tip: '明天天空晴朗光线足，天凉秋裤要加身。',
+    },
+  });
+  await expect(service.getOnlineStatus('u_battery')).resolves.toMatchObject({
+    subTypeName: '我的电量',
+    statusDetail: '我的电量 40%',
+    displayStatus: '在线 - 我的电量 40%',
+    battery: { percent: 40, charging: false },
+  });
+});
+
+it('协议读回的天气与电量详情也能解析并覆盖本地缓存', async () => {
+  const details = encode(WEATHER_DETAILS, {
+    condition: '霾',
+    conditionCode: '208',
+    regionCode: 510781,
+    observedAt: 1797954228,
+    city: '绵阳',
+    district: '江油',
+    temperature: '2',
+    tip: '明天天空晴朗光线足，天凉秋裤要加身。',
+  });
+  const weatherReply = encode(GetContactOnlineStatus.respSchema, {
+    uid: 'u_self',
+    status: 11,
+    extStatus: 1030,
+    details,
+    effectiveStatus: 11,
+  });
+  const weatherService = new OnlineStatusService(
+    {
+      misc: {
+        getUserOnlineStatus: async (uid) => ({
+          uid,
+          uin: '10001',
+          type: 10,
+          subType: 1018,
+          statusName: '',
+        }),
+      },
+    },
+    {
+      nt: { sendOidbPacket: vi.fn(async () => Buffer.from(weatherReply)), sendPacket: vi.fn() },
+      resolvePid: () => 1,
+    },
+    { uid: 'u_self', uin: '10001', isOnline: () => true },
+  );
+  expect(await weatherService.confirmSelfStatus({ status: 10, extStatus: 1030 })).toBe(true);
+  await expect(weatherService.getOnlineStatus('u_self')).resolves.toMatchObject({
+    displayStatus: '在线 - 今日天气 · 霾 · 绵阳 · 江油 · 2°C',
+    weather: { condition: '霾', city: '绵阳', district: '江油', temperature: 2 },
+  });
+
+  const batteryReply = encode(GetContactOnlineStatus.respSchema, {
+    uid: 'u_self',
+    status: 11,
+    extStatus: 1000,
+    batteryStatus: 0x80 | 40,
+    effectiveStatus: 11,
+  });
+  const batteryService = new OnlineStatusService(
+    {
+      misc: {
+        getUserOnlineStatus: async (uid) => ({
+          uid,
+          uin: '10001',
+          type: 10,
+          subType: 1018,
+          statusName: '',
+        }),
+      },
+    },
+    {
+      nt: { sendOidbPacket: vi.fn(async () => Buffer.from(batteryReply)), sendPacket: vi.fn() },
+      resolvePid: () => 1,
+    },
+    { uid: 'u_self', uin: '10001', isOnline: () => true },
+  );
+  expect(await batteryService.confirmSelfStatus({ status: 10, extStatus: 1000 })).toBe(true);
+  await expect(batteryService.getOnlineStatus('u_self')).resolves.toMatchObject({
+    displayStatus: '在线 - 我的电量 40%（充电中）',
+    battery: { percent: 40, charging: true },
+  });
+});
+
+it('仅协议读回的今日步数补查步数，数据库缓存的今日步数不补查', async () => {
+  const stepReply = encode(GetUserStep.respSchema, {
+    info: { uin: 10001, steps: 12927, wording: '日行万里12927步' },
+  });
+  const sendPacket = vi.fn(async () => stepReply);
+  const protocolReply = encode(GetContactOnlineStatus.respSchema, {
+    uid: 'u_self',
+    status: 11,
+    extStatus: 2017,
+    effectiveStatus: 11,
+  });
+  const protocolService = new OnlineStatusService(
+    {
+      misc: {
+        getUserOnlineStatus: async (uid) => ({
+          uid,
+          uin: '10001',
+          type: 10,
+          subType: 1018,
+          statusName: '',
+        }),
+      },
+    },
+    {
+      nt: { sendOidbPacket: vi.fn(async () => Buffer.from(protocolReply)), sendPacket },
+      resolvePid: () => 1,
+    },
+    { uid: 'u_self', uin: '10001', isOnline: () => true },
+  );
+  expect(await protocolService.confirmSelfStatus({ status: 10, extStatus: 2017 })).toBe(true);
+  await expect(protocolService.getOnlineStatus('u_self')).resolves.toMatchObject({
+    displayStatus: '在线 - 日行万里12927步',
+    statusDetail: '日行万里12927步',
+    steps: { count: 12927, wording: '日行万里12927步' },
+  });
+  expect(sendPacket).toHaveBeenCalledTimes(1);
+  expect(sendPacket.mock.calls[0]?.[1]).toBe(GetUserStep.cmd);
+
+  const dbSendPacket = vi.fn(async () => stepReply);
+  const dbService = new OnlineStatusService(
+    {
+      misc: {
+        getUserOnlineStatus: async (uid) => ({
+          uid,
+          uin: '10001',
+          type: 10,
+          subType: 2017,
+          statusName: '',
+        }),
+      },
+    },
+    {
+      nt: { sendOidbPacket: vi.fn(), sendPacket: dbSendPacket },
+      resolvePid: () => 1,
+    },
+    { uid: 'u_self', uin: '10001', isOnline: () => true },
+  );
+  const local = await dbService.getOnlineStatus('u_self');
+  expect(dbSendPacket).not.toHaveBeenCalled();
+  expect(local).toMatchObject({ subTypeName: '今日步数', displayStatus: '在线 - 今日步数' });
+  expect(local?.steps).toBeUndefined();
 });

@@ -7,10 +7,13 @@ import type { OnlineStatusData } from '@weq/db';
 import type { NtHelperBinding } from '@weq/native';
 import type { Platform } from '@weq/platform';
 import {
+  BATTERY_STATUS,
   GetContactOnlineStatus,
   GetUserOnlineStatus,
+  GetUserStep,
   SetDiyOnlineStatus,
   SetOnlineStatus,
+  WEATHER_STATUS,
   type SetOnlineStatusParams,
   type UserOnlineStatus,
 } from '@weqbot/protocol';
@@ -56,8 +59,32 @@ export interface FormattedOnlineStatus {
   subTypeName: string;
   /** 扩展状态图标文件名（`weq-asset://onlinestatus/<file>`）；无图标时省略。 */
   subTypeIcon?: string;
+  /** 含天气 / 电量 / 步数详情的扩展状态文案；普通扩展或自定义状态省略。 */
+  statusDetail?: string;
   displayStatus: string; // The combination for UI
   customStatus?: { faceId: number; text: string; faceType: number };
+  weather?: NonNullable<OnlineStatusData['weather']>;
+  battery?: NonNullable<OnlineStatusData['battery']>;
+  steps?: { count: number; wording: string };
+}
+
+const STEPS_STATUS = 2017;
+
+type OnlineStatusSource = 'database' | 'protocol';
+type OnlineStatusRecord = OnlineStatusData & { source: OnlineStatusSource };
+
+function formatWeather(weather: NonNullable<OnlineStatusData['weather']>): string {
+  const parts: string[] = [];
+  const condition = weather.condition.trim();
+  if (condition) parts.push(condition);
+  const location = [weather.city.trim(), weather.district.trim()].filter(Boolean).join(' · ');
+  if (location) parts.push(location);
+  if (Number.isFinite(weather.temperature)) parts.push(`${weather.temperature}°C`);
+  return parts.join(' · ');
+}
+
+function formatBattery(battery: NonNullable<OnlineStatusData['battery']>): string {
+  return `${battery.percent}%${battery.charging ? '（充电中）' : ''}`;
 }
 
 function statusKey(status: OnlineStatusData | null): string {
@@ -119,7 +146,7 @@ export class OnlineStatusService {
     return result;
   }
 
-  private confirmedSelf?: { pid: number; status: OnlineStatusData; previousLocal: string };
+  private confirmedSelf?: { pid: number; status: OnlineStatusRecord; previousLocal: string };
   private readbackRevision = 0;
 
   constructor(
@@ -177,9 +204,10 @@ export class OnlineStatusService {
    */
   async getOnlineStatus(uid: string): Promise<FormattedOnlineStatus | null> {
     const self = uid === this.selfPresence?.uid ? this.selfPresence : undefined;
-    let raw: OnlineStatusData | null;
+    let raw: OnlineStatusRecord | null;
     try {
-      raw = await this.session.misc.getUserOnlineStatus(uid);
+      const local = await this.session.misc.getUserOnlineStatus(uid);
+      raw = local ? { ...local, source: 'database' } : null;
     } catch (error) {
       if (!self || !this.confirmedSelf || this.onlinePid() !== this.confirmedSelf.pid) throw error;
       raw = null;
@@ -242,7 +270,31 @@ export class OnlineStatusService {
           text,
         };
     }
-    const detail = subTypeName || customStatus?.text;
+    let statusDetail: string | undefined;
+    let weather: FormattedOnlineStatus['weather'];
+    let battery: FormattedOnlineStatus['battery'];
+    let steps: FormattedOnlineStatus['steps'];
+    if (raw.type === OnlineType.ONLINE && raw.subType === WEATHER_STATUS && raw.weather) {
+      weather = raw.weather;
+      const text = formatWeather(weather);
+      if (text) statusDetail = subTypeName ? `${subTypeName} · ${text}` : text;
+    } else if (raw.type === OnlineType.ONLINE && raw.subType === BATTERY_STATUS && raw.battery) {
+      battery = raw.battery;
+      statusDetail = subTypeName
+        ? `${subTypeName} ${formatBattery(battery)}`
+        : formatBattery(battery);
+    } else if (
+      raw.type === OnlineType.ONLINE &&
+      raw.subType === STEPS_STATUS &&
+      raw.source === 'protocol'
+    ) {
+      // 仅协议读回的今日步数补查步数；数据库缓存的今日步数保持本地结果，不再发包。
+      steps = await this.fetchSteps(raw.uin);
+      if (steps)
+        statusDetail =
+          steps.wording || (subTypeName ? `${subTypeName} ${steps.count}步` : `${steps.count}步`);
+    }
+    const detail = statusDetail || subTypeName || customStatus?.text;
     const displayStatus = detail
       ? `${typeName} - ${detail}`
       : isCustom
@@ -257,8 +309,12 @@ export class OnlineStatusService {
       subType: raw.subType,
       subTypeName,
       ...(subTypeIcon ? { subTypeIcon } : {}),
+      ...(statusDetail ? { statusDetail } : {}),
       displayStatus,
       customStatus,
+      ...(weather ? { weather } : {}),
+      ...(battery ? { battery } : {}),
+      ...(steps ? { steps } : {}),
     };
   }
 
@@ -267,6 +323,20 @@ export class OnlineStatusService {
   private onlinePid(): number | undefined {
     try {
       return this.online?.resolvePid();
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async fetchSteps(uin: string): Promise<{ count: number; wording: string } | undefined> {
+    if (!this.online || !/^[1-9]\d{0,19}$/.test(uin)) return undefined;
+    const pid = this.online.resolvePid();
+    try {
+      const result = await GetUserStep.invoke(this.online.nt, pid, { uin });
+      if (this.onlinePid() !== pid || result.uin !== uin) return undefined;
+      const wording = result.wording.trim();
+      if (!wording && result.steps <= 0) return undefined;
+      return { count: result.steps, wording: wording || `${result.steps}步` };
     } catch {
       return undefined;
     }
@@ -290,13 +360,16 @@ export class OnlineStatusService {
 
     const observed = await GetContactOnlineStatus.invoke(this.online.nt, pid, self.uid);
     if (!current() || observed?.uid !== self.uid) return false;
-    const status: OnlineStatusData = {
+    const status: OnlineStatusRecord = {
       uid: self.uid,
       uin: self.uin,
       type: observed.status,
       subType: observed.extStatus,
       statusName: '',
       customStatus: observed.customStatus,
+      ...(observed.weather ? { weather: observed.weather } : {}),
+      ...(observed.battery ? { battery: observed.battery } : {}),
+      source: 'protocol',
     };
     if (!matchesStatus(status, expected)) return false;
 

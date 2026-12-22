@@ -72,6 +72,7 @@ export type OnlineStatusInfo = {
   subType: number;
   subTypeName: string;
   subTypeIcon?: string;
+  statusDetail?: string;
   displayStatus: string;
   customStatus?: { faceId: number; text: string; faceType: number };
 };

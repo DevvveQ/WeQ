@@ -27,7 +27,7 @@ export type {
 } from './profile_info';
 
 export { MiscDb } from './misc';
-export type { OnlineStatusData } from './misc';
+export type { OnlineStatusData, OnlineStatusWeather, OnlineStatusBattery } from './misc';
 
 export { BotProfileDb } from './bot_profile';
 export type {
