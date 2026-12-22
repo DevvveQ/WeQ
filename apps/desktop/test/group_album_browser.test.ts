@@ -404,17 +404,23 @@ it('连续预览只挂载当前媒体操作和公共保存，视频传本体而�
   expect(document.querySelectorAll('[aria-label="媒体评论"]')).toHaveLength(1);
   await act(async () => button('保存图片').click());
   expect(state.save.mock.calls[0]![0]).toMatchObject({
-    source: { url: albumMediaUrl('https://example.invalid/photo-a.jpg'), name: 'photo-a.jpg' },
+    source: {
+      url: albumMediaUrl('https://example.invalid/photo-a.jpg', 'image'),
+      name: 'photo-a.jpg',
+    },
     savePolicy: { mode: 'before', directory: '/fixture/export' },
   });
   await act(async () => button('下一项媒体').click());
   expect(document.querySelector('.weq-lightbox-stage video')?.getAttribute('src')).toBe(
-    interactiveMediaUrl(albumMediaUrl('https://example.invalid/video-b.mp4')),
+    interactiveMediaUrl(albumMediaUrl('https://example.invalid/video-b.mp4', 'video')),
   );
   expect(button('下一项媒体').disabled).toBe(true);
   await act(async () => button('保存视频').click());
   expect(state.save.mock.calls[1]![0]).toMatchObject({
-    source: { url: albumMediaUrl('https://example.invalid/video-b.mp4'), name: 'video-b.mp4' },
+    source: {
+      url: albumMediaUrl('https://example.invalid/video-b.mp4', 'video'),
+      name: 'video-b.mp4',
+    },
   });
 });
 it('评论输入方向键不切换媒体，保存只提供一个按钮且不打开菜单', async () => {
@@ -444,7 +450,7 @@ it('只有视频封面时按图片预览和保存，不把 jpg 传给 video', as
   expect(document.querySelector('.group-album-preview-meta')?.textContent).toContain('仅显示封面');
   await act(async () => button('保存视频封面').click());
   expect(state.save.mock.calls[0]![0]).toMatchObject({
-    source: { url: albumMediaUrl(cover.previewUrl) },
+    source: { url: albumMediaUrl(cover.previewUrl, 'image') },
   });
 });
 it('部分相册可浏览，但不宣称缺失的目标相册不存在', async () => {
@@ -570,10 +576,10 @@ it('原图失败保留预览图并可重试，保存仍定位原图', async () =
   await openFirst();
   await act(async () => button('预览 raw-photo.jpg').click());
   const image = document.querySelector<HTMLImageElement>('.weq-lightbox-stage img')!;
-  expect(image.src).toBe(interactiveMediaUrl(albumMediaUrl(item.originalUrl)));
+  expect(image.src).toBe(interactiveMediaUrl(albumMediaUrl(item.originalUrl, 'image')));
   act(() => image.dispatchEvent(new Event('error')));
   expect(document.querySelector<HTMLImageElement>('.weq-lightbox-stage img')!.src).toBe(
-    interactiveMediaUrl(albumMediaUrl(item.previewUrl)),
+    interactiveMediaUrl(albumMediaUrl(item.previewUrl, 'image')),
   );
   expect(button('重试读取原图')).not.toBeNull();
   await act(async () => button('重试读取原图').click());
@@ -582,7 +588,7 @@ it('原图失败保留预览图并可重试，保存仍定位原图', async () =
   expect(retried.searchParams.get('_weq_retry')).toBe('1');
   await act(async () => button('保存图片').click());
   expect(state.save.mock.calls[0]![0]).toMatchObject({
-    source: { url: albumMediaUrl(item.originalUrl) },
+    source: { url: albumMediaUrl(item.originalUrl, 'image') },
   });
 });
 it('读取中同号切源丢弃旧媒体，列表错误重试不清除已有相册', async () => {
