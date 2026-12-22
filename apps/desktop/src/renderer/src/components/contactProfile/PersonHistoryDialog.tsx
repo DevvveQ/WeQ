@@ -664,7 +664,7 @@ function Stat(props: StatProps) {
       </button>
       <div className={`weq-history-meta${!name && !isChild ? ' is-device' : ''}`}>
         <Dates row={row} jump={jump} />
-        {row.inferred ? (
+        {row.inferred && row.icon !== 'unknown' ? (
           <span className="weq-history-inferred">
             {row.inferred === row.count ? '推测' : `含 ${row.inferred} 条推测`}
           </span>

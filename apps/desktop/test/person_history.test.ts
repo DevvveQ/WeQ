@@ -476,3 +476,27 @@ it('手动标注 TIM 和 QQ HD 的手机形态统一展示手机标识且不混�
     ]),
   );
 });
+
+it('未识别的客户端按构建号汇总，可回到原消息，仅看已确认时隐藏', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-unknown-'));
+  fixture.account.msgDbPath = fixture.root;
+  const rows = [1, 2, 3, 4].map((id) => row(id, { isSelf: false }));
+  const bySeq = new Map([
+    ['1', { fromAppId: 1001, fromInstId: 900000001 }],
+    ['2', { fromAppId: 1001, fromInstId: 900000002 }],
+    ['3', { fromAppId: 1001, fromInstId: 900000001 }],
+  ]);
+  fixture.services = {
+    accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
+    msgs: { personHistoryRecent: async () => rows, hiddenNativeMessageIds: () => [] },
+    deviceSources: { lookupBatch: () => bySeq, recentGroupSources: () => [] },
+  } as unknown as AccountServices;
+  const req = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'group' as const };
+  const summary = await historySummary(fixture.services, req, true, false);
+  expect(summary.rows.filter((r) => r.field === 'platform')).toMatchObject([
+    { value: '未知端 900000001', icon: 'unknown', count: 2, first: { id: '1' }, last: { id: '3' } },
+    { value: '未知端 900000002', count: 1 },
+  ]);
+  expect(summary.hints).toEqual([]);
+  expect((await historySummary(fixture.services, req, false, true)).rows).toEqual([]);
+});

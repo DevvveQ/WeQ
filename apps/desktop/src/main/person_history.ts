@@ -152,7 +152,7 @@ export function historyStore(services: AccountServices) {
       .update(
         JSON.stringify([
           // 索引存有计算后的平台、形态、渠道和版本。规则更换时按需重建，避免复用旧判断。
-          'device-evidence-v5',
+          'device-evidence-v6',
           session.context.uin,
           services.accountConfig.getRecord()?.configId,
           session.msgDbPath,
@@ -246,7 +246,7 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
       }
       const m = matches.get(key);
       const row: Observation = { ...r, cluster: sample?.cluster };
-      if (m?.iconKind && m.iconKind !== 'official' && m.iconKind !== 'unknown' && m.menuLabel) {
+      if (m?.iconKind && m.iconKind !== 'official' && m.menuLabel) {
         const form = deviceFormOf(m);
         const channel = deviceChannelOf(m);
         row.icon = m.iconKind;
@@ -255,7 +255,8 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
         row.inferred = !['verified', 'override', 'host-platform', 'local-client'].includes(
           m.matchKind,
         );
-        row.platform = historyPlatformLabel(m, form, channel);
+        row.platform =
+          m.iconKind === 'unknown' ? m.menuLabel : historyPlatformLabel(m, form, channel);
         row.version = m.versionLabel || '版本未知';
         row.verifiedVersion =
           (m.matchKind === 'verified' && m.autoBuild?.versions?.length === 1) ||
