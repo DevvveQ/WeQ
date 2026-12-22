@@ -393,8 +393,8 @@ export function importWeqAnchors(previous = {}) {
   add(entries, 537260041, 'android', '9.1.25.21820', { form: 'phone', source: 'weq' });
   // 官方 Android TIM 安装包与商店 Range 实测（TIM 4.1.0 为 Pad = Phone + 58）。
   add(entries, 537063883, 'android', '2.5.4', { product: 'tim', form: 'phone', source: 'weq' });
-  // 2026-12-22 实测 iOS TIM 4.1.0.81 群消息 MsgPush from_instid=537298312（设备形态待补确认）。
-  add(entries, 537298312, 'ios', '4.1.0.81', { product: 'tim', source: 'weq' });
+  // 2026-12-22 实测 iPhone TIM 4.1.0.81 群消息 MsgPush from_instid=537298312。
+  add(entries, 537298312, 'ios', '4.1.0.81', { product: 'tim', form: 'phone', source: 'weq' });
   const tim410Anchors = [
     [537298352, 'phone', ['应用宝', '应用汇']],
     [537298410, 'pad', ['应用宝', '应用汇']],

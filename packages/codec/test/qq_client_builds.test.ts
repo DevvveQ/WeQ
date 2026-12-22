@@ -58,6 +58,7 @@ describe('QQ 发送端构建表', () => {
     expect(lookupQqClientBuild(537298312)).toMatchObject({
       platform: 'ios',
       product: 'tim',
+      forms: ['phone'],
       versions: ['4.1.0.81'],
       sources: ['weq'],
     });

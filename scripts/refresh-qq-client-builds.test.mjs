@@ -355,6 +355,7 @@ test('NapCat 只取 QUA 可核实的值，同一 ID 多版本保留而不推断�
     platform: 'ios',
     product: 'tim',
     versions: ['4.1.0.81'],
+    forms: ['phone'],
     sources: ['weq'],
   });
   assert.equal(weq['537298410'].product, 'tim');
