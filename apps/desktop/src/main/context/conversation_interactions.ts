@@ -22,6 +22,9 @@ type Watermarks = Pick<UnreadInfoService, 'getUnreadInfos' | 'onCountsChanged'>;
 const kinds: Kind[] = ['c2c', 'group'];
 const chatType = (kind: Kind) => (kind === 'group' ? 2 : 1);
 const convKey = (kind: Kind, conv: string) => `${chatType(kind)}_${conv}`;
+/** 持续落库期间合并连续全量互动扫描的最小冷却间隔，避免每次文件变化都重扫。 */
+const FULL_SCAN_MIN_INTERVAL_MS = 3_000;
+const FULL_SCAN_MAX_BACKOFF_MS = 10_000;
 
 export function incomingConversationInteraction(
   elements: Element[],
@@ -98,6 +101,7 @@ export class ConversationInteractionBadges {
   private scheduledAt?: number;
   private reconcileAt?: number;
   private targetAt?: number;
+  private nextFullScanAt?: number;
   private proxyTargets: ScanTargets = new Map();
   private proxyRevision = 0;
   private watching = false;
@@ -206,6 +210,7 @@ export class ConversationInteractionBadges {
       this.scheduledAt = undefined;
       this.reconcileAt = undefined;
       this.targetAt = undefined;
+      this.nextFullScanAt = undefined;
       this.proxyTargets.clear();
       if (!watching) {
         this.stopWatermarks?.();
@@ -220,8 +225,14 @@ export class ConversationInteractionBadges {
       if (this.store.data.candidates.some(({ kind, conv }) => changed.has(convKey(kind, conv))))
         void this.project(this.generation).catch(() => {});
     });
-    const delay = this.baselines.size || this.scanInFlight ? (defer ? 3000 : 400) : 0;
-    this.reconcileAt = Math.min(this.reconcileAt ?? Infinity, Date.now() + delay);
+    const now = Date.now();
+    const delay =
+      this.baselines.size || this.scanInFlight ? (defer ? FULL_SCAN_MIN_INTERVAL_MS : 400) : 0;
+    const earliest =
+      delay > 0 && this.nextFullScanAt !== undefined
+        ? Math.max(now + delay, this.nextFullScanAt)
+        : now + delay;
+    this.reconcileAt = Math.min(this.reconcileAt ?? Infinity, earliest);
     this.scheduleScan();
   }
 
@@ -238,7 +249,7 @@ export class ConversationInteractionBadges {
     }
     this.targetAt ??= Date.now() + 250;
     // 代理知道目标，其他同时发生的库变化仍有固定期限校准。
-    this.reconcileAt ??= Date.now() + 3000;
+    this.reconcileAt ??= Date.now() + FULL_SCAN_MIN_INTERVAL_MS;
     this.scheduleScan();
   }
 
@@ -246,6 +257,7 @@ export class ConversationInteractionBadges {
     this.proxyRevision++;
     this.proxyTargets.clear();
     this.targetAt = undefined;
+    this.nextFullScanAt = undefined;
     if (this.reconcileAt !== undefined || this.scanInFlight) this.requestScan();
     else this.scheduleScan();
   }
@@ -270,9 +282,29 @@ export class ConversationInteractionBadges {
           targets = this.proxyTargets;
           this.proxyTargets = new Map();
         }
+        const hadBaseline = !targets && this.baselines.size > 0;
+        const startedAt = Date.now();
+        const generation = this.generation;
+        const proxyRevision = this.proxyRevision;
         this.scanInFlight = this.scan(targets)
           .catch(() => {})
           .finally(() => {
+            if (
+              hadBaseline &&
+              !this.reads.signal.aborted &&
+              this.generation === generation &&
+              this.proxyRevision === proxyRevision
+            ) {
+              const now = Date.now();
+              const elapsed = Math.max(0, now - startedAt);
+              const cooldown = Math.min(
+                FULL_SCAN_MAX_BACKOFF_MS,
+                Math.max(FULL_SCAN_MIN_INTERVAL_MS, elapsed * 5),
+              );
+              this.nextFullScanAt = now + cooldown;
+              if (this.reconcileAt !== undefined && this.reconcileAt < this.nextFullScanAt)
+                this.reconcileAt = this.nextFullScanAt;
+            }
             this.scanInFlight = undefined;
             this.scheduleScan();
           });

@@ -390,4 +390,30 @@ describe('AntiRecallDb recall log (offline fixture)', () => {
     ).toEqual([String(bigger)]);
     expect(await db.listRecallsSince({ recallTs: 1700000500, msgId: bigger })).toEqual([]);
   });
+
+  it('确认 weq_recall_log 存在后跨实例跳过重复 sqlite_master 探测，删表后仍安全退回空结果', async () => {
+    createFixture(true);
+    insertRow(10, 'group', '777', 1700000010);
+    const sqls: string[] = [];
+    const orig = nt.executeSql.bind(nt);
+    vi.spyOn(nt, 'executeSql').mockImplementation((path, sql, params) => {
+      sqls.push(sql);
+      return orig(path, sql, params);
+    });
+
+    // 首次读取探测一次 sqlite_master 并查询撤回表
+    expect(await db.listRecallsSince({ recallTs: 0 })).toHaveLength(1);
+    expect(sqls.filter((s) => s.includes('sqlite_master'))).toHaveLength(1);
+
+    // 后续轮询（包括重新 new AntiRecallDb 借用同 binding）不再查 sqlite_master
+    const second = new AntiRecallDb(nt, { dbPath, key: 'fixture-key' });
+    expect(await second.listRecallsSince({ recallTs: 1700000010, msgId: 10n })).toEqual([]);
+    expect(sqls.filter((s) => s.includes('sqlite_master'))).toHaveLength(1);
+
+    // 若外部删表，优雅返回空并清除缓存，下一次恢复先探测
+    fixtureDb(dbPath).exec('DROP TABLE weq_recall_log');
+    expect(await second.listRecallsSince({ recallTs: 0 })).toEqual([]);
+    expect(await second.listRecallsSince({ recallTs: 0 })).toEqual([]);
+    expect(sqls.filter((s) => s.includes('sqlite_master'))).toHaveLength(2);
+  });
 });

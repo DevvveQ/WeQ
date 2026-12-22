@@ -77,6 +77,7 @@
  * here (a WHEN-gated BEFORE UPDATE) is deliberately the right seam to hang it on.
  */
 
+import { resolve } from 'node:path';
 import type { DatabaseAlgorithms, NtHelperBinding } from '@weq/native';
 import { ProtoMsg } from '@weq/codec';
 import { MsgBody } from '@weq/codec/proto/msg/40800';
@@ -559,6 +560,13 @@ export function compareAntiRecallRules(
   return { state, byKind };
 }
 
+/** 已确认存在 `weq_recall_log` 的 `(binding, dbPath)`，避免每次增量轮询先查 `sqlite_master`。 */
+const knownRecallLog = new WeakMap<NtHelperBinding, Set<string>>();
+
+function isMissingRecallLogError(error: unknown): boolean {
+  return error instanceof Error && /no such table:\s*weq_recall_log/i.test(error.message);
+}
+
 /**
  * Low-level installer for the anti-recall triggers on one account's nt_msg.db.
  *
@@ -566,13 +574,54 @@ export function compareAntiRecallRules(
  * schema, so it's safe to call {@link reconcile} repeatedly (idempotent).
  */
 export class AntiRecallDb {
+  private readonly nt: NtHelperBinding;
+  private readonly dbKey: string;
   private readonly qq: QqDb;
 
   constructor(
     nt: NtHelperBinding,
     opts: { dbPath: string; key?: string; algo?: DatabaseAlgorithms },
   ) {
+    this.nt = nt;
+    this.dbKey = resolve(opts.dbPath);
     this.qq = new QqDb(nt, { dbPath: opts.dbPath, key: opts.key, algo: opts.algo });
+  }
+
+  private hasKnownRecallLog(): boolean {
+    return knownRecallLog.get(this.nt)?.has(this.dbKey) === true;
+  }
+
+  private markRecallLogPresent(present: boolean): void {
+    if (present) {
+      let paths = knownRecallLog.get(this.nt);
+      if (!paths) {
+        paths = new Set();
+        knownRecallLog.set(this.nt, paths);
+      }
+      paths.add(this.dbKey);
+    } else {
+      knownRecallLog.get(this.nt)?.delete(this.dbKey);
+    }
+  }
+
+  /**
+   * 仅在尚未确认表存在时探测 `sqlite_master`；表已存在后直接查询，若外部删表导致
+   * `no such table` 则清缓存并回退为空结果。
+   */
+  private async withRecallLog<T>(run: () => Promise<T>, empty: () => T): Promise<T> {
+    if (!this.hasKnownRecallLog()) {
+      if (!(await this.recallLogExists())) return empty();
+      this.markRecallLogPresent(true);
+    }
+    try {
+      return await run();
+    } catch (error) {
+      if (isMissingRecallLogError(error)) {
+        this.markRecallLogPresent(false);
+        return empty();
+      }
+      throw error;
+    }
   }
 
   /** 触发器规则和辅助索引各自判断，沿用同一次低频 schema 读取。 */
@@ -596,6 +645,7 @@ export class AntiRecallDb {
       else if (type === 'index') nameTaken = true;
       else installed.push({ name: String(name), table: String(table), sql: String(sql) });
     }
+    this.markRecallLogPresent(indexed !== undefined);
     // 同名错列索引既不能用于增量快读，也不能由 CREATE INDEX IF NOT EXISTS 修复。
     return {
       installed,
@@ -636,34 +686,38 @@ export class AntiRecallDb {
   ): Promise<RecallLogRow[]> {
     const kinds = [...new Set(typeof kind === 'string' ? [kind] : kind)];
     if (!kinds.length || msgIds?.length === 0) return [];
-    if (!(await this.recallLogExists())) return [];
     const kindClause = `table_kind IN (${kinds.map(() => '?').join(',')})`;
     const originalBodyColumn = includeOriginalBody ? ', orig_body' : '';
 
-    if (msgIds) {
-      const ids = [...new Set(msgIds)];
-      const result: RecallLogRow[] = [];
-      for (let offset = 0; offset < ids.length; offset += 256) {
-        const batch = ids.slice(offset, offset + 256);
+    return this.withRecallLog(
+      async () => {
+        if (msgIds) {
+          const ids = [...new Set(msgIds)];
+          const result: RecallLogRow[] = [];
+          for (let offset = 0; offset < ids.length; offset += 256) {
+            const batch = ids.slice(offset, offset + 256);
+            const rows = await this.qq.query(
+              `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts${originalBodyColumn}
+             FROM ${RECALL_LOG_TABLE} WHERE ${kindClause} AND conv = ?
+             AND msgid IN (${batch.map(() => '?').join(',')}) ORDER BY recall_ts DESC`,
+              [...kinds, conv, ...batch],
+            );
+            result.push(...rows.map((row) => mapRecallRow(row, includeOriginalBody)));
+          }
+          return result.sort((a, b) => b.recallTs - a.recallTs);
+        }
+
         const rows = await this.qq.query(
           `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts${originalBodyColumn}
-           FROM ${RECALL_LOG_TABLE} WHERE ${kindClause} AND conv = ?
-           AND msgid IN (${batch.map(() => '?').join(',')}) ORDER BY recall_ts DESC`,
-          [...kinds, conv, ...batch],
+          FROM ${RECALL_LOG_TABLE}
+          WHERE ${kindClause} AND conv = ?
+          ORDER BY recall_ts DESC`,
+          [...kinds, conv],
         );
-        result.push(...rows.map((row) => mapRecallRow(row, includeOriginalBody)));
-      }
-      return result.sort((a, b) => b.recallTs - a.recallTs);
-    }
-
-    const rows = await this.qq.query(
-      `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts${originalBodyColumn}
-        FROM ${RECALL_LOG_TABLE}
-        WHERE ${kindClause} AND conv = ?
-        ORDER BY recall_ts DESC`,
-      [...kinds, conv],
+        return rows.map((row) => mapRecallRow(row, includeOriginalBody));
+      },
+      () => [],
     );
-    return rows.map((row) => mapRecallRow(row, includeOriginalBody));
   }
 
   /** 先读取可定位的撤回元数据，正文只在选中当前页后读取。 */
@@ -673,45 +727,49 @@ export class AntiRecallDb {
     limit?: number,
     before?: { time: number; id?: string },
   ) {
-    if (!(await this.recallLogExists())) return [];
     const table = TABLE_SPECS.find((spec) => spec.kind === kind)!.table;
     const time = 'COALESCE(r.recall_ts, 0)';
     const id = 'CAST(r.msgid AS TEXT)';
-    const rows = await this.qq.query(
-      `SELECT ${id}, m."40003", m."40002", m."40020", m."40050", ${time}, r.revoke_uid, r.sender_uid
-       FROM ${RECALL_LOG_TABLE} AS r JOIN ${table} AS m ON m."40001" = r.msgid
-       WHERE r.conv = ? AND r.table_kind = ?
-       ${before ? (before.id === undefined ? `AND ${time} < ?` : `AND (${time}, ${id}) < (?, ?)`) : ''}
-       ORDER BY ${time} DESC, ${id} DESC ${limit === undefined ? '' : 'LIMIT ?'}`,
-      [
-        conv,
-        kind,
-        ...(before ? [before.time, ...(before.id === undefined ? [] : [before.id])] : []),
-        ...(limit === undefined ? [] : [limit]),
-      ],
-    );
-    return rows.map(
-      ([
-        msgId,
-        msgSeq,
-        msgRandom,
-        senderUid,
-        sendTime,
-        recallTs,
-        revokeUid,
-        recalledSenderUid,
-      ]) => ({
-        msgId: String(msgId),
-        msgSeq: String(msgSeq ?? '0'),
-        msgRandom: String(msgRandom ?? '0'),
-        senderUid: String(senderUid ?? ''),
-        sendTime: String(sendTime ?? '0'),
-        recall: {
-          recallTs: Number(recallTs),
-          revokeUid: String(revokeUid ?? ''),
-          sameSender: Boolean(revokeUid) && revokeUid === recalledSenderUid,
-        },
-      }),
+    return this.withRecallLog(
+      async () => {
+        const rows = await this.qq.query(
+          `SELECT ${id}, m."40003", m."40002", m."40020", m."40050", ${time}, r.revoke_uid, r.sender_uid
+         FROM ${RECALL_LOG_TABLE} AS r JOIN ${table} AS m ON m."40001" = r.msgid
+         WHERE r.conv = ? AND r.table_kind = ?
+         ${before ? (before.id === undefined ? `AND ${time} < ?` : `AND (${time}, ${id}) < (?, ?)`) : ''}
+         ORDER BY ${time} DESC, ${id} DESC ${limit === undefined ? '' : 'LIMIT ?'}`,
+          [
+            conv,
+            kind,
+            ...(before ? [before.time, ...(before.id === undefined ? [] : [before.id])] : []),
+            ...(limit === undefined ? [] : [limit]),
+          ],
+        );
+        return rows.map(
+          ([
+            msgId,
+            msgSeq,
+            msgRandom,
+            senderUid,
+            sendTime,
+            recallTs,
+            revokeUid,
+            recalledSenderUid,
+          ]) => ({
+            msgId: String(msgId),
+            msgSeq: String(msgSeq ?? '0'),
+            msgRandom: String(msgRandom ?? '0'),
+            senderUid: String(senderUid ?? ''),
+            sendTime: String(sendTime ?? '0'),
+            recall: {
+              recallTs: Number(recallTs),
+              revokeUid: String(revokeUid ?? ''),
+              sameSender: Boolean(revokeUid) && revokeUid === recalledSenderUid,
+            },
+          }),
+        );
+      },
+      () => [],
     );
   }
 
@@ -725,20 +783,23 @@ export class AntiRecallDb {
    * read; callers filter those out.
    */
   async recallSummaries(): Promise<RecallConvSummary[]> {
-    if (!(await this.recallLogExists())) return [];
-
-    const rows = await this.qq.query(
-      `SELECT table_kind, conv, COUNT(*), IFNULL(MAX(recall_ts), 0)
-        FROM ${RECALL_LOG_TABLE}
-        GROUP BY table_kind, conv
-        ORDER BY MAX(recall_ts) DESC`,
+    return this.withRecallLog(
+      async () => {
+        const rows = await this.qq.query(
+          `SELECT table_kind, conv, COUNT(*), IFNULL(MAX(recall_ts), 0)
+          FROM ${RECALL_LOG_TABLE}
+          GROUP BY table_kind, conv
+          ORDER BY MAX(recall_ts) DESC`,
+        );
+        return rows.map((r) => ({
+          kind: String(r[0]) as AntiRecallKind,
+          conv: String(r[1] ?? ''),
+          count: Number(r[2] ?? 0),
+          lastTs: Number(r[3] ?? 0),
+        }));
+      },
+      () => [],
     );
-    return rows.map((r) => ({
-      kind: String(r[0]) as AntiRecallKind,
-      conv: String(r[1] ?? ''),
-      count: Number(r[2] ?? 0),
-      lastTs: Number(r[3] ?? 0),
-    }));
   }
 
   /** True when the trigger-created {@link RECALL_LOG_TABLE} exists yet. */
@@ -752,29 +813,37 @@ export class AntiRecallDb {
 
   /** 记录启动时最后一秒已存在的 ID，同一秒迟到的较小消息 ID 仍可被发现。 */
   async latestRecallBaseline(): Promise<RecallBaseline> {
-    if (!(await this.recallLogExists())) return { recallTs: 0, seen: new Set() };
-    const rows = await this.qq.query(
-      `SELECT recall_ts, msgid FROM ${RECALL_LOG_TABLE}
-       WHERE recall_ts = (SELECT MAX(recall_ts) FROM ${RECALL_LOG_TABLE})`,
+    return this.withRecallLog(
+      async () => {
+        const rows = await this.qq.query(
+          `SELECT recall_ts, msgid FROM ${RECALL_LOG_TABLE}
+           WHERE recall_ts = (SELECT MAX(recall_ts) FROM ${RECALL_LOG_TABLE})`,
+        );
+        return {
+          recallTs: Number(rows[0]?.[0] ?? 0),
+          seen: new Set(rows.map(([, msgId]) => String(toBigIntMsgId(msgId)))),
+        };
+      },
+      () => ({ recallTs: 0, seen: new Set() }),
     );
-    return {
-      recallTs: Number(rows[0]?.[0] ?? 0),
-      seen: new Set(rows.map(([, msgId]) => String(toBigIntMsgId(msgId)))),
-    };
   }
 
   /** 按撤回时间分页。原消息 ID 只用于同秒内的精确排序。 */
   async listRecallsSince({ recallTs, msgId }: RecallCursor, limit = 200): Promise<RecallLogRow[]> {
-    if (!(await this.recallLogExists())) return [];
-    const rows = await this.qq.query(
-      `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts
-        FROM ${RECALL_LOG_TABLE}
-        WHERE ${msgId === undefined ? 'recall_ts >= ?' : '(recall_ts, msgid) > (?, ?)'}
-        ORDER BY recall_ts, msgid
-        LIMIT ?`,
-      msgId === undefined ? [recallTs, BigInt(limit)] : [recallTs, msgId, BigInt(limit)],
+    return this.withRecallLog(
+      async () => {
+        const rows = await this.qq.query(
+          `SELECT msgid, conv, table_kind, sender_uid, revoke_uid, orig_seq, recall_ts
+          FROM ${RECALL_LOG_TABLE}
+          WHERE ${msgId === undefined ? 'recall_ts >= ?' : '(recall_ts, msgid) > (?, ?)'}
+          ORDER BY recall_ts, msgid
+          LIMIT ?`,
+          msgId === undefined ? [recallTs, BigInt(limit)] : [recallTs, msgId, BigInt(limit)],
+        );
+        return rows.map((row) => mapRecallRow(row));
+      },
+      () => [],
     );
-    return rows.map((row) => mapRecallRow(row));
   }
 
   /**
@@ -835,6 +904,7 @@ export class AntiRecallDb {
       `CREATE INDEX IF NOT EXISTS ${RECALL_UNREAD_INDEX}
        ON ${RECALL_LOG_TABLE}(table_kind, conv, orig_seq)`,
     );
+    this.markRecallLogPresent(true);
   }
 
   /** Drop all three anti-recall triggers, whatever the current selection. */
@@ -846,6 +916,7 @@ export class AntiRecallDb {
 
   /** Drop the cached native connection. Call on account switch / shutdown. */
   close(): void {
+    this.markRecallLogPresent(false);
     this.qq.close();
   }
 }
