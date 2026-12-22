@@ -1293,7 +1293,7 @@ async function routeMediaRequest(request: Request, cacheVideo?: boolean): Promis
                 )
               : picType === 'emoji'
                 ? cachedMediaFileResponse(path)
-                : fileResponse(path);
+                : streamFile(path, currentRequest.getStore(), { sniffImageType: true });
           if (deferred) return deferredMediaResponse();
           return path ? await respond(path) : notFound('pic not found');
         }

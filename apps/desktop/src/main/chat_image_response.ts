@@ -1,6 +1,6 @@
 import { mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { bounded } from '@weq/network';
 import { sniffImageExt } from '@weq/service';
 import { imageMetadata, imageProcessor } from './image_processor';
@@ -21,15 +21,32 @@ const reducedPreview = createImagePreviewer({
 });
 const MAX_ANIMATED_BYTES = 8 * 1024 * 1024;
 const MAX_ANIMATED_FRAME_PIXELS = 4 * 1024 * 1024;
+const MAX_ANIMATED_TOTAL_PIXELS = 32 * 1024 * 1024;
+const MAX_ANIMATED_FRAMES = 256;
 const MAX_FALLBACK_BYTES = 32 * 1024 * 1024;
 const MAX_FALLBACK_ANIMATED_BYTES = 8 * 1024 * 1024;
 const DISK_CACHE_MAX_ENTRIES = 2000;
 const DISK_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 const DISK_CACHE_PRUNE_INTERVAL = 64;
+const PREVIEW_REVISION = 2;
 let diskCacheWrites = 0;
 let diskCacheSeq = 0;
 let diskCachePruning = false;
 let diskCacheDirReady: string | undefined;
+
+function unchangedImage(a: Awaited<ReturnType<typeof stat>>, b: Awaited<ReturnType<typeof stat>>) {
+  return a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+
+function thumbnailResponse(output: Uint8Array, headers: Record<string, string>): Response {
+  return new Response(new Uint8Array(output), {
+    headers: {
+      ...headers,
+      'Content-Type': 'image/webp',
+      'Content-Length': String(output.byteLength),
+    },
+  });
+}
 
 async function pruneDiskThumbCache(dir: string): Promise<void> {
   if (diskCachePruning) return;
@@ -144,6 +161,9 @@ export async function chatImageResponse(
   cacheDir?: string | null,
 ): Promise<Response> {
   const signal = request?.signal;
+  let initial: Awaited<ReturnType<typeof stat>> | undefined;
+  let headers: Record<string, string> = { 'Cache-Control': 'no-cache' };
+  let cacheFile: string | null = null;
   const currentRequest = () => {
     signal?.throwIfAborted();
     check?.();
@@ -151,13 +171,14 @@ export async function chatImageResponse(
   try {
     currentRequest();
     const info = await stat(path);
+    initial = info;
     if (!info.isFile() || info.size === 0 || info.size > MAX_FALLBACK_BYTES)
       throw new Error('preview input size');
     const etag = scope
       ? `W/"${createHash('sha256')
           .update(
             JSON.stringify([
-              1,
+              PREVIEW_REVISION,
               scope,
               path,
               reduced,
@@ -169,19 +190,27 @@ export async function chatImageResponse(
           )
           .digest('base64url')}"`
       : undefined;
-    const headers: Record<string, string> = etag
+    headers = etag
       ? { 'Cache-Control': scopedUrl ? 'private, max-age=300' : 'private, no-cache', ETag: etag }
       : { 'Cache-Control': 'no-cache' };
     currentRequest();
     if (etag && matchesIfNoneMatch(request?.headers.get('if-none-match') ?? null, etag))
       return new Response(null, { status: 304, headers });
     const resolvedCacheDir = cacheDir || null;
-    const cacheFile = resolvedCacheDir
+    cacheFile = resolvedCacheDir
       ? join(
           resolvedCacheDir,
           `${createHash('sha256')
             .update(
-              JSON.stringify([1, path, reduced, info.ino, info.size, info.mtimeMs, info.ctimeMs]),
+              JSON.stringify([
+                PREVIEW_REVISION,
+                path,
+                reduced,
+                info.ino,
+                info.size,
+                info.mtimeMs,
+                info.ctimeMs,
+              ]),
             )
             .digest('hex')
             .slice(0, 32)}.webp`,
@@ -217,20 +246,10 @@ export async function chatImageResponse(
     // 缩略图生成期间文件可能被 QQ 替换；不能把新内容标为旧版本。
     const current = etag || cacheFile ? await stat(path) : info;
     currentRequest();
-    const unchanged =
-      current.ino === info.ino &&
-      current.size === info.size &&
-      current.mtimeMs === info.mtimeMs &&
-      current.ctimeMs === info.ctimeMs;
+    const unchanged = unchangedImage(current, info);
     if (unchanged && resolvedCacheDir && cacheFile && output.byteLength > 0)
       writeDiskThumbCache(resolvedCacheDir, cacheFile, output);
-    return new Response(new Uint8Array(output), {
-      headers: {
-        ...(unchanged ? headers : { 'Cache-Control': 'no-store' }),
-        'Content-Type': 'image/webp',
-        'Content-Length': String(output.byteLength),
-      },
-    });
+    return thumbnailResponse(output, unchanged ? headers : { 'Cache-Control': 'no-store' });
   } catch (error) {
     currentRequest();
     // sharp 在这个环境里整体起不来（典型是 Linux/Electron 的 glib 符号冲突）：
@@ -241,26 +260,48 @@ export async function chatImageResponse(
       currentRequest();
       if (fallback) return fallback;
     }
-    // 仅限小体积、合理帧数与分辨率的动画原样播放；失败或超限不能把原图
-    // 作为缩略图塞回聊天列表，否则渲染端可能重新解码超大内容。
+    // 原样播放须同时限制文件、单帧、总像素与帧数；超限用 worker 只解首帧，
+    // 不把高解码成本的原图塞进聊天列表，也不让正常 GIF 变成空占位。
     if (!reduced && error instanceof Error && error.message === 'animated preview') {
       let safeAnimation = false;
       try {
         const info = await stat(path);
         if (info.size <= MAX_ANIMATED_BYTES) {
           const metadata = await imageMetadata(path, MAX_ANIMATED_FRAME_PIXELS);
-          const framePixels = (metadata.width ?? 0) * (metadata.pageHeight ?? metadata.height ?? 0);
+          const framePixels = (metadata.width ?? 0) * (metadata.pageHeight || metadata.height || 0);
+          const pages = metadata.pages ?? 0;
           safeAnimation =
             framePixels > 0 &&
             framePixels <= MAX_ANIMATED_FRAME_PIXELS &&
-            (metadata.pages ?? 1) <= 100;
+            pages > 1 &&
+            pages <= MAX_ANIMATED_FRAMES &&
+            framePixels * pages <= MAX_ANIMATED_TOTAL_PIXELS;
         }
       } catch {
-        // 不可信图片的元数据无法校验时走占位，灯箱仍可独立查看原图。
+        // 元数据不可读时仍可尝试只解首帧，灯箱独立查看原图。
       }
       if (safeAnimation) {
         currentRequest();
-        return fileResponse(path, request);
+        return fileResponse(path, request, { sniffImageType: true });
+      }
+      try {
+        const pending = reducedPreview(async () => {
+          currentRequest();
+          const current = await stat(path);
+          if (!current.isFile() || current.size === 0 || current.size > MAX_FALLBACK_BYTES)
+            throw new Error('preview input size');
+          return readFile(path, { signal });
+        }, signal);
+        const output = await (signal ? bounded(pending, signal) : pending);
+        currentRequest();
+        const current = initial && cacheFile ? await stat(path) : initial;
+        currentRequest();
+        const unchanged = Boolean(current && initial && unchangedImage(current, initial));
+        if (unchanged && cacheFile && output.byteLength > 0)
+          writeDiskThumbCache(dirname(cacheFile), cacheFile, output);
+        return thumbnailResponse(output, unchanged ? headers : { 'Cache-Control': 'no-store' });
+      } catch {
+        currentRequest();
       }
     }
     currentRequest();
