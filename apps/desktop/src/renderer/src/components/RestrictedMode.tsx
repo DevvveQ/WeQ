@@ -28,7 +28,7 @@ import {
   dataAccessRestriction,
   type Restriction,
 } from '../lib/restrictedMode';
-import { IS_MAC } from '../lib/target.shared';
+import { IS_MAC, IS_WEB } from '../lib/target.shared';
 import { isWebTransportError } from '../lib/webTransportError';
 import { QqDataAccessNotice } from '../views/bootstrap/QqDataAccessNotice';
 import { useRestrictedMode, type AuthorizationRequest } from '../state/restrictedMode';
@@ -871,42 +871,52 @@ export function RestrictedModeHost() {
       {reason?.code === 'authorization' && (
         <LongTermAuthorizationLink beforeNavigate={closeDetails} />
       )}
-      {reason?.code === 'qq-restart' && (
-        <button
-          type="button"
-          className="weq-set-btn weq-set-btn-primary"
-          disabled={busy || launching || restartQq.isPending}
-          onClick={() => {
-            setError('');
-            restartQq.mutate();
-          }}
-        >
-          <RefreshCw size={14} className={restartQq.isPending ? 'weq-spin' : undefined} />
-          {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
-        </button>
-      )}
-      {offline && (
-        <button
-          type="button"
-          className="weq-set-btn weq-set-btn-primary"
-          disabled={busy || launching}
-          aria-busy={launching}
-          onClick={() => void startQq()}
-        >
-          {launching ? (
-            <LoaderCircle size={14} className="weq-restricted-progress-icon" />
-          ) : (
-            <Play size={14} />
-          )}
-          {launching
-            ? '正在打开 QQ'
-            : qqRunning
-              ? active
-                ? '登录当前账号'
-                : '打开 QQ 登录窗口'
-              : '打开 QQ'}
-        </button>
-      )}
+      {reason?.code === 'qq-restart' &&
+        (IS_WEB ? (
+          <p className="weq-set-note" role="status">
+            请在电脑端重启 QQ 后重试。
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-primary"
+            disabled={busy || launching || restartQq.isPending}
+            onClick={() => {
+              setError('');
+              restartQq.mutate();
+            }}
+          >
+            <RefreshCw size={14} className={restartQq.isPending ? 'weq-spin' : undefined} />
+            {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
+          </button>
+        ))}
+      {offline &&
+        (IS_WEB ? (
+          <p className="weq-set-note" role="status">
+            请在电脑端打开并登录 QQ。
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="weq-set-btn weq-set-btn-primary"
+            disabled={busy || launching}
+            aria-busy={launching}
+            onClick={() => void startQq()}
+          >
+            {launching ? (
+              <LoaderCircle size={14} className="weq-restricted-progress-icon" />
+            ) : (
+              <Play size={14} />
+            )}
+            {launching
+              ? '正在打开 QQ'
+              : qqRunning
+                ? active
+                  ? '登录当前账号'
+                  : '打开 QQ 登录窗口'
+                : '打开 QQ'}
+          </button>
+        ))}
       {canRetryCredentials && (
         <button
           type="button"

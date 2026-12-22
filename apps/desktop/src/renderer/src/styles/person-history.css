@@ -228,21 +228,55 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   padding-inline-start: 0;
 }
 
-.weq-history-messages-bar {
+.weq-history-title,
+.weq-history-option {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.weq-history-messages-bar:empty {
-  display: none;
-}
-
-.weq-history-messages-bar > * {
-  max-width: 100%;
+  gap: 4px;
   min-width: 0;
+  max-width: 100%;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.weq-history-title > span,
+.weq-history-option > span[title] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weq-history-title > svg {
+  flex: none;
+  color: var(--weq-fg-secondary);
+}
+
+.weq-history-option {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto 16px;
+  gap: 8px;
+  padding: 6px 8px;
+  text-align: start;
+  font-size: 14px;
+}
+
+.weq-history-option small {
+  color: var(--weq-fg-secondary);
+}
+
+.weq-history-title:is(:hover, [aria-expanded='true']),
+.weq-history-option:hover {
+  background: color-mix(in srgb, var(--weq-fg-primary) 6%, transparent);
+}
+
+.weq-history-option[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
+  color: var(--weq-accent-effective);
 }
 
 .weq-history-stats > .weq-set-input {
@@ -307,6 +341,7 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 }
 
 .weq-history-scroll {
+  container-type: inline-size;
   overflow: auto;
   overscroll-behavior: contain;
   min-height: 0;
@@ -315,17 +350,33 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   font-size: 13px;
 }
 
-.weq-history-note,
-.weq-history-hint {
-  margin: 0 0 8px;
-  color: var(--weq-fg-muted);
-  font-size: 12px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+.weq-history-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
-.weq-history-hint {
+.weq-history-line.is-branch {
+  padding-inline-start: 22px;
+}
+
+.weq-history-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-height: 30px;
+  margin-inline: -26px 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--weq-fg-secondary);
+  cursor: pointer;
+}
+
+.weq-history-toggle:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+  color: var(--weq-accent-effective);
 }
 
 .weq-history-scroll .weq-profile-section-block + .weq-profile-section-block {
@@ -371,14 +422,50 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   border-top-color: color-mix(in srgb, var(--weq-border-subtle) 65%, transparent);
 }
 
+.weq-history-select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+  margin-inline: -6px;
+  border-radius: 6px;
+}
+.weq-history-select.is-active {
+  background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
+  color: var(--weq-accent-effective);
+}
+.weq-history-compact-date {
+  flex: none;
+  min-height: 30px;
+  width: 104px;
+  text-align: end;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--weq-fg-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 5px;
+}
+.weq-history-compact-date:is(:hover, :focus-visible) {
+  color: var(--weq-accent-effective);
+  background: color-mix(in srgb, var(--weq-accent-effective) 8%, transparent);
+}
+.weq-history-estimate {
+  flex: none;
+  color: var(--weq-fg-secondary);
+  font-size: 11px;
+}
 .weq-history-stat {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 6px;
-  width: calc(100% + 12px);
   min-width: 0;
   min-height: 32px;
-  margin-inline: -6px;
   padding: 4px 6px;
   border: 0;
   border-radius: 6px;
@@ -400,11 +487,6 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   .weq-history-stat:not([aria-pressed='true']):hover {
     background: color-mix(in srgb, var(--weq-fg-primary) 5%, transparent);
   }
-}
-
-.weq-history-stat[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--weq-accent-effective) 11%, transparent);
-  color: var(--weq-accent-effective);
 }
 
 .weq-history-stat:focus-visible {
@@ -463,8 +545,30 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   font-size: 12px;
 }
 
-.weq-history-meta.is-device {
-  padding-inline-start: 22px;
+.weq-modal.weq-history-jumps {
+  padding: 5px;
+}
+.weq-history-jumps button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--weq-fg-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.weq-history-jumps button span {
+  color: var(--weq-fg-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.weq-history-jumps button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--weq-accent-effective) 9%, transparent);
 }
 
 .weq-history-range {
@@ -498,11 +602,6 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 .weq-history-date-link:focus-visible {
   outline: 2px solid var(--weq-accent-effective);
   outline-offset: 2px;
-}
-
-.weq-history-inferred {
-  font-size: 11px;
-  color: var(--weq-fg-muted);
 }
 
 .weq-history-expand {
@@ -547,7 +646,8 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 }
 
 .weq-history-children.is-device {
-  margin-inline-start: 22px;
+  margin-inline-start: 6px;
+  padding-inline-start: 12px;
 }
 
 .weq-history-periods {
@@ -614,6 +714,20 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   }
   .weq-person-history .weq-calendar-preview-close {
     display: none;
+  }
+}
+
+@container (max-width: 307px) {
+  .weq-history-compact-date {
+    width: 70px;
+  }
+  .weq-history-stat {
+    gap: 4px;
+    padding-inline-end: 2px;
+  }
+  .weq-history-children.is-device {
+    padding-inline-start: 7px;
+    margin-inline-start: 3px;
   }
 }
 

@@ -260,6 +260,7 @@ it('scopes online forward fallback and external voice transcription to the reque
           sendTime: 456n,
           elements: [
             { type: 'ptt', data: { fileName: 'clip.silk', pttTranscript: 'stored transcript' } },
+            { type: 'ptt', data: { fileName: 'silent.silk', pttTranscript: '' } },
           ],
         }),
       },
@@ -267,10 +268,19 @@ it('scopes online forward fallback and external voice transcription to the reque
     fake.transcribeSilk.mockClear();
     expect(await call('transcribe_voice_message', { conv: '12345' })).toMatchObject({
       ok: true,
-      results: [{ transcript: 'stored transcript', source: 'stored', cached: true }],
+      results: [
+        { transcript: 'stored transcript', source: 'stored', cached: true },
+        { transcript: '', source: 'stored', cached: true },
+      ],
     });
     expect(fake.transcribeSilk).not.toHaveBeenCalled();
-    expect(await call('transcribe_voice_message', { conv: '12345', refresh: true })).toMatchObject({
+    expect(
+      await call('transcribe_voice_message', {
+        conv: '12345',
+        fileName: 'clip.silk',
+        refresh: true,
+      }),
+    ).toMatchObject({
       ok: true,
       results: [{ transcript: 'fixture transcript', source: 'local', offline: true }],
     });

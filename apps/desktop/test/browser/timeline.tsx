@@ -251,6 +251,7 @@ function Fixture() {
   const [resolvedGapIds, setResolvedGapIds] = useState<Set<string>>();
   const [deletedIds, setDeletedIds] = useState<Set<string>>();
   const [hiddenDeletedIds, setHiddenDeletedIds] = useState<Set<string>>();
+  const olderRequests = useRef(0);
   const pendingPrepend = useRef<ReturnType<typeof captureReadingPosition>>(undefined);
   useLayoutEffect(() => {
     const pending = pendingPrepend.current;
@@ -276,6 +277,11 @@ function Fixture() {
     container: `direct:${conversation.id}`,
   });
   const exportRequest = useContentExportRequest();
+  const prepend = () => {
+    pendingPrepend.current = captureReadingPosition(scroll(), { transient: true });
+    setAtLatest(false);
+    setMessages((rows) => [...Array.from({ length: 50 }, (_, i) => message(951 + i)), ...rows]);
+  };
   Object.assign(bridge, {
     virtualThreshold: TIMELINE_VIRTUAL_THRESHOLD,
     completeTranslation: () => resolveTranslation?.(),
@@ -311,11 +317,8 @@ function Fixture() {
     capture: () => captureReadingPosition(scroll()),
     restore: (position: Parameters<typeof restoreReadingPosition>[1], ease = false) =>
       restoreReadingPosition(scroll(), position, { ease }),
-    prepend: () => {
-      pendingPrepend.current = captureReadingPosition(scroll(), { transient: true });
-      setAtLatest(false);
-      setMessages((rows) => [...Array.from({ length: 50 }, (_, i) => message(951 + i)), ...rows]);
-    },
+    olderRequests: () => olderRequests.current,
+    prepend,
     append: () => setMessages((rows) => [...rows, message(Number(rows.at(-1)!.msgSeq) + 1)]),
     updateReaction: (self: boolean | null) =>
       setMessages((rows) =>
@@ -486,6 +489,12 @@ function Fixture() {
       jumpRequest,
       messageRenderers: [qqMessageRenderer],
       atLatest,
+      hasOlder: params.has('touch-paging'),
+      onLoadOlder: params.has('touch-paging')
+        ? () => {
+            if (++olderRequests.current === 1) prepend();
+          }
+        : undefined,
       loading,
       loadError: entryError,
       draft: '',

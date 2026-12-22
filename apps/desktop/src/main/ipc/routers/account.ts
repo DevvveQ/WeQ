@@ -245,6 +245,7 @@ import { mediaSaveRouter } from './media_save';
 import { resourceCleanupRouter } from './resource_cleanup';
 import { conversationCalendarRouter } from './conversation_calendar';
 import { personHistoryRouter } from './person_history';
+import { refreshHistoryDeviceOverride } from '../../person_history';
 import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
@@ -6541,7 +6542,7 @@ export const accountRouter = router({
         label: z.string().max(80),
       }),
     )
-    .mutation(({ input }) => {
+    .mutation(async ({ input }) => {
       const services = requireExpectedAccount(
         input.expectedAccountUin,
         input.expectedAccountConfigId,
@@ -6554,6 +6555,11 @@ export const accountRouter = router({
         label: input.label,
       });
       services.annualReport.clearCache();
+      try {
+        await refreshHistoryDeviceOverride(services, input.subAppId);
+      } catch (error) {
+        console.warn('[设备标注] 刷新客户端历史索引失败', input.subAppId, error);
+      }
       return saved;
     }),
 
@@ -6563,7 +6569,7 @@ export const accountRouter = router({
         subAppId: z.string().regex(/^\d{1,12}$/),
       }),
     )
-    .mutation(({ input }) => {
+    .mutation(async ({ input }) => {
       const services = requireExpectedAccount(
         input.expectedAccountUin,
         input.expectedAccountConfigId,
@@ -6572,6 +6578,11 @@ export const accountRouter = router({
         input.subAppId,
       );
       services.annualReport.clearCache();
+      try {
+        await refreshHistoryDeviceOverride(services, input.subAppId);
+      } catch (error) {
+        console.warn('[设备标注] 清除标注后刷新客户端历史索引失败', input.subAppId, error);
+      }
       return deleted;
     }),
 
@@ -11232,7 +11243,7 @@ export const accountRouter = router({
             return { success: false, error: '账号已切换，已停止语音转写。' };
           requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
           const stored = await readStoredTranscript();
-          if (stored) return { success: true, text: stored };
+          if (stored !== undefined) return { success: true, text: stored };
 
           const checkSource = () => {
             signal?.throwIfAborted();
@@ -11282,7 +11293,7 @@ export const accountRouter = router({
             if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
             if (input.automatic && !written) {
               const currentText = await readStoredTranscript();
-              if (currentText) return { success: true, text: currentText };
+              if (currentText !== undefined) return { success: true, text: currentText };
             }
           }
           return {

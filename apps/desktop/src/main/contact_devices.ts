@@ -135,13 +135,7 @@ export function contactDevices(
     if (!(time > 0) || source?.sentFromWeq || cluster === 'bot' || source?.liveCluster === 'bot')
       continue;
     const match = resolve(source, cluster);
-    if (
-      !match?.iconKind ||
-      match.iconKind === 'official' ||
-      match.iconKind === 'unknown' ||
-      !match.menuLabel
-    )
-      continue;
+    if (!match?.iconKind || match.iconKind === 'official' || !match.menuLabel) continue;
     const { menuLabel: label, iconKind: kind, iconForm: form } = match;
     const id = `${kind}/${form ?? ''}/${label}`;
     const entry = entries.get(id) ?? {
@@ -152,7 +146,7 @@ export function contactDevices(
       last: time,
       count: 0,
       supplemented: 0,
-      inferred: match.matchKind === 'inferred',
+      inferred: match.matchKind === 'inferred' || match.matchKind === 'unknown',
     };
     entry.last = time;
     entry.count++;

@@ -15,6 +15,7 @@ import type { QqSigningMode } from '@weq/platform';
 import { formatQqRuntimeModuleIssue } from '@weq/platform/runtime-module-issue';
 import { Info, RefreshCw, ShieldCheck, ShieldAlert, ShieldQuestion } from 'lucide-react';
 import { trpc } from '../../trpc/client';
+import { IS_WEB } from '../../lib/target.shared';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { SegmentedControl } from '../SegmentedControl';
 import { Card, Row } from './controls';
@@ -243,23 +244,29 @@ export function SignerStatusCard(): ReactElement {
       <div className="weq-set-actions">
         {runtimeIssue ? (
           <>
-            <button
-              type="button"
-              className="weq-set-btn weq-set-btn-primary"
-              disabled={busy}
-              onClick={() => {
-                setError('');
-                restartQq.mutate();
-              }}
-            >
-              <RefreshCw
-                size={14}
-                strokeWidth={1.8}
-                aria-hidden
-                className={restartQq.isPending ? 'weq-spin' : undefined}
-              />
-              {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
-            </button>
+            {IS_WEB ? (
+              <p className="weq-set-note" role="status">
+                请在电脑端重启 QQ 后重新检查。
+              </p>
+            ) : (
+              <button
+                type="button"
+                className="weq-set-btn weq-set-btn-primary"
+                disabled={busy}
+                onClick={() => {
+                  setError('');
+                  restartQq.mutate();
+                }}
+              >
+                <RefreshCw
+                  size={14}
+                  strokeWidth={1.8}
+                  aria-hidden
+                  className={restartQq.isPending ? 'weq-spin' : undefined}
+                />
+                {restartQq.isPending ? '正在重启 QQ…' : '重启 QQ'}
+              </button>
+            )}
             <button
               type="button"
               className="weq-set-btn weq-set-btn-soft"

@@ -35,6 +35,41 @@ function hex(bytes: Uint8Array): string {
 }
 
 describe('40801 离线端簇推断（合并重复分项）', () => {
+  it('私聊兼容提示与双序号为 1 的首条文本不作为桌面证据', () => {
+    const desktop = wrap40801(fieldVarint(41511, 0));
+    const flash = '[闪照]请使用新版手机QQ查看闪照。';
+    function check(text: string, seq = 5, clientSeq = 9) {
+      const body = fieldLen(40800, [
+        ...fieldVarint(45002, 1),
+        ...fieldLen(45101, [...Buffer.from(text)]),
+      ]);
+      const offline = inferOfflineClientCluster('c2c_msg_table', {
+        '40003': String(seq),
+        '40005': BigInt(clientSeq),
+        '40011': 2,
+        '40012': 1,
+        '40013': 0,
+        '40800': { data: hex(Uint8Array.from(body)) },
+        '40801': desktop,
+      });
+      const live = inferLiveClientClusterFromElems(
+        'c2c',
+        [{ text: { str: text } }, { generalFlags: { font: { fontId2: 0 } } }],
+        { seq, clientSeq },
+      );
+      expect(live.elemTags).toEqual([1, 37]);
+      expect(live.cluster).toBe(offline?.kind ?? null);
+      return live.cluster;
+    }
+    expect(check(flash)).toBeNull();
+    expect(check('[戳一戳]请使用最新版手机QQ体验新功能')).toBeNull();
+    expect(check('请求添加你为好友')).toBeNull();
+    expect(check('自定义验证', 1, 1)).toBeNull();
+    expect(check('你好', 1, 42)).toBe('desktop');
+    expect(check('你好', 42, 1)).toBe('desktop');
+    expect(check('提示内容是' + flash)).toBe('desktop');
+  });
+
   it('私聊 2/1 纯文本覆盖收到与本人发出（40013=0/1/2），排除转发/灰条与非文本', () => {
     const android = wrap40801([
       ...fieldVarint(41511, 0),

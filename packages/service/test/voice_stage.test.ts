@@ -66,7 +66,15 @@ it('本地优先时只将本地失败的语音交给 QQ，已有转写直接复�
   );
   const online = vi.fn(async () => ({ texts: { 'second.silk': 'QQ 结果' }, missing: [] }));
   const outcome = await transcribeFoundVoices(
-    scan([ptt('first.silk'), ptt('second.silk'), ptt('saved.silk', { transcript: '已有' })], []),
+    scan(
+      [
+        ptt('first.silk'),
+        ptt('second.silk'),
+        ptt('saved.silk', { transcript: '已有' }),
+        ptt('empty.silk', { transcript: '' }),
+      ],
+      [],
+    ),
     dir,
     local,
     undefined,
@@ -78,7 +86,7 @@ it('本地优先时只将本地失败的语音交给 QQ，已有转写直接复�
     undefined,
     'local',
   );
-  expect(outcome).toMatchObject({ ok: 3, failed: 0 });
+  expect(outcome).toMatchObject({ ok: 4, failed: 0 });
   expect(local).toHaveBeenCalledTimes(2);
   expect(online).toHaveBeenCalledWith(
     [expect.objectContaining({ fileName: 'second.silk' })],
@@ -89,6 +97,7 @@ it('本地优先时只将本地失败的语音交给 QQ，已有转写直接复�
     'first.silk': '本地结果',
     'second.silk': 'QQ 结果',
     'saved.silk': '已有',
+    'empty.silk': '',
   });
 });
 

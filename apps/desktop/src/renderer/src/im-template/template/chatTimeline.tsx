@@ -701,9 +701,21 @@ function ChatTimelineContent({
     (index: number) => {
       if (!displayRows)
         return messageTimelineSpacing(groupPositions?.[index], index === messages.length - 1);
+      if (index === displayRows.length - 1) return 0;
       const row = displayRows[index];
+      const next = displayRows[index + 1];
+      if (row?.kind === 'fold-header') return 8;
+      if (row?.kind === 'message' && row.foldGroupId) {
+        if (next?.kind === 'fold-footer' && next.group.id === row.foldGroupId) {
+          return 8;
+        }
+        if (next?.kind === 'message' && next.foldGroupId === row.foldGroupId) {
+          return 4;
+        }
+        return messageTimelineSpacing(undefined, false);
+      }
       const position = row?.kind === 'message' ? groupPositions?.[row.messageIndex] : undefined;
-      return messageTimelineSpacing(position, index === displayRows.length - 1);
+      return messageTimelineSpacing(position, false);
     },
     [displayRows, groupPositions, messages.length],
   );
@@ -712,8 +724,12 @@ function ChatTimelineContent({
       displayRows
         ? displayRows.map((row, index) =>
             row.kind === 'message'
-              ? estimateTimelineRowHeight(row.message) + rowSpacing(index)
-              : 32 + rowSpacing(index),
+              ? (row.foldGroupId
+                  ? row.message.emptyKind === 'syncPlaceholder'
+                    ? 26
+                    : 30
+                  : estimateTimelineRowHeight(row.message)) + rowSpacing(index)
+              : (row.kind === 'fold-collapsed' ? 36 : 28) + rowSpacing(index),
           )
         : messages.map((message, index) => estimateTimelineRowHeight(message) + rowSpacing(index)),
     [displayRows, messages, rowSpacing],

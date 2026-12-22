@@ -1,7 +1,8 @@
 /**
- * 连续灰条折叠／展开控制行 —— 保持原生居中灰条风格（无胶囊、无底色、无描边、无竖线）。
+ * 连续灰条折叠／展开控制行 —— 方案 A：折叠态轻衬交互条 + 展开态渐隐细线收束。
  */
 
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { type MouseEvent as ReactMouseEvent, useContext } from 'react';
 import { MessageSelectionMark } from './MessageSelectionMark';
 import { FaceEmoji } from './FaceEmoji';
@@ -14,6 +15,25 @@ import type {
 } from '../im-template/template/grayTipFold';
 import type { Conversation, User } from '../im-template/template/types';
 import '../styles/gray-tip-message.css';
+
+function summarySegmentKeyBase(parts: readonly FoldSummaryPart[]): string {
+  return parts
+    .map((part) => {
+      switch (part.kind) {
+        case 'text':
+          return part.text;
+        case 'person':
+          return `p:${part.name}:${part.identities.join(',')}`;
+        case 'messageLink':
+          return `l:${part.targetSeq}:${part.label}`;
+        case 'face':
+          return `f:${part.key}`;
+        default:
+          return '';
+      }
+    })
+    .join('|');
+}
 
 function renderSummaryParts(
   parts: readonly FoldSummaryPart[],
@@ -144,12 +164,41 @@ export function GrayTipFoldRow({
   onContextMenu?: (event: ReactMouseEvent, group: GrayTipFoldGroup) => void;
 }) {
   const jumpToMessage = useContext(ReplyJumpContext);
+  const effectiveCount = group.effectiveCount ?? group.members.length;
+  const syncPlaceholderCount = group.syncPlaceholderCount ?? 0;
+  const isPurePlaceholder =
+    syncPlaceholderCount > 0 && syncPlaceholderCount === group.members.length;
+  const isMixedPlaceholder = syncPlaceholderCount > 0 && !isPurePlaceholder;
 
   if (mode === 'collapsed') {
     const selected = selectionMode && selectionState === 'all';
     const indeterminate = selectionMode && selectionState === 'partial';
     const interactiveInner = !forImage && !selectionMode;
     const rowId = group.id;
+    const expandLabel = isPurePlaceholder ? '展开' : `展开 ${effectiveCount} 条`;
+    const summarySegments =
+      group.summary.segments && group.summary.segments.length > 0
+        ? group.summary.segments
+        : [group.summary.parts];
+    const isMultiline = summarySegments.length > 1;
+    const trailingMeta = (
+      <>
+        {group.summary.timeSpan ? (
+          <span className="weq-graytip-fold-time weq-graytip-muted">
+            （{group.summary.timeSpan.label}）
+          </span>
+        ) : null}
+        {isMixedPlaceholder ? (
+          <span className="weq-graytip-fold-meta">（含 {syncPlaceholderCount} 条占位）</span>
+        ) : null}
+        {indeterminate && selectedCount > 0 ? (
+          <span className="weq-graytip-fold-count">
+            {' '}
+            已选 {selectedCount}/{group.members.length}
+          </span>
+        ) : null}
+      </>
+    );
     return (
       <div
         className={[
@@ -201,39 +250,67 @@ export function GrayTipFoldRow({
         {!forImage && selectionMode ? (
           <MessageSelectionMark selected={selected} indeterminate={indeterminate} />
         ) : null}
-        <div className="weq-graytip text-center text-xs py-2 weq-graytip-fold-line">
-          <span className="weq-graytip-fold-summary">
-            {renderSummaryParts(group.summary.parts, {
-              interactive: interactiveInner,
-              conversation,
-              user,
-              jumpToMessage,
-            })}
-            {group.summary.timeSpan ? (
-              <span className="weq-graytip-fold-time weq-graytip-muted">
-                （{group.summary.timeSpan.label}）
-              </span>
-            ) : null}
+        <div
+          className={[
+            'weq-graytip',
+            'text-center',
+            'text-xs',
+            'weq-graytip-fold-line',
+            'weq-graytip-fold-pill',
+            isMultiline ? 'is-multiline' : '',
+            forImage ? 'is-static' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
+          <span
+            className={['weq-graytip-fold-summary', isMultiline ? 'is-multiline' : '']
+              .filter(Boolean)
+              .join(' ')}
+          >
+            {(() => {
+              const segOccurrences = new Map<string, number>();
+              return summarySegments.map((segmentParts, segmentIdx) => {
+                const base = summarySegmentKeyBase(segmentParts);
+                const count = segOccurrences.get(base) ?? 0;
+                segOccurrences.set(base, count + 1);
+                return (
+                  <span
+                    key={`seg:${base}:${count}`}
+                    className={isMultiline ? 'weq-graytip-fold-segment' : undefined}
+                  >
+                    {renderSummaryParts(segmentParts, {
+                      interactive: interactiveInner,
+                      conversation,
+                      user,
+                      jumpToMessage,
+                    })}
+                    {segmentIdx === summarySegments.length - 1 ? trailingMeta : null}
+                  </span>
+                );
+              });
+            })()}
           </span>
-          {indeterminate && selectedCount > 0 ? (
-            <span className="weq-graytip-fold-count">
-              （已选 {selectedCount}/{group.members.length}）
-            </span>
-          ) : null}
           {!forImage && onExpand ? (
             <button
               type="button"
-              className="weq-graytip-message-link weq-graytip-fold-action"
+              className="weq-graytip-fold-action is-expand"
               data-weq-fold-toggle=""
               data-weq-fold-inner-action=""
               aria-expanded={false}
-              aria-label={`展开 ${group.members.length} 条系统提示`}
+              aria-label={`展开 ${effectiveCount} 条${isPurePlaceholder ? '同步水位占位' : '系统提示'}`}
               onClick={(event) => {
                 event.stopPropagation();
                 onExpand(group.id);
               }}
             >
-              展开
+              <span>{expandLabel}</span>
+              <ChevronDown
+                className="weq-graytip-fold-chevron"
+                size={12}
+                strokeWidth={2}
+                aria-hidden
+              />
             </button>
           ) : null}
         </div>
@@ -251,24 +328,42 @@ export function GrayTipFoldRow({
       tabIndex={-1}
       onContextMenu={onContextMenu ? (event) => onContextMenu(event, group) : undefined}
     >
-      <div className="weq-graytip text-center text-xs py-2 weq-graytip-fold-line">
-        {mode === 'header' ? <span>已展开 {group.members.length} 条提示</span> : null}
-        {onCollapse ? (
-          <button
-            type="button"
-            className="weq-graytip-message-link weq-graytip-fold-action"
-            data-weq-fold-toggle=""
-            data-weq-fold-inner-action=""
-            aria-expanded={true}
-            aria-label={`收起 ${group.members.length} 条系统提示`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onCollapse(group.id);
-            }}
-          >
-            收起
-          </button>
-        ) : null}
+      <div
+        className="weq-graytip text-xs weq-graytip-fold-line weq-graytip-fold-divider"
+        data-weq-fold-divider={mode}
+      >
+        <div className="weq-graytip-fold-divider-inner">
+          {mode === 'header' ? (
+            <span className="weq-graytip-fold-divider-label">
+              已展开 {effectiveCount} 条提示
+              {isMixedPlaceholder ? (
+                <span className="weq-graytip-fold-meta">· 含 {syncPlaceholderCount} 条占位</span>
+              ) : null}
+            </span>
+          ) : null}
+          {onCollapse ? (
+            <button
+              type="button"
+              className="weq-graytip-fold-action is-collapse"
+              data-weq-fold-toggle=""
+              data-weq-fold-inner-action=""
+              aria-expanded={true}
+              aria-label={`收起 ${effectiveCount} 条${isPurePlaceholder ? '同步水位占位' : '系统提示'}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onCollapse(group.id);
+              }}
+            >
+              <span>收起</span>
+              <ChevronUp
+                className="weq-graytip-fold-chevron"
+                size={12}
+                strokeWidth={2}
+                aria-hidden
+              />
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

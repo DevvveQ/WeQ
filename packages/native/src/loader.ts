@@ -225,6 +225,7 @@ export function resolveNtHelperPath(opts: LoadNativeOptions = {}): string {
 export function readNativeBuildInfo(opts: LoadNativeOptions = {}): NativeBuildInfo | null {
   let nativeRoot: string;
   let addonPath: string;
+  let sealActive = false;
   try {
     nativeRoot = opts.nativeRoot ?? resolveNativeRoot();
     const platformRoot = resolvePlatformRoot(nativeRoot);
@@ -232,14 +233,14 @@ export function readNativeBuildInfo(opts: LoadNativeOptions = {}): NativeBuildIn
     assertExists(addonPath, 'nt_helper.node');
     // Verify provenance/hash/seal BEFORE calling require() so an untrusted binary
     // can never execute DllMain/.init_array constructors via build-info probing.
-    verifyAddonBeforeRequire(addonPath, nativeRoot);
+    ({ sealActive } = verifyAddonBeforeRequire(addonPath, nativeRoot));
   } catch {
     return null;
   }
   try {
     const ntHelper = requireFromHere(addonPath) as NtHelperBinding;
     if (typeof ntHelper.getBuildInfo !== 'function') return null;
-    return ntHelper.getBuildInfo();
+    return { ...ntHelper.getBuildInfo(), sealActive };
   } catch {
     return null;
   }

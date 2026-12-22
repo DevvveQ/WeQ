@@ -1502,6 +1502,7 @@ function rowToC2cMsg(row: SqlRow): C2cMsg {
         Number(subType),
         sendTypeRaw,
         row[6] instanceof Uint8Array ? row[6] : undefined,
+        { seq: Number(row[7]), clientSeq: Number(row[12]) },
       )?.kind
     : undefined;
   return {

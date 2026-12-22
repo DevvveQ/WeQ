@@ -10,6 +10,10 @@ import {
   resolveFoldSelectionState,
 } from '../src/renderer/src/im-template/template/grayTipFold';
 import {
+  isSameMessageCalendarDay,
+  shouldShowMessageTime,
+} from '../src/renderer/src/im-template/template/messageTime.shared';
+import {
   GROUP_CLASSROOM_ENDED,
   GROUP_VIDEO_ENDED,
   GROUP_VOICE_ENDED,
@@ -154,9 +158,9 @@ const antiRecallIntercept = (id: string) =>
   });
 
 describe('连续灰条折叠偏好与设备来源保护', () => {
-  it('默认关闭且默认阈值为 5，校验范围 2–50', () => {
+  it('默认关闭且默认阈值为 3，校验范围 2–50', () => {
     expect(preferenceDefaults.collapseConsecutiveGrayTips).toBe(false);
-    expect(preferenceDefaults.collapseGrayTipsThreshold).toBe(5);
+    expect(preferenceDefaults.collapseGrayTipsThreshold).toBe(3);
     expect(() => validatePreferencePatch({ collapseConsecutiveGrayTips: true })).not.toThrow();
     expect(() => validatePreferencePatch({ collapseGrayTipsThreshold: 2 })).not.toThrow();
     expect(() => validatePreferencePatch({ collapseGrayTipsThreshold: 50 })).not.toThrow();
@@ -165,7 +169,7 @@ describe('连续灰条折叠偏好与设备来源保护', () => {
     expect(() => validatePreferencePatch({ collapseGrayTipsThreshold: 4.5 })).toThrow();
     expect(clampCollapseGrayTipsThreshold(1)).toBe(2);
     expect(clampCollapseGrayTipsThreshold(99)).toBe(50);
-    expect(clampCollapseGrayTipsThreshold('bad')).toBe(5);
+    expect(clampCollapseGrayTipsThreshold('bad')).toBe(3);
   });
 
   it('实时设备来源富化跳过 syncPlaceholder，防止共享 seq 串号贴标', () => {
@@ -783,5 +787,234 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
       ...buildGrayTipFoldProjection(badges, { enabled: true, threshold: 2 }).groups.values(),
     ][0]!;
     expect(gBadge.summary.text).toBe('2 条「畅聊之火」互动标识');
+  });
+
+  it('策略 1：混合组中同步水位占位不冲高真实计数与阈值，摘要独立附注且标记组首与无底栏组尾', () => {
+    // 4 条真实回应 + 4 条同步水位占位（阈值 5）：有效条数为 4，不应误触发折叠
+    const fourMixed = [
+      textMsg('before', '前文'),
+      syncSlot('sp1'),
+      reactionEv('r1', { operatorUid: 'u_alice', targetSeq: '100', emojiCode: '128077' }),
+      syncSlot('sp2'),
+      reactionEv('r2', { operatorUid: 'u_alice', targetSeq: '100', emojiCode: '128514' }),
+      syncSlot('sp3'),
+      reactionEv('r3', { operatorUid: 'u_bob', targetSeq: '100', emojiCode: '128077' }),
+      syncSlot('sp4'),
+      reactionEv('r4', { operatorUid: 'u_bob', targetSeq: '100', emojiCode: '128514' }),
+    ];
+    const p4 = buildGrayTipFoldProjection(fourMixed, {
+      enabled: true,
+      threshold: 5,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(p4.groups.size).toBe(0);
+    expect(p4.rows).toHaveLength(fourMixed.length);
+
+    // 补至 5 条真实回应 + 5 条占位：触发折叠，effectiveCount=5，syncPlaceholderCount=5
+    const fiveMixed = [
+      ...fourMixed,
+      syncSlot('sp5'),
+      reactionEv('r5', { operatorUid: 'u_carol', targetSeq: '100', emojiCode: '128077' }),
+    ];
+    const p5 = buildGrayTipFoldProjection(fiveMixed, {
+      enabled: true,
+      threshold: 5,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(p5.groups.size).toBe(1);
+    const group = p5.groups.get('fold:sp1')!;
+    expect(group.firstMemberIndex).toBe(1);
+    expect(group.effectiveCount).toBe(5);
+    expect(group.syncPlaceholderCount).toBe(5);
+    expect(group.members).toHaveLength(10);
+    // 视觉摘要只呈现真实互动，不混入「5 条同步水位占位」主段；纯文本附注保留完整事实
+    expect(
+      group.summary.parts.some((p) => p.kind === 'text' && p.text.includes('同步水位占位')),
+    ).toBe(false);
+    expect(group.summary.text).toContain('含 5 条同步水位占位');
+
+    // 展开该混合组：effectiveCount=5 < 8 不应出现 fold-footer，且首尾成员带精准边界标记
+    const expanded = buildGrayTipFoldProjection(fiveMixed, {
+      enabled: true,
+      threshold: 5,
+      expandedGroups: new Map([['fold:sp1', group.memberIds]]),
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(expanded.rows.some((r) => r.kind === 'fold-footer')).toBe(false);
+    const memberRows = expanded.rows.filter(
+      (r) => r.kind === 'message' && r.foldGroupId === 'fold:sp1',
+    );
+    expect(memberRows).toHaveLength(10);
+    expect(memberRows[0]?.kind === 'message' && memberRows[0].isFirstInFold).toBe(true);
+    expect(memberRows[1]?.kind === 'message' && memberRows[1].isFirstInFold).toBeUndefined();
+    expect(
+      memberRows.at(-1)?.kind === 'message' && memberRows.at(-1)?.isTailInFoldWithoutFooter,
+    ).toBe(true);
+
+    // 8 条真实回应展开时出现 fold-footer，且末条不带 isTailInFoldWithoutFooter
+    const eightReal = Array.from({ length: 8 }, (_, idx) =>
+      reactionEv(`er${idx + 1}`, { operatorUid: 'u_alice', targetSeq: '100', emojiCode: '128077' }),
+    );
+    const p8 = buildGrayTipFoldProjection(eightReal, {
+      enabled: true,
+      threshold: 5,
+      expandedGroups: new Map([['fold:er1', eightReal.map((m) => m.id)]]),
+      conversation: groupConv,
+      user: selfUser,
+    });
+    expect(p8.rows.at(-1)?.kind).toBe('fold-footer');
+    const lastMemberRow = p8.rows.at(-2);
+    expect(
+      lastMemberRow?.kind === 'message' && lastMemberRow.isTailInFoldWithoutFooter,
+    ).toBeUndefined();
+  });
+
+  it('跨时间分割线继续折叠，但在北京时间跨自然日或时间缺失时断开', () => {
+    const dayBreak = (previous: Message, message: Message) =>
+      !isSameMessageCalendarDay(previous.createdAt, message.createdAt);
+
+    // 2026-12-22 18:59（4 条）→ 19:17（4 条）→ 20:33（1 条），相邻段间隔 ≥ 5 分钟但仍属同日
+    const sameDayTimes = [
+      '2026-12-22T10:59:12.000Z',
+      '2026-12-22T10:59:13.000Z',
+      '2026-12-22T11:00:58.000Z',
+      '2026-12-22T11:00:59.000Z',
+      '2026-12-22T11:17:54.000Z',
+      '2026-12-22T11:17:54.000Z',
+      '2026-12-22T11:17:58.000Z',
+      '2026-12-22T11:18:41.000Z',
+      '2026-12-22T12:33:38.000Z',
+    ];
+    expect(shouldShowMessageTime(sameDayTimes[3]!, sameDayTimes[4]!)).toBe(true);
+    expect(shouldShowMessageTime(sameDayTimes[7]!, sameDayTimes[8]!)).toBe(true);
+    const sameDay = sameDayTimes.map((createdAt, idx) =>
+      reactionEv(`sd${idx + 1}`, {
+        targetSeq: '100',
+        operatorUid: 'u_alice',
+        emojiCode: '128077',
+        eventTime: Math.floor(Date.parse(createdAt) / 1000),
+      }),
+    );
+    sameDay.forEach((msg, idx) => {
+      msg.createdAt = sameDayTimes[idx]!;
+    });
+    const pSameDay = buildGrayTipFoldProjection(sameDay, {
+      enabled: true,
+      threshold: 5,
+      conversation: groupConv,
+      user: selfUser,
+      breakBefore: dayBreak,
+    });
+    expect(pSameDay.groups.size).toBe(1);
+    const merged = pSameDay.groups.get('fold:sd1')!;
+    expect(merged.members).toHaveLength(9);
+    expect(merged.summary.timeSpan?.label).toBe('18:59–20:33');
+
+    // 北京时间跨零点（23:59 → 次日 00:01）：虽不足 5 分钟，仍必须断开
+    const beforeMidnight = '2026-12-22T15:59:00.000Z';
+    const afterMidnight = '2026-12-22T16:01:00.000Z';
+    expect(shouldShowMessageTime(beforeMidnight, afterMidnight)).toBe(false);
+    expect(isSameMessageCalendarDay(beforeMidnight, afterMidnight)).toBe(false);
+    const crossDay = [
+      baseMsg('cd1', { emptyKind: 'syncPlaceholder', createdAt: '2026-12-22T15:58:00.000Z' }),
+      baseMsg('cd2', { emptyKind: 'syncPlaceholder', createdAt: beforeMidnight }),
+      baseMsg('cd3', { emptyKind: 'syncPlaceholder', createdAt: afterMidnight }),
+      baseMsg('cd4', { emptyKind: 'syncPlaceholder', createdAt: '2026-12-22T16:02:00.000Z' }),
+    ];
+    const pCrossDay = buildGrayTipFoldProjection(crossDay, {
+      enabled: true,
+      threshold: 2,
+      breakBefore: dayBreak,
+    });
+    expect(pCrossDay.groups.size).toBe(2);
+    expect(pCrossDay.groups.get('fold:cd1')?.memberIds).toEqual(['cd1', 'cd2']);
+    expect(pCrossDay.groups.get('fold:cd3')?.memberIds).toEqual(['cd3', 'cd4']);
+
+    expect(isSameMessageCalendarDay(undefined, afterMidnight)).toBe(false);
+    expect(isSameMessageCalendarDay('invalid', afterMidnight)).toBe(false);
+  });
+
+  it('多段摘要拆分为独立 segments（不用 · 拼接），并修正中英及表情边界空格', () => {
+    const conv: GroupConversation = {
+      id: '88888',
+      type: 'group',
+      group: { id: '88888', identityLabel: '群号', identityValue: '88888', name: '测试群' },
+      members: [
+        {
+          id: 'u_a',
+          uid: 'u_a',
+          uin: '1',
+          identityLabel: 'QQ',
+          identityValue: '1',
+          username: '1',
+          displayName: '江南大学-幸峻毅',
+        },
+        {
+          id: 'u_b',
+          uid: 'u_b',
+          uin: '2',
+          identityLabel: 'QQ',
+          identityValue: '2',
+          username: '2',
+          displayName: '下山大学 CSL',
+        },
+        {
+          id: 'u_c',
+          uid: 'u_c',
+          uin: '3',
+          identityLabel: 'QQ',
+          identityValue: '3',
+          username: '3',
+          displayName: 'joshuaChoi',
+        },
+      ],
+    };
+    const items = [
+      reactionEv('ms1', {
+        targetSeq: '100',
+        targetSenderUid: 'u_c',
+        operatorUid: 'u_a',
+        emojiCode: '128514',
+      }),
+      reactionEv('ms2', {
+        targetSeq: '100',
+        targetSenderUid: 'u_c',
+        operatorUid: 'u_b',
+        emojiCode: '128514',
+      }),
+      reactionEv('ms3', {
+        targetSeq: '100',
+        targetSenderUid: 'u_c',
+        operatorUid: 'u_c',
+        emojiCode: '128514',
+      }),
+      reactionEv('ms4', {
+        targetSeq: '100',
+        targetSenderUid: 'u_c',
+        operatorUid: 'u_a',
+        emojiCode: '10068',
+      }),
+      reactionEv('ms5', {
+        targetSeq: '101',
+        targetSenderUid: 'u_b',
+        operatorUid: 'u_a',
+        emojiCode: '128077',
+      }),
+    ];
+    const proj = buildGrayTipFoldProjection(items, {
+      enabled: true,
+      threshold: 5,
+      conversation: conv,
+      user: selfUser,
+    });
+    const group = [...proj.groups.values()][0]!;
+    expect(group.summary.segments).toHaveLength(2);
+    expect(group.summary.text).not.toContain(' · ');
+    expect(group.summary.text).toBe(
+      '江南大学-幸峻毅、下山大学 CSL 等 3 人用 😂×3、❔回应了 joshuaChoi 的消息；江南大学-幸峻毅用 👍回应了下山大学 CSL 的消息',
+    );
   });
 });

@@ -2527,7 +2527,7 @@ function devicesSlide(data: Record<string, unknown>): string {
       : origin === 'verified'
         ? '已核验'
         : origin === 'inferred'
-          ? '同批次推断'
+          ? '按构建号推断'
           : '未收录';
   const liveSection =
     liveTotal > 0

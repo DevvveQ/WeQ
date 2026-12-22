@@ -115,7 +115,7 @@ export const preferenceDefaults = {
   animateInlineFaces: true,
   groupConsecutiveMessages: false,
   collapseConsecutiveGrayTips: false,
-  collapseGrayTipsThreshold: 5,
+  collapseGrayTipsThreshold: 3,
   showUnreadDivider: false,
   showReadingPositionButton: true,
   mergeChatJumpButtons: true,

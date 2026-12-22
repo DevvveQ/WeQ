@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
-import { Check, ChevronDown, ChevronRight, ListTodo, X } from 'lucide-react';
-import { formatDate } from '@weq/time';
+import { Check, ChevronDown, ChevronRight, ListTodo, Search, X } from 'lucide-react';
+import { formatDate, formatDateTime } from '@weq/time';
 import type { CalendarTarget } from '@weq/service/conversation-calendar';
 import type {
   HistoryFilter,
@@ -20,7 +20,9 @@ import {
 import { client, trpc } from '../../trpc/client';
 import { Modal } from '../Dialog';
 import { AutoPageSentinel } from '../AutoPageSentinel';
-import { FormSelect } from '../FormSelect';
+import { QqAvatar } from '../QqAvatar';
+import { groupAvatarSrc } from '../../views/workspace/identity';
+import '../../styles/chat-records.css';
 import { LoadingIndicator } from '../LoadingIndicator';
 import { MessageDeviceIcon } from '../MessageDeviceIcon';
 import { SegmentedControl } from '../SegmentedControl';
@@ -183,10 +185,10 @@ function Results({
   const [size, setSize] = useState({ names: 50, devices: 50 });
   const tab = target.tab;
   const names = tab === 'names';
-  const filter =
-    selected && (selected.field === 'card' || selected.field === 'nickname') === names
-      ? selected
-      : undefined;
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  function toggle(id: string, open: boolean) {
+    setFolds((prev) => ({ ...prev, [id]: open }));
+  }
   const scroll = useRef<HTMLDivElement>(null);
   const offsets = useRef({ names: 0, devices: 0 });
   const getPage = useTaskPage(active);
@@ -285,68 +287,37 @@ function Results({
       void controlRef.current('start');
     }
   }, [active, loaded, taskStatus, taskBackground, taskPausedByUser]);
-  const coexistingByPlatform = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const h of data?.hints ?? []) {
-      if (!h.labels.length) continue;
-      const set = map.get(h.platform) ?? new Set<string>();
-      for (const label of h.labels) set.add(label);
-      map.set(h.platform, set);
-    }
-    return map;
-  }, [data?.hints]);
+  const filter =
+    selected &&
+    (names
+      ? selected.field === 'card' || selected.field === 'nickname'
+      : data?.rows.some(
+          (p) =>
+            matches(p, selected) ||
+            p.children?.some(
+              (d) => matches(d, selected) || d.children?.some((v) => matches(v, selected)),
+            ),
+        ))
+      ? selected
+      : undefined;
   const groups = useMemo(() => {
-    type GroupEntry =
-      | { kind: 'stat'; row: HistoryStat }
-      | { kind: 'leftover'; platform: string; rows: HistoryStat[] };
-    const result = new Map<string, { name: string; entries: GroupEntry[] }>();
-    const versionsByPlatform = new Map<string, HistoryStat[]>();
-    if (!names) {
-      for (const row of data?.rows ?? []) {
-        if (row.field !== 'version' || !row.platform) continue;
-        const list = versionsByPlatform.get(row.platform) ?? [];
-        list.push(row);
-        versionsByPlatform.set(row.platform, list);
-      }
-    }
+    if (!names) return data?.rows.length ? [{ name: '', entries: data.rows }] : [];
+    const result = new Map<string, { name: string; entries: HistoryStat[] }>();
     const q = search.trim().toLocaleLowerCase();
     for (const row of data?.rows ?? []) {
-      if (row.field === 'version') continue;
       const title =
         row.groupName ||
         (row.groupCode === target.groupCode ? target.groupName : undefined) ||
         row.groupCode ||
         'QQ 昵称';
-      if (
-        names &&
-        q &&
-        ![title, row.value, row.groupCode].some((s) => s?.toLocaleLowerCase().includes(q))
-      )
+      if (q && ![title, row.value, row.groupCode].some((s) => s?.toLocaleLowerCase().includes(q)))
         continue;
       const id = row.groupCode || '';
-      if (!result.has(id)) result.set(id, { name: names ? title : '', entries: [] });
-      const entry = result.get(id)!;
-      const coexisting = !names ? coexistingByPlatform.get(row.value) : undefined;
-      const allVersions = coexisting ? (versionsByPlatform.get(row.value) ?? []) : [];
-      const activeVersions = coexisting
-        ? allVersions
-            .filter((v) => coexisting.has(v.value))
-            .sort((a, b) => b.last.time - a.last.time)
-        : [];
-      if (coexisting && activeVersions.length >= 2) {
-        for (const version of activeVersions) entry.entries.push({ kind: 'stat', row: version });
-        const remainingVersions = allVersions
-          .filter((v) => !coexisting.has(v.value))
-          .sort((a, b) => b.last.time - a.last.time);
-        if (remainingVersions.length) {
-          entry.entries.push({ kind: 'leftover', platform: row.value, rows: remainingVersions });
-        }
-      } else {
-        entry.entries.push({ kind: 'stat', row });
-      }
+      if (!result.has(id)) result.set(id, { name: title, entries: [] });
+      result.get(id)!.entries.push(row);
     }
     return [...result.values()];
-  }, [data, search, target.groupCode, target.groupName, names, coexistingByPlatform]);
+  }, [data, search, target.groupCode, target.groupName, names]);
   const count = data?.count ?? 0;
   const preview = useContext(CalendarPreviewContextProvider);
   function conversation(point: HistoryPoint): CalendarTarget {
@@ -363,7 +334,14 @@ function Results({
             : conv === target.uid
               ? target.name
               : preview?.profileByUid.get(conv)?.nick;
-    return { kind, conv, name: name || conv, avatar: null, ancestors: [] };
+    const avatar = item?.type === 'group' ? item.group.avatarUrl : item?.otherUser?.avatarUrl;
+    return {
+      kind,
+      conv,
+      name: name || conv,
+      avatar: avatar || (kind === 'group' ? groupAvatarSrc(conv) : null),
+      ancestors: [],
+    };
   }
   function jump(point: HistoryPoint) {
     locate(conversation(point), point);
@@ -491,26 +469,6 @@ function Results({
           )}
           <div ref={scroll} className="weq-history-scroll" data-privacy-sensitive>
             {!data && !query.isError ? <LoadingIndicator /> : null}
-            {!names && data ? (
-              <p className="weq-history-note">
-                只统计能识别客户端的消息。单向升级合并显示，短期内来回切换的版本按多台并存拆开。渠道来自安装包分发来源。
-              </p>
-            ) : null}
-            {data?.hints.map((h) => {
-              const startDate = formatDate(h.start * 1000);
-              const endDate = formatDate(h.end * 1000);
-              const range =
-                startDate === endDate
-                  ? `${startDate} 来回切换`
-                  : `${startDate} 至 ${endDate} 期间来回切换`;
-              return (
-                <p className="weq-history-hint" key={`${h.platform}:${h.labels.join('/')}`}>
-                  {h.labels.length
-                    ? `${h.labels.length} 台 ${h.platform}（${h.labels.join('、')}，${range}）`
-                    : `${h.platform} · 私聊中有 ${h.groupCount} 组消息序号交替递增（${startDate === endDate ? startDate : `${startDate} 至 ${endDate}`}）。`}
-                </p>
-              );
-            })}
             {data && !groups.length ? (
               <ContactEmptyState>
                 {names && search
@@ -524,47 +482,28 @@ function Results({
               const items = group.entries.slice(0, Math.max(0, remaining));
               remaining -= group.entries.length;
               if (!items.length) return null;
-              const firstStat = items.find((item) => item.kind === 'stat');
               return (
                 <ContactSection
-                  key={firstStat?.row.groupCode || group.name || 'main'}
+                  key={items[0]?.groupCode || group.name || 'main'}
                   title={group.name}
                   hideTitle={!names}
                 >
                   <ul className="weq-history-list">
-                    {items.map((item) =>
-                      item.kind === 'leftover' ? (
-                        <HistoricalVersions
-                          key={`leftover:${item.platform}`}
-                          platform={item.platform}
-                          rows={item.rows}
-                          binding={binding}
-                          target={target}
-                          confirmed={confirmed}
-                          selected={filter}
-                          select={setSelected}
-                          jump={jump}
-                          revision={count}
-                        />
-                      ) : (
-                        <Stat
-                          key={`${item.row.field}:${item.row.platform ?? ''}:${item.row.value}`}
-                          row={item.row}
-                          binding={binding}
-                          target={target}
-                          confirmed={!names && confirmed}
-                          selected={filter}
-                          select={setSelected}
-                          jump={jump}
-                          revision={count}
-                          versions={
-                            names || item.row.field === 'version'
-                              ? []
-                              : (data?.rows.filter((r) => r.platform === item.row.value) ?? [])
-                          }
-                        />
-                      ),
-                    )}
+                    {items.map((row) => (
+                      <Stat
+                        key={row.value}
+                        row={row}
+                        binding={binding}
+                        target={target}
+                        confirmed={!names && confirmed}
+                        selected={filter}
+                        select={setSelected}
+                        jump={jump}
+                        revision={count}
+                        folds={folds}
+                        toggle={toggle}
+                      />
+                    ))}
                   </ul>
                 </ContactSection>
               );
@@ -602,86 +541,111 @@ function Results({
   );
 }
 
+function matches(row: HistoryStat, selected: HistoryFilter) {
+  return (
+    selected.field === row.field &&
+    selected.value === row.value &&
+    selected.groupCode === row.groupCode &&
+    selected.platform === row.platform &&
+    selected.device === row.device
+  );
+}
+
 type StatProps = Request & {
   row: HistoryStat;
-  versions: HistoryStat[];
   selected?: HistoryFilter;
   confirmed: boolean;
   revision: number;
-  isChild?: boolean;
+  folds: Record<string, boolean>;
+  toggle: (id: string, open: boolean) => void;
   select: (filter: HistoryFilter) => void;
   jump: (point: HistoryPoint) => void;
 };
 
 function Stat(props: StatProps) {
-  const { row, versions, binding, target, select, selected, confirmed, jump, revision, isChild } =
+  const { row, binding, target, select, selected, confirmed, jump, revision, folds, toggle } =
     props;
-  const [open, setOpen] = useState(false);
   const name = row.field === 'nickname' || row.field === 'card';
-  const displayLabel =
-    !name && !isChild && row.field === 'version' && row.platform
-      ? `${row.platform} · ${row.value}`
-      : row.value;
-  const filter: HistoryFilter = {
-    field: row.field,
-    value: row.value,
-    groupCode: row.groupCode,
-    platform: row.platform,
-    confirmed,
-  };
-  const active =
-    selected &&
-    selected.field === row.field &&
-    selected.value === row.value &&
-    selected.groupCode === row.groupCode &&
-    selected.platform === row.platform;
-  const expandable =
-    (name && row.count > 1) ||
-    versions.length > 1 ||
-    (versions.length === 1 && versions[0]!.value !== '版本未知');
+  const child = row.field === 'device' || row.field === 'version';
+  const { field, value, groupCode, platform, device } = row;
+  const filter: HistoryFilter = { field, value, groupCode, platform, device, confirmed };
+  const id = JSON.stringify(filter);
+  const open = folds[id] ?? field === 'platform';
+  const active = selected && matches(row, selected);
+  const inference =
+    row.inferred && row.icon !== 'unknown'
+      ? row.inferred === row.count
+        ? '推测'
+        : `含 ${row.inferred} 条推测`
+      : '';
+  const expandable = name ? row.count > 1 : !!row.children?.length;
   return (
-    <li className={`weq-history-item${isChild ? ' is-child' : ''}`}>
-      <button
-        type="button"
-        className={`weq-history-stat${isChild ? ' is-child' : ''}`}
-        aria-pressed={!!active}
-        onClick={() => select(filter)}
-      >
-        {row.icon ? (
-          <MessageDeviceIcon
-            kind={row.icon}
-            form={row.form === 'pad' ? 'pad' : undefined}
-            inferred={row.inferred === row.count ? 'weak' : undefined}
-            label={displayLabel}
-          />
-        ) : null}
-        <span className="weq-history-stat-label">{displayLabel}</span>
-        {row.field === 'nickname' && target.nickname === row.value ? (
-          <span className="weq-history-current-tag">当前</span>
-        ) : null}
-        <span className="weq-history-count">{row.count.toLocaleString()} 条消息</span>
-        <ChevronRight size={14} aria-hidden />
-      </button>
-      <div className={`weq-history-meta${!name && !isChild ? ' is-device' : ''}`}>
-        <Dates row={row} jump={jump} />
-        {row.inferred ? (
-          <span className="weq-history-inferred">
-            {row.inferred === row.count ? '推测' : `含 ${row.inferred} 条推测`}
-          </span>
-        ) : null}
-        {expandable ? (
+    <li className={`weq-history-item${child ? ' is-child' : ''}`}>
+      <div className={`weq-history-line${!name && field !== 'version' ? ' is-branch' : ''}`}>
+        {!name && expandable ? (
           <button
             type="button"
-            className="weq-history-expand"
+            className="weq-history-toggle"
+            aria-label={`${open ? '收起' : '展开'}${value}${field === 'platform' ? '的设备' : '的版本'}`}
             aria-expanded={open}
-            onClick={() => setOpen(!open)}
+            onClick={() => toggle(id, !open)}
           >
-            <span>{open ? '收起' : name ? '查看使用时段' : '查看版本'}</span>
-            <ChevronDown size={13} aria-hidden />
+            {open ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
           </button>
         ) : null}
+        <div className={`weq-history-select${active ? ' is-active' : ''}`}>
+          <button
+            type="button"
+            className={`weq-history-stat${child ? ' is-child' : ''}`}
+            aria-pressed={!!active}
+            title={
+              [row.detail, row.inferred < row.count && inference].filter(Boolean).join('。') ||
+              undefined
+            }
+            onClick={() => select(filter)}
+          >
+            {row.icon ? (
+              <MessageDeviceIcon
+                kind={row.icon}
+                form={row.form === 'pad' ? 'pad' : undefined}
+                inferred={row.inferred === row.count ? 'weak' : undefined}
+                label={value}
+              />
+            ) : null}
+            <span className="weq-history-stat-label">{value}</span>
+            {row.field === 'nickname' && target.nickname === row.value ? (
+              <span className="weq-history-current-tag">当前</span>
+            ) : null}
+            {!name && inference ? (
+              <span className="weq-history-estimate" aria-label={inference}>
+                {row.inferred === row.count ? '推测' : '含推测'}
+              </span>
+            ) : null}
+            <span className="weq-history-count">
+              {row.count.toLocaleString()} {name ? '条消息' : '条'}
+            </span>
+            {name ? <ChevronRight size={14} aria-hidden /> : null}
+          </button>
+          {!name ? <DeviceDates row={row} jump={jump} /> : null}
+        </div>
       </div>
-      {open ? (
+      {name ? (
+        <div className="weq-history-meta">
+          <Dates row={row} jump={jump} />
+          {expandable ? (
+            <button
+              type="button"
+              className="weq-history-expand"
+              aria-expanded={open}
+              onClick={() => toggle(id, !open)}
+            >
+              <span>{open ? '收起' : '查看使用时段'}</span>
+              <ChevronDown size={13} aria-hidden />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {open && expandable ? (
         <div className={`weq-history-children${!name ? ' is-device' : ''}`}>
           {name ? (
             <Periods
@@ -693,8 +657,8 @@ function Stat(props: StatProps) {
             />
           ) : (
             <ul className="weq-history-list">
-              {versions.map((version) => (
-                <Stat {...props} key={version.value} row={version} versions={[]} isChild />
+              {row.children?.map((item) => (
+                <Stat {...props} key={item.value} row={item} />
               ))}
             </ul>
           )}
@@ -704,70 +668,64 @@ function Stat(props: StatProps) {
   );
 }
 
-function HistoricalVersions({
-  platform,
-  rows,
-  binding,
-  target,
-  confirmed,
-  selected,
-  select,
-  jump,
-  revision,
-}: Request & {
-  platform: string;
-  rows: HistoryStat[];
-  confirmed: boolean;
-  selected?: HistoryFilter;
-  revision: number;
-  select: (filter: HistoryFilter) => void;
-  jump: (point: HistoryPoint) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const total = rows.reduce((sum, r) => sum + r.count, 0);
+type DateProps = { row: HistoryStat; jump: (point: HistoryPoint) => void };
+
+function DeviceDates({ row, jump }: DateProps) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const id = useId();
+  const from = formatDate(row.first.time * 1000);
+  const to = formatDate(row.last.time * 1000);
+  const year = formatDate(Date.now()).slice(0, 4);
+  const short = (date: string) => date.slice(date.startsWith(year) ? 5 : 2).replaceAll('-', '/');
+  const range =
+    from === to
+      ? short(from)
+      : short(from) +
+        '–' +
+        (from.slice(0, 4) === to.slice(0, 4) ? to.slice(5).replace('-', '/') : short(to));
+  const first = formatDateTime(row.first.time * 1000, 'second');
+  const last = formatDateTime(row.last.time * 1000, 'second');
+  const timeLabel = row.count === 1 ? `出现于 ${first}` : `首次 ${first}，末次 ${last}`;
   return (
-    <li className="weq-history-item">
-      <div className="weq-history-meta is-device">
-        <span>{platform} · 其他历史版本</span>
-      </div>
-      <div className="weq-history-meta is-device">
-        <span className="weq-history-range">{total.toLocaleString()} 条消息</span>
-        <button
-          type="button"
-          className="weq-history-expand"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
+    <>
+      <button
+        type="button"
+        className="weq-history-compact-date"
+        id={id}
+        data-hover-delay="0"
+        aria-label={`${row.value}，${timeLabel}`}
+        aria-haspopup={row.count > 1 ? 'dialog' : undefined}
+        aria-expanded={row.count > 1 ? !!anchor : undefined}
+        title={anchor ? undefined : timeLabel}
+        onClick={(e) => (row.count === 1 ? jump(row.first) : setAnchor(e.currentTarget))}
+      >
+        {range}
+      </button>
+      {anchor ? (
+        <Modal
+          presentation="popover"
+          anchor={anchor}
+          anchorPlacement="below"
+          className="weq-history-jumps"
+          width={240}
+          labelledBy={id}
+          onClose={() => setAnchor(null)}
         >
-          <span>{open ? '收起' : '查看版本'}</span>
-          <ChevronDown size={13} aria-hidden />
-        </button>
-      </div>
-      {open ? (
-        <div className="weq-history-children is-device">
-          <ul className="weq-history-list">
-            {rows.map((version) => (
-              <Stat
-                key={`${version.field}:${version.platform ?? ''}:${version.value}`}
-                row={version}
-                versions={[]}
-                binding={binding}
-                target={target}
-                confirmed={confirmed}
-                selected={selected}
-                select={select}
-                jump={jump}
-                revision={revision}
-                isChild
-              />
-            ))}
-          </ul>
-        </div>
+          <div data-privacy-sensitive>
+            <button type="button" data-weq-autofocus onClick={() => jump(row.first)}>
+              定位首次消息<span>{first}</span>
+            </button>
+            <button type="button" onClick={() => jump(row.last)}>
+              定位末次消息<span>{last}</span>
+            </button>
+          </div>
+        </Modal>
       ) : null}
-    </li>
+    </>
   );
 }
 
-function Dates({ row, jump }: { row: HistoryStat; jump: (p: HistoryPoint) => void }) {
+function Dates({ row, jump }: DateProps) {
   const date = (p: HistoryPoint, label: string) => (
     <button
       className="weq-history-date-link"
@@ -850,45 +808,147 @@ function Messages({
   });
   const list = query.data ?? [];
   const current = list.find((c) => c.last.conv === chosen) ?? list[0];
+  const active = current && conversation(current.last);
   return (
     <>
-      <div className="weq-history-messages-bar">
-        {list.length > 1 ? (
-          <FormSelect
-            aria-label="选择会话"
-            value={current?.last.conv}
-            onChange={(e) => setChosen(e.target.value)}
-          >
-            {list.map((c) => (
-              <option key={c.last.conv} value={c.last.conv}>
-                {conversation(c.last).name} · {c.count} 条
-              </option>
-            ))}
-          </FormSelect>
-        ) : null}
-        {!current || !context ? (
-          <button className={actionClass} onClick={close} type="button">
-            返回统计
-          </button>
-        ) : null}
-      </div>
+      {!current || !context ? (
+        <button className={actionClass} onClick={close} type="button">
+          返回统计
+        </button>
+      ) : null}
       {query.isInitialLoading ? <LoadingIndicator /> : null}
       {query.isError ? (
         <ContactInlineError message="读取消息失败" onRetry={() => void query.refetch()} />
       ) : null}
       {query.isSuccess && !current ? <ContactEmptyState>未找到匹配消息</ContactEmptyState> : null}
-      {current && context ? (
+      {current && active && context ? (
         <CalendarDayPreview
           key={current.last.conv}
-          target={conversation(current.last)}
+          target={active}
+          conversationTitle={
+            list.length > 1 ? (
+              <ConversationPicker
+                current={active}
+                list={list}
+                conversation={conversation}
+                onSelect={setChosen}
+              />
+            ) : undefined
+          }
           history={{ target, filter, count: current.count }}
           binding={binding}
           context={context}
           locating={false}
           onClose={close}
-          onJumpToConversation={() => locate(conversation(current.last), current.last)}
+          onJumpToConversation={() => locate(active, current.last)}
           onLocateMessage={locate}
         />
+      ) : null}
+    </>
+  );
+}
+
+function ConversationPicker({
+  current,
+  list,
+  conversation,
+  onSelect,
+}: {
+  current: CalendarTarget;
+  list: { last: HistoryPoint; count: number }[];
+  conversation: (point: HistoryPoint) => CalendarTarget;
+  onSelect: (conv: string) => void;
+}) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [search, setSearch] = useState('');
+  const id = useId();
+  const needle = search.trim().toLowerCase();
+  const [limit, setLimit] = useState(50);
+  const options = useMemo(
+    () =>
+      anchor
+        ? list.map(({ last, count }) => ({
+            ...conversation(last),
+            count,
+          }))
+        : [],
+    [anchor, list, conversation],
+  );
+  const matches = options.filter(
+    ({ name, conv }) => !needle || name.toLowerCase().includes(needle) || conv.includes(needle),
+  );
+  function close() {
+    setLimit(50);
+    setAnchor(null);
+    setSearch('');
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="weq-history-title"
+        aria-haspopup="dialog"
+        aria-expanded={Boolean(anchor)}
+        title="切换会话"
+        onClick={(event) => setAnchor(event.currentTarget)}
+      >
+        <span>{current.name}</span>
+        <ChevronDown size={15} aria-hidden />
+      </button>
+      {anchor ? (
+        <Modal
+          presentation="popover"
+          anchor={anchor.closest<HTMLElement>('.weq-compose-titlewrap') ?? anchor}
+          anchorPlacement="below"
+          width={320}
+          labelledBy={id}
+          onClose={close}
+        >
+          <div className="weq-record-sender-picker">
+            <div className="weq-record-search-input">
+              <Search size={16} aria-hidden />
+              <input
+                id={id}
+                type="search"
+                data-weq-autofocus
+                aria-label="搜索会话"
+                placeholder="搜索会话"
+                value={search}
+                onChange={(event) => {
+                  setLimit(50);
+                  setSearch(event.target.value);
+                }}
+              />
+            </div>
+            <div className="weq-record-sender-options" key={needle}>
+              {matches.slice(0, limit).map(({ conv, name, avatar, count }) => (
+                <button
+                  key={conv}
+                  type="button"
+                  className="weq-history-option"
+                  aria-pressed={current.conv === conv}
+                  onClick={() => {
+                    close();
+                    onSelect(conv);
+                  }}
+                >
+                  <QqAvatar url={avatar} size={28} className="weq-record-sender-avatar" />
+                  <span title={name}>{name}</span>
+                  <small>{count.toLocaleString()} 条</small>
+                  {current.conv === conv ? <Check size={16} aria-hidden /> : null}
+                </button>
+              ))}
+              <AutoPageSentinel
+                rootSelector=".weq-record-sender-options"
+                hasMore={matches.length > limit}
+                loading={false}
+                resetKey={`${needle}:${limit}`}
+                onLoad={() => setLimit((n) => n + 50)}
+              />
+              {!matches.length ? <ContactEmptyState>未找到匹配会话</ContactEmptyState> : null}
+            </div>
+          </div>
+        </Modal>
       ) : null}
     </>
   );

@@ -392,7 +392,30 @@ try {
     if (output) await page.screenshot({ path: resolve(output, 'history-names.png') });
     await page.getByText('旧群昵称', { exact: true }).click();
     await page.getByText('按称呼筛选的消息', { exact: true }).first().waitFor();
-    await page.getByRole('button', { name: '返回统计' }).click();
+    assert.equal(await page.getByTitle('切换会话').count(), 0);
+    const back = page.getByRole('button', { name: '返回统计' });
+    await back.click();
+    await page.getByText('旧昵称', { exact: true }).click();
+    const picker = page.getByTitle('切换会话');
+    await picker.click();
+    const search = page.getByRole('searchbox', { name: '搜索会话' });
+    await search.waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '搜索会话',
+    );
+    await search.fill('合成群');
+    await page.getByRole('button', { name: /合成群.*1 条/, pressed: true }).waitFor();
+    await search.fill('无匹配');
+    await page.getByText('未找到匹配会话').waitFor();
+    await search.fill('10004');
+    await page.getByRole('button', { name: /10004.*2 条/ }).click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.conv === '10004',
+    );
+    assert.equal(await picker.textContent(), '10004');
+    await back.click();
     await page.getByText('旧群昵称', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await names.waitFor({ state: 'detached' });
@@ -424,8 +447,56 @@ try {
     assert.equal(await devices.getAttribute('aria-selected'), 'true');
     assert.equal(await scope('本群').getAttribute('aria-checked'), 'true');
     await page.getByText(/已扫到 2024-09-02/).waitFor();
-    await page.getByRole('button', { name: '查看版本' }).click();
-    await page.getByText('9.9.26', { exact: true }).click();
+    const tree = page.locator('.weq-history-scroll');
+    const latest = tree.getByText('9.5.0.44475', { exact: true });
+    assert.equal(await latest.count(), 0);
+    const date = tree.getByRole('button', { name: /^小米手机 1，首次/ });
+    assert.equal(await date.getAttribute('aria-expanded'), 'false');
+    const tooltip = page.locator('#weq-hover-tooltip');
+    await date.hover();
+    await tooltip.waitFor({ timeout: 5000 });
+    assert.match(await tooltip.textContent(), /首次 .*末次/);
+    const before = await latest.count();
+    const device = tree.getByText('小米手机 2', { exact: true });
+    const position = await device.boundingBox();
+    await date.click();
+    await tooltip.waitFor({ state: 'hidden' });
+    const jumps = page.getByRole('dialog', { name: /^小米手机 1，首次/ });
+    await jumps.getByRole('button', { name: /定位首次消息.*02:44:05/ }).waitFor();
+    await jumps.getByRole('button', { name: /定位末次消息.*03:04:05/ }).waitFor();
+    assert.deepEqual(await device.boundingBox(), position);
+    assert.equal(await latest.count(), before);
+    await page.keyboard.press('Escape');
+    await jumps.waitFor({ state: 'detached' });
+    await date.press('Enter');
+    await jumps.waitFor();
+    await page.keyboard.press('Escape');
+    await jumps.waitFor({ state: 'detached' });
+    assert.equal(await tree.locator('.weq-history-meta').count(), 0);
+    await tree.getByText('Android', { exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.filter.field === 'platform',
+    );
+    await tree.getByText('小米手机 1', { exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.filter.field === 'device',
+    );
+    assert.equal(await tree.locator('.weq-history-date-link').count(), 0);
+    await tree.getByRole('button', { name: '展开小米手机 1的版本' }).click();
+    await latest.waitFor();
+    await tree.getByRole('button', { name: '收起Android的设备' }).click();
+    assert.equal(await latest.count(), 0);
+    await tree.getByRole('button', { name: '展开Android的设备' }).click();
+    await latest.click();
+    await page.waitForFunction(
+      () =>
+        window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
+          ?.input.filter.field === 'version',
+    );
     await page.getByLabel('匹配消息预览').waitFor();
     await page.getByText('按称呼筛选的消息', { exact: true }).first().waitFor();
     if (output) await page.screenshot({ path: resolve(output, 'history-devices.png') });
@@ -435,7 +506,7 @@ try {
           window.contactCardQa.calls.findLast((c) => c.path === 'account.personHistory.preview')
             .input.filter.value,
       ),
-      '9.9.26',
+      '9.5.0.44475',
     );
     await page.getByRole('button', { name: '收起预览' }).click();
     await names.click();
@@ -1177,7 +1248,7 @@ try {
       'u_self',
     );
     await page.getByRole('tab', { name: '使用过的客户端' }).click();
-    await page.getByText('Windows QQ', { exact: true }).waitFor();
+    await page.getByText('小米手机 1', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     report.push({ kind: 'identity-matrix', calls: [] });
     await page.evaluate(() => {

@@ -47,7 +47,8 @@ export function nativeHistoryElements(value: unknown): RenderElement[] {
       wire.filePath = text(child.filePath);
     } else if (type === 4) {
       wire.pttDuration = numeric(child.duration);
-      wire.pttTranscript = text(child.text);
+      // 旧 SDK 的 text 默认空串，缺少 QQ 消息库里区分已转写的字段存在性。
+      if (typeof child.text === 'string' && child.text) wire.pttTranscript = child.text;
       wire.waveform = Array.isArray(child.waveAmplitudes) ? child.waveAmplitudes : [];
     } else if (type === 5) wire.videoDuration = numeric(child.duration);
     else if (type === 6) {

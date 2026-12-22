@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo } from 'react';
 import { LocateFixed, X } from 'lucide-react';
 import {
   CALENDAR_SOURCE_LABELS,
@@ -61,6 +61,7 @@ export function CalendarDayPreview({
   target,
   day,
   history,
+  conversationTitle,
   senderFilter,
   groupMode = 'sender',
   onGroupModeChange,
@@ -74,6 +75,7 @@ export function CalendarDayPreview({
   onLocateMessage,
 }: {
   target: CalendarTarget;
+  conversationTitle?: ReactNode;
   senderFilter?: { uid?: string; uin?: string };
   groupMode?: 'sender' | 'all';
   onGroupModeChange?: (mode: 'sender' | 'all') => void;
@@ -530,6 +532,7 @@ export function CalendarDayPreview({
         initialScrollTop={initialScrollTop}
         onScrollPositionChange={onScrollPositionChange}
         title={target.name || target.conv}
+        titleContent={conversationTitle}
         subtitle={subtitle}
         backLabel={history ? '返回统计' : '返回当天会话列表'}
         backButtonClassName="weq-calendar-preview-back"

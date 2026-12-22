@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import type { PersonHistoryRow } from '@weq/db';
+import { buildDeviceTree } from './person_history_devices';
 import type {
   HistoryFilter,
   HistoryPoint,
@@ -9,6 +10,28 @@ import type {
 import type { DeviceSourceIconKind } from '../shared/message_device_source';
 
 export interface Observation extends PersonHistoryRow {
+  subAppId?: string;
+  platform?: string;
+  version?: string;
+  icon?: DeviceSourceIconKind;
+  form?: HistoryStat['form'];
+  channel?: string;
+  inferred?: boolean;
+  verifiedVersion?: boolean;
+}
+export interface SubAppIdMessageRow {
+  uid: string;
+  kind: Kind;
+  conv: string;
+  id: string;
+  seq: string;
+  cluster: string | null;
+}
+export interface DeviceFieldUpdate {
+  uid: string;
+  kind: Kind;
+  conv: string;
+  id: string;
   platform?: string;
   version?: string;
   icon?: DeviceSourceIconKind;
@@ -29,7 +52,7 @@ type Write = {
 type Where = { target: HistoryTarget; filter: HistoryFilter; hidden?: string[] };
 
 // 与资料历史一样在独立线程里执行 SQLite 汇总和窗口查询。只缓存定位信息，不保存消息正文。
-function openIndex(load: NodeRequire, path: string) {
+function openIndex(load: NodeRequire, path: string, build: typeof buildDeviceTree) {
   const { DatabaseSync } = load('node:sqlite') as typeof import('node:sqlite');
   if (path !== ':memory:')
     load('node:fs').mkdirSync(load('node:path').dirname(path), { recursive: true });
@@ -38,7 +61,7 @@ function openIndex(load: NodeRequire, path: string) {
     CREATE TABLE IF NOT EXISTS messages(
       uid TEXT,kind TEXT,conv TEXT,id TEXT,seq TEXT,time INTEGER,stamp TEXT,
       nickname TEXT,card TEXT,platform TEXT,version TEXT,icon TEXT,form TEXT,channel TEXT,inferred INTEGER,
-      clientSeq INTEGER,cluster TEXT,verified INTEGER,
+      clientSeq INTEGER,cluster TEXT,verified INTEGER,subAppId TEXT,
       PRIMARY KEY(uid,kind,conv,id));
     CREATE INDEX IF NOT EXISTS timeline ON messages(uid,stamp DESC);
     CREATE INDEX IF NOT EXISTS conversation ON messages(uid,kind,conv,stamp DESC);
@@ -54,14 +77,19 @@ function openIndex(load: NodeRequire, path: string) {
     (db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name),
   );
   if (!cols.has('channel')) db.exec('ALTER TABLE messages ADD COLUMN channel TEXT');
+  if (!cols.has('subAppId')) db.exec('ALTER TABLE messages ADD COLUMN subAppId TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS sub_app_id ON messages(subAppId) WHERE subAppId IS NOT NULL');
   const upsert = db.prepare(`INSERT INTO messages(
-      uid,kind,conv,id,seq,time,stamp,nickname,card,platform,version,icon,form,channel,inferred,clientSeq,cluster,verified
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      uid,kind,conv,id,seq,time,stamp,nickname,card,platform,version,icon,form,channel,inferred,clientSeq,cluster,verified,subAppId
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(uid,kind,conv,id) DO UPDATE SET
       seq=excluded.seq,time=excluded.time,stamp=excluded.stamp,nickname=excluded.nickname,
       card=excluded.card,platform=excluded.platform,version=excluded.version,icon=excluded.icon,form=excluded.form,
       channel=excluded.channel,inferred=excluded.inferred,clientSeq=excluded.clientSeq,cluster=excluded.cluster,
-      verified=excluded.verified`);
+      verified=excluded.verified,subAppId=excluded.subAppId`);
+  const updateDevice = db.prepare(`UPDATE messages SET
+      platform=?,version=?,icon=?,form=?,channel=?,inferred=?,verified=?
+    WHERE uid=? AND kind=? AND conv=? AND id=?`);
   function cursor(target: HistoryTarget, kind: Kind): Cursor {
     const row = db
       .prepare('SELECT data FROM cursors WHERE uid=? AND kind=? AND grp=?')
@@ -90,23 +118,18 @@ function openIndex(load: NodeRequire, path: string) {
       sql += ' AND conv=?';
       args.push(t.groupCode!);
     }
-    if (f) {
-      const field = {
-        card: 'card',
-        nickname: 'nickname',
-        version: 'version',
-        platform: 'platform',
-      }[f.field];
-      sql += ` AND ${field}=?`;
+    if (f?.field === 'card' || f?.field === 'nickname') {
+      sql += ` AND ${f.field}=?`;
       args.push(f.value);
       if (f.field === 'card') {
         sql += " AND kind='group' AND conv=?";
         args.push(f.groupCode ?? '');
       }
-      if (f.field === 'version') {
-        sql += ' AND platform=?';
-        args.push(f.platform ?? '');
-      }
+    } else if (f) {
+      const tree = devices(t, !!f.confirmed, hidden);
+      sql += ` AND (coalesce(platform,''),coalesce(version,'')) IN
+        (SELECT value->>0,value->>1 FROM json_each(?))`;
+      args.push(JSON.stringify(tree.select(f)));
       if (f.confirmed) sql += ' AND inferred=0';
     }
     if (hidden?.length) {
@@ -123,22 +146,41 @@ function openIndex(load: NodeRequire, path: string) {
     const [time, , kind, conv, id, seq] = String(stamp).split('|');
     return { time: Number(time), kind: kind as Kind, conv: conv!, id: id!, seq: seq! };
   }
-  function stats(rows: Record<string, unknown>[], field: HistoryFilter['field']): HistoryStat[] {
+  function stats(rows: Record<string, unknown>[], field: 'nickname' | 'card'): HistoryStat[] {
     return rows.map((r) => ({
       field,
       value: String(r.value),
       groupCode: r.grp ? String(r.grp) : undefined,
-      platform: r.parent ? String(r.parent) : undefined,
-      icon: r.icon ? (r.icon as DeviceSourceIconKind) : undefined,
-      form: r.form ? (r.form as HistoryStat['form']) : undefined,
-      channel: r.channel ? String(r.channel) : undefined,
       first: point(r.first),
       last: point(r.last),
       count: Number(r.n),
-      inferred: Number(r.inferred ?? 0),
+      inferred: 0,
     }));
   }
   const totals = 'min(stamp) AS first,max(stamp) AS last,count(*) AS n';
+  let cached: { key: string; tree: ReturnType<typeof build> } | undefined;
+  function devices(t: HistoryTarget, confirmed: boolean, hidden?: string[]) {
+    const { sql, args } = where(t, undefined, hidden);
+    const source = sql + (confirmed ? ' AND inferred=0 AND platform IS NOT NULL' : '');
+    const key = JSON.stringify([source, args]);
+    if (cached?.key === key) return cached.tree;
+    const aggregates = db
+      .prepare(`SELECT coalesce(platform,'') AS source,coalesce(version,'') AS version,
+      icon,form,channel,sum(inferred) AS inferred,${totals} FROM messages
+      WHERE ${source} GROUP BY platform,version ORDER BY first`)
+      .all(...args);
+    const evidence = db
+      .prepare(`SELECT platform AS source,version,time FROM messages WHERE ${source}
+      AND verified=1 AND platform IS NOT NULL ORDER BY stamp`)
+      .iterate(...args);
+    const tree = build(
+      aggregates as Parameters<typeof build>[0],
+      evidence as Parameters<typeof build>[1],
+      point,
+    );
+    cached = { key, tree };
+    return tree;
+  }
   return {
     cursor,
     write(t: HistoryTarget, batches: Write[]) {
@@ -184,6 +226,7 @@ function openIndex(load: NodeRequire, path: string) {
               r.clientSeq,
               r.cluster ?? null,
               Number(!!r.verifiedVersion),
+              r.subAppId ?? null,
             );
           }
           if (next)
@@ -195,6 +238,7 @@ function openIndex(load: NodeRequire, path: string) {
             );
         }
         db.exec('COMMIT');
+        cached = undefined;
       } catch (e) {
         db.exec('ROLLBACK');
         throw e;
@@ -204,14 +248,12 @@ function openIndex(load: NodeRequire, path: string) {
     summary(t: HistoryTarget, confirmed: boolean, hidden?: string[]) {
       const { sql, args } = where(t, undefined, hidden);
       const source = sql + (t.tab === 'devices' && confirmed ? ' AND inferred=0' : '');
-      function group(field: HistoryFilter['field']) {
-        const extra =
-          field === 'card' ? ',conv AS grp' : field === 'version' ? ',platform AS parent' : '';
-        const by = field === 'card' ? ',conv' : field === 'version' ? ',platform' : '';
-        const device = t.tab === 'devices' ? ',icon,form,channel,sum(inferred) AS inferred' : '';
+      function group(field: 'nickname' | 'card') {
+        const extra = field === 'card' ? ',conv AS grp' : '';
+        const by = field === 'card' ? ',conv' : '';
         return stats(
           db
-            .prepare(`SELECT ${field} AS value,${totals}${extra}${device} FROM messages
+            .prepare(`SELECT ${field} AS value,${totals}${extra} FROM messages
           WHERE ${source} AND ${field} IS NOT NULL GROUP BY ${field}${by} ORDER BY last DESC`)
             .all(...args),
           field,
@@ -220,12 +262,12 @@ function openIndex(load: NodeRequire, path: string) {
       const rows =
         t.tab === 'names'
           ? [...group('nickname'), ...group('card')]
-          : [...group('platform'), ...group('version')];
+          : devices(t, confirmed, hidden).rows;
       const recent =
-        t.tab === 'devices'
+        t.tab === 'devices' && (t.scope === 'all' || t.scope === 'c2c')
           ? db
-              .prepare(`SELECT kind,conv,time,clientSeq,cluster,platform,version,verified
-        FROM messages WHERE ${source} ORDER BY stamp DESC LIMIT 4096`)
+              .prepare(`SELECT time,clientSeq,cluster FROM messages WHERE ${source} AND kind='c2c'
+          AND clientSeq>0 AND cluster IS NOT NULL ORDER BY stamp DESC LIMIT 4096`)
               .all(...args)
               .reverse()
           : [];
@@ -234,9 +276,12 @@ function openIndex(load: NodeRequire, path: string) {
         const c = cursor(t, kind);
         return c.after !== undefined && !c.cursor;
       });
-      const total = hidden?.length
-        ? Number(db.prepare(`SELECT count(*) AS n FROM messages WHERE ${sql}`).get(...args)?.n)
-        : count(t);
+      const total =
+        t.tab === 'devices'
+          ? rows.reduce((sum, r) => sum + r.count, 0)
+          : hidden?.length
+            ? Number(db.prepare(`SELECT count(*) AS n FROM messages WHERE ${sql}`).get(...args)?.n)
+            : count(t);
       return { rows, count: total, complete, recent };
     },
     periods({ target, filter, hidden }: Where, offset: number) {
@@ -274,15 +319,55 @@ function openIndex(load: NodeRequire, path: string) {
         .all(...args, kind, conv, offset)
         .map((row) => point(row.stamp));
     },
+    messagesBySubAppId(subAppId: string): SubAppIdMessageRow[] {
+      return db
+        .prepare('SELECT uid,kind,conv,id,seq,cluster FROM messages WHERE subAppId=?')
+        .all(subAppId)
+        .map((row) => ({
+          uid: String(row.uid),
+          kind: row.kind as Kind,
+          conv: String(row.conv),
+          id: String(row.id),
+          seq: String(row.seq),
+          cluster: row.cluster == null ? null : String(row.cluster),
+        }));
+    },
+    updateDeviceFields(rows: DeviceFieldUpdate[]) {
+      if (!rows.length) return 0;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const r of rows) {
+          updateDevice.run(
+            r.platform ?? null,
+            r.version ?? null,
+            r.icon ?? null,
+            r.form ?? null,
+            r.channel ?? null,
+            Number(!!r.inferred),
+            Number(!!r.verifiedVersion),
+            r.uid,
+            r.kind,
+            r.conv,
+            r.id,
+          );
+        }
+        db.exec('COMMIT');
+        cached = undefined;
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      return rows.length;
+    },
   };
 }
 
 type Index = ReturnType<typeof openIndex>;
-function serve(load: NodeRequire, open: typeof openIndex) {
+function serve(load: NodeRequire, open: typeof openIndex, build: typeof buildDeviceTree) {
   const { parentPort, workerData } = load(
     'node:worker_threads',
   ) as typeof import('node:worker_threads');
-  const index = open(load, workerData);
+  const index = open(load, workerData, build);
   parentPort!.on('message', ({ id, method, args }) => {
     try {
       const operation = index[method as keyof Index] as (...values: unknown[]) => unknown;
@@ -306,10 +391,13 @@ export class PersonHistoryStore {
     ...args: Parameters<Index[K]>
   ): Promise<ReturnType<Index[K]>> {
     if (!this.worker) {
-      const worker = new Worker(`(${serve.toString()})(require,${openIndex.toString()})`, {
-        eval: true,
-        workerData: this.path,
-      });
+      const worker = new Worker(
+        `(${serve.toString()})(require,${openIndex.toString()},${buildDeviceTree.toString()})`,
+        {
+          eval: true,
+          workerData: this.path,
+        },
+      );
       this.worker = worker;
       worker.on('message', ({ id, error, result }) => {
         const entry = this.waiting.get(id);

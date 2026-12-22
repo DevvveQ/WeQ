@@ -155,7 +155,7 @@ const groups = [
 function CollapseGrayTipsThresholdControl() {
   const ready = useClientPreferences((state) => state.ready);
   useClientPreferences((state) => state.tick);
-  const count = preferenceValue('collapseGrayTipsThreshold', 5);
+  const count = preferenceValue('collapseGrayTipsThreshold', 3);
   const [draft, setDraft] = useNumericSettingDraft(
     'collapse-gray-tips-threshold',
     ready ? count : undefined,

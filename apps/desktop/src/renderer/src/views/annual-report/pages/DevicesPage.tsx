@@ -21,7 +21,7 @@ function buildOriginNote(origin: DevicesLiveBuildItem['origin']): string {
     case 'verified':
       return '已核验';
     case 'inferred':
-      return '同批次推断';
+      return '按构建号推断';
     case 'unknown':
       return '未收录';
   }

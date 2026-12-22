@@ -350,7 +350,7 @@ function collectFromElements(
     let uploadTimestamp = 0;
     let fileTTL = 0;
     let expireTimestamp = 0;
-    let transcript = '';
+    let transcript: string | undefined;
     // pic 在线识字（OIDB 0xe07_0）所需字段（其它 kind 用不到，保持默认）。
     let picWidth = 0;
     let picHeight = 0;
@@ -394,7 +394,7 @@ function collectFromElements(
         uploadTime = el.data.uploadTime;
         uploadTimestamp = el.data.uploadTimestamp;
         fileTTL = el.data.fileTTL;
-        transcript = el.data.pttTranscript ?? '';
+        transcript = el.data.pttTranscript;
         pttMd5 = el.data.md5Bytes || el.data.md5 || '';
         pttDuration = el.data.pttDuration ?? 0;
         pttSize = el.data.fileSize ?? 0;
@@ -433,7 +433,7 @@ function collectFromElements(
       expiresAt: computeExpiry(kind, uploadTime, uploadTimestamp, fileTTL, expireTimestamp),
       expired: false,
       path: null,
-      ...(transcript ? { transcript } : {}),
+      ...(transcript !== undefined ? { transcript } : {}),
       ...(kind === 'pic'
         ? {
             ocr: {
@@ -558,7 +558,7 @@ export async function scanConvMedia(
     const existing = uniqueByKey.get(key);
     if (!existing) {
       uniqueByKey.set(key, ref);
-    } else if (!existing.transcript && ref.transcript) {
+    } else if (!existing.transcript && ref.transcript !== undefined) {
       // 同一条语音被转发 / 重发过时，代表项未必是「已经转过文字」的那条。转写结果是
       // **白拿**的，别因为先遇到没转写的那条就把它丢掉（写回仍按代表项的 msgId 走）。
       existing.transcript = ref.transcript;

@@ -3,6 +3,12 @@ import type { SqlValue } from '@weq/native';
 import type { QqDb } from '../qq_db';
 import type { ClientClusterCounts, ClientClusterTally, PeerClusterTally } from './types';
 
+// 只将短提示候选交给 codec 核对全文，避免历史扫描传输所有私聊文本。
+const promptBody = `CASE WHEN length("40800") <= 512 AND instr("40800", CAST('请' AS BLOB)) > 0 THEN "40800" END`;
+export const privateDeviceBody = `CASE WHEN "40011" = 2 THEN CASE
+  WHEN "40012" IN (2,4096) THEN "40800"
+  WHEN "40012" = 1 THEN ${promptBody} END END`;
+
 export function emptyClientClusterCounts(): ClientClusterCounts {
   return { android: 0, ios: 0, desktop: 0, bot: 0 };
 }
@@ -96,15 +102,26 @@ export async function tallyClientClustersFromTable(
 
   if (scope === 'c2c') {
     const hasPeer = columns.has('40021');
-    const sql = hasPeer
-      ? `SELECT "40021", "40801", COUNT(*) FROM ${table} WHERE ${filter} GROUP BY "40021", "40801"`
-      : `SELECT '', "40801", COUNT(*) FROM ${table} WHERE ${filter} GROUP BY "40801"`;
+    const first = columns.has('40003') && columns.has('40005') ? '("40003"=1 AND "40005"=1)' : '0';
+    const sql = `SELECT ${hasPeer ? '"40021"' : "''"}, "40801", COUNT(*), ${first},
+      ${columns.has('40800') ? promptBody : 'NULL'} FROM ${table} WHERE ${filter} GROUP BY 1,2,4,5`;
     const rows = await db.query(sql, params);
     for (const row of rows) {
       const blob = row[1];
       const count = Number(row[2] ?? 0);
       if (!(blob instanceof Uint8Array) || blob.byteLength === 0 || count <= 0) continue;
-      const kind = classifyBlob(blob);
+      const kind =
+        Number(row[3]) || row[4] instanceof Uint8Array
+          ? inferOfflineClientClusterFromBlob(
+              'c2c',
+              blob,
+              2,
+              1,
+              0,
+              row[4] instanceof Uint8Array ? row[4] : undefined,
+              Number(row[3]) ? { seq: 1, clientSeq: 1 } : undefined,
+            )?.kind
+          : classifyBlob(blob);
       if (!kind) continue;
       addCluster(totals, kind, count);
       if (!hasPeer) continue;
@@ -152,9 +169,7 @@ export async function readContactDeviceSamples(
 ) {
   const table = scope === 'group' ? 'group_msg_table' : 'c2c_msg_table';
   const withBody = scope === 'c2c' && (await db.tableColumns(table)).has('40800');
-  const innerBody = withBody
-    ? ', CASE WHEN "40011" = 2 AND "40012" IN (2, 4096) THEN "40800" END AS "pic40800"'
-    : ', NULL AS "pic40800"';
+  const innerBody = withBody ? `, ${privateDeviceBody} AS "pic40800"` : ', NULL AS "pic40800"';
   const rows = await db.query(
     `SELECT "40003", "40005", "40050", "40801","40011","40012","pic40800" FROM (
        SELECT "40003","40005","40050","40801","40020","40013","40011","40012","40001"${innerBody}
@@ -177,6 +192,7 @@ export async function readContactDeviceSamples(
             Number(sub),
             0,
             body instanceof Uint8Array ? body : undefined,
+            { seq: Number(seq), clientSeq: Number(clientSeq) },
           )?.kind
         : undefined,
   }));

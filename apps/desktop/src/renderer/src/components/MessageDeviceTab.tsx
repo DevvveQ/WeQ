@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { formatDateTime } from '@weq/time';
 import {
   bundledQqClientBuildCatalog,
@@ -11,6 +12,7 @@ import {
   DEVICE_FORM_LABELS,
   PLATFORM_LABELS,
   deviceBuildEvidence,
+  deviceInferenceLabel,
   deviceSourceInferredKind,
   formatDeviceChannels,
   liveDeviceClusterLabel,
@@ -63,6 +65,7 @@ export function MessageDeviceTab({
   isForwardSnapshot?: boolean;
 }) {
   const utils = trpc.useUtils();
+  const queryClient = useQueryClient();
   const toast = useToastApi();
   const query = trpc.account.deviceSourceDetails.useQuery(
     {
@@ -203,6 +206,11 @@ export function MessageDeviceTab({
       await Promise.all([
         utils.account.deviceSourceDetails.invalidate(),
         utils.account.deviceBuildDirectory.invalidate(),
+        utils.account.personHistory.invalidate(),
+        queryClient.invalidateQueries({
+          predicate: (q) =>
+            typeof q.queryKey[0] === 'string' && q.queryKey[0].startsWith('person-history'),
+        }),
       ]);
       toast.push({
         tone: 'success',
@@ -231,6 +239,11 @@ export function MessageDeviceTab({
       await Promise.all([
         utils.account.deviceSourceDetails.invalidate(),
         utils.account.deviceBuildDirectory.invalidate(),
+        utils.account.personHistory.invalidate(),
+        queryClient.invalidateQueries({
+          predicate: (q) =>
+            typeof q.queryKey[0] === 'string' && q.queryKey[0].startsWith('person-history'),
+        }),
       ]);
       toast.push({ tone: 'success', title: '已恢复自动识别' });
     } catch (error) {
@@ -394,8 +407,8 @@ export function MessageDeviceTab({
                     {'versions' in autoInfo && autoInfo.versions?.length
                       ? ` · ${autoInfo.versions.join(' / ')}`
                       : ''}
-                    {resolved.autoMatchKind === 'inferred'
-                      ? '（按同批次规则推断）'
+                    {resolved.autoMatchKind === 'inferred' && evidence?.inference
+                      ? `（${deviceInferenceLabel(evidence.inference)}）`
                       : resolved.autoMatchKind === 'verified'
                         ? '（已核验记录）'
                         : ''}

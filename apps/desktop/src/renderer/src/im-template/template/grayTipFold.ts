@@ -23,7 +23,7 @@ import { grayTipOf, isAntiRecallInterceptTip, type GrayTipMatch } from './messag
 import { displayUserName } from './user';
 import type { Conversation, Message, User } from './types';
 
-export const DEFAULT_COLLAPSE_GRAY_TIPS_THRESHOLD = 5;
+export const DEFAULT_COLLAPSE_GRAY_TIPS_THRESHOLD = 3;
 export const MIN_COLLAPSE_GRAY_TIPS_THRESHOLD = 2;
 export const MAX_COLLAPSE_GRAY_TIPS_THRESHOLD = 50;
 export const EXPANDED_FOLD_FOOTER_THRESHOLD = 8;
@@ -102,16 +102,28 @@ export interface ClassifiedGrayTip {
 export interface GrayTipFoldSummary {
   /** 视觉渲染用声明式片段（受展示上限约束，不含 JSX/闭包） */
   parts: FoldSummaryPart[];
+  /** 按独立语义段切分的视觉渲染片段；界面每段占一行，不用 `·` 横拼完整句子 */
+  segments?: FoldSummaryPart[][];
   /** 完整语义纯文本（含所有类别、表情计数、省略数量与时间跨度，供 aria-label、滚动预览、复制） */
   text: string;
   timeSpan?: FoldTimeSpan;
   count: number;
+  /** 有效业务提示数（混合组不含同步水位占位；纯占位组等于 count） */
+  effectiveCount: number;
+  /** 组内同步水位占位条数 */
+  syncPlaceholderCount: number;
 }
 
 export interface GrayTipFoldGroup {
   id: string;
   members: Message[];
   memberIds: string[];
+  /** 组内首条成员在输入 `messages` 中的下标（用于精准获取组前消息时间与装饰） */
+  firstMemberIndex: number;
+  /** 有效提示计数（混合组不含同步水位占位；纯占位组等于 members.length） */
+  effectiveCount: number;
+  /** 组内同步水位占位条数 */
+  syncPlaceholderCount: number;
   summary: GrayTipFoldSummary;
   expanded: boolean;
 }
@@ -124,6 +136,10 @@ export type TimelineDisplayRow =
       message: Message;
       messageIndex: number;
       foldGroupId?: string;
+      /** 展开组的第 1 条成员：前导缺口、时间与未读分界线已由组首 `fold-header` 统一承接 */
+      isFirstInFold?: boolean;
+      /** 展开组的最后一条成员且该组无 `fold-footer`，用于绘制轻收口细线 */
+      isTailInFoldWithoutFooter?: boolean;
     }
   | {
       kind: 'fold-collapsed';
@@ -996,6 +1012,26 @@ function personPart(person: FoldPersonRef): FoldSummaryPart {
   return { kind: 'text', text: person.name || '某成员' };
 }
 
+const ASCII_ALNUM_START_RE = /^[A-Za-z0-9]/;
+const ASCII_ALNUM_END_RE = /[A-Za-z0-9]$/;
+
+function startsWithAsciiAlnum(text: string): boolean {
+  return ASCII_ALNUM_START_RE.test(text);
+}
+
+function endsWithAsciiAlnum(text: string): boolean {
+  return ASCII_ALNUM_END_RE.test(text);
+}
+
+function partsEndWithAsciiAlnum(parts: readonly FoldSummaryPart[]): boolean {
+  const part = parts.at(-1);
+  if (!part) return false;
+  if (part.kind === 'text') return endsWithAsciiAlnum(part.text);
+  if (part.kind === 'person') return endsWithAsciiAlnum(part.name);
+  if (part.kind === 'messageLink') return endsWithAsciiAlnum(part.label);
+  return false;
+}
+
 function formatPeopleParts(
   map: ReadonlyMap<string, FoldPersonRef>,
   options: { emptyText?: string; maxNamed?: number; suffix?: string } = {},
@@ -1030,7 +1066,11 @@ function formatPeopleParts(
     if (idx > 0) parts.push({ kind: 'text', text: '、' });
     parts.push(personPart(p));
   });
-  parts.push({ kind: 'text', text: `等 ${all.length} ${unit}` });
+  const lastShownName = shown[shown.length - 1]!.name;
+  parts.push({
+    kind: 'text',
+    text: `${endsWithAsciiAlnum(lastShownName) ? ' ' : ''}等 ${all.length} ${unit}`,
+  });
   return parts;
 }
 
@@ -1170,10 +1210,21 @@ function buildReactionTargetSegment(
     }
   }
 
+  const targetOwnerPerson =
+    !targetIsSelf && targetPeople.size === 1 ? [...targetPeople.values()][0]! : undefined;
   const targetOwnerParts: FoldSummaryPart[] = targetIsSelf
     ? [{ kind: 'text', text: '你的' }]
-    : targetPeople.size === 1
-      ? [personPart([...targetPeople.values()][0]!), { kind: 'text', text: '的' }]
+    : targetOwnerPerson
+      ? [
+          ...(startsWithAsciiAlnum(targetOwnerPerson.name)
+            ? [{ kind: 'text', text: ' ' } as const]
+            : []),
+          personPart(targetOwnerPerson),
+          {
+            kind: 'text',
+            text: `${endsWithAsciiAlnum(targetOwnerPerson.name) ? ' ' : ''}的`,
+          },
+        ]
       : [];
   const link = messageLinkPart(targetSeq);
   const addEmojiParts = formatEmojiParts(addEmojis, emojiLimit, false);
@@ -1183,7 +1234,16 @@ function buildReactionTargetSegment(
     const actors = formatPeopleParts(addActors, { emptyText: '有人' });
     const parts: FoldSummaryPart[] = [...actors];
     if (addEmojiParts.length > 0) {
-      parts.push({ kind: 'text', text: '用 ' }, ...addEmojiParts, { kind: 'text', text: ' ' });
+      const lead = partsEndWithAsciiAlnum(actors) ? ' ' : '';
+      const lastEmoji = addEmojiParts[addEmojiParts.length - 1];
+      const trail = lastEmoji?.kind === 'text' && endsWithAsciiAlnum(lastEmoji.text) ? ' ' : '';
+      parts.push(
+        { kind: 'text', text: `${lead}用 ` },
+        ...addEmojiParts,
+        ...(trail ? [{ kind: 'text', text: trail } as const] : []),
+      );
+    } else if (partsEndWithAsciiAlnum(actors)) {
+      parts.push({ kind: 'text', text: ' ' });
     }
     parts.push({ kind: 'text', text: '回应了' }, ...targetOwnerParts, link);
     return parts;
@@ -1712,7 +1772,7 @@ function joinSegmentParts(
 ): FoldSummaryPart[] {
   const out: FoldSummaryPart[] = [];
   segments.forEach((segment, idx) => {
-    if (idx > 0) out.push({ kind: 'text', text: ' · ' });
+    if (idx > 0) out.push({ kind: 'text', text: '；' });
     out.push(...(mode === 'visual' ? segment.visualParts : segment.fullParts));
   });
   return out;
@@ -1727,8 +1787,15 @@ export function summarizeGrayTipGroup(items: readonly ClassifiedGrayTip[]): Gray
     else byCategory.set(item.category, [item]);
   }
 
+  const syncPlaceholderItems = byCategory.get('syncPlaceholder') ?? [];
+  const syncPlaceholderCount = syncPlaceholderItems.length;
+  const hasRealTips = items.length > syncPlaceholderCount;
+  const effectiveCount = hasRealTips ? items.length - syncPlaceholderCount : items.length;
+
   const allSegments: SummarySegment[] = [];
   for (const [category, groupItems] of byCategory) {
+    // 策略 1：混合组里同步水位占位不作为平等主段混进互动摘要（改为极轻次要附注，不冲高真实计数）。
+    if (category === 'syncPlaceholder' && hasRealTips) continue;
     switch (category) {
       case 'reaction':
         allSegments.push(...buildReactionSegments(groupItems));
@@ -1770,22 +1837,32 @@ export function summarizeGrayTipGroup(items: readonly ClassifiedGrayTip[]): Gray
     .slice(normalLimit)
     .reduce((sum, segment) => sum + segment.count, 0);
 
+  const visualSegments: FoldSummaryPart[][] = [...prioritySegments, ...shownNormal].map(
+    (segment) => segment.visualParts,
+  );
   const visualParts = joinSegmentParts([...prioritySegments, ...shownNormal], 'visual');
   if (omittedCount > 0) {
-    visualParts.push({ kind: 'text', text: ` · 另 ${omittedCount} 条提示` });
+    const omittedPart: FoldSummaryPart = { kind: 'text', text: `另 ${omittedCount} 条提示` };
+    visualSegments.push([omittedPart]);
+    visualParts.push({ kind: 'text', text: '；' }, omittedPart);
   }
   const fullParts = joinSegmentParts([...prioritySegments, ...normalSegments], 'full');
   const timeSpan = computeTimeSpan(items);
-  const fullTextBase = partsToPlainText(fullParts) || `${items.length} 条系统提示`;
-  const text = timeSpan ? `${fullTextBase}（${timeSpan.label}）` : fullTextBase;
+  const fullTextBase = partsToPlainText(fullParts) || `${effectiveCount} 条系统提示`;
+  const placeholderSuffix =
+    hasRealTips && syncPlaceholderCount > 0 ? `（含 ${syncPlaceholderCount} 条同步水位占位）` : '';
+  const timeSuffix = timeSpan ? `（${timeSpan.label}）` : '';
+  const text = `${fullTextBase}${placeholderSuffix}${timeSuffix}`;
+  const fallbackParts: FoldSummaryPart[] = [{ kind: 'text', text: `${effectiveCount} 条系统提示` }];
 
   return {
-    parts: visualParts.length
-      ? visualParts
-      : [{ kind: 'text', text: `${items.length} 条系统提示` }],
+    parts: visualParts.length ? visualParts : fallbackParts,
+    segments: visualSegments.length ? visualSegments : [fallbackParts],
     text,
     ...(timeSpan ? { timeSpan } : {}),
     count: items.length,
+    effectiveCount,
+    syncPlaceholderCount,
   };
 }
 
@@ -1855,23 +1932,40 @@ export function buildGrayTipFoldProjection(
   let run: PendingRunItem[] = [];
   let lastVisibleMessage: Message | undefined;
 
+  const countSliceEffective = (slice: readonly PendingRunItem[]) => {
+    let syncPlaceholderCount = 0;
+    for (const item of slice) {
+      if (item.classified.category === 'syncPlaceholder') syncPlaceholderCount += 1;
+    }
+    const realCount = slice.length - syncPlaceholderCount;
+    return {
+      syncPlaceholderCount,
+      effectiveCount: realCount > 0 ? realCount : syncPlaceholderCount,
+    };
+  };
+
   const emitExpandedSlice = (slice: readonly PendingRunItem[], id: string) => {
     const members = slice.map((item) => item.message);
     const memberIds = members.map((message) => message.id);
+    const summary = summarizeGrayTipGroup(slice.map((item) => item.classified));
     const group: GrayTipFoldGroup = {
       id,
       members,
       memberIds,
-      summary: summarizeGrayTipGroup(slice.map((item) => item.classified)),
+      firstMemberIndex: slice[0]!.messageIndex,
+      effectiveCount: summary.effectiveCount,
+      syncPlaceholderCount: summary.syncPlaceholderCount,
+      summary,
       expanded: true,
     };
     groups.set(id, group);
     for (const memberId of memberIds) messageToGroupId.set(memberId, id);
 
+    const hasFooter = summary.effectiveCount >= EXPANDED_FOLD_FOOTER_THRESHOLD;
     const headerId = `${id}:header`;
     rows.push({ kind: 'fold-header', id: headerId, key: headerId, group });
     focusOrder.push(headerId);
-    for (const item of slice) {
+    slice.forEach((item, idx) => {
       rows.push({
         kind: 'message',
         id: item.message.id,
@@ -1879,11 +1973,13 @@ export function buildGrayTipFoldProjection(
         message: item.message,
         messageIndex: item.messageIndex,
         foldGroupId: id,
+        ...(idx === 0 ? { isFirstInFold: true } : {}),
+        ...(!hasFooter && idx === slice.length - 1 ? { isTailInFoldWithoutFooter: true } : {}),
       });
       selectableOrder.push(item.message.id);
       focusOrder.push(item.message.id);
-    }
-    if (slice.length >= EXPANDED_FOLD_FOOTER_THRESHOLD) {
+    });
+    if (hasFooter) {
       const footerId = `${id}:footer`;
       rows.push({ kind: 'fold-footer', id: footerId, key: footerId, group });
       focusOrder.push(footerId);
@@ -1906,7 +2002,8 @@ export function buildGrayTipFoldProjection(
       return;
     }
 
-    if (slice.length < threshold) {
+    const { effectiveCount } = countSliceEffective(slice);
+    if (effectiveCount < threshold) {
       for (const item of slice) {
         rows.push({
           kind: 'message',
@@ -1924,11 +2021,15 @@ export function buildGrayTipFoldProjection(
     const id = `${FOLD_ROW_ID_PREFIX}${slice[0]!.message.id}`;
     const members = slice.map((item) => item.message);
     const memberIds = members.map((message) => message.id);
+    const summary = summarizeGrayTipGroup(slice.map((item) => item.classified));
     const group: GrayTipFoldGroup = {
       id,
       members,
       memberIds,
-      summary: summarizeGrayTipGroup(slice.map((item) => item.classified)),
+      firstMemberIndex: slice[0]!.messageIndex,
+      effectiveCount: summary.effectiveCount,
+      syncPlaceholderCount: summary.syncPlaceholderCount,
+      summary,
       expanded: false,
     };
     groups.set(id, group);

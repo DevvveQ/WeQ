@@ -669,7 +669,7 @@ export const ElementWire = {
   /** Always 1 wherever present — likely "transcript available". */
   pttFlag45924: ProtoField(45924, ScalarType.UINT32, { optional: true }),
 
-  /** Always 2 wherever present. */
+  /** 已见 2 和 3，不能单凭此值判断是否有转写文字。 */
   pttFlag45926: ProtoField(45926, ScalarType.UINT32, { optional: true }),
 
   /** Always 0. */

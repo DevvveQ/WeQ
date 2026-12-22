@@ -151,7 +151,13 @@ function value(path: string, input: Record<string, unknown>) {
             ],
     };
   }
-  if (path === 'account.personHistory.conversations') return [{ last: anchor, count: 1 }];
+  if (path === 'account.personHistory.conversations')
+    return (input.filter as { field: string }).field === 'nickname'
+      ? [
+          { last: anchor, count: 1 },
+          { last: { ...anchor, conv: '10004' }, count: 2 },
+        ]
+      : [{ last: anchor, count: 1 }];
   if (path === 'account.personHistory.periods')
     return { rows: [{ first: anchor, last: anchor, count: 1 }] };
   if (path === 'account.personHistory.preview')
@@ -164,7 +170,7 @@ function value(path: string, input: Record<string, unknown>) {
       items: [
         {
           kind: 'group',
-          conv: '10003',
+          conv: input.conv,
           msgId: '102',
           msgSeq: '52',
           msgRandom: '12',
@@ -182,6 +188,14 @@ function value(path: string, input: Record<string, unknown>) {
       target.tab === 'names' && target.scope !== 'c2c'
         ? [
             {
+              field: 'nickname',
+              value: '旧昵称',
+              first: point,
+              last: point,
+              count: 3,
+              inferred: 0,
+            },
+            {
               field: 'card',
               groupCode: '10003',
               groupName: '合成群',
@@ -196,21 +210,40 @@ function value(path: string, input: Record<string, unknown>) {
           ? [
               {
                 field: 'platform',
-                value: 'Windows QQ',
-                icon: 'windows',
-                count: 1,
-                inferred: 0,
-                first: point,
+                value: 'Android',
+                icon: 'android',
+                count: 155,
+                inferred: 152,
+                first: { ...point, time: point.time - 64 * 86400 },
                 last: point,
-              },
-              {
-                field: 'version',
-                value: '9.9.26',
-                platform: 'Windows QQ',
-                count: 1,
-                inferred: 0,
-                first: point,
-                last: point,
+                children: [
+                  ...['9.5.0.44475', '9.3.95.44050'].map((version, i) => {
+                    const value = '小米手机 ' + (i + 1);
+                    const stat = {
+                      platform: 'Android',
+                      count: i + 2,
+                      inferred: i ? 0 : 2,
+                      first: { ...point, time: point.time - 1200 },
+                      last: point,
+                    };
+                    return {
+                      ...stat,
+                      field: 'device',
+                      value,
+                      icon: 'android',
+                      children: [{ ...stat, field: 'version', device: value, value: version }],
+                    };
+                  }),
+                  {
+                    field: 'device',
+                    value: '未识别设备',
+                    platform: 'Android',
+                    count: 150,
+                    inferred: 150,
+                    first: { ...point, time: point.time - 64 * 86400 },
+                    last: point,
+                  },
+                ],
               },
             ]
           : [];
@@ -237,7 +270,7 @@ function value(path: string, input: Record<string, unknown>) {
                   : []),
               ],
       },
-      count: rows.length ? 1 : 0,
+      count: rows[0]?.count ?? 0,
       complete: false,
       rows,
       hints: [],

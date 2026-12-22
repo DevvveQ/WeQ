@@ -170,11 +170,11 @@ describe('消息元信息', () => {
     expect(box.textContent).toBe('');
     expect(box.querySelector('.weq-message-device-icon[data-inferred]')).not.toBeNull();
     const unknown = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
-      deviceSource: { fromAppId: 1001, fromInstId: 537405222 },
+      deviceSource: { fromAppId: 1001, fromInstId: 537405695 },
     });
     box.innerHTML = unknown;
     expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toBe(
-      '未知端 537405222',
+      '未知端 537405695',
     );
     expect(box.textContent).toBe('');
 

@@ -364,8 +364,12 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
     const fromAppId = normalizePositiveInt(peers.fromAppId);
     const fromInstId = normalizePositiveInt(peers.fromInstId);
     const wireElems = raw.body?.richText?.elems as readonly Record<string, unknown>[] | undefined;
-    const liveWire = inferLiveClientClusterFromElems(group ? 'group' : 'c2c', wireElems);
     const clientSeq = !group ? normalizePositiveInt(head.sequence) : undefined;
+    const liveWire = inferLiveClientClusterFromElems(
+      group ? 'group' : 'c2c',
+      wireElems,
+      group ? undefined : { seq: Number(msgSeqRaw), clientSeq },
+    );
     const liveDeviceSource =
       fromAppId || fromInstId || liveWire.cluster || liveWire.elemTags.length
         ? {
