@@ -847,7 +847,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '令牌可访问的账号',
     aliases: ['默认令牌尚未授权任何账号', '只读授权当前账号', 'MCP 账号权限'],
     from: ['mcp'],
-    desktopOnly: true,
   },
   ...(
     [
@@ -1539,7 +1538,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     section: 'version',
     label: '软件更新',
     from: ['version'],
-    desktopOnly: true,
   },
   {
     id: 'update-check-interval',
@@ -1547,7 +1545,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '自动检查更新频率',
     aliases: ['更新间隔', '更新分钟', '永不检查更新'],
     from: ['version'],
-    desktopOnly: true,
   },
   {
     id: 'update-prerelease',
@@ -1555,7 +1552,6 @@ export const SETTINGS_ITEM_TARGETS: readonly ItemRedirect[] = [
     label: '检查测试版',
     aliases: ['测试版更新', 'Beta 更新'],
     from: ['version'],
-    desktopOnly: true,
   },
   {
     id: 'assistant-service',

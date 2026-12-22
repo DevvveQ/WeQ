@@ -499,12 +499,8 @@ export const RUNTIME_SETTING_FIELDS: readonly SettingField[] = [
     stopsService: true,
     desktopOnly: true,
   }),
-  field('update', 'interval', 'update-check-interval', '自动检查更新频率', 'runtime', {
-    desktopOnly: true,
-  }),
-  field('update', 'prerelease', 'update-prerelease', '检查测试版', 'runtime', {
-    desktopOnly: true,
-  }),
+  field('update', 'interval', 'update-check-interval', '自动检查更新频率', 'runtime'),
+  field('update', 'prerelease', 'update-prerelease', '检查测试版', 'runtime'),
   field('navigation-badges', 'unread', 'mail-unread-badge', '邮箱导航未读角标', 'runtime'),
   field('mail', 'poll-interval', 'mail-poll-interval', '邮件查询间隔', 'runtime'),
   ...SCOPED_NOTIFICATION_EVENTS.map((event) =>

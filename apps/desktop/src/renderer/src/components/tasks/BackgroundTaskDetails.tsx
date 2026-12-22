@@ -118,7 +118,6 @@ function TaskDetails({
   const task = archivedDetails.data ? { ...archivedDetails.data, ...entry.task } : entry.task;
   const outgoing = useOutgoingTaskProgress(task);
   const openCalendarTask = useContext(CalendarTaskNavigationContext);
-  const canManageTask = !IS_WEB || task.kind !== 'update';
   const cache = usePageDataCache();
   const cacheKey = JSON.stringify(['background-task', task.id, scope]);
   const maintenance = trpc.dbRepair.maintenance.useQuery(
@@ -188,7 +187,8 @@ function TaskDetails({
     await run();
     await refresh();
   };
-  const taskActions: TaskQuickAction[] = (canManageTask ? task.actions : [])
+  const taskActions: TaskQuickAction[] = task.actions
+    .filter((action) => !IS_WEB || task.kind !== 'update' || action.id !== 'install')
     .filter(
       (action) =>
         !archived ||

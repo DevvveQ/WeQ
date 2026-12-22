@@ -25,6 +25,7 @@ import { isUpdateCheckInterval } from '@weq/service/update-settings';
 import { useAppUpdate } from '../../hooks/useAppUpdate';
 import { useReadUpdateBanner } from '../../hooks/useReadUpdateBanner';
 import { useTabActive } from '../RetainedTabs.shared';
+import { IS_WEB } from '../../lib/target.shared';
 import { Card, Row, Toggle } from './controls';
 import { TaskProgressBar } from '../tasks/TaskProgressBar';
 import '../../styles/update-settings.css';
@@ -183,10 +184,12 @@ export function UpdateCard(): ReactElement {
             <button
               type="button"
               className="weq-set-btn weq-set-btn-primary"
+              disabled={IS_WEB}
+              title={IS_WEB ? '请在电脑端重启并安装更新' : undefined}
               onClick={() => void install()}
             >
               <RotateCw size={14} strokeWidth={1.8} aria-hidden />
-              重启并安装
+              {IS_WEB ? '请在电脑端安装' : '重启并安装'}
             </button>
           ) : canPause || canContinue || canRetry ? (
             <button
@@ -317,7 +320,9 @@ export function UpdateCard(): ReactElement {
           ? '开发模式仅可检查更新；自动下载安装需使用打包后的安装版。'
           : isManaged
             ? '当前版本由系统包管理器（AUR）安装：请用 paru -Syu 或 pacman -Syu 更新，应用内不接管安装。'
-            : '更新通过 GitHub 加速站自动测速下载，无需手动下载安装包。'}
+            : IS_WEB
+              ? '可在此检查与下载宿主更新；重启并安装需在电脑端完成，以免远端失联。'
+              : '更新通过 GitHub 加速站自动测速下载，无需手动下载安装包。'}
       </p>
     </Card>
   );

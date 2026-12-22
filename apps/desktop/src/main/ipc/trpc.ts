@@ -15,8 +15,10 @@ import { maintenanceProcedures, runtimeMaintenance } from '../runtime_maintenanc
 import { pickedBrowserFiles } from '../browser_files';
 import { type AccountRuntime, currentAccountRuntime } from '../context/account_runtime';
 import {
+  LOCKOUT_UNSUPPORTED_MESSAGE,
   REMOTE_UNSUPPORTED_MESSAGE,
   remoteProcedureUnavailable,
+  webProcedureUnavailable,
 } from '../../shared/remote_capabilities';
 
 export interface RpcContext {
@@ -41,8 +43,6 @@ const accountWindowOnly = new Set([
   'bootstrap.clearAutoEnter',
   'bootstrap.applyBackupLive',
 ]);
-const hostAccountAdmin =
-  /^(?:remote\.|wonderfulTools\.|dbRepair\.|bootstrap\.(?:readConfig|listAccounts|listAccountConfigs|resolveQqPid|probeOnline|dbFileSizes|ntDataSizes|accountDirSizeProgress|testDatabaseKey|verifyAccountKey|fetchAccount|quickLogin|qrLogin|rebuildAccount))/;
 export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) => {
   const runtime = ctx.accountRuntime ?? currentAccountRuntime();
   return runtime.run(async () => {
@@ -57,10 +57,12 @@ export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) =
             code: 'FORBIDDEN',
             message: '请通过账号选择页切换或关闭网页会话。',
           });
-        if (ctx.host?.accountScoped && ctx.host.remoteClient && hostAccountAdmin.test(path))
-          throw new TRPCError({ code: 'FORBIDDEN', message: '此功能由 WeQ 桌面管理。' });
-        if (ctx.host?.remoteClient && remoteProcedureUnavailable(path, rawInput))
-          throw new TRPCError({ code: 'FORBIDDEN', message: REMOTE_UNSUPPORTED_MESSAGE });
+        if (ctx.host?.remoteClient) {
+          if (remoteProcedureUnavailable(path, rawInput, Boolean(ctx.host.accountScoped)))
+            throw new TRPCError({ code: 'FORBIDDEN', message: REMOTE_UNSUPPORTED_MESSAGE });
+        } else if (ctx.authorize && webProcedureUnavailable(path, rawInput)) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: LOCKOUT_UNSUPPORTED_MESSAGE });
+        }
         const invoke = () =>
           networkScope.run(
             {

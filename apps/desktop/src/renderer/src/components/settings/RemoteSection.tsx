@@ -14,11 +14,7 @@ export function RemoteSection() {
   return (
     <div className="weq-set weq-remote-settings">
       <SectionHeader title={SETTINGS_PAGE_LABELS.remote} page="remote" />
-      {IS_WEB ? (
-        <p className="weq-remote-muted">请在电脑客户端管理远程连接和已配对设备。</p>
-      ) : (
-        <RemoteConnectionSection />
-      )}
+      {IS_WEB ? <RemoteReadOnlySummary /> : <RemoteConnectionSection />}
     </div>
   );
 }
@@ -27,12 +23,92 @@ export function BrowserAccessSection() {
   return (
     <div className="weq-set weq-remote-settings">
       <SectionHeader title="浏览器访问" page="browser-access" />
-      {IS_WEB ? (
-        <p className="weq-remote-muted">请在电脑客户端管理本机浏览器访问。</p>
-      ) : (
-        <LocalBrowserSection />
-      )}
+      {IS_WEB ? <LocalBrowserReadOnlySummary /> : <LocalBrowserSection />}
     </div>
+  );
+}
+
+function RemoteReadOnlySummary() {
+  const active = useTabActive();
+  const overview = trpc.bootstrap.getOverviewStatus.useQuery(undefined, {
+    enabled: active,
+    refetchInterval: active ? 15_000 : false,
+    retry: false,
+  });
+  const phone = overview.data?.remote;
+  const label = !phone
+    ? overview.isLoading
+      ? '正在读取状态…'
+      : '暂无法读取状态'
+    : {
+        unavailable: '当前宿主不可用',
+        off: '已关闭',
+        ready: phone.pairedCount ? `运行中 · 已配对 ${phone.pairedCount} 台` : '运行中 · 等待配对',
+        starting: '正在启动',
+        error: '连接失败',
+      }[phone.state];
+  return (
+    <Card icon={<Globe size={17} />} title={SETTINGS_PAGE_LABELS.remote}>
+      <div className="weq-set-row">
+        <div className="weq-set-row-main">
+          <span className="weq-set-row-label">服务状态</span>
+          <span className="weq-set-row-desc" role="status">
+            {label}
+          </span>
+        </div>
+      </div>
+      {phone?.pendingCount ? (
+        <div className="weq-set-row">
+          <div className="weq-set-row-main">
+            <span className="weq-set-row-label">待确认设备</span>
+            <span className="weq-set-row-desc">{phone.pendingCount} 台设备等待电脑端确认</span>
+          </div>
+        </div>
+      ) : null}
+      <p className="weq-remote-muted">
+        为避免断开连接或变更设备授权，启停、网络与配对管理请在电脑端操作。
+      </p>
+    </Card>
+  );
+}
+
+function LocalBrowserReadOnlySummary() {
+  const active = useTabActive();
+  const web = trpc.remote.webStatus.useQuery(undefined, {
+    enabled: active,
+    refetchInterval: active ? 15_000 : false,
+    retry: false,
+  });
+  const data = web.data;
+  const label = !data
+    ? web.isLoading
+      ? '正在读取状态…'
+      : '暂无法读取状态'
+    : data.enabled
+      ? data.url
+        ? `运行中 · ${data.url}`
+        : '运行中'
+      : '已停止';
+  return (
+    <Card icon={<Globe size={17} />} title="本机浏览器访问">
+      <div className="weq-set-row">
+        <div className="weq-set-row-main">
+          <span className="weq-set-row-label">服务状态</span>
+          <span className="weq-set-row-desc" role="status">
+            {label}
+          </span>
+        </div>
+      </div>
+      {data ? (
+        <div className="weq-set-row">
+          <div className="weq-set-row-main">
+            <span className="weq-set-row-label">随 WeQ 启动</span>
+            <span className="weq-set-row-desc">{data.autoStart ? '已开启' : '已关闭'}</span>
+          </div>
+        </div>
+      ) : null}
+      <p className="weq-remote-muted">为避免断开连接，启停与访问令牌请在电脑端管理。</p>
+    </Card>
   );
 }
 

@@ -617,30 +617,28 @@ export const backupProcedures = {
         label: 'WeQ 助手服务',
         value: settings.weqAssistant.enabled ? '已启用' : `端口 ${settings.weqAssistant.port}`,
       });
-    if (!ctx.authorize) {
-      const host = getHost();
-      const autostart = host.canAutostart ? await host.getAutostart?.() : null;
-      if (autostart?.enabled || autostart?.registered)
-        connections.push({ id: 'systemAutostart', label: '系统登录自启', value: '已启用' });
-      if ((await desktopWebStatus()).enabled)
-        connections.push({ id: 'webEnabled', label: 'Web 服务', value: '运行中' });
-      const remote = await desktopServiceCommand('remote.preferences', undefined, () =>
-        remoteRuntime.preferences(),
-      );
-      if (remote.enabled)
-        connections.push({ id: 'remoteEnabled', label: '远程服务', value: '已启用' });
-      if (remote.mode !== 'lan')
-        connections.push({ id: 'remoteMode', label: '远程连接模式', value: remote.mode });
-      if (remote.tailscaleEnabled)
-        connections.push({ id: 'tailscaleEnabled', label: 'Tailscale 网络连接', value: '已启用' });
-      const proxyRoot = getAppContext().bootstrap?.qqSyncRoot;
-      if (proxyRoot) {
-        const proxy = await qqSyncStatus(proxyRoot);
-        if (proxy.enabled)
-          connections.push({ id: 'qqProxyEnabled', label: 'QQ 代理开关', value: '已启用' });
-        if (proxy.port !== DEFAULT_QQ_SYNC_PORT)
-          connections.push({ id: 'qqProxyPort', label: 'QQ 代理端口', value: String(proxy.port) });
-      }
+    const host = getHost();
+    const autostart = host.canAutostart ? await host.getAutostart?.() : null;
+    if (autostart?.enabled || autostart?.registered)
+      connections.push({ id: 'systemAutostart', label: '系统登录自启', value: '已启用' });
+    if ((await desktopWebStatus()).enabled)
+      connections.push({ id: 'webEnabled', label: 'Web 服务', value: '运行中' });
+    const remote = await desktopServiceCommand('remote.preferences', undefined, () =>
+      remoteRuntime.preferences(),
+    );
+    if (remote.enabled)
+      connections.push({ id: 'remoteEnabled', label: '远程服务', value: '已启用' });
+    if (remote.mode !== 'lan')
+      connections.push({ id: 'remoteMode', label: '远程连接模式', value: remote.mode });
+    if (remote.tailscaleEnabled)
+      connections.push({ id: 'tailscaleEnabled', label: 'Tailscale 网络连接', value: '已启用' });
+    const proxyRoot = getAppContext().bootstrap?.qqSyncRoot;
+    if (proxyRoot) {
+      const proxy = await qqSyncStatus(proxyRoot);
+      if (proxy.enabled)
+        connections.push({ id: 'qqProxyEnabled', label: 'QQ 代理开关', value: '已启用' });
+      if (proxy.port !== DEFAULT_QQ_SYNC_PORT)
+        connections.push({ id: 'qqProxyPort', label: 'QQ 代理端口', value: String(proxy.port) });
     }
     const recallTriggers = (
       await inspectRecallReset(!ctx.authorize && !ctx.host?.remoteClient)

@@ -470,7 +470,7 @@ export const bootstrapRouter = router({
   ...intentSenseModelProcedures,
   ...enhancementProcedures,
 
-  getOverviewStatus: procedure.query(({ ctx }) => overviewStatus(!ctx.authorize)),
+  getOverviewStatus: procedure.query(() => overviewStatus()),
 
   getOverviewStatistics: procedure.query(() => {
     const statistics = overviewStatistics();
@@ -2320,8 +2320,7 @@ export const bootstrapRouter = router({
     return userConfig.getSettings().mcp;
   }),
 
-  getMcpAccountGrants: procedure.query(async ({ ctx }) => {
-    if (ctx.authorize) throw new Error('请在桌面管理 MCP 授权。');
+  getMcpAccountGrants: procedure.query(async () => {
     const access = await desktopServiceCommand<{
       accounts: { configId: string; displayName: string; uin: string; static: boolean }[];
       grants: {
@@ -2338,15 +2337,15 @@ export const bootstrapRouter = router({
     };
   }),
 
-  setMcpAccountGrant: procedure.input(mcpGrantInput).mutation(({ input, ctx }) => {
-    if (ctx.authorize || !hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
+  setMcpAccountGrant: procedure.input(mcpGrantInput).mutation(({ input }) => {
+    if (!hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
     return desktopServiceCommand('mcp.grant', input, () => undefined);
   }),
 
   createMcpAccountToken: procedure
     .input(z.object({ label: z.string().trim().min(1).max(64) }))
-    .mutation(async ({ input, ctx }) => {
-      if (ctx.authorize || !hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
+    .mutation(async ({ input }) => {
+      if (!hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
       const token = await desktopServiceCommand<string>('mcp.create', input.label, () => {
         throw new Error('MCP 服务暂不可用。');
       });
@@ -2355,8 +2354,8 @@ export const bootstrapRouter = router({
 
   revokeMcpAccountToken: procedure
     .input(z.object({ id: z.string().regex(/^[a-f0-9]{64}$/) }))
-    .mutation(({ input, ctx }) => {
-      if (ctx.authorize || !hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
+    .mutation(({ input }) => {
+      if (!hasDesktopServices()) throw new Error('请在桌面管理 MCP 授权。');
       return desktopServiceCommand('mcp.revoke', input.id, () => undefined);
     }),
 

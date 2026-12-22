@@ -140,15 +140,10 @@ const remoteUnavailable = {
   lastSeenAt: null,
 };
 
-async function desktopServicesStatus(ctx: Context, settings: Settings, desktopClient: boolean) {
+async function desktopServicesStatus(ctx: Context, settings: Settings) {
   const hosted = hasDesktopServices();
-  const services =
-    hosted && (desktopClient || settings.mcp.enabled)
-      ? await inspectDesktopOverviewServices()
-      : null;
-  const remote = !desktopClient
-    ? remoteUnavailable
-    : (services?.remote ?? (hosted ? remoteUnavailable : remoteRuntime.overviewStatus()));
+  const services = hosted ? await inspectDesktopOverviewServices() : null;
+  const remote = services?.remote ?? (hosted ? remoteUnavailable : remoteRuntime.overviewStatus());
   const running = hosted ? services?.mcp.running : isMcpRunning();
   const port = hosted ? services?.mcp.port : runningMcpConfig()?.port;
   let state: 'off' | 'listening' | 'account-required' | 'error' | 'unavailable' = 'error';
@@ -227,7 +222,7 @@ function versionStatus(settings: Settings) {
   };
 }
 
-export async function overviewStatus(desktopClient: boolean) {
+export async function overviewStatus(_desktopClient = true) {
   const ctx = getAppContext();
   const boot = requireBootstrap();
   const settings = boot.userConfig.getSettings();
@@ -236,7 +231,7 @@ export async function overviewStatus(desktopClient: boolean) {
   const [capability, antiRecall, desktop, onebot] = await Promise.all([
     qqCapabilityStatus(ctx, boot, settings, source),
     antiRecallStatus(ctx, source),
-    desktopServicesStatus(ctx, settings, desktopClient),
+    desktopServicesStatus(ctx, settings),
     oneBotStatus(ctx, settings, source),
   ]);
   if (ctx.services !== services) throw new Error('账号已切换，请重新读取总览。');

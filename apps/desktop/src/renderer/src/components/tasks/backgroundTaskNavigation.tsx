@@ -165,7 +165,7 @@ export function backgroundTaskNavigation(
           notificationSource({ kind: 'app', target: { kind: 'contact-overview' } }, '查看群交集'),
         ),
     };
-  if (task.kind === 'update' && !IS_WEB)
+  if (task.kind === 'update')
     return {
       id: 'open-app-update',
       label: '打开版本与更新',

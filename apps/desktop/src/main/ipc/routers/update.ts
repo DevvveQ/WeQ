@@ -16,7 +16,6 @@
  */
 
 import { observable } from '@trpc/server/observable';
-import { TRPCError } from '@trpc/server';
 import { z } from 'zod/v3';
 import { isUpdateCheckInterval } from '@weq/service/update-settings';
 import { procedure, router } from '../trpc';
@@ -34,36 +33,28 @@ import {
   type UpdateState,
 } from '../../update/state';
 
-const desktop = procedure.use(({ ctx, next }) => {
-  if (ctx.authorize)
-    throw new TRPCError({ code: 'FORBIDDEN', message: '仅允许桌面端管理应用更新。' });
-  return next();
-});
-
 export const updateRouter = router({
   getInterval: procedure.query(() => getUpdateActions().getInterval()),
-  setInterval: desktop
+  setInterval: procedure
     .input(z.object({ minutes: z.number().refine(isUpdateCheckInterval) }))
     .mutation(({ input }) => {
       getUpdateActions().setInterval(input.minutes);
       return getUpdateActions().getInterval();
     }),
   getPrerelease: procedure.query(() => getUpdateActions().getPrerelease()),
-  setPrerelease: desktop.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
+  setPrerelease: procedure.input(z.object({ enabled: z.boolean() })).mutation(({ input }) => {
     getUpdateActions().setPrerelease(input.enabled);
     return getUpdateActions().getPrerelease();
   }),
   /** Last cached check result, or null if not checked yet this session. */
   getState: procedure.query((): UpdateState | null => getUpdateState()),
 
-  /** True when this host can actually install updates (false on web). */
-  isSupported: procedure.query(
-    ({ ctx }): boolean => !ctx.authorize && getUpdateActions().supported,
-  ),
+  /** True when this host can actually install updates (independent of remote UI client). */
+  isSupported: procedure.query((): boolean => getUpdateActions().supported),
   onBanner: procedure.subscription(() =>
     observable<UpdateBanner | null>((emit) => subscribeUpdateBanner((banner) => emit.next(banner))),
   ),
-  dismissBanner: desktop
+  dismissBanner: procedure
     .input(z.object({ kind: z.enum(['available', 'downloaded']), latest: z.string().max(80) }))
     .mutation(({ input }) => {
       dismissUpdateBanner(input);
@@ -71,14 +62,14 @@ export const updateRouter = router({
     }),
 
   /** Speed-test mirrors + compare versions. Rejects if no mirror is reachable. */
-  check: desktop.mutation((): Promise<UpdateState> => getUpdateActions().check(true)),
+  check: procedure.mutation((): Promise<UpdateState> => getUpdateActions().check(true)),
 
   /**
    * Kick off the download. Returns immediately — progress and the terminal
    * state arrive over `onProgress` / `onEvent`; failures surface as an `error`
    * event (so we swallow the rejection here).
    */
-  download: desktop
+  download: procedure
     .input(
       z
         .object({ foreground: z.boolean().optional(), pageId: z.string().uuid().optional() })
@@ -92,7 +83,7 @@ export const updateRouter = router({
       return true;
     }),
 
-  controlDownload: desktop
+  controlDownload: procedure
     .input(
       z.object({
         id: z.string().uuid(),
@@ -116,8 +107,8 @@ export const updateRouter = router({
       return true;
     }),
 
-  /** Quit, install the downloaded update silently, relaunch. */
-  install: desktop.mutation((): boolean => {
+  /** Quit, install the downloaded update silently, relaunch (desktop-only via remote_capabilities). */
+  install: procedure.mutation((): boolean => {
     getUpdateActions().quitAndInstall();
     return true;
   }),
