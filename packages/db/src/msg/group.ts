@@ -30,7 +30,12 @@ import {
   type RawInteractionRow,
   type RawSentSpeechRow,
 } from './group_interactions_agg';
-import { readPersonHistoryPage, type PersonHistoryRequest } from './person_history';
+import {
+  readPersonHistoryPage,
+  readPersonHistoryRecent,
+  type PersonHistoryRequest,
+  type PersonHistoryRecentRequest,
+} from './person_history';
 import { readContactDeviceSamples, tallyClientClustersFromTable } from './device_tally';
 import type {
   ClientClusterTally,
@@ -170,6 +175,10 @@ export interface GroupMsgDbOptions {
 }
 
 export class GroupMsgDb {
+  personHistoryRecent(request: PersonHistoryRecentRequest) {
+    return readPersonHistoryRecent(this.qq, request);
+  }
+
   personHistoryPage(request: PersonHistoryRequest) {
     return readPersonHistoryPage(this.qq, request);
   }

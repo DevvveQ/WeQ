@@ -700,3 +700,39 @@ it('资料历史按来源群隔离并跳过同步占位，缺少客户端、昵�
   const missingTable = new C2cMsgDb(nt, opts);
   expect((await missingTable.personHistoryPage({ ...input, kind: 'c2c' })).rows).toEqual([]);
 });
+
+it('资料历史按会话索引取近况，按群号和序号批量回查时仍核对发言人并分批去重', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+      "40001" INTEGER, "40003" INTEGER, "40020" TEXT, "40027" TEXT,
+      "40011" INTEGER, "40050" INTEGER, "40090" TEXT
+    );
+    INSERT INTO group_msg_table VALUES
+      (1,1,'u_member','111',2,100,'甲'),
+      (2,2,'u_member','111',2,101,'乙'),
+      (3,1,'u_member','222',2,102,'丙'),
+      (4,2,'u_other','222',2,103,'丁');
+    CREATE INDEX group_part ON group_msg_table("40027","40003");
+    CREATE TABLE c2c_msg_table AS SELECT *, "40020" AS "40021" FROM group_msg_table;
+    CREATE INDEX c2c_part ON c2c_msg_table("40027","40003")`);
+  const db = new GroupMsgDb(nt, opts);
+  const input = { kind: 'group' as const, self: false, uid: 'u_member', limit: 1 };
+  expect(await db.personHistoryRecent({ ...input, groupCode: '111' })).toMatchObject([
+    { msgId: '2' },
+  ]);
+  expect(await db.personHistoryRecent({ ...input, groupCode: '222' })).toEqual([]);
+  const groupSources = [
+    ...Array.from({ length: 256 }, () => ({ conv: '111', seq: '1' })),
+    { conv: '222', seq: '1' },
+    { conv: '222', seq: '2' },
+  ];
+  expect(await db.personHistoryRecent({ ...input, groupSources, limit: 258 })).toMatchObject([
+    { msgId: '1', conv: '111', card: '甲' },
+    { msgId: '3', conv: '222', card: '丙' },
+  ]);
+  const c2c = new C2cMsgDb(nt, opts);
+  expect(await c2c.personHistoryRecent({ ...input, kind: 'c2c' }, 111n)).toMatchObject([
+    { msgId: '2' },
+  ]);
+  expect(await c2c.personHistoryRecent({ ...input, kind: 'c2c', self: true })).toEqual([]);
+});

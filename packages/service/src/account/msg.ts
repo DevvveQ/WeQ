@@ -29,6 +29,7 @@ import type {
   C2cMsg,
   CalendarSenderFilter,
   PersonHistoryRequest,
+  PersonHistoryRecentRequest,
   GroupMsg,
   BrowseCursor,
   HistoryCursor,
@@ -292,6 +293,15 @@ export class MsgService {
 
   recordedC2cSenderNames(conv: string, ids: readonly string[]) {
     return this.session.c2cMsgs.recordedSenderNames(conv, ids);
+  }
+
+  async personHistoryRecent(request: PersonHistoryRecentRequest) {
+    if (request.kind === 'group') return this.session.groupMsgs.personHistoryRecent(request);
+    const part = request.self ? undefined : await this.c2cPagePartition(request.uid);
+    return this.session.c2cMsgs.personHistoryRecent(
+      request,
+      part && 'sortNo' in part ? part.sortNo : undefined,
+    );
   }
 
   personHistoryPage(request: PersonHistoryRequest) {

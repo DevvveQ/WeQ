@@ -30,7 +30,12 @@ import { nativeHistoryRange, newestHistoryPage, type HistoryCursor } from './his
 import { directoryTimePage } from './directory_times';
 import { listDeletedRefs } from './deleted_refs';
 import type { RawSentSpeechRow } from './group_interactions_agg';
-import { readPersonHistoryPage, type PersonHistoryRequest } from './person_history';
+import {
+  readPersonHistoryPage,
+  readPersonHistoryRecent,
+  type PersonHistoryRequest,
+  type PersonHistoryRecentRequest,
+} from './person_history';
 import { readContactDeviceSamples, tallyClientClustersFromTable } from './device_tally';
 import type {
   C2cInitiationTally,
@@ -145,6 +150,10 @@ export interface C2cMsgDbOptions {
 }
 
 export class C2cMsgDb {
+  personHistoryRecent(request: PersonHistoryRecentRequest, sortNo?: bigint) {
+    return readPersonHistoryRecent(this.qq, request, sortNo);
+  }
+
   personHistoryPage(request: PersonHistoryRequest) {
     return readPersonHistoryPage(this.qq, request);
   }
