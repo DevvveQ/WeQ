@@ -373,7 +373,7 @@ function WorkspaceApp(): ReactElement {
   return (
     <AnnouncementCenter
       active={view === 'main' || homeStage !== 'booting'}
-      canOpenUpdateSettings={!IS_WEB && !switching && view === 'main'}
+      canOpenUpdateSettings={!switching && view === 'main'}
     >
       {workspace}
     </AnnouncementCenter>

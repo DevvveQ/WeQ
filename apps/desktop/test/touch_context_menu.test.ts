@@ -219,3 +219,38 @@ it('菜单弹出后副手指误触、pointerout 或 pointercancel 停顿超过 8
   expect(click).toHaveBeenCalledOnce();
   expect(menu).toHaveBeenCalledTimes(3);
 });
+
+it('长按菜单弹出后在 touchend 取消默认行为，忽略副手指抬手并兼容 pointercancel 后直接 touchend', () => {
+  const menu = vi.fn((event: Event) => event.preventDefault());
+  target.addEventListener('contextmenu', menu);
+  const touchEvent = (type: string, identifier: number, remaining: number) => {
+    const touch = { identifier, target } as unknown as Touch;
+    const event = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(event, 'changedTouches', { value: [touch] });
+    Object.defineProperty(event, 'touches', {
+      value: remaining > 0 ? Array.from({ length: remaining }, () => touch) : [],
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+
+  // 正常 pointerup 后紧跟 touchend：仍在源头阻止 WebKit 合成兼容 click。
+  pointer('pointerdown');
+  touchEvent('touchstart', 101, 1);
+  vi.advanceTimersByTime(460);
+  pointer('pointerup');
+  expect(touchEvent('touchend', 101, 0).defaultPrevented).toBe(true);
+
+  // pointercancel 后副手指抬起不解除拦截，主手指 touchend 取消默认并降级为 800ms。
+  pointer('pointerdown');
+  touchEvent('touchstart', 202, 1);
+  vi.advanceTimersByTime(460);
+  pointer('pointercancel');
+  expect(touchEvent('touchend', 999, 1).defaultPrevented).toBe(false);
+  expect(touchEvent('touchend', 202, 0).defaultPrevented).toBe(true);
+  vi.advanceTimersByTime(801);
+  const click = vi.fn();
+  target.addEventListener('click', click);
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  expect(click).toHaveBeenCalledOnce();
+});

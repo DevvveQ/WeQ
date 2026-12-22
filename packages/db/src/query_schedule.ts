@@ -14,6 +14,7 @@ import { measureDatabaseStartup, recordDatabaseStartupRows } from './startup_dia
 
 export type DatabasePriority = 'interactive' | 'background';
 export type DatabaseWorkload = 'latency' | 'bulk';
+export type DatabaseFailureKind = 'busy' | 'schema' | 'corrupt' | 'other';
 export const DEFAULT_DATABASE_READ_CONCURRENCY = 4;
 export const MAX_DATABASE_READ_CONCURRENCY = 8;
 let readConcurrency = DEFAULT_DATABASE_READ_CONCURRENCY;
@@ -197,6 +198,8 @@ interface Job {
   read: boolean;
   /** 独立连接建索引仍与其他写入互斥，执行期间允许后来到达的短读取。 */
   buildingIndex: boolean;
+  /** 本次读取带短时间片预算，超时后由调用方拆批重试，与整句 120s 真实超时分开计数。 */
+  budgeted: boolean;
   workload: DatabaseWorkload;
   nativeTiming?: DatabaseReadTiming;
   trace?: QueryTrace;
@@ -292,6 +295,8 @@ const metrics = new Map<
     failed: number;
     cancelled: number;
     timedOut: number;
+    budgetTimedOut: number;
+    failureKinds: Record<DatabaseFailureKind, number>;
     rows: number;
     peakQueued: number;
     indexed: number;
@@ -313,6 +318,8 @@ function metric(key: string) {
       failed: 0,
       cancelled: 0,
       timedOut: 0,
+      budgetTimedOut: 0,
+      failureKinds: { busy: 0, schema: 0, corrupt: 0, other: 0 },
       rows: 0,
       peakQueued: 0,
       indexed: 0,
@@ -338,13 +345,21 @@ export async function measureMessageWork<T>(
   }
 }
 
+function classifyDatabaseFailure(error: unknown): DatabaseFailureKind {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/database is (locked|busy)|sqlite_busy|sqlite_locked/i.test(message)) return 'busy';
+  if (/no such (table|column|index|function)|has no column/i.test(message)) return 'schema';
+  if (/malformed|corrupt|not a database|hmac|decrypt/i.test(message)) return 'corrupt';
+  return 'other';
+}
+
 /** JS 侧非抢占调度；不把 native Promise 总耗时冒称原生执行耗时。 */
 export function scheduleDatabase<T>(
   dbPath: string,
   run: () => Promise<T>,
   binding: object = defaultBinding,
   source?: QuerySource,
-  options: { read?: boolean; bulk?: boolean; buildingIndex?: boolean } = {},
+  options: { read?: boolean; bulk?: boolean; buildingIndex?: boolean; budgeted?: boolean } = {},
 ): Promise<T> {
   const path = resolve(dbPath),
     key = `${bindingId(binding)}:${path}`,
@@ -418,6 +433,7 @@ export function scheduleDatabase<T>(
       sequence: ++nextJobSequence,
       read: options.read === true,
       buildingIndex: options.buildingIndex === true,
+      budgeted: options.budgeted === true,
       workload:
         signal && promotedSignals.has(signal)
           ? 'latency'
@@ -457,14 +473,18 @@ export function scheduleDatabase<T>(
         } catch (error) {
           outcome = error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed';
           if (job.trace) job.trace.outcome = outcome;
-          // 保留历史总数的口径，另列已开始后取消、超时的查询。超时后业务层可能拆批重试。
+          // 保留历史总数的口径，另列已开始后取消、超时、短预算分片超时及其他脱敏失败分类。
           data.failed++;
           if (outcome === 'cancelled') data.cancelled++;
           else if (
             error instanceof Error &&
             /database_query_(execution|wait)_timeout/.test(error.message)
-          )
+          ) {
             data.timedOut++;
+            if (job.budgeted) data.budgetTimedOut++;
+          } else {
+            data.failureKinds[classifyDatabaseFailure(error)]++;
+          }
           reject(error);
         } finally {
           const ended = performance.now();
@@ -675,6 +695,8 @@ export function databasePerformance(dbPath: string, options?: { sampleSlowJobs: 
       ? {
           cancelled: data.cancelled,
           timedOut: data.timedOut,
+          budgetTimedOut: data.budgetTimedOut,
+          failureKinds: { ...data.failureKinds },
           oldestQueued: slowJob(oldestQueued, now),
           oldestRunning: slowJob(oldestRunning, now),
         }

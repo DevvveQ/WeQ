@@ -549,3 +549,57 @@ it('存在 nt_uid_mapping_table 时私聊互动扫描和锚点按真实 sortNo �
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('持续落库期间合并连续全量互动扫描，空闲后首轮仍保持 400ms 响应', async () => {
+  vi.useFakeTimers();
+  const dir = mkdtempSync(join(tmpdir(), 'weq-interaction-cooldown-'));
+  const recentInteractionWindow = vi.fn(async () => ({ latest: new Map(), tips: [] }));
+  const session = {
+    context: { uin: '10001' },
+    selfUid: 'u_self',
+    recentContacts: { recentInteractionWindow, recentInteractionAnchors: async () => new Map() },
+  } as unknown as AccountSession;
+  const badges = new ConversationInteractionBadges(
+    session,
+    join(dir, 'badges.json'),
+    () => true,
+    () => ({
+      getUnreadInfos: async () => [],
+      onCountsChanged: () => () => {},
+    }),
+  );
+  try {
+    badges.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 空闲后首次变化在 400ms 内完成全量扫描
+    badges.requestScan();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 冷却期内连续触发多次 requestScan 合并为 3000ms 后一次全量扫描
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+      badges.requestScan();
+    }
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(recentInteractionWindow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+    recentInteractionWindow.mockClear();
+
+    // 空闲超过 3000ms 后再次变化恢复 400ms 响应
+    await vi.advanceTimersByTimeAsync(3500);
+    badges.requestScan();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(recentInteractionWindow).toHaveBeenCalledTimes(2);
+  } finally {
+    badges.dispose();
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -5889,6 +5889,7 @@ function MainWorkspace(): ReactElement {
           pinSession.binding &&
           inputStatusRange,
       ),
+      keepPreviousData: true,
       staleTime: 10_000,
       refetchOnWindowFocus: false,
     },
@@ -5925,6 +5926,7 @@ function MainWorkspace(): ReactElement {
       enabled: Boolean(
         showReactionEvents && isGroup && selectedUid && pinSession.binding && reactionRange,
       ),
+      keepPreviousData: true,
       staleTime: 10_000,
       refetchOnWindowFocus: false,
     },
@@ -7497,10 +7499,15 @@ function MainWorkspace(): ReactElement {
               ])
             : [await client.account.listLatest.query({ ...query, limit: PAGE_SIZE }), []];
         // 先登记身份，落库事件可能在定点查询返回之前到达。
-        const available = proxyTarget ? Promise.withResolvers<boolean>() : undefined;
+        let resolveAvailable: ((value: boolean) => void) | undefined;
+        const available = proxyTarget
+          ? new Promise<boolean>((resolve) => {
+              resolveAvailable = resolve;
+            })
+          : undefined;
         const wait =
-          proxyTarget && available
-            ? { scope, selection, id: proxyTarget, resolve: available.resolve }
+          proxyTarget && resolveAvailable
+            ? { scope, selection, id: proxyTarget, resolve: resolveAvailable }
             : null;
         if (wait) pendingProxyJump.current = wait;
         let before: ChatMsgWire[];
@@ -7512,13 +7519,14 @@ function MainWorkspace(): ReactElement {
           if (
             proxyTarget &&
             available &&
+            resolveAvailable &&
             !before.some((row) => proxyNoticeIdentity(row) === proxyTarget)
           ) {
             const loaded = await revealLoadedTarget(proxyTarget);
             if (!current() || loaded === 'cancelled' || loaded === 'filtered') return false;
             if (loaded === 'positioned') return true;
-            timeout = setTimeout(() => available.resolve(true), 30_000);
-            if (!(await available.promise) || !current()) return false;
+            timeout = setTimeout(() => resolveAvailable?.(true), 30_000);
+            if (!(await available) || !current()) return false;
             const settled = await revealLoadedTarget(proxyTarget);
             if (!current() || settled === 'cancelled' || settled === 'filtered') return false;
             if (settled === 'positioned') return true;

@@ -1100,7 +1100,6 @@ export function CurrentTaskList({
   }
   for (const entry of background.tasks) {
     const task = entry.task;
-    const canManageTask = !IS_WEB || task.kind !== 'update';
     const display = backgroundTaskDisplay(task);
     const Icon = BACKGROUND_TASK_ICONS[task.kind];
     const taskRef = {
@@ -1120,34 +1119,33 @@ export function CurrentTaskList({
           : undefined,
     };
     const resume = entry.source !== 'saved' ? backgroundResumeAction(task) : undefined;
-    const taskArchive = canManageTask
-      ? manage(
-          taskRef,
-          taskDisplayTitle(display),
-          {
-            ...backgroundArchivePolicy(task),
-            needsConfirmation: task.needsConfirmation,
-          },
-          {
-            resume: resume && {
-              label: resume.label,
-              icon: <BackgroundTaskActionIcon id={resume.id} />,
-              refresh: () => background.query.refetch(),
-              run:
-                entry.source === 'window'
-                  ? () => localBackgroundTasks.act(task.id, resume.id)
-                  : undefined,
-            },
-            onRemoved: () => {
-              if (entry.source === 'window' && localBackgroundTasks.remove(task.id))
-                forgetWindowTask(task.id);
-              if (task.clonePersonaId) dismissCloneTask(task.clonePersonaId);
-            },
-          },
-        )
-      : { actions: [], isArchived: false };
+    const taskArchive = manage(
+      taskRef,
+      taskDisplayTitle(display),
+      {
+        ...backgroundArchivePolicy(task),
+        needsConfirmation: task.needsConfirmation,
+      },
+      {
+        resume: resume && {
+          label: resume.label,
+          icon: <BackgroundTaskActionIcon id={resume.id} />,
+          refresh: () => background.query.refetch(),
+          run:
+            entry.source === 'window'
+              ? () => localBackgroundTasks.act(task.id, resume.id)
+              : undefined,
+        },
+        onRemoved: () => {
+          if (entry.source === 'window' && localBackgroundTasks.remove(task.id))
+            forgetWindowTask(task.id);
+          if (task.clonePersonaId) dismissCloneTask(task.clonePersonaId);
+        },
+      },
+    );
     const canRun = !archived && !taskArchive.isArchived;
-    const actions: TaskQuickAction[] = (canManageTask ? task.actions : [])
+    const actions: TaskQuickAction[] = task.actions
+      .filter((action) => !IS_WEB || task.kind !== 'update' || action.id !== 'install')
       .filter(
         (action) =>
           canRun ||

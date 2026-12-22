@@ -137,10 +137,15 @@ describe('ReactionEventStore 与时间线归并', () => {
     const range = reactionTimeWindow(
       [{ sendTime: '1700000100' }, { sendTime: '1700000300' }],
       true,
-      1700000350,
     );
-    expect(range?.minTime).toBe(1700000100);
-    expect(range?.maxTime).toBeGreaterThanOrEqual(1700000350);
+    expect(range).toEqual({
+      minTime: 1700000100,
+      maxTime: Number.MAX_SAFE_INTEGER,
+    });
+    expect(
+      reactionTimeWindow([{ sendTime: '1700000100' }, { sendTime: '1700000300' }], false),
+    ).toEqual({ minTime: 1700000100, maxTime: 1700000300 });
+    expect(reactionTimeWindow([], true)).toBeNull();
 
     const events = combineReactionEvents(
       [

@@ -40,7 +40,6 @@ import {
   UserRoundCheck,
 } from 'lucide-react';
 import { client, trpc } from '../../trpc/client';
-import { IS_WEB } from '../../lib/target.shared';
 import { useRemoteClient } from '../../lib/remoteClient';
 import { useTabActive } from '../RetainedTabs.shared';
 import { useMultiSelection } from '../../hooks/useMultiSelection';
@@ -205,9 +204,7 @@ export function McpServerSection(): ReactElement {
       utils.bootstrap.getOverviewStatus.invalidate(),
       !remote ? clientConfig.refetch() : undefined,
       !remote ? agentTargets.refetch() : undefined,
-      data?.sharedService && !remote && !IS_WEB
-        ? utils.bootstrap.getMcpAccountGrants.invalidate()
-        : undefined,
+      data?.sharedService && !remote ? utils.bootstrap.getMcpAccountGrants.invalidate() : undefined,
     ]);
   }
 
@@ -351,7 +348,7 @@ export function McpServerSection(): ReactElement {
             remote
               ? '修改后在连接的电脑上生效。'
               : data && !token
-                ? data.sharedService && !IS_WEB
+                ? data.sharedService
                   ? '首次启用会生成默认令牌。接着选择要授权的账号，最后复制配置或安装客户端。'
                   : '首次启用会自动生成默认令牌。'
                 : data?.sharedService
@@ -428,7 +425,7 @@ export function McpServerSection(): ReactElement {
         />
       </Card>
 
-      {data?.sharedService && !remote && !IS_WEB && (
+      {data?.sharedService && !remote && (
         <McpAccountAccess active={active} hasDefaultToken={Boolean(token)} />
       )}
 

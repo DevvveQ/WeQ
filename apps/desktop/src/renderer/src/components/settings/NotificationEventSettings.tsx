@@ -40,7 +40,7 @@ function eventHint(event: NotificationEvent): string | undefined {
     case 'request':
       return '仅电脑端生效';
     case 'update':
-      return IS_WEB ? '软件更新仅电脑端生效，增强包更新两端均生效' : undefined;
+      return IS_WEB ? '软件更新可在网页端检查与下载，安装重启需在电脑端完成' : undefined;
     default:
       return undefined;
   }

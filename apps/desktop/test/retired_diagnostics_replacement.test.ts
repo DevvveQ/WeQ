@@ -4,11 +4,18 @@ import { app, BrowserWindow, ipcMain, ipcRenderer, webContents, webFrame } from 
 import { createDesktopCollector } from '../src/main/performance_monitor';
 import { labelPerformanceWindow } from '../src/main/performance_process_labels';
 import { installPerformanceSampling } from '../src/preload/performance_monitor';
-import { MONITOR_REQUEST, MONITOR_RESPONSE } from '../src/shared/performance_monitor';
+import {
+  MONITOR_REQUEST,
+  MONITOR_RESPONSE,
+  MONITOR_VISIBILITY,
+} from '../src/shared/performance_monitor';
 import type { MonitorCollector } from '@weq/service/performance';
 
 vi.mock('electron', () => ({
-  app: Object.assign(new EventEmitter(), { getAppMetrics: vi.fn(() => []) }),
+  app: Object.assign(new EventEmitter(), {
+    getAppMetrics: vi.fn(() => []),
+    getGPUFeatureStatus: vi.fn(() => ({})),
+  }),
   BrowserWindow: { fromWebContents: vi.fn() },
   ipcMain: new EventEmitter(),
   ipcRenderer: Object.assign(new EventEmitter(), { send: vi.fn() }),
@@ -198,8 +205,33 @@ describe('旧诊断退役后的正式采样契约', () => {
     f.collector.dispose();
     collector = undefined;
     expect(ipcMain.listenerCount(MONITOR_RESPONSE)).toBe(0);
+    expect(ipcMain.listenerCount(MONITOR_VISIBILITY)).toBe(0);
     expect(app.listenerCount('render-process-gone')).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('仅完整采样记录宿主图形状态，主窗口不可用时也只保留合成与光栅化', async () => {
+    const f = mainFixture();
+    vi.mocked(webContents.getAllWebContents).mockReturnValue([]);
+    const [metric] = app.getAppMetrics();
+    vi.mocked(app.getAppMetrics).mockReturnValue([
+      { ...metric!, pid: process.pid, type: 'Browser' },
+    ]);
+    const gpu = vi.mocked(app.getGPUFeatureStatus);
+    await f.collector.collect(false);
+    expect(gpu).not.toHaveBeenCalled();
+    gpu.mockReturnValueOnce({
+      gpu_compositing: 'disabled_software',
+      rasterization: 'unavailable_software',
+      webgl: 'enabled',
+    } as Electron.GPUFeatureStatus);
+    const sample = await f.collector.collect(true);
+    expect(sample.unavailable).toContain('renderer');
+    expect(sample.processes[0]?.details?.graphics).toEqual({
+      compositing: 'disabled_software',
+      rasterization: 'unavailable_software',
+    });
+    expect((await f.collector.collect(true)).processes[0]?.details).not.toHaveProperty('graphics');
   });
 
   it('区分辅助窗口和 Chromium 服务，进程共用时仍只保留一笔内存记录', async () => {
@@ -300,6 +332,49 @@ describe('旧诊断退役后的正式采样契约', () => {
     await vi.runAllTimersAsync();
     expect(native).toHaveBeenCalledOnce();
     expect(ipcRenderer.send).toHaveBeenCalledTimes(4);
+    // 冷却期（5 分钟）结束后重新探测原生进程内存，恢复采样而不是永久降级为 null。
+    native.mockResolvedValueOnce({
+      private: 456,
+      shared: 12,
+      residentSet: 789,
+    } as Electron.ProcessMemoryInfo);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    ipcRenderer.emit(MONITOR_REQUEST, {}, 5, true);
+    await vi.runAllTimersAsync();
+    expect(native).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(ipcRenderer.send).mock.calls[4]?.[2]).toMatchObject({
+      development: { processMemory: { privateKB: 456, sharedKB: 12, residentSetKB: 789 } },
+    });
+  });
+
+  it('超时样本附带主窗口已知页面可见性，区分 Windows 遮挡与前台真卡死', async () => {
+    const f = mainFixture();
+    f.window.isFocused.mockReturnValue(false);
+    // 非主窗口或非主 frame 的可见性上报忽略
+    ipcMain.emit(
+      MONITOR_VISIBILITY,
+      { sender: { ...f.contents, id: 2 }, senderFrame: f.contents.mainFrame },
+      false,
+    );
+    ipcMain.emit(MONITOR_VISIBILITY, { sender: f.contents, senderFrame: {} }, false);
+    // 主窗口主 frame 上报页面被系统遮挡（document.visibilityState === 'hidden'）
+    ipcMain.emit(
+      MONITOR_VISIBILITY,
+      { sender: f.contents, senderFrame: f.contents.mainFrame },
+      false,
+    );
+    const pending = f.collector.collect(false);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await pending).processes[0]?.details).toEqual({
+      rendererTimeout: {
+        detailed: false,
+        windowAtRequest: 'visible',
+        windowAtTimeout: 'visible',
+        documentVisibleAtRequest: false,
+        documentVisibleAtTimeout: false,
+      },
+    });
   });
 
   it('preload 不把字符串开关当作完整采样，非法序号不采样，异常后可以继续', async () => {

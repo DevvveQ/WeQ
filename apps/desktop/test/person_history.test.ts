@@ -13,6 +13,7 @@ import type { AccountServices } from '../src/main/context/app_context';
 
 const fixture = vi.hoisted(() => ({
   root: '',
+  overrides: {} as Record<string, unknown>,
   account: {
     selfUid: 'u_me',
     msgDbPath: '',
@@ -28,12 +29,13 @@ vi.mock('../src/main/context/app_context', () => ({
 }));
 vi.mock('../src/main/qq_client_builds', () => ({ getQqClientBuildCatalogCached: () => undefined }));
 vi.mock('../src/main/message_device_sources', () => ({
-  getClientBuildOverrideStore: () => ({ listOverrides: () => ({}) }),
+  getClientBuildOverrideStore: () => ({ listOverrides: () => fixture.overrides }),
 }));
 const target: HistoryTarget = { uid: 'u_me', name: '本人', tab: 'names', scope: 'all' };
 const db = new PersonHistoryStore(':memory:');
 afterEach(async () => {
   db.close();
+  fixture.overrides = {};
   emitAccountClosing(fixture.account as unknown as AccountSession);
   if (fixture.root) await rm(fixture.root, { recursive: true, force: true });
   fixture.root = '';
@@ -331,4 +333,146 @@ it('单群索引游标不继承全群 rowid 游标，并支持跳过已完成来
   });
   await scanHistoryBatch(fixture.services, current);
   expect(await store.call('cursor', current, 'group')).toEqual({ after: '88' });
+});
+
+it('保留手机/平板形态与分发渠道，24 小时内回跳的 L1/L2 小米手机版本输出两台并存线索', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-xiaomi-'));
+  fixture.account.msgDbPath = fixture.root;
+  const rows = [
+    row(1, { time: 1797948142, isSelf: false, card: undefined }),
+    row(2, { time: 1797949393, isSelf: false, card: undefined }),
+    row(3, { time: 1797949400, isSelf: false, card: undefined }),
+    row(4, { time: 1797949779, isSelf: false, card: undefined }),
+    row(5, { time: 1797954950, isSelf: false, card: undefined }),
+    row(6, { time: 1797955000, isSelf: false, card: undefined }),
+    row(7, { time: 1797955010, isSelf: false, card: undefined, cluster: 'android-main' }),
+  ];
+  const bySeq = new Map([
+    ['1', { fromAppId: 1001, fromInstId: 537413092 }],
+    ['2', { fromAppId: 1001, fromInstId: 537409641 }],
+    ['3', { fromAppId: 1001, fromInstId: 537409641 }],
+    ['4', { fromAppId: 1001, fromInstId: 537409641 }],
+    ['5', { fromAppId: 1001, fromInstId: 537413092 }],
+    ['6', { fromAppId: 1001, fromInstId: 537409680 }],
+  ]);
+  fixture.services = {
+    accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
+    msgs: { personHistoryRecent: async () => rows, hiddenNativeMessageIds: () => [] },
+    deviceSources: { lookupBatch: () => bySeq, recentGroupSources: () => [] },
+  } as unknown as AccountServices;
+  const req = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'group' as const };
+  const summary = await historySummary(fixture.services, req, true, false);
+  expect(summary.rows.filter((r) => r.field === 'platform')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        value: 'Android 小米手机',
+        form: 'phone',
+        channel: '小米',
+        count: 5,
+        inferred: 2,
+      }),
+      expect.objectContaining({
+        value: 'Android 小米平板',
+        form: 'pad',
+        channel: '小米',
+        count: 1,
+        inferred: 0,
+      }),
+      expect.objectContaining({
+        value: 'Android QQ',
+        form: undefined,
+        channel: undefined,
+        count: 1,
+        inferred: 1,
+      }),
+    ]),
+  );
+  expect(
+    summary.rows.filter((r) => r.field === 'version' && r.platform === 'Android 小米手机'),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        value: '9.5.0.44475',
+        count: 2,
+        inferred: 2,
+        form: 'phone',
+        channel: '小米',
+      }),
+      expect.objectContaining({
+        value: '9.3.95.44050',
+        count: 3,
+        inferred: 0,
+        form: 'phone',
+        channel: '小米',
+      }),
+    ]),
+  );
+  expect(summary.hints).toEqual([
+    {
+      platform: 'Android 小米手机',
+      start: 1797948142,
+      end: 1797954950,
+      groupCount: 2,
+      labels: ['9.5.0.44475', '9.3.95.44050'],
+    },
+  ]);
+  const confirmed = await historySummary(fixture.services, req, false, true);
+  expect(confirmed.hints).toEqual([]);
+  expect(
+    confirmed.rows.filter((r) => r.field === 'version' && r.platform === 'Android 小米手机'),
+  ).toEqual([expect.objectContaining({ value: '9.3.95.44050', count: 3, inferred: 0 })]);
+});
+
+it('手动标注 TIM 和 QQ HD 的手机形态统一展示手机标识且不混入自动渠道', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-override-'));
+  fixture.account.msgDbPath = fixture.root;
+  fixture.overrides = {
+    '537409641': {
+      subAppId: '537409641',
+      platform: 'android',
+      product: 'tim',
+      form: 'phone',
+      label: 'Android TIM 测试机',
+      updatedAt: 1,
+    },
+    '537409642': {
+      subAppId: '537409642',
+      platform: 'android',
+      product: 'hd',
+      form: 'phone',
+      label: 'Android HD 测试机',
+      updatedAt: 1,
+    },
+  };
+  const rows = [
+    row(1, { time: 1797948142, isSelf: false, card: undefined }),
+    row(2, { time: 1797948200, isSelf: false, card: undefined }),
+  ];
+  const bySeq = new Map([
+    ['1', { fromAppId: 1001, fromInstId: 537409641 }],
+    ['2', { fromAppId: 1001, fromInstId: 537409642 }],
+  ]);
+  fixture.services = {
+    accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
+    msgs: { personHistoryRecent: async () => rows, hiddenNativeMessageIds: () => [] },
+    deviceSources: { lookupBatch: () => bySeq, recentGroupSources: () => [] },
+  } as unknown as AccountServices;
+  const req = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'group' as const };
+  const summary = await historySummary(fixture.services, req, true, false);
+  expect(summary.rows.filter((r) => r.field === 'platform')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        value: 'Android 手机 TIM',
+        form: 'phone',
+        channel: undefined,
+        inferred: 0,
+      }),
+      expect.objectContaining({
+        value: 'Android 手机 QQ HD',
+        form: 'phone',
+        channel: undefined,
+        inferred: 0,
+      }),
+    ]),
+  );
 });

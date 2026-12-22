@@ -224,6 +224,7 @@ describe('Web 传输层中断时的任务页与受限态表现', () => {
         kind: 'update',
         name: '下载 WeQ 更新',
         status: 'running',
+        actions: [],
         createdAt: 1,
         updatedAt: 2,
       },

@@ -173,14 +173,15 @@
   min-width: 0;
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
-  grid-template-rows: auto auto;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   column-gap: 10px;
 }
 :where(html[data-weq-layout='single']) .weq-mobile-account.weq-self-identity-link {
   display: grid;
   grid-area: 1 / 1 / 3 / 3;
-  grid-template-columns: subgrid;
-  grid-template-rows: subgrid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 10px;
   justify-items: stretch;
   width: 100%;
   max-width: 100%;
@@ -189,6 +190,16 @@
   padding: 0;
   color: inherit;
   text-align: left;
+}
+@supports (grid-template-columns: subgrid) {
+  :where(html[data-weq-layout='single']) .weq-mobile-self-identity {
+    grid-template-rows: auto auto;
+  }
+  :where(html[data-weq-layout='single']) .weq-mobile-account.weq-self-identity-link {
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    column-gap: 0;
+  }
 }
 :where(html[data-weq-layout='single']) .weq-mobile-account.weq-self-identity-link > .avatar {
   grid-area: 1 / 1 / 3 / 2;

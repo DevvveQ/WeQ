@@ -21,7 +21,7 @@
 - **macOS Command Line Tools**：桌面构建使用 `xcrun clang` 和 Node.js 安装自带的头文件编译触控板重按接入。
 
 ```bash
-git clone --recurse-submodules https://github.com/weq-devs/WeQ
+git clone --recurse-submodules https://github.com/DevvveQ/WeQ
 pnpm hooks:install      # 推荐：启用本地 pre-commit/pre-push 快检与子模块防漏推
 pnpm dev                # 自动补依赖、准备 native 与构建，然后启动桌面开发
 pnpm dev --prepare-only # 只准备开发环境，不启动应用
@@ -158,13 +158,13 @@ git checkout -b feat/your-feature
 
 1. **确认基础分支为 `dev`**（见[分支规范](#分支规范)）。
 2. 完成相关[提交前检查](#提交前检查)，说明未运行或未通过的项目；有用户可感知的变化时，按[更新日志](#更新日志)补写 `Unreleased`。
-3. 公开贡献全新功能时先在 [Issue](https://github.com/weq-devs/WeQ/issues) 中达成一致，再提交 PR。修复、文档和小改进可直接提 PR。
+3. 公开贡献全新功能时先在 [Issue](https://github.com/DevvveQ/WeQ/issues) 中达成一致，再提交 PR。修复、文档和小改进可直接提 PR。
 4. PR 描述里请说明：**改了什么、为什么改**；若关联 Issue，请注明 `close #<编号>`。
 5. 保持 PR 聚焦单一主题，不要在一个 PR 里混入多个不相关的改动。
 
 ## 提交 Issue
 
-- 代码问题、bug、功能建议优先在 [Issue](https://github.com/weq-devs/WeQ/issues) 提出。
+- 代码问题、bug、功能建议优先在 [Issue](https://github.com/DevvveQ/WeQ/issues) 提出。
 - 提 bug 时请尽量提供：复现步骤、期望行为、实际行为、系统/QQ 版本等信息。
 - 通过应用内「反馈」提交 GitHub issue 时，正文会自动附上运行环境。单独提供日志时，请附上问题发生时的 WeQ 日志分段。分段开头的「WeQ 运行环境」包含版本、构建、系统和当时已检测到的 QQ 环境，方便直接排查。
 - 「反馈 → 在 QQ 群提出」会打开已加入的 WeQ 交流群，否则显示二维码、群号和加群链接。这个入口不打包或发送日志。

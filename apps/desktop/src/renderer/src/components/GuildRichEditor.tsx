@@ -186,11 +186,13 @@ export const GuildRichEditor = forwardRef<
     chip.dataset.weqName = name;
     chip.title = `${name}（${tinyId}）`;
     // 渲染层 CSP 只放行 qlogo；频道 profile CDN 的头像不塞进正文，避免破图。
-    if (
-      avatarUrl &&
-      URL.canParse(avatarUrl) &&
-      new URL(avatarUrl).hostname === 'thirdqq.qlogo.cn'
-    ) {
+    let avatarHostname = '';
+    if (avatarUrl) {
+      try {
+        avatarHostname = new URL(avatarUrl).hostname;
+      } catch {}
+    }
+    if (avatarUrl && avatarHostname === 'thirdqq.qlogo.cn') {
       const avatar = document.createElement('img');
       avatar.src = avatarUrl;
       avatar.alt = '';

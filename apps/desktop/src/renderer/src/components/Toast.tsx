@@ -650,7 +650,7 @@ export function ToastHost({
   const lastScrollTop = useRef(0);
   const hasToasts = toasts.length > 0;
   // 最新一条贴着所在角落：右上角最新在上，右下角最新在下。
-  const orderedToasts = bottomToTop ? toasts : toasts.toReversed();
+  const orderedToasts = bottomToTop ? toasts : [...toasts].reverse();
   const scrollToLatest = useCallback(() => {
     const scroll = host.current;
     const content = stack.current;

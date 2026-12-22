@@ -19,7 +19,6 @@ import { trpc } from '../../trpc/client';
 import { useQQAutoRefresh } from '../../hooks/useQQAutoRefresh';
 import { Card, SectionHeader } from './controls';
 import { UpdateCard } from './UpdateCard';
-import { DesktopOnly } from '../../lib/target';
 import logoUrl from '@resources/brand/logo.png';
 import '../../styles/native-protection.css';
 
@@ -339,10 +338,8 @@ export function VersionSection(): ReactElement {
         ) : null}
       </Card>
 
-      {/* Software update — the web build can't replace its own binary. */}
-      <DesktopOnly>
-        <UpdateCard />
-      </DesktopOnly>
+      {/* Software update — check/download are available across clients; installing/restarting stays desktop-only. */}
+      <UpdateCard />
     </div>
   );
 }

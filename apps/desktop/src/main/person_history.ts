@@ -5,7 +5,11 @@ import type { AccountSession } from '@weq/account';
 import type { PersonHistoryRow } from '@weq/db';
 import type { HistoryTarget, HistoryPoint } from '../shared/person_history';
 import {
+  formatDeviceChannels,
+  PLATFORM_LABELS,
   resolveDeviceSourcePresentation,
+  type DeviceSourceForm,
+  type DeviceSourcePresentation,
   type MessageDeviceSourceWire,
   type OfflineClientClusterKind,
 } from '../shared/message_device_source';
@@ -39,6 +43,105 @@ function sessionFor(services: AccountServices) {
   if (!account || services !== current) throw new Error('账号或数据源已切换');
   return account;
 }
+const VENDOR_CHANNELS = new Set(['小米', '华为', '荣耀', 'vivo', 'OPPO', '三星']);
+
+function deviceFormOf(m: DeviceSourcePresentation): DeviceSourceForm | undefined {
+  if (m.matchKind === 'override') return m.override?.form ?? m.iconForm;
+  if (m.matchKind === 'verified' || m.matchKind === 'inferred') {
+    const forms = m.autoBuild?.forms;
+    if (forms?.length === 1 && (forms[0] === 'phone' || forms[0] === 'pad')) return forms[0];
+  }
+  return m.iconForm;
+}
+
+function deviceChannelOf(m: DeviceSourcePresentation): string | undefined {
+  if (m.matchKind !== 'verified' && m.matchKind !== 'inferred') return undefined;
+  const build = m.autoBuild;
+  return build && 'channels' in build
+    ? (formatDeviceChannels(build.channels) ?? undefined)
+    : undefined;
+}
+
+function formatDevicePlatformLabel(
+  platform: keyof typeof PLATFORM_LABELS,
+  product: string | undefined,
+  form: DeviceSourceForm | undefined,
+  singleVendor: string | undefined,
+  channel: string | undefined,
+  fallback: string,
+): string {
+  const formWord = form === 'pad' ? '平板' : form === 'phone' ? '手机' : '';
+  const withChannel = (base: string) => (channel ? `${base} · ${channel}` : base);
+  if (product === 'watch') return withChannel('QQ 手表');
+  if (product === 'tim') {
+    if (platform === 'android' || platform === 'ios' || platform === 'harmonyos') {
+      const base = formWord
+        ? `${PLATFORM_LABELS[platform]} ${singleVendor ?? ''}${formWord} TIM`
+        : `${PLATFORM_LABELS[platform]} TIM`;
+      return singleVendor && formWord ? base : withChannel(base);
+    }
+    return withChannel(fallback);
+  }
+  if (product === 'hd') {
+    if (platform === 'android' || platform === 'ios' || platform === 'harmonyos') {
+      const base = formWord
+        ? `${PLATFORM_LABELS[platform]} ${singleVendor ?? ''}${formWord} QQ HD`
+        : `${PLATFORM_LABELS[platform]} QQ HD`;
+      return singleVendor && formWord ? base : withChannel(base);
+    }
+    return withChannel(fallback);
+  }
+  if (platform === 'ios') {
+    const base = form === 'phone' ? 'iPhone QQ' : form === 'pad' ? 'iPad QQ' : 'iOS QQ';
+    return withChannel(base);
+  }
+  if (platform === 'android' || platform === 'harmonyos') {
+    if (formWord) {
+      const base = `${PLATFORM_LABELS[platform]} ${singleVendor ?? ''}${formWord}`;
+      return singleVendor ? base : withChannel(base);
+    }
+    return withChannel(`${PLATFORM_LABELS[platform]} QQ`);
+  }
+  return withChannel(fallback);
+}
+
+function historyPlatformLabel(
+  m: DeviceSourcePresentation,
+  form: DeviceSourceForm | undefined,
+  channel: string | undefined,
+): string {
+  if (m.matchKind === 'verified' || m.matchKind === 'inferred') {
+    const build = m.autoBuild;
+    if (build) {
+      const rawChannels = 'channels' in build ? build.channels : undefined;
+      const singleVendor =
+        rawChannels?.length === 1 && VENDOR_CHANNELS.has(rawChannels[0]!)
+          ? rawChannels[0]!
+          : undefined;
+      return formatDevicePlatformLabel(
+        build.platform,
+        build.product,
+        form,
+        singleVendor,
+        channel,
+        m.platformLabel,
+      );
+    }
+  }
+  if (m.matchKind === 'override' && m.override) {
+    return formatDevicePlatformLabel(
+      m.override.platform,
+      m.override.product,
+      form,
+      undefined,
+      undefined,
+      m.platformLabel,
+    );
+  }
+  const base = m.platformLabel.replace(/ 主线特征$| 特征$| 客户端$/, '');
+  return base === 'Android' ? 'Android QQ' : base;
+}
+
 export function historyStore(services: AccountServices) {
   const session = sessionFor(services);
   let store = stores.get(session);
@@ -48,8 +151,8 @@ export function historyStore(services: AccountServices) {
     const id = createHash('sha256')
       .update(
         JSON.stringify([
-          // 索引存有计算后的平台和版本。规则更换时按需重建，避免复用旧判断。
-          'device-evidence-v3',
+          // 索引存有计算后的平台、形态、渠道和版本。规则更换时按需重建，避免复用旧判断。
+          'device-evidence-v4',
           session.context.uin,
           services.accountConfig.getRecord()?.configId,
           session.msgDbPath,
@@ -144,15 +247,20 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
       const m = matches.get(key);
       const row: Observation = { ...r, cluster: sample?.cluster };
       if (m?.iconKind && m.iconKind !== 'official' && m.iconKind !== 'unknown' && m.menuLabel) {
+        const form = deviceFormOf(m);
+        const channel = deviceChannelOf(m);
         row.icon = m.iconKind;
-        row.form = m.iconForm;
+        row.form = form;
+        row.channel = channel;
         row.inferred = !['verified', 'override', 'host-platform', 'local-client'].includes(
           m.matchKind,
         );
-        row.platform = m.platformLabel.replace(/ 主线特征$| 特征$| 客户端$/, '');
-        if (row.platform === 'Android') row.platform = 'Android QQ';
+        row.platform = historyPlatformLabel(m, form, channel);
         row.version = m.versionLabel || '版本未知';
-        row.verifiedVersion = m.matchKind === 'verified' && m.autoBuild?.versions?.length === 1;
+        row.verifiedVersion =
+          (m.matchKind === 'verified' && m.autoBuild?.versions?.length === 1) ||
+          (m.matchKind === 'inferred' &&
+            Boolean(row.version && row.version !== '版本未知' && !row.version.includes(' / ')));
       }
       output.push(row);
     }

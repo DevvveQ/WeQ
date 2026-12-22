@@ -2687,7 +2687,9 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
             : null;
         },
       });
-      setProxyMessageReadSharing(session, () => qqClientSync.isLiveEnabled());
+      // online 与代理模式下均存在多个 nt_msg.db 监听器（桌面、防撤回归档、群关键词、SSE、Bot），
+      // 同一 file.observation 共享正文读取与水位查询可避免重复解密同一批新消息。
+      setProxyMessageReadSharing(session, () => true);
       const unifiedSearch = new UnifiedSearchService(session, {
         searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
         searchContent: (category, keyword, limit, offset) =>

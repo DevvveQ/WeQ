@@ -8,11 +8,10 @@ export interface ReactionTimeWindow {
   maxTime: number;
 }
 
-/** 计算当前可见聊天窗口的时间跨度；锚定最新页时把上界延展到当前时刻，避免最新消息之后的贴表情被截掉。 */
+/** 计算当前可见聊天窗口的时间跨度；锚定最新页时使用固定大上界，避免实时刷新击穿查询缓存。 */
 export function reactionTimeWindow(
   wires: readonly Pick<MessageWire, 'sendTime'>[],
   anchoredToLatest: boolean,
-  nowSec = Math.floor(Date.now() / 1000),
 ): ReactionTimeWindow | null {
   let min = Number.POSITIVE_INFINITY;
   let max = 0;
@@ -23,7 +22,7 @@ export function reactionTimeWindow(
     if (time > max) max = time;
   }
   if (!Number.isFinite(min) || max <= 0) return null;
-  const maxTime = anchoredToLatest ? Math.max(max, nowSec + 86400) : max;
+  const maxTime = anchoredToLatest ? Number.MAX_SAFE_INTEGER : max;
   return { minTime: min, maxTime };
 }
 

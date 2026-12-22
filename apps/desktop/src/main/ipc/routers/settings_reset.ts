@@ -529,8 +529,18 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
     b.setWeqAssistantEnabled({ enabled: defaults.weqAssistant.enabled }),
   );
 
+  const u = updateRouter.createCaller(ctx);
+  bind(
+    'update:interval',
+    current.updateCheckIntervalMinutes,
+    defaults.updateCheckIntervalMinutes,
+    () => u.setInterval({ minutes: defaults.updateCheckIntervalMinutes }),
+  );
+  bind('update:prerelease', current.updateCheckPrerelease, defaults.updateCheckPrerelease, () =>
+    u.setPrerelease({ enabled: defaults.updateCheckPrerelease }),
+  );
+
   if (!ctx.authorize) {
-    const u = updateRouter.createCaller(ctx);
     if (selected.has('web')) {
       const web = await r.webStatus();
       bind('web:enabled', web.enabled, false, () => r.setWebEnabled({ enabled: false }));
@@ -545,15 +555,6 @@ async function entries(ctx: RpcContext, selected: Set<SettingsResetCardId>): Pro
         r.setTailscaleEnabled({ enabled: false }),
       );
     }
-    bind(
-      'update:interval',
-      current.updateCheckIntervalMinutes,
-      defaults.updateCheckIntervalMinutes,
-      () => u.setInterval({ minutes: defaults.updateCheckIntervalMinutes }),
-    );
-    bind('update:prerelease', current.updateCheckPrerelease, defaults.updateCheckPrerelease, () =>
-      u.setPrerelease({ enabled: defaults.updateCheckPrerelease }),
-    );
   }
   const services = context.services;
   {

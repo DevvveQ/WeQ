@@ -2,11 +2,18 @@
 html[data-theme] {
   --weq-field-bg: var(--weq-bg-surface);
   --weq-field-fg: var(--weq-fg-primary);
-  --weq-field-border: color-mix(in srgb, var(--weq-fg-secondary) 85%, var(--weq-field-bg));
-  --weq-field-placeholder: color-mix(in oklab, var(--weq-fg-muted) 88%, var(--weq-field-fg));
+  --weq-field-border: var(--weq-border-strong);
+  --weq-field-placeholder: var(--weq-fg-muted);
   --weq-field-readonly-bg: var(--weq-bg-elevated);
   --weq-field-disabled-bg: var(--muted);
   --weq-field-disabled-fg: var(--weq-fg-secondary);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  html[data-theme] {
+    --weq-field-border: color-mix(in srgb, var(--weq-fg-secondary) 85%, var(--weq-field-bg));
+    --weq-field-placeholder: color-mix(in oklab, var(--weq-fg-muted) 88%, var(--weq-field-fg));
+  }
 }
 
 html[data-theme='dark'] {
@@ -408,21 +415,59 @@ html:root[data-theme][data-component-style] body
       }
     }
   }
+}
 
-  & :is(input, textarea, .weq-select-trigger):is(:enabled, :disabled) {
-    background: transparent;
-    color: var(--weq-field-fg);
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    caret-color: var(--weq-accent-ink, var(--weq-accent-effective));
-    -webkit-text-fill-color: currentColor;
+/* 内层字段重置不依赖外层 :has()，避免旧版 WebView（如 108）遗漏匹配而出现内外双框。 */
+html:root[data-theme][data-component-style] body
+  :is(
+    .search-box,
+    .weq-channel-search,
+    .weq-mail-search,
+    .weq-settings-search,
+    .group-info-member-search,
+    .group-album-search,
+    .weq-group-call-search,
+    .weq-clone-add-search,
+    .weq-cache-search,
+    .weq-filebrowser-search,
+    .weq-db-cards-search,
+    .weq-analysis-search,
+    .weq-analysis-reports-search,
+    .weq-roaming-search,
+    .weq-record-search-input,
+    .weq-cp-hex,
+    .weq-dress-search,
+    .weq-collection-search,
+    .weq-titlebar-search:where(.is-expanded),
+    .weq-exp-search,
+    .group-keyword-search,
+    .weq-msglist-search,
+    .weq-face-search,
+    .weq-mf-search,
+    .weq-mf-mall-search,
+    .weq-gift-search,
+    .weq-grouppick-search,
+    .ark-search,
+    .link-card-input,
+    .redpacket-input-wrap,
+    .redpacket-stepper,
+    .weq-keyfield-input,
+    .weq-set-keyfield,
+    .weq-onebot-token-input
+  ):not([hidden])
+  :is(input:not([type='hidden']), textarea, .weq-select-trigger):is(:enabled, :disabled) {
+  background: transparent;
+  color: var(--weq-field-fg);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  caret-color: var(--weq-accent-ink, var(--weq-accent-effective));
+  -webkit-text-fill-color: currentColor;
 
-    &:disabled {
-      color: var(--weq-field-disabled-fg);
-      opacity: 1;
-      cursor: not-allowed;
-    }
+  &:disabled {
+    color: var(--weq-field-disabled-fg);
+    opacity: 1;
+    cursor: not-allowed;
   }
 }
 

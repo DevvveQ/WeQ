@@ -38,7 +38,8 @@ it('私聊页合并撤回查询，正文返回前仍带齐数据线兼容标记'
   expect(execute).toHaveBeenCalledTimes(2);
   execute.mockClear();
   expect([...(await service.getRecallMap('group', 'u_peer', [1n, 3n])).keys()]).toEqual(['3']);
-  expect(execute).toHaveBeenCalledTimes(2);
+  // 已确认 weq_recall_log 存在后，后续翻页不再重复查 sqlite_master。
+  expect(execute).toHaveBeenCalledTimes(1);
 
   fixtureDb(dbPath).exec(`CREATE TABLE c2c_msg_table (
     "40001" INTEGER PRIMARY KEY,"40003" INTEGER,"40002" INTEGER,"40020" TEXT,"40050" INTEGER);

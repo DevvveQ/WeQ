@@ -171,9 +171,9 @@ export function thumbnailPolicyRequest(src: string): { src: string; policyKey: s
   }
 }
 
-/** Proxy a remote QQ album image through the main process so Qzone referer is attached. */
-export function albumMediaUrl(src: string): string {
-  return mediaUrl('album', { src });
+/** Proxy a remote QQ album image or video through the main process so Qzone referer is attached. */
+export function albumMediaUrl(src: string, mediaKind?: 'image' | 'video'): string {
+  return mediaUrl('album', mediaKind ? { src, kind: mediaKind } : { src });
 }
 
 /** Proxy a QQ 秀形象图 (images.qqshow.gtimg.com) through the disk-cached bridge. */

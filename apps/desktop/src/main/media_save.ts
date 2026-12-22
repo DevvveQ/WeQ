@@ -91,6 +91,11 @@ const IMAGE_EXT = new Map([
   [PIC_FORMAT_BMP, 'bmp'],
   [PIC_FORMAT_JPEG, 'jpg'],
 ]);
+const SILK_MAGIC = Buffer.from('#!SILK_V3');
+function isSilkMagic(header: Uint8Array): boolean {
+  const buf = Buffer.from(header.buffer, header.byteOffset, header.byteLength);
+  return buf.subarray(0, 9).equals(SILK_MAGIC) || buf.subarray(1, 10).equals(SILK_MAGIC);
+}
 function mediaFormat(
   header: Uint8Array,
   mime: string,
@@ -98,6 +103,7 @@ function mediaFormat(
   extension: string | undefined;
   kind: 'image' | 'video' | 'audio' | undefined;
 } {
+  if (isSilkMagic(header)) return { extension: 'amr', kind: 'audio' };
   const image = detectImageFormat(header);
   const detected =
     image.width > 0 && image.height > 0
@@ -186,6 +192,7 @@ async function probeMedia(
     if (
       extension &&
       !(extension === 'jpg' && /^\.jpe?g$/i.test(old)) &&
+      !(extension === 'amr' && old.toLowerCase() === '.silk') &&
       old.toLowerCase() !== `.${extension}`
     )
       candidate = `${old ? candidate.slice(0, -old.length) : candidate}.${extension}`;
@@ -213,13 +220,19 @@ export async function directSaveSource(
 ) {
   if (source.kind === 'url') {
     const raw = toProtocolAssetUrl(source.url);
-    if (!raw || !/^weq-media:\/\/(pic|video)\?/.test(raw)) return null;
+    if (!raw) return null;
+    const parsed = new URL(raw);
+    const eligible =
+      parsed.protocol === 'weq-media:' &&
+      (['pic', 'video', 'flashpic', 'album'].includes(parsed.hostname) ||
+        (parsed.hostname === 'ptt' && parsed.searchParams.get('format') === 'raw'));
+    if (!eligible) return null;
     if (await resolveSavedMediaFile(services, source)) return null;
     check();
     const media = await resolveDirectMedia(new Request(raw), check);
     if (!media) return null;
     const name = basename(
-      (source.name || new URL(raw).searchParams.get('name') || '媒体').replace(/\\/g, '/'),
+      (source.name || parsed.searchParams.get('name') || '媒体').replace(/\\/g, '/'),
     );
     return { ...media, name };
   }
@@ -232,11 +245,15 @@ export async function directSaveSource(
       source.busId ?? 102,
       source.fileName,
     );
-    return url ? { kind: 'file' as const, url, name: source.fileName } : null;
+    return url?.startsWith('https://')
+      ? { kind: 'file' as const, url, name: source.fileName }
+      : null;
   }
   const plan = await planFileMedia(services, source, check);
   const url = await plan.direct?.();
-  return url ? { kind: 'file' as const, url, name: plan.fileName, size: plan.fileSize } : null;
+  return url?.startsWith('https://')
+    ? { kind: 'file' as const, url, name: plan.fileName, size: plan.fileSize }
+    : null;
 }
 
 export async function planSource(
@@ -319,14 +336,18 @@ export async function planFileMedia(
     kind: source.kind,
     fileSize: selected?.element.fileSize,
     direct:
-      !local && selected?.conv === 'group'
-        ? () =>
-            services.mediaUrl.resolveFileUrl(
-              'group',
-              Number(source.conv) || 0,
-              selected.element,
-              fileName,
-            )
+      !local && selected
+        ? () => {
+            const groupId = Number(source.conv) || 0;
+            return selected.conv === null
+              ? services.mediaUrl.resolveFileUrlUnknownScene(groupId, selected.element, fileName)
+              : services.mediaUrl.resolveFileUrl(
+                  selected.conv,
+                  groupId,
+                  selected.element,
+                  fileName,
+                );
+          }
         : undefined,
     fileKeys,
     open: async (signal: AbortSignal) => {
@@ -399,7 +420,8 @@ async function copyResponse(
       if (
         extension &&
         extension !== expectedExtension?.toLowerCase() &&
-        !(extension === 'jpg' && expectedExtension?.toLowerCase() === 'jpeg')
+        !(extension === 'jpg' && expectedExtension?.toLowerCase() === 'jpeg') &&
+        !(extension === 'amr' && expectedExtension?.toLowerCase() === 'silk')
       )
         throw new Error('媒体类型在准备期间发生变化，请重新选择保存位置');
       checked = true;
@@ -492,6 +514,7 @@ export function recoverableMedia(
         'fwdMsgId',
         'fwdKind',
         'fwdResId',
+        ...(url.hostname === 'ptt' ? ['format'] : []),
       ].includes(key)
     )
       url.searchParams.delete(key);

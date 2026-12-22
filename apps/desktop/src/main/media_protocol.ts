@@ -128,6 +128,59 @@ async function resolveC2cPeerUid(
   }
 }
 
+/** 仅按本地文件、rkey 本地缓存和 OIDB 缓存定位 SILK，避免为直连协商触发宿主下载。 */
+async function resolveVoiceSilkUrl(
+  services: AccountServices,
+  input: {
+    msgId: string;
+    token: string;
+    conv: string;
+    peerUid?: string;
+    fwdMsgId?: string;
+    fwdKind?: ForwardCacheKind;
+    fwdResId?: string;
+  },
+  check = () => mediaBinding.getStore()?.(),
+): Promise<string | null> {
+  const found = await findMediaElement(
+    input.msgId,
+    'ptt',
+    input.token,
+    input.fwdMsgId,
+    input.fwdKind,
+    input.fwdResId,
+  );
+  check();
+  if (!found || found.element.fileToken !== input.token) return null;
+  const groupId = Number(input.conv) || 0;
+  const peerUid =
+    found.conv === 'group'
+      ? undefined
+      : await resolveC2cPeerUid(
+          services,
+          input.conv,
+          input.msgId,
+          Boolean(input.fwdMsgId || input.fwdKind || input.fwdResId),
+          input.peerUid,
+        );
+  check();
+  try {
+    const url =
+      found.conv === null
+        ? peerUid
+          ? await services.mediaUrl.resolvePttUrlUnknownScene(groupId, found.element, { peerUid })
+          : await services.mediaUrl.resolvePttUrlUnknownScene(groupId, found.element)
+        : peerUid
+          ? await services.mediaUrl.resolvePttUrl(found.conv, groupId, found.element, { peerUid })
+          : await services.mediaUrl.resolvePttUrl(found.conv, groupId, found.element);
+    check();
+    return url || null;
+  } catch (error) {
+    console.error('[media] ptt OIDB resolve failed:', error);
+    return null;
+  }
+}
+
 /** 共用语音播放和转写的本地缓存、rkey 与在线补全。 */
 export async function resolveVoiceSilk(
   services: AccountServices,
@@ -162,43 +215,7 @@ export async function resolveVoiceSilk(
   const path = oidbCachePath(join(boot.userConfig.cacheDir('media'), 'ptt'), input.token, '.silk');
   if (existsSync(path)) return path;
   if (localOnly) return null;
-  const found = await findMediaElement(
-    input.msgId,
-    'ptt',
-    input.token,
-    input.fwdMsgId,
-    input.fwdKind,
-    input.fwdResId,
-  );
-  check();
-  if (!found || found.element.fileToken !== input.token) return null;
-  const groupId = Number(input.conv) || 0;
-  const peerUid =
-    found.conv === 'group'
-      ? undefined
-      : await resolveC2cPeerUid(
-          services,
-          input.conv,
-          input.msgId,
-          Boolean(input.fwdMsgId || input.fwdKind || input.fwdResId),
-          input.peerUid,
-        );
-  check();
-  let url: string;
-  try {
-    url =
-      found.conv === null
-        ? peerUid
-          ? await services.mediaUrl.resolvePttUrlUnknownScene(groupId, found.element, { peerUid })
-          : await services.mediaUrl.resolvePttUrlUnknownScene(groupId, found.element)
-        : peerUid
-          ? await services.mediaUrl.resolvePttUrl(found.conv, groupId, found.element, { peerUid })
-          : await services.mediaUrl.resolvePttUrl(found.conv, groupId, found.element);
-  } catch (error) {
-    console.error('[media] ptt OIDB resolve failed:', error);
-    return null;
-  }
-  check();
+  const url = await resolveVoiceSilkUrl(services, input, check);
   if (!url) return null;
   const outcome = await downloadUrlToFile(url, path, { reportActivity: false });
   check();
@@ -536,11 +553,32 @@ async function avatarFallbackResponse(
  * 与 `album` 的差别：这里只认我们自己拼的 offpic 形状，不接受任意 URL ——
  * 否则这条路由就成了任意地址的出口。
  */
-async function flashPicResponse(token: string, spec: string): Promise<Response> {
+async function flashPicResponse(
+  token: string,
+  spec: string,
+  direct?: DirectMode,
+): Promise<Response> {
   const url = flashPicUpstreamUrl(token, spec);
   if (!url) return notFound('flash pic needs offpic token');
   const cache = getAppContext().bootstrap?.avatarCache;
   if (!cache) return notFound('flash pic cache unavailable');
+  const cached = await cache.getCached?.(url, 'avatar');
+  if (cached) {
+    return new Response(new Uint8Array(cached.data), {
+      status: 200,
+      headers: { 'Content-Type': cached.contentType, 'Cache-Control': 'public, max-age=86400' },
+    });
+  }
+  if (direct) {
+    if (!scopedNetworkAllowed())
+      return direct === 'only'
+        ? notFound('flash pic direct deferred')
+        : new Response('省流量模式：点击加载', {
+            status: 409,
+            headers: { 'Cache-Control': 'no-store', 'X-WeQ-Media-State': 'deferred' },
+          });
+    return directResponse(url, 'image');
+  }
   try {
     const blob = await cache.get(url, 'avatar');
     return new Response(new Uint8Array(blob.data), {
@@ -568,20 +606,24 @@ function flashPicUpstreamUrl(token: string, spec: string): string | null {
   return `https://c2cpicdw.qpic.cn/offpic_new/${token}/${spec}`;
 }
 
-async function albumRemoteResponse(src: string): Promise<Response> {
+async function albumRemoteResponse(
+  src: string,
+  direct?: DirectMode,
+  mediaKindHint?: 'image' | 'video',
+): Promise<Response> {
   if (!/^https?:\/\//i.test(src)) return notFound('album image needs remote url');
   const target = new URL(src);
   const host = target.hostname.toLowerCase();
+  const isVideoHost = host.endsWith('.photo.qq.com') || host.endsWith('.video.qq.com');
+  const isPhotoStoreHost = host === 'photo.store.qq.com' || host.endsWith('.photo.store.qq.com');
   const allowed =
     host === 'imgcache.qq.com' ||
     host === 'p.qpic.cn' ||
     host.endsWith('.qpic.cn') ||
-    host === 'photo.store.qq.com' ||
-    host.endsWith('.photo.store.qq.com') ||
+    isPhotoStoreHost ||
     // 群相册视频走视频 CDN,和图片不同域。实测直链域是
     // groupvideo.photo.qq.com(属于 *.photo.qq.com),还有 .video.qq.com。
-    host.endsWith('.photo.qq.com') ||
-    host.endsWith('.video.qq.com') ||
+    isVideoHost ||
     host.endsWith('.gtimg.com') ||
     host.endsWith('.qzone.qq.com') ||
     // 群精华消息图片（腾讯云 COS）
@@ -605,6 +647,33 @@ async function albumRemoteResponse(src: string): Promise<Response> {
       status: 409,
       headers: { 'Cache-Control': 'no-store', 'X-WeQ-Media-State': 'deferred' },
     });
+  if (direct) {
+    // 空间图片接口仍常返回 http://*.photo.store.qq.com；实测 photogz/photogzmaz/photonjmaz 均支持有效 TLS 直连，其余 http 域名（如 ugc.qpic.cn）留在宿主。
+    // 群相册图片常带 `#sce=...` 客户端片段（HTTP 请求本身不发送），仅对直连地址剥离片段，不改宿主缓存键。
+    const stripped = src.split('#', 1)[0]!;
+    const directUrl =
+      target.port === '' && !target.username && !target.password
+        ? target.protocol === 'https:'
+          ? stripped
+          : target.protocol === 'http:' && isPhotoStoreHost
+            ? `https://${stripped.slice(7)}`
+            : null
+        : null;
+    const directKind: 'image' | 'video' | null =
+      mediaKindHint === 'video'
+        ? isVideoHost
+          ? 'video'
+          : null
+        : mediaKindHint === 'image'
+          ? isVideoHost
+            ? null
+            : 'image'
+          : isVideoHost
+            ? 'video'
+            : 'image';
+    if (directUrl && directKind) return directResponse(directUrl, directKind);
+    if (direct === 'only') return notFound('unsupported album source');
+  }
   const headers: Record<string, string> = {
     // Referer 的协议必须跟目标一致：Chromium 禁止 https→http 的 referrer 降级,
     // 撞上就是 ERR_BLOCKED_BY_CLIENT(资料卡精选图片走的 ugc.qpic.cn 只有 http)。
@@ -965,7 +1034,7 @@ export function resolveOcrChatImageFile(
 }
 
 type DirectMode = 'prefer' | 'only';
-type DirectMedia = { url: string; kind: 'image' | 'video' };
+type DirectMedia = { url: string; kind: 'image' | 'video' | 'voice' };
 const DIRECT_TYPE = 'application/x-weq-direct+json';
 
 function directResponse(url: string, kind: DirectMedia['kind']) {
@@ -981,7 +1050,14 @@ export async function resolveDirectMedia(
   check: () => void,
 ): Promise<DirectMedia | null> {
   const url = new URL(request.url);
-  if (url.protocol !== 'weq-media:' || !['pic', 'video'].includes(url.hostname)) return null;
+  if (
+    url.protocol !== 'weq-media:' ||
+    !(
+      ['pic', 'video', 'flashpic', 'album'].includes(url.hostname) ||
+      (url.hostname === 'ptt' && url.searchParams.get('format') === 'raw')
+    )
+  )
+    return null;
   const response = await handleMediaRequest(request, check, {
     cacheVideo: false,
     directOnly: true,
@@ -1009,6 +1085,9 @@ export async function handleMediaRequest(
       !restricted &&
       tryGetHost()?.remoteClient &&
       (kind === 'video' ||
+        kind === 'flashpic' ||
+        kind === 'album' ||
+        (kind === 'ptt' && query.get('format') === 'raw') ||
         (kind === 'pic' &&
           query.get('v') !== 'thumb' &&
           query.get('recv') !== '1' &&
@@ -1767,7 +1846,7 @@ async function routeMediaRequest(
             : notFound('file thumbnail not found');
         }
         case 'ptt': {
-          const silk = await resolveVoiceSilk(services, {
+          const voiceInput = {
             t: tMs,
             name,
             token,
@@ -1777,7 +1856,25 @@ async function routeMediaRequest(
             fwdMsgId: q.get('fwdMsgId') ?? undefined,
             fwdResId: q.get('fwdResId') ?? undefined,
             fwdKind: forwardCacheKindInput.safeParse(q.get('fwdKind')).data,
-          });
+          };
+          if (q.get('format') === 'raw') {
+            const check = () => {
+              request.signal.throwIfAborted();
+              mediaBinding.getStore()?.();
+            };
+            const localSilk = await resolveVoiceSilk(services, voiceInput, check, true);
+            if (localSilk) return streamFile(localSilk, request);
+            if (direct) {
+              const voiceUrl = token
+                ? await resolveVoiceSilkUrl(services, voiceInput, check)
+                : null;
+              if (voiceUrl?.startsWith('https://')) return directResponse(voiceUrl, 'voice');
+              if (direct === 'only') return notFound('unsupported voice source');
+            }
+            const silk = await resolveVoiceSilk(services, voiceInput, check, false);
+            return silk ? streamFile(silk, request) : notFound('ptt not found');
+          }
+          const silk = await resolveVoiceSilk(services, voiceInput);
           if (!silk) return notFound('ptt not found');
           return await voiceResponse(silk, kind, request);
         }
@@ -1969,7 +2066,12 @@ async function routeMediaRequest(
           return await voiceResponse(silk, kind, request);
         }
         case 'album': {
-          return albumRemoteResponse(q.get('src') ?? '');
+          const kindHint = q.get('kind');
+          return albumRemoteResponse(
+            q.get('src') ?? '',
+            direct,
+            kindHint === 'video' ? 'video' : kindHint === 'image' ? 'image' : undefined,
+          );
         }
         case 'flashcover': {
           const root = getAppContext().bootstrap?.userConfig.cacheDir('media');
@@ -1992,7 +2094,7 @@ async function routeMediaRequest(
         }
         case 'flashpic': {
           // 闪照：`token` 是老式 offpic 路径，`spec` 是 0/198/720 三档。
-          return flashPicResponse(q.get('token') ?? '', q.get('spec') ?? '198');
+          return flashPicResponse(q.get('token') ?? '', q.get('spec') ?? '198', direct);
         }
         default:
           return notFound(`unknown media kind: ${kind}`);

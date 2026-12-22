@@ -136,6 +136,51 @@ it('三组同平台序号或三个版本都能分别接续', () => {
   );
 });
 
+it('24 小时内出现 A → B → A（含单条段）识别为两版本并存，单向升级或跨日不误报', () => {
+  expect(
+    alternatingVersions([
+      { label: '9.5.0.44475', time: 1000 },
+      { label: '9.3.95.44050', time: 2260 },
+      { label: '9.3.95.44050', time: 2267 },
+      { label: '9.3.95.44050', time: 2646 },
+      { label: '9.5.0.44475', time: 7808 },
+    ]),
+  ).toEqual({ start: 1000, end: 7808, labels: ['9.5.0.44475', '9.3.95.44050'] });
+  expect(
+    alternatingVersions([
+      { label: '9.3.95.44050', time: 1000 },
+      { label: '9.5.0.44475', time: 2000 },
+    ]),
+  ).toBeUndefined();
+  expect(
+    alternatingVersions([
+      { label: '9.5.0.44475', time: 1000 },
+      { label: '9.3.95.44050', time: 50000 },
+      { label: '9.5.0.44475', time: 90000 },
+    ]),
+  ).toBeUndefined();
+  // A → B → C → A（单条段）保留中间的 B，不漏算也不误丢。
+  expect(
+    alternatingVersions([
+      { label: 'v1', time: 1000 },
+      { label: 'v2', time: 1300 },
+      { label: 'v3', time: 1600 },
+      { label: 'v1', time: 1900 },
+    ]),
+  ).toEqual({ start: 1000, end: 1900, labels: ['v1', 'v2', 'v3'] });
+  // 相邻两组重叠的回跳窗口合并，与更早的独立旧版本隔离。
+  expect(
+    alternatingVersions([
+      { label: 'old', time: 100 },
+      { label: 'v1', time: 90000 },
+      { label: 'v2', time: 90100 },
+      { label: 'v1', time: 90200 },
+      { label: 'v3', time: 90300 },
+      { label: 'v2', time: 90400 },
+    ]),
+  ).toEqual({ start: 90000, end: 90400, labels: ['v1', 'v2', 'v3'] });
+});
+
 function messages(seq: number[]): MessageWire[] {
   return series(seq).map((r) => ({
     clientSeq: String(r.clientSeq),

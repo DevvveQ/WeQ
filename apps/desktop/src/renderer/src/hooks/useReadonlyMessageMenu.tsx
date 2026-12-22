@@ -22,7 +22,11 @@ import {
   selectedMessageClipboard,
 } from '../lib/messageClipboard';
 import { messageDetailsTarget } from '../lib/messageDetailsTarget';
-import { messageMediaSaveSource, messageMediaTarget } from '../lib/messageMediaTarget';
+import {
+  messageMediaSaveSource,
+  messageMediaTarget,
+  messageRawVoiceSaveSource,
+} from '../lib/messageMediaTarget';
 import { writeMentionClipboard } from '../lib/mentionClipboard';
 import { exportMedia } from '../lib/mediaExport';
 import { isSelfIdentity, selfIdentityValues } from '../lib/selfIdentity';
@@ -207,6 +211,7 @@ export function useReadonlyMessageMenu({
 
     const mediaTarget = messageMediaTarget(current.message, current.target);
     const media = mediaTarget && messageMediaSaveSource(mediaTarget);
+    const rawVoice = mediaTarget && messageRawVoiceSaveSource(mediaTarget);
     return (
       <MessageContextMenu
         conversation={conversation}
@@ -242,6 +247,14 @@ export function useReadonlyMessageMenu({
             ? () => {
                 closeMenu();
                 void mediaSave.run(media);
+              }
+            : undefined
+        }
+        onSaveRawVoice={
+          rawVoice
+            ? () => {
+                closeMenu();
+                void mediaSave.run(rawVoice);
               }
             : undefined
         }

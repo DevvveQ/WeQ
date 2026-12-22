@@ -108,7 +108,7 @@ export class QqDb {
               () => this.pooledRead(sql, values, 15),
               this.nt,
               queryDiagnosticSource(sql),
-              { read: true },
+              { read: true, budgeted: true },
             )
           : read
             ? await scheduleDatabase(
@@ -125,7 +125,7 @@ export class QqDb {
                   ),
                 this.nt,
                 queryDiagnosticSource(sql),
-                { read: true },
+                { read: true, budgeted: true },
               )
             : await this.query(sql, values);
         return { rows, limit };
@@ -288,7 +288,7 @@ export class QqDb {
         },
         this.nt,
         queryDiagnosticSource(sql),
-        { read: true, bulk: true },
+        { read: true, bulk: true, budgeted: true },
       ).finally(() => budget.onState?.(undefined));
     }
     return scheduleDatabase(

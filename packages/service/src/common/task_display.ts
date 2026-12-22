@@ -128,7 +128,9 @@ function legacyMediaSaveKind(task: DisplaySource): MediaSaveKind | undefined {
   if (resource.resume?.type === 'media-file') {
     const source = resource.resume.source;
     if (source.kind !== 'url') return source.kind;
-    if (URL.canParse(source.url)) return mediaSaveKindFromProtocol(new URL(source.url)) ?? 'file';
+    try {
+      return mediaSaveKindFromProtocol(new URL(source.url)) ?? 'file';
+    } catch {}
   }
   // 旧任务只保留了散列的 URL 时，无法恢复资源类型。
   if (resource.sourceKey?.startsWith('media-url:')) return 'file';

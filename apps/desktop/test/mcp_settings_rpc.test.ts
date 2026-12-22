@@ -82,6 +82,17 @@ it('配对的 Remote 可启停和改端口，但不能取得默认令牌或管�
       token: '',
     });
     await expect(desktop.getMcpStatus()).resolves.toMatchObject({ token, running: false });
+    const localWeb = app.createCaller({
+      host,
+      authorize: () => {
+        if (!authorized) throw new TRPCError({ code: 'UNAUTHORIZED' });
+      },
+    }).bootstrap;
+    await expect(localWeb.getMcpAccountGrants()).resolves.toMatchObject({
+      accounts: [],
+      grants: [],
+    });
+    await expect(localWeb.getMcpClientConfig()).resolves.toContain(token);
     authorized = false;
     await expect(remote.setMcpEnabled({ enabled: true })).rejects.toMatchObject({
       code: 'UNAUTHORIZED',

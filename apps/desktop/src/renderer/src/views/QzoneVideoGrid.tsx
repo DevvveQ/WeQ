@@ -101,8 +101,8 @@ export function QzoneVideoGrid({
           {
             key: tile.id,
             kind: tile.source ? 'video' : 'image',
-            src: albumMediaUrl(url),
-            poster: tile.cover ? albumMediaUrl(tile.cover) : undefined,
+            src: albumMediaUrl(url, tile.source ? 'video' : 'image'),
+            poster: tile.cover ? albumMediaUrl(tile.cover, 'image') : undefined,
             title: tile.name,
             saveLabel: tile.source ? '保存视频' : '保存视频封面',
             progressTarget: tile.progressTarget,
@@ -205,9 +205,9 @@ export function QzoneVideoGrid({
             <QzoneAlbumTile
               key={tile.id}
               name={tile.name}
-              cover={tile.cover ? albumMediaUrl(tile.cover) : ''}
+              cover={tile.cover ? albumMediaUrl(tile.cover, 'image') : ''}
               coverAlt="视频"
-              videoPreviewSource={tile.source ? albumMediaUrl(tile.source) : ''}
+              videoPreviewSource={tile.source ? albumMediaUrl(tile.source, 'video') : ''}
               subtitle={
                 <>
                   <QzoneTime value={tile.uploadedAt} interactive={false} />

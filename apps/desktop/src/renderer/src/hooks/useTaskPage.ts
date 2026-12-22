@@ -6,15 +6,18 @@ export function useTaskPage(active: boolean, source?: string) {
   useEffect(() => {
     if (!active) return;
     let pageId: string | undefined;
-    const ready = Promise.withResolvers<void>();
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
     // 页面订阅失联时，操作仍可通过普通请求发起。
-    const timeout = window.setTimeout(ready.resolve, 1000);
+    const timeout = window.setTimeout(resolveReady, 1000);
     const settle = () => {
       window.clearTimeout(timeout);
-      ready.resolve();
+      resolveReady();
     };
     page.current = async () => {
-      await ready.promise;
+      await readyPromise;
       return pageId;
     };
     const subscription = client.backgroundTasks.onTaskPage.subscribe(undefined, {

@@ -479,3 +479,54 @@ it('暂停的漫游和后台任务沿用原续作操作', async () => {
     backgroundTasks.remove(id);
   }
 });
+
+it('Web 和 Remote 可归档、恢复与删除已结束的 WeQ 更新任务记录', async () => {
+  const id = backgroundTasks.start({ kind: 'update', name: '下载 WeQ 更新' });
+  backgroundTasks.finish(id, 'completed', { note: '更新包已下载，等待重启安装' });
+  const task = backgroundTasks.snapshot().find((entry) => entry.id === id)!;
+  const updateRef = { id: `background:host:${id}`, result: backgroundResult(task) };
+  const webCaller = taskArchiveRouter.createCaller({ authorize: () => {} });
+  const remoteCaller = taskArchiveRouter.createCaller({
+    authorize: () => {},
+    host: {
+      canReveal: false,
+      canAutostart: false,
+      remoteClient: true,
+      accountScoped: true,
+      pickDirectory: async () => null,
+      pickFile: async () => null,
+      pickSaveTarget: async () => null,
+      registerDownload: () => ({ url: '' }),
+      revealPath: async () => {},
+      revealInFolder: async () => {},
+      openExternal: async () => {},
+      openHtmlReport: async () => null,
+      renderHtmlToPdf: async () => Buffer.alloc(0),
+      renderHtmlToSlidesPng: async () => [],
+      renderHtmlToLongPng: async () => Buffer.alloc(0),
+      openBotConsole: async () => null,
+      appVersion: () => 'test',
+      isPackaged: () => false,
+      currentExePath: () => '/test',
+    },
+  });
+  const { removeHostBackgroundTask } = await import('../src/main/ipc/routers/background_tasks');
+  vi.mocked(removeHostBackgroundTask).mockResolvedValueOnce(true);
+  try {
+    expect(
+      (await webCaller.change({ ...binding, action: 'archive', tasks: [updateRef] })).changed,
+    ).toBe(1);
+    expect(isTaskArchived((await webCaller.list(binding))[updateRef.id], updateRef.result)).toBe(
+      true,
+    );
+    expect(
+      (await remoteCaller.change({ ...binding, action: 'restore', tasks: [updateRef] })).changed,
+    ).toBe(1);
+    expect(
+      (await remoteCaller.change({ ...binding, action: 'archive', tasks: [updateRef] })).changed,
+    ).toBe(1);
+    expect(await remoteCaller.remove({ ...binding, task: updateRef })).toBe(true);
+  } finally {
+    backgroundTasks.remove(id);
+  }
+});
