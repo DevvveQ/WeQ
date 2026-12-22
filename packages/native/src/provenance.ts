@@ -439,7 +439,12 @@ function localDevBuildSha256(
 export function verifyAddonBeforeRequire(
   ntHelperPath: string,
   nativeRoot: string,
-  opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; arch?: string } = {},
+  opts: {
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+    arch?: string;
+    expectedPubkeyHex?: string;
+  } = {},
 ): { sealActive: boolean } {
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
@@ -482,9 +487,11 @@ export function verifyAddonBeforeRequire(
   }
 
   // 1. Verify embedded NineBirdProtect `.nbp_sec` P-256 ECDSA seal & `.text` Merkle tree if active
-  const pubkeyHex = packaged
-    ? NINEBIRD_ROOT_PUBKEY_HEX
-    : env.NINEBIRD_ROOT_PUBKEY_HEX?.trim() || NINEBIRD_ROOT_PUBKEY_HEX;
+  const pubkeyHex =
+    opts.expectedPubkeyHex ??
+    (packaged
+      ? NINEBIRD_ROOT_PUBKEY_HEX
+      : env.NINEBIRD_ROOT_PUBKEY_HEX?.trim() || NINEBIRD_ROOT_PUBKEY_HEX);
   const sealVerdict = verifyEmbeddedNbpSeal(binary, pubkeyHex);
   if (sealVerdict.active && !sealVerdict.valid) {
     throw new Error(
@@ -504,14 +511,18 @@ export function verifyAddonBeforeRequire(
       `nt_helper initialization failed: [${InitStatus.Tampered}] Install receipt conflicts with pinned hash`,
     );
   const expected = localDev ?? receipt ?? pin;
-  if (expected) {
+  // macOS 打包签名（@electron/osx-sign）会改写 Mach-O 的 LC_CODE_SIGNATURE 导致整文件 SHA-256 变化，
+  // 但不会修改 __TEXT,__text 与 __DATA,__nbp_sec；打包态已通过 .nbp_sec ECDSA + Merkle 校验的 macOS 产物跳过整文件哈希比对。
+  const skipWholeFileShaForSignedMacSeal =
+    packaged && platform === 'darwin' && sealVerdict.active && sealVerdict.valid;
+  if (expected && !skipWholeFileShaForSignedMacSeal) {
     const actualSha = createHash('sha256').update(binary).digest('hex');
     if (actualSha !== expected) {
       throw new Error(
         `nt_helper initialization failed: [${InitStatus.Tampered}] Binary SHA-256 mismatch against native manifest`,
       );
     }
-  } else if (!sealVerdict.active) {
+  } else if (!expected && !sealVerdict.active) {
     throw new Error(
       `nt_helper initialization failed: [${InitStatus.Tampered}] Missing trusted native hash or seal`,
     );
