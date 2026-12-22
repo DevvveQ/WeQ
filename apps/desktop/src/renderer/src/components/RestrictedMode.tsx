@@ -35,7 +35,7 @@ import { useRestrictedMode, type AuthorizationRequest } from '../state/restricte
 import { useViewState } from '../state/view';
 import { useToastApi } from './Toast.shared';
 import { notificationSource } from '../lib/notificationNavigation.shared';
-import { useOverlayLayer } from '../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { topSurface } from '../lib/surfaceEscape';
 import { requestOpenSettings } from '../lib/callSettingsBridge';
 import '../styles/restricted-mode.css';
@@ -578,7 +578,7 @@ export function RestrictedModeHost() {
   useEffect(() => {
     if (open && !showOnline && !showProxy) useRestrictedMode.getState().setOpen(false);
   }, [open, showOnline, showProxy]);
-  const layer = useOverlayLayer(showDetails);
+  const { layer, scope } = useOverlayLayerScope(showDetails, { elementRef: panel });
   useEffect(() => {
     if (reasonSource !== sourceKey) return;
     // 能力查询可能早于共享设置刷新。主动启用则会在凭据查询追上前先进入流程。
@@ -964,93 +964,95 @@ export function RestrictedModeHost() {
         className="weq-restricted-panel"
         style={{ zIndex: layer }}
       >
-        <header>
-          <h2 id={titleId}>QQ 功能状态</h2>
-          <button
-            type="button"
-            className="weq-set-iconbtn"
-            title="关闭详情"
-            aria-label="关闭详情"
-            onClick={closeDetails}
-          >
-            <X size={16} aria-hidden />
-          </button>
-        </header>
-        <div className="weq-restricted-body">
-          {showOnline && (
-            <section aria-label="QQ 在线能力" className="weq-qq-status-section">
-              <h3>
-                <Zap size={15} aria-hidden /> QQ 在线能力
-              </h3>
-              {!onlineStep && (
-                <p role="status">
-                  {fullModeConfirmed
-                    ? '当前账号的 QQ 在线能力已就绪。'
-                    : active
-                      ? '正在检查当前账号的 QQ 在线能力。'
-                      : '打开 QQ 账号后，WeQ 会检查该账号的在线能力。'}
-                </p>
-              )}
-              {onlineStep === 'entering' && <p role="status">正在启用 QQ 在线能力，请稍候。</p>}
-              {reason && (
-                <>
-                  {reason.code === 'data-access' ? (
-                    <QqDataAccessNotice showRetry={false} checked={dataRetried} />
-                  ) : (
-                    <div className="weq-restricted-reason">
-                      <h4>{reason.title}</h4>
-                      {!(showDebugCopy && (offline || sipLimited)) && <p>{reason.guidance}</p>}
-                    </div>
-                  )}
-                  {proxyLogin && <p>{qqProxySetupGuide(proxyLogin.port)}</p>}
-                  {error && <p role="alert">{error}</p>}
-                  {actions}
-                </>
-              )}
-              {authorizationRequest && (
-                <AuthorizationForm
-                  key={`${authorizationRequest.kind}:${authorizationRequest.token}`}
-                  request={authorizationRequest}
-                />
-              )}
-            </section>
-          )}
-          {showProxy && (
-            <section aria-label="QQ 代理连接" className="weq-qq-status-section">
-              <h3>
-                <Network size={15} aria-hidden /> QQ 代理连接
-              </h3>
-              <p role="status">
-                {proxyConnecting || proxyStatus.waiting ? (
-                  <LoadingIndicator>{proxyLabel}</LoadingIndicator>
-                ) : (
-                  proxyLabel
+        <OverlayLayerContext.Provider value={scope}>
+          <header>
+            <h2 id={titleId}>QQ 功能状态</h2>
+            <button
+              type="button"
+              className="weq-set-iconbtn"
+              title="关闭详情"
+              aria-label="关闭详情"
+              onClick={closeDetails}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </header>
+          <div className="weq-restricted-body">
+            {showOnline && (
+              <section aria-label="QQ 在线能力" className="weq-qq-status-section">
+                <h3>
+                  <Zap size={15} aria-hidden /> QQ 在线能力
+                </h3>
+                {!onlineStep && (
+                  <p role="status">
+                    {fullModeConfirmed
+                      ? '当前账号的 QQ 在线能力已就绪。'
+                      : active
+                        ? '正在检查当前账号的 QQ 在线能力。'
+                        : '打开 QQ 账号后，WeQ 会检查该账号的在线能力。'}
+                  </p>
                 )}
-              </p>
-              {proxyAttention && proxyImpact && <p>暂时无法使用{proxyImpact}。</p>}
-              {proxyStatus.isError ? (
-                <p role="alert">暂时无法确认代理连接，稍后会自动再试。</p>
-              ) : proxyAttention && proxy && !proxyConnecting ? (
-                <>
-                  {proxy.error && <p role="alert">{proxy.error}</p>}
-                  {!proxy.running && !proxy.error && <p role="alert">本机代理尚未启动。</p>}
-                  {canConfigureProxy && <p>{qqProxySetupGuide(proxy.port)}</p>}
-                </>
-              ) : null}
-              {canConfigureProxy ? (
-                <QqProxyRecovery
-                  key={sourceKey}
-                  onLaunch={refreshProxyAndOnline}
-                  needsCurrentLogin={false}
-                >
-                  {proxySettings}
-                </QqProxyRecovery>
-              ) : (
-                proxySettings && <div className="weq-restricted-actions">{proxySettings}</div>
-              )}
-            </section>
-          )}
-        </div>
+                {onlineStep === 'entering' && <p role="status">正在启用 QQ 在线能力，请稍候。</p>}
+                {reason && (
+                  <>
+                    {reason.code === 'data-access' ? (
+                      <QqDataAccessNotice showRetry={false} checked={dataRetried} />
+                    ) : (
+                      <div className="weq-restricted-reason">
+                        <h4>{reason.title}</h4>
+                        {!(showDebugCopy && (offline || sipLimited)) && <p>{reason.guidance}</p>}
+                      </div>
+                    )}
+                    {proxyLogin && <p>{qqProxySetupGuide(proxyLogin.port)}</p>}
+                    {error && <p role="alert">{error}</p>}
+                    {actions}
+                  </>
+                )}
+                {authorizationRequest && (
+                  <AuthorizationForm
+                    key={`${authorizationRequest.kind}:${authorizationRequest.token}`}
+                    request={authorizationRequest}
+                  />
+                )}
+              </section>
+            )}
+            {showProxy && (
+              <section aria-label="QQ 代理连接" className="weq-qq-status-section">
+                <h3>
+                  <Network size={15} aria-hidden /> QQ 代理连接
+                </h3>
+                <p role="status">
+                  {proxyConnecting || proxyStatus.waiting ? (
+                    <LoadingIndicator>{proxyLabel}</LoadingIndicator>
+                  ) : (
+                    proxyLabel
+                  )}
+                </p>
+                {proxyAttention && proxyImpact && <p>暂时无法使用{proxyImpact}。</p>}
+                {proxyStatus.isError ? (
+                  <p role="alert">暂时无法确认代理连接，稍后会自动再试。</p>
+                ) : proxyAttention && proxy && !proxyConnecting ? (
+                  <>
+                    {proxy.error && <p role="alert">{proxy.error}</p>}
+                    {!proxy.running && !proxy.error && <p role="alert">本机代理尚未启动。</p>}
+                    {canConfigureProxy && <p>{qqProxySetupGuide(proxy.port)}</p>}
+                  </>
+                ) : null}
+                {canConfigureProxy ? (
+                  <QqProxyRecovery
+                    key={sourceKey}
+                    onLaunch={refreshProxyAndOnline}
+                    needsCurrentLogin={false}
+                  >
+                    {proxySettings}
+                  </QqProxyRecovery>
+                ) : (
+                  proxySettings && <div className="weq-restricted-actions">{proxySettings}</div>
+                )}
+              </section>
+            )}
+          </div>
+        </OverlayLayerContext.Provider>
       </section>
     )
   );

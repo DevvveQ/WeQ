@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { MAX_INTENT_CONTEXT_MESSAGES } from '@weq/service/intent-context';
 import type { Message, User } from '../im-template/template/types';
+import { hasActiveModal } from '../lib/overlayStack';
 import { useMessageBatchReview } from '../hooks/useMessageBatchReview';
 import type { MessageBatchAction } from '../lib/messageBatchAction';
 import { MessageBatchActionDialog } from './MessageBatchActionDialog';
@@ -320,7 +321,7 @@ export function ForwardRecordList({
     point: { x: number; y: number },
     variant: 'desktop' | 'mobile',
   ) {
-    useForwardStore.getState().bringToFront(win.id);
+    if (!hasActiveModal(origin.ownerDocument)) useForwardStore.getState().bringToFront(win.id);
     const state = messageTarget(entry, origin, target);
     const selection = origin.ownerDocument.getSelection();
     const selected =

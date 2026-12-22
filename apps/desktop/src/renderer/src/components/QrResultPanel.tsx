@@ -24,7 +24,7 @@ import {
 import { qrFormatLabel, type DecodedQrCode } from '../../../shared/qr_decode';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
 import { openLink } from '../lib/linkify';
-import { useOverlayLayer } from '../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { useRenderDocument } from '../lib/renderDocument';
 import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 import { ToolbarLabel } from './CompactToolbar';
@@ -49,18 +49,23 @@ export interface QrResultPanelProps {
   codes: DecodedQrCode[];
   /** 独立挂载在 body 时声明浮层层级；挂在 MediaPreview 内时由外层统一管理。 */
   standalone?: boolean;
+  parentScopeChain?: readonly symbol[];
   onClose(): void;
 }
 
 export function QrResultPanel({
   codes,
   standalone = false,
+  parentScopeChain,
   onClose,
 }: QrResultPanelProps): ReactElement {
-  const layer = useOverlayLayer(standalone);
   const ownerDocument = useRenderDocument();
   const view = ownerDocument.defaultView ?? window;
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const { layer, scope } = useOverlayLayerScope(standalone, {
+    parentChain: parentScopeChain,
+    elementRef: panelRef,
+  });
   const stopDrag = useRef<(() => void) | null>(null);
   useLayoutEffect(() => () => stopDrag.current?.(), []);
   useSurfaceRemovalFade(panelRef);
@@ -125,7 +130,7 @@ export function QrResultPanel({
 
   const single = codes.length === 1 ? codes[0] : null;
 
-  return (
+  const content = (
     <div
       ref={panelRef}
       data-weq-surface-motion="enter"
@@ -277,5 +282,10 @@ export function QrResultPanel({
         </button>
       </div>
     </div>
+  );
+  return standalone ? (
+    <OverlayLayerContext.Provider value={scope}>{content}</OverlayLayerContext.Provider>
+  ) : (
+    content
   );
 }

@@ -50,7 +50,11 @@ import { messageMediaTarget } from '../../lib/messageMediaTarget';
 import { useSurfaceOutside } from '../../lib/surfaceOutside';
 import { useSurfaceRemovalFade } from '../../hooks/useSurfaceRemovalFade';
 import { useTabPanelMotion } from '../../hooks/useTabPanelMotion';
-import { OverlayLayerContext, useOverlayLayerScope } from '../../lib/overlayStack';
+import {
+  OverlayLayerContext,
+  registerOverlayElement,
+  useOverlayLayerScope,
+} from '../../lib/overlayStack';
 import { useRenderDocument } from '../../lib/renderDocument';
 import { useTabActive } from '../../components/RetainedTabs.shared';
 import { VoiceTranscribeMenuAction } from '../../components/VoiceTranscribeMenuAction';
@@ -170,6 +174,10 @@ export function MessageContextMenu(props: Props) {
   const deviceId = deviceText ? `${metadataId}-device` : undefined;
   const originElement = state.originElement;
   const { panel: menuRef } = useTabPanelMotion(JSON.stringify([messageKey, state.x, state.y]));
+  useLayoutEffect(
+    () => (tabActive ? registerOverlayElement(menuRef.current, scope) : undefined),
+    [tabActive, menuRef, scope],
+  );
   useSurfaceRemovalFade(menuRef, { enabled: tabActive });
   const focusedIndex = useRef(0);
   const restoreFocus = useRef(true);

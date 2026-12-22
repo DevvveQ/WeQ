@@ -49,7 +49,7 @@ export function TitleBarSearch({
   const expanded = pinned || (!persistent && hovered && !suppressHover);
   const panelOpen = expanded && Boolean(results);
   const showPanel = useExitMotion(panel, panelOpen);
-  const { layer, scope } = useOverlayLayerScope(showPanel);
+  const { layer, scope } = useOverlayLayerScope(showPanel, { elementRef: panel });
   useLayoutEffect(() => {
     if (panelOpen) lastResults.current = results;
     else if (!showPanel) lastResults.current = null;

@@ -72,6 +72,8 @@ export type OverlayLayerProps = {
   anchorPlacement?: 'above' | 'below' | 'side';
   presentation?: 'modal' | 'panel' | 'popover' | 'page' | 'sidecar' | 'floating';
   layerKind?: OverlayKind;
+  parentScope?: symbol;
+  parentScopeChain?: readonly symbol[];
   width?: number;
   title?: string;
   /** 是否激活。为假时整层不渲染，也不占层级。 */
@@ -145,6 +147,8 @@ function OpenOverlayLayer({
   children,
   presentation = 'modal',
   layerKind,
+  parentScope,
+  parentScopeChain,
   anchor,
   anchorPlacement,
   dismissOnOutside = true,
@@ -156,8 +160,13 @@ function OpenOverlayLayer({
   fade = true,
 }: Omit<OverlayLayerProps, 'open'>): ReactElement {
   const document = useRenderDocument();
-  const { layer, scope } = useOverlayLayerScope(true, { kind: layerKind });
   const ref = useRef<HTMLDivElement>(null);
+  const { layer, scope } = useOverlayLayerScope(true, {
+    kind: layerKind,
+    parent: parentScope,
+    parentChain: parentScopeChain,
+    elementRef: ref,
+  });
   useLayoutEffect(() => {
     if (!fade || profileCard) return;
     const element = ref.current;

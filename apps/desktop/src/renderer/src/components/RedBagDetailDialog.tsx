@@ -35,7 +35,8 @@ import { QqAvatar } from './QqAvatar';
 import { ProfileAvatar } from './ProfileAvatar';
 import { useToast } from './Toast.shared';
 import { redbagSkinUrl, resourceUrl } from '../lib/resourceUrl';
-import { useOverlayLayer } from '../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
+import { useRenderDocument } from '../lib/renderDocument';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
 import { ChatAvatarMenuContext } from '../lib/chatNavigation';
 import { type RedBagDetailTarget, useRedBagStore } from './RedBagDetailDialog.shared';
@@ -107,9 +108,14 @@ function RedBagDetailDialog({
   target: RedBagDetailTarget;
   onClose: () => void;
 }): ReactElement {
+  const ownerDocument = useRenderDocument();
+  const layerRef = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLElement>(null);
-  useSurfaceEscape(surface, onClose, true, true, 100, undefined, true);
-  const layer = useOverlayLayer(true);
+  const { layer, scope } = useOverlayLayerScope(true, {
+    parentChain: target.parentScopeChain,
+    elementRef: layerRef,
+  });
+  useSurfaceEscape(surface, onClose, true, true, 100, scope, true);
   const pushToast = useToast((s) => s.push);
   const [detail, setDetail] = useState<RedBagDetailWire | null>(null);
   const [loading, setLoading] = useState(true);
@@ -210,6 +216,7 @@ function RedBagDetailDialog({
 
   return createPortal(
     <div
+      ref={layerRef}
       className="weq-redbag-detail-layer weq-anim-fade"
       style={layer ? { zIndex: layer } : undefined}
       role="presentation"
@@ -217,23 +224,136 @@ function RedBagDetailDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section
-        ref={surface}
-        tabIndex={-1}
-        className={`weq-redbag-detail${sheetVisible ? ' has-sheet' : ' is-plain'}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label="红包领取详情"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <button className="weq-redbag-detail-close" type="button" title="关闭" onClick={onClose}>
-          <X size={18} />
-        </button>
+      <OverlayLayerContext.Provider value={scope}>
+        <section
+          ref={surface}
+          tabIndex={-1}
+          className={`weq-redbag-detail${sheetVisible ? ' has-sheet' : ' is-plain'}`}
+          role="dialog"
+          aria-modal="true"
+          aria-label="红包领取详情"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button className="weq-redbag-detail-close" type="button" title="关闭" onClick={onClose}>
+            <X size={18} />
+          </button>
 
-        {sheetVisible ? (
-          <>
-            {/* 封面底 + 顶部向下弧线：弧线以上露出封面，弧线以下由白板盖住，头像骑在弧线正中 */}
-            <div className="weq-redbag-detail-hero">
+          {sheetVisible ? (
+            <>
+              {/* 封面底 + 顶部向下弧线：弧线以上露出封面，弧线以下由白板盖住，头像骑在弧线正中 */}
+              <div className="weq-redbag-detail-hero">
+                <img
+                  className="weq-redbag-detail-cover"
+                  src={cover}
+                  alt=""
+                  draggable={false}
+                  onError={() => {
+                    if (target.skinId) setCoverBroken(true);
+                  }}
+                />
+                <div className="weq-redbag-detail-hero-text">
+                  <span className="weq-redbag-detail-hero-name">{senderLabel}</span>
+                  {detail?.wishing ? (
+                    <span className="weq-redbag-detail-hero-wishing">{detail.wishing}</span>
+                  ) : null}
+                </div>
+                <svg
+                  className="weq-redbag-detail-arc"
+                  viewBox="0 0 100 40"
+                  preserveAspectRatio="none"
+                  aria-hidden
+                >
+                  {/* 向下弧线（中间最低），填充弧线**下方** —— 与下面的白板连成一片 */}
+                  <path d="M0,12 Q50,34 100,12 L100,40 L0,40 Z" />
+                </svg>
+                <div className="weq-redbag-detail-avatar">
+                  <ProfileAvatar
+                    target={{ identity: senderUin, name: senderLabel, group: profileGroup }}
+                  >
+                    <QqAvatar uin={senderUin || null} size={56} />
+                  </ProfileAvatar>
+                </div>
+              </div>
+
+              <div className="weq-redbag-detail-sheet">
+                <div className="weq-redbag-detail-meta">
+                  <span>
+                    已领取{' '}
+                    <span className="weq-number weq-number-inherit">
+                      {detail?.claimedCount ?? 0}
+                    </span>
+                    /
+                    <span className="weq-number weq-number-inherit">{detail?.totalNum || '?'}</span>{' '}
+                    个
+                  </span>
+                  {detail?.totalAmount ? (
+                    <span>
+                      {detail.lucky ? '总金额' : '金额'}{' '}
+                      <span data-privacy-sensitive>
+                        ¥
+                        <span className="weq-number weq-number-inherit">
+                          {formatAmount(detail.totalAmount)}
+                        </span>
+                      </span>
+                    </span>
+                  ) : null}
+                </div>
+                {detail && detail.claims.length > 0 ? (
+                  <ul className="weq-redbag-detail-list">
+                    {detail.claims.map((c) => {
+                      const mine = selfUin !== '' && c.uin === selfUin;
+                      const king = kingUin === c.uin;
+                      return (
+                        <li
+                          key={`${c.uin}-${c.claimTime}`}
+                          className={`weq-redbag-detail-item${mine ? ' is-mine' : ''}`}
+                        >
+                          <ProfileAvatar
+                            className="weq-identity-link weq-redbag-claim-person"
+                            target={{
+                              identity: c.uin,
+                              name: mine ? '我' : c.nickname || c.uin,
+                              group: profileGroup,
+                            }}
+                          >
+                            <QqAvatar uin={c.uin} size={36} />
+                            <span className="weq-redbag-detail-item-name">
+                              {mine ? '我' : c.nickname || c.uin}
+                              {king ? (
+                                <Crown
+                                  size={13}
+                                  className="weq-redbag-detail-crown"
+                                  strokeWidth={2.2}
+                                  aria-label="手气最佳"
+                                />
+                              ) : null}
+                            </span>
+                          </ProfileAvatar>
+                          <div className="weq-redbag-detail-item-main">
+                            <span className="weq-redbag-detail-item-time">
+                              <span className="weq-number weq-number-inherit">
+                                {formatTime(c.claimTime)}
+                              </span>
+                            </span>
+                          </div>
+                          <span className="weq-redbag-detail-item-amount">
+                            ¥
+                            <span className="weq-number weq-number-inherit">
+                              {formatAmount(c.amount)}
+                            </span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <EmptyState compact icon={<Gift />} title="还没有人领取" />
+                )}
+              </div>
+            </>
+          ) : (
+            /* 无白板态：封面铺满整张卡片（开 / 领取结果 / 自己发的 都走这里） */
+            <div className="weq-redbag-detail-plain">
               <img
                 className="weq-redbag-detail-cover"
                 src={cover}
@@ -243,184 +363,77 @@ function RedBagDetailDialog({
                   if (target.skinId) setCoverBroken(true);
                 }}
               />
-              <div className="weq-redbag-detail-hero-text">
-                <span className="weq-redbag-detail-hero-name">{senderLabel}</span>
-                {detail?.wishing ? (
-                  <span className="weq-redbag-detail-hero-wishing">{detail.wishing}</span>
-                ) : null}
-              </div>
-              <svg
-                className="weq-redbag-detail-arc"
-                viewBox="0 0 100 40"
-                preserveAspectRatio="none"
-                aria-hidden
-              >
-                {/* 向下弧线（中间最低），填充弧线**下方** —— 与下面的白板连成一片 */}
-                <path d="M0,12 Q50,34 100,12 L100,40 L0,40 Z" />
-              </svg>
-              <div className="weq-redbag-detail-avatar">
-                <ProfileAvatar
-                  target={{ identity: senderUin, name: senderLabel, group: profileGroup }}
-                >
-                  <QqAvatar uin={senderUin || null} size={56} />
-                </ProfileAvatar>
-              </div>
-            </div>
-
-            <div className="weq-redbag-detail-sheet">
-              <div className="weq-redbag-detail-meta">
-                <span>
-                  已领取{' '}
-                  <span className="weq-number weq-number-inherit">{detail?.claimedCount ?? 0}</span>
-                  /<span className="weq-number weq-number-inherit">{detail?.totalNum || '?'}</span>{' '}
-                  个
-                </span>
-                {detail?.totalAmount ? (
-                  <span>
-                    {detail.lucky ? '总金额' : '金额'}{' '}
-                    <span data-privacy-sensitive>
-                      ¥
-                      <span className="weq-number weq-number-inherit">
-                        {formatAmount(detail.totalAmount)}
-                      </span>
-                    </span>
-                  </span>
-                ) : null}
-              </div>
-              {detail && detail.claims.length > 0 ? (
-                <ul className="weq-redbag-detail-list">
-                  {detail.claims.map((c) => {
-                    const mine = selfUin !== '' && c.uin === selfUin;
-                    const king = kingUin === c.uin;
-                    return (
-                      <li
-                        key={`${c.uin}-${c.claimTime}`}
-                        className={`weq-redbag-detail-item${mine ? ' is-mine' : ''}`}
-                      >
-                        <ProfileAvatar
-                          className="weq-identity-link weq-redbag-claim-person"
-                          target={{
-                            identity: c.uin,
-                            name: mine ? '我' : c.nickname || c.uin,
-                            group: profileGroup,
-                          }}
-                        >
-                          <QqAvatar uin={c.uin} size={36} />
-                          <span className="weq-redbag-detail-item-name">
-                            {mine ? '我' : c.nickname || c.uin}
-                            {king ? (
-                              <Crown
-                                size={13}
-                                className="weq-redbag-detail-crown"
-                                strokeWidth={2.2}
-                                aria-label="手气最佳"
-                              />
-                            ) : null}
-                          </span>
-                        </ProfileAvatar>
-                        <div className="weq-redbag-detail-item-main">
-                          <span className="weq-redbag-detail-item-time">
-                            <span className="weq-number weq-number-inherit">
-                              {formatTime(c.claimTime)}
-                            </span>
-                          </span>
-                        </div>
-                        <span className="weq-redbag-detail-item-amount">
-                          ¥
-                          <span className="weq-number weq-number-inherit">
-                            {formatAmount(c.amount)}
-                          </span>
+              {coverText}
+              {loading ? (
+                <div className="weq-redbag-detail-plain-loading">
+                  <RefreshCw size={20} className="weq-gap-spin" />
+                  <span>正在查询…</span>
+                </div>
+              ) : result ? (
+                /* 领取结果：发送者头像落在领取记录弧线头像的同一位置，下面一行金额 */
+                <>
+                  <div className="weq-redbag-detail-avatar is-standalone">
+                    <ProfileAvatar
+                      target={{
+                        identity: resultSenderUin,
+                        name: result?.senderNickname || senderLabel,
+                        group: profileGroup,
+                      }}
+                    >
+                      <QqAvatar uin={resultSenderUin || null} size={56} />
+                    </ProfileAvatar>
+                  </div>
+                  <div className="weq-redbag-detail-result">
+                    <div className="weq-redbag-detail-result-amount">
+                      你领取到了{' '}
+                      <strong>
+                        <span className="weq-number weq-number-inherit">
+                          {formatAmount(result.amount)}
                         </span>
-                      </li>
-                    );
-                  })}
-                </ul>
+                      </strong>{' '}
+                      元
+                    </div>
+                    {/* grab 响应的概况不带已领人数，拿不到就整行不显示。 */}
+                    {result.claimedCount > 0 ? (
+                      <div className="weq-redbag-detail-result-meta">
+                        已领取{' '}
+                        <span className="weq-number weq-number-inherit">{result.claimedCount}</span>
+                        /
+                        <span className="weq-number weq-number-inherit">
+                          {detail?.totalNum || '?'}
+                        </span>{' '}
+                        个
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              ) : isFullyClaimed ? (
+                /* 已领完：不再渲染「开」按钮，免得点了必失败、反复空转 */
+                <div className="weq-redbag-detail-plain-done">
+                  <span>红包已领完</span>
+                </div>
               ) : (
-                <EmptyState compact icon={<Gift />} title="还没有人领取" />
+                <div className="weq-redbag-detail-open">
+                  <button
+                    className="weq-redbag-detail-open-btn"
+                    type="button"
+                    disabled={grabbing}
+                    onClick={handleGrab}
+                    aria-label="开红包"
+                  >
+                    {grabbing ? <RefreshCw size={22} className="weq-gap-spin" /> : '开'}
+                  </button>
+                  <span className={`weq-redbag-detail-open-hint${grabError ? ' is-error' : ''}`}>
+                    {grabError || '点击查看领取结果'}
+                  </span>
+                </div>
               )}
             </div>
-          </>
-        ) : (
-          /* 无白板态：封面铺满整张卡片（开 / 领取结果 / 自己发的 都走这里） */
-          <div className="weq-redbag-detail-plain">
-            <img
-              className="weq-redbag-detail-cover"
-              src={cover}
-              alt=""
-              draggable={false}
-              onError={() => {
-                if (target.skinId) setCoverBroken(true);
-              }}
-            />
-            {coverText}
-            {loading ? (
-              <div className="weq-redbag-detail-plain-loading">
-                <RefreshCw size={20} className="weq-gap-spin" />
-                <span>正在查询…</span>
-              </div>
-            ) : result ? (
-              /* 领取结果：发送者头像落在领取记录弧线头像的同一位置，下面一行金额 */
-              <>
-                <div className="weq-redbag-detail-avatar is-standalone">
-                  <ProfileAvatar
-                    target={{
-                      identity: resultSenderUin,
-                      name: result?.senderNickname || senderLabel,
-                      group: profileGroup,
-                    }}
-                  >
-                    <QqAvatar uin={resultSenderUin || null} size={56} />
-                  </ProfileAvatar>
-                </div>
-                <div className="weq-redbag-detail-result">
-                  <div className="weq-redbag-detail-result-amount">
-                    你领取到了{' '}
-                    <strong>
-                      <span className="weq-number weq-number-inherit">
-                        {formatAmount(result.amount)}
-                      </span>
-                    </strong>{' '}
-                    元
-                  </div>
-                  {/* grab 响应的概况不带已领人数，拿不到就整行不显示。 */}
-                  {result.claimedCount > 0 ? (
-                    <div className="weq-redbag-detail-result-meta">
-                      已领取{' '}
-                      <span className="weq-number weq-number-inherit">{result.claimedCount}</span>/
-                      <span className="weq-number weq-number-inherit">
-                        {detail?.totalNum || '?'}
-                      </span>{' '}
-                      个
-                    </div>
-                  ) : null}
-                </div>
-              </>
-            ) : isFullyClaimed ? (
-              /* 已领完：不再渲染「开」按钮，免得点了必失败、反复空转 */
-              <div className="weq-redbag-detail-plain-done">
-                <span>红包已领完</span>
-              </div>
-            ) : (
-              <div className="weq-redbag-detail-open">
-                <button
-                  className="weq-redbag-detail-open-btn"
-                  type="button"
-                  disabled={grabbing}
-                  onClick={handleGrab}
-                  aria-label="开红包"
-                >
-                  {grabbing ? <RefreshCw size={22} className="weq-gap-spin" /> : '开'}
-                </button>
-                <span className={`weq-redbag-detail-open-hint${grabError ? ' is-error' : ''}`}>
-                  {grabError || '点击查看领取结果'}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      </OverlayLayerContext.Provider>
     </div>,
-    document.body,
+    ownerDocument.body,
   );
 }
 

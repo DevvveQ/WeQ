@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { IMAGE_PREVIEW_WINDOW } from '../../../shared/image_preview_window';
+import { captureOverlayScopeChain } from '../lib/overlayStack';
 import { IS_ELECTRON } from '../lib/target.shared';
 import type { MediaPreviewOptions } from './mediaPreviewTypes';
 
@@ -57,6 +58,7 @@ export type PreviewSession = MediaPreviewOptions & {
   id: number;
   detached: boolean;
   originDocument: Document;
+  parentScopeChain?: readonly symbol[];
 };
 export type PreviewComponent = typeof import('./MediaPreview').MediaPreviewContent;
 export let loadedPreview: PreviewComponent | undefined;
@@ -129,6 +131,7 @@ export function openMediaPreview(options: OpenMediaPreviewOptions) {
   }
   closeMediaPreview(owner);
   const id = ++previewSessions.sequence;
+  const parentScopeChain = captureOverlayScopeChain(origin.activeElement);
   const sessions = new Map(usePreviews.getState().sessions);
   const first = options.initialKey
     ? options.items.find((item) => item.key === options.initialKey)
@@ -151,6 +154,7 @@ export function openMediaPreview(options: OpenMediaPreviewOptions) {
     onClose: options.onClose ?? (() => {}),
     ownerDocument: owner,
     originDocument: origin,
+    parentScopeChain,
     id,
   });
   usePreviews.setState({ sessions });

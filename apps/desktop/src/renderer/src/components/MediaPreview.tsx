@@ -119,9 +119,20 @@ export function MediaPreview(options: MediaPreviewOptions) {
   return detached ? null : <MediaPreviewContent {...options} />;
 }
 
-export function MediaPreviewContent(options: MediaPreviewOptions & { standaloneWindow?: boolean }) {
+export function MediaPreviewContent(
+  options: MediaPreviewOptions & {
+    standaloneWindow?: boolean;
+    parentScopeChain?: readonly symbol[];
+  },
+) {
   const contextDocument = useRenderDocument();
-  const { items: supplied, onClose, ownerDocument = contextDocument, active = true } = options;
+  const {
+    items: supplied,
+    onClose,
+    ownerDocument = contextDocument,
+    active = true,
+    parentScopeChain,
+  } = options;
   const [items, setItems] = useState(supplied);
   const [key, setKey] = useState(options.initialKey ?? supplied[options.initialIndex ?? 0]?.key);
   const [older, setOlder] = useState(options.hasOlder ?? false);
@@ -270,6 +281,7 @@ export function MediaPreviewContent(options: MediaPreviewOptions & { standaloneW
         livePhotoToggle={options.livePhotoToggle}
         ownerDocument={ownerDocument}
         standaloneWindow={options.standaloneWindow}
+        parentScopeChain={parentScopeChain}
         active={active}
         onClose={close}
         title={item.title || options.label || (item.kind === 'image' ? '图片预览' : '视频预览')}
@@ -333,6 +345,7 @@ function MediaPreviewItemBody({
   livePhotoToggle,
   ownerDocument,
   standaloneWindow,
+  parentScopeChain,
   active,
   onClose,
   title,
@@ -348,6 +361,7 @@ function MediaPreviewItemBody({
   livePhotoToggle?: boolean;
   ownerDocument: Document;
   standaloneWindow?: boolean;
+  parentScopeChain?: readonly symbol[];
   active: boolean;
   onClose: () => void;
   title: string;
@@ -680,6 +694,7 @@ function MediaPreviewItemBody({
       count={count}
       ownerDocument={ownerDocument}
       standaloneWindow={standaloneWindow}
+      parentScopeChain={parentScopeChain}
       active={active}
       onClose={onClose}
       onWheelAt={zoom.wheelAt}

@@ -33,7 +33,11 @@ function RedBagQrcodeDialog({
   onClose: () => void;
 }): ReactElement {
   return (
-    <OverlayLayer className="weq-redbag-qr-layer weq-anim-fade" onClose={onClose}>
+    <OverlayLayer
+      className="weq-redbag-qr-layer weq-anim-fade"
+      parentScopeChain={result.parentScopeChain}
+      onClose={onClose}
+    >
       <section
         className="weq-redbag-qr"
         role="dialog"

@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useOverlayAnchor } from '../lib/overlayAnchor.shared';
-import { OVERLAY_BASE_LAYER, useOverlayLayer } from '../lib/overlayStack';
+import { OVERLAY_BASE_LAYER, OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { useSurfaceEscapeDismissal } from '../lib/surfaceEscape';
 import { useExitMotion } from '../hooks/useExitMotion';
 import { SegmentedControl } from './SegmentedControl';
@@ -150,7 +150,7 @@ export function DirectoryMenu({
   }, [anchor, close]);
   const open = active && !disabled && anchor !== null;
   const { position } = useOverlayAnchor(surface, open, true, anchor ?? undefined);
-  const layer = useOverlayLayer(open, 'menu');
+  const { layer, scope } = useOverlayLayerScope(open, { kind: 'menu', elementRef: surface });
   const present = useExitMotion(surface, open);
   const lastPlacement = useRef<{ document: Document; position: CSSProperties | undefined }>(null);
   useLayoutEffect(() => {
@@ -231,7 +231,9 @@ export function DirectoryMenu({
                 aria-label={label}
                 className="weq-directory-menu"
               >
-                {children}
+                <OverlayLayerContext.Provider value={scope}>
+                  {children}
+                </OverlayLayerContext.Provider>
               </section>
             </div>,
             portalDocument.body,

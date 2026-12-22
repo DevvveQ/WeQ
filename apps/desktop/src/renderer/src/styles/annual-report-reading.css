@@ -2,7 +2,7 @@
 .weq-report-root[data-immersive='true'] {
   position: fixed;
   inset: var(--weq-mobile-viewport-top, 0px) 0 auto;
-  z-index: 3500;
+  z-index: 900;
   width: 100%;
   height: var(--weq-mobile-viewport-height, 100dvh);
 }

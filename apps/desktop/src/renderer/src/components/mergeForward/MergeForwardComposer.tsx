@@ -75,7 +75,7 @@ import { QqAvatar } from '../QqAvatar';
 import { qqAvatarUrl } from '../QqAvatar.shared';
 import { WindowedList } from '../WindowedList';
 import { useToast } from '../Toast.shared';
-import { useOverlayLayer } from '../../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayer, useOverlayLayerScope } from '../../lib/overlayStack';
 import { localFileUrl } from '../../lib/resourceUrl';
 import { trpc } from '../../trpc/client';
 import { pickAccountFile } from '../../lib/accountFilePicker';
@@ -2461,7 +2461,7 @@ function PortaledPopover({
   const document = useRenderDocument();
   const viewport = document.defaultView ?? window;
   const ref = useRef<HTMLDivElement | null>(null);
-  const layer = useOverlayLayer(true);
+  const { layer, scope } = useOverlayLayerScope(true, { elementRef: ref });
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useSurfaceRemovalFade(ref, { enabled: pos !== null });
   // 搜索结果加载完 / 手动表单展开会让浮层变高，重新量一次位置，免得底部越出视口。
@@ -2527,7 +2527,7 @@ function PortaledPopover({
         visibility: pos ? 'visible' : 'hidden',
       }}
     >
-      {children}
+      <OverlayLayerContext.Provider value={scope}>{children}</OverlayLayerContext.Provider>
     </div>,
     document.body,
   );

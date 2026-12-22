@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { captureOverlayScopeChain } from '../lib/overlayStack';
 import type { ChatAvatarMenuOpen } from '../lib/chatNavigation';
 
 export interface RedBagDetailTarget {
@@ -11,6 +12,8 @@ export interface RedBagDetailTarget {
   senderUin?: string;
   /** 从主聊天红包卡片打开时带上，红包详情里的发送者／领取者右键复用头像菜单。 */
   avatarMenuContext?: ChatAvatarMenuOpen;
+  /** 触发卡片所在的浮层祖先链，供根部宿主挂入原父窗分支。 */
+  parentScopeChain?: readonly symbol[];
 }
 
 // ---- store ----------------------------------------------------------------
@@ -33,5 +36,8 @@ export const useRedBagStore = create<RedBagStore>((set) => ({
 
 /** 命令式打开红包灯箱（QqWallet 点击时调用）。 */
 export function openRedBagDetail(target: RedBagDetailTarget): void {
-  useRedBagStore.getState().open(target);
+  useRedBagStore.getState().open({
+    ...target,
+    parentScopeChain: target.parentScopeChain ?? captureOverlayScopeChain(),
+  });
 }

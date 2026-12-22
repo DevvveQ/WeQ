@@ -23,7 +23,7 @@ import { QqAvatar } from './QqAvatar';
 import { ProfileAvatar } from './ProfileAvatar';
 import { displayGroupMemberName } from '../im-template/template/user';
 import { useSurfaceRemovalFade } from '../hooks/useSurfaceRemovalFade';
-import { useOverlayLayer } from '../lib/overlayStack';
+import { OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { useSurfaceOutside } from '../lib/surfaceOutside';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
 
@@ -75,7 +75,7 @@ export function ReactionLikersPanel({
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   useSurfaceRemovalFade(panelRef);
-  const layer = useOverlayLayer(true);
+  const { layer, scope } = useOverlayLayerScope(true, { elementRef: panelRef });
   useSurfaceOutside(panelRef, onClose, true, {
     anchor: anchorElement,
     // 从名单头像打开的菜单叠在面板之上；菜单里的指针按下不能作用于本面板。
@@ -178,100 +178,107 @@ export function ReactionLikersPanel({
       }}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      <div className={cn('reaction-likers-head')}>
-        <span className={cn('reaction-likers-emoji')} title={emojiLabel}>
-          {icon}
-        </span>
-        <span className={cn('reaction-likers-title')}>
-          {error ? (
-            '回应人'
-          ) : total ? (
-            <NumericText>{`${total} 人贴了`}</NumericText>
-          ) : (
-            <NumericText>{`${setNum} 人贴了`}</NumericText>
-          )}
-        </span>
-        <Users size={13} strokeWidth={2} className={cn('reaction-likers-head-icon')} aria-hidden />
-      </div>
+      <OverlayLayerContext.Provider value={scope}>
+        <div className={cn('reaction-likers-head')}>
+          <span className={cn('reaction-likers-emoji')} title={emojiLabel}>
+            {icon}
+          </span>
+          <span className={cn('reaction-likers-title')}>
+            {error ? (
+              '回应人'
+            ) : total ? (
+              <NumericText>{`${total} 人贴了`}</NumericText>
+            ) : (
+              <NumericText>{`${setNum} 人贴了`}</NumericText>
+            )}
+          </span>
+          <Users
+            size={13}
+            strokeWidth={2}
+            className={cn('reaction-likers-head-icon')}
+            aria-hidden
+          />
+        </div>
 
-      {error ? (
-        <div className={cn('reaction-likers-state', 'is-error')}>
-          <span className={cn('reaction-likers-state-text')}>{error}</span>
-          <button
-            type="button"
-            className={cn('reaction-likers-retry')}
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCw size={12} strokeWidth={2.2} aria-hidden />
-            {query.isFetching ? '重试中…' : '重试'}
-          </button>
-        </div>
-      ) : query.isLoading ? (
-        <div className={cn('reaction-likers-body')}>
-          <SkeletonRows />
-        </div>
-      ) : users.length === 0 ? (
-        <div className={cn('reaction-likers-state')}>
-          <span className={cn('reaction-likers-state-text')}>还没有人贴这个表情</span>
-        </div>
-      ) : (
-        <>
-          <div className={cn('reaction-likers-body')} onScroll={onScroll}>
-            {users.map((user) => {
-              const isSelf = selfUin !== '' && user.uin === selfUin;
-              const name = displayGroupMemberName(user.card, user.remark, user.nick, user.uin);
-              return (
-                <div
-                  key={user.uin}
-                  className={cn('reaction-likers-row', isSelf && 'is-self')}
-                  title={name !== user.uin ? `${name}（${user.uin}）` : user.uin}
-                >
-                  <ProfileAvatar
-                    className="weq-identity-link reaction-likers-identity"
-                    contextMenuAnchor={anchorElement ?? undefined}
-                    target={{
-                      identity: user.uid || user.uin,
-                      uin: user.uin,
-                      name,
-                      avatarUrl: user.avatarUrl,
-                      group: { code: groupId, name: '' },
-                    }}
+        {error ? (
+          <div className={cn('reaction-likers-state', 'is-error')}>
+            <span className={cn('reaction-likers-state-text')}>{error}</span>
+            <button
+              type="button"
+              className={cn('reaction-likers-retry')}
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw size={12} strokeWidth={2.2} aria-hidden />
+              {query.isFetching ? '重试中…' : '重试'}
+            </button>
+          </div>
+        ) : query.isLoading ? (
+          <div className={cn('reaction-likers-body')}>
+            <SkeletonRows />
+          </div>
+        ) : users.length === 0 ? (
+          <div className={cn('reaction-likers-state')}>
+            <span className={cn('reaction-likers-state-text')}>还没有人贴这个表情</span>
+          </div>
+        ) : (
+          <>
+            <div className={cn('reaction-likers-body')} onScroll={onScroll}>
+              {users.map((user) => {
+                const isSelf = selfUin !== '' && user.uin === selfUin;
+                const name = displayGroupMemberName(user.card, user.remark, user.nick, user.uin);
+                return (
+                  <div
+                    key={user.uin}
+                    className={cn('reaction-likers-row', isSelf && 'is-self')}
+                    title={name !== user.uin ? `${name}（${user.uin}）` : user.uin}
                   >
-                    <QqAvatar
-                      uin={user.uin}
-                      url={user.avatarUrl || null}
-                      size={30}
-                      className={cn('reaction-likers-avatar')}
-                    />
-                    <span className={cn('reaction-likers-meta')}>
-                      <span className={cn('reaction-likers-name')}>{name}</span>
-                      {name !== user.uin ? (
-                        <span className={cn('reaction-likers-uin')}>
-                          <span className="weq-number weq-number-inherit">{user.uin}</span>
+                    <ProfileAvatar
+                      className="weq-identity-link reaction-likers-identity"
+                      contextMenuAnchor={anchorElement ?? undefined}
+                      target={{
+                        identity: user.uid || user.uin,
+                        uin: user.uin,
+                        name,
+                        avatarUrl: user.avatarUrl,
+                        group: { code: groupId, name: '' },
+                      }}
+                    >
+                      <QqAvatar
+                        uin={user.uin}
+                        url={user.avatarUrl || null}
+                        size={30}
+                        className={cn('reaction-likers-avatar')}
+                      />
+                      <span className={cn('reaction-likers-meta')}>
+                        <span className={cn('reaction-likers-name')}>{name}</span>
+                        {name !== user.uin ? (
+                          <span className={cn('reaction-likers-uin')}>
+                            <span className="weq-number weq-number-inherit">{user.uin}</span>
+                          </span>
+                        ) : null}
+                      </span>
+                    </ProfileAvatar>
+                    <span className={cn('reaction-likers-right')}>
+                      {user.reactedAt ? (
+                        <span
+                          className={cn('reaction-likers-time')}
+                          title={formatDateTime(new Date(user.reactedAt * 1000), 'second')}
+                        >
+                          <NumericText>{formatReactionTime(user.reactedAt)}</NumericText>
                         </span>
                       ) : null}
+                      {isSelf ? <span className={cn('reaction-likers-tag')}>我</span> : null}
                     </span>
-                  </ProfileAvatar>
-                  <span className={cn('reaction-likers-right')}>
-                    {user.reactedAt ? (
-                      <span
-                        className={cn('reaction-likers-time')}
-                        title={formatDateTime(new Date(user.reactedAt * 1000), 'second')}
-                      >
-                        <NumericText>{formatReactionTime(user.reactedAt)}</NumericText>
-                      </span>
-                    ) : null}
-                    {isSelf ? <span className={cn('reaction-likers-tag')}>我</span> : null}
-                  </span>
-                </div>
-              );
-            })}
-            {query.isFetchingNextPage ? <SkeletonRows rows={2} /> : null}
-          </div>
-          {hasMore ? <div className={cn('reaction-likers-foot')}>滚动查看更多</div> : null}
-        </>
-      )}
+                  </div>
+                );
+              })}
+              {query.isFetchingNextPage ? <SkeletonRows rows={2} /> : null}
+            </div>
+            {hasMore ? <div className={cn('reaction-likers-foot')}>滚动查看更多</div> : null}
+          </>
+        )}
+      </OverlayLayerContext.Provider>
     </div>,
     document.body,
   );

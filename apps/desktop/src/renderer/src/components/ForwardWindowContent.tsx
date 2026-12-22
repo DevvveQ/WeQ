@@ -28,6 +28,7 @@ import type { MessageRenderer } from '../im-template/template/messageRenderers';
 import { grayTipOf } from '../im-template/template/messageRow.shared';
 import { MessageTimeDivider } from '../im-template/template/messageTime';
 import { preferenceValue, useClientPreferences } from '../lib/clientPreferences';
+import { hasActiveModal } from '../lib/overlayStack';
 import { useSurfaceEscape } from '../lib/surfaceEscape';
 import type { Conversation, User } from '../im-template/template/types';
 import { visibleViewport } from '../lib/visibleViewport';
@@ -279,7 +280,11 @@ function ForwardWindowFrame({
       role="dialog"
       aria-label={win.title}
       onPointerDownCapture={(event) => {
-        if (event.currentTarget.contains(event.target as Node)) bringToFront(win.id);
+        if (
+          !hasActiveModal(event.currentTarget.ownerDocument) &&
+          event.currentTarget.contains(event.target as Node)
+        )
+          bringToFront(win.id);
       }}
     >
       <header

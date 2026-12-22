@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useOverlayAnchor } from '../lib/overlayAnchor.shared';
-import { OVERLAY_BASE_LAYER, useOverlayLayer } from '../lib/overlayStack';
+import { OVERLAY_BASE_LAYER, OverlayLayerContext, useOverlayLayerScope } from '../lib/overlayStack';
 import { useRenderDocument } from '../lib/renderDocument';
 import { useExitMotion } from '../hooks/useExitMotion';
 import '../styles/qzone-actions.css';
@@ -37,7 +37,7 @@ export function HoverPopover({
   const open = mode !== null;
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const placement = useOverlayAnchor(layer, open, true, anchor.current);
-  const zIndex = useOverlayLayer(open);
+  const { layer: zIndex, scope } = useOverlayLayerScope(open, { elementRef: layer });
   const present = useExitMotion(layer, open);
   const lastPosition = useRef<CSSProperties | undefined>(undefined);
   useLayoutEffect(() => {
@@ -172,7 +172,9 @@ export function HoverPopover({
                 onFocus={cancelClose}
                 onBlur={(event) => blur(event.relatedTarget)}
               >
-                {typeof children === 'function' ? children(open, dismissFromLayer) : children}
+                <OverlayLayerContext.Provider value={scope}>
+                  {typeof children === 'function' ? children(open, dismissFromLayer) : children}
+                </OverlayLayerContext.Provider>
               </div>
             </div>,
             document.body,

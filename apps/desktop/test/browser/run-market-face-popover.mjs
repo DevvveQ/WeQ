@@ -142,6 +142,8 @@ try {
         /合成表情 2/,
       );
       await fits();
+      // 桌面可直接切换同包入口并直点背景按钮验证不吞点击；窄屏浮层覆盖下方按钮，先收起再点。
+      if (width < 700) await page.getByRole('button', { name: '关闭表情包', exact: true }).click();
       await page.getByRole('button', { name: '背景操作 0', exact: true }).click();
       await popover.waitFor({ state: 'detached' });
       await page.getByRole('button', { name: '背景操作 1', exact: true }).waitFor();
@@ -154,6 +156,41 @@ try {
         await triggers.first().evaluate((element) => document.activeElement === element),
         true,
       );
+      if (width === 1280) {
+        await page.getByRole('button', { name: '打开预览会话', exact: true }).click();
+        const preview = page.locator('.weq-window-layer');
+        await preview.waitFor();
+        const previewEmoji = preview.getByRole('button', {
+          name: '查看整组商城表情',
+          exact: true,
+        });
+        await previewEmoji.click();
+        await popover.waitFor();
+        const assertAbovePreview = async () => {
+          const order = await page.evaluate(() => {
+            const win = document.querySelector('.weq-window-layer');
+            const pop = document.querySelector('.weq-mface-popover-layer');
+            return {
+              winZ: Number(getComputedStyle(win).zIndex),
+              popZ: Number(getComputedStyle(pop).zIndex),
+            };
+          });
+          assert.ok(order.popZ > order.winZ, JSON.stringify(order));
+        };
+        await assertAbovePreview();
+        // 再次点击同一锚点不会关闭浮层，预览浮窗不得借置前盖住商城表情浮层。
+        await previewEmoji.click();
+        await assertAbovePreview();
+        if (output) {
+          await page.screenshot({ path: resolve(output, `${theme}-${width}-preview-popover.png`) });
+        }
+        await preview.getByRole('button', { name: '预览窗内按钮', exact: true }).focus();
+        await assertAbovePreview();
+        // 焦点主动移到背景按钮时按现有契约不关闭非模态浮层；移回触发点或浮层后按 Esc 正常收起。
+        await previewEmoji.focus();
+        await page.keyboard.press('Escape');
+        await popover.waitFor({ state: 'detached' });
+      }
       cases++;
     }
   }
