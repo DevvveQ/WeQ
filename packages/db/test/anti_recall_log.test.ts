@@ -138,7 +138,11 @@ describe('AntiRecallDb recall log (offline fixture)', () => {
       state: 'partial',
       byKind: { c2c: 'missing', group: 'installed', dataline: 'none' },
     });
-    expect((await db.reconcile(targets)).changed).toBe(false);
+    fixtureDb(dbPath).exec('DROP INDEX weq_recall_by_time');
+    expect(await db.reconcile(targets)).toMatchObject({ changed: false, hasTimeIndex: true });
+    fixtureDb(dbPath).exec(`DROP INDEX weq_recall_by_time;
+      CREATE INDEX weq_recall_by_time ON weq_recall_log(conv, recall_ts)`);
+    expect(await db.reconcile(targets)).toMatchObject({ changed: false, hasTimeIndex: false });
     fixtureDb(dbPath).exec(`DROP TRIGGER weq_anti_recall_group;
       CREATE TRIGGER weq_anti_recall_group AFTER INSERT ON c2c_msg_table BEGIN SELECT 1; END;`);
     expect(compareAntiRecallRules(await db.status(), targets, false).state).toBe('mismatch');

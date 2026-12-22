@@ -866,11 +866,17 @@ export class AntiRecallDb {
     verifyInstalled?: (installed: readonly AntiRecallInstalledTrigger[]) => void,
     tipSelfUid?: string,
     exemptSelfUid?: string,
-  ): Promise<{ changed: boolean; installed: AntiRecallInstalledTrigger[] }> {
+  ): Promise<{
+    changed: boolean;
+    installed: AntiRecallInstalledTrigger[];
+    hasTimeIndex?: boolean;
+  }> {
     const planned = plannedTriggers(targets, allConversations, tipSelfUid, exemptSelfUid);
-    const installed = await this.status();
+    const before = await this.inspect();
+    const { installed } = before;
     verifyInstalled?.(installed);
-    if (planned.some(({ sql }) => sql !== null)) await this.ensureRecallLogSchema();
+    const ensureLog = planned.some(({ sql }) => sql !== null);
+    if (ensureLog) await this.ensureRecallLogSchema();
 
     let changed = false;
     for (const { spec, sql } of planned) {
@@ -881,7 +887,9 @@ export class AntiRecallDb {
       if (sql) await this.qq.write(sql);
       changed = true;
     }
-    return { changed, installed: changed ? await this.status() : installed };
+    // 触发器规则未变时，手动安装仍可能补建索引。同名错列索引不能视为已补齐。
+    const after = changed || (ensureLog && !before.hasTimeIndex) ? await this.inspect() : before;
+    return { changed, installed: after.installed, hasTimeIndex: after.hasTimeIndex };
   }
 
   /** 仅在明确安装时建表或补齐旧表缺列，保留已有撤回记录和原文。 */
