@@ -109,12 +109,17 @@ describe('恢复默认设置的可读预览', () => {
     ).toEqual([{ label: '已是默认', text: '字段显示与排列顺序均为默认设置' }]);
     const current = structuredClone(DEFAULT_CONTACT_CARD);
     current.groupOrder.reverse();
+    current.order.splice(-2, 2, 'clientHistory', 'senderNameHistory');
     expect(
       describeSettingsReset(item('contact-card:contactCard', current, DEFAULT_CONTACT_CARD)),
     ).toEqual([
       {
+        label: '聊天记录顺序',
+        text: '历史称呼 → 使用过的客户端',
+      },
+      {
         label: '群内资料顺序',
-        text: '退群状态 → 群昵称 → 群角色 → 专属头衔 → 群等级 → 入群时间 → 最后群发言时间 → 禁言截止 → 历史称呼',
+        text: '退群状态 → 群昵称 → 群角色 → 专属头衔 → 群等级 → 入群时间 → 最后群发言时间 → 禁言截止',
       },
     ]);
   });

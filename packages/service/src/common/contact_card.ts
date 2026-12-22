@@ -45,6 +45,8 @@ export const CONTACT_CARD_FIELDS = [
   ['botFeatures', '机器人功能', true],
   ['qzoneName', '空间名称', false],
   ['qzoneDescription', '空间说明', false],
+  ['senderNameHistory', '历史称呼', false],
+  ['clientHistory', '使用过的客户端', false],
 ] as const;
 export const CONTACT_GROUP_FIELDS = [
   ['groupNickname', '群昵称', true],
@@ -55,7 +57,6 @@ export const CONTACT_GROUP_FIELDS = [
   ['joinedAt', '入群时间', false],
   ['lastSpeakAt', '最后群发言时间', false],
   ['muteUntil', '禁言截止', false],
-  ['senderNameHistory', '历史称呼', false],
 ] as const;
 export type ContactCardField = (typeof CONTACT_CARD_FIELDS)[number][0];
 export const CONTACT_IDENTITY_BODY_FIELDS = [
@@ -131,6 +132,8 @@ export const DEFAULT_CONTACT_CARD: ContactCardSettings = {
       'signature',
       'qzoneName',
       'qzoneDescription',
+      'senderNameHistory',
+      'clientHistory',
     ] satisfies ContactCardField[],
     CONTACT_CARD_FIELDS.map(([key]) => key),
   ),

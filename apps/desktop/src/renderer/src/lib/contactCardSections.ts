@@ -12,6 +12,7 @@ export const CONTACT_CARD_SECTIONS = [
   { key: 'display', title: '个性展示' },
   { key: 'account', title: 'QQ 账号' },
   { key: 'bot', title: '机器人信息' },
+  { key: 'history', title: '聊天记录' },
 ] as const;
 export type ContactCardGroup = (typeof CONTACT_CARD_SECTIONS)[number]['key'] | 'tech';
 
@@ -62,6 +63,8 @@ const FIELD_GROUPS: Record<ContactCardField, ContactCardGroup> = {
   qzoneDescription: 'account',
   botDescription: 'bot',
   botFeatures: 'bot',
+  senderNameHistory: 'history',
+  clientHistory: 'history',
 };
 
 /** 名片与设置页共用分区；群内字段由独立的 groupOrder 管理。 */

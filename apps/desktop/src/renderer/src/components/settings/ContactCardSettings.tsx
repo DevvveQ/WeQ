@@ -6,6 +6,7 @@ import {
   HeartHandshake,
   IdCard,
   ListChecks,
+  MessagesSquare,
   Sparkles,
   UserRound,
   Users,
@@ -42,6 +43,7 @@ const sectionIcons: Record<string, ReactNode> = {
   display: <Sparkles size={15} strokeWidth={1.8} />,
   account: <AtSign size={15} strokeWidth={1.8} />,
   bot: <Bot size={15} strokeWidth={1.8} />,
+  history: <MessagesSquare size={15} strokeWidth={1.8} />,
 };
 
 const cardLabels = new Map<string, string>(CONTACT_CARD_FIELDS.map(([key, label]) => [key, label]));
@@ -137,6 +139,9 @@ export function ContactCardSettings() {
             <Card
               title={section.title}
               icon={sectionIcons[section.key]}
+              desc={
+                section.key === 'history' ? '只影响名片入口，完整资料页始终可查看。' : undefined
+              }
               settingId={`contact-card-${section.key}-fields`}
             >
               <ContactFieldSort

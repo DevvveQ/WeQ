@@ -295,7 +295,7 @@ describe('设置预设', () => {
     });
     expect(await api.presetMatch()).toBeNull();
     const { items, revision } = await api.previewPreset('geek');
-    expect(items).toHaveLength(94);
+    expect(items).toHaveLength(95);
     expect(items).toContainEqual(
       expect.objectContaining({
         id: 'message-content:animateInlineFaces',
@@ -377,7 +377,11 @@ describe('设置预设', () => {
     const friendly = await api.previewPreset('friendly');
     await api.applyPreset({ preset: 'friendly', revision: friendly.revision });
     expect(await api.presetMatch()).toBe('friendly');
-    expect(config.getSettings().contactCard.visible.sports).toBe(false);
+    expect(config.getSettings().contactCard.visible).toMatchObject({
+      sports: false,
+      senderNameHistory: false,
+      clientHistory: false,
+    });
     expect(config.getSettings().sharedPreferences.client).toMatchObject({
       showReactionEvents: false,
       showInputStatusEvents: 'off',

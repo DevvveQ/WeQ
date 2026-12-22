@@ -80,7 +80,6 @@ import { CalendarNavigationContext } from '../../lib/calendarNavigation';
 import { QzoneNavigationContext } from '../../lib/qzoneNavigation';
 import { useQzoneSpaceProfile } from '../../hooks/useQzoneSpaceProfile';
 import { QzoneInlineText } from '../QzoneEmoji';
-import { GroupSenderNameHistory } from './GroupSenderNameHistory';
 import { useGroupMemberTimeNavigation } from '../../hooks/useGroupMemberTimeNavigation';
 import { previewMemberView } from '../../hooks/useGroupProfile';
 import { SelfProfileSlot } from '../SelfProfileFields';
@@ -947,7 +946,7 @@ export function ContactGroupContent({
     name: displayUserName(person),
     role: cachedMember.role,
     muteUntil: cachedMember.muteUntil,
-    readDetails: visibleOrder.some((key) => key !== 'senderNameHistory' && key !== 'leftGroup'),
+    readDetails: visibleOrder.some((key) => key !== 'leftGroup'),
   });
   const freshMember = action.member ? previewMemberView(action.member) : null;
   const member = freshMember
@@ -1030,7 +1029,6 @@ export function ContactGroupContent({
     joinedAt: memberTimeRow('joinedAt', '入群时间', member.joinedAt),
     lastSpeakAt: memberTimeRow('lastSpeakAt', '最后群发言', member.lastSpeakAt),
     muteUntil: <MemberMuteUntil action={action} />,
-    senderNameHistory: <GroupSenderNameHistory person={person} groupCode={context.groupCode} />,
   };
   if (full)
     return (
@@ -1045,15 +1043,11 @@ export function ContactGroupContent({
       fields
       title={context.groupName ? `群内资料 · ${context.groupName}` : '群内资料'}
     >
-      {visibleOrder.map((key) =>
-        key === 'senderNameHistory' ? (
-          <Fragment key={key}>{rows[key]}</Fragment>
-        ) : (
-          <div className="weq-profile-row-slot" key={key}>
-            {rows[key]}
-          </div>
-        ),
-      )}
+      {visibleOrder.map((key) => (
+        <div className="weq-profile-row-slot" key={key}>
+          {rows[key]}
+        </div>
+      ))}
     </ContactSection>
   );
 }

@@ -488,7 +488,11 @@ export function validateWeqAppSettings(value: unknown): asserts value is WeqAppB
       shape(card.visible, DEFAULT_CONTACT_CARD.visible, 'settings.contactCard.visible');
     for (const key of ['order', 'groupOrder'] as const) {
       const list = card[key];
-      const known: readonly string[] = DEFAULT_CONTACT_CARD[key];
+      // 旧备份把历史称呼放在群内资料中，载入时 normalizeContactCard 会移除旧排序项。
+      const known: readonly string[] =
+        key === 'groupOrder'
+          ? [...DEFAULT_CONTACT_CARD.groupOrder, 'senderNameHistory']
+          : DEFAULT_CONTACT_CARD.order;
       if (
         list !== undefined &&
         (!Array.isArray(list) ||

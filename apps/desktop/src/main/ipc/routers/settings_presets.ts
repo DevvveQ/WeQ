@@ -106,6 +106,7 @@ const contactFields = [
   'lastSpeakAt',
   'muteUntil',
   'senderNameHistory',
+  'clientHistory',
 ] as const satisfies readonly (keyof AppSettings['contactCard']['visible'])[];
 const contactLabels = new Map(
   [...CONTACT_CARD_FIELDS, ...CONTACT_GROUP_FIELDS].map(([key, label]) => [key, label]),
