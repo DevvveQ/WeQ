@@ -10,6 +10,7 @@
  * would be an unauthenticated side door straight into the router.
  */
 
+import { AsyncResource } from 'node:async_hooks';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { createHTTPHandler } from '@trpc/server/adapters/standalone';
@@ -137,7 +138,7 @@ export function createTrpcHandler(
       }
       chunks.push(chunk);
     };
-    const end = () => {
+    const end = AsyncResource.bind(() => {
       const bodyChunks = chunks;
       cleanup();
       if (json && bytes > INLINE_JSON_BYTES) {
@@ -155,7 +156,7 @@ export function createTrpcHandler(
         return;
       }
       dispatch(body);
-    };
+    });
     if (Number(req.headers['content-length'] ?? 0) > HTTP_RPC_MAX_BODY_BYTES) {
       reject(413);
       return;
