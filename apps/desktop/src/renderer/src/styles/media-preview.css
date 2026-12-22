@@ -20,9 +20,11 @@ html[data-theme]
   box-shadow: none !important;
 }
 
-/* 独立媒体贴齐行框底边，组内间距由消息列表提供。 */
-.message-line:is([data-message-group], [data-grouped-dress-bubble]) .sticker-only
-  :is(.qq-media-image-preview-wrap, .weq-video-preview-wrap, .qq-mface-wrap, .weq-emoji-bounce) {
+/* 占位图和真图的基线不同，独立图片贴齐行框底边，避免加载时改变消息行高。 */
+.message-line .sticker-only .qq-media-image-preview-wrap,
+.message-line:is([data-message-group], [data-grouped-dress-bubble])
+  .sticker-only
+  :is(.weq-video-preview-wrap, .qq-mface-wrap, .weq-emoji-bounce) {
   vertical-align: bottom;
 }
 
