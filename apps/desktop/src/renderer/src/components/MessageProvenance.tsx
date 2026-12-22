@@ -3,7 +3,7 @@ import { clockFormatter, formatDateTime, timeDate } from '@weq/time';
 import { useContext, type ReactNode, type Ref } from 'react';
 import { beijingDay } from '../lib/messageCalendar';
 import { useOutgoingMetadataMotion } from '../hooks/useOutgoingMetadataMotion';
-import type { Message } from '../im-template/template/types';
+import type { Conversation, Message } from '../im-template/template/types';
 import { deviceSourceInferredKind } from '../../../shared/message_device_source';
 import '../styles/message-metadata.css';
 import { CopyButton } from './CopyButton';
@@ -17,6 +17,7 @@ import {
   ShowMessageSeqContext,
   ShowMessageTimeContext,
   messageSequence,
+  messageLocatorText,
   resolveMessageDeviceView,
   showsRoamingSource,
   type MessageDisplaySurface,
@@ -25,7 +26,17 @@ import {
 } from './MessageProvenance.shared';
 
 type MessageMetadataSource = Partial<
-  Pick<Message, 'msgSeq' | 'createdAt' | 'sourceFormat' | 'sentFromWeq' | 'localSent'> &
+  Pick<
+    Message,
+    | 'id'
+    | 'msgId'
+    | 'msgSeq'
+    | 'createdAt'
+    | 'sourceFormat'
+    | 'sentFromWeq'
+    | 'localSent'
+    | 'forwardSnapshot'
+  > &
     MessageProvenanceSource
 >;
 
@@ -42,21 +53,25 @@ function effectiveMode(
 
 export function MessageSequenceLabel({
   seq,
+  copyText,
   ref,
   inMenu = false,
 }: {
   seq: string;
+  copyText?: string;
   ref?: Ref<HTMLSpanElement>;
   inMenu?: boolean;
 }) {
   const label = `seq ${seq}`;
+  const copied = copyText ?? label;
+  const hasLocator = copied !== label;
   return (
     <span ref={ref} className="weq-message-seq">
       <CopyButton
-        text={label}
+        text={copied}
         className="weq-message-seq-copy"
-        title="复制消息序号"
-        aria-label={`复制消息序号 ${seq}`}
+        title={hasLocator ? `复制消息定位信息：${copied}` : '复制消息序号'}
+        aria-label={hasLocator ? `复制消息定位信息 ${seq}` : `复制消息序号 ${seq}`}
         role={inMenu ? 'menuitem' : undefined}
         tabIndex={inMenu ? -1 : undefined}
       >
@@ -69,12 +84,14 @@ export function MessageSequenceLabel({
 /** 系统提示沿用 title + 右键菜单查看时间，不加悬停淡入。 */
 export function SystemMessageContent({
   message,
+  conversation,
   children,
   alwaysShowTime = false,
   alwaysShowDate = false,
   showMetadata = false,
 }: {
   message: MessageMetadataSource;
+  conversation?: Conversation | null;
   children?: ReactNode;
   alwaysShowTime?: boolean;
   alwaysShowDate?: boolean;
@@ -91,6 +108,7 @@ export function SystemMessageContent({
       {children}
       <MessageProvenance
         message={message}
+        conversation={conversation}
         surface={showMetadata ? 'independent' : 'system'}
         system={!showMetadata}
         placement="heading"
@@ -120,6 +138,7 @@ function roamingNode(message: MessageMetadataSource) {
 export function MessageSideSlot({
   action,
   message,
+  conversation,
   surface = 'timeline',
   system = false,
   precision = 'second',
@@ -130,6 +149,7 @@ export function MessageSideSlot({
 }: {
   action?: ReactNode;
   message: MessageMetadataSource;
+  conversation?: Conversation | null;
   surface?: MessageDisplaySurface;
   system?: boolean;
   precision?: 'second' | 'millisecond';
@@ -140,6 +160,7 @@ export function MessageSideSlot({
 }) {
   const provenance = useMessageProvenanceNode({
     message,
+    conversation,
     surface,
     system,
     placement: 'side',
@@ -160,6 +181,7 @@ export function MessageSideSlot({
 
 export function MessageProvenance(props: {
   message: MessageMetadataSource;
+  conversation?: Conversation | null;
   /** 必填布局位置，避免把侧栏元数据误塞进 heading。 */
   placement: 'side' | 'heading';
   surface?: MessageDisplaySurface;
@@ -177,6 +199,7 @@ export function MessageProvenance(props: {
 
 function useMessageProvenanceNode({
   message,
+  conversation,
   placement,
   surface,
   system = false,
@@ -189,6 +212,7 @@ function useMessageProvenanceNode({
   onOpenDeviceDetails,
 }: {
   message: MessageMetadataSource;
+  conversation?: Conversation | null;
   placement: 'side' | 'heading';
   surface?: MessageDisplaySurface;
   system?: boolean;
@@ -283,7 +307,15 @@ function useMessageProvenanceNode({
     push(effectiveRoamingMode, <span key="roaming">{roamingNode(message)}</span>);
   }
   if (seqValue) {
-    push(effectiveSeqMode, <MessageSequenceLabel key="seq" seq={seqValue} ref={seqRef} />);
+    push(
+      effectiveSeqMode,
+      <MessageSequenceLabel
+        key="seq"
+        seq={seqValue}
+        copyText={messageLocatorText(seqValue, message, conversation)}
+        ref={seqRef}
+      />,
+    );
   }
   if (sameTimeGroup && combinedTimeText) {
     push(

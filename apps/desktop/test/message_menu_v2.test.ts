@@ -268,6 +268,67 @@ it('菜单底部的序号可以用方向键选中，复制完整序号并保留�
   expect(close).not.toHaveBeenCalled();
 });
 
+it('菜单底部点击 seq 在传入会话或转发快照时复制单行定位串', async () => {
+  const seq = '42';
+  const writeText = vi.spyOn(window.navigator.clipboard, 'writeText').mockResolvedValue();
+  const groupConv = {
+    type: 'group' as const,
+    id: 'group:123456789',
+    title: '测试群',
+    avatarUrl: null,
+    otherUser: null,
+    group: {
+      id: 'g1',
+      name: '测试群',
+      identityLabel: '群号',
+      identityValue: '123456789',
+      avatarUrl: null,
+      announcement: null,
+      memberCount: 1,
+      role: 'member' as const,
+    },
+    members: [],
+    updatedAt: '',
+    lastMessage: null,
+  };
+  await render({
+    state: {
+      message: { ...message, id: '7669105866341663773', msgId: '7669105866341663773' },
+      x: 10,
+      y: 10,
+    },
+    conversation: groupConv,
+    metadataPrecision: 'second',
+    metadataSequence: seq,
+  });
+  const button = document.querySelector<HTMLButtonElement>('.weq-message-seq-copy')!;
+  expect(button.textContent).toBe('seq 42');
+  await act(async () => button.click());
+  expect(writeText.mock.calls).toEqual([['group:123456789 seq:42 msgId:7669105866341663773']]);
+
+  writeText.mockClear();
+  await render({
+    state: {
+      message: {
+        ...message,
+        id: '7669105866341663774',
+        msgId: '7669105866341663774',
+        forwardSnapshot: { kind: 'group', conv: '123456789', carrierId: '7669000000000000001' },
+      },
+      x: 10,
+      y: 10,
+    },
+    metadataPrecision: 'second',
+    metadataSequence: seq,
+  });
+  const forwardButton = document.querySelector<HTMLButtonElement>('.weq-message-seq-copy')!;
+  expect(forwardButton.textContent).toBe('seq 42');
+  await act(async () => forwardButton.click());
+  expect(writeText.mock.calls).toEqual([
+    ['group:123456789 carrier:7669000000000000001 seq:42 msgId:7669105866341663774'],
+  ]);
+});
+
 it('快捷回应显示选中态，再次点击发出取消，更多仍可进入', async () => {
   const set = vi.fn();
   await render({

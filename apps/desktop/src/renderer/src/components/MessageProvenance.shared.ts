@@ -1,3 +1,4 @@
+import { classifyChatType } from '@weq/codec';
 import { createContext } from 'react';
 import type { MessageMetaDisplayMode } from '@weq/service/client-preferences';
 import {
@@ -9,7 +10,8 @@ import {
   type DeviceSourcePresentation,
   type MessageDeviceOverride,
 } from '../../../shared/message_device_source';
-import type { Message } from '../im-template/template/types';
+import { readonlyConversationKind } from '../lib/conversationActions';
+import type { Conversation, Message, User } from '../im-template/template/types';
 import '../styles/message-metadata.css';
 
 export const ShowMessageSeqContext = createContext<MessageMetaDisplayMode>('off');
@@ -126,6 +128,76 @@ export const MESSAGE_META_SURFACE_POLICY: Readonly<
 
 export function messageSequence(seq: Message['msgSeq']) {
   return seq && /^\d+$/.test(seq) && BigInt(seq) > 0n ? seq : null;
+}
+
+const numericLocatorIdPattern = /^-?\d{1,20}$/;
+const qqUinLocatorPattern = /^[1-9]\d{4,19}$/;
+
+function validLocatorMessageId(value: string | undefined): string | null {
+  return value && numericLocatorIdPattern.test(value) && value !== '0' ? value : null;
+}
+
+function formatPeerLocatorConv(
+  otherUser: Pick<User, 'id' | 'uid' | 'identityValue'> | null | undefined,
+): string | null {
+  if (!otherUser) return null;
+  const uid = otherUser.uid || otherUser.id;
+  const uin =
+    otherUser.identityValue && qqUinLocatorPattern.test(otherUser.identityValue)
+      ? otherUser.identityValue
+      : '';
+  if (uid && uin && uin !== uid) return `${uid}(${uin})`;
+  return uid || uin || null;
+}
+
+/** 生成单行消息定位串，便于直接交给 get_message_details 或 SQL 排障。 */
+export function messageLocatorText(
+  seq: string,
+  message?: Partial<Pick<Message, 'id' | 'msgId' | 'forwardSnapshot'>>,
+  conversation?: Conversation | null,
+): string {
+  const msgId = validLocatorMessageId(message?.msgId) ?? validLocatorMessageId(message?.id);
+  const snapshot = message?.forwardSnapshot;
+  if (snapshot) {
+    const parts: string[] = [];
+    if (snapshot.kind && snapshot.conv) parts.push(`${snapshot.kind}:${snapshot.conv}`);
+    const carrierId = validLocatorMessageId(snapshot.carrierId);
+    if (carrierId) parts.push(`carrier:${carrierId}`);
+    parts.push(`seq:${seq}`);
+    if (msgId) parts.push(`msgId:${msgId}`);
+    return parts.length > 1 ? parts.join(' ') : `seq ${seq}`;
+  }
+  if (!conversation || conversation.generated || conversation.id.startsWith('virtual:')) {
+    return `seq ${seq}`;
+  }
+  const source = readonlyConversationKind(conversation);
+  let target: string | null = null;
+  if (source === 'guild') {
+    const id = conversation.id.replace(/^guild:/, '');
+    target = id ? `guild:${id}` : null;
+  } else if (conversation.type === 'group') {
+    const code = conversation.group?.identityValue;
+    target = code ? `group:${code}` : null;
+  } else if (conversation.type === 'direct') {
+    const chatKind =
+      conversation.chatType !== undefined ? classifyChatType(conversation.chatType) : undefined;
+    if (conversation.directoryKind === 'aiAssistant' || chatKind === 'aiAssistant') {
+      target = conversation.aiAssistantSessionId
+        ? `aiAssistant:${conversation.aiAssistantSessionId}`
+        : null;
+    } else if (source === 'service') {
+      const id = conversation.id.replace(/^service:/, '');
+      target = id ? `service:${id}` : null;
+    } else if (source === 'official') {
+      const peer = formatPeerLocatorConv(conversation.otherUser);
+      target = peer ? `official:${peer}` : null;
+    } else {
+      const peer = formatPeerLocatorConv(conversation.otherUser);
+      target = peer ? `c2c:${peer}` : null;
+    }
+  }
+  if (!target) return `seq ${seq}`;
+  return msgId ? `${target} seq:${seq} msgId:${msgId}` : `${target} seq:${seq}`;
 }
 
 export type MessageMetaWireFields = Pick<

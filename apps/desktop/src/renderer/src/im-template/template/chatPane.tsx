@@ -8794,6 +8794,7 @@ function ChatPaneContent({
       ) : null}
       {activeContextMenu ? (
         <MessageContextMenu
+          conversation={conversation}
           onClose={() => setContextMenu(null)}
           metadataPrecision={
             !grayTipOf(activeContextMenu.message)

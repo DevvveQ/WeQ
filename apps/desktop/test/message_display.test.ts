@@ -11,7 +11,9 @@ import {
   ShowMessageRoamingContext,
   ShowMessageSeqContext,
   ShowMessageTimeContext,
+  messageLocatorText,
 } from '../src/renderer/src/components/MessageProvenance.shared';
+import type { Conversation } from '../src/renderer/src/im-template/template/types';
 import {
   beijingDay,
   daySeconds,
@@ -245,6 +247,163 @@ describe('消息元信息', () => {
     } finally {
       act(() => root.unmount());
       host.remove();
+      reactEnv.IS_REACT_ACT_ENVIRONMENT = previousActEnv;
+    }
+  });
+
+  it('seq 点击复制单行定位串，界面文案保持 seq <序号>', async () => {
+    const groupConv = {
+      type: 'group',
+      id: 'group:123456789',
+      title: '测试群',
+      avatarUrl: null,
+      otherUser: null,
+      group: {
+        id: 'g1',
+        name: '测试群',
+        identityLabel: '群号',
+        identityValue: '123456789',
+        avatarUrl: null,
+        announcement: null,
+        memberCount: 1,
+        role: 'member',
+      },
+      members: [],
+      updatedAt: '',
+      lastMessage: null,
+    } satisfies Conversation;
+    const directConv = (id: string, identityValue: string, extra?: Partial<Conversation>) =>
+      ({
+        type: 'direct',
+        id,
+        title: '好友',
+        avatarUrl: null,
+        otherUser: {
+          id: id.replace(/^service:/, ''),
+          identityLabel: 'QQ',
+          identityValue,
+          username: 'peer',
+          displayName: '好友',
+          avatarUrl: null,
+        },
+        group: null,
+        members: [],
+        updatedAt: '',
+        lastMessage: null,
+        ...extra,
+      }) as Conversation;
+
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '7669105866341663773', msgId: '7669105866341663773' },
+        groupConv,
+      ),
+    ).toBe('group:123456789 seq:42 msgId:7669105866341663773');
+    expect(messageLocatorText('42', { id: 'opt:temp', msgId: undefined }, groupConv)).toBe(
+      'group:123456789 seq:42',
+    );
+    expect(messageLocatorText('42', { id: '0', msgId: '0' }, groupConv)).toBe(
+      'group:123456789 seq:42',
+    );
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123', msgId: '7669105866341663773' },
+        directConv('u_alice', '10001'),
+      ),
+    ).toBe('c2c:u_alice(10001) seq:42 msgId:7669105866341663773');
+    expect(messageLocatorText('42', { id: '123' }, directConv('u_alice', 'u_alice'))).toBe(
+      'c2c:u_alice seq:42 msgId:123',
+    );
+    expect(messageLocatorText('42', { id: '123' }, directConv('10001', '10001'))).toBe(
+      'c2c:10001 seq:42 msgId:123',
+    );
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('service:999', '999', { directoryKind: 'service' }),
+      ),
+    ).toBe('service:999 seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('u_off', '20002', { directoryKind: 'official' }),
+      ),
+    ).toBe('official:u_off(20002) seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('guild:node_1', 'node_1', { directoryKind: 'guild' }),
+      ),
+    ).toBe('guild:node_1 seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('u_ai', 'u_ai', {
+          directoryKind: 'aiAssistant',
+          aiAssistantSessionId: 'sess_1',
+        }),
+      ),
+    ).toBe('aiAssistant:sess_1 seq:42 msgId:123');
+    expect(
+      messageLocatorText(
+        '42',
+        {
+          id: '123',
+          forwardSnapshot: { kind: 'group', conv: '123456789', carrierId: '999999' },
+        },
+        null,
+      ),
+    ).toBe('group:123456789 carrier:999999 seq:42 msgId:123');
+    expect(messageLocatorText('42', { id: '123' }, directConv('virtual:tip', '10001'))).toBe(
+      'seq 42',
+    );
+    expect(
+      messageLocatorText(
+        '42',
+        { id: '123' },
+        directConv('u_clone', '10001', { generated: { kind: 'clone', id: 'c1' } as never }),
+      ),
+    ).toBe('seq 42');
+    expect(messageLocatorText('42', { id: '123' }, undefined)).toBe('seq 42');
+
+    const reactEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnv = reactEnv.IS_REACT_ACT_ENVIRONMENT;
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            ShowMessageSeqContext.Provider,
+            { value: 'always' },
+            createElement(MessageProvenance, {
+              placement: 'side',
+              conversation: groupConv,
+              message: { id: '7669105866341663773', msgId: '7669105866341663773', msgSeq: '42' },
+            }),
+          ),
+        );
+      });
+      const button = host.querySelector<HTMLButtonElement>('button.weq-message-seq-copy');
+      expect(button?.textContent).toBe('seq 42');
+      expect(button?.getAttribute('title')).toBe(
+        '复制消息定位信息：group:123456789 seq:42 msgId:7669105866341663773',
+      );
+      await act(async () => button?.click());
+      expect(writeText.mock.calls).toEqual([['group:123456789 seq:42 msgId:7669105866341663773']]);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      writeText.mockRestore();
       reactEnv.IS_REACT_ACT_ENVIRONMENT = previousActEnv;
     }
   });

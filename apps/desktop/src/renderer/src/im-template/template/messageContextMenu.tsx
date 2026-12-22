@@ -35,10 +35,11 @@ import { inputStatusTimeRange } from '../../components/InputStatusEventTip.share
 import {
   MessageDeviceDirectoryContext,
   messageSequence,
+  messageLocatorText,
   resolveMessageDeviceView,
   showsRoamingSource,
 } from '../../components/MessageProvenance.shared';
-import type { Message } from './types';
+import type { Conversation, Message } from './types';
 import { cn } from './classNames';
 import { canRepeatMessage } from '../../lib/messageRepeat';
 import { messageLogicalKey } from '../../lib/messageSelection';
@@ -82,6 +83,7 @@ export type MessageContextMenuState = {
 
 type Props = {
   state: MessageContextMenuState;
+  conversation?: Conversation | null;
   metadataPrecision?: 'second' | 'millisecond';
   metadataSequence?: string;
   onClose?: () => void;
@@ -616,7 +618,13 @@ export function MessageContextMenu(props: Props) {
                       <NumericText>{time}</NumericText>（北京时间）
                     </span>
                   ) : null}
-                  {seq ? <MessageSequenceLabel seq={seq} inMenu /> : null}
+                  {seq ? (
+                    <MessageSequenceLabel
+                      seq={seq}
+                      copyText={messageLocatorText(seq, message, props.conversation)}
+                      inMenu
+                    />
+                  ) : null}
                   {roaming ? (
                     <span id={roamingId} aria-hidden="true">
                       {message.sourceFormat === 'native' ? 'QQ 原生漫游' : 'WeQ 漫游缓存'}

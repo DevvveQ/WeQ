@@ -209,6 +209,7 @@ export function useReadonlyMessageMenu({
     const media = mediaTarget && messageMediaSaveSource(mediaTarget);
     return (
       <MessageContextMenu
+        conversation={conversation}
         state={{ ...current, mediaTarget }}
         metadataPrecision={
           grayTipOf(current.message)

@@ -740,6 +740,7 @@ function MessageBubbleBody({
     metaPlacement === 'heading' ? (
       <MessageProvenance
         message={message}
+        conversation={conversation}
         surface={effectiveSurface}
         placement="heading"
         precision={provenancePrecision}
@@ -874,6 +875,7 @@ function MessageBubbleBody({
             <MessageSideSlot
               action={sideAction}
               message={message}
+              conversation={conversation}
               surface={effectiveSurface}
               precision={provenancePrecision}
               animate={outgoingMetadata}

@@ -130,6 +130,7 @@ export function RecordMessageMenu({
 
   return (
     <MessageContextMenu
+      conversation={conversation}
       state={{ ...menu, message, forwardTarget, mediaTarget }}
       metadataPrecision={
         grayTipOf(message) ? undefined : conversation.generated ? 'millisecond' : 'second'

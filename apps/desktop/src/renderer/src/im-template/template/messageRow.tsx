@@ -310,6 +310,7 @@ export const MessageRow = memo(function MessageRow({
         {!embeddedInItem && selectionMode ? <MessageSelectionMark selected={selected} /> : null}
         <SystemMessageContent
           message={message}
+          conversation={conversation}
           alwaysShowTime={alwaysShowTime}
           alwaysShowDate={alwaysShowDate}
           showMetadata={gt.kind === 'emptyMessage'}
