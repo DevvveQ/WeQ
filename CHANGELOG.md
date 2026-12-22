@@ -2,6 +2,7 @@
 
 ## Unreleased - 进行中
 
+- 「Remote 直连 QQ 服务器」沿用原来的偏好。新版手机可在电脑缺少缓存时直接查看聊天原图、视频和封面，保存群文件及闪传单文件，直连不可用时回退电脑。
 - **触屏长按与浮层点击拦截**：修复长按头像弹出菜单后，因副手指误触、`pointerout` 或 `pointercancel` 停顿超过 800ms 导致松手点击穿透打开名片，并加固外部按压关闭浮层时的尾随点击拦截。
 - **群聊 @ 插入与软键盘退格**：修复 `insertComposerNode` 先 `focus()` 再读选区及 `mentionAvatar` 帧末跳到末尾导致 @ 固定插到开头或丢失光标位置的问题，同时通过 `selectionchange` 同步软键盘滑动光标；将输入框 `.composer-mention-token` 改为 `inline-block` + `pointer-events: none` 并在 `beforeinput` 中原子删除紧邻光标的 @ token（覆盖移动端展开编辑器），避免软键盘在多个 @ 间移动卡住与退格光标乱跳。
 - **触屏悬停与筛选态**：分离重要消息筛选、通用筛选芯片（`weq-search-scope`）及全仓同类切换按钮、页签、工具栏、菜单与皮肤覆写中的 `:hover` 与选中/开启态样式，并将对应 `:hover`（含成对的浅色基线规则，避免深色触屏透出白底）收进 `@media (hover: hover)`；同时让 `useMultiSelection` 在触屏轻点后不再强行把焦点拉回被点按钮（不影响鼠标、键盘与点击查看提示控件），解决触屏点灭筛选项后仍像选中态的问题。

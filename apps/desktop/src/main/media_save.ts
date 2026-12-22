@@ -16,7 +16,7 @@ import {
   PIC_FORMAT_WEBP,
 } from '@weqbot/protocol';
 import type { AccountServices } from './context/app_context';
-import { findMediaElement, handleMediaRequest } from './media_protocol';
+import { findMediaElement, handleMediaRequest, resolveDirectMedia } from './media_protocol';
 import { handleResourceRequest } from './resource_protocol';
 import { fileResponse } from './file_response';
 import { toProtocolAssetUrl } from './protocol_asset_url';
@@ -201,8 +201,43 @@ type PlannedMedia = {
   kind: MediaSaveKind;
   fileSize?: number;
   fileKeys?: string[];
+  direct?: () => Promise<string | null>;
   open: (signal: AbortSignal) => Promise<Response>;
 };
+
+// The ordinary URL planner probes the response body. Direct downloads must decide before that read.
+export async function directSaveSource(
+  services: AccountServices,
+  source: MediaSaveSource,
+  check: () => void,
+) {
+  if (source.kind === 'url') {
+    const raw = toProtocolAssetUrl(source.url);
+    if (!raw || !/^weq-media:\/\/(pic|video)\?/.test(raw)) return null;
+    if (await resolveSavedMediaFile(services, source)) return null;
+    check();
+    const media = await resolveDirectMedia(new Request(raw), check);
+    if (!media) return null;
+    const name = basename(
+      (source.name || new URL(raw).searchParams.get('name') || '媒体').replace(/\\/g, '/'),
+    );
+    return { ...media, name };
+  }
+  if (source.kind === 'group-file') {
+    if (await resolveSavedMediaFile(services, source)) return null;
+    check();
+    const url = await services.mediaUrl.getGroupFileUrl(
+      Number(source.groupCode),
+      source.fileId,
+      source.busId ?? 102,
+      source.fileName,
+    );
+    return url ? { kind: 'file' as const, url, name: source.fileName } : null;
+  }
+  const plan = await planFileMedia(services, source, check);
+  const url = await plan.direct?.();
+  return url ? { kind: 'file' as const, url, name: plan.fileName, size: plan.fileSize } : null;
+}
 
 export async function planSource(
   services: AccountServices,
@@ -283,6 +318,16 @@ export async function planFileMedia(
     fileName,
     kind: source.kind,
     fileSize: selected?.element.fileSize,
+    direct:
+      !local && selected?.conv === 'group'
+        ? () =>
+            services.mediaUrl.resolveFileUrl(
+              'group',
+              Number(source.conv) || 0,
+              selected.element,
+              fileName,
+            )
+        : undefined,
     fileKeys,
     open: async (signal: AbortSignal) => {
       check();

@@ -1,3 +1,4 @@
+import { tryRemoteDirect } from '../lib/remoteDirect';
 import { downloadTaskFile } from '../lib/taskDownload';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MediaSaveSource } from '../../../shared/media_save';
@@ -200,6 +201,16 @@ export function useMediaSave({
         if (!resumed) throw new Error('暂时无法继续，请等下载收尾后再试');
         op.taskId = resumeId;
       } else {
+        if (!current()) return { taskId: null, cancelled: true };
+        if (
+          IS_WEB &&
+          (await tryRemoteDirect(
+            () => client.account.mediaSave.direct.mutate({ ...op.expected, source: selected }),
+            op.controller.signal,
+          ))
+        ) {
+          return { taskId: null };
+        }
         if (!current()) return { taskId: null, cancelled: true };
         op.taskId = await client.account.mediaSave.save.mutate({
           ...op.expected,

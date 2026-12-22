@@ -34,6 +34,8 @@ import { summarizeWorkspaceTasks } from '../src/renderer/src/lib/workspaceIndica
 import type { AccountServices } from '../src/main/context/app_context';
 const state = vi.hoisted(() => ({
   configId: 'source-a',
+  remote: false,
+  enabled: false,
   services: {} as object,
   picked: null as string | null,
   exportRoot: undefined as string | undefined,
@@ -72,7 +74,13 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../src/main/context/app_context', () => ({
   accountEventBus: new EventEmitter(),
-  getAppContext: () => ({ account: { context: { uin: '10001' } }, services: state.services }),
+  getAppContext: () => ({
+    bootstrap: state.remote
+      ? { userConfig: { getSettings: () => ({ preferRemoteCdn: state.enabled }) } }
+      : undefined,
+    account: { context: { uin: '10001' } },
+    services: state.services,
+  }),
   requirePlatform: () => ({ appDataRoot: () => root }),
 }));
 vi.mock('../src/main/media_protocol', () => ({
@@ -83,6 +91,7 @@ vi.mock('../src/main/resource_protocol', () => ({ handleResourceRequest: state.a
 vi.mock('@weq/service', async (original) => ({
   ...(await original<typeof import('@weq/service')>()),
   getHost: () => ({
+    remoteClient: state.remote,
     canReveal: true,
     exportRoot: state.exportRoot,
     registerDownload: state.exportRoot ? () => ({ url: '/_download/fixture' }) : undefined,
@@ -100,6 +109,8 @@ const binding = { expectedAccountUin: '10001', expectedAccountConfigId: 'source-
 const png = makeSolidPng(2, 2, [30, 120, 90]);
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'weq-media-save-'));
+  state.remote = false;
+  state.enabled = false;
   state.configId = 'source-a';
   state.picked = null;
   state.exportRoot = undefined;
@@ -975,4 +986,27 @@ it('私聊右键菜单与文件卡片 conv 口径一致，跨会话同内容按 
       true,
     ),
   ).toEqual([]);
+});
+
+it('仅开启直连的 Remote 为群文件换链，不拉正文或创建设备外任务', async () => {
+  const source = {
+    kind: 'group-file' as const,
+    groupCode: '123',
+    fileId: 'selected-id',
+    fileName: 'music.flac',
+    busId: 7,
+  };
+  const direct = () => api().direct({ ...binding, source });
+  expect(await direct()).toBeNull();
+  state.remote = true;
+  expect(await direct()).toBeNull();
+  expect(state.groupUrl).not.toHaveBeenCalled();
+  state.enabled = true;
+  expect(await direct()).toMatchObject({ kind: 'file', name: 'music.flac' });
+  expect(state.groupUrl).toHaveBeenCalledWith(123, 'selected-id', 7, 'music.flac');
+  expect(state.fetch).not.toHaveBeenCalled();
+  expect(manager.listTasks()).toEqual([]);
+  state.configId = 'other';
+  await expect(direct()).rejects.toThrow();
+  expect(state.groupUrl).toHaveBeenCalledTimes(1);
 });

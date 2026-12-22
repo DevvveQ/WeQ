@@ -622,14 +622,14 @@ export function GlobalSettingsSection({
           />
           <Row
             settingId="prefer-remote-cdn"
-            label="Remote 缺少资源时优先直取"
-            desc="手机没有缓存时，优先从 QQ 加载头像、聊天缩略图和支持的个性装扮，失败再由电脑加载。需要新版 Remote。"
+            label="Remote 直连 QQ 服务器"
+            desc="手机可直接加载头像、装扮、聊天图片和视频，下载群文件和闪传单文件。原图、视频和文件优先用电脑已有的副本，直连失败时由电脑提供。需要新版 Remote。"
             control={
               <Toggle
                 checked={preferRemoteCdn}
                 disabled={settings.isLoading || setPreferCdnMut.isLoading}
                 onChange={(next) => void onSetPreferCdn(next, true)}
-                label="Remote 缺少资源时优先直取"
+                label="Remote 直连 QQ 服务器"
               />
             }
           />

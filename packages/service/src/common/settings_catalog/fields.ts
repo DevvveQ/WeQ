@@ -113,7 +113,7 @@ export const APP_SETTING_FIELDS = (
       '显示 QQ 功能状态提示',
     ],
     ['cdn', 'preferCdn', 'prefer-cdn', '优先 CDN'],
-    ['cdn', 'preferRemoteCdn', 'prefer-remote-cdn', 'Remote 缺少资源时优先直取'],
+    ['cdn', 'preferRemoteCdn', 'prefer-remote-cdn', 'Remote 直连 QQ 服务器'],
     ['logs', 'logRetentionDays', 'log-retention', '应用日志保存时长'],
     ['logs', 'logCapacityMiB', 'log-capacity', '应用日志容量上限'],
     ['database-read', 'databaseReadConcurrency', 'database-read-concurrency', '数据库读取并发上限'],
