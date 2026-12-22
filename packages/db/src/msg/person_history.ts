@@ -169,17 +169,18 @@ async function readPage(
     `WITH page AS MATERIALIZED (${window.sql})
      SELECT m."40001",m."40003",m."40050",m."${conversation}",${field('40093')},
        ${group ? field('40090') : 'NULL'},${group ? 'NULL' : field('40005')},
-       ${field('40013')},m."40011",${field('40012')},${field('40801')}
+       ${field('40013')},m."40011",${field('40012')},${field('40801')},
+       ${!group && columns.has('40800') ? `CASE WHEN m."40011"=2 AND ${field('40012')} IN (2,4096) THEN m."40800" END` : 'NULL'}
      FROM page CROSS JOIN ${table} m ON ${window.match}
      WHERE m."40011">1 AND m."40011"<>5 AND m."40050">0 AND ${valid}
-     UNION ALL SELECT min(rid),max(rid),count(*),NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM page`,
+     UNION ALL SELECT min(rid),max(rid),count(*),NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM page`,
     window.params,
     limit,
   );
   const [low, high, count] = page.rows.pop()!;
   const scanned = Number(count);
   const rows = page.rows.map(
-    ([id, seq, time, conv, nickname, card, clientSeq, send, type, sub, blob]) => {
+    ([id, seq, time, conv, nickname, card, clientSeq, send, type, sub, blob, body]) => {
       const sendType = send == null ? undefined : Number(send);
       return {
         kind,
@@ -200,6 +201,7 @@ async function readPage(
                 Number(type),
                 sub == null ? null : Number(sub),
                 sendType ?? null,
+                body instanceof Uint8Array ? body : undefined,
               )?.kind
             : undefined,
       };

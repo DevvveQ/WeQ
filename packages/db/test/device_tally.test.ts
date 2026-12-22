@@ -213,3 +213,27 @@ it('按人跨私聊读取本人消息，保留原消息、客户端和称呼，�
   expect(peer.rows).toMatchObject([{ msgId: '7', isSelf: false, nickname: '收到' }]);
   await expect(db.personHistoryPage({ ...input, signal: AbortSignal.abort() })).rejects.toThrow();
 });
+
+it('私聊图片在缺 41512 时结合 40800.45424 补出 iOS/iPad 特征（兼容 personHistoryPage）', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-person-history-pic-'));
+  const dbPath = join(root, 'msg.db');
+  const sql = fixtureDb(dbPath);
+  sql.exec(`CREATE TABLE c2c_msg_table (
+    "40001" INTEGER,"40003" INTEGER,"40005" INTEGER,"40020" TEXT,"40021" TEXT,
+    "40011" INTEGER,"40012" INTEGER,"40013" INTEGER,"40050" INTEGER,"40093" TEXT,
+    "40800" BLOB,"40801" BLOB
+  )`);
+  const md5 = [...Buffer.from('cb05f44501a7d3d6c2ed7e626071df60', 'ascii')];
+  const picBody = (val: number[]) =>
+    Uint8Array.from(fieldLen(40800, [...fieldVarint(45002, 2), ...fieldLen(45424, val)]));
+  const nonAndroid = wrap40801([...fieldVarint(41511, 0), ...fieldVarint(41531, 65536)]);
+  const insert = sql.prepare('INSERT INTO c2c_msg_table VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  insert.run(11, 1, 9844, 'u_me', 'u_a', 2, 2, 2, 100, '我', picBody(md5), nonAndroid);
+  insert.run(12, 2, 9845, 'u_me', 'u_a', 2, 2, 2, 101, '我', picBody([]), nonAndroid);
+  const db = new C2cMsgDb(createSqliteStub(), { dbPath });
+  const page = await db.personHistoryPage({ kind: 'c2c', self: true, uid: 'u_me', limit: 10 });
+  expect(page.rows.map((r) => [r.msgId, r.cluster])).toEqual([
+    ['12', undefined],
+    ['11', 'ios-ipad'],
+  ]);
+});

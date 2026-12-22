@@ -378,4 +378,109 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       basis: null,
     });
   });
+
+  it('私聊图片与表情包缺 41512 / 19.96 时按 40800.45424 与 extBizInfo.1.11.31 弱推断 iOS/iPad', () => {
+    const md5Lower = [...Buffer.from('cb05f44501a7d3d6c2ed7e626071df60', 'ascii')];
+    const md5Upper = [...Buffer.from('9AB7E00A7890D85EC99B3FA4F362EB4B', 'ascii')];
+    const wrap40800Pic = (md5?: number[]) =>
+      Uint8Array.from(
+        fieldLen(40800, [
+          ...fieldVarint(45002, 2),
+          ...(md5 !== undefined ? fieldLen(45424, md5) : []),
+        ]),
+      );
+    const wrapCommonElemPic = (md5?: number[]) =>
+      Uint8Array.from(
+        fieldLen(2, fieldLen(1, fieldLen(11, md5 !== undefined ? fieldLen(31, md5) : []))),
+      );
+    const nonAndroid40801 = wrap40801([...fieldVarint(41511, 0), ...fieldVarint(41531, 65536)]);
+    const android40801 = wrap40801([
+      ...fieldVarint(41511, 0),
+      ...fieldVarint(41512, 0),
+      ...fieldVarint(41519, 0),
+    ]);
+    const trap41532 = wrap40801([...fieldVarint(41511, 0), ...fieldVarint(41532, 0)]);
+    const bot40801 = wrap40801([
+      ...fieldVarint(41502, 22),
+      ...fieldLen(52346, fieldVarint(29101, 1)),
+    ]);
+
+    // 离线 40800.45424：仅私聊 2/2、2/4096 且 sendType=0/2 生效；空串、缺失、非 32-hex 保持 null
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 2, 0, wrap40800Pic(md5Lower)),
+    ).toMatchObject({ kind: 'ios-ipad', shortLabel: 'iOS / iPad' });
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 2, 2, wrap40800Pic(md5Lower)),
+    ).toMatchObject({ kind: 'ios-ipad' });
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 4096, 0, wrap40800Pic(md5Upper)),
+    ).toMatchObject({ kind: 'ios-ipad' });
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 2, 0, wrap40800Pic([])),
+    ).toBeNull();
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 2, 0, wrap40800Pic(undefined)),
+    ).toBeNull();
+    expect(
+      inferOfflineClientClusterFromBlob(
+        'c2c',
+        nonAndroid40801,
+        2,
+        2,
+        0,
+        wrap40800Pic([...Buffer.from('not-a-hex-string', 'ascii')]),
+      ),
+    ).toBeNull();
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 2, 1, wrap40800Pic(md5Lower)),
+    ).toBeNull();
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', trap41532, 2, 2, 0, wrap40800Pic(md5Lower)),
+    ).toBeNull();
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', android40801, 2, 2, 0, wrap40800Pic(md5Lower))?.kind,
+    ).toBe('android-main');
+    expect(
+      inferOfflineClientClusterFromBlob('c2c', bot40801, 2, 2, 0, wrap40800Pic(md5Lower))?.kind,
+    ).toBe('bot');
+    expect(
+      inferOfflineClientClusterFromBlob('group', nonAndroid40801, 2, 2, 0, wrap40800Pic(md5Lower)),
+    ).toBeNull();
+    expect(
+      inferOfflineClientCluster('c2c_msg_table', {
+        '40011': 2,
+        '40012': 2,
+        '40013': 2,
+        '40801': { data: hex(nonAndroid40801) },
+        '40800': { data: hex(wrap40800Pic(md5Lower)) },
+      })?.kind,
+    ).toBe('ios-ipad');
+
+    // 实时 extBizInfo.1.11.31：空串（桌面端）保持 null，32 位 hex 非空且排除 Android 时弱推断 iOS/iPad
+    const liveIosPic = [
+      { commonElem: { serviceType: 48, businessType: 10, pbElem: wrapCommonElemPic(md5Lower) } },
+      { bubble: { id: 0 } },
+      { generalFlags: { bubbleDiyTextId: 0, widgetId: 0, font: { fontId2: 0 } } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', liveIosPic)).toMatchObject({
+      cluster: 'ios-ipad',
+      elemTags: [53, 9, 37],
+    });
+    const liveDesktopPic = [
+      { commonElem: { serviceType: 48, businessType: 10, pbElem: wrapCommonElemPic([]) } },
+      { bubble: { id: 0 } },
+      { generalFlags: { bubbleDiyTextId: 0, widgetId: 0, font: { fontId2: 0 } } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', liveDesktopPic)).toEqual({
+      cluster: null,
+      elemTags: [53, 9, 37],
+      basis: null,
+    });
+    const liveAndroidFlag = [
+      { commonElem: { serviceType: 48, businessType: 10, pbElem: wrapCommonElemPic(md5Lower) } },
+      { generalFlags: { font: { flag51: 0 } } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', liveAndroidFlag).cluster).toBeNull();
+    expect(inferLiveClientClusterFromElems('group', liveIosPic).cluster).toBeNull();
+  });
 });

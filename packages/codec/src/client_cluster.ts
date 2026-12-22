@@ -166,6 +166,126 @@ function recordIntColumn(value: unknown): number | null {
   return null;
 }
 
+function isAsciiHex32(bytes: Uint8Array): boolean {
+  if (bytes.byteLength !== 32) return false;
+  for (let i = 0; i < 32; i++) {
+    const c = bytes[i]!;
+    const isDigit = c >= 0x30 && c <= 0x39;
+    const isUpper = c >= 0x41 && c <= 0x46;
+    const isLower = c >= 0x61 && c <= 0x66;
+    if (!isDigit && !isUpper && !isLower) return false;
+  }
+  return true;
+}
+
+function firstLenField(bytes: Uint8Array, targetTag: number): Uint8Array | null {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const key = readVarint(bytes, offset);
+    if (!key) break;
+    const tag = Number(key.value >> 3n);
+    const wireType = Number(key.value & 7n);
+    if (wireType === 2 && tag === targetTag) {
+      const length = readVarint(bytes, key.next);
+      if (!length) break;
+      const len = Number(length.value);
+      if (!Number.isSafeInteger(len) || len < 0 || length.next + len > bytes.length) break;
+      return bytes.subarray(length.next, length.next + len);
+    }
+    const next = skipWireValue(bytes, key.next, wireType);
+    if (next === null) break;
+    offset = next;
+  }
+  return null;
+}
+
+function has40800PicMd532Hex(bytes: Uint8Array): boolean {
+  let outerOffset = 0;
+  while (outerOffset < bytes.length) {
+    const key = readVarint(bytes, outerOffset);
+    if (!key) break;
+    const outerTag = Number(key.value >> 3n);
+    const outerWire = Number(key.value & 7n);
+    if (outerTag === 40800 && outerWire === 2) {
+      const length = readVarint(bytes, key.next);
+      if (!length) break;
+      const len = Number(length.value);
+      if (!Number.isSafeInteger(len) || len < 0 || length.next + len > bytes.length) break;
+      const inner = bytes.subarray(length.next, length.next + len);
+      let innerOffset = 0;
+      let isPic = false;
+      let md5Bytes: Uint8Array | null = null;
+      while (innerOffset < inner.length) {
+        const innerKey = readVarint(inner, innerOffset);
+        if (!innerKey) break;
+        const tag = Number(innerKey.value >> 3n);
+        const wireType = Number(innerKey.value & 7n);
+        if (tag === 45002 && wireType === 0) {
+          const val = readVarint(inner, innerKey.next);
+          if (!val) break;
+          if (val.value === 2n) isPic = true;
+          innerOffset = val.next;
+          continue;
+        }
+        if (tag === 45424 && wireType === 2) {
+          const subLen = readVarint(inner, innerKey.next);
+          if (!subLen) break;
+          const size = Number(subLen.value);
+          if (!Number.isSafeInteger(size) || size < 0 || subLen.next + size > inner.length) break;
+          md5Bytes = inner.subarray(subLen.next, subLen.next + size);
+          innerOffset = subLen.next + size;
+          continue;
+        }
+        const next = skipWireValue(inner, innerKey.next, wireType);
+        if (next === null) break;
+        innerOffset = next;
+      }
+      if (isPic && md5Bytes && isAsciiHex32(md5Bytes)) return true;
+      outerOffset = length.next + len;
+      continue;
+    }
+    const next = skipWireValue(bytes, key.next, outerWire);
+    if (next === null) break;
+    outerOffset = next;
+  }
+  return false;
+}
+
+function hasLiveC2cPicReserveMd5(elems: readonly Record<string, unknown>[]): boolean {
+  for (const elem of elems) {
+    if (!elem || typeof elem !== 'object') continue;
+    const common = elem.commonElem as
+      | { serviceType?: unknown; businessType?: unknown; pbElem?: unknown }
+      | undefined;
+    if (
+      common?.serviceType !== 48 ||
+      common.businessType !== 10 ||
+      !(common.pbElem instanceof Uint8Array) ||
+      !common.pbElem.byteLength
+    )
+      continue;
+    const extBiz = firstLenField(common.pbElem, 2);
+    const pic = extBiz ? firstLenField(extBiz, 1) : null;
+    const reserve = pic ? firstLenField(pic, 11) : null;
+    const md5 = reserve ? firstLenField(reserve, 31) : null;
+    if (md5 && isAsciiHex32(md5)) return true;
+  }
+  return false;
+}
+
+function columnBytes(value: unknown): Uint8Array | null {
+  if (value instanceof Uint8Array) return value;
+  if (
+    value &&
+    typeof value === 'object' &&
+    'data' in value &&
+    typeof (value as { data: unknown }).data === 'string'
+  ) {
+    return decodeHexBytes((value as { data: string }).data);
+  }
+  return null;
+}
+
 function parseBotInfo(bytes: Uint8Array): number | undefined {
   let offset = 0;
   while (offset < bytes.length) {
@@ -278,7 +398,9 @@ function groupTextCluster(fields: {
  *   其中 `40013=2` 命中簇 A 时附带 WeqBot 默认发包骨架重合提醒（展示层对已知 `sentFromWeq/localSent` 会抑制簇 A 推断）；
  * - 私聊（`c2c`）：A 需同时含 `41511, 41512` 与 `41519..41525`（不含单独 `41532`）；
  *   `2/1`、`9/33`、`2/17` 可区分三簇，`6/0` 语音的 B 缺 `41512`（可同时缺 `41511`）；
- *   `2/2` 图片、`2/4096` 表情包、`2/16` 表情、`2/3` 图文仅在保留 `41511+41512` 时判 C，缺 `41512` 返回 `null`；
+ *   `2/2` 图片、`2/4096` 表情包、`2/16` 表情、`2/3` 图文在保留 `41511+41512` 时判 C；
+ *   对于缺 `41512` 的 `2/2`、`2/4096`（`40013=0/2`），实测服务端不会为桌面端补写 `40800.45424`（`extBizInfo.1.11.31`），
+ *   排除 Android 特征且 `45424` 为 32 位 hex 非空时弱推断为 C；空串与缺失不反推桌面；
  * - 群聊纯文本使用 groupTextCluster，其他受支持类型只保留 Android 四项联合特征。
  *   仅靠气泡字段的出现或缺失会把同一构建分别判成苹果和桌面，挂件和字体也不能消除重叠。
  * - 合并转发（`8/0`）与 `11/0` 返回 `null`。
@@ -289,6 +411,7 @@ export function inferOfflineClientClusterFromBlob(
   msgType: number | null,
   subType: number | null,
   sendType: number | null,
+  body40800?: Uint8Array | null,
 ): OfflineClientClusterHint | null {
   if (!blob || blob.byteLength === 0) return null;
   const { tags, botType, entryCount } = parse40801MergedFields(blob);
@@ -370,6 +493,25 @@ export function inferOfflineClientClusterFromBlob(
         basis: has41511
           ? '含 41511，缺 41512 与会员、铭牌字段'
           : '缺 41511, 41512 与会员、铭牌字段',
+        note: baseNote,
+        scope,
+        sampleLabel,
+      };
+    }
+    if (
+      (sendType === 0 || sendType === 2) &&
+      msgType === 2 &&
+      (subType === 2 || subType === 4096) &&
+      presentExtra.length === 0 &&
+      body40800?.byteLength &&
+      has40800PicMd532Hex(body40800)
+    ) {
+      return {
+        kind: 'ios-ipad',
+        shortLabel: 'iOS / iPad',
+        label: 'iOS / iPad 特征',
+        originLabel: ORIGIN_LABEL,
+        basis: '含 40800.45424（32 位 hex），缺 41519..41525 与 41532',
         note: baseNote,
         scope,
         sampleLabel,
@@ -531,6 +673,13 @@ export function inferLiveClientClusterFromElems(
       basis: 'elemTags 文本先于 generalFlags，且缺 16、19.96 与 41/51..72',
     };
   }
+  if (!elemTags.includes(1) && hasLiveC2cPicReserveMd5(elems)) {
+    return {
+      cluster: 'ios-ipad',
+      elemTags,
+      basis: 'commonElem.extBizInfo.1.11.31 为 32 位 hex，缺 41/51..72',
+    };
+  }
   return { cluster: null, elemTags, basis: null };
 }
 
@@ -542,22 +691,15 @@ export function inferOfflineClientCluster(
   const scope: OfflineClientClusterScope | null =
     table === 'c2c_msg_table' ? 'c2c' : table === 'group_msg_table' ? 'group' : null;
   if (!scope) return null;
-  const rawBlob = columns['40801'];
-  const bytes =
-    rawBlob instanceof Uint8Array
-      ? rawBlob
-      : rawBlob &&
-          typeof rawBlob === 'object' &&
-          'data' in rawBlob &&
-          typeof (rawBlob as { data: unknown }).data === 'string'
-        ? decodeHexBytes((rawBlob as { data: string }).data)
-        : null;
+  const bytes = columnBytes(columns['40801']);
   if (!bytes?.length) return null;
+  const body40800 = scope === 'c2c' ? columnBytes(columns['40800']) : null;
   return inferOfflineClientClusterFromBlob(
     scope,
     bytes,
     recordIntColumn(columns['40011']),
     recordIntColumn(columns['40012']),
     recordIntColumn(columns['40013']),
+    body40800,
   );
 }
