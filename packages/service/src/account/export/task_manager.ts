@@ -4088,7 +4088,7 @@ export class ExportTaskManager extends EventEmitter {
           // 候选 = 本机有本体的 + 本机没有的（后者里有「已经转过文字」的白拿结果，
           // 也可能在线那条腿还能救回来，见 `transcribeFoundVoices`）。
           const voices = [...found.found, ...found.missing].filter((r) => r.kind === 'ptt');
-          const stored = voices.filter((r) => r.transcript).length;
+          const stored = voices.filter((r) => r.transcript !== undefined).length;
           const offDisk = voices.filter((r) => !r.path).length;
           this.log(
             id,

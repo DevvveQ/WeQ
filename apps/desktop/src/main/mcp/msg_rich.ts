@@ -455,7 +455,7 @@ export async function mediaForElement(
     out.fileName = fileName || undefined;
     out.fileSize = num(d.fileSize);
     out.durationSec = num(d.pttDuration);
-    out.transcript = str(d.pttTranscript).trim() || undefined;
+    out.transcript = typeof d.pttTranscript === 'string' ? d.pttTranscript.trim() : undefined;
     if (fileName) {
       const hit = await locator.findFile(sendTimeMs, fileName, 'ptt');
       out.localPath = hit.source ?? undefined;

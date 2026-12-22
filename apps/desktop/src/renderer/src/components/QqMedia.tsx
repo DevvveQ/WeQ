@@ -1403,7 +1403,7 @@ export function QqVoice({
   const [playError, setPlayError] = useState(false);
   const playAttempt = useRef(0);
 
-  const storedTranscript = str(data, 'pttTranscript');
+  const storedTranscript = typeof data.pttTranscript === 'string' ? data.pttTranscript : null;
   const active = useTabActive();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -1426,12 +1426,18 @@ export function QqVoice({
         ? { forward: { carrierId: mediaMsgId, kind: fwd.fwdKind, conv, resId: fwd.fwdResId } }
         : {}),
     },
-    active && visible && !livePending && !storedTranscript && !localPreviewUrl && !localPath,
+    active &&
+      visible &&
+      !livePending &&
+      storedTranscript === null &&
+      !localPreviewUrl &&
+      !localPath,
   );
   const canTranscribe = transcribe.available && !livePending && !localPreviewUrl && !localPath;
-  const result = storedTranscript && transcribe.result?.automatic ? undefined : transcribe.result;
+  const result =
+    storedTranscript !== null && transcribe.result?.automatic ? undefined : transcribe.result;
   const transcribeError =
-    (storedTranscript ? null : transcribe.error) ??
+    (storedTranscript !== null ? null : transcribe.error) ??
     (result && !result.success ? (result.error ?? '识别失败') : null);
   const method =
     result?.success && !result.automatic && result.source
@@ -1507,8 +1513,7 @@ export function QqVoice({
   // wave area also clips as a hard safety net; see .qq-media-voice-wave).
   const barCount = Math.max(12, Math.min(28, 8 + Math.round(seconds)));
   const bars = sampleBars(waveform, barCount);
-  const shownTranscript =
-    (result?.success ? (result.text ?? '') : null) ?? (storedTranscript || null);
+  const shownTranscript = (result?.success ? (result.text ?? '') : null) ?? storedTranscript;
   const hasResult = shownTranscript !== null || transcribeError !== null;
   const showResult = hasResult && !transcribe.collapsed;
   const canExpand = transcribe.collapsed && hasResult;

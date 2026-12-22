@@ -42,6 +42,17 @@ function row(seq: number, id = String(9007199254740993000n + BigInt(seq))): GapF
   };
 }
 describe('read-only legacy SDK cache compatibility', () => {
+  it('旧 SDK 的语音默认空文本不生成转写记录', () => {
+    const voices = nativeHistoryElements(
+      [undefined, '', '已有文字'].map((text) => ({
+        elementType: 4,
+        pttElement: { fileName: 'clip.amr', duration: 1, text },
+      })),
+    );
+    expect(voices.map((voice) => (voice.type === 'ptt' ? voice.data.pttTranscript : null))).toEqual(
+      [undefined, undefined, '已有文字'],
+    );
+  });
   it('projects text, mentions, faces and unknown fields without any SDK runtime', () => {
     const source = [
       { elementType: 1, textElement: { content: '@peer hello', atUid: 'u_peer', custom: 'keep' } },

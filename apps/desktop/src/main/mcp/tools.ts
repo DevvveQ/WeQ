@@ -5490,12 +5490,12 @@ export const AI_TOOLS: AiTool[] = [
       for (const ptt of ptts) {
         const name = String(ptt.data.fileName ?? '');
         const token = String(ptt.data.fileToken ?? '');
-        const stored = String(ptt.data.pttTranscript ?? '').trim();
+        const stored = ptt.data.pttTranscript?.trim();
         const entry: Record<string, unknown> = {
           fileName: name || undefined,
           durationSec: Number(ptt.data.pttDuration ?? 0) || undefined,
         };
-        if (engine === 'auto' && !refresh && stored) {
+        if (engine === 'auto' && !refresh && stored !== undefined) {
           entry.ok = true;
           entry.transcript = stored;
           entry.source = 'stored';

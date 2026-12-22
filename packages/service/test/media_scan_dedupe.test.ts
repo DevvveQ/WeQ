@@ -54,7 +54,7 @@ function groupMsg(seq: number, pttTranscript?: string) {
           fileTTL: 777600,
           md5: 'a'.repeat(32),
           pttDuration: 3,
-          ...(pttTranscript ? { pttTranscript } : {}),
+          ...(pttTranscript !== undefined ? { pttTranscript } : {}),
         },
       },
     ],
@@ -62,8 +62,8 @@ function groupMsg(seq: number, pttTranscript?: string) {
 }
 
 describe('scanConvMedia 去重', () => {
-  it('同一条语音：先出现的那条没转写、后出现的有 → 合并进代表项，别丢', async () => {
-    const pages: unknown[][] = [[groupMsg(1), groupMsg(2, '第二条才转过文字')], []];
+  it.each(['', '第二条才转过文字'])('复用重复语音中已保存的转写 %j', async (text) => {
+    const pages: unknown[][] = [[groupMsg(1), groupMsg(2, text)], []];
     let call = 0;
     const msgs = {
       getGroupAfter: vi.fn(async () => (pages[call++] ?? []) as never),
@@ -76,7 +76,7 @@ describe('scanConvMedia 去重', () => {
     expect(scan.uniqueFiles).toBe(1);
     expect(scan.found.length + scan.missing.length).toBe(1);
     const ref = [...scan.found, ...scan.missing][0]!;
-    expect(ref.transcript).toBe('第二条才转过文字');
+    expect(ref.transcript).toBe(text);
   });
 
   it('先出现的那条已经有转写 → 不会被后面的空值覆盖', async () => {

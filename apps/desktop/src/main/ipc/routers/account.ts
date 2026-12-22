@@ -11232,7 +11232,7 @@ export const accountRouter = router({
             return { success: false, error: '账号已切换，已停止语音转写。' };
           requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
           const stored = await readStoredTranscript();
-          if (stored) return { success: true, text: stored };
+          if (stored !== undefined) return { success: true, text: stored };
 
           const checkSource = () => {
             signal?.throwIfAborted();
@@ -11282,7 +11282,7 @@ export const accountRouter = router({
             if (signal?.aborted) return { success: false, cancelled: true, error: '已取消转写' };
             if (input.automatic && !written) {
               const currentText = await readStoredTranscript();
-              if (currentText) return { success: true, text: currentText };
+              if (currentText !== undefined) return { success: true, text: currentText };
             }
           }
           return {

@@ -1172,12 +1172,14 @@ export class MsgService {
         (el): el is Extract<Element, { kind: 'ptt' }> =>
           el.kind === 'ptt' && (!fileName || el.fileName === fileName),
       );
-      if (!ptt || ptt.pttTranscript === text || (options.ifEmpty && ptt.pttTranscript))
+      if (
+        !ptt ||
+        ptt.pttTranscript === text ||
+        (options.ifEmpty && ptt.pttTranscript !== undefined)
+      )
         return false;
       ptt.pttTranscript = text;
-      // QQ 写转录结果时同时置这两个 flag（参考行 c2c 7669105866341663773，全库
-      // 观测到 45924 恒 1 / 45926 恒 2）。它们是 QQ 判断「这条已经转过文字了」的
-      // 依据 —— 只写 45923 的话 QQ 本体不认，还会再转一次。
+      // 沿用 QQ 的转写标记。自动识别须保留已有结果，包括明确写入的空字符串。
       ptt.pttFlag45924 = 1;
       ptt.pttFlag45926 = 2;
       if (options.current && !options.current()) return false;

@@ -65,7 +65,7 @@ export function VoiceTranscribeMenuAction({
     return null;
   return (
     <VoiceAction
-      stored={Boolean(data.pttTranscript)}
+      stored={typeof data.pttTranscript === 'string'}
       input={{
         t: message.createdAt ? Date.parse(message.createdAt) : 0,
         name: data.fileName,
