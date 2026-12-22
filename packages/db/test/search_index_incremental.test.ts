@@ -153,6 +153,7 @@ describe('MsgSearchIndexDb incremental sync (offline fixture)', () => {
     expect(idx.ready).toBe(false);
     expect(idx.lastError).toBe('safe export failed');
     expect(fast).not.toHaveBeenCalled();
+    expect(fs.existsSync(indexDbPath)).toBe(false);
   });
 
   it('rebuild → trim → incremental restores parity and stays idempotent', async () => {

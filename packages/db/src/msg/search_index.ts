@@ -29,6 +29,7 @@
  */
 
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { DatabaseAlgorithms, NtHelperBinding, SqlRow, SqlValue } from '@weq/native';
 import { selectDatabaseDecryptMethod } from '@weq/native';
@@ -281,8 +282,7 @@ export class MsgSearchIndexDb {
     }
   }
 
-  private async fullRebuild(fingerprint: string): Promise<void> {
-    const path = this.indexDbPath;
+  private cleanupIndexFiles(path: string): void {
     try {
       this.nt.closeDb(path);
     } catch {
@@ -295,23 +295,29 @@ export class MsgSearchIndexDb {
         /* ignore */
       }
     }
+  }
+
+  private async fullRebuild(fingerprint: string): Promise<void> {
+    const path = this.indexDbPath;
+    this.cleanupIndexFiles(path);
     writeFileSync(path, '');
 
-    // 1) Bulk-decrypt the encrypted source straight into the index file, then
-    //    drop any cached handle so the CREATE/INSERT writers are not blocked.
-    const method = selectDatabaseDecryptMethod(this.sourcePath);
-    // Both modes write a stock-layout database; await keeps this safe if a
-    // future implementation moves the export behind an async boundary.
-    await this.nt[method](this.sourcePath, path, this.key!, this.algo!);
     try {
-      this.nt.closeDb(path);
-    } catch {
-      /* ignore */
-    }
-    // 2) Create the trigram virtual table inside the decrypted copy.
-    await this.nt.executeSqlWrite(
-      path,
-      `CREATE VIRTUAL TABLE ${INDEX_TABLE} USING fts5(
+      // 1) Bulk-decrypt the encrypted source straight into the index file, then
+      //    drop any cached handle so the CREATE/INSERT writers are not blocked.
+      const method = selectDatabaseDecryptMethod(this.sourcePath);
+      // Both modes write a stock-layout database; await keeps this safe if a
+      // future implementation moves the export behind an async boundary.
+      await this.nt[method](this.sourcePath, path, this.key!, this.algo!);
+      try {
+        this.nt.closeDb(path);
+      } catch {
+        /* ignore */
+      }
+      // 2) Create the trigram virtual table inside the decrypted copy.
+      await this.nt.executeSqlWrite(
+        path,
+        `CREATE VIRTUAL TABLE ${INDEX_TABLE} USING fts5(
         partition UNINDEXED,
         sendTime UNINDEXED,
         msgSeq UNINDEXED,
@@ -324,51 +330,75 @@ export class MsgSearchIndexDb {
         fileName,
         tokenize='trigram'
       )`,
-      null,
-    );
-    // 2b) Dedup keys table: srcRowid (source 41700) is globally unique, so it
-    //     is the hard guarantee that a row is indexed at most once.
-    await this.nt.executeSqlWrite(
-      path,
-      `CREATE TABLE IF NOT EXISTS ${KEYS_TABLE} (
+        null,
+      );
+      // 2b) Dedup keys table: srcRowid (source 41700) is globally unique, so it
+      //     is the hard guarantee that a row is indexed at most once.
+      await this.nt.executeSqlWrite(
+        path,
+        `CREATE TABLE IF NOT EXISTS ${KEYS_TABLE} (
          srcRowid INTEGER PRIMARY KEY,
          partition INTEGER,
          msgSeq INTEGER
        )`,
-      null,
-    );
-    // 3) Populate in one native INSERT..SELECT (C-speed, no JS marshaling).
-    await this.nt.executeSqlWrite(
-      path,
-      `INSERT INTO ${INDEX_TABLE}(${INSERT_COLUMNS})
+        null,
+      );
+      // 3) Populate in one native INSERT..SELECT (C-speed, no JS marshaling).
+      await this.nt.executeSqlWrite(
+        path,
+        `INSERT INTO ${INDEX_TABLE}(${INSERT_COLUMNS})
         SELECT CAST("40027" AS TEXT), CAST("40050" AS INTEGER), CAST("40003" AS INTEGER),
                CAST("40021" AS TEXT), CAST("40020" AS TEXT), CAST("40001" AS TEXT),
                CAST("40010" AS INTEGER), rowid, "41701", "41702"
         FROM ${this.tableName}`,
-      null,
-    );
-    // 4) Backfill the dedup keys table from what we just indexed (one-time
-    //    full scan of the content we wrote; the keys table is what makes
-    //    later incremental inserts idempotent).
-    await this.nt.executeSqlWrite(
-      path,
-      `INSERT OR IGNORE INTO ${KEYS_TABLE}(srcRowid, partition, msgSeq)
+        null,
+      );
+      // 4) Backfill the dedup keys table from what we just indexed (one-time
+      //    full scan of the content we wrote; the keys table is what makes
+      //    later incremental inserts idempotent).
+      await this.nt.executeSqlWrite(
+        path,
+        `INSERT OR IGNORE INTO ${KEYS_TABLE}(srcRowid, partition, msgSeq)
        SELECT DISTINCT srcRowid, partition, msgSeq FROM ${INDEX_TABLE}`,
-      null,
-    );
-    // 5) Reclaim space - the decrypted content table is no longer needed.
-    await this.nt.executeSqlWrite(path, `DROP TABLE IF EXISTS ${this.tableName}`, null);
-    await this.writeMeta(fingerprint);
-    // closeDb checkpoints the WAL; an explicit wal_checkpoint here would need
-    // an exclusive lock while the read connection still holds the WAL.
+        null,
+      );
+      // 5) Reclaim space - the decrypted content table is no longer needed.
+      await this.nt.executeSqlWrite(path, `DROP TABLE IF EXISTS ${this.tableName}`, null);
+      await this.writeMeta(fingerprint);
+      // closeDb checkpoints the WAL; an explicit wal_checkpoint here would need
+      // an exclusive lock while the read connection still holds the WAL.
+      try {
+        this.nt.closeDb(path);
+      } catch {
+        /* ignore */
+      }
+      const check = await this.nt.executeSql(path, `SELECT COUNT(*) FROM ${INDEX_TABLE}`, null);
+      if (Number(check[0]?.[0] ?? 0) === 0) {
+        throw new Error('搜索索引构建后为空');
+      }
+    } catch (error) {
+      // 重建中断或失败时不留半成品明文解密库（否则会白占数十至数百 MiB）。
+      this.cleanupIndexFiles(path);
+      throw error;
+    }
+    // nt_helper 的 executeSqlWrite 包在事务里不能跑 VACUUM，关句柄后用内置 SQLite 回收 DROP 留下的死页。
     try {
       this.nt.closeDb(path);
     } catch {
       /* ignore */
     }
-    const check = await this.nt.executeSql(path, `SELECT COUNT(*) FROM ${INDEX_TABLE}`, null);
-    if (Number(check[0]?.[0] ?? 0) === 0) {
-      throw new Error('搜索索引构建后为空');
+    try {
+      const { DatabaseSync } = createRequire(import.meta.url)(
+        'node:sqlite',
+      ) as typeof import('node:sqlite');
+      const compact = new DatabaseSync(path);
+      try {
+        compact.exec('VACUUM');
+      } finally {
+        compact.close();
+      }
+    } catch {
+      // 源库若携带自定义分词器虚表等导致 VACUUM 失败，不阻断已可用的 trigram 索引。
     }
     // fastDecrypt snapshots the CHECKPOINTED state only — rows still sitting in
     // the source's -wal (plus anything QQ appended during the build) are missed.
