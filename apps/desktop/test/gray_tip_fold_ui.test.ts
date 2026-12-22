@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GrayTipFoldRow } from '../src/renderer/src/components/GrayTipFoldRow';
 import { SystemMessageContent } from '../src/renderer/src/components/MessageProvenance';
+import { ReplyJumpContext } from '../src/renderer/src/state/messageContext';
 import {
   ShowMessageDateContext,
   ShowMessageDeviceContext,
@@ -31,7 +32,11 @@ function makeGroup(expanded = false): GrayTipFoldGroup {
     id: 'fold:s1',
     members,
     memberIds: members.map((m) => m.id),
-    summary: { text: '5 条同步水位占位', count: 5, hasCallout: false },
+    summary: {
+      parts: [{ kind: 'text', text: '5 条同步水位占位' }],
+      text: '5 条同步水位占位',
+      count: 5,
+    },
     expanded,
   };
 }
@@ -176,5 +181,63 @@ describe('GrayTipFoldRow 与 syncPlaceholder 设备图标 DOM 契约', () => {
     // 对照：showDevice=true 时（非 syncPlaceholder）仍正常显示设备图标。
     act(() => root.render(render(true)));
     expect(host.querySelector('.weq-message-device-icon')).not.toBeNull();
+  });
+
+  it('结构化摘要渲染表情、时间跨度与消息链接：点击消息链接不误触展开，多选与长图退化为静态文字', () => {
+    const onExpand = vi.fn();
+    const jumpToMessage = vi.fn();
+    const group: GrayTipFoldGroup = {
+      ...makeGroup(false),
+      summary: {
+        parts: [
+          { kind: 'person', name: '小明', identities: ['u_alice'], isSelf: false },
+          { kind: 'text', text: ' 用 ' },
+          {
+            kind: 'face',
+            key: 'unicode:128077',
+            faceId: 128077,
+            emojiType: 2,
+            unicode: '👍',
+            label: '👍',
+          },
+          { kind: 'text', text: ' 回应了你的' },
+          { kind: 'messageLink', label: '消息', targetSeq: '9007199254740993' },
+        ],
+        text: '小明 用 👍 回应了你的消息（14:00–14:15）',
+        timeSpan: { startMs: 1, endMs: 2, label: '14:00–14:15' },
+        count: 5,
+      },
+    };
+    act(() => {
+      root.render(
+        createElement(
+          ReplyJumpContext.Provider,
+          { value: jumpToMessage },
+          createElement(GrayTipFoldRow, { mode: 'collapsed', group, onExpand }),
+        ),
+      );
+    });
+    expect(host.textContent).toContain('👍');
+    expect(host.textContent).toContain('14:00–14:15');
+    const linkBtn = host.querySelector<HTMLButtonElement>(
+      '.weq-graytip-message-link:not([data-weq-fold-toggle])',
+    )!;
+    expect(linkBtn).not.toBeNull();
+    expect(linkBtn.hasAttribute('data-weq-fold-inner-action')).toBe(true);
+    act(() => {
+      linkBtn.click();
+    });
+    expect(jumpToMessage).toHaveBeenCalledWith({ seq: '9007199254740993' });
+    expect(onExpand).not.toHaveBeenCalled();
+
+    // 长图导出：保留静态表情与时间跨度，去除全部按钮
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldRow, { mode: 'collapsed', group, forImage: true, onExpand }),
+      );
+    });
+    expect(host.textContent).toContain('👍');
+    expect(host.textContent).toContain('14:00–14:15');
+    expect(host.querySelector('button')).toBeNull();
   });
 });

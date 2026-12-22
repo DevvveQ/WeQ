@@ -11,7 +11,7 @@
  */
 
 /** CALL subType：群通话/群课堂结束。见 packages/codec/src/element/types.ts。 */
-const GROUP_VOICE_ENDED = 16;
+export const GROUP_VOICE_ENDED = 16;
 export const GROUP_VIDEO_ENDED = 25;
 export const GROUP_CLASSROOM_ENDED = 29;
 

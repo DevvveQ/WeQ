@@ -27,12 +27,12 @@ describe('ReactionEventStore 与时间线归并', () => {
     const store = new ReactionEventStore(path);
 
     expect(store.listInRange('70001', 0, 2_000_000_000)).toEqual([]);
-    expect(store.latestAddedTimes('70001', 100, '76').size).toBe(0);
+    expect(store.latestAddedTimes('70001', '100', '76').size).toBe(0);
     expect(existsSync(path)).toBe(false);
 
     const first = store.record({
       groupCode: '70001',
-      targetSeq: 100,
+      targetSeq: '100',
       emojiCode: '76',
       operatorUid: 'u_alice',
       added: true,
@@ -43,7 +43,7 @@ describe('ReactionEventStore 与时间线归并', () => {
     });
     expect(first).toMatchObject({
       groupCode: '70001',
-      targetSeq: 100,
+      targetSeq: '100',
       emojiCode: '76',
       operatorUid: 'u_alice',
       added: true,
@@ -54,7 +54,7 @@ describe('ReactionEventStore 与时间线归并', () => {
     expect(
       store.record({
         groupCode: '70001',
-        targetSeq: 100,
+        targetSeq: '100',
         emojiCode: '76',
         operatorUid: 'u_alice',
         added: true,
@@ -68,7 +68,7 @@ describe('ReactionEventStore 与时间线归并', () => {
     // 取消回应 + 另一人回应非本人消息
     store.record({
       groupCode: '70001',
-      targetSeq: 100,
+      targetSeq: '100',
       emojiCode: '76',
       operatorUid: 'u_alice',
       added: false,
@@ -79,7 +79,7 @@ describe('ReactionEventStore 与时间线归并', () => {
     });
     store.record({
       groupCode: '70001',
-      targetSeq: 101,
+      targetSeq: '101',
       emojiCode: '128516',
       operatorUid: 'u_bob',
       added: true,
@@ -89,10 +89,27 @@ describe('ReactionEventStore 与时间线归并', () => {
       targetIsSelf: false,
     });
 
-    expect(store.listInRange('70001', 1700000000, 1700000200, false)).toHaveLength(3);
-    expect(store.listInRange('70001', 1700000000, 1700000200, true)).toHaveLength(2);
+    // 超过 Number.MAX_SAFE_INTEGER 的大序号无损存取
+    const bigSeq = store.record({
+      groupCode: '70001',
+      targetSeq: '9007199254740993',
+      emojiCode: '128077',
+      operatorUid: 'u_bob',
+      added: true,
+      eventTime: 1700000160,
+      targetSenderUid: 'u_self',
+      targetSenderUin: '10001',
+      targetIsSelf: true,
+    });
+    expect(bigSeq?.targetSeq).toBe('9007199254740993');
+
+    expect(store.listInRange('70001', 1700000000, 1700000200, false)).toHaveLength(4);
+    expect(store.listInRange('70001', 1700000000, 1700000200, true)).toHaveLength(3);
+    expect(store.listInRange('70001', 1700000155, 1700000200, true)[0]?.targetSeq).toBe(
+      '9007199254740993',
+    );
     // latestAddedTimes 只取 added=1 的精确时间
-    expect(store.latestAddedTimes('70001', 100, '76').get('u_alice')).toBe(1700000100);
+    expect(store.latestAddedTimes('70001', '100', '76').get('u_alice')).toBe(1700000100);
     store.dispose();
   });
 
@@ -130,7 +147,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         {
           id: 1,
           groupCode: '70001',
-          targetSeq: 1,
+          targetSeq: '1',
           emojiCode: '76',
           operatorUid: 'u_b',
           added: true,
@@ -144,7 +161,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         {
           id: 2,
           groupCode: '70001',
-          targetSeq: 2,
+          targetSeq: '2',
           emojiCode: '128516',
           operatorUid: 'u_c',
           added: true,
@@ -207,7 +224,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         {
           id: 11,
           groupCode: '70001',
-          targetSeq: 74512,
+          targetSeq: '74512',
           emojiCode: '297',
           operatorUid: 'u_bob',
           added: true,
@@ -219,7 +236,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         {
           id: 12,
           groupCode: '70001',
-          targetSeq: 74512,
+          targetSeq: '74512',
           emojiCode: '297',
           operatorUid: 'u_charlie',
           added: true,
@@ -242,7 +259,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         {
           id: 12,
           groupCode: '70001',
-          targetSeq: 74512,
+          targetSeq: '74512',
           emojiCode: '297',
           operatorUid: 'u_charlie',
           added: true,
@@ -254,7 +271,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         {
           id: 13,
           groupCode: '70001',
-          targetSeq: 74512,
+          targetSeq: '74512',
           emojiCode: '297',
           operatorUid: 'u_dave',
           added: true,
@@ -266,7 +283,7 @@ describe('ReactionEventStore 与时间线归并', () => {
         {
           id: 14,
           groupCode: '70001',
-          targetSeq: 74512,
+          targetSeq: '74512',
           emojiCode: '297',
           operatorUid: 'u_charlie',
           added: false,
@@ -283,6 +300,133 @@ describe('ReactionEventStore 与时间线归并', () => {
       'reaction-event:13',
       'reaction-event:14',
     ]);
+
+    // 单条 XML 含多个 <face> 时按槽位 1 对 1 消费，不吞掉额外事件
+    const multiFaceXmlTip: Message = {
+      id: 'native-multi',
+      msgId: '9003',
+      conversationId: '70001',
+      senderId: 'system',
+      body: '',
+      createdAt: new Date(1700000300 * 1000).toISOString(),
+      qqElements: [
+        {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip align="center"><qq uin="u_charlie" nm="群友丙"/><nor txt="回应了你的"/><url jp="" msgseq="9007199254740993" txt="消息:"/><face type="1" id="14"/><face type="1" id="76"/></gtip>',
+          },
+        },
+      ],
+    };
+    const multiDeduped = mergeReactionEventsIntoTimeline(
+      [multiFaceXmlTip],
+      [
+        {
+          id: 21,
+          groupCode: '70001',
+          targetSeq: '9007199254740993',
+          emojiCode: '14',
+          emojiType: 1,
+          operatorUid: 'u_charlie',
+          added: true,
+          eventTime: 1700000300,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+        {
+          id: 22,
+          groupCode: '70001',
+          targetSeq: '9007199254740993',
+          emojiCode: '76',
+          emojiType: 1,
+          operatorUid: 'u_charlie',
+          added: true,
+          eventTime: 1700000301,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+        {
+          id: 23,
+          groupCode: '70001',
+          targetSeq: '9007199254740993',
+          emojiCode: '76',
+          emojiType: 1,
+          operatorUid: 'u_charlie',
+          added: true,
+          eventTime: 1700000302,
+          targetSenderUid: 'u_self',
+          targetSenderUin: '10001',
+          targetIsSelf: true,
+        },
+      ],
+      '70001',
+    );
+    expect(multiDeduped.map((m) => m.id)).toEqual(['native-multi', 'reaction-event:23']);
+
+    // 原生灰条“回应了”之后的被回应者 <qq> 不得被当成操作人误消事件；同时支持 <face> 与 Unicode 并存
+    const mixedTargetAndUnicode: Message = {
+      id: 'native-actor-target',
+      msgId: '9004',
+      conversationId: '70001',
+      senderId: 'system',
+      body: '',
+      createdAt: new Date(1700000400 * 1000).toISOString(),
+      qqElements: [
+        {
+          type: 'grayTipXml',
+          data: {
+            grayTipXmlContent:
+              '<gtip align="center"><qq uin="u_alice" nm="甲"/><nor txt="回应了"/><qq uin="u_bob" nm="乙"/><nor txt="的"/><url jp="" msgseq="800" txt="消息"/><face type="1" id="76"/><nor txt="👍"/></gtip>',
+          },
+        },
+      ],
+    };
+    const mixedDeduped = mergeReactionEventsIntoTimeline(
+      [mixedTargetAndUnicode],
+      [
+        {
+          id: 31,
+          groupCode: '70001',
+          targetSeq: '800',
+          emojiCode: '76',
+          operatorUid: 'u_bob', // 被回应者本人回应同消息不得误消甲的槽位
+          added: true,
+          eventTime: 1700000400,
+          targetSenderUid: 'u_bob',
+          targetSenderUin: '10002',
+          targetIsSelf: false,
+        },
+        {
+          id: 32,
+          groupCode: '70001',
+          targetSeq: '800',
+          emojiCode: '76',
+          operatorUid: 'u_alice',
+          added: true,
+          eventTime: 1700000401,
+          targetSenderUid: 'u_bob',
+          targetSenderUin: '10002',
+          targetIsSelf: false,
+        },
+        {
+          id: 33,
+          groupCode: '70001',
+          targetSeq: '800',
+          emojiCode: '128077', // 👍 与 <face id="76"> 并存时也能独立去重
+          operatorUid: 'u_alice',
+          added: true,
+          eventTime: 1700000402,
+          targetSenderUid: 'u_bob',
+          targetSenderUin: '10002',
+          targetIsSelf: false,
+        },
+      ],
+      '70001',
+    );
+    expect(mixedDeduped.map((m) => m.id)).toEqual(['native-actor-target', 'reaction-event:31']);
   });
 
   it('消息详情正确识别群同步水位占位标记及 40002 纳秒事件时间', () => {

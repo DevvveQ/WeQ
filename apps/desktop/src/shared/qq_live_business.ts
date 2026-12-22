@@ -24,8 +24,9 @@ export type QqLiveBusinessEvent =
       kind: 'group-reaction';
       id: number;
       groupCode: string;
-      targetSeq: number;
+      targetSeq: string;
       emojiCode: string;
+      emojiType?: number;
       operatorUid: string;
       added: boolean;
       eventTime: number;

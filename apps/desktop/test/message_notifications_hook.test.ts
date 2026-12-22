@@ -1517,7 +1517,7 @@ it.each([true, false])(
         notifyReaction({
           id: 1,
           groupCode: '10003',
-          targetSeq: 88,
+          targetSeq: '88',
           emojiCode: '128077',
           operatorUid: 'u_peer',
           added: false,
@@ -1529,7 +1529,7 @@ it.each([true, false])(
         notifyReaction({
           id: 2,
           groupCode: '10003',
-          targetSeq: 89,
+          targetSeq: '89',
           emojiCode: '128077',
           operatorUid: 'u_peer',
           added: true,
@@ -1541,7 +1541,7 @@ it.each([true, false])(
         notifyReaction({
           id: 3,
           groupCode: '10003',
-          targetSeq: 90,
+          targetSeq: '90',
           emojiCode: '128077',
           operatorUid: 'self',
           added: true,
@@ -1558,7 +1558,7 @@ it.each([true, false])(
         notifyReaction({
           id: 4,
           groupCode: '10003',
-          targetSeq: 91,
+          targetSeq: '91',
           emojiCode: '128077',
           operatorUid: 'u_peer',
           added: true,

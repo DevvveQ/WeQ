@@ -1,8 +1,10 @@
 import { useContext, useMemo } from 'react';
 import type { Conversation, Message, User } from '../im-template/template/types';
 import { DOMParser, type Node } from '@xmldom/xmldom';
+import littleIconUrl from '@resources/img/little_icon.png';
 import { FaceEmoji } from './FaceEmoji';
 import { GrayTipPerson } from './GrayTipPerson';
+import { normalizePositiveSeq, resolveTipImgRef } from './grayTipImg.shared';
 import {
   createGrayTipNameResolver,
   createGrayTipPersonKey,
@@ -22,6 +24,10 @@ interface GrayTipXmlMessageProps {
   message?: Message;
   user?: User;
 }
+
+const LOCAL_TIP_ICONS: Record<string, string> = {
+  'qqwallet_custom_tips_icon.png': littleIconUrl,
+};
 
 function getNodeValue(node: Node, attribute: string): string {
   const attributes = (
@@ -61,6 +67,7 @@ export function GrayTipXmlMessage({
 
     const personKey = createGrayTipPersonKey();
     const messageLinks = new Map<string, number>();
+    const imgOccurrences = new Map<string, number>();
     const nodes = Array.from(gtip.childNodes).map((node, index) => {
       if (node.nodeName === 'qq') {
         const uin = getNodeValue(node, 'uin');
@@ -83,9 +90,9 @@ export function GrayTipXmlMessage({
         return <span key={index}>{getNodeValue(node, 'txt') || getNodeText(node)}</span>;
       }
       if (node.nodeName === 'url') {
-        const seq = getNodeValue(node, 'msgseq');
+        const seq = normalizePositiveSeq(getNodeValue(node, 'msgseq'));
         const text = getNodeValue(node, 'txt') || getNodeText(node);
-        if (/^\d+$/.test(seq) && BigInt(seq) > 0n) {
+        if (seq) {
           const occurrence = messageLinks.get(seq) ?? 0;
           messageLinks.set(seq, occurrence + 1);
           return (
@@ -112,13 +119,29 @@ export function GrayTipXmlMessage({
       }
       if (node.nodeName === 'face') {
         const faceId = Number(getNodeValue(node, 'id'));
+        const rawType = getNodeValue(node, 'type').trim();
+        const emojiType = /^[1-9]\d*$/.test(rawType) ? Number(rawType) : undefined;
         return (
           <FaceEmoji
             // biome-ignore lint/suspicious/noArrayIndexKey: 列表按位置渲染,无稳定唯一键
             key={index}
-            element={{ faceId }}
+            element={{ faceId, ...(emojiType !== undefined ? { emojiType } : {}) }}
             size="1.2em"
             className="inline-block align-middle mx-0.5"
+          />
+        );
+      }
+      if (node.nodeName === 'img') {
+        const img = resolveTipImgRef(getNodeValue(node, 'src'), LOCAL_TIP_ICONS);
+        if (!img) return null;
+        const occurrence = imgOccurrences.get(img.src) ?? 0;
+        imgOccurrences.set(img.src, occurrence + 1);
+        return (
+          <img
+            key={`img-${img.src}-${occurrence}`}
+            src={img.src}
+            alt={getNodeValue(node, 'alt') || ''}
+            className="inline-block h-[1em] mx-1 align-middle"
           />
         );
       }

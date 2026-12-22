@@ -8,7 +8,7 @@ const requireHere = createRequire(import.meta.url);
 
 export interface ReactionEventInput {
   groupCode: string;
-  targetSeq: number;
+  targetSeq: string;
   emojiCode: string;
   operatorUid: string;
   added: boolean;
@@ -16,6 +16,19 @@ export interface ReactionEventInput {
   targetSenderUid?: string;
   targetSenderUin?: string;
   targetIsSelf?: boolean;
+}
+
+const MAX_SQLITE_INT64 = 9223372036854775807n;
+
+function normalizeTargetSeq(raw: string): string | null {
+  const text = raw.trim();
+  if (!/^[1-9]\d*$/.test(text)) return null;
+  try {
+    const value = BigInt(text);
+    return value > 0n && value <= MAX_SQLITE_INT64 ? text : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -70,10 +83,10 @@ export class ReactionEventStore {
 
   /** 记录一条实时表情回应；重复推送按唯一键幂等忽略并返回 null。 */
   record(input: ReactionEventInput): ReactionEventWire | null {
+    const targetSeq = normalizeTargetSeq(input.targetSeq);
     if (
       !input.groupCode ||
-      !Number.isSafeInteger(input.targetSeq) ||
-      input.targetSeq <= 0 ||
+      !targetSeq ||
       !input.emojiCode ||
       !Number.isSafeInteger(input.eventTime) ||
       input.eventTime <= 0
@@ -94,7 +107,7 @@ export class ReactionEventStore {
       )
       .run(
         input.groupCode,
-        input.targetSeq,
+        targetSeq,
         input.emojiCode,
         operatorUid,
         input.added ? 1 : 0,
@@ -107,7 +120,7 @@ export class ReactionEventStore {
     return {
       id: Number(result.lastInsertRowid),
       groupCode: input.groupCode,
-      targetSeq: input.targetSeq,
+      targetSeq,
       emojiCode: input.emojiCode,
       operatorUid,
       added: input.added,
@@ -130,13 +143,13 @@ export class ReactionEventStore {
     const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)));
     const db = this.open();
     const sql = onlySelf
-      ? `SELECT id, group_code, target_seq, emoji_code, operator_uid, added, event_time,
+      ? `SELECT id, group_code, CAST(target_seq AS TEXT) AS target_seq, emoji_code, operator_uid, added, event_time,
                 target_sender_uid, target_sender_uin, target_is_self
          FROM reaction_events
          WHERE group_code = ? AND target_is_self = 1 AND event_time >= ? AND event_time <= ?
          ORDER BY event_time ASC, id ASC
          LIMIT ?`
-      : `SELECT id, group_code, target_seq, emoji_code, operator_uid, added, event_time,
+      : `SELECT id, group_code, CAST(target_seq AS TEXT) AS target_seq, emoji_code, operator_uid, added, event_time,
                 target_sender_uid, target_sender_uin, target_is_self
          FROM reaction_events
          WHERE group_code = ? AND event_time >= ? AND event_time <= ?
@@ -145,7 +158,7 @@ export class ReactionEventStore {
     const rows = db.prepare(sql).all(groupCode, minTime, maxTime, safeLimit) as Array<{
       id: number;
       group_code: string;
-      target_seq: number;
+      target_seq: string;
       emoji_code: string;
       operator_uid: string;
       added: number;
@@ -157,7 +170,7 @@ export class ReactionEventStore {
     return rows.map((row) => ({
       id: Number(row.id),
       groupCode: String(row.group_code),
-      targetSeq: Number(row.target_seq),
+      targetSeq: String(row.target_seq),
       emojiCode: String(row.emoji_code),
       operatorUid: String(row.operator_uid),
       added: Number(row.added) === 1,
@@ -172,9 +185,10 @@ export class ReactionEventStore {
    * 查某条消息上某个表情的已知操作人最近一次「贴上」时间（Unix 秒）。
    * 仅返回实时推送记录的精确时间，不用 40002 空壳推断。
    */
-  latestAddedTimes(groupCode: string, targetSeq: number, emojiCode: string): Map<string, number> {
+  latestAddedTimes(groupCode: string, targetSeq: string, emojiCode: string): Map<string, number> {
     const out = new Map<string, number>();
-    if (!groupCode || targetSeq <= 0 || !emojiCode || !this.hasStore()) return out;
+    const safeSeq = normalizeTargetSeq(targetSeq);
+    if (!groupCode || !safeSeq || !emojiCode || !this.hasStore()) return out;
     const rows = this.open()
       .prepare(
         `SELECT operator_uid, MAX(event_time) AS latest_time
@@ -182,7 +196,7 @@ export class ReactionEventStore {
          WHERE group_code = ? AND target_seq = ? AND emoji_code = ? AND added = 1 AND operator_uid != ''
          GROUP BY operator_uid`,
       )
-      .all(groupCode, targetSeq, emojiCode) as Array<{
+      .all(groupCode, safeSeq, emojiCode) as Array<{
       operator_uid: string;
       latest_time: number;
     }>;

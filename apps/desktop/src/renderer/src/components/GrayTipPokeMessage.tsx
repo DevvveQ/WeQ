@@ -10,6 +10,7 @@ import {
   GrayTipNamesContext,
 } from '../lib/grayTipProfile';
 import littleIconUrl from '@resources/img/little_icon.png';
+import { resolveTipImgRef } from './grayTipImg.shared';
 
 interface GrayTipPokeMessageProps {
   element: {
@@ -121,11 +122,7 @@ const LOCAL_TIP_ICONS: Record<string, string> = {
 };
 
 function resolveTipImgSrc(src: string): string | null {
-  if (!src) return null;
-  if (/^http:\/\/tianquan\.gtimg\.cn\/nudgeaction\/item\/\d+\/expression\.jpg(?:[?#]|$)/i.test(src))
-    return `https:${src.slice('http:'.length)}`;
-  if (/^(https?:|data:|file:|asset:)/i.test(src)) return src;
-  return LOCAL_TIP_ICONS[src] ?? null;
+  return resolveTipImgRef(src, LOCAL_TIP_ICONS)?.src ?? null;
 }
 
 export function GrayTipPokeMessage({

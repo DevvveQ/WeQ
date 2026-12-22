@@ -11,7 +11,11 @@
  */
 
 import { Phone, Radio, Video } from 'lucide-react';
-import { GROUP_VIDEO_ENDED, GROUP_CLASSROOM_ENDED } from './GroupCallEndedMessage.shared';
+import {
+  GROUP_VOICE_ENDED,
+  GROUP_VIDEO_ENDED,
+  GROUP_CLASSROOM_ENDED,
+} from './GroupCallEndedMessage.shared';
 
 interface GroupCallEndedMessageProps {
   element: {
@@ -28,11 +32,13 @@ export function GroupCallEndedMessage({ element }: GroupCallEndedMessageProps) {
   const st = Number(subType);
   const Icon = st === GROUP_VIDEO_ENDED ? Video : st === GROUP_CLASSROOM_ENDED ? Radio : Phone;
   const fallback =
-    st === GROUP_VIDEO_ENDED
-      ? '视频通话已结束'
-      : st === GROUP_CLASSROOM_ENDED
-        ? '群课堂已结束'
-        : '语音通话已结束';
+    st === GROUP_VOICE_ENDED
+      ? '语音通话已结束'
+      : st === GROUP_VIDEO_ENDED
+        ? '视频通话已结束'
+        : st === GROUP_CLASSROOM_ENDED
+          ? '群课堂已结束'
+          : '群活动已结束';
 
   // QQ 自己写好的文案，拿不到就用 fallback。
   const summary = Array.isArray(callSummary)

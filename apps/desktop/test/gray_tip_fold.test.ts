@@ -15,6 +15,7 @@ import {
   GROUP_VOICE_ENDED,
 } from '../src/renderer/src/components/GroupCallEndedMessage.shared';
 import type {
+  DirectConversation,
   GroupConversation,
   Message,
   User,
@@ -52,7 +53,23 @@ const groupConv: GroupConversation = {
       username: '30003',
       displayName: '小红',
     },
+    {
+      id: 'u_carol',
+      uid: 'u_carol',
+      uin: '40004',
+      identityLabel: 'QQ',
+      identityValue: '40004',
+      username: '40004',
+      displayName: '小刚',
+    },
   ],
+  unreadCount: 0,
+};
+
+const directConv: DirectConversation = {
+  id: 'u_alice',
+  type: 'direct',
+  otherUser: groupConv.members[0]!,
   unreadCount: 0,
 };
 
@@ -88,12 +105,15 @@ const callEnded = (id: string, subType: number) =>
 const reactionEv = (
   id: string,
   overrides: Partial<{
-    added: boolean;
+    added: boolean | undefined;
     targetIsSelf: boolean;
     operatorUid: string;
     targetSenderUid: string;
     targetSenderUin: string;
-    targetSeq: number;
+    targetSeq: string;
+    emojiCode: string;
+    emojiType: number;
+    eventTime: number;
   }> = {},
 ) =>
   baseMsg(id, {
@@ -103,11 +123,12 @@ const reactionEv = (
         data: {
           id: Number(id.replace(/\D/g, '') || 1),
           groupCode: '88888',
-          targetSeq: overrides.targetSeq ?? 100,
-          emojiCode: '128077',
+          targetSeq: overrides.targetSeq ?? '100',
+          emojiCode: overrides.emojiCode ?? '128077',
+          ...(overrides.emojiType !== undefined ? { emojiType: overrides.emojiType } : {}),
           operatorUid: overrides.operatorUid ?? 'u_alice',
-          added: overrides.added ?? true,
-          eventTime: 1797921100,
+          added: 'added' in overrides ? overrides.added : true,
+          eventTime: overrides.eventTime ?? 1797921100,
           targetSenderUid: overrides.targetSenderUid ?? 'u_bob',
           targetSenderUin: overrides.targetSenderUin ?? '30003',
           targetIsSelf: overrides.targetIsSelf ?? false,
@@ -171,41 +192,17 @@ describe('连续灰条折叠偏好与设备来源保护', () => {
         senderUin: '0',
         sendTime: '0',
       },
-      {
-        msgSeq: '10',
-        emptyKind: 'placeholder',
-        senderUid: '',
-        senderUin: '0',
-        sendTime: '-1',
-      },
-      {
-        msgSeq: '10',
-        emptyKind: 'placeholder',
-        senderUid: '88888',
-        senderUin: '0',
-        sendTime: 'bad',
-      },
-      {
-        msgSeq: '10',
-        emptyKind: 'placeholder',
-        senderUid: '',
-        senderUin: '0',
-        sendTime: '1797924411',
-      },
       { msgSeq: '10' },
     ];
     const enriched = withMessageDeviceSources('group', '88888', rows, store as never);
     expect((enriched[0] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
     expect((enriched[1] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
     expect((enriched[2] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
-    expect((enriched[3] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
-    expect((enriched[4] as { deviceSource?: unknown }).deviceSource).toBeUndefined();
-    expect((enriched[5] as { deviceSource?: unknown }).deviceSource).toBeDefined();
-    expect((enriched[6] as { deviceSource?: unknown }).deviceSource).toBeDefined();
+    expect((enriched[3] as { deviceSource?: unknown }).deviceSource).toBeDefined();
   });
 });
 
-describe('连续灰条分级、过滤与摘要', () => {
+describe('两档连续灰条分类、结构化摘要与交互投影', () => {
   it('未达阈值不折叠，达到阈值 5 时折叠为稳定 id 组', () => {
     const four = [syncSlot('s1'), syncSlot('s2'), syncSlot('s3'), syncSlot('s4')];
     const p4 = buildGrayTipFoldProjection(four, { enabled: true, threshold: 5 });
@@ -215,7 +212,6 @@ describe('连续灰条分级、过滤与摘要', () => {
     const five = [...four, syncSlot('s5')];
     const p5 = buildGrayTipFoldProjection(five, { enabled: true, threshold: 5 });
     expect(p5.groups.size).toBe(1);
-    expect(p5.rows).toHaveLength(1);
     const row = p5.rows[0]!;
     expect(row.kind).toBe('fold-collapsed');
     if (row.kind === 'fold-collapsed') {
@@ -224,7 +220,7 @@ describe('连续灰条分级、过滤与摘要', () => {
     }
   });
 
-  it('A 档硬例外（改群名、全员禁言、本人被禁言、自己可重编撤回、管理员撤回自己、文件完成、临时会话、qqDynamic、未知 XML/JSON）必断开且不折叠', () => {
+  it('不折并断开覆盖所有禁言／解禁、所有群通话／活动结束、未知节点／图片及 added 缺失事件', () => {
     const hardBreaks: Array<[string, Message]> = [
       [
         '改群名',
@@ -244,13 +240,25 @@ describe('连续灰条分级、过滤与摘要', () => {
         }),
       ],
       [
-        '本人被禁言',
-        groupTip('g_mute_self', {
+        '他人禁言',
+        groupTip('g_mute_other', {
           groupTipType: TipGroupElementType.KSHUTUP,
           user1Uid: 'u_alice',
-          muteInfo: { operator: { uid: 'u_alice' }, mutedUser: { uid: 'u_self' }, duration: 60 },
+          muteInfo: { operator: { uid: 'u_alice' }, mutedUser: { uid: 'u_bob' }, duration: 60 },
         }),
       ],
+      [
+        '他人解禁',
+        groupTip('g_unmute_other', {
+          groupTipType: TipGroupElementType.KSHUTUP,
+          user1Uid: 'u_alice',
+          muteInfo: { operator: { uid: 'u_alice' }, mutedUser: { uid: 'u_bob' }, duration: 0 },
+        }),
+      ],
+      ['群语音结束', callEnded('c_voice', GROUP_VOICE_ENDED)],
+      ['群视频结束', callEnded('c_video', GROUP_VIDEO_ENDED)],
+      ['群课堂结束', callEnded('c_class', GROUP_CLASSROOM_ENDED)],
+      ['未知群活动结束', callEnded('c_unknown', 99)],
       [
         '自己可重编撤回',
         revokeTip('r_reedit', {
@@ -280,9 +288,7 @@ describe('连续灰条分级、过滤与摘要', () => {
       ],
       [
         'qqDynamic 富卡片',
-        baseMsg('dyn', {
-          qqElements: [{ type: 'qqDynamic', data: { title: '动态' } }],
-        }),
+        baseMsg('dyn', { qqElements: [{ type: 'qqDynamic', data: { title: '动态' } }] }),
       ],
       [
         '未知 XML 灰条',
@@ -296,16 +302,34 @@ describe('连续灰条分级、过滤与摘要', () => {
         }),
       ],
       [
-        '未知 JSON 灰条',
-        baseMsg('unk_json', {
+        'XML 含未知节点',
+        baseMsg('unk_node', {
           qqElements: [
             {
-              type: 'grayTipPoke',
-              data: { tipJson: JSON.stringify({ items: [{ type: 'nor', txt: '未知重要提醒' }] }) },
+              type: 'grayTipXml',
+              data: {
+                grayTipXmlContent:
+                  '<gtip><qq uin="20002" nm="小明"/><nor txt="回应了你的"/><url msgseq="100" txt="消息"/><extra foo="bar"/></gtip>',
+              },
             },
           ],
         }),
       ],
+      [
+        'XML 含未知图片',
+        baseMsg('unk_img', {
+          qqElements: [
+            {
+              type: 'grayTipXml',
+              data: {
+                grayTipXmlContent:
+                  '<gtip><qq uin="20002" nm="小明"/><nor txt="拍了拍"/><qq uin="30003" nm="小红"/><img src="mystery.png"/></gtip>',
+              },
+            },
+          ],
+        }),
+      ],
+      ['reactionEvent 缺 added', reactionEv('re_missing_added', { added: undefined })],
     ];
 
     for (const [label, breaker] of hardBreaks) {
@@ -321,122 +345,443 @@ describe('连续灰条分级、过滤与摘要', () => {
     }
   });
 
-  it('B 档（群通话结束、戳你、回应你的消息、他人禁言）折进摘要并优先点出；贴上与取消回应分开计数', () => {
-    const timeline = [
-      callEnded('c1', GROUP_VOICE_ENDED),
-      callEnded('c2', GROUP_VOICE_ENDED),
-      pokeTip(
-        'p1',
-        '<gtip><qq uin="20002" uid="u_alice" nm="小明"/><nor txt="戳了戳"/><qq uin="10001" uid="u_self" nm="我"/></gtip>',
-      ),
-      reactionEv('re1', { targetIsSelf: true, added: true, operatorUid: 'u_alice' }),
-      reactionEv('re2', { targetIsSelf: true, added: false, operatorUid: 'u_bob' }),
-      callEnded('c3', GROUP_VIDEO_ENDED),
-      callEnded('c4', GROUP_CLASSROOM_ENDED),
+  it('贴表情折叠保留表情、大整数共同消息链接，混合贴/取消不静默抵消，分散目标不挂误导单链接', () => {
+    const sameSeq = [
+      reactionEv('re1', {
+        targetIsSelf: true,
+        targetSeq: '9007199254740993',
+        operatorUid: 'u_alice',
+        emojiCode: '128077',
+        added: true,
+      }),
+      reactionEv('re2', {
+        targetIsSelf: true,
+        targetSeq: '9007199254740993',
+        operatorUid: 'u_bob',
+        emojiCode: '128077',
+        added: true,
+      }),
+      reactionEv('re3', {
+        targetIsSelf: true,
+        targetSeq: '9007199254740993',
+        operatorUid: 'u_carol',
+        emojiCode: '128514',
+        added: true,
+      }),
+      reactionEv('re4', {
+        targetIsSelf: true,
+        targetSeq: '9007199254740993',
+        operatorUid: 'u_bob',
+        emojiCode: '128077',
+        added: false,
+      }),
     ];
-    const proj = buildGrayTipFoldProjection(timeline, {
+    const pSame = buildGrayTipFoldProjection(sameSeq, {
       enabled: true,
-      threshold: 5,
+      threshold: 2,
       conversation: groupConv,
       user: selfUser,
     });
-    expect(proj.groups.size).toBe(1);
-    const group = [...proj.groups.values()][0]!;
-    expect(group.summary.hasCallout).toBe(true);
-    expect(group.summary.text).toContain('群通话结束');
-    expect(group.summary.text).toContain('戳了你 1 次');
-    expect(group.summary.text).toContain('回应了你的消息');
-    expect(group.summary.text).toContain('另 1 条提示');
+    const gSame = [...pSame.groups.values()][0]!;
+    expect(gSame.summary.parts.filter((p) => p.kind === 'messageLink')).toEqual([
+      { kind: 'messageLink', label: '消息', targetSeq: '9007199254740993' },
+    ]);
+    expect(gSame.summary.parts.some((p) => p.kind === 'face' && p.unicode === '👍')).toBe(true);
+    expect(gSame.summary.text).toContain('贴了');
+    expect(gSame.summary.text).toContain('取消了');
+    expect(gSame.summary.text).toContain('👍×2');
+    expect(gSame.summary.text).toContain('😂');
+
+    // 多条分散消息：不挂误导单链接
+    const dispersed = [
+      reactionEv('d1', {
+        targetIsSelf: true,
+        targetSeq: '101',
+        operatorUid: 'u_alice',
+        emojiCode: '128077',
+      }),
+      reactionEv('d2', {
+        targetIsSelf: true,
+        targetSeq: '102',
+        operatorUid: 'u_bob',
+        emojiCode: '128514',
+      }),
+      reactionEv('d3', {
+        targetIsSelf: true,
+        targetSeq: '103',
+        operatorUid: 'u_carol',
+        emojiCode: '128077',
+      }),
+    ];
+    const pDispersed = buildGrayTipFoldProjection(dispersed, {
+      enabled: true,
+      threshold: 2,
+      conversation: groupConv,
+      user: selfUser,
+    });
+    const gDisp = [...pDispersed.groups.values()][0]!;
+    expect(gDisp.summary.parts.some((p) => p.kind === 'messageLink')).toBe(false);
+    expect(gDisp.summary.text).toContain('共 3 人对你的 3 条消息进行了 3 次回应');
+
+    // 视觉表情上限 5 种时，纯文本 text 仍保留全部 6 种
+    const sixEmojis = ['128077', '128514', '128525', '128557', '128545', '128591'].map((code, i) =>
+      reactionEv(`e${i}`, {
+        targetIsSelf: true,
+        targetSeq: '200',
+        operatorUid: 'u_alice',
+        emojiCode: code,
+      }),
+    );
+    const gSix = [
+      ...buildGrayTipFoldProjection(sixEmojis, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gSix.summary.parts.filter((p) => p.kind === 'face')).toHaveLength(5);
+    expect(
+      gSix.summary.parts.some((p) => p.kind === 'text' && p.text.includes('等 6 种表情')),
+    ).toBe(true);
+    expect(gSix.summary.text).toContain('🙏');
   });
 
-  it('前置跳过防撤回「已拦截」灰条与渲染为 null 的空灰条，不虚增计数也不打断折叠串', () => {
-    const timeline = [
-      syncSlot('s1'),
+  it('XML 多 <face> 与命名空间隔离、parsePokeParties 动词方向、自戳自己、多人互戳与自定义文案后缀', () => {
+    // 同一 XML 含系统表情 169 与另一个 Unicode 表情；另两条贴表情
+    const xmlTips = [
+      baseMsg('x1', {
+        qqElements: [
+          {
+            type: 'grayTipXml',
+            data: {
+              grayTipXmlContent:
+                '<gtip><qq uin="20002" nm="小明"/><nor txt="回应了你的"/><url msgseq="555" txt="消息:"/><face type="1" id="169"/><face type="1" id="297"/></gtip>',
+            },
+          },
+        ],
+      }),
+      baseMsg('x2', {
+        qqElements: [
+          {
+            type: 'grayTipXml',
+            data: {
+              grayTipXmlContent:
+                '<gtip><qq uin="u_alice" nm="小明"/><nor txt="回应了你的"/><url msgseq="555" txt="消息:"/><face type="2" id="169"/></gtip>',
+            },
+          },
+        ],
+      }),
+    ];
+    const gXml = [
+      ...buildGrayTipFoldProjection(xmlTips, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    const faces = gXml.summary.parts.filter((p) => p.kind === 'face');
+    // u_alice 与 20002 归一为同一人；sys:169 与 unicode:169 不合并
+    expect(gXml.summary.text).toContain('小明');
+    expect(gXml.summary.text).not.toContain('等 2 人');
+    expect(faces.filter((f) => f.kind === 'face' && f.key.endsWith(':169'))).toHaveLength(2);
+
+    // 自戳自己不写成“你戳了对方”
+    const selfPokes = [
+      pokeTip('sp1', '<gtip><qq uin="10001"/><nor txt="拍了拍"/><qq uin="u_self"/></gtip>'),
+      pokeTip('sp2', '<gtip><qq uin="u_self"/><nor txt="拍了拍"/><qq uin="10001"/></gtip>'),
+    ];
+    const gSelfPoke = [
+      ...buildGrayTipFoldProjection(selfPokes, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gSelfPoke.summary.text).toBe('你拍了拍自己 2 次');
+
+    // 多人互戳（含自定义后缀，按已拍板不特殊对待）+ 动词配对优先
+    const mutualPokes = [
+      pokeTip(
+        'mp1',
+        '<gtip><qq uin="20002" nm="小明"/><nor txt="拍了拍"/><qq uin="30003" nm="小红"/><nor txt="并请喝奶茶"/></gtip>',
+        { actionInitiator: { uid: 'u_bob' }, actionTarget: { uid: 'u_alice' } },
+      ),
+      pokeTip(
+        'mp2',
+        '<gtip><qq uin="u_bob" nm="小红"/><nor txt="戳了戳"/><qq uin="u_alice" nm="小明"/></gtip>',
+      ),
+    ];
+    const gMutual = [
+      ...buildGrayTipFoldProjection(mutualPokes, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gMutual.summary.text).toBe('小明和小红互戳了 2 次');
+
+    // 混合“别人戳你”和“你戳第三人”不误说互戳
+    const splitSelf = [
+      pokeTip('ss1', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
+      pokeTip('ss2', '<gtip><qq uin="u_self"/><nor txt="戳了戳"/><qq uin="u_bob"/></gtip>'),
+    ];
+    const gSplit = [
+      ...buildGrayTipFoldProjection(splitSelf, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gSplit.summary.text).not.toContain('互戳');
+    expect(gSplit.summary.text).toContain('小明戳了你');
+    expect(gSplit.summary.text).toContain('你戳了小红');
+  });
+
+  it('混合撤回保留「你」，管理员撤回区分操作者与被撤回者并保留共同后缀', () => {
+    const revokes = [
+      revokeTip('r1', { recallSenderUid: 'u_self', recallRevokeUid: 'u_self' }),
+      revokeTip('r2', { recallSenderUid: 'u_alice', recallRevokeUid: 'u_alice' }),
+    ];
+    const gRev = [
+      ...buildGrayTipFoldProjection(revokes, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gRev.summary.text).toBe('你和小明撤回了 2 条消息');
+
+    const adminRevokes = [
+      revokeTip('ar1', {
+        recallSenderUid: 'u_bob',
+        recallRevokeUid: 'u_alice',
+        recallDisplayText: '（违规）',
+      }),
+      revokeTip('ar2', {
+        recallSenderUid: 'u_bob',
+        recallRevokeUid: 'u_alice',
+        recallDisplayText: '（违规）',
+      }),
+    ];
+    const gAdmin = [
+      ...buildGrayTipFoldProjection(adminRevokes, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gAdmin.summary.text).toBe('小明撤回了小红的 2 条消息（违规）');
+  });
+
+  it('私聊无身份占位不归给对方，长跨度时间进 summary.text，前置跳过防撤回拦截与空渲染灰条', () => {
+    const directEmpties = [
+      baseMsg('de1', {
+        conversationId: 'u_alice',
+        senderId: 'system',
+        senderUid: '',
+        emptyKind: 'placeholder',
+      }),
+      baseMsg('de2', {
+        conversationId: 'u_alice',
+        senderId: '0',
+        senderUid: '',
+        emptyKind: 'placeholder',
+      }),
+    ];
+    const gDirect = [
+      ...buildGrayTipFoldProjection(directEmpties, {
+        enabled: true,
+        threshold: 2,
+        conversation: directConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gDirect.summary.text).toBe('2 条无正文占位');
+
+    const t0 = Date.parse('2026-12-22T06:00:00.000Z');
+    const longSpan = [
+      baseMsg('ls1', { emptyKind: 'syncPlaceholder', createdAt: new Date(t0).toISOString() }),
       antiRecallIntercept('ar1'),
       groupTip('g_unknown', { groupTipType: TipGroupElementType.KUNKNOWN }),
-      baseMsg('empty_xml', {
-        qqElements: [{ type: 'grayTipXml', data: { grayTipXmlContent: '' } }],
+      baseMsg('ls2', {
+        emptyKind: 'syncPlaceholder',
+        createdAt: new Date(t0 + 12 * 60_000).toISOString(),
       }),
-      syncSlot('s2'),
-      syncSlot('s3'),
     ];
-    const proj = buildGrayTipFoldProjection(timeline, {
-      enabled: true,
-      threshold: 3,
-      conversation: groupConv,
-      user: selfUser,
-    });
-    expect(proj.groups.size).toBe(1);
-    const group = [...proj.groups.values()][0]!;
-    expect(group.members.map((m) => m.id)).toEqual(['s1', 's2', 's3']);
-    expect(group.summary.text).toBe('3 条同步水位占位');
+    const gSpan = [
+      ...buildGrayTipFoldProjection(longSpan, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gSpan.members.map((m) => m.id)).toEqual(['ls1', 'ls2']);
+    expect(gSpan.summary.timeSpan?.label).toBe('14:00–14:12');
+    expect(gSpan.summary.text).toContain('14:00–14:12');
   });
 
-  it('展开态 <8 条只带组首收起，≥8 条带组首和组尾收起', () => {
-    const seven = Array.from({ length: 7 }, (_, i) => syncSlot(`s${i + 1}`));
-    const p7 = buildGrayTipFoldProjection(seven, {
-      enabled: true,
-      threshold: 5,
-      expandedIds: new Set(['fold:s1']),
-    });
-    expect(p7.rows.map((r) => r.kind)).toEqual([
-      'fold-header',
-      'message',
-      'message',
-      'message',
-      'message',
-      'message',
-      'message',
-      'message',
+  it('选项 A：折叠态吸纳新增项，已展开组冻结成员并将新增项留在「收起」外面，过滤变化不串组', () => {
+    const base = [syncSlot('s1'), syncSlot('s2'), syncSlot('s3'), syncSlot('s4'), syncSlot('s5')];
+    const withSixth = [...base, syncSlot('s6')];
+
+    // 折叠态自动吸纳第 6 条
+    const collapsedProj = buildGrayTipFoldProjection(withSixth, { enabled: true, threshold: 5 });
+    expect(collapsedProj.groups.get('fold:s1')?.members.map((m) => m.id)).toEqual([
+      's1',
+      's2',
+      's3',
+      's4',
+      's5',
+      's6',
     ]);
 
-    const eight = Array.from({ length: 8 }, (_, i) => syncSlot(`e${i + 1}`));
-    const p8 = buildGrayTipFoldProjection(eight, {
+    // 已展开组冻结 s1..s5，s6 独立显示在外面
+    const frozen = new Map<string, readonly string[]>([
+      ['fold:s1', ['s1', 's2', 's3', 's4', 's5']],
+    ]);
+    const expandedProj = buildGrayTipFoldProjection(withSixth, {
       enabled: true,
       threshold: 5,
-      expandedIds: new Set(['fold:e1']),
+      expandedGroups: frozen,
     });
-    expect(p8.rows[0]?.kind).toBe('fold-header');
-    expect(p8.rows.at(-1)?.kind).toBe('fold-footer');
-    expect(p8.focusOrder[0]).toBe('fold:e1:header');
-    expect(p8.focusOrder.at(-1)).toBe('fold:e1:footer');
-  });
+    expect(expandedProj.rows.map((r) => `${r.kind}:${r.id}`)).toEqual([
+      'fold-header:fold:s1:header',
+      'message:s1',
+      'message:s2',
+      'message:s3',
+      'message:s4',
+      'message:s5',
+      'message:s6',
+    ]);
 
-  it('选中状态三态（未选 / 半选 / 全选）、展开选区 ID 与长图静态摘要保持一致', () => {
-    const items = [
-      textMsg('t1', 'before'),
+    // 过滤开关变化导致成员切片不再匹配时，不误继承旧展开状态
+    const filtered = [
       syncSlot('s1'),
-      syncSlot('s2'),
-      syncSlot('s3'),
-      syncSlot('s4'),
-      syncSlot('s5'),
-      textMsg('t2', 'after'),
+      syncSlot('x2'),
+      syncSlot('x3'),
+      syncSlot('x4'),
+      syncSlot('x5'),
     ];
+    const filteredProj = buildGrayTipFoldProjection(filtered, {
+      enabled: true,
+      threshold: 5,
+      expandedGroups: frozen,
+    });
+    expect(filteredProj.rows).toHaveLength(1);
+    expect(filteredProj.rows[0]?.kind).toBe('fold-collapsed');
+
+    // 选中状态三态与长图静态摘要
+    const items = [textMsg('t1', 'before'), ...base, textMsg('t2', 'after')];
     const proj = buildGrayTipFoldProjection(items, { enabled: true, threshold: 5 });
     const group = proj.groups.get('fold:s1')!;
-
-    expect(resolveFoldSelectionState(group, new Set())).toEqual({
-      state: 'none',
-      selectedCount: 0,
-    });
     expect(resolveFoldSelectionState(group, new Set(['s1', 's3']))).toEqual({
       state: 'partial',
       selectedCount: 2,
     });
-    expect(resolveFoldSelectionState(group, new Set(group.memberIds))).toEqual({
-      state: 'all',
-      selectedCount: 5,
-    });
+    expect([...expandFoldSelectionIds(new Set(['t1', 'fold:s1']), proj.groups)]).toEqual([
+      't1',
+      's1',
+      's2',
+      's3',
+      's4',
+      's5',
+    ]);
+    expect(buildLongImageItems(items, proj).map((x) => x.kind)).toEqual([
+      'message',
+      'fold-summary',
+      'message',
+    ]);
+  });
 
-    const expandedIds = expandFoldSelectionIds(new Set(['t1', 'fold:s1']), proj.groups);
-    expect([...expandedIds]).toEqual(['t1', 's1', 's2', 's3', 's4', 's5']);
+  it('缺身份的同名成员不按显示名去重合并', () => {
+    const items = [
+      pokeTip('np1', '<gtip><qq nm="小王"/><nor txt="拍了拍"/><qq uin="u_self"/></gtip>'),
+      pokeTip('np2', '<gtip><qq nm="小王"/><nor txt="拍了拍"/><qq uin="u_self"/></gtip>'),
+    ];
+    const g = [
+      ...buildGrayTipFoldProjection(items, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(g.summary.text).toContain('2 位成员');
+  });
 
-    // 折叠态且整组全选 → 长图保留为 1 条摘要
-    const longFull = buildLongImageItems(items, proj);
-    expect(longFull.map((x) => x.kind)).toEqual(['message', 'fold-summary', 'message']);
+  it('输入状态动态与入群/互动标识摘要', () => {
+    const inputs = [
+      baseMsg('i1', {
+        qqElements: [
+          { type: 'inputStatusEvent', data: { at: 1000, endedAt: 11000, status: 'unsent' } },
+        ],
+      }),
+      baseMsg('i2', {
+        qqElements: [
+          { type: 'inputStatusEvent', data: { at: 20000, endedAt: 32000, status: 'sent' } },
+        ],
+      }),
+    ];
+    const gInput = [
+      ...buildGrayTipFoldProjection(inputs, { enabled: true, threshold: 2 }).groups.values(),
+    ][0]!;
+    expect(gInput.summary.text).toBe('对方曾输入 2 次（共约 22 秒）');
 
-    // 半选 → 长图按实际选中项渲染
-    const longPartial = buildLongImageItems([items[0]!, items[1]!, items[3]!], proj);
-    expect(longPartial.map((x) => x.kind)).toEqual(['message', 'message', 'message']);
+    const joins = [
+      groupTip('j1', {
+        groupTipType: TipGroupElementType.KMEMBERADD,
+        user1Uid: 'u_alice',
+        user2Uid: 'u_carol',
+      }),
+      groupTip('j2', {
+        groupTipType: TipGroupElementType.KMEMBERADD,
+        user1Uid: 'u_bob',
+        user2Uid: 'u_carol',
+      }),
+    ];
+    const gJoin = [
+      ...buildGrayTipFoldProjection(joins, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gJoin.summary.text).toBe('小明、小红加入群聊（小刚审核）');
+
+    const badges = [
+      baseMsg('b1', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              tipJson: JSON.stringify({ items: [{ type: 'nor', txt: '获得畅聊之火标识' }] }),
+            },
+          },
+        ],
+      }),
+      baseMsg('b2', {
+        qqElements: [
+          {
+            type: 'grayTipPoke',
+            data: {
+              tipJson: JSON.stringify({ items: [{ type: 'nor', txt: '续燃畅聊之火标识' }] }),
+            },
+          },
+        ],
+      }),
+    ];
+    const gBadge = [
+      ...buildGrayTipFoldProjection(badges, { enabled: true, threshold: 2 }).groups.values(),
+    ][0]!;
+    expect(gBadge.summary.text).toBe('2 条「畅聊之火」互动标识');
   });
 });

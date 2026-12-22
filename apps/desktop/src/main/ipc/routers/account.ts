@@ -7211,7 +7211,7 @@ export const accountRouter = router({
       });
       const times = services.reactionEvents.latestAddedTimes(
         String(input.groupId),
-        input.sequence,
+        String(input.sequence),
         input.emojiId,
       );
       return {

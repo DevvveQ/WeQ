@@ -1855,10 +1855,13 @@ function ChatPaneContent({
   const foldScope = JSON.stringify([user.id, conversation?.type, conversation?.id]);
   const [expandedFoldState, setExpandedFoldState] = useState<{
     scope: string;
-    ids: ReadonlySet<string>;
-  }>(() => ({ scope: foldScope, ids: new Set() }));
-  const expandedFoldIds = useMemo(
-    () => (expandedFoldState.scope === foldScope ? expandedFoldState.ids : new Set<string>()),
+    groups: ReadonlyMap<string, readonly string[]>;
+  }>(() => ({ scope: foldScope, groups: new Map() }));
+  const expandedFoldGroups = useMemo(
+    () =>
+      expandedFoldState.scope === foldScope
+        ? expandedFoldState.groups
+        : new Map<string, readonly string[]>(),
     [expandedFoldState, foldScope],
   );
   const pendingFoldLocateRef = useRef<{
@@ -1882,7 +1885,7 @@ function ChatPaneContent({
       buildGrayTipFoldProjection(visibleMessages, {
         enabled: foldEnabled,
         threshold: foldThreshold,
-        expandedIds: expandedFoldIds,
+        expandedGroups: expandedFoldGroups,
         conversation: conversation ?? undefined,
         user,
         fallbackNames: grayTipFallbackNames,
@@ -1895,7 +1898,7 @@ function ChatPaneContent({
       visibleMessages,
       foldEnabled,
       foldThreshold,
-      expandedFoldIds,
+      expandedFoldGroups,
       conversation,
       user,
       grayTipFallbackNames,
@@ -1908,15 +1911,24 @@ function ChatPaneContent({
   const expandFoldGroup = useCallback(
     (groupId: string) => {
       const group = foldGroupsRef.current.get(groupId);
-      if (group && selectionAnchor.current === groupId && group.memberIds[0]) {
+      if (!group) return;
+      if (selectionAnchor.current === groupId && group.memberIds[0]) {
         selectionAnchor.current = group.memberIds[0];
       }
       setExpandedFoldState((prev) => {
-        const current = prev.scope === foldScope ? prev.ids : new Set<string>();
-        if (current.has(groupId)) return prev;
-        const next = new Set(current);
-        next.add(groupId);
-        return { scope: foldScope, ids: next };
+        const current =
+          prev.scope === foldScope ? prev.groups : new Map<string, readonly string[]>();
+        const frozen = current.get(groupId);
+        if (
+          frozen &&
+          frozen.length === group.memberIds.length &&
+          frozen.every((id, index) => id === group.memberIds[index])
+        ) {
+          return prev;
+        }
+        const next = new Map(current);
+        next.set(groupId, [...group.memberIds]);
+        return { scope: foldScope, groups: next };
       });
     },
     [foldScope, selectionAnchor],
@@ -1928,10 +1940,10 @@ function ChatPaneContent({
         selectionAnchor.current = groupId;
       }
       setExpandedFoldState((prev) => {
-        if (prev.scope !== foldScope || !prev.ids.has(groupId)) return prev;
-        const next = new Set(prev.ids);
+        if (prev.scope !== foldScope || !prev.groups.has(groupId)) return prev;
+        const next = new Map(prev.groups);
         next.delete(groupId);
-        return { scope: foldScope, ids: next };
+        return { scope: foldScope, groups: next };
       });
     },
     [foldScope, selectionAnchor],
@@ -5818,7 +5830,24 @@ function ChatPaneContent({
   function handleTimelineKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const focused = timelineFocusedRow();
-    if (event.target !== event.currentTarget && event.target !== focused) return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const inFoldInnerAction = Boolean(
+      focused &&
+        targetEl &&
+        focused.contains(targetEl) &&
+        targetEl.closest('[data-weq-fold-inner-action]'),
+    );
+    const isArrowKey =
+      event.key === 'ArrowRight' ||
+      event.key === 'ArrowLeft' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowUp';
+    if (
+      event.target !== event.currentTarget &&
+      event.target !== focused &&
+      !(inFoldInnerAction && isArrowKey)
+    )
+      return;
     const ids = foldProjection.focusOrder;
     if (!ids.length) return;
     const currentId = focused?.dataset.messageId;
@@ -7020,7 +7049,13 @@ function ChatPaneContent({
                       precision="second"
                     />
                   ) : null}
-                  <GrayTipFoldRow mode="collapsed" group={item.group} forImage />
+                  <GrayTipFoldRow
+                    mode="collapsed"
+                    group={item.group}
+                    conversation={conversation ?? undefined}
+                    user={user}
+                    forImage
+                  />
                 </div>
               );
             }
@@ -7570,6 +7605,8 @@ function ChatPaneContent({
                                   : 'footer'
                             }
                             group={displayRow.group}
+                            conversation={conversation ?? undefined}
+                            user={user}
                             selectionMode={selectionMode}
                             selectionState={selectionInfo.state}
                             selectedCount={selectionInfo.selectedCount}

@@ -47,15 +47,14 @@
 }
 
 .weq-graytip-fold-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  column-gap: 0.55em;
-  row-gap: 2px;
+  display: block;
+  text-align: center;
+  line-height: 1.55;
 }
 
 .weq-graytip-fold-action {
+  margin-inline-start: 0.45em;
+  white-space: nowrap;
   color: inherit;
   opacity: 0.82;
 }
@@ -65,6 +64,36 @@
 }
 
 .weq-graytip-fold-count {
+  margin-inline-start: 0.25em;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
+}
+
+.weq-graytip-fold-summary {
+  display: inline;
+  overflow-wrap: anywhere;
+}
+
+.weq-graytip-fold-person {
+  display: inline;
+}
+
+.weq-graytip-fold-face {
+  margin-inline: 1px;
+}
+
+.weq-graytip-fold-unicode {
+  display: inline-block;
+  font-size: 1.15em;
+  line-height: 1;
+  vertical-align: -0.1em;
+  margin-inline: 1px;
+  user-select: none;
+}
+
+.weq-graytip-fold-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: 2px;
 }

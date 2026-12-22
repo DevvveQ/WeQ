@@ -579,7 +579,7 @@ async function recordLiveReaction(
   try {
     recorded = services.reactionEvents.record({
       groupCode: reaction.groupCode,
-      targetSeq: reaction.sequence,
+      targetSeq: String(reaction.sequence),
       emojiCode: reaction.code,
       operatorUid: reaction.operatorUid,
       added: reaction.added,

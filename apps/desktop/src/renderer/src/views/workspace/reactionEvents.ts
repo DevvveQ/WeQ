@@ -1,3 +1,4 @@
+import { normalizePositiveSeq } from '../../components/grayTipImg.shared';
 import type { ReactionEventWire } from '../../../../shared/reaction_events';
 import type { Message } from '../../im-template/template/types';
 import type { MessageWire } from './types';
@@ -52,9 +53,16 @@ export function combineReactionEvents(
 const NATIVE_REACTION_EXACT_WINDOW_MS = 30_000;
 const NATIVE_REACTION_FALLBACK_WINDOW_MS = 15_000;
 
+interface NativeReactionFaceSlot {
+  id: string;
+  emojiType?: number;
+  consumed: boolean;
+}
+
 interface NativeReactionGrayTip {
-  targetSeq: number;
-  faceIds: string[];
+  targetSeq: string;
+  faces: NativeReactionFaceSlot[];
+  unicodeUsed: boolean;
   operatorIdentities: string[];
   xml: string;
   timeMs: number;
@@ -84,7 +92,7 @@ function unicodeFromEmojiCode(emojiCode: string): string | null {
   }
 }
 
-/** 提取 QQ 原生 `grayTipXml` 贴表情灰条的关键指纹，用于与实时 `reactionEvent` 1 对 1 去重。 */
+/** 提取 QQ 原生 `grayTipXml` 贴表情灰条的关键指纹，用于与实时 `reactionEvent` 按单个表情槽 1 对 1 去重。 */
 function parseNativeReactionGrayTip(message: Message): NativeReactionGrayTip | null {
   if (!message.qqElements?.length) return null;
   for (const element of message.qqElements) {
@@ -93,19 +101,27 @@ function parseNativeReactionGrayTip(message: Message): NativeReactionGrayTip | n
       typeof element.data?.grayTipXmlContent === 'string' ? element.data.grayTipXmlContent : '';
     if (!xml.includes('回应了') || !/msgseq\s*=/i.test(xml)) continue;
     const seqMatch = /<url\b[^>]*\bmsgseq\s*=\s*(?:"(\d+)"|'([0-9]+)')/i.exec(xml);
-    const seqText = seqMatch?.[1] ?? seqMatch?.[2] ?? '';
-    const targetSeq = Number(seqText);
-    if (!Number.isSafeInteger(targetSeq) || targetSeq <= 0) continue;
+    const targetSeq = normalizePositiveSeq(seqMatch?.[1] ?? seqMatch?.[2] ?? '');
+    if (!targetSeq) continue;
 
-    const faceIds: string[] = [];
+    const faces: NativeReactionFaceSlot[] = [];
     for (const faceMatch of xml.matchAll(/<face\b[^>]*>/gi)) {
       const id = readXmlAttr(faceMatch[0], 'id');
-      if (id) faceIds.push(id);
+      if (!id) continue;
+      const rawType = readXmlAttr(faceMatch[0], 'type');
+      const parsedType = /^[1-9]\d*$/.test(rawType) ? Number(rawType) : undefined;
+      faces.push({
+        id,
+        ...(parsedType !== undefined ? { emojiType: parsedType } : {}),
+        consumed: false,
+      });
     }
 
     const operatorIdentities: string[] = [];
     const seenIds = new Set<string>();
-    for (const qqMatch of xml.matchAll(/<qq\b[^>]*>/gi)) {
+    const verbIndex = xml.indexOf('回应了');
+    const actorXml = verbIndex >= 0 ? xml.slice(0, verbIndex) : xml;
+    for (const qqMatch of actorXml.matchAll(/<qq\b[^>]*>/gi)) {
       for (const attr of ['uid', 'uin', 'jp']) {
         const value = readXmlAttr(qqMatch[0], attr);
         if (value && !seenIds.has(value)) {
@@ -117,7 +133,8 @@ function parseNativeReactionGrayTip(message: Message): NativeReactionGrayTip | n
 
     return {
       targetSeq,
-      faceIds,
+      faces,
+      unicodeUsed: false,
       operatorIdentities,
       xml,
       timeMs: message.createdAt ? Date.parse(message.createdAt) : Number.NaN,
@@ -126,11 +143,36 @@ function parseNativeReactionGrayTip(message: Message): NativeReactionGrayTip | n
   return null;
 }
 
-function matchesNativeEmoji(tip: NativeReactionGrayTip, emojiCode: string): boolean {
-  if (!emojiCode) return false;
-  if (tip.faceIds.length > 0) return tip.faceIds.includes(emojiCode);
-  const unicode = unicodeFromEmojiCode(emojiCode);
-  return unicode ? tip.xml.includes(unicode) : false;
+function findUnconsumedNativeFace(
+  tip: NativeReactionGrayTip,
+  emojiCode: string,
+  eventEmojiType?: number,
+): number | 'unicode' | null {
+  if (!emojiCode) return null;
+  if (tip.faces.length > 0) {
+    for (let index = 0; index < tip.faces.length; index++) {
+      const slot = tip.faces[index]!;
+      if (slot.consumed) continue;
+      if (slot.id !== emojiCode) continue;
+      if (
+        eventEmojiType !== undefined &&
+        slot.emojiType !== undefined &&
+        eventEmojiType !== slot.emojiType
+      ) {
+        continue;
+      }
+      return index;
+    }
+  }
+  if (!tip.unicodeUsed) {
+    const unicode = unicodeFromEmojiCode(emojiCode);
+    if (unicode && tip.xml.includes(unicode)) return 'unicode';
+  }
+  return null;
+}
+
+function hasRemainingNativeSlot(tip: NativeReactionGrayTip): boolean {
+  return tip.faces.some((slot) => !slot.consumed) || !tip.unicodeUsed;
 }
 
 /** 把表情回应灰条按时间戳 O(N + M) 稳定归并进当前页消息列表；无事件时直接返回原数组引用。 */
@@ -149,10 +191,11 @@ export function mergeReactionEventsIntoTimeline(
 
   let filteredEvents = events;
   if (nativeTips.length > 0) {
-    const consumed = new Array<boolean>(nativeTips.length).fill(false);
     filteredEvents = events.filter((event) => {
       // QQ 原生仅对「贴上表情」落库 grayTipXml，取消回应不会产生原生灰条。
       if (!event.added) return true;
+      const eventSeq = normalizePositiveSeq(event.targetSeq);
+      if (!eventSeq) return true;
       const eventMs = event.eventTime * 1000;
       const operatorIds = new Set<string>();
       if (event.operatorUid) operatorIds.add(event.operatorUid);
@@ -164,16 +207,15 @@ export function mergeReactionEventsIntoTimeline(
       const eventHasUid = [...operatorIds].some(isQqUid);
       const eventHasUin = [...operatorIds].some(isNumericUin);
 
-      let bestExactIndex = -1;
-      let bestExactDelta = Number.POSITIVE_INFINITY;
-      let bestFallbackIndex = -1;
-      let bestFallbackDelta = Number.POSITIVE_INFINITY;
+      let bestExact: { index: number; slot: number | 'unicode'; delta: number } | null = null;
+      let bestFallback: { index: number; slot: number | 'unicode'; delta: number } | null = null;
 
       for (let i = 0; i < nativeTips.length; i++) {
-        if (consumed[i]) continue;
         const tip = nativeTips[i]!;
-        if (tip.targetSeq !== event.targetSeq) continue;
-        if (!matchesNativeEmoji(tip, event.emojiCode)) continue;
+        if (!hasRemainingNativeSlot(tip)) continue;
+        if (tip.targetSeq !== eventSeq) continue;
+        const slot = findUnconsumedNativeFace(tip, event.emojiCode, event.emojiType);
+        if (slot === null) continue;
         const delta = Number.isFinite(tip.timeMs) ? Math.abs(tip.timeMs - eventMs) : 0;
         if (delta > NATIVE_REACTION_EXACT_WINDOW_MS) continue;
 
@@ -181,9 +223,8 @@ export function mergeReactionEventsIntoTimeline(
           tip.operatorIdentities.length > 0 &&
           tip.operatorIdentities.some((id) => operatorIds.has(id));
         if (hasDirectMatch) {
-          if (delta < bestExactDelta) {
-            bestExactDelta = delta;
-            bestExactIndex = i;
+          if (!bestExact || delta < bestExact.delta) {
+            bestExact = { index: i, slot, delta };
           }
           continue;
         }
@@ -193,15 +234,16 @@ export function mergeReactionEventsIntoTimeline(
         const tipHasUin = tip.operatorIdentities.some(isNumericUin);
         // 双方拥有同类型身份（同为 uid 或同为 uin）但未命中，说明是不同操作人，禁止误消。
         if ((tipHasUid && eventHasUid) || (tipHasUin && eventHasUin)) continue;
-        if (delta < bestFallbackDelta) {
-          bestFallbackDelta = delta;
-          bestFallbackIndex = i;
+        if (!bestFallback || delta < bestFallback.delta) {
+          bestFallback = { index: i, slot, delta };
         }
       }
 
-      const matchedIndex = bestExactIndex >= 0 ? bestExactIndex : bestFallbackIndex;
-      if (matchedIndex >= 0) {
-        consumed[matchedIndex] = true;
+      const matched = bestExact ?? bestFallback;
+      if (matched) {
+        const tip = nativeTips[matched.index]!;
+        if (matched.slot === 'unicode') tip.unicodeUsed = true;
+        else tip.faces[matched.slot]!.consumed = true;
         return false;
       }
       return true;

@@ -496,7 +496,7 @@ export class ConversationInteractionBadges {
     groupCode: string;
     id: number;
     eventTime: number;
-    targetSeq: number;
+    targetSeq: string;
     operatorUid: string;
     targetIsSelf: boolean;
     added: boolean;
@@ -514,14 +514,14 @@ export class ConversationInteractionBadges {
     ) {
       return;
     }
+    const targetSeq = input.targetSeq.trim();
+    const validTargetSeq = /^[1-9]\d*$/.test(targetSeq) ? targetSeq : '';
     const event: ConversationInteraction = {
       kind: 'group',
       conv: input.groupCode,
       msgId: String(input.id),
       action: 'reaction',
-      ...(Number.isSafeInteger(input.targetSeq) && input.targetSeq > 0
-        ? { targetSeq: String(input.targetSeq) }
-        : {}),
+      ...(validTargetSeq ? { targetSeq: validTargetSeq } : {}),
     };
     if (!validEvent(event)) return;
     const id = conversationInteractionId(event);

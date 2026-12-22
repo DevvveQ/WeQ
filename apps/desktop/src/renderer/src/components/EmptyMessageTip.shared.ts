@@ -61,7 +61,15 @@ export function resolveEmptyMessageSender(
   const senderUin = groupCode && rawUin === groupCode ? '' : rawUin;
   const rawSenderId = message.senderId?.trim() || '';
   const validSenderId =
-    rawSenderId && rawSenderId !== 'sender:' && rawSenderId !== 'sender:0' ? rawSenderId : '';
+    rawSenderId &&
+    rawSenderId !== '0' &&
+    rawSenderId !== 'system' &&
+    rawSenderId !== 'unknown' &&
+    rawSenderId !== 'placeholder' &&
+    rawSenderId !== 'sender:' &&
+    rawSenderId !== 'sender:0'
+      ? rawSenderId
+      : '';
 
   // QQ NT 会在群聊系统/事件占位行里直接把群号写入 40020 (senderUid)、40033 置 0；
   // 这类记录没有个人发送者，不应把群号当作发言人展示。
@@ -103,16 +111,33 @@ export function resolveEmptyMessageSender(
 
   if (conversation?.type === 'direct') {
     const peer = conversation.otherUser;
+    const peerKeys = new Set(
+      [
+        ...selfIdentityValues(peer),
+        ...('uin' in peer && typeof peer.uin === 'string' && peer.uin.trim()
+          ? [peer.uin.trim()]
+          : []),
+      ].filter(Boolean),
+    );
+    const lookupKeys = [personUid, senderUin, validSenderId].filter(Boolean);
+    const matchesPeer = lookupKeys.some((key) => peerKeys.has(key));
+    const readableSenderName =
+      message.sender &&
+      !isPlaceholderDisplayName(displayUserName(message.sender).trim(), '') &&
+      displayUserName(message.sender).trim() !== senderUin
+        ? displayUserName(message.sender).trim()
+        : '';
+    if (!matchesPeer && !historical && !readableSenderName) return null;
     const name =
-      historical ||
-      (message.sender ? displayUserName(message.sender).trim() : '') ||
-      displayUserName(peer).trim();
+      historical || readableSenderName || (matchesPeer ? displayUserName(peer).trim() : '');
     if (!name) return null;
     const identities = Array.from(
       new Set(
-        [personUid, senderUin, peer.uid, peer.identityValue, peer.id].filter(
-          (value): value is string => Boolean(value?.trim()),
-        ),
+        [
+          personUid,
+          senderUin,
+          ...(matchesPeer ? [peer.uid, peer.identityValue, peer.id] : []),
+        ].filter((value): value is string => Boolean(value?.trim())),
       ),
     );
     return { identities, name };

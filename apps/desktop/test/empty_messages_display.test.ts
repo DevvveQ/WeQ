@@ -262,7 +262,29 @@ describe('empty messages display & false-gap suppression', () => {
       name: '好友备注',
     });
 
-    // 6. deleted 空槽不显示发送者
+    // 6. 私聊无发送者身份或占位 senderId 时不得默认归给对方
+    const systemDirectPlaceholder: Message = {
+      ...makeMsg('74084'),
+      conversationId: 'u_peer',
+      senderId: 'system',
+      senderUid: '',
+      emptyKind: 'placeholder',
+    };
+    expect(
+      resolveEmptyMessageSender('placeholder', systemDirectPlaceholder, directConv, selfUser),
+    ).toBeNull();
+    const zeroDirectPlaceholder: Message = {
+      ...makeMsg('74085'),
+      conversationId: 'u_peer',
+      senderId: '0',
+      senderUid: '',
+      emptyKind: 'recalled',
+    };
+    expect(
+      resolveEmptyMessageSender('recalled', zeroDirectPlaceholder, directConv, selfUser),
+    ).toBeNull();
+
+    // 7. deleted 空槽不显示发送者
     expect(resolveEmptyMessageSender('deleted', directPeerMsg, directConv, selfUser)).toBeNull();
   });
 
