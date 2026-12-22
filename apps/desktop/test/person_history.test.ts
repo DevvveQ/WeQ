@@ -643,7 +643,7 @@ it('三台并存后，新版本只与一台交替时无法确定另外两台中�
   ]);
 });
 
-it('只有桌面平台的消息不另算一台电脑，官方渠道只在名称中显示一次', async () => {
+it('桌面官方渠道与仅知平台的记录合并，未知版本仍可单独预览', async () => {
   const t = { ...target, tab: 'devices' as const };
   await db.call('write', t, [
     {
@@ -660,9 +660,94 @@ it('只有桌面平台的消息不另算一台电脑，官方渠道只在名称�
       value: 'macOS',
       count: 2,
       children: [
-        { value: '电脑 · 官方', count: 1, detail: '', children: [{ value: '7.0.6' }] },
-        { value: '未识别设备', count: 1 },
+        {
+          value: '电脑',
+          count: 2,
+          detail: '',
+          children: [{ value: '7.0.6' }, { value: '版本未知' }],
+        },
       ],
     },
+  ]);
+
+  const device = data.rows[0]!.children![0]!;
+  for (const filter of [device, ...device.children!]) {
+    const messages = await db.call('messages', { target: t, filter }, 'group', '10003', 0);
+    expect(messages).toHaveLength(filter.count);
+    expect(messages[0]).toEqual(filter.last);
+    expect(messages.at(-1)).toEqual(filter.first);
+  }
+});
+
+it('iOS 仅有 iPhone 时合并，加入 iPad 后重新分组，保留原推测状态', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: [
+        row(1, { platform: 'iOS QQ', icon: 'ios', version: '版本未知', inferred: true }),
+        row(2, { platform: 'iPhone QQ', icon: 'ios', form: 'phone', version: 'A' }),
+        row(3, { platform: 'iPad QQ', icon: 'ios', form: 'pad', version: 'A' }),
+      ],
+    },
+  ]);
+  expect((await db.call('summary', t, false, ['3'])).rows[0]?.children).toMatchObject([
+    { value: 'iPhone', count: 2, inferred: 1 },
+  ]);
+  expect((await db.call('summary', t, false)).rows[0]?.children).toMatchObject([
+    { value: 'iPad', count: 1 },
+    { value: 'iPhone', count: 1 },
+    { value: '未识别设备', count: 1 },
+  ]);
+  expect((await db.call('summary', t, true, ['3'])).rows[0]?.children).toMatchObject([
+    { value: 'iPhone', count: 1, inferred: 0 },
+  ]);
+});
+
+it('手机缺渠道时只匹配同产品同形态，多个渠道不猜归属', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: [
+        phone(1, 'A', { platform: 'Android 手机', channel: undefined }),
+        phone(2, 'A'),
+        phone(3, 'B', { platform: 'Android 小米平板', form: 'pad' }),
+        phone(4, 'C', { platform: 'Android 手机 TIM', channel: undefined }),
+        phone(5, 'D', { platform: 'Android 华为手机', channel: '华为' }),
+      ],
+    },
+  ]);
+  expect((await db.call('summary', t, false, ['5'])).rows[0]?.children).toMatchObject([
+    { value: '手机 TIM', count: 1 },
+    { value: '小米平板', count: 1 },
+    { value: '小米手机', count: 2, children: [{ value: 'A', count: 2 }] },
+  ]);
+  expect((await db.call('summary', t, false)).rows[0]?.children?.at(-1)).toMatchObject({
+    value: '未识别设备',
+    count: 1,
+  });
+});
+
+it('桌面端跨官方标签的版本交替仍拆分，未知版本不分给任一台', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: ['A', 'B', 'A', '版本未知'].map((version, i) =>
+        row(i + 1, {
+          platform: i === 1 ? 'Windows QQ · 官方' : 'Windows QQ',
+          channel: i === 1 ? '官方' : undefined,
+          icon: 'windows',
+          version,
+          verifiedVersion: i < 3,
+        }),
+      ),
+    },
+  ]);
+  expect((await db.call('summary', t, false)).rows[0]?.children).toMatchObject([
+    { value: '电脑 1', count: 2 },
+    { value: '电脑 2', count: 1 },
+    { value: '未识别设备', count: 1 },
   ]);
 });

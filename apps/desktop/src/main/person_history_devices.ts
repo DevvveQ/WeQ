@@ -33,7 +33,13 @@ export function buildDeviceTree(
     harmonyos: 'HarmonyOS',
     desktop: '桌面端',
   };
-  // platform 列是已扫描的来源名称，包含产品和渠道。粗粒度记录不继承同平台其他消息的形态。
+  const desktop = (platform: string) => ['Windows', 'macOS', 'Linux'].includes(platform);
+  function productOf(source: string) {
+    const base = source.split(' · ')[0]!;
+    return base.endsWith('TIM') ? 'TIM' : base.endsWith('QQ HD') ? 'QQ HD' : '';
+  }
+  // 展示与版本交替共用分组，预览仍按原始来源和版本查找。
+  const evidenceGroups = new Map<string, string>();
   for (const a of aggregates) {
     const { source, icon, form, channel } = a;
     const system = Object.entries(systems).find(
@@ -48,12 +54,19 @@ export function buildDeviceTree(
     else if (source.startsWith('经典 Windows')) label = '经典端（PCQQ / TIM）';
     else if (system) {
       const base = source.replace(/^\S+ /, '').split(' · ')[0]!;
-      const product = base.endsWith('TIM') ? 'TIM' : base.endsWith('QQ HD') ? 'QQ HD' : '';
+      const product = productOf(source);
       if (platform === 'iOS' && form && !product) label = form === 'pad' ? 'iPad' : 'iPhone';
-      else if (['Windows', 'macOS', 'Linux'].includes(platform))
+      else if (desktop(platform))
         label = product || (channel || (a.version && a.version !== '版本未知') ? '电脑' : unknown);
       else label = form || product ? base : unknown;
-      if (channel && label !== unknown && !label.startsWith(channel)) label += ` · ${channel}`;
+      if (
+        channel &&
+        !(desktop(platform) && channel === '官方') &&
+        label !== unknown &&
+        !label.startsWith(channel)
+      )
+        label += ` · ${channel}`;
+      if (label !== unknown) evidenceGroups.set(source, JSON.stringify([platform, label]));
     }
     const devices = platforms.get(platform) ?? new Map<string, Aggregate[]>();
     const list = devices.get(label) ?? [];
@@ -65,7 +78,8 @@ export function buildDeviceTree(
   // A → B → A 的两个 A 必须相隔不超过一天，且 B 严格位于中间。同秒消息无可靠先后。
   const seen = new Map<string, Map<string, number>>();
   const conflicts = new Map<string, Map<string, Set<string>>>();
-  for (const { source, version, time } of evidence) {
+  for (const { source: raw, version, time } of evidence) {
+    const source = evidenceGroups.get(raw) ?? raw;
     if (time <= 0 || !version || version === '版本未知') continue;
     const last = seen.get(source) ?? new Map<string, number>();
     const prev = last.get(version);
@@ -124,7 +138,9 @@ export function buildDeviceTree(
       children.push(node);
       if (label !== unknown) {
         node.icon = rows.find((r) => r.icon)?.icon;
-        node.channel = rows.find((r) => r.channel)?.channel;
+        node.channel = rows.find(
+          (r) => r.channel && !(desktop(platform) && r.channel === '官方'),
+        )?.channel;
         node.form = rows.find((r) => r.form)?.form;
       }
       node.detail = [
@@ -147,20 +163,33 @@ export function buildDeviceTree(
         ).sort(recent);
       }
     }
+    const groups: { label: string; rows: Aggregate[]; split: boolean }[] = [];
+    const partial: [string, Aggregate[]][] = [];
     for (const [label, rows] of devices) {
       if (label === unknown) {
-        uncertain.push(...rows);
+        partial.push([label, rows]);
         continue;
       }
-      const pairs = conflicts.get(rows[0]!.source);
+      const first = rows[0]!;
+      const pairs = conflicts.get(evidenceGroups.get(first.source) ?? first.source);
       if (!pairs) {
-        add(label, rows);
+        if (
+          (first.form && !first.channel) ||
+          (!first.form && productOf(first.source) && !desktop(platform))
+        )
+          partial.push([label, rows]);
+        else groups.push({ label, rows, split: false });
         continue;
       }
       // 依首次出现编号。后续版本与其他设备交替时可接到唯一剩下的一台，归属不明的版本单列。
       const tracks: Aggregate[][] = [];
       const owners = new Map<string, number>();
       for (const row of rows) {
+        const owner = owners.get(row.version);
+        if (owner !== undefined) {
+          tracks[owner]!.push(row);
+          continue;
+        }
         const neighbors = pairs.get(row.version);
         const blocked = new Set<number>();
         for (const v of neighbors ?? []) {
@@ -177,7 +206,33 @@ export function buildDeviceTree(
         tracks[index]!.push(row);
         owners.set(row.version, index);
       }
-      for (const [i, group] of tracks.entries()) add(`${label} ${i + 1}`, group, true);
+      for (const [i, group] of tracks.entries())
+        groups.push({ label: `${label} ${i + 1}`, rows: group, split: true });
+    }
+    // 先处理已知形态但缺渠道的记录，再处理仅知平台的记录。只用原始属性匹配。
+    const priority = ([label, rows]: [string, Aggregate[]]) =>
+      label === unknown ? 2 : rows[0]!.form ? 0 : 1;
+    partial.sort((a, b) => priority(a) - priority(b));
+    for (const [label, pending] of partial) {
+      for (const row of pending) {
+        const candidates = groups.filter(({ rows }) => {
+          const known = rows[0]!;
+          return (
+            productOf(known.source) === productOf(row.source) &&
+            (!row.form || row.form === known.form) &&
+            (!row.channel || row.channel === known.channel) &&
+            !known.source.startsWith('经典 Windows') &&
+            known.source !== '本机 QQ'
+          );
+        });
+        if (candidates.length === 1) candidates[0]!.rows.push(row);
+        else if (!candidates.length && label !== unknown)
+          groups.push({ label, rows: [row], split: false });
+        else uncertain.push(row);
+      }
+    }
+    for (const { label, rows, split } of groups) {
+      add(label, rows, split);
     }
     children.sort(recent);
     if (uncertain.length) add(unknown, uncertain);
