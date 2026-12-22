@@ -200,6 +200,37 @@ html[data-theme][data-component-style='liuli'] body .sidebar-header {
   border-color: var(--weq-liuli-hairline);
 }
 
+/* 通用图标按钮保持透明无框，只通过 M3 状态层反馈悬停与选中。 */
+html[data-theme][data-component-style='liuli'] body .icon-button {
+  --weq-control-bg: transparent;
+  --weq-control-border-width: 0px;
+  --weq-control-shadow: none;
+}
+
+html[data-theme][data-component-style='liuli']
+  body
+  .icon-button:is(.active, .is-active, [aria-pressed='true'], [aria-expanded='true']) {
+  --weq-control-bg: var(--weq-liuli-brand-soft);
+  --weq-control-fg: var(--weq-liuli-brand-strong);
+}
+
+@media (hover: hover) {
+  html[data-theme][data-component-style='liuli']
+    body
+    .icon-button:hover:not(:disabled):not([aria-disabled='true']):not(
+      .active,
+      .is-active,
+      [aria-pressed='true'],
+      [aria-expanded='true']
+    ) {
+    --weq-control-bg: color-mix(in srgb, var(--weq-liuli-indicator) 8%, transparent);
+  }
+}
+
+html[data-theme][data-component-style='liuli'] body .app-shell .weq-directory-toolbar button {
+  box-shadow: none;
+}
+
 /* 桌面分栏延续琉璃的卡片留白与 14px 外角；单栏布局继续使用 WeQ 原布局。 */
 html[data-theme][data-component-style='liuli']:not([data-weq-layout='single']) .app-shell-root {
   --weq-pane-gap: 8px;
@@ -266,8 +297,14 @@ html[data-theme][data-component-style='liuli']:not([data-weq-layout='single'])
 
 /* ── 侧栏导航与列表 ───────────────────────────────────────────── */
 
-html[data-theme][data-component-style='liuli'] body .weq-rail-button {
+html[data-theme][data-component-style='liuli'] body
+  .app-shell
+  .app-rail
+  :is(.rail-nav, .rail-footer)
+  .weq-rail-button {
+  border: 0;
   border-radius: var(--weq-radius-control);
+  box-shadow: none;
 }
 
 html[data-theme][data-component-style='liuli']
@@ -536,6 +573,16 @@ html[data-theme][data-component-style='liuli'] body .composer-editor:focus-visib
 
 html[data-theme][data-component-style='liuli'] body .composer-tools button {
   border-radius: var(--weq-radius-control);
+}
+
+/* 工具图标按钮保持无框透明，通用控件描边只留给有文字的真实按钮。 */
+html[data-theme][data-component-style='liuli'] body
+  .app-shell
+  .chat-pane
+  .composer-tools
+  button.composer-tool {
+  border: 0;
+  box-shadow: none;
 }
 
 html[data-theme][data-component-style='liuli'] body .composer-tools button.active {
