@@ -248,8 +248,8 @@ export class ConversationInteractionBadges {
       if (conversations.size < 128) conversations.add(conv);
     }
     this.targetAt ??= Date.now() + 250;
-    // 代理知道目标，其他同时发生的库变化仍有固定期限校准。
-    this.reconcileAt ??= Date.now() + FULL_SCAN_MIN_INTERVAL_MS;
+    // 代理知道目标，其他同时发生的库变化仍有固定期限校准，同时遵守全量扫描冷却上限。
+    this.reconcileAt ??= Math.max(Date.now() + FULL_SCAN_MIN_INTERVAL_MS, this.nextFullScanAt ?? 0);
     this.scheduleScan();
   }
 
