@@ -5,7 +5,9 @@ import { Storage } from 'happy-dom';
 import { ChatPane } from '../src/renderer/src/im-template/template/chatPane';
 import { createTemplateDemoData } from './support/templateDemoData';
 import {
+  deleteAdjacentComposerMention,
   focusComposerEnd,
+  insertComposerNode,
   serializeComposer,
 } from '../src/renderer/src/im-template/template/composer.shared';
 import { buildComposerSendPlan } from '../src/renderer/src/im-template/template/composerSend';
@@ -525,6 +527,155 @@ describe('真实输入区与 +1 操作', () => {
       });
     } finally {
       f.dispose();
+    }
+  });
+
+  it('头像菜单 @Ta 按保存的光标位置插入而非跳到开头，未聚焦时追加到末尾', () => {
+    const f = fixture('group');
+    try {
+      act(() =>
+        f.root.render(
+          createElement(ChatPane, {
+            ...f.props,
+            draft: '你好世界',
+            messages: [
+              {
+                id: 'avatar-message',
+                conversationId: f.props.conversation.id,
+                senderId: f.props.user.id,
+                body: '正文',
+                createdAt: '2026-10-17T06:00:00Z',
+              },
+            ],
+          }),
+        ),
+      );
+      const editor = f.host.querySelector<HTMLElement>('.composer-editor')!;
+      // 先在“你好|世界”处保存光标，再右键头像（内部会 removeAllRanges）。
+      act(() => {
+        editor.focus();
+        const range = document.createRange();
+        range.setStart(editor.firstChild!, 2);
+        range.collapse(true);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        editor.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        editor.blur();
+        f.host
+          .querySelector('.message-avatar-button, .message-avatar-wrap')!
+          .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      });
+      const mention = document.querySelector<HTMLButtonElement>(
+        '.avatar-context-menu [title="在输入框里 @ 这个人"]',
+      )!;
+      act(() => mention.click());
+      const label = editor.querySelector('[data-weq-at-uid]')?.textContent;
+      expect(label).toMatch(/^@/);
+      expect(editor.textContent).toBe(`你好${label} 世界`);
+      const selection = window.getSelection()!;
+      expect(selection.rangeCount).toBe(1);
+      const caret = selection.getRangeAt(0);
+      expect(caret.collapsed).toBe(true);
+      const beforeCaret = document.createRange();
+      beforeCaret.selectNodeContents(editor);
+      beforeCaret.setEnd(caret.startContainer, caret.startOffset);
+      expect(beforeCaret.toString()).toBe(`你好${label} `);
+    } finally {
+      f.dispose();
+    }
+
+    // 未聚焦且无已保存光标时，@Ta 追加到现有草稿末尾，不插到开头。
+    const fresh = fixture('group');
+    try {
+      act(() =>
+        fresh.root.render(
+          createElement(ChatPane, {
+            ...fresh.props,
+            draft: '已有草稿',
+            messages: [
+              {
+                id: 'avatar-message-2',
+                conversationId: fresh.props.conversation.id,
+                senderId: fresh.props.user.id,
+                body: '正文',
+                createdAt: '2026-10-17T06:00:00Z',
+              },
+            ],
+          }),
+        ),
+      );
+      window.getSelection()?.removeAllRanges();
+      act(() => {
+        fresh.host
+          .querySelector('.message-avatar-button, .message-avatar-wrap')!
+          .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      });
+      const mention = document.querySelector<HTMLButtonElement>(
+        '.avatar-context-menu [title="在输入框里 @ 这个人"]',
+      )!;
+      act(() => mention.click());
+      const editor = fresh.host.querySelector<HTMLElement>('.composer-editor')!;
+      const label = editor.querySelector('[data-weq-at-uid]')?.textContent;
+      expect(label).toMatch(/^@/);
+      expect(editor.textContent).toBe(`已有草稿${label} `);
+    } finally {
+      fresh.dispose();
+    }
+  });
+
+  it('insertComposerNode 在 focus 之前读取 savedRange，原子删除相邻 @ 保持光标不动', () => {
+    const editor = document.createElement('div');
+    editor.contentEditable = 'true';
+    editor.textContent = '前文后文';
+    document.body.append(editor);
+    try {
+      const saved = document.createRange();
+      saved.setStart(editor.firstChild!, 2);
+      saved.collapse(true);
+      window.getSelection()?.removeAllRanges();
+      const first = document.createElement('span');
+      first.className = 'composer-mention-token';
+      first.contentEditable = 'false';
+      first.textContent = '@甲';
+      insertComposerNode(editor, first, saved, true);
+      expect(editor.textContent).toBe('前文@甲后文');
+
+      const second = document.createElement('span');
+      second.className = 'composer-mention-token';
+      second.contentEditable = 'false';
+      second.textContent = '@乙';
+      const afterFirst = document.createRange();
+      afterFirst.setStartAfter(first);
+      afterFirst.collapse(true);
+      insertComposerNode(editor, second, afterFirst, true);
+      expect(editor.textContent).toBe('前文@甲@乙后文');
+
+      // 在 @甲 与 @乙 之间向后退格只删 @甲，光标留在 @乙 之前。
+      const between = document.createRange();
+      between.setStartBefore(second);
+      between.collapse(true);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(between);
+      expect(deleteAdjacentComposerMention(editor, 'backward')).toBe(true);
+      expect(editor.textContent).toBe('前文@乙后文');
+      const afterDel = selection.getRangeAt(0);
+      const prefix = document.createRange();
+      prefix.selectNodeContents(editor);
+      prefix.setEnd(afterDel.startContainer, afterDel.startOffset);
+      expect(prefix.toString()).toBe('前文');
+
+      // 向前 Delete 删掉 @乙，并把相邻文本节点合并、光标留在接缝处。
+      expect(deleteAdjacentComposerMention(editor, 'forward')).toBe(true);
+      expect(editor.textContent).toBe('前文后文');
+      const afterFwd = selection.getRangeAt(0);
+      const prefixFwd = document.createRange();
+      prefixFwd.selectNodeContents(editor);
+      prefixFwd.setEnd(afterFwd.startContainer, afterFwd.startOffset);
+      expect(prefixFwd.toString()).toBe('前文');
+    } finally {
+      editor.remove();
     }
   });
   it.each(['group', 'direct'] as const)(

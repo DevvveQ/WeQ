@@ -2803,10 +2803,11 @@ html[data-theme='dark'] .composer-send:disabled {
 }
 
 .composer-mention-token {
-  display: inline;
+  display: inline-block;
   color: #2f7df2;
   font-weight: 500;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 .mention-menu {

@@ -322,6 +322,7 @@ import { prepareReeditDraft } from './composerReedit';
 import { ComposerResizeHandle } from './composer';
 import {
   createComposerLineBreak,
+  deleteAdjacentComposerMention,
   focusComposerEnd,
   getActiveComposerMentionTrigger,
   getActiveComposerSlashTrigger,
@@ -3386,6 +3387,26 @@ function ChatPaneContent({
     };
   }, [tabActive, mentionMenu]);
 
+  // 软键盘滑空格移动光标、拖动光标手柄等操作不触发 keyup/mouseup，靠 selectionchange
+  // 持续同步选区，避免长按头像等清空系统选区的入口丢失当前光标位置。
+  useEffect(() => {
+    if (!tabActive) return;
+    const syncSelection = () => {
+      const editor = mobileComposerExpanded
+        ? (expandedComposerEditorRef.current ?? composerEditorRef.current)
+        : composerEditorRef.current;
+      if (!editor || editor.ownerDocument.activeElement !== editor) return;
+      const selection = window.getSelection();
+      if (!selection?.rangeCount) return;
+      const range = selection.getRangeAt(0);
+      if (isNodeInside(editor, range.startContainer) && isNodeInside(editor, range.endContainer)) {
+        composerSelectionRef.current = range.cloneRange();
+      }
+    };
+    document.addEventListener('selectionchange', syncSelection);
+    return () => document.removeEventListener('selectionchange', syncSelection);
+  }, [tabActive, mobileComposerExpanded]);
+
   function currentComposerEditor() {
     if (mobileComposerExpanded) {
       return expandedComposerEditorRef.current ?? composerEditorRef.current;
@@ -3607,8 +3628,9 @@ function ChatPaneContent({
         document.createTextNode(' '),
       ]);
     } else {
-      insertComposerNode(editor, token, composerSelectionRef.current);
-      insertComposerNode(editor, document.createTextNode(' '), null);
+      const fragment = document.createDocumentFragment();
+      fragment.append(token, document.createTextNode(' '));
+      insertComposerNode(editor, fragment, composerSelectionRef.current);
     }
 
     syncComposerBody(editor);
@@ -3620,7 +3642,6 @@ function ChatPaneContent({
     setAvatarMenu(null);
     if (isMobileWebComposer()) setComposerCollapsed(false);
     insertMention(sender as GroupMember);
-    window.requestAnimationFrame(() => focusComposerEnd(currentComposerEditor()));
   }
 
   /**
@@ -5012,12 +5033,26 @@ function ChatPaneContent({
     void submitMessage();
   }
 
-  const composerBeforeInputRef = useRef<(event: InputEvent) => void>(() => {});
-  composerBeforeInputRef.current = (event: InputEvent) => {
-    if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') {
+  const composerBeforeInputRef = useRef<(event: InputEvent, editor: HTMLDivElement) => void>(
+    () => {},
+  );
+  composerBeforeInputRef.current = (event: InputEvent, editor: HTMLDivElement) => {
+    if (composerComposing.current || event.isComposing) {
       return;
     }
-    if (composerComposing.current || event.isComposing) {
+    if (event.inputType === 'deleteContentBackward' || event.inputType === 'deleteContentForward') {
+      if (readOnly) {
+        event.preventDefault();
+        return;
+      }
+      const direction = event.inputType === 'deleteContentBackward' ? 'backward' : 'forward';
+      if (deleteAdjacentComposerMention(editor, direction)) {
+        event.preventDefault();
+        syncComposerBody(editor);
+      }
+      return;
+    }
+    if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') {
       return;
     }
     if (readOnly) {
@@ -5032,12 +5067,19 @@ function ChatPaneContent({
     }
   };
   useEffect(() => {
-    const editor = composerEditorRef.current;
-    if (!editor) return;
-    const onBeforeInput = (event: InputEvent) => composerBeforeInputRef.current(event);
-    editor.addEventListener('beforeinput', onBeforeInput);
-    return () => editor.removeEventListener('beforeinput', onBeforeInput);
-  }, [conversation?.id, composerVisible]);
+    const editors = [composerEditorRef.current, expandedComposerEditorRef.current].filter(
+      (editor): editor is HTMLDivElement => editor !== null,
+    );
+    if (!editors.length) return;
+    const cleanups = editors.map((editor) => {
+      const onBeforeInput = (event: InputEvent) => composerBeforeInputRef.current(event, editor);
+      editor.addEventListener('beforeinput', onBeforeInput);
+      return () => editor.removeEventListener('beforeinput', onBeforeInput);
+    });
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [conversation?.id, composerVisible, mobileComposerExpanded]);
 
   function handleComposerKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (readOnly) {
