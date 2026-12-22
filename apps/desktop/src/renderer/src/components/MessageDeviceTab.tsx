@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { formatDateTime } from '@weq/time';
 import {
   bundledQqClientBuildCatalog,
@@ -8,11 +8,15 @@ import {
 import { trpc } from '../trpc/client';
 import { openExternalLink } from '../lib/openExternalLink';
 import {
+  DEVICE_FORM_LABELS,
   PLATFORM_LABELS,
   deviceBuildEvidence,
+  deviceSourceInferredKind,
   liveDeviceClusterLabel,
   productLabel,
   resolveDeviceSourcePresentation,
+  supportsDeviceForm,
+  type DeviceSourceForm,
 } from '../../../shared/message_device_source';
 import type { Message } from '../im-template/template/types';
 import { FormSelect } from './FormSelect';
@@ -32,6 +36,8 @@ const platformOptions: readonly (QqClientPlatform | 'unknown')[] = [
 ];
 
 const productOptions: readonly ('' | QqClientProduct)[] = ['', 'qq', 'tim', 'watch', 'hd'];
+
+const formOptions: readonly ('' | DeviceSourceForm)[] = ['', 'phone', 'pad'];
 
 const FEEDBACK_ISSUES_URL = 'https://github.com/DevvveQ/WeQ/issues';
 
@@ -105,47 +111,68 @@ export function MessageDeviceTab({
   );
   const subAppId = resolved?.fromInstId ?? null;
 
-  const autoBuild = resolved?.autoBuild ?? null;
-  const autoPlatform = autoBuild?.platform ?? null;
-  const autoProduct = autoBuild?.product ?? '';
+  const autoInfo = resolved?.autoBuild ?? null;
+  const autoPlatform = autoInfo?.platform ?? null;
+  const autoProduct = autoInfo?.product ?? '';
+  const autoForm: '' | DeviceSourceForm =
+    autoInfo &&
+    'forms' in autoInfo &&
+    autoInfo.forms?.length === 1 &&
+    (autoInfo.forms[0] === 'phone' || autoInfo.forms[0] === 'pad')
+      ? autoInfo.forms[0]
+      : '';
   const autoVersionLabel = resolved?.versionLabel ?? '';
   const overridePlatform = override?.platform ?? null;
   const overrideProduct = override?.product ?? '';
+  const overrideForm: '' | DeviceSourceForm = override?.form ?? '';
   const overrideLabel = override?.label ?? '';
 
   const [editing, setEditing] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [platform, setPlatform] = useState<QqClientPlatform | 'unknown'>('unknown');
   const [product, setProduct] = useState<'' | QqClientProduct>('');
+  const [form, setForm] = useState<'' | DeviceSourceForm>('');
   const [label, setLabel] = useState('');
 
-  useEffect(() => {
-    setEditing(false);
-    setSavedNotice(false);
+  const resetDraft = useCallback(() => {
     if (overridePlatform) {
       setPlatform(overridePlatform);
       setProduct(overrideProduct);
+      setForm(
+        supportsDeviceForm(overridePlatform, overrideProduct || undefined) ? overrideForm : '',
+      );
       setLabel(overrideLabel);
     } else if (autoPlatform) {
       setPlatform(autoPlatform);
       setProduct(autoProduct);
+      setForm(supportsDeviceForm(autoPlatform, autoProduct || undefined) ? autoForm : '');
       setLabel(autoVersionLabel);
     } else {
       setPlatform('unknown');
       setProduct('');
+      setForm('');
       setLabel('');
     }
   }, [
-    subAppId,
     overridePlatform,
     overrideProduct,
+    overrideForm,
     overrideLabel,
     autoPlatform,
     autoProduct,
+    autoForm,
     autoVersionLabel,
   ]);
 
+  useEffect(() => {
+    void subAppId;
+    setEditing(false);
+    setSavedNotice(false);
+    resetDraft();
+  }, [subAppId, resetDraft]);
+
   const busy = saveMutation.isLoading || clearMutation.isLoading;
+  const formEnabled = supportsDeviceForm(platform, product || undefined);
 
   async function saveOverride() {
     if (!target || !subAppId) return;
@@ -156,6 +183,7 @@ export function MessageDeviceTab({
         subAppId,
         platform,
         ...(product ? { product } : {}),
+        ...(form && formEnabled ? { form } : {}),
         label: label.trim(),
       });
       setEditing(false);
@@ -207,7 +235,6 @@ export function MessageDeviceTab({
   }
 
   const fromSequence = resolved?.matchKind === 'sequence';
-  const autoInfo = resolved?.autoBuild ?? null;
   const evidence = deviceBuildEvidence(autoInfo, catalog);
   const liveClusterLabel = liveDeviceClusterLabel(live?.liveCluster);
   const capturedAt =
@@ -237,6 +264,8 @@ export function MessageDeviceTab({
                       {resolved.iconKind ? (
                         <MessageDeviceIcon
                           kind={resolved.iconKind}
+                          form={resolved.iconForm}
+                          inferred={deviceSourceInferredKind(resolved.matchKind)}
                           label={resolved.iconLabel ?? resolved.platformLabel}
                         />
                       ) : null}
@@ -407,9 +436,13 @@ export function MessageDeviceTab({
                 <FormSelect
                   className="weq-set-input"
                   value={platform}
-                  onChange={(event) =>
-                    setPlatform(event.target.value as QqClientPlatform | 'unknown')
-                  }
+                  onChange={(event) => {
+                    const nextPlatform = event.target.value as QqClientPlatform | 'unknown';
+                    setPlatform(nextPlatform);
+                    if (!supportsDeviceForm(nextPlatform, product || undefined)) {
+                      setForm('');
+                    }
+                  }}
                 >
                   {platformOptions.map((option) => (
                     <option key={option} value={option}>
@@ -423,11 +456,32 @@ export function MessageDeviceTab({
                 <FormSelect
                   className="weq-set-input"
                   value={product}
-                  onChange={(event) => setProduct(event.target.value as '' | QqClientProduct)}
+                  onChange={(event) => {
+                    const nextProduct = event.target.value as '' | QqClientProduct;
+                    setProduct(nextProduct);
+                    if (!supportsDeviceForm(platform, nextProduct || undefined)) {
+                      setForm('');
+                    }
+                  }}
                 >
                   {productOptions.map((option) => (
                     <option key={option || 'default'} value={option}>
                       {option ? productLabel(option) : '默认'}
+                    </option>
+                  ))}
+                </FormSelect>
+              </label>
+              <label>
+                <span>设备形态</span>
+                <FormSelect
+                  className="weq-set-input"
+                  value={formEnabled ? form : ''}
+                  disabled={!formEnabled}
+                  onChange={(event) => setForm(event.target.value as '' | DeviceSourceForm)}
+                >
+                  {formOptions.map((option) => (
+                    <option key={option || 'default'} value={option}>
+                      {option ? DEVICE_FORM_LABELS[option] : '默认'}
                     </option>
                   ))}
                 </FormSelect>
@@ -451,7 +505,10 @@ export function MessageDeviceTab({
                   type="button"
                   className="weq-set-btn"
                   disabled={busy}
-                  onClick={() => setEditing(false)}
+                  onClick={() => {
+                    resetDraft();
+                    setEditing(false);
+                  }}
                 >
                   取消
                 </button>

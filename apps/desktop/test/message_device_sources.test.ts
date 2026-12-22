@@ -165,6 +165,33 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
       );
 
       // 支持覆盖已核验条目并恢复自动识别
+      // 已知 Android 平板 / iPad / TIM 平板保留平台并附形态角标，不再混为单一 pad
+      expect(
+        resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537397083 }),
+      ).toMatchObject({
+        iconKind: 'ios',
+        iconForm: 'pad',
+        platformLabel: 'iPad QQ',
+        matchKind: 'verified',
+      });
+      expect(
+        resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537164888 }),
+      ).toMatchObject({
+        iconKind: 'android',
+        iconForm: 'pad',
+        platformLabel: 'Android 平板 QQ',
+        matchKind: 'verified',
+      });
+      expect(
+        resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537249147 }),
+      ).toMatchObject({
+        iconKind: 'tim',
+        iconForm: 'pad',
+        platformLabel: 'Android 平板 TIM',
+        matchKind: 'verified',
+      });
+
+      // 手动标注支持保存 form 并区分平板与手机
       overrideStore.setOverride({
         subAppId: '537391628',
         platform: 'windows',
@@ -173,6 +200,60 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
       expect(overrideStore.listOverrides()['537391628']?.label).toBe('Win 纠偏测试');
       expect(overrideStore.deleteOverride('537391628')).toBe(true);
       expect(overrideStore.listOverrides()['537391628']).toBeUndefined();
+      overrideStore.setOverride({
+        subAppId: '537900999',
+        platform: 'ios',
+        form: 'pad',
+        label: '',
+      });
+      expect(overrideStore.listOverrides()['537900999']?.form).toBe('pad');
+      expect(
+        resolveDeviceSourcePresentation(
+          { fromAppId: 1001, fromInstId: 537900999 },
+          bundledQqClientBuildCatalog,
+          overrideStore.listOverrides(),
+        ),
+      ).toMatchObject({
+        iconKind: 'ios',
+        iconForm: 'pad',
+        platformLabel: 'iPad QQ',
+        menuLabel: 'iPad QQ',
+        matchKind: 'override',
+      });
+      overrideStore.setOverride({
+        subAppId: '537900998',
+        platform: 'harmonyos',
+        form: 'pad',
+        label: '',
+      });
+      expect(
+        resolveDeviceSourcePresentation(
+          { fromAppId: 1001, fromInstId: 537900998 },
+          bundledQqClientBuildCatalog,
+          overrideStore.listOverrides(),
+        ),
+      ).toMatchObject({
+        iconKind: 'harmonyos',
+        iconForm: 'pad',
+        platformLabel: 'HarmonyOS 平板 QQ',
+        menuLabel: 'HarmonyOS 平板 QQ',
+        matchKind: 'override',
+      });
+      // 桌面与手表不支持手机/平板形态，写入和解析时归一化丢弃，避免拆分出视觉重复的统计桶
+      overrideStore.setOverride({
+        subAppId: '537900997',
+        platform: 'macos',
+        form: 'pad',
+        label: '',
+      });
+      expect(overrideStore.listOverrides()['537900997']?.form).toBeUndefined();
+      expect(
+        resolveDeviceSourcePresentation(
+          { fromAppId: 1001, fromInstId: 537900997 },
+          bundledQqClientBuildCatalog,
+          overrideStore.listOverrides(),
+        )?.iconForm,
+      ).toBeUndefined();
     } finally {
       sourceStore.dispose();
       overrideStore.dispose();
@@ -526,6 +607,84 @@ describe('resolveDeviceSourcePresentation', () => {
       expect(summary?.platforms).toEqual([
         { kind: 'desktop', label: '桌面端特征', count: 1, share: 1 },
       ]);
+
+      // 年度报告实时汇总将 iPad、Android 平板与 TIM 平板分开统计，不再按单一 pad 串桶
+      store.recordBatch([
+        {
+          kind: 'group',
+          conv: '100',
+          msgSeq: '21',
+          fromAppId: 1001,
+          fromInstId: 537397083,
+          capturedAt: 1766330010_000,
+        },
+        {
+          kind: 'group',
+          conv: '100',
+          msgSeq: '22',
+          fromAppId: 1001,
+          fromInstId: 537164888,
+          capturedAt: 1766330011_000,
+        },
+        {
+          kind: 'group',
+          conv: '100',
+          msgSeq: '23',
+          fromAppId: 1001,
+          fromInstId: 537249147,
+          capturedAt: 1766330012_000,
+        },
+      ]);
+      const padSummary = summarizeLiveDevicesForReport(
+        store,
+        bundledQqClientBuildCatalog,
+        {},
+        1766330005,
+        1766331000,
+      );
+      expect(padSummary?.platforms).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'ios:pad', label: 'iPad QQ', count: 1 }),
+          expect.objectContaining({ kind: 'android:pad', label: 'Android 平板 QQ', count: 1 }),
+          expect.objectContaining({ kind: 'tim:pad', label: 'Android 平板 TIM', count: 1 }),
+        ]),
+      );
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('旧版 client_build_overrides.sqlite 自动补 form 列并兼容无形态历史标注', () => {
+    const dir = makeTempDir();
+    const dbPath = join(dir, 'legacy-overrides.sqlite');
+    const req = createRequire(import.meta.url);
+    const { DatabaseSync } = req('node:sqlite') as typeof import('node:sqlite');
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`CREATE TABLE client_build_overrides (
+      sub_app_id TEXT PRIMARY KEY,
+      platform TEXT NOT NULL,
+      product TEXT,
+      label TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    INSERT INTO client_build_overrides VALUES ('537391628', 'windows', NULL, '旧标注', 1766330000000);`);
+    legacy.close();
+
+    const store = new ClientBuildOverrideStore(dbPath);
+    try {
+      expect(store.listOverrides()['537391628']).toEqual({
+        subAppId: '537391628',
+        platform: 'windows',
+        label: '旧标注',
+        updatedAt: 1766330000_000,
+      });
+      store.setOverride({
+        subAppId: '537900888',
+        platform: 'android',
+        form: 'pad',
+        label: 'Android 平板',
+      });
+      expect(store.listOverrides()['537900888']?.form).toBe('pad');
     } finally {
       store.dispose();
     }

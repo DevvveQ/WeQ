@@ -65,9 +65,15 @@ function DeviceHistory({ uid, groupCode }: { uid: string; groupCode?: string }) 
           </small>
         </div>
       ))}
-      {entries.map(({ kind, label, first, last, count, inferred, supplemented }) => (
-        <div key={`${kind}/${label}`}>
-          <MessageDeviceIcon kind={kind} label={label} /> {label}
+      {entries.map(({ kind, form, label, first, last, count, inferred, supplemented }) => (
+        <div key={`${kind}/${form ?? ''}/${label}`}>
+          <MessageDeviceIcon
+            kind={kind}
+            form={form}
+            inferred={inferred ? 'weak' : undefined}
+            label={label}
+          />{' '}
+          {label}
           {inferred ? '（推测）' : ''}
           <small>
             {dates(first, last)} · {count} 条消息

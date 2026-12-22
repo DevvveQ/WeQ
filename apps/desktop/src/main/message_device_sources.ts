@@ -9,8 +9,11 @@ import type {
   QqClientProduct,
 } from '@weq/codec/qq-client-builds';
 import {
+  deviceSummaryKey,
   normalizePositiveInt,
   resolveDeviceSourcePresentation,
+  supportsDeviceForm,
+  type DeviceSourceForm,
   type MessageDeviceOverride,
   type MessageDeviceSourceRecord,
   type MessageDeviceSourceWire,
@@ -435,9 +438,18 @@ export class ClientBuildOverrideStore {
           sub_app_id TEXT PRIMARY KEY,
           platform TEXT NOT NULL,
           product TEXT,
+          form TEXT,
           label TEXT NOT NULL,
           updated_at INTEGER NOT NULL
         );`);
+      const columns = new Set(
+        (
+          db.prepare('PRAGMA table_info(client_build_overrides)').all() as Array<{ name: string }>
+        ).map((col) => col.name),
+      );
+      if (!columns.has('form')) {
+        db.exec('ALTER TABLE client_build_overrides ADD COLUMN form TEXT');
+      }
       this.db = db;
       return db;
     } catch (error) {
@@ -450,22 +462,29 @@ export class ClientBuildOverrideStore {
     if (!this.hasStore()) return {};
     const rows = this.open()
       .prepare(
-        `SELECT sub_app_id, platform, product, label, updated_at
+        `SELECT sub_app_id, platform, product, form, label, updated_at
          FROM client_build_overrides`,
       )
       .all() as Array<{
       sub_app_id: string;
       platform: QqClientPlatform | 'unknown';
       product: QqClientProduct | null;
+      form: string | null;
       label: string;
       updated_at: number;
     }>;
     const out: Record<string, MessageDeviceOverride> = {};
     for (const row of rows) {
+      const form: DeviceSourceForm | undefined =
+        (row.form === 'phone' || row.form === 'pad') &&
+        supportsDeviceForm(row.platform, row.product ?? undefined)
+          ? row.form
+          : undefined;
       out[row.sub_app_id] = {
         subAppId: row.sub_app_id,
         platform: row.platform,
         ...(row.product ? { product: row.product } : {}),
+        ...(form ? { form } : {}),
         label: row.label,
         updatedAt: row.updated_at,
       };
@@ -477,6 +496,7 @@ export class ClientBuildOverrideStore {
     subAppId: string;
     platform: QqClientPlatform | 'unknown';
     product?: QqClientProduct;
+    form?: DeviceSourceForm;
     label: string;
     updatedAt?: number;
   }): MessageDeviceOverride {
@@ -484,21 +504,25 @@ export class ClientBuildOverrideStore {
     if (!subAppId) throw new Error('无效的客户端构建号');
     const label = input.label.trim().slice(0, 80);
     const updatedAt = input.updatedAt ?? Date.now();
+    const form: DeviceSourceForm | undefined =
+      input.form && supportsDeviceForm(input.platform, input.product) ? input.form : undefined;
     this.open()
       .prepare(
-        `INSERT INTO client_build_overrides (sub_app_id, platform, product, label, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO client_build_overrides (sub_app_id, platform, product, form, label, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(sub_app_id) DO UPDATE SET
            platform = excluded.platform,
            product = excluded.product,
+           form = excluded.form,
            label = excluded.label,
            updated_at = excluded.updated_at`,
       )
-      .run(subAppId, input.platform, input.product ?? null, label, updatedAt);
+      .run(subAppId, input.platform, input.product ?? null, form ?? null, label, updatedAt);
     return {
       subAppId,
       platform: input.platform,
       ...(input.product ? { product: input.product } : {}),
+      ...(form ? { form } : {}),
       label,
       updatedAt,
     };
@@ -589,7 +613,7 @@ export function summarizeLiveDevicesForReport(
     }
 
     total += row.count;
-    const kind = resolved.iconKind ?? 'unknown';
+    const kind = deviceSummaryKey(resolved);
     const platformLabel = resolved.platformLabel;
     const platformEntry = platformMap.get(kind);
     if (platformEntry) platformEntry.count += row.count;

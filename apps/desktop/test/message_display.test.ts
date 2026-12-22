@@ -147,7 +147,26 @@ describe('消息元信息', () => {
     expect(box.querySelector('.weq-message-device-icon')?.getAttribute('aria-label')).toBe(
       'iOS / iPad',
     );
+    expect(box.querySelector('.weq-message-device-icon[data-inferred="weak"]')).not.toBeNull();
     expect(box.textContent).toBe('');
+
+    const ipad = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537397083 },
+    });
+    box.innerHTML = ipad;
+    expect(
+      box.querySelector('.weq-message-device-icon.is-pad')?.getAttribute('aria-label'),
+    ).toContain('iPad QQ');
+    expect(box.querySelector('.weq-message-device-icon[data-inferred]')).toBeNull();
+
+    const androidPad = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
+      deviceSource: { fromAppId: 1001, fromInstId: 537164888 },
+    });
+    box.innerHTML = androidPad;
+    expect(
+      box.querySelector('.weq-message-device-icon.is-pad')?.getAttribute('aria-label'),
+    ).toContain('Android 平板 QQ');
+    expect(box.querySelector('.weq-message-device-icon[data-inferred]')).toBeNull();
 
     const bot = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
       deviceSource: { fromAppId: 3091 },

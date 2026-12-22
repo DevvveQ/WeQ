@@ -6524,6 +6524,7 @@ export const accountRouter = router({
         subAppId: z.string().regex(/^\d{1,12}$/),
         platform: z.enum(['windows', 'macos', 'linux', 'android', 'ios', 'harmonyos', 'unknown']),
         product: z.enum(['qq', 'tim', 'watch', 'hd']).optional(),
+        form: z.enum(['phone', 'pad']).optional(),
         label: z.string().max(80),
       }),
     )
@@ -6536,6 +6537,7 @@ export const accountRouter = router({
         subAppId: input.subAppId,
         platform: input.platform,
         product: input.product,
+        form: input.form,
         label: input.label,
       });
       services.annualReport.clearCache();
