@@ -384,6 +384,51 @@ describe('resolveDeviceSourcePresentation', () => {
     });
   });
 
+  it('未收录构建号仍优先用实时或本地端簇，并保留构建号供详情标注', () => {
+    const source = { fromAppId: 1001, fromInstId: 537900123 };
+    expect(resolveDeviceSourcePresentation(source)).toMatchObject({
+      iconKind: 'unknown',
+      matchKind: 'unknown',
+      fromInstId: '537900123',
+    });
+    expect(
+      resolveDeviceSourcePresentation(
+        { ...source, liveCluster: 'android-main', elemTags: [37, 9, 1, 16] },
+        undefined,
+        undefined,
+        'desktop',
+      ),
+    ).toMatchObject({
+      iconKind: 'android',
+      menuLabel: 'Android',
+      originLabel: '根据实时消息特征推断',
+      matchKind: 'live-flags',
+      fromInstId: '537900123',
+      fromAppId: 1001,
+      offlineCluster: null,
+    });
+    expect(resolveDeviceSourcePresentation(source, undefined, undefined, 'ios-ipad')).toMatchObject(
+      {
+        iconKind: 'ios',
+        menuLabel: 'iOS / iPad',
+        originLabel: '根据本地消息特征推断',
+        matchKind: 'offline-40801',
+        fromInstId: '537900123',
+        fromAppId: 1001,
+        offlineCluster: 'ios-ipad',
+      },
+    );
+    expect(
+      resolveDeviceSourcePresentation(
+        { ...source, liveCluster: 'android-main' },
+        undefined,
+        undefined,
+        'android-main',
+        { isSelf: true },
+      ),
+    ).toMatchObject({ iconKind: 'unknown', matchKind: 'unknown', fromInstId: '537900123' });
+  });
+
   it('旧版 message-device-sources.sqlite 自动补列并兼容 liveCluster / elemTags / clientSeq 读写与汇总', () => {
     const dir = makeTempDir();
     const dbPath = join(dir, 'legacy-device-sources.sqlite');

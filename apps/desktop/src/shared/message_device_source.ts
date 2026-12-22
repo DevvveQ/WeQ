@@ -214,6 +214,7 @@ function resolveClusterFallback(
   cluster: OfflineClientClusterKind,
   fromAppId: number | null,
   sourceKind: 'live-flags' | 'offline-40801',
+  fromInstId: string | null = null,
 ): DeviceSourcePresentation {
   const originLabel = sourceKind === 'live-flags' ? '根据实时消息特征推断' : '根据本地消息特征推断';
   const offlineCluster = sourceKind === 'offline-40801' ? cluster : null;
@@ -227,7 +228,7 @@ function resolveClusterFallback(
         versionLabel: null,
         originLabel,
         matchKind: sourceKind,
-        fromInstId: null,
+        fromInstId,
         fromAppId,
         offlineCluster,
       };
@@ -240,7 +241,7 @@ function resolveClusterFallback(
         versionLabel: null,
         originLabel,
         matchKind: sourceKind,
-        fromInstId: null,
+        fromInstId,
         fromAppId,
         offlineCluster,
       };
@@ -253,7 +254,7 @@ function resolveClusterFallback(
         versionLabel: null,
         originLabel,
         matchKind: sourceKind,
-        fromInstId: null,
+        fromInstId,
         fromAppId,
         offlineCluster,
       };
@@ -266,7 +267,7 @@ function resolveClusterFallback(
         versionLabel: null,
         originLabel,
         matchKind: sourceKind,
-        fromInstId: null,
+        fromInstId,
         fromAppId,
         offlineCluster,
       };
@@ -426,12 +427,12 @@ export function resolveDeviceSourcePresentation(
     }
   }
 
-  // 私聊 msgType=166 通常仅携带 from_appid=1001 而缺省 from_instid，优先回落实时特征端簇，再回落本地 40801。
-  if (!fromInstId && usableLiveCluster) {
-    return resolveClusterFallback(usableLiveCluster, fromAppId, 'live-flags');
+  // 构建号未收录时也保留实时或本地端簇；私聊 166 通常缺省构建号。
+  if (usableLiveCluster) {
+    return resolveClusterFallback(usableLiveCluster, fromAppId, 'live-flags', fromInstId);
   }
-  if (!fromInstId && usableOfflineCluster) {
-    return resolveClusterFallback(usableOfflineCluster, fromAppId, 'offline-40801');
+  if (usableOfflineCluster) {
+    return resolveClusterFallback(usableOfflineCluster, fromAppId, 'offline-40801', fromInstId);
   }
   if (!fromInstId && knownWeq) {
     return resolveWeqLocalFallback(fromAppId);
