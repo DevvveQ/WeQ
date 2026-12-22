@@ -48,6 +48,11 @@ const state = vi.hoisted(() => ({
         observedAt: number;
       }>
     >(),
+  sportsData: { targetUin: '10001', steps: 6789, wording: '今日已超过 60% 好友' },
+  reportSteps: vi.fn(async (_input: unknown) => ({
+    targetUin: '10001',
+    state: 'accepted' as const,
+  })),
   pick: vi.fn<() => Promise<{ path: string } | null>>(async () => null),
   navigate: vi.fn(),
   statusSaved: vi.fn(),
@@ -78,6 +83,9 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
         selfStatusReadback: { query: state.confirmStatus },
         statusWeather: { query: state.statusWeather },
       },
+      profileExtras: {
+        reportSteps: { mutate: (input: unknown) => state.reportSteps(input) },
+      },
       pickSendFile: { mutate: state.pick },
     },
   },
@@ -102,12 +110,29 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       // 顶栏会员徽标与资料编辑无关，这里让它不渲染。
       getSelfProfile: { useQuery: () => ({ data: null }) },
       dressup: { peerStats: { useQuery: () => ({ data: null }) } },
-      profileExtras: { energy: { useQuery: () => ({ data: undefined }) } },
+      profileExtras: {
+        energy: { useQuery: () => ({ data: undefined }) },
+        sports: {
+          useQuery: () => ({
+            data: state.sportsData,
+            error: null,
+            isInitialLoading: false,
+            isFetching: false,
+            refetch: vi.fn(async () => ({ isError: false, data: state.sportsData })),
+          }),
+        },
+      },
       getSelfVip: { useQuery: () => ({ data: null }) },
       onVipChanged: { useSubscription: () => {} },
       qqActions: {
         extendedStatuses: {
-          useQuery: () => ({ data: [{ value: 1018, label: '学习中' }], isFetching: false }),
+          useQuery: () => ({
+            data: [
+              { value: 1018, label: '学习中' },
+              { value: 2017, label: '今日步数' },
+            ],
+            isFetching: false,
+          }),
         },
       },
       qqWrite: {
@@ -232,6 +257,7 @@ beforeEach(() => {
   state.deviceMutate.mockClear();
   state.confirmStatus.mockReset().mockResolvedValue(true);
   state.statusWeather.mockReset();
+  state.reportSteps.mockClear();
   state.pick.mockReset().mockResolvedValue(null);
   state.navigate.mockClear();
   state.statusSaved.mockClear();
@@ -929,6 +955,60 @@ describe('个人资料编辑入口', () => {
       patch: { signature: '新的签名' },
     });
     expect(f.host.querySelector<HTMLInputElement>('[aria-label="个性签名"]')!.value).toBe('');
+  });
+
+  it('选中今日步数不自动弹窗，可通过快捷入口打开 QQ 运动且保留状态保存草稿', async () => {
+    const { host } = fixture();
+    expect(host.querySelector('.weq-self-status-shortcut')).toBeNull();
+    selectExtended(host, '2017');
+    expect(host.querySelector('#weq-sports-steps')).toBeNull();
+    const save = host.querySelector<HTMLButtonElement>('[aria-label="保存在线状态"]')!;
+    expect(save.textContent).toBe('保存');
+    expect(save.disabled).toBe(false);
+    const shortcut = host.querySelector<HTMLButtonElement>('.weq-self-status-shortcut')!;
+    expect(shortcut.textContent).toContain('QQ 运动');
+    expect(shortcut.textContent).toContain('查看或上报步数');
+    expect(state.mutate).not.toHaveBeenCalled();
+
+    act(() => shortcut.click());
+    expect(host.querySelector('#weq-sports-steps')).not.toBeNull();
+    expect(host.textContent).toContain('6,789');
+    expect(state.mutate).not.toHaveBeenCalled();
+
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭QQ 运动"]')!.click());
+    expect(host.querySelector('#weq-sports-steps')).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[aria-label="扩展在线状态"]')!.dataset.value,
+    ).toBe('2017');
+    expect(state.mutate).not.toHaveBeenCalled();
+
+    await act(async () => save.click());
+    expect(state.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 10, extStatus: 2017 }),
+    );
+    expect(state.reportSteps).not.toHaveBeenCalled();
+
+    act(() => shortcut.click());
+    expect(host.querySelector('#weq-sports-steps')).not.toBeNull();
+    selectExtended(host, '1018');
+    expect(host.querySelector('.weq-self-status-shortcut')).toBeNull();
+    expect(host.querySelector('#weq-sports-steps')).toBeNull();
+
+    selectExtended(host, '2017');
+    act(() => host.querySelector<HTMLButtonElement>('.weq-self-status-shortcut')!.click());
+    act(() => host.querySelectorAll<HTMLButtonElement>('.weq-status-pages button')[1]!.click());
+    expect(host.querySelector('#weq-sports-steps')).toBeNull();
+    act(() => host.querySelectorAll<HTMLButtonElement>('.weq-status-pages button')[0]!.click());
+    expect(host.querySelector('#weq-sports-steps')).toBeNull();
+
+    act(() => host.querySelector<HTMLButtonElement>('.weq-self-status-shortcut')!.click());
+    act(() =>
+      chooseFormOption(host.querySelector<HTMLButtonElement>('[aria-label="在线状态"]')!, '30'),
+    );
+    act(() =>
+      chooseFormOption(host.querySelector<HTMLButtonElement>('[aria-label="在线状态"]')!, '10'),
+    );
+    expect(host.querySelector('#weq-sports-steps')).toBeNull();
   });
 
   it('自定义设备名称独立提交，空值禁用保存且不触发在线状态写入', async () => {
