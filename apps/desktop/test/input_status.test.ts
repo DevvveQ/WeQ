@@ -266,3 +266,73 @@ it('recordBadge 为 false 时仍记录历史段但不写 badge_state', () => {
   store.observe(enabled, 60_000, true);
   expect(store.unseenBadges()).toEqual([{ uid: peer, unseenAt: 60_000 }]);
 });
+
+it('停止推送沿用本地毫秒避免服务端整秒截短，严重延迟时按服务端跨度封顶', () => {
+  const peerNormal = 'u_stop_normal';
+  const startNormal = observe(10_776, false, 10_000 + INPUT_STATUS_MS, peerNormal);
+  const stopNormal: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid: peerNormal,
+    speaking: false,
+    stopped: true,
+    expiresAt: 11_000,
+  };
+  store.observe(stopNormal, 11_880);
+  expect(stopNormal.record).toMatchObject({
+    id: startNormal.record!.id,
+    at: 10_776,
+    endedAt: 11_880,
+    stopped: true,
+  });
+
+  // 同秒内真实短输入（< 1s）仍保持不足 1 秒，不虚增时长
+  const peerShort = 'u_stop_short';
+  observe(20_150, false, 20_000 + INPUT_STATUS_MS, peerShort);
+  const stopShort: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid: peerShort,
+    speaking: false,
+    stopped: true,
+    expiresAt: 20_000,
+  };
+  store.observe(stopShort, 20_950);
+  expect(stopShort.record).toMatchObject({
+    at: 20_150,
+    endedAt: 20_950,
+    stopped: true,
+  });
+
+  // 本地时钟快于服务端 2 秒时，不因整秒较小而被夹回 0ms
+  const peerSkew = 'u_stop_skew';
+  observe(32_100, false, 30_000 + INPUT_STATUS_MS, peerSkew);
+  const stopSkew: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid: peerSkew,
+    speaking: false,
+    stopped: true,
+    expiresAt: 31_000,
+  };
+  store.observe(stopSkew, 33_500);
+  expect(stopSkew.record).toMatchObject({
+    at: 32_100,
+    endedAt: 33_500,
+    stopped: true,
+  });
+
+  // 停止推送严重延迟（超过 1.5s 容忍）时退回本地基准 + 服务端跨度，避免虚高
+  const peerDelayed = 'u_stop_delayed';
+  observe(40_776, false, 40_000 + INPUT_STATUS_MS, peerDelayed);
+  const stopDelayed: QqLiveBusinessEvent = {
+    kind: 'input-status',
+    uid: peerDelayed,
+    speaking: false,
+    stopped: true,
+    expiresAt: 41_000,
+  };
+  store.observe(stopDelayed, 49_000);
+  expect(stopDelayed.record).toMatchObject({
+    at: 40_776,
+    endedAt: 41_776,
+    stopped: true,
+  });
+});

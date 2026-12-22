@@ -20,6 +20,8 @@ export const INPUT_STATUS_NOTIFY_COOLDOWN_MS = 90_000;
 export const INPUT_STATUS_AFTER_MESSAGE_COOLDOWN_MS = 30_000;
 
 const MAX_AFTER_MSG_RANDOMS = 16;
+/** 停止推送使用服务端整秒，相对本地毫秒允许最多 1 秒截断与 500 毫秒抖动。 */
+const STOP_DELAY_GRACE_MS = 1_500;
 
 export interface IncomingMessageAnchor {
   sendTimeMs?: number;
@@ -240,17 +242,27 @@ export class InputStatusStore {
     if (event.stopped) {
       const state = this.peers.get(event.uid);
       if (state && event.expiresAt >= state.lastEventAt) {
+        const prevEventAt = state.lastEventAt;
         state.lastEventAt = event.expiresAt;
         if (
           state.activeRecordId !== undefined &&
           state.activeRecordStart !== undefined &&
           this.hasStore()
         ) {
-          const stoppedAt = Math.max(
-            state.activeRecordStart,
-            state.activeRecordEnd ?? state.activeRecordStart,
-            Math.min(event.expiresAt, now),
-          );
+          const baseLocal = state.activeRecordEnd ?? state.activeRecordStart;
+          const serverDelta =
+            Number.isFinite(prevEventAt) && prevEventAt > 0
+              ? event.expiresAt - prevEventAt
+              : Number.NaN;
+          // 段首与续推均按本地毫秒记录，停止推送的 expiresAt 来自服务端整秒；
+          // 正常延迟内沿用本地毫秒避免截短近 1 秒，严重延迟时退回本地基准 + 服务端跨度。
+          const observedStop =
+            Number.isFinite(serverDelta) && serverDelta >= 0
+              ? now <= baseLocal + serverDelta + STOP_DELAY_GRACE_MS
+                ? now
+                : baseLocal + serverDelta
+              : Math.min(event.expiresAt, now);
+          const stoppedAt = Math.max(state.activeRecordStart, baseLocal, observedStop);
           const count = state.activeRecordCount ?? 1;
           this.open()
             .prepare(
