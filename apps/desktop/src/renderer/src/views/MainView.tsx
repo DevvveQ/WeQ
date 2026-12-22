@@ -5889,6 +5889,7 @@ function MainWorkspace(): ReactElement {
           pinSession.binding &&
           inputStatusRange,
       ),
+      keepPreviousData: true,
       staleTime: 10_000,
       refetchOnWindowFocus: false,
     },
@@ -5925,6 +5926,7 @@ function MainWorkspace(): ReactElement {
       enabled: Boolean(
         showReactionEvents && isGroup && selectedUid && pinSession.binding && reactionRange,
       ),
+      keepPreviousData: true,
       staleTime: 10_000,
       refetchOnWindowFocus: false,
     },
