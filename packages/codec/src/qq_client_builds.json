@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-22T16:25:32Z",
+  "updatedAt": "2026-12-22T18:54:15Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "napcat-reference": "https://github.com/DevvveQ/napcat_fork/blob/main/packages%2Fnapcat-core%2Fexternal%2Fappid.json",
@@ -28,8 +28,10 @@
     "537162286": {"platform":"android","product":"tim","versions":["3.5.2.3178"],"sources":["qqnt-patcher"]},
     "537177451": {"platform":"android","product":"tim","versions":["3.5.5.3198"],"sources":["qqnt-patcher"]},
     "537181169": {"platform":"android","product":"tim","versions":["3.5.6.3208"],"sources":["qqnt-patcher"]},
+    "537214131": {"platform":"android","product":"watch","versions":["9.0.1.2340"],"sources":["weq"]},
     "537223825": {"platform":"android","product":"tim","versions":["3.5.7.3218"],"sources":["qqnt-patcher"]},
     "537237656": {"platform":"android","product":"tim","versions":["3.5.8.3228"],"sources":["qqnt-patcher"]},
+    "537243416": {"platform":"android","product":"watch","versions":["9.0.3.2465"],"sources":["weq"]},
     "537246092": {"platform":"windows","versions":["9.9.15-28060","9.9.15-28131"],"sources":["napcat-reference","qqnt-patcher"]},
     "537246115": {"platform":"macos","versions":["6.9.55-28131"],"sources":["napcat-reference","qqnt-patcher"]},
     "537246140": {"platform":"linux","versions":["3.2.12-28060","3.2.12-28131"],"sources":["napcat-reference"]},
@@ -54,6 +56,7 @@
     "537255812": {"platform":"windows","versions":["9.9.16-29927"],"sources":["napcat-reference","qqnt-patcher"]},
     "537255836": {"platform":"macos","versions":["6.9.61-29927"],"sources":["napcat-reference","qqnt-patcher"]},
     "537255847": {"platform":"linux","versions":["3.2.13-29927"],"sources":["napcat-reference","qqnt-patcher"]},
+    "537258298": {"platform":"android","product":"watch","versions":["9.0.5.2533"],"sources":["weq"]},
     "537258389": {"platform":"windows","versions":["9.9.17-30366"],"sources":["napcat-reference","qqnt-patcher"]},
     "537258401": {"platform":"macos","versions":["6.9.62-30366"],"sources":["napcat-reference","qqnt-patcher"]},
     "537258413": {"platform":"linux","versions":["3.2.15-30366"],"sources":["napcat-reference","qqnt-patcher"]},

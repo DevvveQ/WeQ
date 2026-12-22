@@ -415,6 +415,13 @@ export function importWeqAnchors(previous = {}) {
   add(entries, 537408679, 'ios', '9.3.95.616', { form: 'pad', source: 'weq' });
   // 2026-12-22 实测 iPhone QQ 9.5.0.610 群消息 MsgPush from_instid=537412119（9.5.0 - 968）。
   add(entries, 537412119, 'ios', '9.5.0.610', { form: 'phone', source: 'weq' });
+  // 手表 QQ 原包的 AppSetting 与 AppSettingInjector.getAppId() 一致，部分改版沿用相同编号。
+  for (const [id, version] of [
+    [537214131, '9.0.1.2340'],
+    [537243416, '9.0.3.2465'],
+    [537258298, '9.0.5.2533'],
+  ])
+    add(entries, id, 'android', version, { product: 'watch', source: 'weq' });
   // Android 实时端簇与公开 QQNT-Patcher 历史版本对上；同版本 Pad 是另一 ID。
   add(entries, 537260041, 'android', '9.1.25.21820', { form: 'phone', source: 'weq' });
   // 官方 Android TIM 安装包与商店 Range 实测（TIM 4.1.0 为 Pad = Phone + 58）。

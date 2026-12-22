@@ -74,12 +74,23 @@ describe('QQ 发送端构建表', () => {
       sources: ['qqnt-patcher', 'weq'],
     });
     expect(lookupQqClientBuild(537260069)).toBeNull();
-    for (const id of [537383527, 537385876, 537356503, 537243416]) {
+    for (const id of [537383527, 537385876, 537356503]) {
       expect(lookupQqClientBuild(id)).toBeNull();
     }
     expect(lookupQqClientBuild(537405222)).toBeNull();
     expect(lookupQqClientBuild(537401672)).toBeNull();
     expect(lookupQqClientBuild('constructor')).toBeNull();
+  });
+
+  it.each([
+    [537214131, '9.0.1.2340'],
+    [537243416, '9.0.3.2465'],
+    [537258298, '9.0.5.2533'],
+  ])('手表 QQ %i 精确命中手表版本，不套用手机或平板规则', (id, version) => {
+    const { matchKind, build } = resolveQqClientBuild(id);
+    expect(matchKind).toBe('verified');
+    expect(build).toMatchObject({ platform: 'android', product: 'watch', versions: [version] });
+    expect(build?.forms).toBeUndefined();
   });
 
   it('旧版 48 槽需要独立平台依据，不能从裸版本串恢复', () => {
