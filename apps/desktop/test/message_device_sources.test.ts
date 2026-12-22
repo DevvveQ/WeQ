@@ -390,23 +390,26 @@ describe('resolveDeviceSourcePresentation', () => {
       offlineCluster: null,
     });
     // 已知 WeQ 本端发出时，抑制易与 WeqBot 骨架重合的 Android 特征推断：
-    // - 无真实构建号时识别为 WeQ 本端；
+    // - 无真实构建号且记录了宿主系统时，显示对应宿主平台（不伪造 fromInstId）；
+    // - 无真实构建号且缺宿主系统（历史记录）时，回落为本机 QQ；
     // - 仅有 isSelf（未确认是否来自 WeQ，如年度报告）时仅抑制簇 A、返回 null；
     // - 保留真实构建号与非簇 A 端。
     expect(
       resolveDeviceSourcePresentation(
-        { fromAppId: 1001, liveCluster: 'android-main' },
+        { fromAppId: 1001, liveCluster: 'android-main', hostPlatform: 'macos' },
         undefined,
         undefined,
         'android-main',
         { isSentFromWeq: true },
       ),
     ).toMatchObject({
-      iconKind: 'weq',
-      iconLabel: 'WeQ',
-      menuLabel: 'WeQ',
-      originLabel: '本机 WeQ 发送记录',
-      matchKind: 'weq-local',
+      iconKind: 'macos',
+      iconLabel: 'macOS',
+      menuLabel: 'macOS',
+      platformLabel: 'macOS QQ',
+      originLabel: '本机 WeQ 发送记录（宿主系统）',
+      matchKind: 'host-platform',
+      fromInstId: null,
     });
     expect(
       resolveDeviceSourcePresentation(
@@ -420,8 +423,51 @@ describe('resolveDeviceSourcePresentation', () => {
     expect(
       resolveDeviceSourcePresentation({ sentFromWeq: true }, undefined, undefined, 'android-main'),
     ).toMatchObject({
-      iconKind: 'weq',
-      matchKind: 'weq-local',
+      iconKind: 'desktop',
+      iconLabel: '本机 QQ',
+      menuLabel: '本机 QQ',
+      matchKind: 'local-client',
+    });
+    expect(
+      resolveDeviceSourcePresentation(
+        { sentFromWeq: true, hostPlatform: 'windows' },
+        undefined,
+        undefined,
+        'android-main',
+      ),
+    ).toMatchObject({
+      iconKind: 'windows',
+      menuLabel: 'Windows',
+      platformLabel: 'Windows QQ',
+      matchKind: 'host-platform',
+    });
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromAppId: 1001, liveCluster: 'desktop', hostPlatform: 'macos' },
+        undefined,
+        undefined,
+        'ios-ipad',
+        { isSentFromWeq: true },
+      ),
+    ).toMatchObject({
+      iconKind: 'macos',
+      platformLabel: 'macOS QQ',
+      matchKind: 'host-platform',
+      fromAppId: 1001,
+    });
+    expect(
+      resolveDeviceSourcePresentation(
+        { fromAppId: 1001, liveCluster: 'desktop' },
+        undefined,
+        undefined,
+        'ios-ipad',
+        { isSentFromWeq: true },
+      ),
+    ).toMatchObject({
+      iconKind: 'desktop',
+      menuLabel: '本机 QQ',
+      matchKind: 'local-client',
+      fromAppId: 1001,
     });
     expect(
       resolveDeviceSourcePresentation(
@@ -571,12 +617,51 @@ describe('resolveDeviceSourcePresentation', () => {
           msgSeq: '13',
           msgRandom: '9988',
           sentFromWeq: true,
+          hostPlatform: 'macos',
           capturedAt: 1766330003_000,
+        },
+        {
+          kind: 'group',
+          conv: '100',
+          msgSeq: '14',
+          fromAppId: 1001,
+          fromInstId: 537410832,
+          isSelf: true,
+          sentFromWeq: true,
+          hostPlatform: 'macos',
+          capturedAt: 1766330004_000,
         },
       ]);
       expect(store.getForMessage('c2c', 'u_peer', '13')).toEqual({
         sentFromWeq: true,
+        hostPlatform: 'macos',
         capturedAt: 1766330003_000,
+      });
+      // 回推构建号与本地发送宿主标记双向合并时互不覆盖
+      store.recordBatch([
+        {
+          kind: 'group',
+          conv: '100',
+          msgSeq: '15',
+          fromAppId: 1001,
+          fromInstId: 537410832,
+          capturedAt: 1766330004_500,
+        },
+        {
+          kind: 'group',
+          conv: '100',
+          msgSeq: '15',
+          sentFromWeq: true,
+          hostPlatform: 'macos',
+          capturedAt: 1766330004_600,
+        },
+      ]);
+      expect(store.getForMessage('group', '100', '15')).toEqual({
+        fromAppId: 1001,
+        fromInstId: 537410832,
+        sentFromWeq: true,
+        hostPlatform: 'macos',
+        capturedAt: 1766330004_500,
       });
       // 延时重复写入不应把 captured_at 往前挪到新时间窗
       store.recordBatch([
@@ -603,9 +688,14 @@ describe('resolveDeviceSourcePresentation', () => {
         1766329000,
         1766331000,
       );
-      expect(summary?.total).toBe(1);
+      expect(summary?.total).toBe(4);
       expect(summary?.platforms).toEqual([
-        { kind: 'desktop', label: '桌面端特征', count: 1, share: 1 },
+        { kind: 'macos', label: 'macOS QQ', count: 3, share: 0.75 },
+        { kind: 'desktop', label: '桌面端特征', count: 1, share: 0.25 },
+      ]);
+      // 私聊 hostPlatform 不伪造构建号，topBuilds 只统计真实 from_inst_id
+      expect(summary?.topBuilds).toEqual([
+        expect.objectContaining({ subAppId: '537410832', count: 2 }),
       ]);
 
       // 年度报告实时汇总将 iPad、Android 平板与 TIM 平板分开统计，不再按单一 pad 串桶

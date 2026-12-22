@@ -46,7 +46,9 @@ function openIndex(load: NodeRequire, path: string) {
     CREATE TRIGGER IF NOT EXISTS count_insert AFTER INSERT ON messages BEGIN
       INSERT INTO counts VALUES(new.uid,new.kind,new.conv,1)
       ON CONFLICT(uid,kind,conv) DO UPDATE SET n=n+1;
-    END;`);
+    END;
+    UPDATE messages SET platform='本机 QQ', icon='desktop', inferred=0
+    WHERE icon='weq' OR platform='WeQ';`);
   const upsert = db.prepare(`INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(uid,kind,conv,id) DO UPDATE SET
       seq=excluded.seq,time=excluded.time,stamp=excluded.stamp,nickname=excluded.nickname,

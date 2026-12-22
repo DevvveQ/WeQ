@@ -25,6 +25,8 @@ export {
   type OfflineClientClusterKind,
 };
 
+export type DeviceHostPlatform = 'windows' | 'macos' | 'linux';
+
 export interface MessageDeviceSourceWire {
   /** 只在当前私聊窗口派生，不写回实时来源索引。 */
   sequenceHint?: {
@@ -40,8 +42,10 @@ export interface MessageDeviceSourceWire {
   elemTags?: number[];
   /** 私聊 `msgType=166` 实时 `contentHead.sequence`（同人不同端各自独立跳号）。 */
   clientSeq?: number;
-  /** 已知为本机 WeQ 发出的消息标记（持久化于来源索引，首帧即可识别）。 */
+  /** 已知为本机 WeQ 发出的消息标记（持久化于来源索引，供抑制簇 A、详情提示与宿主归属判断）。 */
   sentFromWeq?: true;
+  /** 本机 WeQ 发送时的宿主系统（供无 `fromInstId` 的私聊显示设备标识与统计，不写入 `fromInstId`）。 */
+  hostPlatform?: DeviceHostPlatform;
 }
 
 export interface MessageDeviceSourceRecord extends MessageDeviceSourceWire {
@@ -74,7 +78,6 @@ export type DeviceSourceIconKind =
   | 'pad'
   | 'watch'
   | 'official'
-  | 'weq'
   | 'unknown';
 
 export type DeviceSourceMatchKind =
@@ -85,14 +88,14 @@ export type DeviceSourceMatchKind =
   | 'app-id'
   | 'live-flags'
   | 'offline-40801'
-  | 'weq-local'
+  | 'host-platform'
   | 'local-client'
   | 'unknown';
 
 export interface ResolveDeviceSourceOptions {
-  /** 已知为本机 WeQ 发出的消息（`localSent` / `sentFromWeq`）：抑制簇 A 误报并在无真实构建号时标为 WeQ。 */
+  /** 已知为本机 WeQ 发出的消息（`localSent` / `sentFromWeq`）：抑制簇 A 误报并在无真实构建号时回落宿主端／本机 QQ。 */
   isSentFromWeq?: boolean;
-  /** 已知为本账号发出但未确认是否来自 WeQ（如年度报告汇总）：仅抑制簇 A，不冒称 WeQ。 */
+  /** 已知为本账号发出但未确认是否来自 WeQ（如年度报告汇总）：仅抑制簇 A，不冒称本机宿主。 */
   isSelf?: boolean;
   /** QQ 本地数据库 `40013` 发送来源（`1` 表示写入当前数据库的本机 QQ 客户端）。 */
   sendType?: number | string;
@@ -167,6 +170,20 @@ export function normalizePositiveInt(value: unknown): number | undefined {
     const parsed = Number(value);
     if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
   }
+  return undefined;
+}
+
+export function normalizeHostPlatform(value: unknown): DeviceHostPlatform | undefined {
+  if (value === 'windows' || value === 'macos' || value === 'linux') return value;
+  return undefined;
+}
+
+export function nodeHostPlatform(
+  platform: string = process.platform,
+): DeviceHostPlatform | undefined {
+  if (platform === 'darwin') return 'macos';
+  if (platform === 'win32') return 'windows';
+  if (platform === 'linux') return 'linux';
   return undefined;
 }
 
@@ -332,15 +349,19 @@ function resolveClusterFallback(
   }
 }
 
-function resolveWeqLocalFallback(fromAppId: number | null): DeviceSourcePresentation {
+function resolveHostPlatformFallback(
+  hostPlatform: DeviceHostPlatform,
+  fromAppId: number | null,
+): DeviceSourcePresentation {
+  const label = PLATFORM_LABELS[hostPlatform];
   return {
-    iconKind: 'weq',
-    iconLabel: 'WeQ',
-    menuLabel: 'WeQ',
-    platformLabel: 'WeQ 客户端',
+    iconKind: hostPlatform,
+    iconLabel: label,
+    menuLabel: label,
+    platformLabel: platformLabelOf(hostPlatform),
     versionLabel: null,
-    originLabel: '本机 WeQ 发送记录',
-    matchKind: 'weq-local',
+    originLabel: '本机 WeQ 发送记录（宿主系统）',
+    matchKind: 'host-platform',
     fromInstId: null,
     fromAppId,
   };
@@ -421,6 +442,7 @@ function resolveDirectSource(
   const fromAppId = normalizePositiveInt(source?.fromAppId) ?? null;
   const fromInstIdNum = normalizePositiveInt(source?.fromInstId);
   const fromInstId = fromInstIdNum ? String(fromInstIdNum) : null;
+  const hostPlatform = normalizeHostPlatform(source?.hostPlatform) ?? null;
   const knownWeq = Boolean(options?.isSentFromWeq || source?.sentFromWeq);
   const suppressAndroidCluster = Boolean(knownWeq || options?.isSelf);
   const sendType = normalizeSendType(options?.sendType);
@@ -434,9 +456,10 @@ function resolveDirectSource(
       : null;
 
   if (!fromAppId && !fromInstId && !usableLiveCluster) {
+    if (hostPlatform) return resolveHostPlatformFallback(hostPlatform, null);
+    if (knownWeq) return resolveLocalClientFallback(null);
     if (usableOfflineCluster)
       return resolveClusterFallback(usableOfflineCluster, null, 'offline-40801');
-    if (knownWeq) return resolveWeqLocalFallback(null);
     if (sendType === 1 && !suppressAndroidCluster) return resolveLocalClientFallback(null);
     return null;
   }
@@ -542,15 +565,18 @@ function resolveDirectSource(
     }
   }
 
+  if (!fromInstId && hostPlatform) {
+    return resolveHostPlatformFallback(hostPlatform, fromAppId);
+  }
+  if (!fromInstId && knownWeq) {
+    return resolveLocalClientFallback(fromAppId);
+  }
   // 构建号未收录时也保留实时或本地端簇；私聊 166 通常缺省构建号。
   if (usableLiveCluster) {
     return resolveClusterFallback(usableLiveCluster, fromAppId, 'live-flags', fromInstId);
   }
   if (usableOfflineCluster) {
     return resolveClusterFallback(usableOfflineCluster, fromAppId, 'offline-40801', fromInstId);
-  }
-  if (!fromInstId && knownWeq) {
-    return resolveWeqLocalFallback(fromAppId);
   }
   if (!fromInstId && sendType === 1 && !suppressAndroidCluster) {
     return resolveLocalClientFallback(fromAppId);

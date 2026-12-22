@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createRequire } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,7 +105,7 @@ it('版本和平台筛选复用同一批来源，推测记录可排除，分页�
   expect(await db.call('messages', selected, 'group', '10003', 0)).toHaveLength(51);
   expect((await db.call('messages', selected, 'group', '10003', 50)).at(-1)?.id).toBe('3');
 });
-it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ 记录与推测分开', async () => {
+it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ 宿主记录与推测分开', async () => {
   fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-'));
   fixture.account.msgDbPath = fixture.root;
   const page = vi
@@ -115,7 +116,9 @@ it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ
   fixture.services = {
     accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
     msgs: { personHistoryPage: page, hiddenNativeMessageIds: () => [] },
-    deviceSources: { lookupBatch: () => new Map([['3', { sentFromWeq: true }]]) },
+    deviceSources: {
+      lookupBatch: () => new Map([['3', { sentFromWeq: true, hostPlatform: 'macos' }]]),
+    },
   } as unknown as AccountServices;
   const current = {
     ...target,
@@ -133,8 +136,36 @@ it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ
   expect(summary.complete).toBe(true);
   expect(summary.rows.filter((r) => r.field === 'platform').map((r) => r.value)).toEqual([
     '本机 QQ',
-    'WeQ',
+    'macOS QQ',
   ]);
+});
+
+it('旧索引中的 WeQ 平台行打开时迁移为本机 QQ 并合并计数', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'weq-history-migrate-'));
+  const path = join(dir, 'legacy.sqlite');
+  const { DatabaseSync } = createRequire(import.meta.url)(
+    'node:sqlite',
+  ) as typeof import('node:sqlite');
+  const seed = new DatabaseSync(path);
+  seed.exec(`CREATE TABLE messages(
+    uid TEXT,kind TEXT,conv TEXT,id TEXT,seq TEXT,time INTEGER,stamp TEXT,
+    nickname TEXT,card TEXT,platform TEXT,version TEXT,icon TEXT,form TEXT,inferred INTEGER,
+    clientSeq INTEGER,cluster TEXT,verified INTEGER,
+    PRIMARY KEY(uid,kind,conv,id));
+  INSERT INTO messages VALUES('u_me','c2c','u_peer','1','1',1000,'00000000001000|1|c2c|u_peer|1|1',NULL,NULL,'WeQ','版本未知','weq',NULL,0,0,NULL,0);
+  INSERT INTO messages VALUES('u_me','c2c','u_peer','2','2',1001,'00000000001001|2|c2c|u_peer|2|2',NULL,NULL,'本机 QQ','版本未知','desktop',NULL,0,0,NULL,0);`);
+  seed.close();
+
+  const migrated = new PersonHistoryStore(path);
+  try {
+    const summary = await migrated.call('summary', { ...target, tab: 'devices' }, false, []);
+    expect(summary.rows.filter((r) => r.field === 'platform')).toEqual([
+      expect.objectContaining({ value: '本机 QQ', icon: 'desktop', count: 2, inferred: 0 }),
+    ]);
+  } finally {
+    migrated.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 it('已扫全部群后复用进度，隐藏与恢复同步影响条数、首末定位和预览', async () => {

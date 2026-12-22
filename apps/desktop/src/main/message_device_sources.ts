@@ -10,9 +10,11 @@ import type {
 } from '@weq/codec/qq-client-builds';
 import {
   deviceSummaryKey,
+  normalizeHostPlatform,
   normalizePositiveInt,
   resolveDeviceSourcePresentation,
   supportsDeviceForm,
+  type DeviceHostPlatform,
   type DeviceSourceForm,
   type MessageDeviceOverride,
   type MessageDeviceSourceRecord,
@@ -59,6 +61,7 @@ export function toDeviceSourceWire(
     ...(record.elemTags?.length ? { elemTags: record.elemTags } : {}),
     ...(record.clientSeq ? { clientSeq: record.clientSeq } : {}),
     ...(record.sentFromWeq ? { sentFromWeq: true as const } : {}),
+    ...(record.hostPlatform ? { hostPlatform: record.hostPlatform } : {}),
   };
 }
 
@@ -78,8 +81,10 @@ export interface LiveDeviceSourceInput {
   clientSeq?: number;
   /** 标记本账号自己发出（含他端与 WeQ 回推）；汇总年度报告时避免把 WeqBot 簇 A 计入好友/真实端分布。 */
   isSelf?: boolean;
-  /** 标记本机 WeQ 确认发送的消息（无实时构建号时直接识别为 WeQ 并抑制簇 A）。 */
+  /** 标记本机 WeQ 确认发送的消息（抑制簇 A 并在详情注明发送方式）。 */
   sentFromWeq?: boolean;
+  /** 本机 WeQ 发送时的宿主系统（供无 `from_inst_id` 的私聊显示与归属宿主统计）。 */
+  hostPlatform?: DeviceHostPlatform;
   capturedAt: number;
 }
 
@@ -87,6 +92,7 @@ export interface LiveDeviceSourceCountRow {
   fromAppId: number | null;
   fromInstId: number | null;
   liveCluster: OfflineClientClusterKind | null;
+  hostPlatform: DeviceHostPlatform | null;
   isSelf: boolean;
   sentFromWeq: boolean;
   count: number;
@@ -126,6 +132,7 @@ export class MessageDeviceSourceStore {
           client_seq INTEGER,
           is_self INTEGER NOT NULL DEFAULT 0,
           sent_from_weq INTEGER NOT NULL DEFAULT 0,
+          host_platform TEXT,
           captured_at INTEGER NOT NULL,
           PRIMARY KEY (kind, conv, msg_seq)
         );
@@ -154,6 +161,9 @@ export class MessageDeviceSourceStore {
           'ALTER TABLE message_device_sources ADD COLUMN sent_from_weq INTEGER NOT NULL DEFAULT 0',
         );
       }
+      if (!columns.has('host_platform')) {
+        db.exec('ALTER TABLE message_device_sources ADD COLUMN host_platform TEXT');
+      }
       if (!columns.has('sender_uid')) {
         db.exec('ALTER TABLE message_device_sources ADD COLUMN sender_uid TEXT');
       }
@@ -177,6 +187,7 @@ export class MessageDeviceSourceStore {
         : null;
       const clientSeq = normalizePositiveInt(entry.clientSeq) ?? null;
       const sentFromWeq = entry.sentFromWeq ? 1 : 0;
+      const hostPlatform = normalizeHostPlatform(entry.hostPlatform) ?? null;
       const isSelf = entry.isSelf || entry.sentFromWeq ? 1 : 0;
       if (
         !entry.conv ||
@@ -187,7 +198,8 @@ export class MessageDeviceSourceStore {
           fromInstId === null &&
           liveCluster === null &&
           elemTags === null &&
-          sentFromWeq === 0)
+          sentFromWeq === 0 &&
+          hostPlatform === null)
       )
         return [];
       return [
@@ -204,6 +216,7 @@ export class MessageDeviceSourceStore {
           clientSeq,
           isSelf,
           sentFromWeq,
+          hostPlatform,
           capturedAt:
             Number.isSafeInteger(entry.capturedAt) && entry.capturedAt > 0
               ? entry.capturedAt
@@ -216,8 +229,8 @@ export class MessageDeviceSourceStore {
     const db = this.open();
     const insert = db.prepare(
       `INSERT INTO message_device_sources (
-        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, sent_from_weq, captured_at, sender_uid
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, sent_from_weq, host_platform, captured_at, sender_uid
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(kind, conv, msg_seq) DO UPDATE SET
         sender_uid = COALESCE(excluded.sender_uid, message_device_sources.sender_uid),
         msg_random = CASE WHEN excluded.msg_random != '' THEN excluded.msg_random ELSE message_device_sources.msg_random END,
@@ -228,6 +241,7 @@ export class MessageDeviceSourceStore {
         client_seq = COALESCE(excluded.client_seq, message_device_sources.client_seq),
         is_self = MAX(message_device_sources.is_self, excluded.is_self),
         sent_from_weq = MAX(message_device_sources.sent_from_weq, excluded.sent_from_weq),
+        host_platform = COALESCE(excluded.host_platform, message_device_sources.host_platform),
         captured_at = MIN(message_device_sources.captured_at, excluded.captured_at)`,
     );
     db.exec('BEGIN');
@@ -245,6 +259,7 @@ export class MessageDeviceSourceStore {
           row.clientSeq,
           row.isSelf,
           row.sentFromWeq,
+          row.hostPlatform,
           row.capturedAt,
           row.senderUid,
         );
@@ -299,7 +314,7 @@ export class MessageDeviceSourceStore {
       const placeholders = chunk.map(() => '?').join(',');
       const rows = db
         .prepare(
-          `SELECT msg_seq, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq
+          `SELECT msg_seq, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq, host_platform
            FROM message_device_sources
            WHERE kind = ? AND conv = ? AND msg_seq IN (${placeholders})`,
         )
@@ -311,6 +326,7 @@ export class MessageDeviceSourceStore {
         elem_tags: string | null;
         client_seq: number | null;
         sent_from_weq: number;
+        host_platform: string | null;
       }>;
       for (const row of rows) {
         const source: MessageDeviceSourceWire = {};
@@ -322,12 +338,15 @@ export class MessageDeviceSourceStore {
         if (elemTags) source.elemTags = elemTags;
         if (row.client_seq && row.client_seq > 0) source.clientSeq = row.client_seq;
         if (row.sent_from_weq) source.sentFromWeq = true;
+        const hostPlatform = normalizeHostPlatform(row.host_platform);
+        if (hostPlatform) source.hostPlatform = hostPlatform;
         if (
           source.fromAppId ||
           source.fromInstId ||
           source.liveCluster ||
           source.elemTags ||
-          source.sentFromWeq
+          source.sentFromWeq ||
+          source.hostPlatform
         ) {
           out.set(row.msg_seq, source);
         }
@@ -344,7 +363,7 @@ export class MessageDeviceSourceStore {
     if (!this.hasStore() || !conv || !msgSeq || msgSeq === '0') return null;
     const row = this.open()
       .prepare(
-        `SELECT from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq, captured_at
+        `SELECT from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, sent_from_weq, host_platform, captured_at
          FROM message_device_sources
          WHERE kind = ? AND conv = ? AND msg_seq = ?`,
       )
@@ -356,6 +375,7 @@ export class MessageDeviceSourceStore {
           elem_tags: string | null;
           client_seq: number | null;
           sent_from_weq: number;
+          host_platform: string | null;
           captured_at: number;
         }
       | undefined;
@@ -369,11 +389,14 @@ export class MessageDeviceSourceStore {
     if (elemTags) result.elemTags = elemTags;
     if (row.client_seq && row.client_seq > 0) result.clientSeq = row.client_seq;
     if (row.sent_from_weq) result.sentFromWeq = true;
+    const hostPlatform = normalizeHostPlatform(row.host_platform);
+    if (hostPlatform) result.hostPlatform = hostPlatform;
     return result.fromAppId ||
       result.fromInstId ||
       result.liveCluster ||
       result.elemTags ||
-      result.sentFromWeq
+      result.sentFromWeq ||
+      result.hostPlatform
       ? result
       : null;
   }
@@ -394,15 +417,16 @@ export class MessageDeviceSourceStore {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const rows = this.open()
       .prepare(
-        `SELECT from_app_id, from_inst_id, live_cluster, is_self, sent_from_weq, COUNT(*) AS count
+        `SELECT from_app_id, from_inst_id, live_cluster, host_platform, is_self, sent_from_weq, COUNT(*) AS count
          FROM message_device_sources
          ${where}
-         GROUP BY from_app_id, from_inst_id, live_cluster, is_self, sent_from_weq`,
+         GROUP BY from_app_id, from_inst_id, live_cluster, host_platform, is_self, sent_from_weq`,
       )
       .all(...params) as Array<{
       from_app_id: number | null;
       from_inst_id: number | null;
       live_cluster: string | null;
+      host_platform: string | null;
       is_self: number;
       sent_from_weq: number;
       count: number;
@@ -411,6 +435,7 @@ export class MessageDeviceSourceStore {
       fromAppId: row.from_app_id && row.from_app_id > 0 ? row.from_app_id : null,
       fromInstId: row.from_inst_id && row.from_inst_id > 0 ? row.from_inst_id : null,
       liveCluster: readLiveCluster(row.live_cluster) ?? null,
+      hostPlatform: normalizeHostPlatform(row.host_platform) ?? null,
       isSelf: Boolean(row.is_self),
       sentFromWeq: Boolean(row.sent_from_weq),
       count: Number(row.count ?? 0),
@@ -597,11 +622,13 @@ export function summarizeLiveDevicesForReport(
         ...(row.fromAppId ? { fromAppId: row.fromAppId } : {}),
         ...(row.fromInstId ? { fromInstId: row.fromInstId } : {}),
         ...(row.liveCluster ? { liveCluster: row.liveCluster } : {}),
+        ...(row.hostPlatform ? { hostPlatform: row.hostPlatform } : {}),
+        ...(row.sentFromWeq ? { sentFromWeq: true as const } : {}),
       },
       catalog,
       overrides,
       null,
-      // 本账号发出且无构建号时跳过簇 A，避免 WeqBot 默认骨架污染年度统计；已标 WeQ 本端发出的同样不计入真实 QQ 端汇总。
+      // 本账号发出且无构建号时跳过簇 A，避免 WeqBot 默认骨架污染年度统计；WeQ 发送消息按 from_inst_id 或宿主系统计入对应端。
       row.isSelf || row.sentFromWeq
         ? {
             ...(row.isSelf ? { isSelf: true } : {}),
@@ -609,7 +636,7 @@ export function summarizeLiveDevicesForReport(
           }
         : undefined,
     );
-    if (!resolved || resolved.matchKind === 'weq-local') continue;
+    if (!resolved) continue;
     if (row.fromAppId === 3091) {
       botCount += row.count;
       continue;

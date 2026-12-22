@@ -95,7 +95,8 @@ export function MessageDeviceTab({
     !source.fromAppId &&
     !source.fromInstId &&
     !source.liveCluster &&
-    !source.elemTags?.length
+    !source.elemTags?.length &&
+    !source.hostPlatform
       ? null
       : source) ??
     null;
@@ -237,6 +238,11 @@ export function MessageDeviceTab({
   }
 
   const fromSequence = resolved?.matchKind === 'sequence';
+  const sectionTitle = fromSequence
+    ? '根据相邻消息推测'
+    : resolved?.matchKind === 'host-platform' || resolved?.matchKind === 'local-client'
+      ? '本地发送记录'
+      : '实时来源记录';
   const evidence = deviceBuildEvidence(autoInfo, catalog);
   const liveClusterLabel = liveDeviceClusterLabel(live?.liveCluster);
   const capturedAt =
@@ -254,7 +260,7 @@ export function MessageDeviceTab({
         </section>
       ) : null}
       <section className="weq-message-device-section">
-        <h3>{fromSequence ? '根据相邻消息推测' : '实时来源记录'}</h3>
+        <h3>{sectionTitle}</h3>
         {(resolved && resolved.matchKind !== 'offline-40801') || live ? (
           <table className="weq-message-detail-table">
             <tbody>
@@ -284,6 +290,12 @@ export function MessageDeviceTab({
                     <th scope="row">来源说明</th>
                     <td>{resolved.originLabel}</td>
                   </tr>
+                  {isSentFromWeq ? (
+                    <tr>
+                      <th scope="row">发送方式</th>
+                      <td>本机 WeQ 发送</td>
+                    </tr>
+                  ) : null}
                   <tr>
                     <th scope="row">平台</th>
                     <td>{resolved.platformLabel}</td>

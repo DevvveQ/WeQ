@@ -276,24 +276,6 @@ function WatchGlyph() {
   );
 }
 
-function WeqGlyph() {
-  return (
-    <svg
-      width={ICON_SIZE}
-      height={ICON_SIZE}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M3.5 6.8 7.6 17.5 12 8.8l4.4 8.7 4.1-10.7" />
-    </svg>
-  );
-}
-
 export function MessageDeviceIcon({
   kind,
   form,
@@ -344,9 +326,6 @@ export function MessageDeviceIcon({
       break;
     case 'official':
       glyph = <Megaphone size={ICON_SIZE} strokeWidth={2} viewBox="1 2 22 21" aria-hidden="true" />;
-      break;
-    case 'weq':
-      glyph = <WeqGlyph />;
       break;
     case 'unknown':
       glyph = <CircleHelp size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />;

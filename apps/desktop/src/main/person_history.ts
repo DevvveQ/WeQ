@@ -127,6 +127,7 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
         source?.fromInstId,
         source?.liveCluster,
         source?.sentFromWeq,
+        source?.hostPlatform,
         source?.sequenceHint?.platform,
         r.cluster,
         r.sendType,
@@ -145,7 +146,9 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
       if (m?.iconKind && m.iconKind !== 'official' && m.iconKind !== 'unknown' && m.menuLabel) {
         row.icon = m.iconKind;
         row.form = m.iconForm;
-        row.inferred = !['verified', 'override', 'weq-local', 'local-client'].includes(m.matchKind);
+        row.inferred = !['verified', 'override', 'host-platform', 'local-client'].includes(
+          m.matchKind,
+        );
         row.platform = m.platformLabel.replace(/ 主线特征$| 特征$| 客户端$/, '');
         if (row.platform === 'Android') row.platform = 'Android QQ';
         row.version = m.versionLabel || '版本未知';
