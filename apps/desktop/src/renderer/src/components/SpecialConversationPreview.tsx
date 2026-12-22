@@ -72,7 +72,9 @@ function ReadonlyPreview({
     getNextPageParam: (last) => (last.hasMore ? (last.nextCursor ?? undefined) : undefined),
   });
   const messages = useMemo(() => {
-    const rows = history.data?.pages.toReversed().flatMap((page) => page.items.toReversed()) ?? [];
+    const rows = history.data
+      ? [...history.data.pages].reverse().flatMap((page) => [...page.items].reverse())
+      : [];
     return readonlyConversationMessages(rows, source.kind, conversation, user);
   }, [history.data, source.kind, conversation, user]);
   return (

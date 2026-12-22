@@ -95,7 +95,12 @@ export function forwardResumeAction(
     label: kind === 'merged' ? '继续转发剩余会话' : '继续未发送消息',
     run: async () => {
       if (!navigator.locks) throw new Error('当前窗口不支持安全接续，请在原设备上继续。');
-      const started = Promise.withResolvers<void>();
+      let resolveStarted!: () => void;
+      let rejectStarted!: (reason?: unknown) => void;
+      const started = new Promise<void>((resolve, reject) => {
+        resolveStarted = resolve;
+        rejectStarted = reject;
+      });
       void navigator.locks
         .request(key(id), { ifAvailable: true }, async (lock) => {
           if (!lock) throw new Error('此任务正在另一窗口执行。');
@@ -104,11 +109,11 @@ export function forwardResumeAction(
           if (!run) throw new Error('请回到原账号和数据源继续。');
           if (!plan || !canContinueForward(plan)) throw new Error('此任务已没有可继续的消息。');
           const done = run(id, plan);
-          started.resolve();
+          resolveStarted();
           await done;
         })
-        .catch(started.reject);
-      await started.promise;
+        .catch(rejectStarted);
+      await started;
     },
   };
 }

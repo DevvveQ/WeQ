@@ -323,7 +323,7 @@ export function MessageContextMenu(props: Props) {
           ? Node.DOCUMENT_POSITION_PRECEDING
           : Node.DOCUMENT_POSITION_FOLLOWING;
         next =
-          (event.shiftKey ? order.toReversed() : order).find(
+          (event.shiftKey ? [...order].reverse() : order).find(
             (element) => origin && Boolean(origin.compareDocumentPosition(element) & direction),
           ) ?? null;
       }

@@ -839,7 +839,12 @@ function OpenQzoneAlbumDialog({
     lastRefresh.current = refreshKey;
     const run = ++runRef.current;
     const controller = new AbortController();
-    const signal = manual ? AbortSignal.any([controller.signal, manual.signal]) : controller.signal;
+    const cancelManual = () => controller.abort();
+    if (manual) {
+      if (manual.signal.aborted) controller.abort();
+      else manual.signal.addEventListener('abort', cancelManual, { once: true });
+    }
+    const signal = controller.signal;
     let live = true;
     setRefreshing(true);
     setAlbumsError(null);
@@ -897,6 +902,7 @@ function OpenQzoneAlbumDialog({
       });
     return () => {
       live = false;
+      manual?.signal.removeEventListener('abort', cancelManual);
       controller.abort();
       setRefreshing(false);
     };

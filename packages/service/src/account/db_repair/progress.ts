@@ -199,8 +199,8 @@ export class DatabaseProgressTracker {
     }
     // 保留产物检查及旧报告中的替换后结构检查明细，避免挤掉先前的解密、重建等步骤。
     const remaining = { main: 63, output: 63, 'final-check': 63 };
-    const retained = steps
-      .toReversed()
+    const retained = [...steps]
+      .reverse()
       .filter((step) => {
         const group = (this.kind === 'repair' && databaseRepairCheckGroup(step)) || 'main';
         const withinLimit = remaining[group] > 0;
