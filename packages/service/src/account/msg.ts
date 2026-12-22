@@ -1397,6 +1397,10 @@ export class MsgService {
     return this.deleted?.listIds(kind, conv) ?? [];
   }
 
+  hiddenNativeMessageIds() {
+    return this.deleted?.listHiddenNativeIds() ?? [];
+  }
+
   getHiddenDeletedMsgIds(kind: 'c2c' | 'group', conv: string): string[] {
     return this.deleted?.listHiddenIds(kind, conv) ?? [];
   }

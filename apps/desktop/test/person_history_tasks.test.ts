@@ -114,7 +114,7 @@ it('转入后台时保留当前页签和群，支持暂停、重启恢复、重�
     }),
   );
   expect(fixture.scan).toHaveBeenCalledTimes(3);
-  expect(fixture.scan).toHaveBeenLastCalledWith(fixture.services, { ...target, ...handoff });
+  expect(fixture.scan).toHaveBeenLastCalledWith(fixture.services, { ...target, ...handoff }, false);
 });
 
 it('断开页面只暂停所属前台任务，交后台后仍能完成', async () => {

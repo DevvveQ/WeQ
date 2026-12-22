@@ -183,11 +183,11 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
       if (el) offsets.current[tab] = el.scrollTop;
     };
   }, [tab]);
-  async function control(action: 'start' | 'pause' | 'background') {
+  async function control(action: 'start' | 'restart' | 'pause' | 'background') {
     setBusy(true);
     setError('');
     try {
-      if (action === 'start') {
+      if (action === 'start' || action === 'restart') {
         owner.current = await getPage();
         if (!live.current) return;
         foreground.current = () => {
@@ -197,7 +197,7 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
         };
       }
       await api.control.mutate({ ...binding, target, action, pageId: owner.current });
-      if (action !== 'start') foreground.current = undefined;
+      if (action === 'pause' || action === 'background') foreground.current = undefined;
       await query.refetch();
     } catch (e) {
       setError(e instanceof Error ? e.message : '操作失败');
@@ -272,6 +272,20 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
             </>
           ) : null}
         </span>
+        {data?.complete && !running && task?.status !== 'paused' ? (
+          <button
+            className={actionClass}
+            type="button"
+            disabled={busy}
+            title="按当前设备标注和本地消息重新统计所选范围"
+            onClick={() => {
+              setSelected(undefined);
+              void control('restart');
+            }}
+          >
+            重新扫描
+          </button>
+        ) : null}
         {running && !task.background ? (
           <button
             className={actionClass}

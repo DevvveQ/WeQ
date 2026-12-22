@@ -16,6 +16,38 @@ import {
   type SequenceSample as Sample,
 } from '../shared/device_sequences';
 
+export function privateSequenceSample(
+  row: Sample,
+  source: MessageDeviceSourceWire | undefined,
+  resolve: (
+    source?: MessageDeviceSourceWire,
+    cluster?: OfflineClientClusterKind,
+  ) => ReturnType<typeof resolveDeviceSourcePresentation>,
+) {
+  if (
+    source?.sentFromWeq ||
+    source?.fromAppId === 3091 ||
+    source?.fromAppId === 1016 ||
+    source?.liveCluster === 'bot' ||
+    row.cluster === 'bot' ||
+    (source?.liveCluster && row.cluster && source.liveCluster !== row.cluster)
+  )
+    return;
+  const cluster = row.cluster ?? source?.liveCluster;
+  const match = source?.fromInstId ? resolve(source, cluster) : null;
+  const platform = match?.autoBuild?.platform;
+  if (
+    !match ||
+    match.matchKind === 'offline-40801' ||
+    match.matchKind === 'live-flags' ||
+    (match.matchKind === 'verified' &&
+      ((cluster === 'android-main' && platform === 'android') ||
+        (cluster === 'ios-ipad' && platform === 'ios') ||
+        (cluster === 'desktop' && ['macos', 'windows', 'linux'].includes(platform ?? ''))))
+  )
+    return { time: row.time, clientSeq: row.clientSeq, cluster, source };
+}
+
 export function sequenceEvidence(rows: readonly Sample[]) {
   return sequenceGroups(rows).map(({ cluster, peak: groups }) => ({
     cluster,
@@ -64,7 +96,7 @@ export function contactDevices(
     const key = [source?.fromAppId, source?.fromInstId, source?.liveCluster, cluster].join('/');
     if (!resolved.has(key))
       resolved.set(key, resolveDeviceSourcePresentation(source, catalog, overrides, cluster));
-    return resolved.get(key);
+    return resolved.get(key) ?? null;
   }
   function addLocal(rows: typeof samples.privateRows, kind: 'group' | 'c2c', conv: string) {
     const live = store.lookupBatch(
@@ -84,23 +116,9 @@ export function contactDevices(
         row.cluster === 'bot'
       )
         continue;
-      if (
-        kind === 'c2c' &&
-        (!source?.liveCluster || !row.cluster || source.liveCluster === row.cluster)
-      ) {
-        const cluster = row.cluster ?? source?.liveCluster;
-        const match = source?.fromInstId ? resolve(source, cluster) : null;
-        const platform = match?.autoBuild?.platform;
-        if (
-          !match ||
-          match.matchKind === 'offline-40801' ||
-          match.matchKind === 'live-flags' ||
-          (match.matchKind === 'verified' &&
-            ((cluster === 'android-main' && platform === 'android') ||
-              (cluster === 'ios-ipad' && platform === 'ios') ||
-              (cluster === 'desktop' && ['macos', 'windows', 'linux'].includes(platform ?? ''))))
-        )
-          privateSamples.push({ ...row, cluster, source });
+      if (kind === 'c2c') {
+        const sample = privateSequenceSample(row, source, resolve);
+        if (sample) privateSamples.push(sample);
       }
       events.push({ ...row, source });
     }

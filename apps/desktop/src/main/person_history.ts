@@ -14,7 +14,7 @@ import {
   neighborPlatform,
   type SequenceSample,
 } from '../shared/device_sequences';
-import { sequenceEvidence } from './contact_devices';
+import { privateSequenceSample, sequenceEvidence } from './contact_devices';
 import {
   accountRuntimeCacheRoot,
   getAppContext,
@@ -99,18 +99,26 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
       conv,
       list.map((r) => r.seq),
     );
-    const hidden = new Set(services.msgs.getHiddenDeletedMsgIds(kind, conv));
     const privatePeer = kind === 'c2c' && !list[0]!.isSelf;
-    if (privatePeer) list.sort((a, b) => Number(a.seq) - Number(b.seq));
-    const samples = privatePeer
-      ? list.map((r) => ({ ...r, cluster: r.cluster ?? live.get(r.seq)?.liveCluster }))
-      : [];
-    for (const [index, r] of list.entries()) {
-      if (hidden.has(r.msgId)) continue;
+    const eligible = new Map<string, SequenceSample>();
+    if (privatePeer) {
+      list.sort((a, b) => Number(a.seq) - Number(b.seq));
+      for (const row of list) {
+        const sample = privateSequenceSample(row, live.get(row.seq), (source, cluster) =>
+          resolveDeviceSourcePresentation(source, catalog, overrides, cluster),
+        );
+        if (sample) eligible.set(row.msgId, sample);
+      }
+    }
+    const samples = [...eligible.values()];
+    let index = 0;
+    for (const r of list) {
       let source: MessageDeviceSourceWire | undefined = live.get(r.seq);
-      if (privatePeer && !source?.fromInstId && !r.cluster && !source?.liveCluster) {
-        const hint = neighborPlatform(samples, index);
+      const sample = eligible.get(r.msgId);
+      if (sample) {
+        const hint = !source?.fromInstId ? neighborPlatform(samples, index) : undefined;
         if (hint) source = { ...source, sequenceHint: hint };
+        index++;
       }
       const key = [
         source?.fromAppId,
@@ -131,7 +139,7 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
         );
       }
       const m = matches.get(key);
-      const row: Observation = { ...r, cluster: r.cluster ?? source?.liveCluster };
+      const row: Observation = { ...r, cluster: sample?.cluster };
       if (m?.iconKind && m.iconKind !== 'official' && m.iconKind !== 'unknown' && m.menuLabel) {
         row.icon = m.iconKind;
         row.form = m.iconForm;
@@ -147,24 +155,29 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
   return output;
 }
 
-export async function scanHistoryBatch(services: AccountServices, target: HistoryTarget) {
+export async function scanHistoryBatch(
+  services: AccountServices,
+  target: HistoryTarget,
+  restart = false,
+) {
   const store = historyStore(services);
   const batches = await Promise.all(
     sources(services, target).map(async (request) => {
       const { kind } = request;
       const previous = await store.call('cursor', target, kind);
+      const progress = restart ? {} : previous;
       const page = await services.msgs.personHistoryPage({
         ...request,
         limit: 1024,
-        after: previous.after,
-        cursor: previous.cursor,
+        after: progress.after,
+        cursor: progress.cursor,
       });
       sessionFor(services);
-      const high = previous.high ?? page.highWater ?? previous.after ?? '0';
+      const high = progress.high ?? page.highWater ?? progress.after ?? '0';
       const next = page.nextCursor
-        ? { after: previous.after, cursor: page.nextCursor, high }
+        ? { after: progress.after, cursor: page.nextCursor, high }
         : { after: high };
-      return { kind, previous, next, rows: observations(services, page.rows) };
+      return { kind, restart, previous, next, rows: observations(services, page.rows) };
     }),
   );
   const done = batches.every((b) => !b.next.cursor);
@@ -233,7 +246,12 @@ export async function historySummary(
 ) {
   const store = historyStore(services);
   if (recent) await readRecent(services, target);
-  const { recent: samples, ...summary } = await store.call('summary', target, confirmed);
+  const { recent: samples, ...summary } = await store.call(
+    'summary',
+    target,
+    confirmed,
+    services.msgs.hiddenNativeMessageIds(),
+  );
   const codes = [...new Set(summary.rows.flatMap((r) => (r.groupCode ? [r.groupCode] : [])))];
   const names = new Map<string, string>();
   for (let i = 0; i < codes.length; i += 500) {

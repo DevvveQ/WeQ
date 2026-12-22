@@ -114,7 +114,7 @@ it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ
     .mockResolvedValueOnce({ rows: [row(5, { sendType: 1 })], highWater: '10' });
   fixture.services = {
     accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
-    msgs: { personHistoryPage: page, getHiddenDeletedMsgIds: () => [] },
+    msgs: { personHistoryPage: page, hiddenNativeMessageIds: () => [] },
     deviceSources: { lookupBatch: () => new Map([['3', { sentFromWeq: true }]]) },
   } as unknown as AccountServices;
   const current = {
@@ -135,4 +135,107 @@ it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ
     '本机 QQ',
     'WeQ',
   ]);
+});
+
+it('已扫全部群后复用进度，隐藏与恢复同步影响条数、首末定位和预览', async () => {
+  const group = { ...target, scope: 'group' as const };
+  const current = { ...target, scope: 'current' as const, groupCode: '10003' };
+  await db.call('write', group, [
+    {
+      kind: 'group',
+      next: { after: '501' },
+      rows: [row(-2, { time: 1001 }), row(-1, { time: 1001 }), row(2)],
+    },
+  ]);
+  expect(await db.call('cursor', current, 'group')).toEqual({ after: '501' });
+  const result = await db.call('summary', current, false, ['-2', '2']);
+  expect(result).toMatchObject({
+    complete: true,
+    count: 1,
+    rows: [
+      { count: 1, first: { id: '-1' } },
+      { count: 1, last: { id: '-1' } },
+    ],
+  });
+  const selected = {
+    target: current,
+    filter: { field: 'nickname' as const, value: '小明' },
+    hidden: ['-2', '2'],
+  };
+  expect(await db.call('messages', selected, 'group', '10003', 0)).toMatchObject([{ id: '-1' }]);
+  expect(await db.call('conversations', selected)).toMatchObject([{ count: 1 }]);
+  expect((await db.call('periods', selected, 0)).rows).toMatchObject([{ count: 1 }]);
+  expect((await db.call('summary', current, false)).rows[0]).toMatchObject({
+    count: 3,
+    first: { id: '-2' },
+    last: { id: '2' },
+  });
+});
+
+it('机器人与实时平台冲突的发言不参与多端线索', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-'));
+  fixture.account.msgDbPath = fixture.root;
+  const rows = [200, 201, 9000, 9001, 203, 204, 9003, 9004].map((clientSeq, i) =>
+    row(i + 1, {
+      kind: 'c2c',
+      conv: 'u_peer',
+      cluster: 'android-main',
+      card: undefined,
+      isSelf: false,
+      clientSeq,
+    }),
+  );
+  const request = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'c2c' as const };
+  let mode = 'bot';
+  fixture.services = {
+    accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
+    msgs: { personHistoryRecent: async () => rows, hiddenNativeMessageIds: () => [] },
+    deviceSources: {
+      lookupBatch: () =>
+        new Map(
+          rows.map((r) => [
+            r.seq,
+            r.clientSeq > 500
+              ? mode === 'bot'
+                ? { fromAppId: 3091 }
+                : mode === 'conflict'
+                  ? { liveCluster: 'desktop' }
+                  : {}
+              : {},
+          ]),
+        ),
+    },
+  } as unknown as AccountServices;
+  expect((await historySummary(fixture.services, request, true, false)).hints).toEqual([]);
+  mode = 'conflict';
+  expect((await historySummary(fixture.services, request, true, false)).hints).toEqual([]);
+  mode = 'normal';
+  expect((await historySummary(fixture.services, request, true, false)).hints).toMatchObject([
+    { platform: 'Android' },
+  ]);
+});
+
+it('重新扫描只替换所选范围，保留其他群的观察记录和进度', async () => {
+  const all = { ...target, scope: 'group' as const };
+  const current = { ...target, scope: 'current' as const, groupCode: '10003' };
+  await db.call('write', all, [
+    { kind: 'group', next: { after: '9' }, rows: [row(1), row(2, { conv: '10004' })] },
+  ]);
+  await db.call('write', current, [
+    {
+      kind: 'group',
+      previous: { after: '9' },
+      restart: true,
+      next: { cursor: '2', high: '9' },
+      rows: [row(3, { card: '新称呼' })],
+    },
+  ]);
+  expect(await db.call('cursor', current, 'group')).toEqual({ cursor: '2', high: '9' });
+  expect(
+    (await db.call('summary', current, false)).rows.find((r) => r.field === 'card')?.value,
+  ).toBe('新称呼');
+  expect((await db.call('summary', all, false)).count).toBe(2);
+  expect(await db.call('cursor', { ...current, groupCode: '10004' }, 'group')).toEqual({
+    after: '9',
+  });
 });

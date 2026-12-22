@@ -17,11 +17,18 @@ export function personHistoryRouter(
   function current(input: z.infer<typeof base>) {
     return requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
   }
+  function selection(input: z.infer<typeof selected>) {
+    return {
+      target: input.target,
+      filter: input.filter,
+      hidden: current(input).msgs.hiddenNativeMessageIds(),
+    };
+  }
   return router({
     control: procedure
       .input(
         base.extend({
-          action: z.enum(['start', 'pause', 'background', 'close']),
+          action: z.enum(['start', 'restart', 'pause', 'background', 'close']),
           pageId: z.string().uuid().optional(),
         }),
       )
@@ -44,10 +51,12 @@ export function personHistoryRouter(
       }),
     periods: procedure
       .input(selected.extend({ offset }))
-      .query(({ input }) => historyStore(current(input)).call('periods', input, input.offset)),
+      .query(({ input }) =>
+        historyStore(current(input)).call('periods', selection(input), input.offset),
+      ),
     conversations: procedure
       .input(selected)
-      .query(({ input }) => historyStore(current(input)).call('conversations', input)),
+      .query(({ input }) => historyStore(current(input)).call('conversations', selection(input))),
     preview: procedure
       .input(
         selected.extend({
@@ -61,7 +70,7 @@ export function personHistoryRouter(
         const services = current(input);
         const points = await historyStore(services).call(
           'messages',
-          input,
+          selection(input),
           kind,
           conv,
           input.offset,

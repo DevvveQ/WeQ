@@ -22,6 +22,7 @@ type Job = {
   count?: number;
   error?: string;
   busy?: boolean;
+  restart?: boolean;
 };
 
 function sessionJobs(session: AccountSession) {
@@ -157,9 +158,10 @@ async function run(job: Job) {
     while (job.status === 'running' && !job.signal.aborted) {
       const result = await withDatabasePriority(
         'background',
-        () => scanHistoryBatch(job.services, job.target),
+        () => scanHistoryBatch(job.services, job.target, Boolean(job.restart)),
         job.signal,
       );
+      job.restart = false;
       if (job.signal.aborted || job.status !== 'running') return;
       job.count = result.count;
       if (result.done) {
@@ -186,7 +188,7 @@ async function run(job: Job) {
 export function manageHistoryTask(
   services: AccountServices,
   target: HistoryTarget,
-  action: 'start' | 'pause' | 'background' | 'close' | 'status',
+  action: 'start' | 'restart' | 'pause' | 'background' | 'close' | 'status',
   pageId?: string,
 ): { status: Status | 'idle'; background: boolean; error?: string } {
   const ctx = getAppContext();
@@ -210,7 +212,16 @@ export function manageHistoryTask(
     throw new Error('账号或数据源已切换');
   if (job?.taskId && !backgroundTasks.snapshot().some((task) => task.id === job?.taskId))
     job.taskId = undefined;
-  if (action === 'start' && job?.status !== 'running') {
+  if (
+    action === 'restart' &&
+    [...state.jobs.values()].some(
+      (active) =>
+        active.target.uid === target.uid &&
+        (active.busy || active.status === 'running' || active.status === 'paused'),
+    )
+  )
+    throw new Error('请先完成这个人的扫描任务');
+  if ((action === 'start' || action === 'restart') && job?.status !== 'running') {
     if (!job || job.status === 'completed') {
       job = { services, scope, target, signal: state.stop.signal, status: 'running' };
       state.jobs.set(id, job);
@@ -227,6 +238,7 @@ export function manageHistoryTask(
       job.error = undefined;
       publish(job);
     }
+    if (action === 'restart') job.restart = true;
     if (!job.taskId && pageId) attachPage(job, pageId);
     void run(job);
   }

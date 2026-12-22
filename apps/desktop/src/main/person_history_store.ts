@@ -18,8 +18,14 @@ export interface Observation extends PersonHistoryRow {
 }
 type Cursor = { after?: string; cursor?: string; high?: string };
 type Kind = HistoryPoint['kind'];
-type Write = { kind: Kind; rows: Observation[]; previous?: Cursor; next?: Cursor };
-type Where = { target: HistoryTarget; filter: HistoryFilter };
+type Write = {
+  restart?: boolean;
+  kind: Kind;
+  rows: Observation[];
+  previous?: Cursor;
+  next?: Cursor;
+};
+type Where = { target: HistoryTarget; filter: HistoryFilter; hidden?: string[] };
 
 // 与资料历史一样在独立线程里执行 SQLite 汇总和窗口查询。只缓存定位信息，不保存消息正文。
 function openIndex(load: NodeRequire, path: string) {
@@ -50,9 +56,19 @@ function openIndex(load: NodeRequire, path: string) {
     const row = db
       .prepare('SELECT data FROM cursors WHERE uid=? AND kind=? AND grp=?')
       .get(target.uid, kind, target.scope === 'current' ? target.groupCode! : '');
-    return row ? JSON.parse(String(row.data)) : {};
+    const local: Cursor = row ? JSON.parse(String(row.data)) : {};
+    if (target.scope === 'current' && !local.cursor) {
+      const all = cursor({ ...target, scope: 'group' }, kind);
+      if (
+        all.after !== undefined &&
+        !all.cursor &&
+        (!local.after || BigInt(all.after) > BigInt(local.after))
+      )
+        return all;
+    }
+    return local;
   }
-  function where(t: HistoryTarget, f?: HistoryFilter) {
+  function where(t: HistoryTarget, f?: HistoryFilter, hidden?: string[]) {
     let sql = 'uid=?';
     const args = [t.uid];
     if (t.scope !== 'all') {
@@ -81,6 +97,10 @@ function openIndex(load: NodeRequire, path: string) {
         args.push(f.platform ?? '');
       }
       if (f.confirmed) sql += ' AND inferred=0';
+    }
+    if (hidden?.length) {
+      sql += ' AND id NOT IN (SELECT value FROM json_each(?))';
+      args.push(JSON.stringify(hidden));
     }
     return { sql, args };
   }
@@ -112,13 +132,22 @@ function openIndex(load: NodeRequire, path: string) {
     write(t: HistoryTarget, batches: Write[]) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        for (const { kind, rows, previous, next } of batches) {
+        for (const { kind, rows, previous, next, restart } of batches) {
           // 多个范围可能同时补同一段历史，迟到的批次不能覆盖已推进的游标。
           if (previous && JSON.stringify(cursor(t, kind)) !== JSON.stringify(previous)) continue;
+          // 重新统计时只替换当前范围的派生记录。首批读取失败不会清空旧结果。
+          if (restart) {
+            const { sql, args } = where(t.scope === 'all' ? { ...t, scope: kind } : t);
+            db.prepare(`DELETE FROM messages WHERE ${sql}`).run(...args);
+            db.prepare(`DELETE FROM counts WHERE ${sql}`).run(...args);
+            if (kind === 'group' && t.scope !== 'current') {
+              db.prepare("DELETE FROM cursors WHERE uid=? AND kind='group'").run(t.uid);
+            }
+          }
           for (const r of rows) {
             const stamp = [
               String(r.time).padStart(14, '0'),
-              r.msgId.padStart(21, '0'),
+              String(BigInt(r.msgId) + (1n << 63n)).padStart(20, '0'),
               kind,
               r.conv,
               r.msgId,
@@ -159,8 +188,8 @@ function openIndex(load: NodeRequire, path: string) {
       }
       return count(t);
     },
-    summary(t: HistoryTarget, confirmed: boolean) {
-      const { sql, args } = where(t);
+    summary(t: HistoryTarget, confirmed: boolean, hidden?: string[]) {
+      const { sql, args } = where(t, undefined, hidden);
       const source = sql + (t.tab === 'devices' && confirmed ? ' AND inferred=0' : '');
       function group(field: HistoryFilter['field']) {
         const extra =
@@ -192,11 +221,14 @@ function openIndex(load: NodeRequire, path: string) {
         const c = cursor(t, kind);
         return c.after !== undefined && !c.cursor;
       });
-      return { rows, count: count(t), complete, recent };
+      const total = hidden?.length
+        ? Number(db.prepare(`SELECT count(*) AS n FROM messages WHERE ${sql}`).get(...args)?.n)
+        : count(t);
+      return { rows, count: total, complete, recent };
     },
-    periods({ target, filter }: Where, offset: number) {
+    periods({ target, filter, hidden }: Where, offset: number) {
       const field = filter.field === 'card' ? 'card' : 'nickname';
-      const { sql, args } = where(target);
+      const { sql, args } = where(target, undefined, hidden);
       const scope = field === 'card' ? " AND kind='group' AND conv=?" : '';
       if (scope) args.push(filter.groupCode ?? '');
       const rows = db
@@ -211,8 +243,8 @@ function openIndex(load: NodeRequire, path: string) {
         nextOffset: rows.length > 50 ? offset + 50 : undefined,
       };
     },
-    conversations({ target, filter }: Where) {
-      const { sql, args } = where(target, filter);
+    conversations({ target, filter, hidden }: Where) {
+      const { sql, args } = where(target, filter, hidden);
       return db
         .prepare(
           `SELECT count(*) AS n,max(stamp) AS last FROM messages WHERE ${sql} GROUP BY kind,conv ORDER BY last DESC`,
@@ -220,8 +252,8 @@ function openIndex(load: NodeRequire, path: string) {
         .all(...args)
         .map((row) => ({ last: point(row.last), count: Number(row.n) }));
     },
-    messages({ target, filter }: Where, kind: Kind, conv: string, offset: number) {
-      const { sql, args } = where(target, filter);
+    messages({ target, filter, hidden }: Where, kind: Kind, conv: string, offset: number) {
+      const { sql, args } = where(target, filter, hidden);
       return db
         .prepare(
           `SELECT stamp FROM messages WHERE ${sql} AND kind=? AND conv=? ORDER BY stamp DESC LIMIT 51 OFFSET ?`,
