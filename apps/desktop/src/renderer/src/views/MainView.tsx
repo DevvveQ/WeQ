@@ -168,7 +168,7 @@ import { useMobileWebLayout } from '../hooks/useMobileWebViewport';
 import { mobileBack, useMobileBack } from '../hooks/useMobileNavigation';
 import { MobileSidebarPages } from '../components/MobileSidebarPages';
 import { withBrowserFile } from '../lib/browserFileUpload';
-import { stageAccountFile } from '../lib/accountFilePicker';
+import { stageAccountFile, withStagedSendElements } from '../lib/accountFilePicker';
 import { WEB_NOTICE_OPEN } from '../lib/browserNotifications';
 import type { WebNotice } from '../../../main/web/notices';
 import type { ChatMsgWire as IncomingMessageWire } from '../../../main/ipc/serde';
@@ -9854,18 +9854,29 @@ function MainWorkspace(): ReactElement {
           text: plan.text,
         });
       } else {
-        outcome = await client.account.sendElements.mutate({
-          ...operationRequest,
-          random: registerRequestRandom(),
-          expectedAccountUin: user.identityValue,
-          ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
-          peerType: target.peerType,
-          targetId: target.targetId,
-          ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
-          elements: toIpcElements(plan.elements),
-          preparedChatFont,
-          transferId,
-        });
+        const sendBinding = expectedAccountConfigId
+          ? { expectedAccountUin: user.identityValue, expectedAccountConfigId }
+          : undefined;
+        outcome = await withStagedSendElements(
+          plan.elements,
+          sendBinding,
+          { signal: controller.signal, onProgress: reportToHost },
+          async (elements) => {
+            if (!isCurrent()) throw new Error('账号或会话已切换，未发送');
+            return client.account.sendElements.mutate({
+              ...operationRequest,
+              random: registerRequestRandom(),
+              expectedAccountUin: user.identityValue,
+              ...(expectedAccountConfigId ? { expectedAccountConfigId } : {}),
+              peerType: target.peerType,
+              targetId: target.targetId,
+              ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+              elements: toIpcElements(elements),
+              preparedChatFont,
+              transferId,
+            });
+          },
+        );
       }
     } catch (error) {
       if (outgoingCancelled(error) || controller.signal.aborted) {
@@ -10316,26 +10327,44 @@ function MainWorkspace(): ReactElement {
       );
     try {
       const source = payload.file
-        ? new Uint8Array(await payload.file.arrayBuffer())
+        ? IS_WEB
+          ? payload.file
+          : new Uint8Array(await payload.file.arrayBuffer())
         : (payload.bytes ?? payload.path);
-      if (source instanceof Uint8Array && source.length === 0)
+      if (
+        (source instanceof Uint8Array && source.length === 0) ||
+        (source instanceof File && source.size === 0)
+      )
         throw new Error('图片是空的，无法发送闪照。');
       if (messageScopeRef.current !== scope) throw new Error('账号数据源已切换，未发送闪照');
       controller.signal.throwIfAborted();
-      const outcome = await client.account.sendElements.mutate({
-        ...outgoingReceipt(optimisticId),
-        expectedAccountUin: user.identityValue,
-        expectedAccountConfigId,
-        transferId,
-        peerType: target.peerType,
-        targetId: target.targetId,
-        elements: toIpcElements([
-          {
-            kind: 'flashPhoto',
-            source,
+      const sendBinding = expectedAccountConfigId
+        ? { expectedAccountUin: user.identityValue, expectedAccountConfigId }
+        : undefined;
+      const outcome = await withStagedSendElements(
+        [{ kind: 'flashPhoto', source }],
+        sendBinding,
+        {
+          signal: controller.signal,
+          onProgress: (received, total) => {
+            if (messageScopeRef.current === scope)
+              transferActivity?.setLocal(transferId, { phase: 'to-host', received, total });
           },
-        ]),
-      });
+        },
+        async (elements) => {
+          if (messageScopeRef.current !== scope) throw new Error('账号数据源已切换，未发送闪照');
+          controller.signal.throwIfAborted();
+          return client.account.sendElements.mutate({
+            ...outgoingReceipt(optimisticId),
+            expectedAccountUin: user.identityValue,
+            expectedAccountConfigId,
+            transferId,
+            peerType: target.peerType,
+            targetId: target.targetId,
+            elements: toIpcElements(elements),
+          });
+        },
+      );
       if (!outcome.ok) {
         const reason = outcome.errMsg || outcome.hint || '服务端拒绝了这条闪照';
         patchOptimistic({ state: 'failed', error: reason });
@@ -10368,6 +10397,7 @@ function MainWorkspace(): ReactElement {
       });
       throw error;
     } finally {
+      transferActivity?.setLocal(transferId);
       finishOutgoing(optimisticId, controller);
       // blob 由乐观条目持有：真消息回来后整条被收掉，届时统一释放。
       // 这里不释放 —— 提前 revoke 会让气泡里的预览图当场裂开。
@@ -10464,22 +10494,23 @@ function MainWorkspace(): ReactElement {
       );
     try {
       const source = payload.file
-        ? new Uint8Array(await payload.file.arrayBuffer())
+        ? IS_WEB
+          ? payload.file
+          : new Uint8Array(await payload.file.arrayBuffer())
         : (payload.bytes ?? payload.path);
-      if (source instanceof Uint8Array && source.length === 0)
+      if (
+        (source instanceof Uint8Array && source.length === 0) ||
+        (source instanceof File && source.size === 0)
+      )
         throw new Error('视频是空的，无法发送泡泡消息。');
       const meta = payload.file ? await readVideoMeta(previewUrl) : payload;
       if (messageScopeRef.current !== scope) throw new Error('账号数据源已切换，未发送泡泡消息');
       controller.signal.throwIfAborted();
-      const outcome = await client.account.sendElements.mutate({
-        ...outgoingReceipt(optimisticId),
-        expectedAccountUin: user.identityValue,
-        expectedAccountConfigId,
-        transferId,
-        peerType: target.peerType,
-        targetId: target.targetId,
-        ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
-        elements: toIpcElements([
+      const sendBinding = expectedAccountConfigId
+        ? { expectedAccountUin: user.identityValue, expectedAccountConfigId }
+        : undefined;
+      const outcome = await withStagedSendElements(
+        [
           {
             kind: 'bubbleVideo',
             source,
@@ -10492,8 +10523,31 @@ function MainWorkspace(): ReactElement {
             fileName: payload.name,
             ...(payload.templateName ? { templateName: payload.templateName } : {}),
           },
-        ]),
-      });
+        ],
+        sendBinding,
+        {
+          signal: controller.signal,
+          onProgress: (received, total) => {
+            if (messageScopeRef.current === scope)
+              transferActivity?.setLocal(transferId, { phase: 'to-host', received, total });
+          },
+        },
+        async (elements) => {
+          if (messageScopeRef.current !== scope)
+            throw new Error('账号数据源已切换，未发送泡泡消息');
+          controller.signal.throwIfAborted();
+          return client.account.sendElements.mutate({
+            ...outgoingReceipt(optimisticId),
+            expectedAccountUin: user.identityValue,
+            expectedAccountConfigId,
+            transferId,
+            peerType: target.peerType,
+            targetId: target.targetId,
+            ...(target.tempGroupCode ? { tempGroupCode: target.tempGroupCode } : {}),
+            elements: toIpcElements(elements),
+          });
+        },
+      );
       if (!outcome.ok) {
         const reason = outcome.errMsg || outcome.hint || '服务端拒绝了这条泡泡消息';
         patchOptimistic({ state: 'failed', error: reason });
@@ -10526,6 +10580,7 @@ function MainWorkspace(): ReactElement {
       });
       throw error;
     } finally {
+      transferActivity?.setLocal(transferId);
       finishOutgoing(optimisticId, controller);
       optimisticBlobs.current.set(optimisticId, previewUrl);
     }
