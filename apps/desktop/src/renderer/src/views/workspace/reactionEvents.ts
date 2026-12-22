@@ -51,6 +51,130 @@ export function combineReactionEvents(
 
 const NATIVE_REACTION_EXACT_WINDOW_MS = 30_000;
 const NATIVE_REACTION_FALLBACK_WINDOW_MS = 15_000;
+const SYNC_PLACEHOLDER_NANO_DRIFT_SEC = 2;
+const SYNC_PLACEHOLDER_MATCH_WINDOW_SEC = 1;
+const NANOSECONDS_PER_SECOND = 1_000_000_000n;
+
+interface SyncPlaceholderCandidate {
+  messageIndex: number;
+  sendTimeSec: number;
+  randomSec: number;
+  msgSeq: bigint | null;
+  consumed: boolean;
+}
+
+function parsePositiveBigInt(value: string | number | undefined): bigint | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? BigInt(value) : null;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) return null;
+  try {
+    return BigInt(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+function parseMessageSendTimeSec(message: Message): number | null {
+  if (typeof message.sendTime === 'string') {
+    const trimmed = message.sendTime.trim();
+    if (/^[1-9]\d*$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+    }
+  }
+  if (message.createdAt) {
+    const parsedMs = Date.parse(message.createdAt);
+    if (Number.isFinite(parsedMs) && parsedMs > 0) return Math.floor(parsedMs / 1000);
+  }
+  return null;
+}
+
+/** 仅识别贴表情等路径 A 落库的纳秒时间戳族 `syncPlaceholder`（排除定时禁言等 64 位随机整数族占位）。 */
+function parseSyncPlaceholderCandidate(
+  message: Message,
+  messageIndex: number,
+): SyncPlaceholderCandidate | null {
+  if (message.emptyKind !== 'syncPlaceholder') return null;
+  const sendTimeSec = parseMessageSendTimeSec(message);
+  if (sendTimeSec === null) return null;
+  const randomBig = parsePositiveBigInt(message.msgRandom);
+  if (randomBig === null) return null;
+  const randomSecBig = randomBig / NANOSECONDS_PER_SECOND;
+  const sendTimeBig = BigInt(sendTimeSec);
+  const drift =
+    randomSecBig >= sendTimeBig ? randomSecBig - sendTimeBig : sendTimeBig - randomSecBig;
+  if (drift > BigInt(SYNC_PLACEHOLDER_NANO_DRIFT_SEC)) return null;
+  return {
+    messageIndex,
+    sendTimeSec,
+    randomSec: Number(randomSecBig),
+    msgSeq: parsePositiveBigInt(message.msgSeq),
+    consumed: false,
+  };
+}
+
+/** 用表情回应事件 1 对 1 抵消对应的群同步水位占位空壳，优先精确同秒匹配防止邻近事件抢占。 */
+function matchSuppressedSyncPlaceholders(
+  messages: readonly Message[],
+  events: readonly ReactionEventWire[],
+): Set<number> {
+  const candidates: SyncPlaceholderCandidate[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const candidate = parseSyncPlaceholderCandidate(messages[i]!, i);
+    if (candidate) candidates.push(candidate);
+  }
+  const suppressed = new Set<number>();
+  if (!candidates.length || !events.length) return suppressed;
+
+  const parsedEvents = events.map((event) => ({
+    eventTime:
+      Number.isSafeInteger(event.eventTime) && event.eventTime > 0 ? event.eventTime : null,
+    targetSeq: parsePositiveBigInt(event.targetSeq),
+    matched: false,
+  }));
+
+  const runPass = (
+    predicate: (candidate: SyncPlaceholderCandidate, eventTime: number) => boolean,
+  ) => {
+    for (const item of parsedEvents) {
+      if (item.matched || item.eventTime === null) continue;
+      const eventTime = item.eventTime;
+      for (const candidate of candidates) {
+        if (candidate.consumed) continue;
+        if (
+          candidate.msgSeq !== null &&
+          item.targetSeq !== null &&
+          candidate.msgSeq < item.targetSeq
+        ) {
+          continue;
+        }
+        if (!predicate(candidate, eventTime)) continue;
+        candidate.consumed = true;
+        item.matched = true;
+        suppressed.add(candidate.messageIndex);
+        break;
+      }
+    }
+  };
+
+  // 1) 纳秒事件秒与 sendTime 均精确同秒
+  runPass((c, t) => c.randomSec === t && c.sendTimeSec === t);
+  // 2) 纳秒事件秒精确同秒（覆盖 .9xx 跨秒进位导致 sendTime = eventTime + 1）
+  runPass((c, t) => c.randomSec === t);
+  // 3) sendTime 精确同秒
+  runPass((c, t) => c.sendTimeSec === t);
+  // 4) ±1s 兜底（要求 randomSec 与 sendTimeSec 均落在 ±1s 内，避免跨秒占位误跨 2s 匹配）
+  runPass(
+    (c, t) =>
+      Math.abs(c.randomSec - t) <= SYNC_PLACEHOLDER_MATCH_WINDOW_SEC &&
+      Math.abs(c.sendTimeSec - t) <= SYNC_PLACEHOLDER_MATCH_WINDOW_SEC,
+  );
+
+  return suppressed;
+}
 
 interface NativeReactionFaceSlot {
   id: string;
@@ -249,7 +373,8 @@ export function mergeReactionEventsIntoTimeline(
     });
   }
 
-  if (!filteredEvents.length) return messages;
+  const suppressedPlaceholderIndices = matchSuppressedSyncPlaceholders(messages, events);
+  if (!filteredEvents.length && suppressedPlaceholderIndices.size === 0) return messages;
   const reactionMessages: Array<{ timeMs: number; message: Message }> = filteredEvents.map(
     (event) => ({
       timeMs: event.eventTime * 1000,
@@ -272,7 +397,9 @@ export function mergeReactionEventsIntoTimeline(
   );
   const merged: Message[] = [];
   let cursor = 0;
-  for (const message of messages) {
+  for (let i = 0; i < messages.length; i++) {
+    if (suppressedPlaceholderIndices.has(i)) continue;
+    const message = messages[i]!;
     const msgMs = message.createdAt ? Date.parse(message.createdAt) : Number.NaN;
     if (Number.isFinite(msgMs)) {
       while (cursor < reactionMessages.length && reactionMessages[cursor]!.timeMs < msgMs) {
