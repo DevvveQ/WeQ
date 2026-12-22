@@ -670,12 +670,18 @@
 }
 
 .avatar.merged-avatar {
-  background: color-mix(
-    in srgb,
-    var(--weq-accent-effective, #0099ff) 12%,
-    var(--weq-bg-surface, #f4f4f4)
-  );
+  background: var(--weq-control-selected-background, rgba(0, 153, 255, 0.12));
   color: var(--weq-accent-effective, #0099ff);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  .avatar.merged-avatar {
+    background: color-mix(
+      in srgb,
+      var(--weq-accent-effective, #0099ff) 12%,
+      var(--weq-bg-surface, #f4f4f4)
+    );
+  }
 }
 
 .avatar.merged-avatar svg {

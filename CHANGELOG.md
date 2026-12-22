@@ -4,7 +4,7 @@
 
 - **在线状态**：解析数据库与协议中的今日天气、我的电量和电量详情并展示城市、天气、温度及电量百分比；仅在协议读回的今日步数状态下补查 QQ 运动并显示步数文案，数据库缓存的今日步数不额外发包。
 - **数据库浏览复制 Hex**：修复数据库浏览弹窗中「复制 Hex」「复制 JSON」调用主文档剪贴板、在独立弹窗获得焦点时提示 `Document is not focused` 的问题，改为在弹窗所属文档执行复制并在写入失败时回退。
-- **旧版 WebView 样式止血**：为 `index.css`（`--weq-chat-bg`、`--weq-chat-glow-*`、`--weq-border-*` 等）、`page-chrome.css`、`mail.css`、`mobile-web.css` 与 `form-controls.css` 的关键 `color-mix()` token 显式提供旧版回退并用 `@supports (color: color-mix(in srgb, red, red))` 包裹现代规则，防止 Tailwind v4 / LightningCSS 生成的回退漏出不透明主题色导致整页染紫或描边发黑；将 `identity-links.css` 与 `qzone.css` 的 `subgrid` 改为带回退写法消除移动顶栏头像与状态重叠，并移除复合搜索框内层重置规则上冗余的 `:has()` 以避免旧 WebView 出现搜索框内外双框。
+- **旧版 WebView 样式止血**：为 `index.css`（`--weq-chat-bg`、`--weq-chat-glow-*`、`--weq-border-*` 等）、`page-chrome.css`、`mail.css`、`mobile-web.css`、`form-controls.css` 与 `sidebar.css`（`.avatar.merged-avatar`）的关键 `color-mix()` token / 规则显式提供旧版回退并用 `@supports (color: color-mix(in srgb, red, red))` 包裹现代规则，防止 Tailwind v4 / LightningCSS 生成的回退漏出不透明主题色导致整页染紫、描边发黑或聚合入口头像底色盖住图标；将 `identity-links.css` 与 `qzone.css` 的 `subgrid` 改为带回退写法消除移动顶栏头像与状态重叠，并移除复合搜索框内层重置规则上冗余的 `:has()` 以避免旧 WebView 出现搜索框内外双框。
 
 - **旧版 WebView 兼容与启动报错摘要**：将渲染端与共用服务中的 `.toReversed()`、`Promise.withResolvers()`、`URL.canParse()` 及 `AbortSignal.any()` 替换为兼容实现，修复 Android System WebView 低于 110 时在首屏 `<ToastHost />` 崩溃导致无法启动的问题；同时让 `RendererErrorBoundary` 在恢复页及 Remote 启动失败上报中保留脱敏后的标准 JS 异常摘要、出错组件与脚本位置（仍隐藏普通业务 `Error` 原文与凭据参数）。
 - **表情回应与输入状态灰条闪烁**：修复锚定最新页时表情回应时间窗使用当前秒导致查询键每秒漂移击穿缓存的问题（改为固定大上界 `Number.MAX_SAFE_INTEGER`，对齐输入状态查询），并为表情回应与私聊输入状态查询启用 `keepPreviousData: true`，避免翻页、切锚定或 Remote 网络往返期间灰条短暂消失后重现。
