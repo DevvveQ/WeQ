@@ -115,7 +115,16 @@ export function classifyQqDecoderRow(row) {
   return { platform, product, version };
 }
 
-/** QQNT-Patcher 的历史表省略 Android 平台；项目自身为 Android QQNT，且 QQ(Pad) 与同版本 Phone 配对。 */
+// 旧内置表、镜像和缓存曾将无平台的 QQ / QQ(Pad) 一律写为 Android。
+// 序列化后已无法还原原始平台；保留有其他来源佐证的条目。
+export function isLegacyPatcherGuess(entry) {
+  return (
+    entry.platform === 'android' &&
+    (entry.product ?? 'qq') === 'qq' &&
+    entry.sources.every((source) => source === 'qqnt-patcher')
+  );
+}
+
 export function parseQqntPatcherBuilds(value, options = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('QQNT-Patcher subid.json 格式无效');
@@ -132,11 +141,6 @@ export function parseQqntPatcherBuilds(value, options = {}) {
   const split = (value) =>
     typeof value === 'string' ? value.split(/\s*\/\s*/).filter(Boolean) : [];
   const splitDate = (value) => split(value).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item));
-  const androidAnchors = Object.entries(value).flatMap(([key, row]) => {
-    if (!normalizeQqClientId(key) || row?.platform !== 'Android' || row.arch !== 'Phone') return [];
-    const version = normalizeQqClientVersion(row.version, 'android');
-    return version ? [{ id: Number(key), family: version.split('.').slice(0, 3).join('.') }] : [];
-  });
   for (const [rawKey, row] of Object.entries(value)) {
     const key = normalizeQqClientId(rawKey);
     if (!key || !row || typeof row !== 'object') continue;
@@ -169,23 +173,10 @@ export function parseQqntPatcherBuilds(value, options = {}) {
         if (name === 'win') platform = 'windows';
         else if (name === 'mac') platform = 'macos';
         else if (name === 'linux') platform = 'linux';
-        else if (name === 'pad' || !name) {
-          if (
-            !name &&
-            /^\d+\.\d+\.\d+$/.test(legacy[2]) &&
-            androidAnchors.some((anchor) => {
-              const offset = anchor.id - Number(key);
-              return (
-                anchor.family === legacy[2] && offset >= 550 && offset <= 1100 && offset % 11 === 0
-              );
-            })
-          )
-            continue; // 裸短版本落在已知 iOS 11 槽时留给 L2，不能直接标 Android。
+        else if ((name === 'pad' || !name) && legacy[2].startsWith('4.')) {
           platform = 'android';
+          product = 'tim';
           if (name === 'pad') form = 'pad';
-          else if (/^\d+\.\d+\.\d+\.\d+$/.test(legacy[2])) form = 'phone';
-          if (legacy[2].startsWith('4.')) product = 'tim';
-          else if (!/^[89]\.\d+\.\d+/.test(legacy[2])) continue;
         }
       } else if (legacyTim?.[1].startsWith('4.')) {
         platform = 'android';
@@ -227,7 +218,11 @@ export function parseQqntPatcherBuilds(value, options = {}) {
       platform,
       ...(product ? { product } : {}),
       versions: [],
-      sources: [sourceName],
+      sources: [
+        rawPlatform === 'Android' && !product && sourceName === 'qqnt-patcher'
+          ? 'qqnt-patcher-android'
+          : sourceName,
+      ],
     };
     if (!old) entries[key] = entry;
     entry.versions = compactQqClientVersions([...entry.versions, ...versions]);
@@ -247,6 +242,8 @@ export function parseQqntPatcherBuilds(value, options = {}) {
     updatedAt: null,
     sources: {
       [sourceName]: 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
+      'qqnt-patcher-android':
+        'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
     },
     entries,
   };

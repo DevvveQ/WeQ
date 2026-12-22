@@ -127,7 +127,7 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
     );
 
     const groupResult = await group.tallyClientClusters({ startTime: 500, endTime: 5000 });
-    expect(groupResult.totals).toEqual({ android: 1, ios: 1, desktop: 1, bot: 1 });
+    expect(groupResult.totals).toEqual({ android: 1, ios: 0, desktop: 0, bot: 1 });
   });
 
   it('缺少 40013 列时安全返回空统计', async () => {

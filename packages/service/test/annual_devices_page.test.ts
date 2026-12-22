@@ -74,24 +74,24 @@ describe('devicesPage 年度常用设备分布计算', () => {
     expect(data.topKind).toBe('android');
     expect(data.c2cTotal).toBe(80);
     expect(data.groupTotal).toBe(35);
-    expect(data.clusterTotal).toBe(115);
+    expect(data.clusterTotal).toBe(80);
     expect(data.botTotal).toBe(6);
     expect(data.friendTotal).toBe(3);
     expect(data.multiDeviceFriendCount).toBe(2);
     expect(data.clusters.map((item) => [item.key, item.count, item.friendCount])).toEqual([
-      ['android', 60, 2],
-      ['ios', 35, 1],
-      ['desktop', 20, 0],
+      ['android', 40, 2],
+      ['ios', 25, 1],
+      ['desktop', 15, 0],
     ]);
     expect(data.live?.total).toBe(12);
     expect(data.live?.botCount).toBe(3);
     expect(data.live?.officialCount).toBe(1);
   });
 
-  it('无离线端簇且无实时记录时标记为不可用', async () => {
+  it('只有群聊 Android 线索时不据此显示设备分布', async () => {
     const q = makeQueries(
       { totals: { android: 0, ios: 0, desktop: 0, bot: 5 }, peers: [] },
-      { android: 0, ios: 0, desktop: 0, bot: 2 },
+      { android: 30, ios: 0, desktop: 0, bot: 2 },
       null,
     );
     const availability = await devicesPage.availability!({

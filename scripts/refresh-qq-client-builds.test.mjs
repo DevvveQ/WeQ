@@ -242,45 +242,29 @@ test('补充源：GuZhi223、QQNT-Patcher、ShiroBot 与 desktop supported.json 
   assert.equal(entries['537410808'].platform, 'windows');
 });
 
-test('QQNT-Patcher 历史条目直接导入明确产品，冲突与 iOS 槽保留边界', () => {
+test('裸 QQ 和 Pad 不生成系统，旧目录不能把猜测重新导入', () => {
   const known = importWeqAnchors();
-  const initial = structuredClone(known['537260041']);
-  assert.equal(initial.platform, 'android');
-  assert.deepEqual(initial.versions, ['9.1.25.21820']);
-  assert.deepEqual(initial.forms, ['phone']);
   const imported = importQqntPatcher(
     {
-      537260041: { version: 'QQ 9.1.25.21820' },
-      537260030: { version: 'QQ 9.1.25.21820' },
-      537260069: { version: 'QQ(Pad) 9.1.25.21820' },
-      537246140: { version: 'QQ(HD) 3.2.12-28060' },
-    },
-    known,
-  );
-  assert.deepEqual(imported['537260041'].sources, ['weq', 'qqnt-patcher']);
-  assert.equal(imported['537260030'].platform, 'android');
-  assert.equal(imported['537260069'].platform, 'android');
-  assert.deepEqual(imported['537260069'].forms, ['pad']);
-  assert.equal(imported['537246140'], undefined);
-  assert.deepEqual(known['537260041'], initial);
-  const mismatch = importQqntPatcher(
-    {
-      537260041: { version: 'QQ(Pad) 9.1.25.21820' },
-    },
-    known,
-  );
-  assert.deepEqual(mismatch['537260041'].forms, ['phone']);
-  const differentVersion = importQqntPatcher(
-    {
       537260041: { version: 'QQ 9.1.25.21821' },
+      537383527: { version: 'QQ 9.3.50.604' },
+      537260069: { version: 'QQ(Pad) 9.1.25.21820' },
+      537385876: { version: 'QQ 9.3.55' },
     },
     known,
   );
-  assert.deepEqual(differentVersion['537260041'].versions, ['9.1.25.21820', '9.1.25.21821']);
-  const unverified = importQqntPatcher({
-    537260041: { version: 'QQ 9.1.25.21820' },
+  assert.deepEqual(imported, known);
+  const legacy = {
+    schemaVersion: 1,
+    entries: {
+      537383527: { platform: 'android', versions: ['9.3.50.604'], sources: ['qqnt-patcher'] },
+    },
+  };
+  assert.deepEqual(readCatalog(legacy), {});
+  const confirmed = importQqntPatcher({
+    537900123: { platform: 'Android', arch: 'Phone', version: '9.3.50.40225' },
   });
-  assert.equal(unverified['537260041'].platform, 'android');
+  assert.equal(readCatalog(serializeCatalog(confirmed))['537900123'].platform, 'android');
 });
 
 test('QQNT-Patcher 保留历史 Android、桌面、TIM、日期与安装包，跳过 iOS 标准槽与 HD 冲突', () => {
@@ -308,8 +292,8 @@ test('QQNT-Patcher 保留历史 Android、桌面、TIM、日期与安装包，�
       date: '2025-01-07',
     },
   });
-  assert.deepEqual(entries['537164840'].forms, ['phone']);
-  assert.deepEqual(entries['537164888'].forms, ['pad']);
+  assert.equal(entries['537164840'], undefined);
+  assert.equal(entries['537164888'], undefined);
   assert.equal(entries['537319829'].platform, 'macos');
   assert.equal(entries['537340717'], undefined);
   assert.equal(entries['537264175'].product, 'tim');

@@ -29,7 +29,7 @@ function buildOriginNote(origin: DevicesLiveBuildItem['origin']): string {
 
 /**
  * 常用设备分布 —— 分别呈现「完整模式实时捕获」（精确平台与构建）与「本地消息特征参考」
- * （私聊 2/1 + 群聊 2/1 与 9/33 的 `40801` 离线端簇），保持两套来源清晰独立。
+ * （私聊 2/1 的 `40801` 离线端簇），保持两套来源清晰独立。
  */
 export function DevicesPage({
   page,
@@ -55,7 +55,7 @@ export function DevicesPage({
   const heroShare = liveTop ? liveTop.share : (clusterTop?.share ?? 0);
   const heroSub = liveTop
     ? `完整模式实时记录 · ${fmt(data.live?.total ?? 0)} 条人类消息`
-    : `本地消息特征参考 · ${fmt(data.clusterTotal)} 条消息`;
+    : `私聊特征参考 · ${fmt(data.clusterTotal)} 条消息`;
   const hasCluster = data.clusterTotal > 0;
   const visibleClusters = data.clusters.filter((item) => item.count > 0);
   const topBuilds = data.live?.topBuilds.slice(0, 6) ?? [];
@@ -94,8 +94,8 @@ export function DevicesPage({
             </p>
             <p className="weq-dev-note">
               {data.live
-                ? '实时记录源自完整模式接收的消息构建号；本地特征参考基于收到的纯文本与群引用回复，两套数据分开统计。'
-                : '依据收到的私聊纯文本、群纯文本与引用回复特征推断，不区分具体桌面系统或 iPhone / iPad。'}
+                ? '实时记录与私聊推测分开计算。群聊的 Android 线索不计入私聊占比。'
+                : '根据收到的私聊纯文本推测平台。群聊的 Android 线索不计入占比。'}
             </p>
           </div>
 
@@ -143,10 +143,8 @@ export function DevicesPage({
             {hasCluster ? (
               <div className="weq-dev-group">
                 <div className="weq-dev-group-head">
-                  <b>本地消息特征分布</b>
-                  <span>
-                    私聊 {fmt(data.c2cTotal)} 条 · 群聊 {fmt(data.groupTotal)} 条
-                  </span>
+                  <b>私聊消息特征分布</b>
+                  <span>{fmt(data.c2cTotal)} 条私聊纯文本</span>
                 </div>
                 <ul className="weq-dev-bars">
                   {visibleClusters.map((item) => (
@@ -170,7 +168,7 @@ export function DevicesPage({
                   </span>
                 </div>
                 <div className="weq-dev-band-cell">
-                  <span className="weq-dev-band-dt">群聊参考</span>
+                  <span className="weq-dev-band-dt">群聊 Android 线索</span>
                   <span className="weq-dev-band-dd">
                     <b className="weq-number">{fmt(data.groupTotal)}</b>
                     <i>条</i>

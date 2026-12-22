@@ -2,6 +2,7 @@ import { FILE_MIRRORS } from '@weq/network/mirrors';
 import bundled from './qq_client_builds.json';
 import {
   compactQqClientVersions,
+  isLegacyPatcherGuess,
   normalizeQqClientId,
   parseQqDecoderBuilds as parseQqDecoderBuildsShared,
   parseQqntPatcherBuilds as parseQqntPatcherBuildsShared,
@@ -175,7 +176,11 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
     )
   )
     throw new Error('QQ 构建目录来源无效');
-  return value as QqClientBuildCatalog;
+  const catalog = value as QqClientBuildCatalog;
+  const entries = Object.entries(catalog.entries).filter(
+    ([, entry]) => !isLegacyPatcherGuess(entry),
+  );
+  return { ...catalog, entries: Object.fromEntries(entries) };
 }
 
 export const bundledQqClientBuildCatalog = parseQqClientBuildCatalog(bundled);

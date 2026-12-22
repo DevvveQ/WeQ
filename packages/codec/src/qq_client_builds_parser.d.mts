@@ -57,6 +57,7 @@ export function parseQqDecoderBuilds(
   options?: { sourceName?: string; minAccepted?: number },
 ): ParsedQqClientBuildCatalog;
 
+export function isLegacyPatcherGuess(entry: ParsedQqClientBuild): boolean;
 export function parseQqntPatcherBuilds(
   value: unknown,
   options?: { sourceName?: string; minAccepted?: number },

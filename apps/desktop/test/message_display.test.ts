@@ -195,7 +195,7 @@ describe('消息元信息', () => {
     expect(box.querySelector('.weq-message-device-icon[data-inferred]')).toBeNull();
 
     const androidPad = metadata('off', 'off', false, 'off', undefined, false, 'off', 'always', {
-      deviceSource: { fromAppId: 1001, fromInstId: 537164888 },
+      deviceSource: { fromAppId: 1001, fromInstId: 537407186 },
     });
     box.innerHTML = androidPad;
     expect(

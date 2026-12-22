@@ -33,6 +33,13 @@ function parseLiveCluster(value: string | null | undefined): OfflineClientCluste
     : undefined;
 }
 
+// 旧缓存的 android-main 可能只命中 41 或 55，缺少原始字段，无法重算。
+const ANDROID_PAIR = 'android-41-55';
+function readLiveCluster(value: string | null): OfflineClientClusterKind | undefined {
+  if (value === ANDROID_PAIR) return 'android-main';
+  return value === 'android-main' ? undefined : parseLiveCluster(value);
+}
+
 function parseElemTags(value: string | null | undefined): number[] | undefined {
   if (!value) return undefined;
   const tags = value
@@ -233,7 +240,7 @@ export class MessageDeviceSourceStore {
           row.msgRandom,
           row.fromAppId,
           row.fromInstId,
-          row.liveCluster,
+          row.liveCluster === 'android-main' ? ANDROID_PAIR : row.liveCluster,
           row.elemTags,
           row.clientSeq,
           row.isSelf,
@@ -271,7 +278,7 @@ export class MessageDeviceSourceStore {
       source: {
         fromAppId: normalizePositiveInt(row.from_app_id),
         fromInstId: normalizePositiveInt(row.from_inst_id),
-        liveCluster: parseLiveCluster(row.live_cluster as string | null),
+        liveCluster: readLiveCluster(row.live_cluster as string | null),
       },
     }));
   }
@@ -309,7 +316,7 @@ export class MessageDeviceSourceStore {
         const source: MessageDeviceSourceWire = {};
         if (row.from_app_id && row.from_app_id > 0) source.fromAppId = row.from_app_id;
         if (row.from_inst_id && row.from_inst_id > 0) source.fromInstId = row.from_inst_id;
-        const liveCluster = parseLiveCluster(row.live_cluster);
+        const liveCluster = readLiveCluster(row.live_cluster);
         if (liveCluster) source.liveCluster = liveCluster;
         const elemTags = parseElemTags(row.elem_tags);
         if (elemTags) source.elemTags = elemTags;
@@ -356,7 +363,7 @@ export class MessageDeviceSourceStore {
     const result: MessageDeviceSourceRecord = { capturedAt: row.captured_at };
     if (row.from_app_id && row.from_app_id > 0) result.fromAppId = row.from_app_id;
     if (row.from_inst_id && row.from_inst_id > 0) result.fromInstId = row.from_inst_id;
-    const liveCluster = parseLiveCluster(row.live_cluster);
+    const liveCluster = readLiveCluster(row.live_cluster);
     if (liveCluster) result.liveCluster = liveCluster;
     const elemTags = parseElemTags(row.elem_tags);
     if (elemTags) result.elemTags = elemTags;
@@ -403,7 +410,7 @@ export class MessageDeviceSourceStore {
     return rows.map((row) => ({
       fromAppId: row.from_app_id && row.from_app_id > 0 ? row.from_app_id : null,
       fromInstId: row.from_inst_id && row.from_inst_id > 0 ? row.from_inst_id : null,
-      liveCluster: parseLiveCluster(row.live_cluster) ?? null,
+      liveCluster: readLiveCluster(row.live_cluster) ?? null,
       isSelf: Boolean(row.is_self),
       sentFromWeq: Boolean(row.sent_from_weq),
       count: Number(row.count ?? 0),

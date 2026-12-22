@@ -147,124 +147,62 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     expect(inferOfflineClientClusterFromBlob('c2c', desktop, 2, 3, 0)).toBeNull();
   });
 
-  it('群聊先合并全部重复 40801 分项，A 需同时含 41511/41512/41521/41532，媒体用 41528/41531 判桌面端', () => {
-    const badgeEntry = fieldVarint(41502, 2);
-    const androidEntry = [
-      ...fieldVarint(41502, 0),
-      ...fieldVarint(41511, 0),
-      ...fieldVarint(41512, 0),
-      ...fieldVarint(41521, 0),
-      ...fieldVarint(41532, 0),
-    ];
-    const iosWith41532Trap = [
-      ...fieldVarint(41502, 0),
-      ...fieldVarint(41511, 0),
-      ...fieldVarint(41512, 0),
-      ...fieldVarint(41532, 0),
-    ];
-    const iosWith41521No41532Trap = [
-      ...fieldVarint(41502, 0),
-      ...fieldVarint(41511, 0),
-      ...fieldVarint(41512, 0),
-      ...fieldVarint(41521, 1),
-    ];
-    const strange21Only = [...fieldVarint(41502, 0), ...fieldVarint(41521, 0)];
-    const desktopEntry = [...fieldVarint(41502, 0), ...fieldVarint(41531, 0)];
-    const desktopWith41528 = [...fieldVarint(41502, 0), ...fieldVarint(41528, 0)];
-    const desktopEmpty = [
-      ...fieldVarint(41502, 0),
-      ...fieldVarint(41519, 0),
-      ...fieldVarint(41523, 0),
-    ];
-    const ambiguous = [...fieldVarint(41502, 0), ...fieldVarint(41511, 0)];
+  it('群聊只保留四项同时出现的 Android 参考特征，区分显式零与缺失', () => {
+    const badge = fieldVarint(41502, 2);
+    const entry = fieldVarint(41502, 0);
+    const four = [41511, 41512, 41521, 41532];
+    const blob = (tags: number[]) =>
+      wrap40801(badge, [...entry, ...tags.flatMap((tag) => fieldVarint(tag, 0))]);
+    const android = blob(four);
+    expect(parse40801MergedFields(android).entryCount).toBe(2);
+    const types = [
+      [2, 1],
+      [9, 33],
+      [2, 17],
+      [2, 3],
+      [2, 2],
+      [2, 4096],
+      [2, 16],
+      [6, 0],
+    ] as const;
+    for (const [type, sub] of types) {
+      const infer = (b: Uint8Array) => inferOfflineClientClusterFromBlob('group', b, type, sub, 0);
+      expect(infer(android)?.kind).toBe('android-main');
+      for (const tag of four) expect(infer(blob(four.filter((t) => t !== tag)))).toBeNull();
+      for (const bubble of [0, 1]) {
+        for (const keys of [[], [41511, 41512], [41511], [41512]]) {
+          for (const extra of [[], [41528], [41531], [41528, 41531]]) {
+            expect(
+              infer(
+                wrap40801(badge, [
+                  ...entry,
+                  ...fieldVarint(41510, bubble),
+                  ...[...keys, ...extra].flatMap((tag) => fieldVarint(tag, 0)),
+                ]),
+              ),
+            ).toBeNull();
+          }
+        }
+      }
+    }
+    for (const [type, sub] of [
+      [8, 0],
+      [11, 0],
+    ] as const)
+      expect(inferOfflineClientClusterFromBlob('group', android, type, sub, 0)).toBeNull();
+  });
 
-    const groupAndroid = wrap40801(badgeEntry, androidEntry);
-    const groupIosTrap = wrap40801(badgeEntry, iosWith41532Trap);
-    const groupIosBubbleTrap = wrap40801(badgeEntry, iosWith41521No41532Trap);
-    const groupStrange21Only = wrap40801(badgeEntry, strange21Only);
-    const groupDesktop = wrap40801(badgeEntry, desktopEntry);
-    const groupDesktop41528 = wrap40801(badgeEntry, desktopWith41528);
-    const groupDesktopEmpty = wrap40801(badgeEntry, desktopEmpty);
-    const groupAmbiguous = wrap40801(badgeEntry, ambiguous);
-    const badgeOnly = wrap40801(badgeEntry);
-
-    expect(parse40801MergedFields(groupAndroid).entryCount).toBe(2);
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 1, 0)?.kind).toBe(
-      'android-main',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 9, 33, 0)?.kind).toBe(
-      'android-main',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 2, 0)).toMatchObject({
-      kind: 'android-main',
-      sampleLabel: '群聊收到图片',
-    });
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 4096, 0)).toMatchObject({
-      kind: 'android-main',
-      sampleLabel: '群聊收到表情包',
-    });
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 16, 0)?.kind).toBe(
-      'android-main',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 17, 0)?.kind).toBe(
-      'android-main',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 2, 3, 0)?.kind).toBe(
-      'android-main',
-    );
-    // 含 41532 缺 41521 或含 41521 缺 41532（如 iOS 特定付费气泡）均须判 iOS / iPad
-    expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 2, 1, 0)?.kind).toBe(
-      'ios-ipad',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 9, 33, 0)?.kind).toBe(
-      'ios-ipad',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupIosBubbleTrap, 2, 1, 0)?.kind).toBe(
-      'ios-ipad',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 2, 2, 0)?.kind).toBe(
-      'ios-ipad',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupStrange21Only, 2, 1, 0)).toBeNull();
-    // 群聊 2/1、9/33、2/17、2/3 均可仅凭缺 41511/41512/41521 判桌面端
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 1, 0)?.kind).toBe('desktop');
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 9, 33, 0)?.kind).toBe(
-      'desktop',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 17, 0)?.kind).toBe(
-      'desktop',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 3, 0)?.kind).toBe(
-      'desktop',
-    );
-    // 群聊 2/2、2/4096、2/16 仅在含 41528 或 41531 时判桌面端，否则因撞脸 iOS 返回 null
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 2, 0)?.kind).toBe('desktop');
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop41528, 2, 2, 0)).toMatchObject({
-      kind: 'desktop',
-      basis: '合并分项缺 41511, 41512, 41521 且含 41528',
-    });
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 4096, 0)?.kind).toBe(
-      'desktop',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 2, 16, 0)?.kind).toBe(
-      'desktop',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 2, 0)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 4096, 0)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktopEmpty, 2, 16, 0)).toBeNull();
-    // 群聊 6/0 语音暂缺桌面样本，只判 A/C
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 6, 0, 0)?.kind).toBe(
-      'android-main',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupIosTrap, 6, 0, 0)?.kind).toBe(
-      'ios-ipad',
-    );
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 6, 0, 0)).toBeNull();
-    // 含 41511 缺 41512 的少数群消息（0.02%）、仅群名牌分项与合并转发/11/0 不强行归类
-    expect(inferOfflineClientClusterFromBlob('group', groupAmbiguous, 2, 1, 0)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('group', badgeOnly, 2, 1, 0)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('group', groupDesktop, 8, 0, 0)).toBeNull();
-    expect(inferOfflineClientClusterFromBlob('group', groupAndroid, 11, 0, 0)).toBeNull();
+  it('实时仅有子字体或 55 时两端都不猜，保留元素顺序', () => {
+    for (const scope of ['group', 'c2c'] as const) {
+      for (const font of [{ flag41: 0 }, { flag55: 1 }]) {
+        expect(
+          inferLiveClientClusterFromElems(scope, [
+            { text: {} },
+            { generalFlags: { flag16: 0, font: { ...font, flag96: 0 } } },
+          ]),
+        ).toEqual({ cluster: null, elemTags: [1, 37], basis: null });
+      }
+    }
   });
 
   it('机器人 52346.29101 位于后续重复分项时优先识别', () => {

@@ -50,7 +50,7 @@ function summarizePeers(peers: readonly PeerClusterTally[]) {
 
 /**
  * 常用设备分布 —— 同时展示「完整模式实时捕获」（精确平台/版本）与「本地消息特征参考」
- * （`40801` 离线端簇，私聊 2/1 + 群聊 2/1 与 9/33），两套数据源严格分开统计、不混算占比。
+ * （`40801` 离线端簇，只用私聊 2/1 计算占比，群聊单列），两套数据源严格分开统计、不混算占比。
  */
 export const devicesPage: ReportPageDefinition<DevicesPageData> = {
   manifest: {
@@ -71,9 +71,7 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
       q.devices.clusterTally(startSec, endSec),
       q.devices.liveSummary(startSec, endSec),
     ]);
-    const available =
-      humanTotal(clusters.c2c.totals) + humanTotal(clusters.group.totals) > 0 ||
-      (live?.total ?? 0) > 0;
+    const available = humanTotal(clusters.c2c.totals) > 0 || (live?.total ?? 0) > 0;
     return {
       available,
       reason: available ? undefined : '这段时间没有可识别的设备记录',
@@ -87,14 +85,15 @@ export const devicesPage: ReportPageDefinition<DevicesPageData> = {
     ]);
     const c2cTotal = humanTotal(raw.c2c.totals);
     const groupTotal = humanTotal(raw.group.totals);
-    const clusterTotal = c2cTotal + groupTotal;
+    // 群聊只剩 Android 参考特征，混入占比会系统性高估 Android。
+    const clusterTotal = c2cTotal;
     const botTotal = raw.c2c.totals.bot + raw.group.totals.bot;
     const { friendCounts, friendTotal, multiDeviceFriendCount } = summarizePeers(raw.c2c.peers);
 
     const clusters: DevicesClusterItem[] = CLUSTER_META.map(({ key, label }) => {
       const c2cCount = raw.c2c.totals[key];
       const groupCount = raw.group.totals[key];
-      const count = c2cCount + groupCount;
+      const count = c2cCount;
       return {
         key,
         label,

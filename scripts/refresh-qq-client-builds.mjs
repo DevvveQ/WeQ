@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import {
   compactQqClientVersions,
+  isLegacyPatcherGuess,
   compareQqClientVersions,
   inferQqClientArchitectureFromUrl,
   normalizeQqClientId,
@@ -56,6 +57,7 @@ const SOURCES = {
   'qq-subid-supplement':
     'https://github.com/GuZhi223/qq-subid-supplement/blob/main/desktop/index.json',
   'qqnt-patcher': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
+  'qqnt-patcher-android': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
   'shirobot-presets':
     'https://github.com/ShirokaProject/ShiroBot.LagrangeAdapter/tree/main/src/Configuration/Presets',
   'android-store-yingyongbao': 'https://a.app.qq.com/o/simple.jsp?pkgname=com.tencent.mobileqq',
@@ -149,6 +151,7 @@ export function readCatalog(data) {
       !row.sources.length
     )
       throw new Error(`无效的 QQ 构建目录条目 ${key}`);
+    if (isLegacyPatcherGuess(row)) continue;
     for (const v of row.versions) {
       if (normalizeQqClientVersion(v, row.platform) !== v)
         throw new Error(`无效的 QQ 构建版本 ${key}: ${v}`);
@@ -255,7 +258,7 @@ export function importSupplementAndroidGray(raw, previous = {}) {
   return entries;
 }
 
-/** 合并公开 QQNT-Patcher 历史表；无平台时仅用能识别的产品名、版本族与形态。 */
+/** 合并公开 QQNT-Patcher 历史表；无平台的 QQ 或 QQ(Pad) 版本串不能证明 Android。 */
 export function importQqntPatcher(raw, previous = {}) {
   const parsed = parseQqntPatcherBuilds(raw);
   const entries = structuredClone(previous);
@@ -271,7 +274,7 @@ export function importQqntPatcher(raw, previous = {}) {
     )
       continue; // 已有确证优先，单条冲突不影响其余来源。
     for (const v of row.versions)
-      add(entries, key, row.platform, v, { product: row.product, source: 'qqnt-patcher' });
+      add(entries, key, row.platform, v, { product: row.product, source: row.sources[0] });
     const entry = entries[key];
     entry.architectures.push(...(row.architectures ?? []));
     entry.forms.push(...(row.forms ?? []));

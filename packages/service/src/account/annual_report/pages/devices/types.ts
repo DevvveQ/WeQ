@@ -44,7 +44,7 @@ export type DevicesPageData = {
   year: number;
   /** 离线端簇占比最高项；无离线样本时为 null。 */
   topKind: DeviceClusterKey | null;
-  /** 离线参考人类消息总数（私聊 2/1 + 群聊 2/1 与 9/33）。 */
+  /** 离线占比只用私聊纯文本。群聊匹配量单列。 */
   clusterTotal: number;
   c2cTotal: number;
   groupTotal: number;

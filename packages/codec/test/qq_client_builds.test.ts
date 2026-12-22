@@ -39,33 +39,50 @@ describe('QQ 发送端构建表', () => {
       versions: ['9.1.25.21820'],
       sources: ['qqnt-patcher', 'weq'],
     });
-    expect(lookupQqClientBuild(537260069)).toMatchObject({
-      platform: 'android',
-      forms: ['pad'],
-      versions: ['9.1.25.21820'],
-    });
+    expect(lookupQqClientBuild(537260069)).toBeNull();
+    for (const id of [537383527, 537385876, 537356503, 537243416]) {
+      expect(lookupQqClientBuild(id)).toBeNull();
+    }
     expect(lookupQqClientBuild(537405222)).toBeNull();
     expect(lookupQqClientBuild(537401672)).toBeNull();
     expect(lookupQqClientBuild('constructor')).toBeNull();
   });
 
-  it('公开历史 Android 与桌面直接入表，旧版 48 槽与 39 槽共存', () => {
-    expect(lookupQqClientBuild(537164840)).toMatchObject({
-      platform: 'android',
-      forms: ['phone'],
-      versions: ['8.9.63.11390'],
+  it('旧版 48 槽需要独立平台依据，不能从裸版本串恢复', () => {
+    expect(lookupQqClientBuild(537164840)).toBeNull();
+    expect(lookupQqClientBuild(537164888)).toBeNull();
+    const catalog = parseQqClientBuildCatalog({
+      schemaVersion: 1,
+      updatedAt: null,
+      sources: {},
+      entries: {
+        537164840: {
+          platform: 'android',
+          forms: ['phone'],
+          versions: ['8.9.63.11390'],
+          sources: ['official-android'],
+        },
+        537164888: {
+          platform: 'android',
+          forms: ['pad'],
+          versions: ['8.9.63.11390'],
+          sources: ['official-android'],
+        },
+        537383527: {
+          platform: 'android',
+          forms: ['phone'],
+          versions: ['9.3.50.604'],
+          sources: ['qqnt-patcher'],
+        },
+      },
     });
-    expect(lookupQqClientBuild(537164888)).toMatchObject({
-      platform: 'android',
-      forms: ['pad'],
-      versions: ['8.9.63.11390'],
-    });
-    expect(inferQqClientBuild(537164841)).toMatchObject({
+    expect(lookupQqClientBuild(537383527, catalog)).toBeNull();
+    expect(inferQqClientBuild(537164841, catalog)).toMatchObject({
       platform: 'android',
       forms: ['phone'],
       inference: { rule: 'android-release-48-slot', offset: 1 },
     });
-    expect(inferQqClientBuild(537164889)).toMatchObject({
+    expect(inferQqClientBuild(537164889, catalog)).toMatchObject({
       platform: 'android',
       forms: ['pad'],
       inference: { rule: 'android-release-48-slot', offset: 49 },
@@ -94,7 +111,10 @@ describe('QQ 发送端构建表', () => {
   });
 
   it('运行期第三源补齐历史数据且不让冲突污染其他条目', async () => {
-    const patcher = { '537900123': { version: 'QQ 8.9.63.11390' } };
+    const patcher = {
+      '537900123': { platform: 'Android', arch: 'Phone', version: '8.9.63.11390' },
+      '537900124': { version: 'QQ 9.3.50.604' },
+    };
     const fetched = await fetchQqClientBuildCatalog(
       async (url) => {
         if (url === QQ_CLIENT_BUILDS_PATCHER_URL) return new Response(JSON.stringify(patcher));
@@ -103,7 +123,8 @@ describe('QQ 发送端构建表', () => {
       undefined,
       { mirrors: [''] },
     );
-    expect(lookupQqClientBuild(537900123, fetched)).toMatchObject({
+    expect(lookupQqClientBuild(537900124, fetched)).toBeNull();
+    expect(lookupQqClientBuild(537900123, parseQqClientBuildCatalog(fetched))).toMatchObject({
       platform: 'android',
       versions: ['8.9.63.11390'],
     });

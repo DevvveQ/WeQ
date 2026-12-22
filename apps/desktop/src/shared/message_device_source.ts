@@ -583,6 +583,7 @@ export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
   weq: 'WeQ 核验锚点',
   qqdecoder: 'CattaFish/qqDecoder',
   'qqnt-patcher': 'CattaFish/QQNT-Patcher',
+  'qqnt-patcher-android': 'CattaFish/QQNT-Patcher（明确标注 Android）',
   'napcat-reference': 'NapCat 参考表',
   'official-android': 'QQ 官方 Android',
   'official-desktop': 'QQ 官方桌面端',

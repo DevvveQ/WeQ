@@ -175,7 +175,7 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
         matchKind: 'verified',
       });
       expect(
-        resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537164888 }),
+        resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537407186 }),
       ).toMatchObject({
         iconKind: 'android',
         iconForm: 'pad',
@@ -623,7 +623,7 @@ describe('resolveDeviceSourcePresentation', () => {
           conv: '100',
           msgSeq: '22',
           fromAppId: 1001,
-          fromInstId: 537164888,
+          fromInstId: 537407186,
           capturedAt: 1766330011_000,
         },
         {
@@ -692,7 +692,7 @@ describe('resolveDeviceSourcePresentation', () => {
 });
 
 describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
-  it('群聊合并重复分项后同时校验 41521+41532，并用 41528/41531 区分媒体桌面端', () => {
+  it('群聊的气泡、子字体、挂件不再单独推断苹果或桌面', () => {
     const badge = varintField(41502, 2);
     const iosTrap = [
       ...varintField(41502, 0),
@@ -713,24 +713,24 @@ describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
         '40012': 33,
         '40013': 0,
         '40801': wrap40801(badge, iosTrap),
-      })?.kind,
-    ).toBe('ios-ipad');
+      }),
+    ).toBeNull();
     expect(
       inferOfflineClientCluster('group_msg_table', {
         '40011': 2,
         '40012': 1,
         '40013': 0,
         '40801': wrap40801(badge, iosBubbleTrap),
-      })?.kind,
-    ).toBe('ios-ipad');
+      }),
+    ).toBeNull();
     expect(
       inferOfflineClientCluster('group_msg_table', {
         '40011': 2,
         '40012': 2,
         '40013': 0,
         '40801': wrap40801(badge, desktopMedia),
-      })?.kind,
-    ).toBe('desktop');
+      }),
+    ).toBeNull();
   });
 });
 
@@ -756,4 +756,36 @@ it('群来源按发送者隔离，补推保留归属，不把本人和无归属�
     { conv: '70001', seq: '12', time: 100, source: { fromInstId: 537391628 } },
   ]);
   store.dispose();
+});
+
+it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启读取', () => {
+  const path = join(makeTempDir(), 'old-hints.sqlite');
+  const first = new MessageDeviceSourceStore(path);
+  const base = {
+    kind: 'group' as const,
+    conv: 'g',
+    fromAppId: 1001,
+    liveCluster: 'android-main' as const,
+    capturedAt: 1766330001000,
+  };
+  first.recordBatch([
+    { ...base, msgSeq: '1', fromInstId: 537408668 },
+    { ...base, msgSeq: '2' },
+  ]);
+  first.dispose();
+  const { DatabaseSync } = createRequire(import.meta.url)(
+    'node:sqlite',
+  ) as typeof import('node:sqlite');
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE message_device_sources SET live_cluster = 'android-main' WHERE msg_seq = '1'");
+  db.close();
+  const store = new MessageDeviceSourceStore(path);
+  try {
+    const old = store.getForMessage('group', 'g', '1');
+    expect(old?.fromInstId).toBe(537408668);
+    expect(old?.liveCluster).toBeUndefined();
+    expect(store.getForMessage('group', 'g', '2')?.liveCluster).toBe('android-main');
+  } finally {
+    store.dispose();
+  }
 });

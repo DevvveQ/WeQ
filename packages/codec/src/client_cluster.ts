@@ -30,7 +30,7 @@ export interface LiveWireClientClusterHint {
 export interface Merged40801Fields {
   /** 合并全部重复 outer tag 40801 分项后的内层字段集合（含 0 / false 显式写入的键）。 */
   tags: Set<number>;
-  /** 各分项出现的 41502 取值（如 0=装扮与设备，2=群名牌，22=机器人扩展）。 */
+  /** 各分项出现的 41502 取值（如 0=装扮与会员，2=群名牌，22=机器人扩展）。 */
   protoVersions: Set<number>;
   /** 命中 52346.29101 时的机器人类型（1=第三方机器人，2=小Q）。 */
   botType?: number;
@@ -47,10 +47,6 @@ const WEQBOT_CLUSTER_A_NOTE =
 const ORIGIN_LABEL = '根据本地消息特征推断';
 /** 不含 41532：私聊与群聊实测均存在不含 41519..41525（或不含 41521）但含 41532 的非 Android 样本。 */
 const ANDROID_C2C_STRICT_TAGS = [41519, 41520, 41521, 41522, 41523, 41524, 41525] as const;
-const GROUP_DEVICE_HINT_TAGS = [
-  41519, 41520, 41522, 41523, 41524, 41525, 41531, 41533, 41535,
-] as const;
-const GROUP_MEDIA_DESKTOP_TAGS = [41528, 41531] as const;
 const LIVE_ELEM_KEY_TO_TAG: Readonly<Record<string, number>> = {
   text: 1,
   face: 2,
@@ -72,7 +68,7 @@ const LIVE_ELEM_KEY_TO_TAG: Readonly<Record<string, number>> = {
 };
 const LIVE_PLAIN_TEXT_ALLOWED_KEYS = new Set(['text', 'bubble', 'generalFlags']);
 
-type OfflineMatchMode = 'full' | 'partial' | 'c2c-voice' | 'group-voice';
+type OfflineMatchMode = 'full' | 'partial' | 'c2c-voice';
 
 interface OfflineMessageTypeRule {
   mode: OfflineMatchMode;
@@ -91,7 +87,7 @@ function classifyOfflineMessageType(
     return { mode: scope === 'group' ? 'full' : 'partial', label: '图文混排' };
   }
   if (msgType === 6 && subType === 0) {
-    return { mode: scope === 'c2c' ? 'c2c-voice' : 'group-voice', label: '语音' };
+    return { mode: scope === 'c2c' ? 'c2c-voice' : 'partial', label: '语音' };
   }
   if (msgType === 2 && subType === 2) return { mode: 'partial', label: '图片' };
   if (msgType === 2 && subType === 4096) return { mode: 'partial', label: '表情包' };
@@ -191,7 +187,7 @@ function parseBotInfo(bytes: Uint8Array): number | undefined {
 /**
  * 解析并合并 `40801` 列中全部重复出现的 outer tag `40801` 分项。
  *
- * `group_msg_table` 常见第 1 项为群名牌/等级元数据（`41502=2`）、第 2 项才是装扮与设备标记
+ * `group_msg_table` 常见第 1 项为群名牌/等级元数据（`41502=2`）、第 2 项为装扮与会员属性
  * （`41502=0`），机器人消息另带 `41502=22, 52346={29101=1}` 分项；不能在首项命中后中断。
  */
 export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
@@ -264,9 +260,8 @@ export function parse40801MergedFields(bytes: Uint8Array): Merged40801Fields {
  * - 私聊（`c2c`）：A 需同时含 `41511, 41512` 与 `41519..41525`（不含单独 `41532`）；
  *   `2/1`、`9/33`、`2/17` 可区分三簇，`6/0` 语音的 B 缺 `41512`（可同时缺 `41511`）；
  *   `2/2` 图片、`2/4096` 表情包、`2/16` 表情、`2/3` 图文仅在保留 `41511+41512` 时判 C，缺 `41512` 返回 `null`；
- * - 群聊（`group`）：合并全部重复 `40801` 分项后，A 需同时含 `41511, 41512, 41521, 41532`
- *   （规避单独 `41532` 或特定气泡下 iOS 写 `41521=1` 无 `41532`）；`2/1`、`9/33`、`2/17`、`2/3` 区分三簇，
- *   `6/0` 语音暂只判 A/C，`2/2`、`2/4096`、`2/16` 仅在缺 `41511, 41512, 41521` 且含 `41528` 或 `41531` 时判 B；
+ * - 群聊只保留同时含 41511、41512、41521、41532 的 Android 参考特征。
+ *   仅靠气泡字段的出现或缺失会把同一构建分别判成苹果和桌面，挂件和字体也不能消除重叠。
  * - 合并转发（`8/0`）与 `11/0` 返回 `null`。
  */
 export function inferOfflineClientClusterFromBlob(
@@ -277,7 +272,7 @@ export function inferOfflineClientClusterFromBlob(
   sendType: number | null,
 ): OfflineClientClusterHint | null {
   if (!blob || blob.byteLength === 0) return null;
-  const { tags, protoVersions, botType, entryCount } = parse40801MergedFields(blob);
+  const { tags, botType, entryCount } = parse40801MergedFields(blob);
   if (entryCount === 0) return null;
 
   if (botType === 1 || botType === 2) {
@@ -341,7 +336,7 @@ export function inferOfflineClientClusterFromBlob(
         shortLabel: '桌面端',
         label: '桌面端特征',
         originLabel: ORIGIN_LABEL,
-        basis: '仅含 41511，缺 41512 与移动端扩展键',
+        basis: '仅含 41511，缺 41512 与会员、铭牌字段',
         note: baseNote,
         scope,
         sampleLabel,
@@ -353,7 +348,9 @@ export function inferOfflineClientClusterFromBlob(
         shortLabel: '桌面端',
         label: '桌面端特征',
         originLabel: ORIGIN_LABEL,
-        basis: has41511 ? '含 41511，缺 41512 与移动端扩展键' : '缺 41511, 41512 与移动端扩展键',
+        basis: has41511
+          ? '含 41511，缺 41512 与会员、铭牌字段'
+          : '缺 41511, 41512 与会员、铭牌字段',
         note: baseNote,
         scope,
         sampleLabel,
@@ -374,49 +371,6 @@ export function inferOfflineClientClusterFromBlob(
       sampleLabel,
     };
   }
-  if (has41511 && has41512) {
-    return {
-      kind: 'ios-ipad',
-      shortLabel: 'iOS / iPad',
-      label: 'iOS / iPad 特征',
-      originLabel: ORIGIN_LABEL,
-      basis: '合并分项含 41511, 41512，未同时含 41521 与 41532',
-      note: baseNote,
-      scope,
-      sampleLabel,
-    };
-  }
-  if (typeRule.mode === 'group-voice') return null;
-  if (typeRule.mode === 'partial') {
-    const presentMediaDesktop = GROUP_MEDIA_DESKTOP_TAGS.filter((tag) => tags.has(tag));
-    if (!has41511 && !has41512 && !has41521 && presentMediaDesktop.length > 0) {
-      return {
-        kind: 'desktop',
-        shortLabel: '桌面端',
-        label: '桌面端特征',
-        originLabel: ORIGIN_LABEL,
-        basis: `合并分项缺 41511, 41512, 41521 且含 ${presentMediaDesktop.join(', ')}`,
-        note: baseNote,
-        scope,
-        sampleLabel,
-      };
-    }
-    return null;
-  }
-  const hasGroupDeviceEntry =
-    protoVersions.has(0) || GROUP_DEVICE_HINT_TAGS.some((tag) => tags.has(tag));
-  if (!has41511 && !has41512 && !has41521 && hasGroupDeviceEntry) {
-    return {
-      kind: 'desktop',
-      shortLabel: '桌面端',
-      label: '桌面端特征',
-      originLabel: ORIGIN_LABEL,
-      basis: '合并分项缺 41511, 41512, 41521',
-      note: baseNote,
-      scope,
-      sampleLabel,
-    };
-  }
   return null;
 }
 
@@ -424,7 +378,7 @@ export function inferOfflineClientClusterFromBlob(
  * 从实时 `MsgPush` 的 `richText.elems` 提取元素顺序并用 `generalFlags(37)` 推断参考端簇。
  *
  * 依据 2026-12-22 私聊 `msgType=166` 实测（含 `commonElem(53)` 保留 `41/55`）：
- * - 簇 A（Android）：`generalFlags.19` 含 `41` 或 `55`（群聊仅采信 `41/55`，避开服务端对桌面端回填的 `51/52/54/56/71/72`）；
+ * - 簇 A（Android）：`generalFlags.19` 同时含 `41` 和 `55`。单项在 iOS 也会出现，不能按 Android 或其他平台回落；
  * - 簇 C（iOS / iPad，私聊）：缺 `41/55/51/52/54/56/71/72` 且含 `16` 与 `19.96`；
  * - 簇 B（桌面端，私聊）：缺 `41/55/51/52/54/56/71/72`、`16` 与 `19.96`，含 `19` 且元素为纯文本（或 `text(1)` 在 `generalFlags(37)` 之前）。
  */
@@ -462,12 +416,12 @@ export function inferLiveClientClusterFromElems(
       : null;
   const has41 = hasDefinedField(font, 'flag41');
   const has55 = hasDefinedField(font, 'flag55');
-  if (has41 || has55) {
-    const present = [has41 ? '41' : '', has55 ? '55' : ''].filter(Boolean).join(', ');
+  if (has41 !== has55) return { cluster: null, elemTags, basis: null };
+  if (has41 && has55) {
     return {
       cluster: 'android-main',
       elemTags,
-      basis: `generalFlags.19 含 ${present}`,
+      basis: 'generalFlags.19 含 41, 55',
     };
   }
   if (scope !== 'c2c') return { cluster: null, elemTags, basis: null };
