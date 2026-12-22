@@ -238,6 +238,7 @@ html[data-weq-layout='single']
 
 html[data-weq-layout='single']
   .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only)) {
+  position: relative;
   display: inline-flex;
   /* DOM 顺序为 [action, provenance]；对方消息视觉上保持 [provenance, action] 紧贴气泡。 */
   flex-direction: row-reverse;
@@ -258,13 +259,15 @@ html[data-weq-layout='single']
 html[data-weq-layout='single']
   .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only))
   > :is(.weq-message-repeat, .weq-message-sending) {
-  position: static;
+  position: relative;
+  inset: auto;
   transform: none;
 }
 
 html[data-weq-layout='single']
   .weq-message-side:has(> .weq-message-provenance.is-side:not(.is-hover-only))
   > .weq-message-provenance.is-side {
+  position: static;
   flex: 0 1 auto;
   flex-direction: column;
   flex-wrap: nowrap;
@@ -308,6 +311,16 @@ html[data-weq-layout='single']
   .weq-message-side[data-side-meta-layout='below']
   > .weq-message-provenance.is-side {
   max-width: 100%;
+}
+
+html[data-weq-layout='single']
+  .weq-message-side[data-side-meta-layout='below']
+  > .weq-message-provenance.is-side:not(.is-hover-only)
+  > .weq-meta-hover-group {
+  inset-block-start: 100%;
+  inset-block-end: auto;
+  padding-block-start: 4px;
+  padding-block-end: 0;
 }
 
 @media (min-width: 521px) {
@@ -356,9 +369,11 @@ html[data-weq-layout='single']
   }
 
   html:not([data-weq-layout='single'])
+    .message-line
     .weq-message-side
     > :is(.weq-message-repeat, .weq-message-sending) {
-    position: static;
+    position: relative;
+    inset: auto;
     transform: none;
   }
 
@@ -424,10 +439,10 @@ html[data-weq-layout='single']
   padding-inline-end: var(--weq-msg-meta-side-gap);
 }
 
-/* 窄屏或单栏有鼠标悬停时，纯悬停信息浮于 +1／发送圈正上方，避免超出视口右/左边缘裁切。 */
+/* 窄屏或单栏有鼠标悬停时，纯悬停信息浮于气泡与 +1／发送圈上方，避免遮挡内容或超出视口边缘。 */
 .weq-message-side:has(> :is(.weq-message-repeat, .weq-message-sending))
 > .weq-message-provenance.is-side.is-hover-only {
-  inset-block-end: calc(50% + 14px);
+  inset-block-end: max(100%, 50% + 14px);
   inset-inline-start: auto;
   inset-inline-end: -36px;
   padding: 0 0 4px;

@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, Monitor } from 'lucide-react';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const { chromium } = await import(process.env.WEQ_PLAYWRIGHT_IMPORT ?? 'playwright');
@@ -22,6 +22,23 @@ const output = process.env.WEQ_REPEAT_ARTIFACTS;
 const spinner = renderToStaticMarkup(
   createElement(LoaderCircle, { size: 16, 'aria-hidden': true }),
 );
+const hostSpinner =
+  renderToStaticMarkup(
+    createElement(LoaderCircle, {
+      className: 'weq-message-send-spinner',
+      size: 22,
+      'aria-hidden': true,
+    }),
+  ) +
+  renderToStaticMarkup(
+    createElement(Monitor, {
+      className: 'weq-message-send-host',
+      size: 10,
+      'aria-hidden': true,
+    }),
+  );
+const deviceIcon =
+  '<span class="weq-message-device-icon" role="img" aria-label="Windows QQ"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" aria-hidden="true"><rect x="3.5" y="3.5" width="6.7" height="6.7" rx="1"/><rect x="13.8" y="3.5" width="6.7" height="6.7" rx="1"/><rect x="3.5" y="13.8" width="6.7" height="6.7" rx="1"/><rect x="13.8" y="13.8" width="6.7" height="6.7" rx="1"/></svg></span>';
 if (output) await mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
@@ -38,8 +55,9 @@ try {
         await page.setContent('<!doctype html><meta charset="utf-8">');
         await page.addStyleTag({ content: css });
         await page.evaluate(
-          ({ theme, spinner }) => {
+          ({ theme, spinner, hostSpinner, deviceIcon, single }) => {
             document.documentElement.dataset.theme = theme;
+            if (single) document.documentElement.dataset.weqLayout = 'single';
             document.body.style.cssText = `
             margin:24px;font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif;
             background:${theme === 'dark' ? '#1e1d24' : '#f7f7f7'};
@@ -71,9 +89,11 @@ try {
               const action =
                 control === 'sending'
                   ? `<span class="weq-message-sending" role="status" aria-label="发送中">${spinner}</span>`
-                  : control === 'repeat'
-                    ? '<button type="button" class="weq-message-repeat">+1</button>'
-                    : '';
+                  : control === 'sending-host'
+                    ? `<span class="weq-message-sending is-to-host" role="status" aria-label="正在传给电脑">${hostSpinner}</span>`
+                    : control === 'repeat'
+                      ? '<button type="button" class="weq-message-repeat">+1</button>'
+                      : '';
               line.innerHTML = `
                 <div class="message-bubble">
                   ${heading ? `<div class="weq-message-heading"><span class="message-name"></span></div>` : ''}
@@ -150,8 +170,53 @@ try {
               alwaysMeta: '<time>03:34:58</time>',
               hoverMeta: '<span class="weq-message-seq">seq 811</span>',
             });
+            // 传给电脑阶段的小电脑图标必须居于发送圈内，不与设备标、时间、悬停信息或正文重合
+            addCase({
+              id: 'host-bare-mine',
+              side: 'mine',
+              control: 'sending-host',
+              text: '测试',
+            });
+            addCase({
+              id: 'host-dev-time-mine',
+              side: 'mine',
+              control: 'sending-host',
+              text: '测试',
+              alwaysMeta: `${deviceIcon}<time>21:11:24</time>`,
+              hoverMeta: '<span class="weq-message-seq">seq 1234</span>',
+            });
+            addCase({
+              id: 'host-dev-hover-mine',
+              side: 'mine',
+              control: 'sending-host',
+              text: '测试',
+              alwaysMeta: deviceIcon,
+              hoverMeta:
+                '<span class="weq-message-roaming">漫游</span><span class="weq-message-seq">seq 1234</span>',
+            });
+            addCase({
+              id: 'host-hover-only-mine',
+              side: 'mine',
+              control: 'sending-host',
+              text: '测试',
+              hoverMeta: `${deviceIcon}<time>21:11:24</time>`,
+            });
+            if (single) {
+              addCase({
+                id: 'host-long-below-mine',
+                side: 'mine',
+                control: 'sending-host',
+                text: '这是一条较长的发送中消息，用来确认传给电脑时小电脑图标和悬停信息都不会盖住正文。',
+                alwaysMeta: `${deviceIcon}<time>21:11:24</time>`,
+                hoverMeta: '<span class="weq-message-seq">seq 1234</span>',
+              });
+              const belowSide = document.querySelector(
+                '[data-case="host-long-below-mine"] .weq-message-side',
+              );
+              belowSide?.setAttribute('data-side-meta-layout', 'below');
+            }
           },
-          { theme, spinner },
+          { theme, spinner, hostSpinner, deviceIcon, single: width === 390 },
         );
         const bareMetrics = await page
           .locator('.message-line[data-case^="bare-"]')
@@ -176,6 +241,106 @@ try {
           assert.ok(Math.abs(metric.dy) < 0.2, JSON.stringify({ width, theme, ...metric }));
           assert.ok(metric.gap >= 0, JSON.stringify(metric));
           assert.ok(metric.left >= 0 && metric.right <= width, JSON.stringify(metric));
+        }
+
+        const hostIds = [
+          'host-bare-mine',
+          'host-dev-time-mine',
+          'host-dev-hover-mine',
+          'host-hover-only-mine',
+          ...(width === 390 ? ['host-long-below-mine'] : []),
+        ];
+        for (const hostId of hostIds) {
+          const line = page.locator(`.message-line[data-case="${hostId}"]`);
+          await line.scrollIntoViewIfNeeded();
+          await line.hover();
+          const check = await line.evaluate((el) => {
+            const rectOf = (sel) => {
+              const node = el.querySelector(sel);
+              if (!node) return null;
+              const style = getComputedStyle(node);
+              if (
+                style.display === 'none' ||
+                style.visibility === 'hidden' ||
+                Number(style.opacity) === 0
+              ) {
+                return null;
+              }
+              return node.getBoundingClientRect();
+            };
+            const overlaps = (a, b) =>
+              Boolean(
+                a &&
+                  b &&
+                  a.left < b.right - 0.5 &&
+                  a.right > b.left + 0.5 &&
+                  a.top < b.bottom - 0.5 &&
+                  a.bottom > b.top + 0.5,
+              );
+            const sending = rectOf('.weq-message-sending');
+            const spin = rectOf('.weq-message-send-spinner');
+            const host = rectOf('.weq-message-send-host');
+            const content = rectOf('.message-content');
+            const dev = rectOf('.weq-message-device-icon');
+            const time = rectOf('time');
+            const prov = rectOf('.weq-message-provenance:not(.is-hover-only)');
+            const hoverGroup = rectOf('.weq-meta-hover-group');
+            const sideGap =
+              sending &&
+              prov &&
+              !el.querySelector('.weq-message-side[data-side-meta-layout="below"]')
+                ? prov.left - sending.right
+                : 6;
+            return {
+              dx:
+                host && spin
+                  ? Math.abs((host.left + host.right) / 2 - (spin.left + spin.right) / 2)
+                  : Infinity,
+              dy:
+                host && spin
+                  ? Math.abs((host.top + host.bottom) / 2 - (spin.top + spin.bottom) / 2)
+                  : Infinity,
+              sideGap,
+              hostOverlapDev: overlaps(host, dev),
+              hostOverlapTime: overlaps(host, time),
+              hostOverlapContent: overlaps(host, content),
+              hoverOverlapSending: overlaps(hoverGroup, sending),
+              hoverOverlapContent: overlaps(hoverGroup, content),
+            };
+          });
+          assert.ok(
+            check.dx < 0.5 && check.dy < 0.5,
+            JSON.stringify({ width, theme, hostId, ...check }),
+          );
+          assert.ok(
+            check.sideGap >= 4 && check.sideGap <= 10,
+            JSON.stringify({ width, theme, hostId, ...check }),
+          );
+          assert.equal(
+            check.hostOverlapDev,
+            false,
+            JSON.stringify({ width, theme, hostId, ...check }),
+          );
+          assert.equal(
+            check.hostOverlapTime,
+            false,
+            JSON.stringify({ width, theme, hostId, ...check }),
+          );
+          assert.equal(
+            check.hostOverlapContent,
+            false,
+            JSON.stringify({ width, theme, hostId, ...check }),
+          );
+          assert.equal(
+            check.hoverOverlapSending,
+            false,
+            JSON.stringify({ width, theme, hostId, ...check }),
+          );
+          assert.equal(
+            check.hoverOverlapContent,
+            false,
+            JSON.stringify({ width, theme, hostId, ...check }),
+          );
         }
 
         if (width >= 521) {
@@ -283,7 +448,7 @@ try {
         assert.ok(
           transitions.every((row) => Object.values(row).every((value) => Math.abs(value) < 0.2)),
         );
-        cases += bareMetrics.length + (width >= 521 ? 2 : 0);
+        cases += bareMetrics.length + hostIds.length + (width >= 521 ? 2 : 0);
       } finally {
         await page.close();
       }
