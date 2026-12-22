@@ -4,17 +4,20 @@ import { deflateRawSync } from 'node:zlib';
 import { extractDesktopBuildFromBuffer } from './extract-qq-desktop-build.mjs';
 import {
   fetchOfficialAndroid,
+  fetchTelegramGrayAndroids,
   findUnmatchedIosReleases,
   importNapcat,
   importOfficialAndroid,
   importQqDecoder,
   importQqntPatcher,
   importShirobotPresets,
+  importSupplementAndroidDir,
   importSupplementAndroidGray,
   importSupplementDesktop,
   importSupportedDesktop,
   importWeqAnchors,
   mergeIosAppStoreWatch,
+  parseAppidIni,
   parseIosAppStoreLookup,
   parseJni,
   parseJniZip,
@@ -102,16 +105,159 @@ test('官方 Android 用 ZIP 范围读取真实 PID / PID_PAD，缺 accept-range
   );
 });
 
-test('Telegram 公开更新页解析官方 Android 与桌面直链', () => {
+test('Telegram 公开更新页解析官方 Android、灰度候选与桌面直链', () => {
   const html = `
-    <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.3.95.44050_aaa.apk">old</a>
-    <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.0.44475_bbb.apk?foo=1&amp;bar=2">new</a>
-    <a href="https://qqdl.gtimg.cn/qqfile/QQNT/9.9.38/beta/4bf75e37/QQ9.9.38.55723_x64.exe">win</a>
+    <div data-post="qq_updatelog/740">
+      <span>#Beta 9.5.1.44500 灰度测试</span>
+      <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.1.44500_ccc.apk">gray</a>
+    </div>
+    <div data-post="qq_updatelog/741">
+      <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.3.95.44050_aaa.apk">old</a>
+      <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.0.44475_bbb.apk?foo=1&amp;bar=2">new</a>
+      <a href="https://qqdl.gtimg.cn/qqfile/QQNT/9.9.38/beta/4bf75e37/QQ9.9.38.55723_x64.exe">win</a>
+    </div>
   `;
   const parsed = parseTelegramUpdates(html);
-  assert.equal(parsed.android[0].version, '9.5.0.44475');
-  assert.equal(parsed.android[0].url.includes('&bar=2'), true);
+  assert.equal(parsed.android[0].version, '9.5.1.44500');
+  assert.equal(parsed.android[1].version, '9.5.0.44475');
+  assert.equal(parsed.android[1].url.includes('&bar=2'), true);
+  assert.deepEqual(parsed.androidGray, [
+    {
+      url: 'https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.1.44500_ccc.apk',
+      version: '9.5.1.44500',
+    },
+  ]);
   assert.equal(parsed.desktop[0].ext, 'exe');
+});
+
+function fixtureWithAppid(channel = 'GrayOne') {
+  const jniName = Buffer.from('assets/jni.ini');
+  const jniContent = Buffer.from('JNI=258\nPID=537500000\nPID_PAD=537500011\n');
+  const appidName = Buffer.from('assets/appid.ini');
+  const appidContent = Buffer.from(
+    `{"appId":"537500000","channel":"${channel}"}{"appId":"537500011","channel":"${channel}"}`,
+  );
+  const files = [
+    { name: jniName, content: jniContent },
+    { name: appidName, content: appidContent },
+  ];
+  const locals = [];
+  const cds = [];
+  let offset = 0;
+  for (const file of files) {
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(file.name.length, 26);
+    locals.push(local, file.name, file.content);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt32LE(file.content.length, 20);
+    cd.writeUInt32LE(file.content.length, 24);
+    cd.writeUInt16LE(file.name.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    cds.push(cd, file.name);
+    offset += local.length + file.name.length + file.content.length;
+  }
+  const cdBuf = Buffer.concat(cds);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cdBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, end]);
+}
+
+test('Android 灰度包须由包内 assets/appid.ini 确认为 Gray* 才入表', async () => {
+  assert.deepEqual(
+    parseAppidIni(
+      Buffer.from('{"appId":"1","channel":"GuanWang"}{"appId":"2","channel":"GuanWang"}'),
+    ),
+    ['GuanWang'],
+  );
+  const html = `
+    <div data-post="qq_updatelog/800">
+      <span>灰度测试 9.5.1.44500</span>
+      <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.1.44500_gray.apk">gray</a>
+    </div>
+    <div data-post="qq_updatelog/801">
+      <span>更新说明提及灰度 9.5.2.44600</span>
+      <a href="https://downv6.qq.com/qqweb/QQ_1/android_apk/9.5.2.44600_rel.apk">rel</a>
+    </div>
+  `;
+  const grayApk = fixtureWithAppid('GrayOne');
+  const relApk = fixtureWithAppid('GuanWang');
+  const fetcher = async (url, options = {}) => {
+    if (url.includes('t.me/s/qq_updatelog')) return new Response(html);
+    const apk = url.includes('9.5.1.44500') ? grayApk : relApk;
+    if (options.method === 'HEAD')
+      return new Response(null, { headers: { 'content-length': String(apk.length) } });
+    const match = options.headers.Range.match(/bytes=(\d+)-(\d+)/);
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    return new Response(apk.subarray(start, end + 1), {
+      status: 206,
+      headers: { 'content-range': `bytes ${start}-${end}/${apk.length}` },
+    });
+  };
+  const results = await fetchTelegramGrayAndroids(fetcher, {});
+  assert.deepEqual(results, [
+    {
+      version: '9.5.1.44500',
+      ids: { phone: '537500000', pad: '537500011' },
+      channel: 'GrayOne',
+      beta: true,
+      source: 'telegram-qq-updatelog',
+    },
+  ]);
+  const imported = importOfficialAndroid(results[0], {}, results[0].source);
+  assert.equal(imported['537500000'].beta, true);
+  assert.deepEqual(imported['537500000'].channels, ['GrayOne']);
+});
+
+test('GuZhi223 android_phone/pad 导入不从 QUA 后缀猜渠道，Mips64 与版本折叠正常', () => {
+  let entries = importSupplementAndroidDir(
+    [
+      {
+        sub_app_id: 537393101,
+        sort_version_name: '9.3.65.41500',
+        qua: 'V1_AND_SQ_9.3.65_16240_YYB_D',
+      },
+      {
+        sub_app_id: 537413087,
+        sort_version_name: '9.5.0.44475',
+        manifest_channel: 'GuanWang',
+      },
+      {
+        sub_app_id: 537412625,
+        sort_version_name: '9.5.0.44370',
+        channel: 'gray',
+        manifest_channel: 'GrayOne',
+      },
+    ],
+    'phone',
+  );
+  entries = importSupplementAndroidDir(
+    [{ sub_app_id: 537393140, sort_version_name: '9.3.65.41500' }],
+    'pad',
+    entries,
+  );
+  assert.deepEqual(entries['537393101'].forms, ['phone']);
+  assert.deepEqual(entries['537393101'].channels, []);
+  assert.deepEqual(entries['537393140'].forms, ['pad']);
+  assert.deepEqual(entries['537413087'].channels, ['official']);
+  assert.equal(entries['537412625'].beta, true);
+  assert.deepEqual(entries['537412625'].channels, ['GrayOne']);
+
+  const sample = structuredClone(raw);
+  sample['537376500'] = [row('Linux', '3.2.31-51102', 'Mips64')];
+  sample['537999999'] = [
+    row('iOS', '9.5.0.123', 'Pad', { channel: 'AppStore' }),
+    row('iOS', '9.5.0', 'Pad'),
+  ];
+  const qqdEntries = importQqDecoder(sample);
+  assert.deepEqual(qqdEntries['537376500'].architectures, ['mips64el']);
+  assert.deepEqual(qqdEntries['537999999'].versions, ['9.5.0.123']);
 });
 
 test('公开表合并复用 ID 的多构建，区分 TIM/架构纠偏及渠道', () => {

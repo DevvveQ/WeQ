@@ -29,6 +29,8 @@ jobs:
         run: node --test scripts/refresh-qq-client-builds.test.mjs
       - name: Refresh public data and official Android manifest IDs
         id: refresh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/refresh-qq-client-builds.mjs --write
       - name: Commit and publish on dev
         if: steps.refresh.outputs.changed == 'true'

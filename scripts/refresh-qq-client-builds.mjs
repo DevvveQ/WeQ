@@ -24,15 +24,15 @@ export const IOS_APP_STORE_LOOKUP_URL = 'https://itunes.apple.com/lookup?id=4449
 const IOS_APP_STORE_TRACK_ID = 444934666;
 const PUBLIC_DATA =
   'https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/qq_subid_map.json';
-const SUPPLEMENT_DESKTOP =
-  'https://raw.githubusercontent.com/GuZhi223/qq-subid-supplement/main/desktop/index.json';
-const SUPPLEMENT_ANDROID_GRAY =
-  'https://raw.githubusercontent.com/GuZhi223/qq-subid-supplement/main/android_gray/index.json';
+const GUZHI_REPO_BASE = 'https://raw.githubusercontent.com/GuZhi223/qq-subid-supplement/main';
+const SUPPLEMENT_DESKTOP = `${GUZHI_REPO_BASE}/desktop/index.json`;
+const SUPPLEMENT_ANDROID_GRAY = `${GUZHI_REPO_BASE}/android_gray/index.json`;
 const QQNT_PATCHER =
   'https://raw.githubusercontent.com/CattaFish/QQNT-Patcher/main/assets/subid.json';
-const SHIROBOT_PRESET_BASE =
-  'https://raw.githubusercontent.com/ShirokaProject/ShiroBot.LagrangeAdapter/main/src/Configuration/Presets';
-const SHIROBOT_PRESET_FILES = [
+const SHIROBOT_REPO = 'ShirokaProject/ShiroBot.LagrangeAdapter';
+const SHIROBOT_PRESET_DIR = 'src/Configuration/Presets';
+const SHIROBOT_PRESET_BASE = `https://raw.githubusercontent.com/${SHIROBOT_REPO}/main/${SHIROBOT_PRESET_DIR}`;
+const SHIROBOT_FALLBACK_PRESET_FILES = [
   'harmony-9.2.71.json',
   'ipad-9.3.86.json',
   'mac-7.0.3-54395.json',
@@ -54,8 +54,7 @@ const SOURCES = {
   'official-android':
     'https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/mobileConfig.json',
   'official-desktop': SUPPORTED_DESKTOP_URL,
-  'qq-subid-supplement':
-    'https://github.com/GuZhi223/qq-subid-supplement/blob/main/desktop/index.json',
+  'qq-subid-supplement': 'https://github.com/GuZhi223/qq-subid-supplement',
   'qqnt-patcher': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
   'qqnt-patcher-android': 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
   'shirobot-presets':
@@ -231,6 +230,32 @@ export function importSupplementDesktop(raw, previous = {}) {
   return entries;
 }
 
+export function importSupplementAndroidDir(records, form, previous = {}) {
+  if (!Array.isArray(records)) throw new Error(`GuZhi223 android_${form} 记录列表无效`);
+  if (form !== 'phone' && form !== 'pad') throw new Error(`无效的 Android 形态：${form}`);
+  const entries = structuredClone(previous);
+  for (const row of records) {
+    const key = normalizeQqClientId(row?.sub_app_id ?? row?.app_id);
+    const version = row?.sort_version_name;
+    if (!key || !version) continue;
+    const manifestChannel =
+      typeof row?.manifest_channel === 'string' && row.manifest_channel.trim()
+        ? row.manifest_channel.trim()
+        : undefined;
+    // 未由包内 manifest 明确标注时不从 QUA 后缀反推商店渠道名。
+    const channel = manifestChannel === 'GuanWang' ? 'official' : manifestChannel;
+    const beta =
+      row?.channel === 'gray' || (manifestChannel ? /^Gray/i.test(manifestChannel) : false);
+    add(entries, key, 'android', version, {
+      form,
+      channel,
+      beta,
+      source: 'qq-subid-supplement',
+    });
+  }
+  return entries;
+}
+
 export function importSupplementAndroidGray(raw, previous = {}) {
   const list = raw?.entries;
   if (!Array.isArray(list)) throw new Error('GuZhi223 android_gray 索引格式无效');
@@ -360,6 +385,7 @@ export function importOfficialAndroid(anchors, previous = {}, source = 'official
     add(entries, value, 'android', anchors.version, {
       form,
       channel: anchors.channel ?? 'official',
+      beta: Boolean(anchors.beta),
       source,
     });
   }
@@ -467,7 +493,38 @@ function eocd(data) {
   throw new Error('APK 中没有有效的 ZIP 中央目录尾部');
 }
 
-export function parseJniZip(data, version) {
+function githubApiHeaders() {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  return {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'WeQ-builds-watch/1.0 (+https://github.com/DevvveQ/WeQ)',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export async function listGithubDirJsonFiles(owner, repo, dir, fetchImpl = fetch) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/${dir}`;
+  const items = await fetchJson(url, fetchImpl, { headers: githubApiHeaders() });
+  if (!Array.isArray(items)) throw new Error(`${url}: 目录列表格式无效`);
+  return items
+    .filter(
+      (item) =>
+        item?.type === 'file' && typeof item.name === 'string' && item.name.endsWith('.json'),
+    )
+    .map((item) => item.name)
+    .sort();
+}
+
+async function fetchJsonBatched(urls, fetchImpl = fetch, batchSize = 6) {
+  const results = [];
+  for (let i = 0; i < urls.length; i += batchSize) {
+    const chunk = urls.slice(i, i + batchSize);
+    results.push(...(await Promise.all(chunk.map((url) => fetchJson(url, fetchImpl)))));
+  }
+  return results;
+}
+
+function findZipEntry(data, targetName) {
   const tail = eocd(data);
   const count = data.readUInt16LE(tail + 10),
     size = data.readUInt32LE(tail + 12),
@@ -484,14 +541,30 @@ export function parseJniZip(data, version) {
       extra = cd.readUInt16LE(at + 30),
       comment = cd.readUInt16LE(at + 32);
     const name = cd.subarray(at + 46, at + 46 + nameLen).toString();
-    if (name === 'assets/jni.ini') {
+    if (name === targetName) {
       const value = cd.readUInt32LE(at + 42);
-      if (method !== 0 && method !== 8) throw new Error('APK jni.ini 使用未支持的 ZIP 压缩方式');
-      return { offset: value, size: cd.readUInt32LE(at + 20), method, version };
+      if (method !== 0 && method !== 8)
+        throw new Error(`APK ${targetName} 使用未支持的 ZIP 压缩方式`);
+      return { offset: value, size: cd.readUInt32LE(at + 20), method };
     }
     at += 46 + nameLen + extra + comment;
   }
-  throw new Error('APK 中央目录没有 assets/jni.ini');
+  return null;
+}
+
+export function parseJniZip(data, version) {
+  const entry = findZipEntry(data, 'assets/jni.ini');
+  if (!entry) throw new Error('APK 中央目录没有 assets/jni.ini');
+  return { ...entry, version };
+}
+
+export function parseAppidIni(data) {
+  const text = data.toString('utf8');
+  const channels = [];
+  for (const match of text.matchAll(/"channel"\s*:\s*"([^"]+)"/g)) {
+    if (match[1]) channels.push(match[1]);
+  }
+  return uniqueSorted(channels);
 }
 
 export function parseJni(data, version) {
@@ -514,7 +587,28 @@ async function ranged(fetchImpl, url, start, end, headers = {}) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-async function getAndroid(url, version, fetchImpl, headers = {}) {
+async function readZipEntryBytes(fetchImpl, targetUrl, headers, entry, expectedName, maxSize) {
+  const header = await ranged(fetchImpl, targetUrl, entry.offset, entry.offset + 29, headers);
+  if (header.readUInt32LE(0) !== 0x04034b50)
+    throw new Error(`APK ${expectedName} 的本地 ZIP 头无效`);
+  const nameLen = header.readUInt16LE(26),
+    extraLen = header.readUInt16LE(28),
+    start = 30 + nameLen + extraLen;
+  if (entry.size > maxSize || start > 4096) throw new Error(`APK ${expectedName} 超出大小限制`);
+  const local = await ranged(
+    fetchImpl,
+    targetUrl,
+    entry.offset + 30,
+    entry.offset + start + entry.size - 1,
+    headers,
+  );
+  if (local.subarray(0, nameLen).toString() !== expectedName)
+    throw new Error(`APK ${expectedName} 路径不符`);
+  const data = local.subarray(nameLen + extraLen);
+  return entry.method === 8 ? inflateRawSync(data) : data;
+}
+
+async function getAndroid(url, version, fetchImpl, headers = {}, options = {}) {
   const head = await fetchImpl(url, {
     method: 'HEAD',
     redirect: 'follow',
@@ -538,27 +632,35 @@ async function getAndroid(url, version, fetchImpl, headers = {}) {
   tail.copy(synthetic, cdSize, end, end + 22);
   synthetic.writeUInt32LE(0, cdSize + 16);
   const entry = parseJniZip(synthetic, version);
-  const header = await ranged(fetchImpl, targetUrl, entry.offset, entry.offset + 29, headers);
-  if (header.readUInt32LE(0) !== 0x04034b50) throw new Error('APK jni.ini 的本地 ZIP 头无效');
-  const nameLen = header.readUInt16LE(26),
-    extraLen = header.readUInt16LE(28),
-    start = 30 + nameLen + extraLen;
-  if (entry.size > 1024 || start > 4096) throw new Error('APK jni.ini 超出大小限制');
-  const local = await ranged(
+  const jniBytes = await readZipEntryBytes(
     fetchImpl,
     targetUrl,
-    entry.offset + 30,
-    entry.offset + start + entry.size - 1,
     headers,
+    entry,
+    'assets/jni.ini',
+    1024,
   );
-  if (local.subarray(0, nameLen).toString() !== 'assets/jni.ini')
-    throw new Error('APK jni.ini 路径不符');
-  const data = local.subarray(nameLen + extraLen);
-  return parseJni(entry.method === 8 ? inflateRawSync(data) : data, version);
+  const parsed = parseJni(jniBytes, version);
+  if (!options.readChannel) return parsed;
+  const appidEntry = findZipEntry(synthetic, 'assets/appid.ini');
+  if (!appidEntry) return parsed;
+  const appidBytes = await readZipEntryBytes(
+    fetchImpl,
+    targetUrl,
+    headers,
+    appidEntry,
+    'assets/appid.ini',
+    4096,
+  );
+  const channels = parseAppidIni(appidBytes);
+  return {
+    ...parsed,
+    ...(channels.length === 1 ? { manifestChannel: channels[0] } : {}),
+  };
 }
 
 export function parseTelegramUpdates(html) {
-  if (typeof html !== 'string' || !html) return { android: [], desktop: [] };
+  if (typeof html !== 'string' || !html) return { android: [], androidGray: [], desktop: [] };
   const links = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((m) =>
     m[1].replaceAll('&amp;', '&'),
   );
@@ -574,8 +676,72 @@ export function parseTelegramUpdates(html) {
     );
     if (d) desktop.push({ url, ext: d[1] });
   }
+  const androidGray = [];
+  const seenGray = new Set();
+  for (const block of html.split(/data-post="qq_updatelog\/\d+"/).slice(1)) {
+    const text = block.replace(/<[^>]+>/g, ' ').replaceAll('&amp;', '&');
+    if (!/#Beta\b|灰度|测试版/i.test(text)) continue;
+    const blockLinks = [...block.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((m) =>
+      m[1].replaceAll('&amp;', '&'),
+    );
+    for (const url of new Set(blockLinks)) {
+      const m = url.match(
+        /^https:\/\/downv6\.qq\.com\/qqweb\/QQ_1\/android_apk\/(\d+\.\d+\.\d+\.\d+)_[^/?#]+\.apk$/,
+      );
+      if (!m || seenGray.has(url)) continue;
+      seenGray.add(url);
+      androidGray.push({ url, version: m[1] });
+    }
+  }
   android.sort((a, b) => compareQqClientVersions(b.version, a.version));
-  return { android, desktop };
+  androidGray.sort((a, b) => compareQqClientVersions(b.version, a.version));
+  return { android, androidGray, desktop };
+}
+
+export async function fetchTelegramGrayAndroids(fetchImpl = fetch, existingEntries = {}) {
+  const res = await fetchImpl(TELEGRAM_UPDATELOG_URL, { signal: AbortSignal.timeout(timeout) });
+  if (!res.ok) throw new Error(`${TELEGRAM_UPDATELOG_URL}: HTTP ${res.status}`);
+  const { androidGray } = parseTelegramUpdates(await res.text());
+  const knownVersions = new Set(
+    Object.values(existingEntries)
+      .filter(
+        (entry) =>
+          entry.platform === 'android' &&
+          (entry.beta ||
+            entry.sources?.includes('official-android') ||
+            entry.sources?.includes('telegram-qq-updatelog')),
+      )
+      .flatMap((entry) => entry.versions ?? []),
+  );
+  const candidates = androidGray.filter((item) => !knownVersions.has(item.version)).slice(0, 3);
+  const results = [];
+  for (const candidate of candidates) {
+    try {
+      const parsed = await getAndroid(
+        candidate.url,
+        candidate.version,
+        fetchImpl,
+        {},
+        {
+          readChannel: true,
+        },
+      );
+      // 公告文字仅作发现线索，必须由包内 assets/appid.ini 确认为 Gray* 渠道才记灰度。
+      if (!parsed.manifestChannel || !/^Gray/i.test(parsed.manifestChannel)) continue;
+      results.push({
+        version: parsed.version,
+        ids: parsed.ids,
+        channel: parsed.manifestChannel,
+        beta: true,
+        source: 'telegram-qq-updatelog',
+      });
+    } catch (error) {
+      console.warn(
+        `Android 灰度包 ${candidate.version} 核验跳过：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  return results;
 }
 
 export function parseIosAppStoreLookup(raw) {
@@ -852,14 +1018,49 @@ async function main() {
           importSupplementAndroidGray(await fetchJson(SUPPLEMENT_ANDROID_GRAY, fetch), entries),
       },
       {
+        name: 'GuZhi223 android_phone/pad',
+        run: async () => {
+          let nextEntries = entries;
+          for (const form of ['phone', 'pad']) {
+            const dir = `android_${form}`;
+            const files = await listGithubDirJsonFiles(
+              'GuZhi223',
+              'qq-subid-supplement',
+              dir,
+              fetch,
+            );
+            const records = await fetchJsonBatched(
+              files.map((file) => `${GUZHI_REPO_BASE}/${dir}/${file}`),
+              fetch,
+            );
+            nextEntries = importSupplementAndroidDir(records, form, nextEntries);
+          }
+          return nextEntries;
+        },
+      },
+      {
         name: 'QQNT-Patcher',
         run: async () => importQqntPatcher(await fetchJson(QQNT_PATCHER, fetch), entries),
       },
       {
         name: 'ShiroBot presets',
         run: async () => {
+          let files = SHIROBOT_FALLBACK_PRESET_FILES;
+          try {
+            const discovered = await listGithubDirJsonFiles(
+              SHIROBOT_REPO.split('/')[0],
+              SHIROBOT_REPO.split('/')[1],
+              SHIROBOT_PRESET_DIR,
+              fetch,
+            );
+            if (discovered.length) files = discovered;
+          } catch (error) {
+            console.warn(
+              `ShiroBot 预设目录枚举失败，回退内置列表：${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
           const fetched = await Promise.all(
-            SHIROBOT_PRESET_FILES.map(async (file) => ({
+            files.map(async (file) => ({
               ...(await fetchJson(`${SHIROBOT_PRESET_BASE}/${file}`, fetch)),
               _file: file,
             })),
@@ -899,6 +1100,15 @@ async function main() {
     } catch (error) {
       console.warn(
         `官方 Android 核验未更新：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      for (const grayAnchor of await fetchTelegramGrayAndroids(fetch, entries)) {
+        entries = importOfficialAndroid(grayAnchor, entries, grayAnchor.source);
+      }
+    } catch (error) {
+      console.warn(
+        `Android 灰度直连核验未更新：${error instanceof Error ? error.message : String(error)}`,
       );
     }
     if (!args.includes('--skip-stores')) {

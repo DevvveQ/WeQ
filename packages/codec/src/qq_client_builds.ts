@@ -4,8 +4,6 @@ import {
   compactQqClientVersions,
   isLegacyPatcherGuess,
   normalizeQqClientId,
-  parseQqDecoderBuilds as parseQqDecoderBuildsShared,
-  parseQqntPatcherBuilds as parseQqntPatcherBuildsShared,
   QQ_CLIENT_PLATFORMS,
   QQ_CLIENT_PRODUCTS,
   QQ_CLIENT_VERSION_PATTERN,
@@ -80,13 +78,9 @@ export type FetchQqClientBuildOptions = {
   totalTimeoutMs?: number;
 };
 
-/** 公开数据与安装包里的备份并存；只在用户实际使用设备辨识时按需刷新。 */
+/** 客户端只拉取 WeQ 汇总校验后的构建表；上游同步与冲突筛选统一在 CI 侧完成。 */
 export const QQ_CLIENT_BUILDS_URL =
   'https://raw.githubusercontent.com/DevvveQ/WeQ/dev/packages/codec/src/qq_client_builds.json';
-export const QQ_CLIENT_BUILDS_UPSTREAM_URL =
-  'https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/qq_subid_map.json';
-export const QQ_CLIENT_BUILDS_PATCHER_URL =
-  'https://raw.githubusercontent.com/CattaFish/QQNT-Patcher/main/assets/subid.json';
 const platforms = new Set<string>(QQ_CLIENT_PLATFORMS);
 const products = new Set<string>(QQ_CLIENT_PRODUCTS);
 
@@ -220,6 +214,8 @@ export function mergeQqClientBuildCatalog(
       sources: uniqueSorted([...current.sources, ...incoming.sources]),
     };
     if (current.product || incoming.product) merged.product = current.product ?? incoming.product;
+    const currentIsWeqVerified = current.sources.includes('weq');
+    const incomingIsWeqVerified = incoming.sources.includes('weq');
     for (const field of [
       'architectures',
       'forms',
@@ -227,6 +223,17 @@ export function mergeQqClientBuildCatalog(
       'packages',
       'releaseDates',
     ] as const) {
+      // 防止旧缓存或非 weq 来源向已核验锚点混入冲突架构/形态（如 537403760 残留 loongarch）。
+      if (
+        (field === 'architectures' || field === 'forms') &&
+        currentIsWeqVerified &&
+        !incomingIsWeqVerified &&
+        current[field]?.length &&
+        incoming[field]?.length &&
+        !incoming[field].some((value) => current[field]!.includes(value))
+      ) {
+        continue;
+      }
       const values = uniqueSorted([...(current[field] ?? []), ...(incoming[field] ?? [])]);
       if (values.length) merged[field] = values;
     }
@@ -242,15 +249,6 @@ export function mergeQqClientBuildCatalog(
     sources: { ...remote.sources, ...local.sources },
     entries,
   };
-}
-
-/** 复用与构建脚本同一份解析逻辑，避免架构识别、版本折叠与 TIM 分类漂移。 */
-export function parseQqDecoderBuilds(value: unknown): QqClientBuildCatalog {
-  return parseQqDecoderBuildsShared(value, { sourceName: 'qqdecoder', minAccepted: 1 });
-}
-
-export function parseQqntPatcherBuilds(value: unknown): QqClientBuildCatalog {
-  return parseQqntPatcherBuildsShared(value, { sourceName: 'qqnt-patcher', minAccepted: 1 });
 }
 
 /**
@@ -576,35 +574,7 @@ export async function fetchQqClientBuildCatalog(
   options: Omit<FetchQqClientBuildOptions, 'signal'> = {},
 ): Promise<QqClientBuildCatalog> {
   const reqOptions: FetchQqClientBuildOptions = { ...options, signal };
-  const results = await Promise.allSettled([
-    fetchJsonWithMirrors(QQ_CLIENT_BUILDS_URL, parseQqClientBuildCatalog, fetcher, reqOptions),
-    fetchJsonWithMirrors(QQ_CLIENT_BUILDS_UPSTREAM_URL, parseQqDecoderBuilds, fetcher, reqOptions),
-    fetchJsonWithMirrors(QQ_CLIENT_BUILDS_PATCHER_URL, parseQqntPatcherBuilds, fetcher, reqOptions),
-  ]);
-  let merged: QqClientBuildCatalog | null = null;
-  for (const result of results) {
-    if (result.status !== 'fulfilled') continue;
-    if (!merged) {
-      merged = result.value;
-      continue;
-    }
-    const incoming = result.value;
-    merged = { ...merged, sources: { ...merged.sources, ...incoming.sources } };
-    for (const [key, entry] of Object.entries(incoming.entries)) {
-      try {
-        merged = mergeQqClientBuildCatalog(merged, { ...incoming, entries: { [key]: entry } });
-      } catch {
-        /* 同 ID 冲突时保留优先源，不让其他条目丢失。 */
-      }
-    }
-  }
-  if (merged) return merged;
-  throw new Error(
-    `QQ 构建目录更新失败：${results
-      .map((result) => (result.status === 'rejected' ? String(result.reason) : ''))
-      .filter(Boolean)
-      .join('；')}`,
-  );
+  return fetchJsonWithMirrors(QQ_CLIENT_BUILDS_URL, parseQqClientBuildCatalog, fetcher, reqOptions);
 }
 
 /** RoutingHead.from_appid 只区分消息来源类别，不代表 Windows 或其他操作系统。 */
