@@ -203,6 +203,7 @@ function MessageBubbleBody({
   onReedit,
   onDismissUnsent,
   onStartOutgoing,
+  onOpenDeviceDetails,
   onAvatarClick,
   getAvatarChatShortcut,
   onAvatarContextMenu,
@@ -273,6 +274,7 @@ function MessageBubbleBody({
    */
   onDismissUnsent?: (message: Message) => void;
   onStartOutgoing?: (message: Message) => void;
+  onOpenDeviceDetails?: (message: Message) => void;
   onAvatarClick?: (sender: User, anchor: { x: number; y: number }) => void;
   getAvatarChatShortcut?: (sender: User) => ProfileShortcut | undefined;
   /** 右键头像：弹出「@他 / 戳一戳」轻互动菜单。 */
@@ -872,6 +874,11 @@ function MessageBubbleBody({
               message={message}
               precision={provenancePrecision}
               animate={outgoingMetadata}
+              onOpenDeviceDetails={
+                onOpenDeviceDetails && !selectionMode
+                  ? () => onOpenDeviceDetails(message)
+                  : undefined
+              }
             />
           ) : sideAction ? (
             <div className="weq-message-side">{sideAction}</div>

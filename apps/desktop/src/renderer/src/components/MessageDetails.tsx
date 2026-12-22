@@ -49,6 +49,7 @@ const tabs = [
   { value: 'structure', label: '结构化数据' },
 ] as const;
 type Tab = (typeof tabs)[number]['value'];
+export type MessageDetailsTab = Tab;
 const sections = [
   ['elements', '消息元素', ListTree],
   ['card', '卡片载荷', Braces],
@@ -176,6 +177,7 @@ export function MessageDetails({
   forwardRecord,
   onEdited,
   isSender = false,
+  initialTab = 'body',
   onClose,
 }: {
   selection: MessageDetailsSelection;
@@ -186,6 +188,7 @@ export function MessageDetails({
   forwardRecord?: ComponentProps<typeof QqMessageContent>['forwardRecord'];
   onEdited?: MessageRecordEdited;
   isSender?: boolean;
+  initialTab?: MessageDetailsTab;
   onClose: () => void;
 }) {
   const { message, cardElements } = selection;
@@ -193,7 +196,7 @@ export function MessageDetails({
     message.sender ??
     (conversation && user ? resolveMessageSender(message, conversation, user) : undefined);
   const senderName = message.sender?.displayName || snapshot?.sendNick || sender?.displayName;
-  const [tab, setTab] = useState<Tab>('body');
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [selectedSection, setSection] = useState<Section>('elements');
   const [editing, setEditing] = useState(false);
   const [visualRecord, setVisualRecord] = useState<{

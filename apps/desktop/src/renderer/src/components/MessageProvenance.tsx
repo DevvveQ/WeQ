@@ -37,18 +37,18 @@ export function MessageSequenceLabel({
   ref?: Ref<HTMLSpanElement>;
   inMenu?: boolean;
 }) {
+  const label = `seq ${seq}`;
   return (
     <span ref={ref} className="weq-message-seq">
-      seq{' '}
       <CopyButton
-        text={seq}
-        className="weq-message-seq-copy weq-number weq-number-inherit"
+        text={label}
+        className="weq-message-seq-copy"
         title="复制消息序号"
         aria-label={`复制消息序号 ${seq}`}
         role={inMenu ? 'menuitem' : undefined}
         tabIndex={inMenu ? -1 : undefined}
       >
-        {seq}
+        seq <span className="weq-number weq-number-inherit">{seq}</span>
       </CopyButton>
     </span>
   );
@@ -112,6 +112,7 @@ export function MessageSideSlot({
   animate = false,
   showSequence = true,
   allowHoverFade = true,
+  onOpenDeviceDetails,
 }: {
   action?: ReactNode;
   message: MessageMetadataSource;
@@ -120,6 +121,7 @@ export function MessageSideSlot({
   animate?: boolean;
   showSequence?: boolean;
   allowHoverFade?: boolean;
+  onOpenDeviceDetails?: () => void;
 }) {
   const provenance = useMessageProvenanceNode({
     message,
@@ -129,6 +131,7 @@ export function MessageSideSlot({
     animate,
     showSequence,
     allowHoverFade,
+    onOpenDeviceDetails,
   });
   if (!action && !provenance) return null;
   return (
@@ -151,6 +154,7 @@ export function MessageProvenance(props: {
   alwaysShowDate?: boolean;
   showSequence?: boolean;
   allowHoverFade?: boolean;
+  onOpenDeviceDetails?: () => void;
 }) {
   return useMessageProvenanceNode(props);
 }
@@ -165,6 +169,7 @@ function useMessageProvenanceNode({
   alwaysShowDate = false,
   showSequence = true,
   allowHoverFade = true,
+  onOpenDeviceDetails,
 }: {
   message: MessageMetadataSource;
   system?: boolean;
@@ -175,6 +180,7 @@ function useMessageProvenanceNode({
   alwaysShowDate?: boolean;
   showSequence?: boolean;
   allowHoverFade?: boolean;
+  onOpenDeviceDetails?: () => void;
 }) {
   const seqMode = useContext(ShowMessageSeqContext);
   const dateMode = useContext(ShowMessageDateContext);
@@ -271,6 +277,14 @@ function useMessageProvenanceNode({
         form={devicePresentation.iconForm}
         inferred={deviceSourceInferredKind(devicePresentation.matchKind)}
         label={devicePresentation.iconLabel ?? devicePresentation.platformLabel}
+        onClick={
+          onOpenDeviceDetails
+            ? (event) => {
+                event.stopPropagation();
+                onOpenDeviceDetails();
+              }
+            : undefined
+        }
       />,
     );
   }

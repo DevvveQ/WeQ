@@ -260,9 +260,9 @@ it('菜单底部的序号可以用方向键选中，复制完整序号并保留�
   );
   const button = document.activeElement as HTMLButtonElement;
   expect(button.getAttribute('role')).toBe('menuitem');
-  expect(button.textContent).toBe(seq);
+  expect(button.textContent).toBe(`seq ${seq}`);
   await act(async () => button.click());
-  expect(writeText.mock.calls).toEqual([[seq]]);
+  expect(writeText.mock.calls).toEqual([[`seq ${seq}`]]);
   expect(button.querySelector('[role="status"]')?.textContent).toBe('已复制');
   expect(copyMessage).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
