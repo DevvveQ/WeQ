@@ -46,6 +46,7 @@ export function createTrpcHandler(
           ? req.headers['x-weq-client-id']
           : undefined,
       host,
+      sendOrigin: host?.remoteClient ? 'remote' : 'web',
       authorize: auth
         ? () => {
             if (!auth.isAuthed(req)) throw new TRPCError({ code: 'UNAUTHORIZED' });
@@ -212,6 +213,7 @@ export function attachWsHandler(
     createContext: ({ req }) => ({
       accountRuntime,
       host,
+      sendOrigin: host?.remoteClient ? 'remote' : 'web',
       authorize: () => {
         if (!auth.isAuthed(req)) throw new TRPCError({ code: 'UNAUTHORIZED' });
       },

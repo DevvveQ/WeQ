@@ -38,6 +38,7 @@ import { handleMcpMailDownload } from './mail_download';
 import { handleMcpChatVideoDownload, MCP_CHAT_VIDEO_ROUTE } from './chat_video_download';
 import { handleMcpFileDownload, MCP_FILE_ROUTE } from './chat_file_download';
 import { runtimeMaintenance } from '../runtime_maintenance';
+import { withSendOrigin } from '../send_origin';
 
 const logger = getLogger().child({ scope: 'mcp-server' });
 
@@ -87,7 +88,10 @@ export async function runDesktopMcpTool(
   };
   const run = bindAccountTools(account, currentAccount, () =>
     logRequest('mcp-server', name, 'tool', () =>
-      runtimeMaintenance.operation(() => tool.run(input as never), `MCP ${name}`),
+      runtimeMaintenance.operation(
+        () => withSendOrigin('mcp', () => tool.run(input as never)),
+        `MCP ${name}`,
+      ),
     ),
   );
   const data = await run(name, input, options);
@@ -139,7 +143,7 @@ function buildMcpServer(): McpServer {
             runtimeMaintenance.operation(
               () =>
                 withToolExecutionOptions({ visibleToolNames, signal, externalMcp: true }, () =>
-                  t.run(args as never),
+                  withSendOrigin('mcp', () => t.run(args as never)),
                 ),
               `MCP ${t.name}`,
             ),

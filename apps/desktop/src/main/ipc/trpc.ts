@@ -14,6 +14,8 @@ import { withHost, logRequest, type HostBridge } from '@weq/service';
 import { maintenanceProcedures, runtimeMaintenance } from '../runtime_maintenance';
 import { pickedBrowserFiles } from '../browser_files';
 import { type AccountRuntime, currentAccountRuntime } from '../context/account_runtime';
+import { currentSendOrigin, withSendOrigin } from '../send_origin';
+import type { MessageSendOrigin } from '../../shared/message_device_source';
 import {
   LOCKOUT_UNSUPPORTED_MESSAGE,
   REMOTE_UNSUPPORTED_MESSAGE,
@@ -26,6 +28,7 @@ export interface RpcContext {
   authorize?: () => void;
   host?: HostBridge;
   accountRuntime?: AccountRuntime;
+  sendOrigin?: MessageSendOrigin;
 }
 
 const t = initTRPC.context<RpcContext>().create({
@@ -64,13 +67,15 @@ export const procedure = t.procedure.use(({ ctx, next, path, type, rawInput }) =
           throw new TRPCError({ code: 'FORBIDDEN', message: LOCKOUT_UNSUPPORTED_MESSAGE });
         }
         const invoke = () =>
-          networkScope.run(
-            {
-              clientId: ctx.networkClientId,
-              restricted: transferRestricted(ctx.networkClientId),
-              intent: type === 'mutation' ? 'interactive' : 'prefetch',
-            },
-            () => (ctx.host ? withHost(ctx.host, () => next()) : next()),
+          withSendOrigin(ctx.sendOrigin ?? currentSendOrigin(), () =>
+            networkScope.run(
+              {
+                clientId: ctx.networkClientId,
+                restricted: transferRestricted(ctx.networkClientId),
+                intent: type === 'mutation' ? 'interactive' : 'prefetch',
+              },
+              () => (ctx.host ? withHost(ctx.host, () => next()) : next()),
+            ),
           );
         const run = () =>
           type === 'subscription' ? invoke() : pickedBrowserFiles.withPaths(rawInput, invoke);

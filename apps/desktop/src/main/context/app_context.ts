@@ -330,6 +330,7 @@ import {
   summarizeLiveDevicesForReport,
 } from '../message_device_sources';
 import { nodeHostPlatform } from '../../shared/message_device_source';
+import { currentSendOrigin } from '../send_origin';
 import { getQqClientBuildCatalogCached } from '../qq_client_builds';
 import type { LiveReactionUpdate } from '../qq_sync/live_messages';
 import type { QqLiveBusinessBatch, QqLivePeer } from '../../shared/qq_live_business';
@@ -3295,6 +3296,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               ) {
                 const sendTimeSec = Number(message.sendTime);
                 const hostPlatform = nodeHostPlatform();
+                const sendOrigin = currentSendOrigin();
                 this.services?.deviceSources.recordBatch([
                   {
                     kind: message.kind,
@@ -3304,6 +3306,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
                     isSelf: true,
                     sentFromWeq: true,
                     ...(hostPlatform ? { hostPlatform } : {}),
+                    ...(sendOrigin ? { sendOrigin } : {}),
                     capturedAt:
                       Number.isFinite(sendTimeSec) && sendTimeSec > 0
                         ? sendTimeSec * 1000
@@ -4419,6 +4422,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
               ) {
                 const sendTimeSec = Number(message.sendTime);
                 const hostPlatform = nodeHostPlatform();
+                const sendOrigin = currentSendOrigin();
                 this.services?.deviceSources.recordBatch([
                   {
                     kind: message.kind,
@@ -4428,6 +4432,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
                     isSelf: true,
                     sentFromWeq: true,
                     ...(hostPlatform ? { hostPlatform } : {}),
+                    ...(sendOrigin ? { sendOrigin } : {}),
                     capturedAt:
                       Number.isFinite(sendTimeSec) && sendTimeSec > 0
                         ? sendTimeSec * 1000

@@ -27,6 +27,15 @@ export {
 
 export type DeviceHostPlatform = 'windows' | 'macos' | 'linux';
 
+export type MessageSendOrigin = 'desktop' | 'web' | 'remote' | 'mcp';
+
+export const SEND_ORIGIN_LABELS: Readonly<Record<MessageSendOrigin, string>> = {
+  desktop: '桌面端',
+  web: 'Web',
+  remote: 'Remote',
+  mcp: 'MCP',
+};
+
 export interface MessageDeviceSourceWire {
   /** 只在当前私聊窗口派生，不写回实时来源索引。 */
   sequenceHint?: {
@@ -46,6 +55,8 @@ export interface MessageDeviceSourceWire {
   sentFromWeq?: true;
   /** 本机 WeQ 发送时的宿主系统（供无 `fromInstId` 的私聊显示设备标识与统计，不写入 `fromInstId`）。 */
   hostPlatform?: DeviceHostPlatform;
+  /** 本机 WeQ 发起发送的入口来源（仅底层留档与详情排障，不改变图标与统计口径）。 */
+  sendOrigin?: MessageSendOrigin;
 }
 
 export interface MessageDeviceSourceRecord extends MessageDeviceSourceWire {
@@ -175,6 +186,11 @@ export function normalizePositiveInt(value: unknown): number | undefined {
 
 export function normalizeHostPlatform(value: unknown): DeviceHostPlatform | undefined {
   if (value === 'windows' || value === 'macos' || value === 'linux') return value;
+  return undefined;
+}
+
+export function normalizeSendOrigin(value: unknown): MessageSendOrigin | undefined {
+  if (value === 'desktop' || value === 'web' || value === 'remote' || value === 'mcp') return value;
   return undefined;
 }
 

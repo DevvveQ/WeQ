@@ -1564,7 +1564,7 @@ async function startDesktop(): Promise<void> {
     createContext: async ({ event }) => {
       // electron-trpc 实际使用 ipcMain.on，但类型误声明为 InvokeEvent。
       guardTrpcReply(event as IpcMainEvent);
-      return { accountRuntime: accountRuntimeFor(event.sender) };
+      return { accountRuntime: accountRuntimeFor(event.sender), sendOrigin: 'desktop' as const };
     },
   });
   buildTray();

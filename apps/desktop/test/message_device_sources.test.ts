@@ -8,6 +8,7 @@ import {
   ClientBuildOverrideStore,
   MessageDeviceSourceStore,
   summarizeLiveDevicesForReport,
+  toDeviceSourceWire,
 } from '../src/main/message_device_sources';
 import {
   deviceBuildEvidence,
@@ -1061,6 +1062,115 @@ it('忽略旧 Android 推断但保留构建号，新双字段判断可跨重启�
     expect(old?.fromInstId).toBe(537408668);
     expect(old?.liveCluster).toBeUndefined();
     expect(store.getForMessage('group', 'g', '2')?.liveCluster).toBe('android-main');
+  } finally {
+    store.dispose();
+  }
+});
+
+it('sendOrigin 支持旧库补列、双向合并与 wire 透传，且不拆年度报告桶', () => {
+  const dir = makeTempDir();
+  const dbPath = join(dir, 'send-origin.sqlite');
+  const req = createRequire(import.meta.url);
+  const { DatabaseSync } = req('node:sqlite') as typeof import('node:sqlite');
+  const legacy = new DatabaseSync(dbPath);
+  legacy.exec(`CREATE TABLE message_device_sources (
+    kind TEXT NOT NULL,
+    conv TEXT NOT NULL,
+    msg_seq TEXT NOT NULL,
+    msg_random TEXT NOT NULL DEFAULT '',
+    from_app_id INTEGER,
+    from_inst_id INTEGER,
+    live_cluster TEXT,
+    elem_tags TEXT,
+    client_seq INTEGER,
+    is_self INTEGER NOT NULL DEFAULT 0,
+    sent_from_weq INTEGER NOT NULL DEFAULT 0,
+    host_platform TEXT,
+    captured_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, conv, msg_seq)
+  );
+  INSERT INTO message_device_sources VALUES ('c2c', 'u_peer', '1', '', NULL, NULL, NULL, NULL, NULL, 1, 1, 'macos', 1766330000000);`);
+  legacy.close();
+
+  const store = new MessageDeviceSourceStore(dbPath);
+  try {
+    expect(store.getForMessage('c2c', 'u_peer', '1')).toEqual({
+      sentFromWeq: true,
+      hostPlatform: 'macos',
+      capturedAt: 1766330000_000,
+    });
+    store.recordBatch([
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '2',
+        sentFromWeq: true,
+        hostPlatform: 'macos',
+        sendOrigin: 'remote',
+        capturedAt: 1766330001_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '3',
+        fromAppId: 1001,
+        fromInstId: 537410832,
+        capturedAt: 1766330002_000,
+      },
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '3',
+        sentFromWeq: true,
+        hostPlatform: 'macos',
+        sendOrigin: 'mcp',
+        capturedAt: 1766330002_100,
+      },
+    ]);
+    // 回推再次写入无 sendOrigin 的记录不应覆盖既有 sendOrigin
+    store.recordBatch([
+      {
+        kind: 'c2c',
+        conv: 'u_peer',
+        msgSeq: '2',
+        fromAppId: 1001,
+        liveCluster: 'desktop',
+        capturedAt: 1766330001_500,
+      },
+    ]);
+
+    const mcpRecord = store.getForMessage('c2c', 'u_peer', '3');
+    expect(mcpRecord).toEqual({
+      fromAppId: 1001,
+      fromInstId: 537410832,
+      sentFromWeq: true,
+      hostPlatform: 'macos',
+      sendOrigin: 'mcp',
+      capturedAt: 1766330002_000,
+    });
+    expect(toDeviceSourceWire(mcpRecord!)).toEqual({
+      fromAppId: 1001,
+      fromInstId: 537410832,
+      sentFromWeq: true,
+      hostPlatform: 'macos',
+      sendOrigin: 'mcp',
+    });
+    expect(store.lookupBatch('c2c', 'u_peer', ['2']).get('2')).toMatchObject({
+      fromAppId: 1001,
+      liveCluster: 'desktop',
+      sentFromWeq: true,
+      hostPlatform: 'macos',
+      sendOrigin: 'remote',
+    });
+
+    const summary = summarizeLiveDevicesForReport(
+      store,
+      bundledQqClientBuildCatalog,
+      {},
+      1766329000,
+      1766331000,
+    );
+    expect(summary?.platforms).toEqual([{ kind: 'macos', label: 'macOS QQ', count: 3, share: 1 }]);
   } finally {
     store.dispose();
   }

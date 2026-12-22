@@ -11,6 +11,7 @@ import { openExternalLink } from '../lib/openExternalLink';
 import {
   DEVICE_FORM_LABELS,
   PLATFORM_LABELS,
+  SEND_ORIGIN_LABELS,
   deviceBuildEvidence,
   deviceInferenceLabel,
   deviceSourceInferredKind,
@@ -103,7 +104,8 @@ export function MessageDeviceTab({
     !source.fromInstId &&
     !source.liveCluster &&
     !source.elemTags?.length &&
-    !source.hostPlatform
+    !source.hostPlatform &&
+    !source.sendOrigin
       ? null
       : source) ??
     null;
@@ -330,7 +332,11 @@ export function MessageDeviceTab({
                   {isSentFromWeq ? (
                     <tr>
                       <th scope="row">发送方式</th>
-                      <td>本机 WeQ 发送</td>
+                      <td>
+                        {live?.sendOrigin
+                          ? `本机 WeQ 发送（${SEND_ORIGIN_LABELS[live.sendOrigin]}）`
+                          : '本机 WeQ 发送'}
+                      </td>
                     </tr>
                   ) : null}
                   <tr>
