@@ -193,9 +193,11 @@ export const FlashTransferInfoWire = {
 
 /**
  * Nested message for emoji-bounce detail (tag 52137, EMOJI_BOUNCE elements).
- * Carries a redundant copy of the bounce emoji's name + text summary.
+ * Mirrors WeqBot's `EMOJI_BOUNCE_DETAIL` (`faceId` / `name` / `name2`).
+ * 新版 QQ 把真实表情 id 放在 `flag52142`，`name` / `textSummary` 是名字冗余。
  */
 export const EmojiBounceDetailWire = {
+  /** 表情 id；非零时覆盖外层 52132（新版客户端外层恒为 13）。 */
   flag52142: ProtoField(52142, ScalarType.UINT32, { optional: true }),
   name: ProtoField(52143, ScalarType.STRING, { optional: true }),
   textSummary: ProtoField(52144, ScalarType.STRING, { optional: true }),
@@ -1316,11 +1318,14 @@ export const ElementWire = {
   // Animated emoji that "bounces" into the chat. All fields below are
   // required for EMOJI_BOUNCE elements.
 
-  /** 弹射表情 id. Required for EMOJI_BOUNCE elements. */
+  /**
+   * 外层 id / 类型标记。旧版客户端曾直接写 faceId；新版样本为常量 13，
+   * 真实表情 id 在 `emojiBounceDetail.flag52142`，decodeElement 会优先使用它。
+   */
   emojiBounceId: ProtoField(52132, ScalarType.UINT32, { optional: true }),
 
-  /** Unknown bool flag. Required for EMOJI_BOUNCE elements. */
-  emojiBounceFlag52133: ProtoField(52133, ScalarType.BOOL, { optional: true }),
+  /** 弹射个数（对应 WeqBot `EMOJI_BOUNCE_EXTRA.count`；旧注释误记为 bool）。 */
+  emojiBounceCount: ProtoField(52133, ScalarType.UINT32, { optional: true }),
 
   /** 弹射表情名称. Required for EMOJI_BOUNCE elements. */
   emojiBounceName: ProtoField(52134, ScalarType.STRING, { optional: true }),

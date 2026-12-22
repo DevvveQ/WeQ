@@ -41,11 +41,12 @@ export type BounceEmojiDraft = {
  * 草稿 → codec 元素（`kind: 'emojiBounce'`）。
  *
  * 字段与 `docs/database/nt_msg/elements/emoji-bounce.md` 一一对应：
- *   - 52132 `emojiBounceId` / 52134 `emojiBounceName`；
+ *   - 52132 `emojiBounceId` / 52134 `emojiBounceName`，52133 `emojiBounceCount`；
+ *   - 52137 `emojiBounceDetail.flag52142` 非零时才是真实表情 id；草稿这里写
+ *     `faceId`，与收到的真机样本一致，旧的 52132 仅作兼容回退；
  *   - 52138 `emojiBounceTextSummary` 是**带个数的文本总结**（真机样本
  *     「你弹射了3个[大笑]」），`QqEmojiBounce` 就是从它里面读 ×N 角标的；
- *   - 52139 `emojiBouncePcText` 给桌面端兜底显示；
- *   - 52137 `emojiBounceDetail` 冗余一份名字与总结。
+ *   - 52139 `emojiBouncePcText` 给桌面端兜底显示。
  */
 export function bounceEmojiElement(draft: BounceEmojiDraft): Record<string, unknown> {
   const count = Math.min(Math.max(Math.trunc(draft.count) || 1, 1), BOUNCE_COUNT_MAX);
@@ -54,9 +55,9 @@ export function bounceEmojiElement(draft: BounceEmojiDraft): Record<string, unkn
   return {
     kind: 'emojiBounce',
     emojiBounceId: draft.faceId,
-    emojiBounceFlag52133: false,
+    emojiBounceCount: count,
     emojiBounceName: name,
-    emojiBounceDetail: { flag52142: 0, name, textSummary: summary },
+    emojiBounceDetail: { flag52142: draft.faceId, name, textSummary: name },
     emojiBounceTextSummary: summary,
     emojiBouncePcText: summary,
   };

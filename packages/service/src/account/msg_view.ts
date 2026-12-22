@@ -523,6 +523,7 @@ export interface RenderEmojiBounceElement {
   type: 'emojiBounce';
   data: BaseRenderData & {
     emojiBounceId: number;
+    emojiBounceCount?: number;
     emojiBounceName: string;
     emojiBounceDetail: {
       flag52142?: number;
@@ -1225,6 +1226,7 @@ function mapEmojiBounce(el: EmojiBounceElement): RenderEmojiBounceElement {
     type: 'emojiBounce',
     data: {
       emojiBounceId: el.emojiBounceId,
+      ...(el.emojiBounceCount !== undefined ? { emojiBounceCount: el.emojiBounceCount } : {}),
       emojiBounceName: el.emojiBounceName,
       emojiBounceDetail: el.emojiBounceDetail,
       emojiBounceTextSummary: el.emojiBounceTextSummary,

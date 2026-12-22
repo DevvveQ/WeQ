@@ -775,7 +775,7 @@ export const ShareLocationElementSchema = BaseElementFieldsSchema.extend({
 export const EmojiBounceElementSchema = BaseElementFieldsSchema.extend({
   kind: z.literal('emojiBounce'),
   emojiBounceId: z.number(),
-  emojiBounceFlag52133: z.boolean(),
+  emojiBounceCount: z.number().optional(),
   emojiBounceName: z.string(),
   emojiBounceDetail: z.object({
     flag52142: z.number().optional(),
