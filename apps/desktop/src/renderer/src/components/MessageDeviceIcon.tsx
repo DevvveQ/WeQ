@@ -33,13 +33,8 @@ function ApplePaths() {
 function HarmonyPaths() {
   return (
     <>
-      <path
-        d="M12 2.4 20.4 7.2v9.6L12 21.6 3.6 16.8V7.2L12 2.4Z"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="12" r="3" fill="currentColor" />
+      <circle cx="12" cy="9" r="6.6" stroke="currentColor" strokeWidth="2.15" />
+      <path d="M8.1 20.2h7.8" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
     </>
   );
 }
