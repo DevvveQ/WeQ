@@ -4,7 +4,7 @@ name: Autofix
 #
 # 凭据说明：
 # - 推荐在仓库 Secrets 配置 `WEQ_AUTOFIX_TOKEN`（Fine-grained PAT 或 GitHub App Token，
-#   需同时具备 `weq-devs/WeQ` 与 `weq-devs/WeqDocs` 的 `contents: write` 权限）：
+#   需同时具备 `DevvveQ/WeQ` 与 `DevvveQ/WeqDocs` 的 `contents: write` 权限）：
 #   1. 自动推送 `docs` 子模块（WeqDocs main）并更新主仓子模块指针；
 #   2. 推送主仓修复提交后自动重新触发 `CI` 工作流验证变绿。
 # - 未配置 `WEQ_AUTOFIX_TOKEN` 时自动回退到内置 `GITHUB_TOKEN`：仅自动提交主仓 Biome
@@ -94,7 +94,7 @@ jobs:
             else
               git -C docs checkout -- .
               DOCS_SKIPPED_NO_TOKEN=1
-              echo "::warning::检测到派生参考文档需要同步，但未配置 WEQ_AUTOFIX_TOKEN（需对 weq-devs/WeQ 与 weq-devs/WeqDocs 具备 contents: write），已跳过 docs 子模块自动推送。"
+              echo "::warning::检测到派生参考文档需要同步，但未配置 WEQ_AUTOFIX_TOKEN（需对 DevvveQ/WeQ 与 DevvveQ/WeqDocs 具备 contents: write），已跳过 docs 子模块自动推送。"
             fi
           fi
 

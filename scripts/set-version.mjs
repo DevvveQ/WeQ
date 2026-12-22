@@ -11,7 +11,7 @@
  *
  * ## `docs/` 为什么不在覆盖范围
  *
- * 它是 `weq-devs/WeqDocs` 的 submodule。往里面写文件会让 submodule 变脏，主仓
+ * 它是 `DevvveQ/WeqDocs` 的 submodule。往里面写文件会让 submodule 变脏，主仓
  * 的版本提交里就会多出一个「未提交的 submodule 改动」——那种状态很容易被误提交，
  * 也很容易被 `git checkout` 静默丢掉。文档站的版本号由它自己的 `package.json`
  * 决定，页脚改用 `WEQBOT_VERSION` 之类的构建期注入来对齐发版号。
