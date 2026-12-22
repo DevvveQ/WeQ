@@ -20,6 +20,7 @@
 
 import { isGroupTempChatType } from '@weq/codec';
 import { archiveScheduledExportBatch } from '../task_archive';
+import { extractHostVideoCover } from '../video_cover';
 
 async function resolveNonFriendRemarkGroupId(
   session: {
@@ -3347,6 +3348,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
           (entry) => gapHistory.retainSentFile(entry),
+          (input) => extractHostVideoCover(input),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, resolveOnlinePid),
         groupModeration: new GroupModerationService(
@@ -4470,6 +4472,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
           (token, name, size, path) =>
             favoriteImportFiles.rememberSentFile(token, name, size, path),
           (entry) => gapHistory.retainSentFile(entry),
+          (input) => extractHostVideoCover(input),
         ),
         interaction: new InteractionService(platform.native.ntHelper, session, livePid),
         groupModeration: new GroupModerationService(

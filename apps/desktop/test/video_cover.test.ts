@@ -77,6 +77,7 @@ it('首帧等比缩到 640，乐观气泡和 IPC 使用同一份 JPEG，原视�
 
 it.each(['超时', '解码失败', '画布异常'])('%s 时保留可用的元信息并释放解码器', async (reason) => {
   vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const { video, load, jpeg } = mockFrame();
   const pending = readVideoMeta('blob:clip');
   if (reason === '超时') vi.advanceTimersByTime(5000);
@@ -89,6 +90,38 @@ it.each(['超时', '解码失败', '画布异常'])('%s 时保留可用的元信
   expect(await pending).toEqual({ width: 1080, height: 1920, duration: 2.8 });
   expect(load).toHaveBeenCalledOnce();
   expect(video.onloadeddata).toBeNull();
+  expect(video.isConnected).toBe(false);
+  if (reason === '解码失败') expect(warn).not.toHaveBeenCalled();
+  else expect(warn).toHaveBeenCalledOnce();
+});
+
+it('loadedmetadata 后若未触发 loadeddata，会轻推定位并从 seeked 捕获首帧', async () => {
+  vi.useFakeTimers();
+  const { video, load, drawImage } = mockFrame();
+  Object.defineProperty(video, 'readyState', { value: 1 });
+  let seekTarget: number | undefined;
+  Object.defineProperty(video, 'currentTime', {
+    get: () => seekTarget ?? 0,
+    set: (value: number) => {
+      seekTarget = value;
+      video.dispatchEvent(new Event('seeked'));
+    },
+  });
+  const pending = readVideoMeta('blob:clip');
+  video.dispatchEvent(new Event('loadedmetadata'));
+  expect(video.isConnected).toBe(true);
+  vi.advanceTimersByTime(250);
+  const meta = await pending;
+  expect(seekTarget).toBeCloseTo(0.01);
+  expect(drawImage).toHaveBeenCalledWith(video, 0, 0, 360, 640);
+  expect(meta).toMatchObject({
+    width: 1080,
+    height: 1920,
+    duration: 2.8,
+    coverDataUrl: 'data:image/jpeg;base64,/9j/',
+  });
+  expect(load).toHaveBeenCalledOnce();
+  expect(video.isConnected).toBe(false);
 });
 
 it('逐条转发只取封面，不下载视频原片，缺封面仍可转发', async () => {

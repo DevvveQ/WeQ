@@ -1172,6 +1172,7 @@ export type {
   SendDress,
   SendElement,
   SendElementsParams,
+  VideoCoverExtractor,
   PreparedChatFont,
   SendForwardMessageParams,
   SendForwardNodeInput,

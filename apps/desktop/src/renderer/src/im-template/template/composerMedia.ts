@@ -193,10 +193,35 @@ export function readVideoMeta(
     const video = document.createElement('video');
     video.preload = 'auto';
     video.muted = true;
+    video.defaultMuted = true;
     video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    // WebKit / iOS WKWebView 对未挂载的 <video> 常只加载 metadata 而不解码首帧。
+    let attached = false;
+    if (document.body) {
+      video.style.position = 'fixed';
+      video.style.width = '1px';
+      video.style.height = '1px';
+      video.style.left = '-9999px';
+      video.style.top = '-9999px';
+      video.style.opacity = '0';
+      video.style.pointerEvents = 'none';
+      document.body.appendChild(video);
+      attached = true;
+    }
+    let done = false;
+    let seeked = false;
+    let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (coverDataUrl?: string) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
+      if (nudgeTimer !== undefined) clearTimeout(nudgeTimer);
+      video.onloadedmetadata = null;
       video.onloadeddata = null;
+      video.oncanplay = null;
+      video.onseeked = null;
       video.onerror = null;
       const meta = {
         width: video.videoWidth,
@@ -206,17 +231,60 @@ export function readVideoMeta(
       };
       video.removeAttribute('src');
       video.load();
+      if (attached) video.remove();
       resolve(meta);
     };
-    const timer = setTimeout(() => finish(), 5000);
-    video.onloadeddata = () => {
+    const captureAndFinish = (sourceEvent: string) => {
       let cover: string | undefined;
       try {
         cover = captureVideoCover(video).dataUrl;
-      } catch {
-        // 不支持的解码器或画布不可读时仍发送原视频，由协议层提供占位图。
+      } catch (error) {
+        // 不支持的解码器或画布不可读时仍发送原视频，由宿主端或协议层兜底。
+        console.warn('[video-cover] 提取视频首帧失败', {
+          event: sourceEvent,
+          width: video.videoWidth,
+          height: video.videoHeight,
+          duration: Number.isFinite(video.duration) ? video.duration : 0,
+          readyState: video.readyState,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
       finish(cover);
+    };
+    const timer = setTimeout(() => {
+      console.warn('[video-cover] 提取视频首帧超时', {
+        width: video.videoWidth,
+        height: video.videoHeight,
+        duration: Number.isFinite(video.duration) ? video.duration : 0,
+        readyState: video.readyState,
+        seeked,
+      });
+      finish();
+    }, 5000);
+    video.onloadedmetadata = () => {
+      if (done || seeked || video.readyState >= 2) return;
+      nudgeTimer = setTimeout(() => {
+        if (done || seeked) return;
+        seeked = true;
+        try {
+          const target =
+            Number.isFinite(video.duration) && video.duration > 0
+              ? Math.min(0.01, video.duration / 10)
+              : 0;
+          video.currentTime = target;
+        } catch (error) {
+          console.warn('[video-cover] 触发首帧定位失败', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }, 250);
+    };
+    video.onloadeddata = () => captureAndFinish('loadeddata');
+    video.oncanplay = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) captureAndFinish('canplay');
+    };
+    video.onseeked = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) captureAndFinish('seeked');
     };
     video.onerror = () => finish();
     video.src = url;
