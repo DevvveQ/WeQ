@@ -4,6 +4,28 @@ import { surfaceRoot, topSurface } from './surfaceEscape';
 // 同一次按下使用同一份层级快照，避免上层卸载后又关闭下一层。
 const eventSurfaces = new WeakMap<Event, HTMLElement | undefined>();
 
+export function consumeTrailingClick(document: Document, durationMs = 800) {
+  let timer: number | undefined;
+  const cleanup = () => {
+    document.removeEventListener('click', consumeClick, true);
+    document.removeEventListener('pointerdown', onNextPointerDown, true);
+    if (timer !== undefined) document.defaultView?.clearTimeout(timer);
+  };
+  const consumeClick = (click: MouseEvent) => {
+    click.preventDefault();
+    click.stopImmediatePropagation();
+    cleanup();
+  };
+  const onNextPointerDown = (next: PointerEvent) => {
+    if (!next.isPrimary) return;
+    cleanup();
+  };
+  timer = document.defaultView?.setTimeout(cleanup, durationMs);
+  document.addEventListener('click', consumeClick, true);
+  // 新的主按下属于下一次手势；仅拦截同一次触控卸载后的尾随兼容 click。
+  document.addEventListener('pointerdown', onNextPointerDown, true);
+}
+
 function consumeOutsidePress(document: Document, event: PointerEvent) {
   event.preventDefault();
   event.stopImmediatePropagation();

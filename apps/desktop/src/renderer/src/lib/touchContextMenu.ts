@@ -6,6 +6,7 @@ export function installTouchContextMenu(document: Document, selector?: string): 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let synthetic: Event | undefined;
   let suppressedPointerId: number | null = null;
+  let activeTouchId: number | null = null;
   let suppressUntil = 0;
   let nativeContextUntil = 0;
   const editable = (target: EventTarget | null) =>
@@ -23,6 +24,7 @@ export function installTouchContextMenu(document: Document, selector?: string): 
     cancel();
     suppressUntil = 0;
     suppressedPointerId = null;
+    activeTouchId = null;
     nativeContextUntil = 0;
     if (event.pointerType !== 'touch' || !(event.target instanceof Element)) return;
     if (selector && !event.target.closest(selector)) return;
@@ -113,9 +115,36 @@ export function installTouchContextMenu(document: Document, selector?: string): 
   const selection = (event: Event) => {
     if (hold && !editable(event.target)) event.preventDefault();
   };
+  const touchStart = (event: TouchEvent) => {
+    if (
+      (timer !== undefined || suppressedPointerId !== null) &&
+      activeTouchId === null &&
+      event.changedTouches.length === 1
+    ) {
+      activeTouchId = event.changedTouches[0]!.identifier;
+    }
+  };
+  const touchEnd = (event: TouchEvent) => {
+    const matchesTouch =
+      activeTouchId !== null &&
+      Array.from(event.changedTouches).some((touch) => touch.identifier === activeTouchId);
+    const shouldSuppress =
+      (suppressedPointerId !== null || Date.now() < suppressUntil) &&
+      (matchesTouch || (activeTouchId === null && event.touches.length === 0));
+    if (!shouldSuppress) return;
+    // WebKit 仅凭 pointerup.preventDefault() 不会取消 touchend 合成的兼容 click，须在 touchend 源头拦截。
+    if (event.cancelable) event.preventDefault();
+    if (suppressedPointerId !== null) {
+      suppressedPointerId = null;
+      suppressUntil = Date.now() + 800;
+    }
+    if (matchesTouch || event.touches.length === 0) activeTouchId = null;
+    cancel();
+  };
   const interrupt = () => {
     cancel();
     suppressedPointerId = null;
+    activeTouchId = null;
     if (suppressUntil) suppressUntil = Date.now() + 800;
   };
   const scroll = () => {
@@ -127,8 +156,10 @@ export function installTouchContextMenu(document: Document, selector?: string): 
   };
   if (!selector) document.documentElement.classList.add('weq-touch-context-menu');
   document.addEventListener('pointerdown', start, true);
+  document.addEventListener('touchstart', touchStart, { capture: true, passive: true });
   document.addEventListener('pointermove', move, { capture: true, passive: true });
   document.addEventListener('pointerup', end, true);
+  document.addEventListener('touchend', touchEnd, { capture: true, passive: false });
   document.addEventListener('pointercancel', end, true);
   document.addEventListener('lostpointercapture', end, true);
   document.addEventListener('pointerout', leave, true);
@@ -142,8 +173,10 @@ export function installTouchContextMenu(document: Document, selector?: string): 
     cancel();
     if (!selector) document.documentElement.classList.remove('weq-touch-context-menu');
     document.removeEventListener('pointerdown', start, true);
+    document.removeEventListener('touchstart', touchStart, true);
     document.removeEventListener('pointermove', move, true);
     document.removeEventListener('pointerup', end, true);
+    document.removeEventListener('touchend', touchEnd, true);
     document.removeEventListener('pointercancel', end, true);
     document.removeEventListener('lostpointercapture', end, true);
     document.removeEventListener('pointerout', leave, true);

@@ -909,6 +909,10 @@
   overflow-y: hidden;
 }
 
+:where(html[data-weq-layout='single']) .avatar-context-menu button {
+  min-height: 44px;
+}
+
 :where(html[data-weq-layout='single']) .message-context-menu-mobile {
   z-index: 85;
   width: min(64vw, 224px);

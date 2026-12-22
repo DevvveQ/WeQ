@@ -1800,6 +1800,11 @@ html[data-theme='dark']
   font-family: var(--im-font-body, Inter, ui-sans-serif, system-ui, sans-serif);
 }
 
+.avatar-context-menu-scrim {
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
 .message-context-menu button {
   display: grid;
   width: 100%;
@@ -1817,6 +1822,7 @@ html[data-theme='dark']
   font-weight: 400;
   letter-spacing: 0.01em;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .message-context-menu button svg {

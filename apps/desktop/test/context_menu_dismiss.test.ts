@@ -117,6 +117,84 @@ describe('右键菜单外部点击', () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it('头像菜单触控点击 @Ta 关闭后渲染透明遮罩并吞掉同手势尾随兼容 click，不影响下一次主动点击', () => {
+    vi.useFakeTimers();
+    try {
+      const openProfile = vi.fn();
+      const close = vi.fn();
+      const mention = vi.fn(() => {
+        act(() => render(false));
+      });
+      const render = (open: boolean) =>
+        root.render(
+          createElement(
+            'div',
+            null,
+            createElement('button', {
+              className: 'message-avatar-button',
+              onClick: openProfile,
+            }),
+            open
+              ? createElement(AvatarContextMenu, {
+                  state: {
+                    x: 20,
+                    y: 20,
+                    anchor: null,
+                    sender: {
+                      id: 'sample',
+                      identityLabel: 'QQ',
+                      identityValue: '10000',
+                      username: '示例',
+                      displayName: '示例',
+                      avatarUrl: null,
+                    },
+                  },
+                  onClose: close,
+                  onMention: mention,
+                  onPoke: vi.fn(),
+                })
+              : null,
+          ),
+        );
+      act(() => render(true));
+      expect(document.querySelector('.avatar-context-menu-scrim')).not.toBeNull();
+      const mentionButton = document.querySelector<HTMLButtonElement>(
+        '.avatar-context-menu button[title="在输入框里 @ 这个人"]',
+      )!;
+      const avatarButton = host.querySelector<HTMLButtonElement>('.message-avatar-button')!;
+      press(mentionButton, 'touch');
+      expect(mention).toHaveBeenCalledOnce();
+      expect(document.querySelector('.avatar-context-menu-scrim')).toBeNull();
+
+      // 菜单卸载后 iOS WKWebView 若向底层头像补发兼容 click（无新 pointerdown），必须被吞掉。
+      act(() => {
+        avatarButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+      expect(openProfile).not.toHaveBeenCalled();
+
+      // 下一次主动轻点（带新的主 pointerdown）正常打开名片。
+      act(() => render(true));
+      press(
+        document.querySelector('.avatar-context-menu button[title="在输入框里 @ 这个人"]')!,
+        'touch',
+      );
+      act(() => {
+        avatarButton.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            pointerType: 'touch',
+            isPrimary: true,
+          }),
+        );
+        avatarButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+      expect(openProfile).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('消息菜单点外关闭，复制按钮正常执行', () => {
     const close = vi.fn();
     const copy = vi.fn();
