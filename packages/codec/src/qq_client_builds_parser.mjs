@@ -115,6 +115,143 @@ export function classifyQqDecoderRow(row) {
   return { platform, product, version };
 }
 
+/** QQNT-Patcher 的历史表省略 Android 平台；项目自身为 Android QQNT，且 QQ(Pad) 与同版本 Phone 配对。 */
+export function parseQqntPatcherBuilds(value, options = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('QQNT-Patcher subid.json 格式无效');
+  const entries = {};
+  const sourceName = options.sourceName ?? 'qqnt-patcher';
+  const dates = (row) =>
+    [
+      ...new Set(
+        [...(Array.isArray(row.dates) ? row.dates : []), ...splitDate(row.date)].filter(
+          (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value),
+        ),
+      ),
+    ].sort();
+  const split = (value) =>
+    typeof value === 'string' ? value.split(/\s*\/\s*/).filter(Boolean) : [];
+  const splitDate = (value) => split(value).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item));
+  const androidAnchors = Object.entries(value).flatMap(([key, row]) => {
+    if (!normalizeQqClientId(key) || row?.platform !== 'Android' || row.arch !== 'Phone') return [];
+    const version = normalizeQqClientVersion(row.version, 'android');
+    return version ? [{ id: Number(key), family: version.split('.').slice(0, 3).join('.') }] : [];
+  });
+  for (const [rawKey, row] of Object.entries(value)) {
+    const key = normalizeQqClientId(rawKey);
+    if (!key || !row || typeof row !== 'object') continue;
+    const rawVersion = typeof row.version === 'string' ? row.version.trim() : '';
+    const rawPlatform = typeof row.platform === 'string' ? row.platform : '';
+    const legacy = rawVersion.match(
+      /^QQ(?:\((Pad|Win|Mac|Linux|HD)\))? (\d+\.\d+\.\d+(?:[.-]\d+)?(?:-Beta)?)$/i,
+    );
+    const legacyTim = rawVersion.match(/^TIM (\d+\.\d+\.\d+(?:[.-]\d+)?)$/i);
+    let platform = {
+      Windows: 'windows',
+      macOS: 'macos',
+      Linux: 'linux',
+      Android: 'android',
+      iOS: 'ios',
+    }[rawPlatform];
+    let product;
+    let form = QQ_CLIENT_FORMS[row.arch];
+    if (rawPlatform === 'Watch') {
+      platform = 'android';
+      product = 'watch';
+    } else if (rawPlatform === 'TIM') {
+      if (!/^([34]\.\d+\.\d+)(?:[.-]\d+)?$/.test(rawVersion)) continue;
+      platform = 'android';
+      product = 'tim';
+    } else if (!rawPlatform) {
+      if (legacy) {
+        const name = legacy[1]?.toLowerCase();
+        if (name === 'hd') continue; // QQ(HD) 曾与 NapCat 的 Linux 同 ID 冲突。
+        if (name === 'win') platform = 'windows';
+        else if (name === 'mac') platform = 'macos';
+        else if (name === 'linux') platform = 'linux';
+        else if (name === 'pad' || !name) {
+          if (
+            !name &&
+            /^\d+\.\d+\.\d+$/.test(legacy[2]) &&
+            androidAnchors.some((anchor) => {
+              const offset = anchor.id - Number(key);
+              return (
+                anchor.family === legacy[2] && offset >= 550 && offset <= 1100 && offset % 11 === 0
+              );
+            })
+          )
+            continue; // 裸短版本落在已知 iOS 11 槽时留给 L2，不能直接标 Android。
+          platform = 'android';
+          if (name === 'pad') form = 'pad';
+          else if (/^\d+\.\d+\.\d+\.\d+$/.test(legacy[2])) form = 'phone';
+          if (legacy[2].startsWith('4.')) product = 'tim';
+          else if (!/^[89]\.\d+\.\d+/.test(legacy[2])) continue;
+        }
+      } else if (legacyTim?.[1].startsWith('4.')) {
+        platform = 'android';
+        product = 'tim';
+      }
+    }
+    if (!platform) continue;
+    const rawVersions =
+      Array.isArray(row.versions) && row.versions.length ? row.versions : split(rawVersion);
+    const versions = compactQqClientVersions(
+      rawVersions.map((version) => normalizeQqClientVersion(version, platform)).filter(Boolean),
+    );
+    if (!versions.length) continue;
+    if (platform === 'android' && versions.every((v) => v.startsWith('4.')) && !product)
+      product = 'tim';
+    const arches = [
+      ...new Set(
+        [...split(row.arch), row.arch].map((arch) => QQ_DECODER_ARCHES[arch]).filter(Boolean),
+      ),
+    ];
+    const channels = [
+      ...new Set(
+        [...(Array.isArray(row.channels) ? row.channels : []), ...split(row.channel)].filter(
+          (value) => typeof value === 'string' && value,
+        ),
+      ),
+    ].map((value) => (value === '官方' ? 'official' : value));
+    const packages = [
+      ...new Set(
+        (Array.isArray(row.packages) ? row.packages : []).filter(
+          (value) => typeof value === 'string' && value,
+        ),
+      ),
+    ].sort();
+    const releaseDates = dates(row);
+    const old = entries[key];
+    if (old && (old.platform !== platform || (old.product ?? 'qq') !== (product ?? 'qq'))) continue;
+    const entry = old ?? {
+      platform,
+      ...(product ? { product } : {}),
+      versions: [],
+      sources: [sourceName],
+    };
+    if (!old) entries[key] = entry;
+    entry.versions = compactQqClientVersions([...entry.versions, ...versions]);
+    if (arches.length)
+      entry.architectures = uniqueSorted([...(entry.architectures ?? []), ...arches]);
+    if (form) entry.forms = uniqueSorted([...(entry.forms ?? []), form]);
+    if (channels.length) entry.channels = [...new Set([...(entry.channels ?? []), ...channels])];
+    if (packages.length) entry.packages = uniqueSorted([...(entry.packages ?? []), ...packages]);
+    if (releaseDates.length)
+      entry.releaseDates = uniqueSorted([...(entry.releaseDates ?? []), ...releaseDates]);
+    if (row.is_beta === true || /-Beta$/i.test(rawVersion)) entry.beta = true;
+  }
+  if (options.minAccepted && Object.keys(entries).length < options.minAccepted)
+    throw new Error(`QQNT-Patcher 有效记录过少 (${Object.keys(entries).length})`);
+  return {
+    schemaVersion: 1,
+    updatedAt: null,
+    sources: {
+      [sourceName]: 'https://github.com/CattaFish/QQNT-Patcher/blob/main/assets/subid.json',
+    },
+    entries,
+  };
+}
+
 /** 公开上游独立每天更新；只导入事实，不保存上游带签名的下载地址。 */
 export function parseQqDecoderBuilds(value, options = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -166,6 +303,8 @@ export function parseQqDecoderBuilds(value, options = {}) {
         current.channels = [...(current.channels ?? []), channel];
       }
       if (row?.is_beta === true) current.beta = true;
+      if (typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date))
+        current.releaseDates = [...(current.releaseDates ?? []), row.date];
       accepted++;
     }
   }
@@ -177,6 +316,7 @@ export function parseQqDecoderBuilds(value, options = {}) {
     if (entry.architectures) entry.architectures = uniqueSorted(entry.architectures);
     if (entry.forms) entry.forms = uniqueSorted(entry.forms);
     if (entry.channels) entry.channels = uniqueSorted(entry.channels);
+    if (entry.releaseDates) entry.releaseDates = uniqueSorted(entry.releaseDates);
     entry.sources = uniqueSorted(entry.sources);
   }
 

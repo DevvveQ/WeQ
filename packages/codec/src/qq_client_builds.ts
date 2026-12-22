@@ -4,6 +4,7 @@ import {
   compactQqClientVersions,
   normalizeQqClientId,
   parseQqDecoderBuilds as parseQqDecoderBuildsShared,
+  parseQqntPatcherBuilds as parseQqntPatcherBuildsShared,
   QQ_CLIENT_PLATFORMS,
   QQ_CLIENT_PRODUCTS,
   QQ_CLIENT_VERSION_PATTERN,
@@ -20,6 +21,8 @@ export type QqClientBuild = {
   forms?: readonly string[];
   channels?: readonly string[];
   beta?: boolean;
+  packages?: readonly string[];
+  releaseDates?: readonly string[];
   sources: readonly string[];
 };
 export type QqClientBuildCatalog = {
@@ -32,6 +35,7 @@ export type QqClientBuildCatalog = {
 export type QqClientBuildInferenceRule =
   | 'android-release-39-slot'
   | 'android-beta-462-step'
+  | 'android-release-48-slot'
   | 'ios-near-android-11-slot'
   | 'desktop-build-40-slot';
 
@@ -80,6 +84,8 @@ export const QQ_CLIENT_BUILDS_URL =
   'https://raw.githubusercontent.com/DevvveQ/WeQ/dev/packages/codec/src/qq_client_builds.json';
 export const QQ_CLIENT_BUILDS_UPSTREAM_URL =
   'https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/qq_subid_map.json';
+export const QQ_CLIENT_BUILDS_PATCHER_URL =
+  'https://raw.githubusercontent.com/CattaFish/QQNT-Patcher/main/assets/subid.json';
 const platforms = new Set<string>(QQ_CLIENT_PLATFORMS);
 const products = new Set<string>(QQ_CLIENT_PRODUCTS);
 
@@ -152,7 +158,7 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
       entry.sources.some((v) => typeof v !== 'string')
     )
       throw new Error(`QQ 构建目录条目无效：${key}`);
-    for (const field of ['architectures', 'forms', 'channels']) {
+    for (const field of ['architectures', 'forms', 'channels', 'packages', 'releaseDates']) {
       if (
         entry[field] !== undefined &&
         (!Array.isArray(entry[field]) ||
@@ -209,7 +215,13 @@ export function mergeQqClientBuildCatalog(
       sources: uniqueSorted([...current.sources, ...incoming.sources]),
     };
     if (current.product || incoming.product) merged.product = current.product ?? incoming.product;
-    for (const field of ['architectures', 'forms', 'channels'] as const) {
+    for (const field of [
+      'architectures',
+      'forms',
+      'channels',
+      'packages',
+      'releaseDates',
+    ] as const) {
       const values = uniqueSorted([...(current[field] ?? []), ...(incoming[field] ?? [])]);
       if (values.length) merged[field] = values;
     }
@@ -222,7 +234,7 @@ export function mergeQqClientBuildCatalog(
       local.updatedAt && (!remote.updatedAt || local.updatedAt > remote.updatedAt)
         ? local.updatedAt
         : remote.updatedAt,
-    sources: { ...local.sources, ...remote.sources },
+    sources: { ...remote.sources, ...local.sources },
     entries,
   };
 }
@@ -230,6 +242,10 @@ export function mergeQqClientBuildCatalog(
 /** 复用与构建脚本同一份解析逻辑，避免架构识别、版本折叠与 TIM 分类漂移。 */
 export function parseQqDecoderBuilds(value: unknown): QqClientBuildCatalog {
   return parseQqDecoderBuildsShared(value, { sourceName: 'qqdecoder', minAccepted: 1 });
+}
+
+export function parseQqntPatcherBuilds(value: unknown): QqClientBuildCatalog {
+  return parseQqntPatcherBuildsShared(value, { sourceName: 'qqnt-patcher', minAccepted: 1 });
 }
 
 /**
@@ -296,10 +312,13 @@ export function inferQqClientBuild(
   }
 
   const candidates: QqClientBuildInference[] = [];
+  const androidFamily = (version: string) => version.split('.').slice(0, 3).join('.');
+  const sameAndroidFamily = (row: (typeof allEntries)[number], version: string) =>
+    row.entry.platform === 'android' &&
+    getProduct(row.entry) === 'qq' &&
+    row.entry.versions.some((other) => androidFamily(other) === androidFamily(version));
   const hasForeignEntryInRange = (start: number, end: number, version: string) =>
-    allEntries.some(
-      (row) => row.id >= start && row.id <= end && !row.entry.versions.includes(version),
-    );
+    allEntries.some((row) => row.id >= start && row.id <= end && !sameAndroidFamily(row, version));
   const hasAnyEntryInRange = (start: number, end: number) =>
     allEntries.some((row) => row.id >= start && row.id <= end);
 
@@ -308,6 +327,29 @@ export function inferQqClientBuild(
     const phones = [...new Set(group.phones)].sort((a, b) => a - b);
     const pads = [...new Set(group.pads)].sort((a, b) => a - b);
     const base = group.officialPhone ?? phones[0]!;
+    if (
+      pads.includes(base + 48) &&
+      !pads.includes(base + 39) &&
+      !hasForeignEntryInRange(base, base + 95, version)
+    ) {
+      if (target >= base && target <= base + 95) {
+        const offset = target - base;
+        candidates.push({
+          platform: 'android',
+          versions: [version],
+          forms: [offset < 48 ? 'phone' : 'pad'],
+          inference: {
+            rule: 'android-release-48-slot',
+            anchorId: String(base),
+            anchorVersion: version,
+            offset,
+            channelSlot: offset % 48,
+            label: '按旧版手机／平板 48 槽模板推断',
+          },
+        });
+      }
+      continue;
+    }
     if (!pads.includes(base + 39) || hasForeignEntryInRange(base, base + 77, version)) continue;
 
     if (target >= base && target <= base + 77) {
@@ -532,20 +574,31 @@ export async function fetchQqClientBuildCatalog(
   const results = await Promise.allSettled([
     fetchJsonWithMirrors(QQ_CLIENT_BUILDS_URL, parseQqClientBuildCatalog, fetcher, reqOptions),
     fetchJsonWithMirrors(QQ_CLIENT_BUILDS_UPSTREAM_URL, parseQqDecoderBuilds, fetcher, reqOptions),
+    fetchJsonWithMirrors(QQ_CLIENT_BUILDS_PATCHER_URL, parseQqntPatcherBuilds, fetcher, reqOptions),
   ]);
-  const first = results[0],
-    second = results[1];
-  if (first?.status === 'fulfilled' && second?.status === 'fulfilled') {
-    try {
-      return mergeQqClientBuildCatalog(first.value, second.value);
-    } catch {
-      return first.value;
+  let merged: QqClientBuildCatalog | null = null;
+  for (const result of results) {
+    if (result.status !== 'fulfilled') continue;
+    if (!merged) {
+      merged = result.value;
+      continue;
+    }
+    const incoming = result.value;
+    merged = { ...merged, sources: { ...merged.sources, ...incoming.sources } };
+    for (const [key, entry] of Object.entries(incoming.entries)) {
+      try {
+        merged = mergeQqClientBuildCatalog(merged, { ...incoming, entries: { [key]: entry } });
+      } catch {
+        /* 同 ID 冲突时保留优先源，不让其他条目丢失。 */
+      }
     }
   }
-  if (first?.status === 'fulfilled') return first.value;
-  if (second?.status === 'fulfilled') return second.value;
+  if (merged) return merged;
   throw new Error(
-    `QQ 构建目录更新失败：${first?.status === 'rejected' ? first.reason : ''}；${second?.status === 'rejected' ? second.reason : ''}`,
+    `QQ 构建目录更新失败：${results
+      .map((result) => (result.status === 'rejected' ? String(result.reason) : ''))
+      .filter(Boolean)
+      .join('；')}`,
   );
 }
 

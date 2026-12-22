@@ -218,6 +218,7 @@ function resolveClusterFallback(
 ): DeviceSourcePresentation {
   const originLabel = sourceKind === 'live-flags' ? '根据实时消息特征推断' : '根据本地消息特征推断';
   const offlineCluster = sourceKind === 'offline-40801' ? cluster : null;
+  const menuLabel = (label: string) => (fromInstId ? `${label} · ${fromInstId}` : label);
   switch (cluster) {
     case 'bot':
       return {
@@ -236,7 +237,7 @@ function resolveClusterFallback(
       return {
         iconKind: 'android',
         iconLabel: 'Android',
-        menuLabel: 'Android',
+        menuLabel: menuLabel('Android'),
         platformLabel: 'Android 主线特征',
         versionLabel: null,
         originLabel,
@@ -249,7 +250,7 @@ function resolveClusterFallback(
       return {
         iconKind: 'ios',
         iconLabel: 'iOS / iPad',
-        menuLabel: 'iOS / iPad',
+        menuLabel: menuLabel('iOS / iPad'),
         platformLabel: 'iOS / iPad 特征',
         versionLabel: null,
         originLabel,
@@ -262,7 +263,7 @@ function resolveClusterFallback(
       return {
         iconKind: 'desktop',
         iconLabel: '桌面端',
-        menuLabel: '桌面端',
+        menuLabel: menuLabel('桌面端'),
         platformLabel: '桌面端特征',
         versionLabel: null,
         originLabel,
@@ -462,4 +463,53 @@ export function resolveDeviceSourcePresentation(
 
 export function productLabel(product?: QqClientProduct): string {
   return PRODUCT_LABELS[product ?? 'qq'];
+}
+
+export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
+  weq: 'WeQ 核验锚点',
+  qqdecoder: 'CattaFish/qqDecoder',
+  'qqnt-patcher': 'CattaFish/QQNT-Patcher',
+  'napcat-reference': 'NapCat 参考表',
+  'official-android': 'QQ 官方 Android',
+  'official-desktop': 'QQ 官方桌面端',
+  'qq-subid-supplement': 'GuZhi223 补充表',
+  'shirobot-presets': 'ShiroBot 预设',
+  'android-store-yingyongbao': '应用宝',
+  'android-store-huawei': '华为应用市场',
+  'android-store-vivo': 'vivo 应用商店',
+  'android-store-appchina': '应用汇',
+  'telegram-qq-updatelog': 'QQ 更新日志',
+};
+
+export function deviceBuildEvidence(
+  build: QqClientBuild | QqClientBuildInference | null | undefined,
+  catalog?: QqClientBuildCatalog,
+) {
+  if (!build) return null;
+  const sources =
+    'sources' in build
+      ? build.sources.map((key) => ({
+          key,
+          label: DEVICE_BUILD_SOURCE_LABELS[key] ?? key,
+          url: catalog?.sources[key] ?? null,
+        }))
+      : [];
+  return {
+    versions: build.versions ?? [],
+    sources,
+    releaseDates: 'releaseDates' in build ? (build.releaseDates ?? []) : [],
+    packages: 'packages' in build ? (build.packages ?? []) : [],
+    beta: build.beta === true,
+    inference: 'inference' in build ? build.inference : null,
+  };
+}
+
+export function liveDeviceClusterLabel(
+  cluster: OfflineClientClusterKind | undefined,
+): string | null {
+  if (cluster === 'android-main') return 'Android 主线';
+  if (cluster === 'ios-ipad') return 'iOS / iPad';
+  if (cluster === 'desktop') return '桌面端';
+  if (cluster === 'bot') return '机器人';
+  return null;
 }

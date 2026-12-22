@@ -9,12 +9,15 @@ import { trpc } from '../trpc/client';
 import { openExternalLink } from '../lib/openExternalLink';
 import {
   PLATFORM_LABELS,
+  deviceBuildEvidence,
+  liveDeviceClusterLabel,
   productLabel,
   resolveDeviceSourcePresentation,
 } from '../../../shared/message_device_source';
 import type { Message } from '../im-template/template/types';
 import { FormSelect } from './FormSelect';
 import { MessageDeviceIcon } from './MessageDeviceIcon';
+import { MessageDeviceBuildEvidence } from './MessageDeviceBuildEvidence';
 import { NumericText } from './NumericText';
 import { useToastApi } from './Toast.shared';
 
@@ -81,14 +84,14 @@ export function MessageDeviceTab({
   const overrides = dirQuery.data?.overrides;
   const override = query.data?.override ?? null;
   const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent || live?.sentFromWeq);
+  const offline = query.data?.offlineCluster ?? null;
   const resolved = resolveDeviceSourcePresentation(
     live,
     catalog,
     overrides,
-    message.offlineDeviceCluster ?? null,
+    offline?.kind ?? message.offlineDeviceCluster ?? null,
     { isSentFromWeq, sendType: message.sendType },
   );
-  const offline = query.data?.offlineCluster ?? null;
   const subAppId = resolved?.fromInstId ?? null;
 
   const autoBuild = resolved?.autoBuild ?? null;
@@ -193,6 +196,8 @@ export function MessageDeviceTab({
   }
 
   const autoInfo = resolved?.autoBuild ?? null;
+  const evidence = deviceBuildEvidence(autoInfo, catalog);
+  const liveClusterLabel = liveDeviceClusterLabel(live?.liveCluster);
   const capturedAt =
     query.data?.live && 'capturedAt' in query.data.live ? query.data.live.capturedAt : null;
 
@@ -257,6 +262,14 @@ export function MessageDeviceTab({
                   </td>
                 </tr>
               ) : null}
+              {liveClusterLabel ? (
+                <tr>
+                  <th scope="row">实时端簇</th>
+                  <td>
+                    {liveClusterLabel}（<NumericText>{live?.liveCluster}</NumericText>）
+                  </td>
+                </tr>
+              ) : null}
               {live?.elemTags?.length ? (
                 <tr>
                   <th scope="row">线包元素顺序</th>
@@ -299,14 +312,7 @@ export function MessageDeviceTab({
                   </td>
                 </tr>
               ) : null}
-              {autoInfo && 'inference' in autoInfo ? (
-                <tr>
-                  <th scope="row">推断依据</th>
-                  <td>
-                    <NumericText>{autoInfo.inference.label}</NumericText>
-                  </td>
-                </tr>
-              ) : null}
+              <MessageDeviceBuildEvidence evidence={evidence} />
               {autoInfo && 'channels' in autoInfo && autoInfo.channels?.length ? (
                 <tr>
                   <th scope="row">分发渠道</th>

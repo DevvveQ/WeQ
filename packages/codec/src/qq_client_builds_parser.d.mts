@@ -14,6 +14,8 @@ export type ParsedQqClientBuild = {
   forms?: readonly string[];
   channels?: readonly string[];
   beta?: boolean;
+  packages?: readonly string[];
+  releaseDates?: readonly string[];
   sources: readonly string[];
 };
 export type ParsedQqClientBuildCatalog = {
@@ -51,6 +53,11 @@ export function classifyQqDecoderRow(row: unknown): {
   version: string;
 } | null;
 export function parseQqDecoderBuilds(
+  value: unknown,
+  options?: { sourceName?: string; minAccepted?: number },
+): ParsedQqClientBuildCatalog;
+
+export function parseQqntPatcherBuilds(
   value: unknown,
   options?: { sourceName?: string; minAccepted?: number },
 ): ParsedQqClientBuildCatalog;

@@ -10,6 +10,7 @@ import {
   normalizeQqClientId,
   normalizeQqClientVersion,
   parseQqDecoderBuilds,
+  parseQqntPatcherBuilds,
   QQ_CLIENT_PLATFORMS,
   QQ_CLIENT_PRODUCTS,
   uniqueSorted,
@@ -45,7 +46,7 @@ const SOURCES = {
   qqdecoder: 'https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json',
   'napcat-reference':
     'https://github.com/DevvveQ/napcat_fork/blob/main/packages%2Fnapcat-core%2Fexternal%2Fappid.json',
-  weq: 'https://github.com/DevvveQ/WeQ/blob/dev/packages/platform/test/linux_runtime.test.ts',
+  weq: 'https://github.com/DevvveQ/WeQ/blob/dev/scripts/refresh-qq-client-builds.mjs',
   'official-android':
     'https://im.qq.com/proxy/domain/qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/mobileConfig.json',
   'official-desktop': SUPPORTED_DESKTOP_URL,
@@ -79,6 +80,8 @@ function canonical(entry) {
   if (entry.forms?.length) result.forms = uniqueSorted(entry.forms);
   if (entry.channels?.length) result.channels = uniqueSorted(entry.channels);
   if (entry.beta) result.beta = true;
+  if (entry.packages?.length) result.packages = uniqueSorted(entry.packages);
+  if (entry.releaseDates?.length) result.releaseDates = uniqueSorted(entry.releaseDates);
   result.sources = uniqueSorted(entry.sources);
   return result;
 }
@@ -103,6 +106,8 @@ function add(entries, key, platform, v, fields = {}) {
       architectures: [],
       forms: [],
       channels: [],
+      packages: [],
+      releaseDates: [],
       sources: [],
     };
   }
@@ -112,6 +117,8 @@ function add(entries, key, platform, v, fields = {}) {
   if (fields.channel)
     current.channels.push(fields.channel === '官方' ? 'official' : fields.channel);
   if (fields.beta) current.beta = true;
+  if (fields.package) current.packages.push(fields.package);
+  if (fields.releaseDate) current.releaseDates.push(fields.releaseDate);
   if (fields.source) current.sources.push(fields.source);
 }
 
@@ -148,6 +155,8 @@ export function readCatalog(data) {
     entry.architectures.push(...(row.architectures ?? []));
     entry.forms.push(...(row.forms ?? []));
     entry.channels.push(...(row.channels ?? []));
+    entry.packages.push(...(row.packages ?? []));
+    entry.releaseDates.push(...(row.releaseDates ?? []));
     entry.sources.push(...row.sources);
     if (row.beta) entry.beta = true;
   }
@@ -169,6 +178,8 @@ export function importQqDecoder(raw, previous = {}) {
     else entry.architectures.push(...(row.architectures ?? []));
     entry.forms.push(...(row.forms ?? []));
     entry.channels.push(...(row.channels ?? []));
+    entry.packages.push(...(row.packages ?? []));
+    entry.releaseDates.push(...(row.releaseDates ?? []));
     if (row.beta) entry.beta = true;
   }
   return entries;
@@ -241,71 +252,30 @@ export function importSupplementAndroidGray(raw, previous = {}) {
   return entries;
 }
 
-/**
- * 仅导入平台明确且无冲突的 QQNT-Patcher 条目：
- * - Watch → platform: 'android', product: 'watch'
- * - Android 4.x → product: 'tim'；其他 Android / macOS 正常导入
- * - 无 platform 的历史条目默认跳过；仅在 WeQ 已核验 Android 手机/平板、版本与 QQ/QQ(Pad) 一致且形态匹配时补来源。
- */
+/** 合并公开 QQNT-Patcher 历史表；无平台时仅用能识别的产品名、版本族与形态。 */
 export function importQqntPatcher(raw, previous = {}) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    throw new Error('QQNT-Patcher subid.json 格式无效');
+  const parsed = parseQqntPatcherBuilds(raw);
   const entries = structuredClone(previous);
-  for (const [key, row] of Object.entries(raw)) {
-    if (!normalizeQqClientId(key) || !row || typeof row !== 'object') continue;
-    const plat = row.platform;
-    if (!plat) {
-      const known = entries[key];
-      const legacy =
-        typeof row.version === 'string'
-          ? row.version.match(/^QQ(\(Pad\))? (\d+\.\d+\.\d+\.\d+)$/i)
-          : null;
-      if (
-        legacy &&
-        known?.platform === 'android' &&
-        (known.product ?? 'qq') === 'qq' &&
-        known.sources?.includes('weq') &&
-        known.forms?.includes(legacy[1] ? 'pad' : 'phone') &&
-        known.versions?.includes(legacy[2])
-      ) {
-        add(entries, key, 'android', legacy[2], { source: 'qqnt-patcher' });
-      }
+  for (const [key, row] of Object.entries(parsed.entries)) {
+    const old = entries[key];
+    if (old && (old.platform !== row.platform || (old.product ?? 'qq') !== (row.product ?? 'qq')))
       continue;
-    }
-    if (plat === 'TIM') continue;
-    if (plat === 'Watch') {
-      add(entries, key, 'android', row.version, { product: 'watch', source: 'qqnt-patcher' });
-      continue;
-    }
-    const platform = {
-      Windows: 'windows',
-      macOS: 'macos',
-      Linux: 'linux',
-      Android: 'android',
-      iOS: 'ios',
-    }[plat];
-    if (!platform) continue;
-    const v = normalizeQqClientVersion(row.version, platform);
-    if (!v) continue;
-    const product = platform === 'android' && v.startsWith('4.') ? 'tim' : undefined;
-    const beta = typeof row.version === 'string' && /-Beta$/i.test(row.version);
-    const form = row.arch === 'Pad' ? 'pad' : row.arch === 'Phone' ? 'phone' : undefined;
-    const channels =
-      typeof row.channel === 'string' && row.channel
-        ? row.channel
-            .split(/\s*\/\s*/)
-            .map((part) => part.trim())
-            .filter(Boolean)
-        : [undefined];
-    for (const channel of channels) {
-      add(entries, key, platform, v, {
-        product,
-        form,
-        channel,
-        beta,
-        source: 'qqnt-patcher',
-      });
-    }
+    if (
+      old?.sources?.includes('weq') &&
+      old.forms?.length &&
+      row.forms?.length &&
+      !row.forms.some((form) => old.forms.includes(form))
+    )
+      continue; // 已有确证优先，单条冲突不影响其余来源。
+    for (const v of row.versions)
+      add(entries, key, row.platform, v, { product: row.product, source: 'qqnt-patcher' });
+    const entry = entries[key];
+    entry.architectures.push(...(row.architectures ?? []));
+    entry.forms.push(...(row.forms ?? []));
+    entry.channels.push(...(row.channels ?? []));
+    entry.packages.push(...(row.packages ?? []));
+    entry.releaseDates.push(...(row.releaseDates ?? []));
+    if (row.beta) entry.beta = true;
   }
   return entries;
 }

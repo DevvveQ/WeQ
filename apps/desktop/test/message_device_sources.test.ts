@@ -409,7 +409,7 @@ describe('resolveDeviceSourcePresentation', () => {
       ),
     ).toMatchObject({
       iconKind: 'android',
-      menuLabel: 'Android',
+      menuLabel: 'Android · 537900123',
       originLabel: '根据实时消息特征推断',
       matchKind: 'live-flags',
       fromInstId: '537900123',
@@ -419,7 +419,7 @@ describe('resolveDeviceSourcePresentation', () => {
     expect(resolveDeviceSourcePresentation(source, undefined, undefined, 'ios-ipad')).toMatchObject(
       {
         iconKind: 'ios',
-        menuLabel: 'iOS / iPad',
+        menuLabel: 'iOS / iPad · 537900123',
         originLabel: '根据本地消息特征推断',
         matchKind: 'offline-40801',
         fromInstId: '537900123',
