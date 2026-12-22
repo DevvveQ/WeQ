@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { macForceClickAsset } from './src/main/macos/force_click_build';
+import { QQ_SYNC_BUILD_ID_PLACEHOLDER, qqSyncBuildIdPlugin } from './src/main/qq_sync/build_id';
 import { developmentWeb, prepareWebAssets } from '../../scripts/dev-web.mjs';
 import { buildRevision } from '../../scripts/build-revision.mjs';
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
@@ -98,6 +98,7 @@ export default defineConfig({
       retainDevelopmentMainChunks(),
       successfulDevelopmentReload('main', developmentReload),
       macForceClickAsset(resolve(import.meta.dirname, 'src/main/macos/force_click.m')),
+      qqSyncBuildIdPlugin(resolve(import.meta.dirname, '../..')),
       {
         name: 'weq-remote-web-assets',
         async buildStart() {
@@ -165,9 +166,9 @@ export default defineConfig({
         output: {
           banner: ({ name }) =>
             name === 'index'
-              ? `const __WEQ_BUILD_REVISION__ = ${JSON.stringify(buildRevision(resolve(import.meta.dirname, '../..')))};`
+              ? `const __WEQ_BUILD_REVISION__ = ${JSON.stringify(buildRevision(resolve(import.meta.dirname, '../..')))};\nglobalThis.__WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
               : name === 'qqSyncWorker'
-                ? `const __WEQ_QQ_SYNC_BUILD_ID__ = ${JSON.stringify(randomUUID())};`
+                ? `const __WEQ_QQ_SYNC_BUILD_ID__ = "${QQ_SYNC_BUILD_ID_PLACEHOLDER}";`
                 : '',
           entryFileNames: (chunk) =>
             chunk.name === 'imageWorker' ||

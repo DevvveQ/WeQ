@@ -19,10 +19,27 @@ import {
   type SyncProxyStatus,
 } from './ipc';
 
+declare global {
+  var __WEQ_QQ_SYNC_BUILD_ID__: string | undefined;
+}
+
 const starting = new Map<string, Promise<{ config: SyncProxyConfig; status: SyncProxyStatus }>>();
 const enabledByRoot = new Map<string, { enabled: boolean; expiresAt: number }>();
+const expectedBuildIds = new Map<string, string>();
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const runCommand = promisify(execFile);
+
+/** 优先使用随当前主进程一起构建的 buildId；未打包环境仅首次从磁盘读取并缓存。 */
+export function resolveExpectedQqSyncBuildId(entry: string): string | undefined {
+  if (typeof globalThis.__WEQ_QQ_SYNC_BUILD_ID__ === 'string') {
+    return globalThis.__WEQ_QQ_SYNC_BUILD_ID__;
+  }
+  const cached = expectedBuildIds.get(entry);
+  if (cached) return cached;
+  const buildId = readQqSyncBuildId(entry);
+  if (buildId) expectedBuildIds.set(entry, buildId);
+  return buildId;
+}
 
 export function isQqSyncProxyEnabled(root: string): boolean {
   const now = Date.now();
@@ -117,7 +134,7 @@ async function ensureQqSyncController(root: string, deferListen = false) {
   const promise = (async () => {
     const config = await ensureConfig(root);
     const entry = resolveChildWorkerPath('qqSyncWorker.mjs', moduleDir);
-    const expectedBuildId = readQqSyncBuildId(entry);
+    const expectedBuildId = resolveExpectedQqSyncBuildId(entry);
     const isCurrent = (candidate: SyncProxyStatus | undefined): boolean =>
       Boolean(
         candidate &&
