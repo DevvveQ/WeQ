@@ -1,87 +1,139 @@
-import { CircleHelp, Laptop, Megaphone, Monitor, Tablet, Terminal, Watch } from 'lucide-react';
+import { CircleHelp, Laptop, Megaphone, Monitor, SquareTerminal, Tablet } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { DeviceSourceIconKind } from '../../../shared/message_device_source';
 
+const ICON_SIZE = 16;
+
 function WindowsGlyph() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-      <rect x="1" y="1" width="4.4" height="4.4" rx="0.5" />
-      <rect x="6.6" y="1" width="4.4" height="4.4" rx="0.5" />
-      <rect x="1" y="6.6" width="4.4" height="4.4" rx="0.5" />
-      <rect x="6.6" y="6.6" width="4.4" height="4.4" rx="0.5" />
+    <svg
+      width={ICON_SIZE}
+      height={ICON_SIZE}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3.5" y="3.5" width="6.7" height="6.7" rx="1" />
+      <rect x="13.8" y="3.5" width="6.7" height="6.7" rx="1" />
+      <rect x="3.5" y="13.8" width="6.7" height="6.7" rx="1" />
+      <rect x="13.8" y="13.8" width="6.7" height="6.7" rx="1" />
     </svg>
   );
 }
 
 function AndroidGlyph() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-      <path d="M3.4 2.2a.45.45 0 0 1 .62.14l.5.8A3.8 3.8 0 0 1 6 2.85c.52 0 1.02.1 1.48.29l.5-.8a.45.45 0 1 1 .76.48l-.48.77A3.6 3.6 0 0 1 9.8 6.6H2.2a3.6 3.6 0 0 1 1.54-3.01l-.48-.77a.45.45 0 0 1 .14-.62ZM4.45 4.8a.45.45 0 1 0 0 .9.45.45 0 0 0 0-.9Zm3.1 0a.45.45 0 1 0 0 .9.45.45 0 0 0 0-.9Z" />
-      <rect x="2.2" y="7.4" width="7.6" height="2.4" rx="0.8" />
+    <svg
+      width={ICON_SIZE}
+      height={ICON_SIZE}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4.5 14a7.5 7.5 0 0 1 15 0" />
+      <path d="M4.5 14v3.8a1.7 1.7 0 0 0 1.7 1.7h11.6a1.7 1.7 0 0 0 1.7-1.7V14Z" />
+      <path d="M8 7.5 6.2 4.3M16 7.5l1.8-3.2" />
+      <circle cx="9" cy="11" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="11" r="1" fill="currentColor" stroke="none" />
     </svg>
   );
 }
 
 function AppleGlyph() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-      <path d="M7.9 2.3c.35-.44.58-1.05.5-1.66-.53.03-1.15.36-1.51.8-.32.38-.6 1-.52 1.6.58.04 1.18-.3 1.53-.74ZM9.7 6.35c-.01-1.26 1.02-1.87 1.07-1.9-.58-.86-1.49-.98-1.81-.99-.77-.08-1.5.46-1.89.46-.4 0-1-.45-1.64-.44-.84.01-1.62.49-2.05 1.25-.88 1.54-.23 3.82.63 5.06.42.61.92 1.29 1.58 1.26.64-.03.88-.41 1.65-.41.77 0 .99.41 1.66.4.69-.01 1.12-.62 1.54-1.23.48-.71.68-1.4.69-1.44-.02-.01-1.42-.55-1.43-2.02Z" />
+    <svg
+      width={ICON_SIZE}
+      height={ICON_SIZE}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <g transform="translate(-1.6 -0.05)">
+        <path d="M12.3 6.2c.1-1.9 1.6-3.4 3.5-3.4-.1 1.9-1.5 3.4-3.5 3.4Z" />
+        <path d="M18.9 12.8c0-2.1 1.5-3.3 2-3.6-1.1-1.5-2.7-1.8-3.6-1.8-1.4 0-2.5.9-3.2.9s-2-.9-3.2-.9c-1.7 0-3.3 1-4.1 2.5-1.6 2.8-.4 6.9 1.1 9.1.8 1.2 1.8 2.3 2.9 2.3 1.2 0 1.6-.7 3.1-.7s1.8.7 3.1.7c1.2 0 2-1.1 2.9-2.2.8-1.1 1.2-2.3 1.3-2.5-.2-.1-2.3-1-2.3-3.8Z" />
+      </g>
     </svg>
   );
 }
 
 function HarmonyGlyph() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path
-        d="M6 1.4 10 3.7v4.6L6 10.6 2 8.3V3.7L6 1.4Z"
+        d="M12 2.4 20.4 7.2v9.6L12 21.6 3.6 16.8V7.2L12 2.4Z"
         stroke="currentColor"
-        strokeWidth="1.25"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
-      <circle cx="6" cy="6" r="1.45" fill="currentColor" />
+      <circle cx="12" cy="12" r="3" fill="currentColor" />
     </svg>
   );
 }
 
 function TimGlyph() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <rect
-        x="1.3"
-        y="1.3"
-        width="9.4"
-        height="9.4"
-        rx="2.4"
+        x="3.2"
+        y="3.2"
+        width="17.6"
+        height="17.6"
+        rx="4.5"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="2"
       />
-      <path
-        d="M3.7 4.2h4.6M6 4.2v3.9"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
+      <path d="M8 8.6h8M12 8.6v7.4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function WatchGlyph() {
+  return (
+    <svg
+      width={ICON_SIZE}
+      height={ICON_SIZE}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="5.5" y="5.5" width="13" height="13" rx="3.8" />
+      <path d="M9 5.5V3.4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2.1M9 18.5v2.1a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-2.1" />
+      <path d="M12 9.2V12l1.8 1.3" />
     </svg>
   );
 }
 
 function WeqGlyph() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <rect
-        x="1.2"
-        y="1.2"
-        width="9.6"
-        height="9.6"
-        rx="2.6"
+        x="3.2"
+        y="3.2"
+        width="17.6"
+        height="17.6"
+        rx="4.5"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="2"
       />
       <path
-        d="M3.2 4.1 4.4 8l1.6-2.9L7.6 8l1.2-3.9"
+        d="M7.2 9.1 9.3 15.2 12 10.6l2.7 4.6 2.1-6.1"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="1.85"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -104,10 +156,10 @@ export function MessageDeviceIcon({
       glyph = <WindowsGlyph />;
       break;
     case 'macos':
-      glyph = <Laptop size={12} strokeWidth={1.9} aria-hidden="true" />;
+      glyph = <Laptop size={ICON_SIZE} strokeWidth={2} viewBox="0 2 24 21" aria-hidden="true" />;
       break;
     case 'linux':
-      glyph = <Terminal size={12} strokeWidth={1.9} aria-hidden="true" />;
+      glyph = <SquareTerminal size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />;
       break;
     case 'android':
       glyph = <AndroidGlyph />;
@@ -122,22 +174,22 @@ export function MessageDeviceIcon({
       glyph = <TimGlyph />;
       break;
     case 'desktop':
-      glyph = <Monitor size={12} strokeWidth={1.9} aria-hidden="true" />;
+      glyph = <Monitor size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />;
       break;
     case 'pad':
-      glyph = <Tablet size={12} strokeWidth={1.9} aria-hidden="true" />;
+      glyph = <Tablet size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />;
       break;
     case 'watch':
-      glyph = <Watch size={12} strokeWidth={1.9} aria-hidden="true" />;
+      glyph = <WatchGlyph />;
       break;
     case 'official':
-      glyph = <Megaphone size={12} strokeWidth={1.9} aria-hidden="true" />;
+      glyph = <Megaphone size={ICON_SIZE} strokeWidth={2} viewBox="1 2 22 21" aria-hidden="true" />;
       break;
     case 'weq':
       glyph = <WeqGlyph />;
       break;
     case 'unknown':
-      glyph = <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />;
+      glyph = <CircleHelp size={ICON_SIZE} strokeWidth={2} aria-hidden="true" />;
       break;
   }
   return (

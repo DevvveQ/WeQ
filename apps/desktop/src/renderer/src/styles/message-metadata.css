@@ -14,6 +14,7 @@
   --weq-msg-meta-max-width: min(168px, max(64px, 18vw));
   --weq-msg-meta-font-size: 11px;
   --weq-msg-meta-color: var(--weq-fg-secondary);
+  --weq-msg-device-icon-size: 16px;
   --weq-msg-chip-bg: color-mix(in srgb, var(--weq-fg-muted) 9%, transparent);
   --weq-msg-chip-border: color-mix(in srgb, var(--weq-fg-muted) 18%, transparent);
   --weq-msg-todo-tone: #0f766e;
@@ -361,19 +362,31 @@ html[data-theme='dark'] {
 }
 
 .weq-message-device-icon {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: var(--weq-msg-device-icon-size);
+  height: var(--weq-msg-device-icon-size);
   flex-shrink: 0;
   color: var(--weq-msg-meta-color);
   opacity: 0.82;
+  vertical-align: -0.2em;
 }
 
-.weq-message-device-icon[data-inferred] {
-  border-bottom: 1px dotted currentColor;
-  box-sizing: border-box;
+.weq-message-device-icon > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.weq-message-device-icon[data-inferred]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 1px;
+  inset-block-end: -2px;
+  border-bottom: 1.5px dotted currentColor;
+  pointer-events: none;
 }
 
 .weq-message-roaming {
