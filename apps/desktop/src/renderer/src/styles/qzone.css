@@ -276,15 +276,21 @@ button.weq-qzn-home-stat .weq-qzn-home-stat-label {
 .weq-qzn-personal-profile {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
   gap: 8px 12px;
   margin: 0;
   font-size: 13px;
 }
 .weq-qzn-personal-profile > div {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  align-items: baseline;
+  display: contents;
+}
+@supports (grid-template-columns: subgrid) {
+  .weq-qzn-personal-profile > div {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+  }
 }
 .weq-qzn-personal-profile dd {
   margin: 0;

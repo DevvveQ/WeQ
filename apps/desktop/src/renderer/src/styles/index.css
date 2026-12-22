@@ -64,7 +64,7 @@ html[data-theme='light'],
   --destructive-foreground: oklch(0.99 0 0);
   --border: oklch(0.91 0 0);
   --input: oklch(0.91 0 0);
-  --ring: color-mix(in srgb, var(--weq-accent-effective) 50%, transparent);
+  --ring: rgba(0, 153, 255, 0.5);
   --radius: 0.5rem;
   /* streamdown 的表格外层/代码块头用 bg-sidebar + border-sidebar。 */
   --sidebar: var(--card);
@@ -79,29 +79,20 @@ html[data-theme='light'],
    * 只用明度与透明通道分层：文字最深（与底拉开对比）、底色最浅、描边居中。
    * 三件套分开定义，是因为它们叠在不同的底上（卡片、行内确认条、徽章）。
    */
-  --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #0a2f52);
+  --weq-warn-fg: #0a4b84;
   --weq-warn-solid: var(--weq-accent-effective);
-  --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
-  --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 34%, transparent);
+  --weq-warn-bg: rgba(0, 153, 255, 0.1);
+  --weq-warn-border: rgba(0, 153, 255, 0.34);
   --weq-bg-app: var(--background);
   --weq-bg-surface: var(--card);
   --weq-bg-elevated: oklch(0.985 0 0);
-  --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
-  --weq-chat-glow-secondary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 10%,
-    rgba(255, 220, 83, 0.22)
-  );
-  --weq-chat-glow-tertiary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 8%,
-    rgba(83, 206, 144, 0.22)
-  );
-  --weq-chat-glow-quaternary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 7%,
-    rgba(132, 126, 224, 0.16)
-  );
+  /* 旧内核（如 Android WebView < 111）不支持 color-mix()，且 Tailwind v4 的自动回退会把
+   * color-mix(in srgb, var(--weq-accent-effective) p%, ...) 削成不透明原色；显式给中性回退，
+   * 再由下方 @supports (color: color-mix(...)) 启用主题混色。 */
+  --weq-chat-glow-primary: rgba(0, 153, 255, 0.12);
+  --weq-chat-glow-secondary: rgba(255, 220, 83, 0.22);
+  --weq-chat-glow-tertiary: rgba(83, 206, 144, 0.22);
+  --weq-chat-glow-quaternary: rgba(132, 126, 224, 0.16);
   --weq-chat-bg:
     radial-gradient(86% 72% at 8% -12%, var(--weq-chat-glow-primary) 0, transparent 54%),
     radial-gradient(72% 62% at 92% 8%, var(--weq-chat-glow-secondary) 0, transparent 48%),
@@ -114,47 +105,75 @@ html[data-theme='light'],
   --weq-fg-primary: var(--foreground);
   --weq-danger-solid-background: #a91727;
   --weq-danger-solid-foreground: #ffffff;
-  --weq-danger-solid-hover: color-mix(in srgb, var(--weq-danger-solid-background) 92%, #000000);
+  --weq-danger-solid-hover: #9b1524;
   --weq-list-alert-ink: #a61d2b;
   --weq-list-info-ink: #205bb5;
   --weq-list-attention-ink: #805500;
-  --weq-control-selected-background: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 14%,
-    var(--weq-bg-surface)
-  );
+  --weq-control-selected-background: rgba(0, 153, 255, 0.12);
   --weq-list-selected-background: var(--weq-control-selected-background);
   --weq-fg-secondary: oklch(0.45 0.02 248);
   --weq-fg-muted: oklch(0.58 0.015 248);
   /* 普通分区、列表与菜单统一用 1px 实线及此颜色；仅临时确认区保留虚线。 */
-  --weq-border-subtle: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 12%,
-    color-mix(in srgb, var(--weq-fg-primary) 16%, transparent)
-  );
-  --weq-border-strong: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 18%,
-    color-mix(in srgb, var(--weq-fg-primary) 28%, transparent)
-  );
+  --weq-border-subtle: rgba(15, 23, 42, 0.14);
+  --weq-border-strong: rgba(15, 23, 42, 0.24);
   --weq-overlay: rgba(255, 255, 255, 0.72);
   /* Frosted bars (chat header / composer / group-info panel). Translucent so the
    * single --chat-surface gradient stays continuous behind them, with a blur to
    * read as glass. See chat.css. */
-  --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 58%, transparent);
+  --weq-bar-surface: rgba(255, 255, 255, 0.72);
   --weq-bar-border: var(--weq-border-subtle);
   --weq-shadow-soft: 0 18px 40px -26px rgba(7, 31, 61, 0.28);
   --weq-shadow-card: 0 24px 60px -28px rgba(7, 31, 61, 0.18);
 }
 
+@supports (color: color-mix(in srgb, red, red)) {
+  :root,
+  html[data-theme='light'],
+  [data-component-preview] {
+    --ring: color-mix(in srgb, var(--weq-accent-effective) 50%, transparent);
+    --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #0a2f52);
+    --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 10%, transparent);
+    --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 34%, transparent);
+    --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 18%, transparent);
+    --weq-chat-glow-secondary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 10%,
+      rgba(255, 220, 83, 0.22)
+    );
+    --weq-chat-glow-tertiary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 8%,
+      rgba(83, 206, 144, 0.22)
+    );
+    --weq-chat-glow-quaternary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 7%,
+      rgba(132, 126, 224, 0.16)
+    );
+    --weq-danger-solid-hover: color-mix(in srgb, var(--weq-danger-solid-background) 92%, #000000);
+    --weq-control-selected-background: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 14%,
+      var(--weq-bg-surface)
+    );
+    --weq-border-subtle: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 12%,
+      color-mix(in srgb, var(--weq-fg-primary) 16%, transparent)
+    );
+    --weq-border-strong: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 18%,
+      color-mix(in srgb, var(--weq-fg-primary) 28%, transparent)
+    );
+    --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 58%, transparent);
+  }
+}
+
 html[data-theme='dark'],
 .dark,
 :where(html[data-theme='dark']) [data-component-preview] {
-  --weq-control-selected-background: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 18%,
-    var(--weq-bg-surface)
-  );
+  --weq-control-selected-background: rgba(86, 168, 247, 0.18);
   --weq-list-selected-background: var(--weq-control-selected-background);
   --weq-list-alert-ink: #ffa39e;
   --weq-list-info-ink: #94c5ff;
@@ -177,66 +196,95 @@ html[data-theme='dark'],
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+  --ring: rgba(86, 168, 247, 0.55);
   --sidebar: var(--card);
   --sidebar-foreground: var(--foreground);
 
   --weq-accent: #56a8f7;
   /* 深色态：文字往白里提一档才够对比，底色 / 描边都比浅色态重一点。 */
-  --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #ffffff);
+  --weq-warn-fg: #b9ddff;
   --weq-warn-solid: var(--weq-accent-effective);
-  --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
-  --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
+  --weq-warn-bg: rgba(86, 168, 247, 0.16);
+  --weq-warn-border: rgba(86, 168, 247, 0.4);
   --weq-bg-app: var(--background);
   --weq-bg-surface: var(--card);
   --weq-bg-elevated: oklch(0.24 0.01 250);
-  --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
-  --weq-chat-glow-secondary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 16%,
-    rgba(86, 168, 247, 0.1)
-  );
-  --weq-chat-glow-tertiary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 12%,
-    rgba(83, 206, 144, 0.08)
-  );
-  --weq-chat-glow-quaternary: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 10%,
-    rgba(132, 126, 224, 0.07)
-  );
+  --weq-chat-glow-primary: rgba(86, 168, 247, 0.22);
+  --weq-chat-glow-secondary: rgba(86, 168, 247, 0.1);
+  --weq-chat-glow-tertiary: rgba(83, 206, 144, 0.08);
+  --weq-chat-glow-quaternary: rgba(132, 126, 224, 0.07);
   --weq-chat-bg:
     radial-gradient(125% 78% at 6% -10%, var(--weq-chat-glow-primary) 0, transparent 52%),
     radial-gradient(110% 72% at 104% 2%, var(--weq-chat-glow-secondary) 0, transparent 50%),
     radial-gradient(84% 72% at 82% 100%, var(--weq-chat-glow-tertiary) 0, transparent 56%),
     radial-gradient(74% 66% at 22% 90%, var(--weq-chat-glow-quaternary) 0, transparent 58%),
-    linear-gradient(
-      165deg,
-      color-mix(in srgb, var(--weq-accent-effective) 11%, #14161a),
-      color-mix(in srgb, var(--weq-accent-effective) 5%, #111317)
-    );
+    linear-gradient(165deg, #14161a, #111317);
   --weq-chat-bubble-other: #262729;
   --weq-chat-bubble-mine: #505257;
   --weq-chat-bubble-active: #333436;
   --weq-fg-primary: var(--foreground);
   --weq-fg-secondary: oklch(0.82 0.01 250);
   --weq-fg-muted: oklch(0.7 0.01 250);
-  --weq-border-subtle: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 16%,
-    rgba(255, 255, 255, 0.1)
-  );
-  --weq-border-strong: color-mix(
-    in srgb,
-    var(--weq-accent-effective) 26%,
-    rgba(255, 255, 255, 0.16)
-  );
+  --weq-border-subtle: rgba(255, 255, 255, 0.12);
+  --weq-border-strong: rgba(255, 255, 255, 0.2);
   --weq-overlay: rgba(21, 24, 29, 0.78);
-  --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 55%, transparent);
+  --weq-bar-surface: rgba(34, 34, 34, 0.72);
   --weq-bar-border: var(--weq-border-subtle);
   --weq-shadow-soft: 0 18px 40px -24px rgba(0, 0, 0, 0.52);
   --weq-shadow-card: 0 22px 46px -24px rgba(0, 0, 0, 0.48);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  html[data-theme='dark'],
+  .dark,
+  :where(html[data-theme='dark']) [data-component-preview] {
+    --weq-control-selected-background: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 18%,
+      var(--weq-bg-surface)
+    );
+    --weq-ring: color-mix(in srgb, var(--weq-accent-effective) 55%, transparent);
+    --weq-warn-fg: color-mix(in srgb, var(--weq-accent-effective) 55%, #ffffff);
+    --weq-warn-bg: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+    --weq-warn-border: color-mix(in srgb, var(--weq-accent-effective) 40%, transparent);
+    --weq-chat-glow-primary: color-mix(in srgb, var(--weq-accent-effective) 30%, transparent);
+    --weq-chat-glow-secondary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 16%,
+      rgba(86, 168, 247, 0.1)
+    );
+    --weq-chat-glow-tertiary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 12%,
+      rgba(83, 206, 144, 0.08)
+    );
+    --weq-chat-glow-quaternary: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 10%,
+      rgba(132, 126, 224, 0.07)
+    );
+    --weq-chat-bg:
+      radial-gradient(125% 78% at 6% -10%, var(--weq-chat-glow-primary) 0, transparent 52%),
+      radial-gradient(110% 72% at 104% 2%, var(--weq-chat-glow-secondary) 0, transparent 50%),
+      radial-gradient(84% 72% at 82% 100%, var(--weq-chat-glow-tertiary) 0, transparent 56%),
+      radial-gradient(74% 66% at 22% 90%, var(--weq-chat-glow-quaternary) 0, transparent 58%),
+      linear-gradient(
+        165deg,
+        color-mix(in srgb, var(--weq-accent-effective) 11%, #14161a),
+        color-mix(in srgb, var(--weq-accent-effective) 5%, #111317)
+      );
+    --weq-border-subtle: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 16%,
+      rgba(255, 255, 255, 0.1)
+    );
+    --weq-border-strong: color-mix(
+      in srgb,
+      var(--weq-accent-effective) 26%,
+      rgba(255, 255, 255, 0.16)
+    );
+    --weq-bar-surface: color-mix(in srgb, var(--weq-bg-surface) 55%, transparent);
+  }
 }
 
 html {
@@ -253,20 +301,11 @@ html {
  * ──────────────────────────────────────────────────────────────────── */
 
 html[data-background='plain'] {
-  --weq-chat-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
-    color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
-  );
+  --weq-chat-bg: linear-gradient(180deg, #fafcff, #f8faff);
 }
 
 html[data-background='paper'] {
   --weq-chat-bg:
-    radial-gradient(
-      130% 96% at 50% -28%,
-      color-mix(in srgb, var(--weq-accent-effective) 5%, transparent) 0,
-      transparent 62%
-    ),
     repeating-linear-gradient(
       135deg,
       rgba(255, 255, 255, 0) 0 10px,
@@ -280,59 +319,32 @@ html[data-background='grid'] {
   --weq-chat-bg:
     linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
     linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 3%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
+    linear-gradient(180deg, #fafcff, #f8faff);
 }
 
 html[data-background='dots'] {
   --weq-chat-bg:
     radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.075) 0 0.8px, transparent 1px) 0 0 / 16px
     16px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.1%, white)
-    );
+    linear-gradient(180deg, #fafcff, #f8faff);
 }
 
 html[data-background='wash'] {
-  --weq-chat-bg: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
-    #fbfcff 34%,
-    #fffdf7 68%,
-    #fafdfb 100%
-  );
+  --weq-chat-bg: linear-gradient(145deg, #f3f7ff 0%, #fbfcff 34%, #fffdf7 68%, #fafdfb 100%);
 }
 
 html[data-background='telegram'] {
   --weq-chat-bg:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 2.4%, white),
-      color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
-    );
+    linear-gradient(180deg, #f9fbff, #f7f9fd);
 }
 
 html[data-theme='dark'][data-background='plain'] {
-  --weq-chat-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--weq-accent-effective) 9%, #16181c),
-    color-mix(in srgb, var(--weq-accent-effective) 4.5%, #131419)
-  );
+  --weq-chat-bg: linear-gradient(180deg, #16181c, #131419);
 }
 
 html[data-theme='dark'][data-background='paper'] {
   --weq-chat-bg:
-    radial-gradient(
-      130% 96% at 50% -28%,
-      color-mix(in srgb, var(--weq-accent-effective) 10%, transparent) 0,
-      transparent 62%
-    ),
     repeating-linear-gradient(
       135deg,
       rgba(255, 255, 255, 0) 0 10px,
@@ -346,42 +358,158 @@ html[data-theme='dark'][data-background='grid'] {
   --weq-chat-bg:
     linear-gradient(0deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
     linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 10%, #161a18),
-      color-mix(in srgb, var(--weq-accent-effective) 4.5%, #121513)
-    );
+    linear-gradient(180deg, #161a18, #121513);
 }
 
 html[data-theme='dark'][data-background='dots'] {
   --weq-chat-bg:
     radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.1) 0 0.8px, transparent 1px) 0 0 / 16px
     16px,
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 9%, #171b19),
-      color-mix(in srgb, var(--weq-accent-effective) 4%, #121513)
-    );
+    linear-gradient(180deg, #171b19, #121513);
 }
 
 html[data-theme='dark'][data-background='wash'] {
-  --weq-chat-bg: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--weq-accent-effective) 12%, #1a2027) 0%,
-    #181d24 34%,
-    #1d1b20 68%,
-    #161b19 100%
-  );
+  --weq-chat-bg: linear-gradient(145deg, #1a2027 0%, #181d24 34%, #1d1b20 68%, #161b19 100%);
 }
 
 html[data-theme='dark'][data-background='telegram'] {
   --weq-chat-bg:
     url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
-    linear-gradient(
+    linear-gradient(180deg, #181c21, #14171b);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  html[data-background='plain'] {
+    --weq-chat-bg: linear-gradient(
       180deg,
-      color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
-      color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+      color-mix(in srgb, var(--weq-accent-effective) 3.5%, white),
+      color-mix(in srgb, var(--weq-accent-effective) 1.6%, white)
     );
+  }
+
+  html[data-background='paper'] {
+    --weq-chat-bg:
+      radial-gradient(
+        130% 96% at 50% -28%,
+        color-mix(in srgb, var(--weq-accent-effective) 5%, transparent) 0,
+        transparent 62%
+      ),
+      repeating-linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0) 0 10px,
+        rgba(0, 0, 0, 0.012) 10px 11px,
+        rgba(255, 255, 255, 0) 11px 22px
+      ),
+      linear-gradient(180deg, #fdfdfc 0%, #f9faf7 56%, #f6f7f3 100%);
+  }
+
+  html[data-background='grid'] {
+    --weq-chat-bg:
+      linear-gradient(0deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(90deg, rgba(0, 0, 0, 0.032) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 3%, white),
+        color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+      );
+  }
+
+  html[data-background='dots'] {
+    --weq-chat-bg:
+      radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.075) 0 0.8px, transparent 1px) 0 0 / 16px
+      16px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 2.8%, white),
+        color-mix(in srgb, var(--weq-accent-effective) 1.1%, white)
+      );
+  }
+
+  html[data-background='wash'] {
+    --weq-chat-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 5.5%, white) 0%,
+      #fbfcff 34%,
+      #fffdf7 68%,
+      #fafdfb 100%
+    );
+  }
+
+  html[data-background='telegram'] {
+    --weq-chat-bg:
+      url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 2.4%, white),
+        color-mix(in srgb, var(--weq-accent-effective) 1.2%, white)
+      );
+  }
+
+  html[data-theme='dark'][data-background='plain'] {
+    --weq-chat-bg: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--weq-accent-effective) 9%, #16181c),
+      color-mix(in srgb, var(--weq-accent-effective) 4.5%, #131419)
+    );
+  }
+
+  html[data-theme='dark'][data-background='paper'] {
+    --weq-chat-bg:
+      radial-gradient(
+        130% 96% at 50% -28%,
+        color-mix(in srgb, var(--weq-accent-effective) 10%, transparent) 0,
+        transparent 62%
+      ),
+      repeating-linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0) 0 10px,
+        rgba(255, 255, 255, 0.02) 10px 11px,
+        rgba(255, 255, 255, 0) 11px 22px
+      ),
+      linear-gradient(180deg, #1c211d 0%, #181c19 56%, #151815 100%);
+  }
+
+  html[data-theme='dark'][data-background='grid'] {
+    --weq-chat-bg:
+      linear-gradient(0deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 20px 20px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 10%, #161a18),
+        color-mix(in srgb, var(--weq-accent-effective) 4.5%, #121513)
+      );
+  }
+
+  html[data-theme='dark'][data-background='dots'] {
+    --weq-chat-bg:
+      radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.1) 0 0.8px, transparent 1px) 0 0 /
+      16px 16px,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 9%, #171b19),
+        color-mix(in srgb, var(--weq-accent-effective) 4%, #121513)
+      );
+  }
+
+  html[data-theme='dark'][data-background='wash'] {
+    --weq-chat-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--weq-accent-effective) 12%, #1a2027) 0%,
+      #181d24 34%,
+      #1d1b20 68%,
+      #161b19 100%
+    );
+  }
+
+  html[data-theme='dark'][data-background='telegram'] {
+    --weq-chat-bg:
+      url('../../../../../../resources/img/chat-doodle-tile.svg') 0 0 / 1040px 860px repeat,
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--weq-accent-effective) 7%, #181c21),
+        color-mix(in srgb, var(--weq-accent-effective) 3.4%, #14171b)
+      );
+  }
 }
 
 /* Authoritative themed canvas for the chat main column (and empty state) in dark

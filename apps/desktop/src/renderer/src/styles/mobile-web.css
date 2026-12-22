@@ -244,7 +244,16 @@ html:where([data-weq-layout='single'])[data-component-style][data-theme]
   button[aria-current='page']
   .weq-mobile-tab-icon {
   border-radius: 6px;
-  background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+  background: var(--weq-list-selected-background, rgba(0, 153, 255, 0.14));
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  :where(html[data-weq-layout='single'])
+    .weq-mobile-tabs
+    button[aria-current='page']
+    .weq-mobile-tab-icon {
+    background: color-mix(in srgb, var(--weq-accent-effective) 16%, transparent);
+  }
 }
 
 :where(html[data-weq-layout='single']) .weq-mobile-tab-icon {
@@ -445,7 +454,13 @@ html:where([data-weq-layout='single'])[data-theme='dark']
 }
 
 :where(html[data-weq-layout='single']) .weq-mobile-navigation button:active {
-  background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  background: var(--weq-list-selected-background, rgba(0, 153, 255, 0.12));
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  :where(html[data-weq-layout='single']) .weq-mobile-navigation button:active {
+    background: color-mix(in srgb, var(--weq-accent-effective) 12%, transparent);
+  }
 }
 
 :where(html[data-weq-layout='single'])
