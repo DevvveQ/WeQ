@@ -106,3 +106,30 @@ it('隐藏页面中止版本等待，新版就绪只通知，不重载当前页�
     delete window.weqRemoteShell;
   }
 });
+
+it('直连在线页无本地版本标记时，兼容旧网关不将旧缓存误报为更新，新网关仍可接收后续升级', async () => {
+  versionMeta.remove();
+  const upgraded = 'c'.repeat(64);
+  const oldFetch = vi.fn(async () => reply(current));
+  vi.stubGlobal('fetch', oldFetch);
+  close = watchRemoteRelease();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(oldFetch).toHaveBeenCalledTimes(1);
+  expect(useToast.getState().toasts).toHaveLength(0);
+  close();
+
+  let calls = 0;
+  const newFetch = vi.fn(async () => {
+    calls += 1;
+    if (calls === 1) return reply('');
+    if (calls === 2) return reply(current);
+    if (calls === 3) return reply(upgraded);
+    return new Promise<Response>(() => {});
+  });
+  vi.stubGlobal('fetch', newFetch);
+  close = watchRemoteRelease();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(calls).toBe(4);
+  expect(useToast.getState().toasts).toHaveLength(1);
+  expect(useToast.getState().toasts[0]?.title).toBe('WeQ 界面更新已就绪');
+});

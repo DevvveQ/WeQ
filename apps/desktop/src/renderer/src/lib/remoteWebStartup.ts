@@ -157,6 +157,7 @@ export function watchRemoteRelease() {
   let version = document.querySelector<HTMLMetaElement>(
     'meta[name="weq-local-web-release"]',
   )?.content;
+  const localDocument = Boolean(version);
   let supported = true;
   let canWait = false;
   let request: AbortController | undefined;
@@ -190,8 +191,14 @@ export function watchRemoteRelease() {
       canWait = response.headers.get('X-WeQ-Local-Release-Wait') === '1';
       if (canWait) delay = 0;
       if (!/^[a-f0-9]{64}$/.test(available)) return;
-      if (!version) version = available;
-      else if (available !== version) {
+      if (!version) {
+        // 旧版手机网关在直连在线页时仍会回传磁盘旧缓存；首次无本地版本标记就收到哈希时，只启动离线准备并停止提醒。
+        if (!localDocument && !params.has('since')) {
+          supported = false;
+          return;
+        }
+        version = available;
+      } else if (available !== version) {
         version = available;
         notifyRemoteReload(available);
       }
