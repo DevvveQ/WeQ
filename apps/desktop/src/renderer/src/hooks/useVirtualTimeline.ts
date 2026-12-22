@@ -75,6 +75,7 @@ export function useVirtualTimeline({
   estimateSize,
   warmBytesAt,
   warmBudgetBytes = TIMELINE_PREWARM_BUDGET,
+  onMissingScrollTarget,
 }: {
   ids: string[];
   keys?: string[];
@@ -85,11 +86,22 @@ export function useVirtualTimeline({
   estimateSize: (index: number) => number;
   warmBytesAt?: (index: number) => number;
   warmBudgetBytes?: number;
+  onMissingScrollTarget?: (
+    id: string,
+    options?: {
+      align?: 'start' | 'center' | 'end';
+      flash?: boolean;
+      focus?: boolean;
+      onSettled?: TimelineLocationSettled;
+    },
+  ) => boolean;
 }) {
   const mobileWeb = useMobileWebLayout();
   const enabled = ids.length > TIMELINE_VIRTUAL_THRESHOLD;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const onMissingScrollTargetRef = useRef(onMissingScrollTarget);
+  onMissingScrollTargetRef.current = onMissingScrollTarget;
   const deliveringOffset = useRef(false);
   const reportTimelineOffset = useRef<((offset: number, scrolling: boolean) => void) | null>(null);
   const touching = useRef(false);
@@ -616,6 +628,9 @@ export function useVirtualTimeline({
       capture: () => (context.current.active ? undefined : suspendedAnchor.current),
       hasMessage: (id) => context.current.index.has(id),
       scrollTo: (id, options) => {
+        if (!context.current.index.has(id) && onMissingScrollTargetRef.current?.(id, options)) {
+          return true;
+        }
         scrollRevision.current++;
         return position(id, options?.align ?? 'center', {
           flash: options?.flash,

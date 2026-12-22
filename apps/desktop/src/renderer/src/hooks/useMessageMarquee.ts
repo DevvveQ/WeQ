@@ -125,8 +125,14 @@ export function useMessageMarquee({
       Math.max(0, Math.min(drag.element.clientHeight, drag.clientY - bounds.top)) +
       drag.element.scrollTop;
     drag.endY = y;
-    for (const row of timelineViewport(drag.element)?.geometry() ?? []) drag.rows.set(row.id, row);
-    for (const row of drag.element.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    for (const row of timelineViewport(drag.element)?.geometry() ?? []) {
+      if (row.id.startsWith('fold:') && (row.id.endsWith(':header') || row.id.endsWith(':footer')))
+        continue;
+      drag.rows.set(row.id, row);
+    }
+    for (const row of drag.element.querySelectorAll<HTMLElement>(
+      '[data-message-id]:not([data-weq-fold-role="header"]):not([data-weq-fold-role="footer"])',
+    )) {
       const rect = row.getBoundingClientRect();
       if (rect.height <= 0) continue;
       drag.rows.set(row.dataset.messageId!, {
@@ -236,12 +242,14 @@ export function useMessageMarquee({
       drag.modifiers.metaKey ||
       drag.modifiers.shiftKey
     ) {
-      const row = [...drag.element.querySelectorAll<HTMLElement>('[data-message-id]')].find(
-        (row) => {
-          const rect = row.getBoundingClientRect();
-          return rect.height > 0 && event.clientY >= rect.top && event.clientY <= rect.bottom;
-        },
-      );
+      const row = [
+        ...drag.element.querySelectorAll<HTMLElement>(
+          '[data-message-id]:not([data-weq-fold-role="header"]):not([data-weq-fold-role="footer"])',
+        ),
+      ].find((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.height > 0 && event.clientY >= rect.top && event.clientY <= rect.bottom;
+      });
       const id = row?.dataset.messageId;
       if (id) {
         suppressClick.current = true;
@@ -285,7 +293,7 @@ export function useMessageMarquee({
         const modified = event.ctrlKey || event.metaKey || event.shiftKey;
         if (
           event.target.closest(
-            'input, textarea, select, [contenteditable="true"], [data-windowed-scrollbar]',
+            'input, textarea, select, [contenteditable="true"], [data-windowed-scrollbar], [data-weq-fold-toggle]',
           )
         )
           return;

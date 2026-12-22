@@ -17,9 +17,11 @@ import { trpc } from '../../trpc/client';
 import { FormSelect } from '../FormSelect';
 import { SegmentedControl } from '../SegmentedControl';
 import { useTabActive } from '../RetainedTabs.shared';
+import { AutoSave } from './AutoSave';
 import { Card, Row } from './controls';
 import { QqShowSettings } from './QqShowSettings';
 import { SharedDisplayToggle } from './SharedDisplayToggle';
+import { useNumericSettingDraft } from './useNumericSettingDraft';
 import '../../styles/message-display-settings.css';
 import '../../styles/search-scope.css';
 
@@ -150,10 +152,50 @@ const groups = [
   },
 ] as const;
 
+function CollapseGrayTipsThresholdControl() {
+  const ready = useClientPreferences((state) => state.ready);
+  useClientPreferences((state) => state.tick);
+  const count = preferenceValue('collapseGrayTipsThreshold', 5);
+  const [draft, setDraft] = useNumericSettingDraft(
+    'collapse-gray-tips-threshold',
+    ready ? count : undefined,
+    count,
+  );
+  const value = draft.trim() ? Number(draft) : '';
+  const valid = typeof value === 'number' && Number.isInteger(value) && value >= 2 && value <= 50;
+  return (
+    <AutoSave
+      value={value}
+      saved={count}
+      ready={ready}
+      valid={valid}
+      save={async (next) => {
+        if (!(await changePreference('collapseGrayTipsThreshold', Number(next))))
+          throw new Error('折叠阈值未保存，请重试');
+      }}
+      reset={() => setDraft(String(count))}
+    >
+      <input
+        className="weq-set-input weq-set-input-sm"
+        type="number"
+        min={2}
+        max={50}
+        step={1}
+        value={draft}
+        aria-label="连续灰条折叠阈值"
+        aria-invalid={!valid}
+        disabled={!ready}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+    </AutoSave>
+  );
+}
+
 export function MessageDisplayOptions() {
   const active = useTabActive();
   const settings = trpc.bootstrap.getSettings.useQuery(undefined, { enabled: active });
   const showTypingBadge = usePreferenceValue('showTypingBadge', false);
+  const collapseGrayTips = usePreferenceValue('collapseConsecutiveGrayTips', false);
   useClientPreferences((state) => state.tick);
   const renderGroup = (group: (typeof groups)[number]) => (
     <Row
@@ -227,6 +269,26 @@ export function MessageDisplayOptions() {
           desc="同一人的连续发言只在组首显示头像和发送者信息。"
           control={<SharedDisplayToggle name="groupConsecutiveMessages" label="合并连续发言" />}
         />
+        <Row
+          settingId="collapse-consecutive-gray-tips"
+          desc="将连续出现的低优先级系统提示收起为一条灰条，可随时展开或收起；全员禁言、改群名等关键提示保持单独显示。"
+          control={
+            <span
+              data-setting-fallback={!collapseGrayTips ? 'collapse-gray-tips-threshold' : undefined}
+            >
+              <SharedDisplayToggle name="collapseConsecutiveGrayTips" label="自动折叠连续灰条" />
+            </span>
+          }
+        />
+        {collapseGrayTips ? (
+          <Row
+            settingId="collapse-gray-tips-threshold"
+            indent
+            label="折叠阈值"
+            desc="连续可折叠灰条至少达到此条数时才会合并（2–50，默认 5）。"
+            control={<CollapseGrayTipsThresholdControl />}
+          />
+        ) : null}
         <Row
           settingId="show-empty-messages"
           desc="以居中灰条显示无正文占位、同步水位占位、漫游已撤回或删除空槽及暂未解析的消息。"

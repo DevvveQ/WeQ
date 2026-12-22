@@ -11,7 +11,12 @@ import {
 } from './chatTimelineModel';
 import type { ConversationInteraction } from '../../../../shared/conversation_interaction';
 import { PICKED_BROWSER_FILE_MAX_BYTES } from '../../../../shared/browser_file_upload';
-import { accountBinding, preferenceValue, usePreferenceValues } from '../../lib/clientPreferences';
+import {
+  accountBinding,
+  changePreference,
+  preferenceValue,
+  usePreferenceValues,
+} from '../../lib/clientPreferences';
 import {
   searchSlashEmojis,
   type SlashEmojiFace,
@@ -347,6 +352,21 @@ import { useTabActive } from '../../components/RetainedTabs.shared';
 import { loadHiddenMessageIds, saveHiddenMessageIds } from './hiddenMessages';
 import { MessageRow } from './messageRow';
 import { grayTipOf, isAntiRecallInterceptTip, messageElements } from './messageRow.shared';
+import {
+  buildGrayTipFoldProjection,
+  buildLongImageItems,
+  clampCollapseGrayTipsThreshold,
+  expandFoldSelectionIds,
+  resolveFoldSelectionState,
+  type GrayTipFoldGroup,
+} from './grayTipFold';
+import { GrayTipFoldRow } from '../../components/GrayTipFoldRow';
+import {
+  GrayTipFoldContextMenu,
+  type GrayTipFoldContextMenuState,
+} from '../../components/GrayTipFoldContextMenu';
+import { GrayTipNamesContext } from '../../lib/grayTipProfile';
+import type { TimelineLocationSettled } from '../../lib/timelineViewport';
 import { IntentSenseProvider } from '../../components/intentSense/context';
 import { useIntentSenseStatus } from '../../components/intentSense/context.shared';
 import { intentTimelineTargets, messageHasIntentText } from '../../lib/intentTimeline';
@@ -1003,13 +1023,18 @@ function ChatPaneContent({
     swipeToQuote,
     slashEmojiEnabled,
     memeSuggestEnabled,
+    collapseConsecutiveGrayTips,
+    collapseGrayTipsThreshold,
   } = usePreferenceValues([
     'autoFetchMissingMessages',
     'showUnreadDivider',
     'swipeToQuote',
     'slashEmojiEnabled',
     'memeSuggestEnabled',
+    'collapseConsecutiveGrayTips',
+    'collapseGrayTipsThreshold',
   ]);
+  const grayTipFallbackNames = useContext(GrayTipNamesContext);
   const autoFetchGaps = tabActive && autoFetchMissing;
   const [readingJump, setReadingJump] = useState<{
     run: NonNullable<ChatPaneProps['onJumpToReadingPosition']>;
@@ -1826,6 +1851,111 @@ function ChatPaneContent({
         message.id === unreadBoundaryId || timelineGaps.has(message.id),
     });
   }, [groupConsecutiveMessages, visibleMessages, deletedKeys, timelineGaps, unreadBoundaryId]);
+  const [foldMenu, setFoldMenu] = useState<GrayTipFoldContextMenuState | null>(null);
+  const foldScope = JSON.stringify([user.id, conversation?.type, conversation?.id]);
+  const [expandedFoldState, setExpandedFoldState] = useState<{
+    scope: string;
+    ids: ReadonlySet<string>;
+  }>(() => ({ scope: foldScope, ids: new Set() }));
+  const expandedFoldIds = useMemo(
+    () => (expandedFoldState.scope === foldScope ? expandedFoldState.ids : new Set<string>()),
+    [expandedFoldState, foldScope],
+  );
+  const pendingFoldLocateRef = useRef<{
+    scope: string;
+    id: string;
+    options?: {
+      align?: 'start' | 'center' | 'end';
+      flash?: boolean;
+      focus?: boolean;
+      onSettled?: TimelineLocationSettled;
+    };
+  } | null>(null);
+  const foldGroupsRef = useRef<ReadonlyMap<string, GrayTipFoldGroup>>(new Map());
+  const messageToFoldGroupRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const foldEnabled =
+    collapseConsecutiveGrayTips &&
+    (conversation?.type === 'direct' || conversation?.type === 'group');
+  const foldThreshold = clampCollapseGrayTipsThreshold(collapseGrayTipsThreshold);
+  const foldProjection = useMemo(
+    () =>
+      buildGrayTipFoldProjection(visibleMessages, {
+        enabled: foldEnabled,
+        threshold: foldThreshold,
+        expandedIds: expandedFoldIds,
+        conversation: conversation ?? undefined,
+        user,
+        fallbackNames: grayTipFallbackNames,
+        breakBefore: (previous, message) =>
+          timelineGaps.has(message.id) ||
+          message.id === unreadBoundaryId ||
+          shouldShowMessageTime(previous.createdAt, message.createdAt),
+      }),
+    [
+      visibleMessages,
+      foldEnabled,
+      foldThreshold,
+      expandedFoldIds,
+      conversation,
+      user,
+      grayTipFallbackNames,
+      timelineGaps,
+      unreadBoundaryId,
+    ],
+  );
+  foldGroupsRef.current = foldProjection.groups;
+  messageToFoldGroupRef.current = foldProjection.messageToGroupId;
+  const expandFoldGroup = useCallback(
+    (groupId: string) => {
+      const group = foldGroupsRef.current.get(groupId);
+      if (group && selectionAnchor.current === groupId && group.memberIds[0]) {
+        selectionAnchor.current = group.memberIds[0];
+      }
+      setExpandedFoldState((prev) => {
+        const current = prev.scope === foldScope ? prev.ids : new Set<string>();
+        if (current.has(groupId)) return prev;
+        const next = new Set(current);
+        next.add(groupId);
+        return { scope: foldScope, ids: next };
+      });
+    },
+    [foldScope, selectionAnchor],
+  );
+  const collapseFoldGroup = useCallback(
+    (groupId: string) => {
+      const group = foldGroupsRef.current.get(groupId);
+      if (group && selectionAnchor.current && group.memberIds.includes(selectionAnchor.current)) {
+        selectionAnchor.current = groupId;
+      }
+      setExpandedFoldState((prev) => {
+        if (prev.scope !== foldScope || !prev.ids.has(groupId)) return prev;
+        const next = new Set(prev.ids);
+        next.delete(groupId);
+        return { scope: foldScope, ids: next };
+      });
+    },
+    [foldScope, selectionAnchor],
+  );
+  const onMissingScrollTarget = useCallback(
+    (
+      id: string,
+      options?: {
+        align?: 'start' | 'center' | 'end';
+        flash?: boolean;
+        focus?: boolean;
+        onSettled?: TimelineLocationSettled;
+      },
+    ) => {
+      const groupId = messageToFoldGroupRef.current.get(id);
+      if (!groupId) return false;
+      const group = foldGroupsRef.current.get(groupId);
+      if (!group || group.expanded) return false;
+      pendingFoldLocateRef.current = { scope: foldScope, id, options };
+      expandFoldGroup(groupId);
+      return true;
+    },
+    [expandFoldGroup, foldScope],
+  );
   const compactHeader = useMobileWebLayout();
   const desktopMessageRecords = useClosingContent(
     !compactHeader && tabActive ? (messageRecords ?? null) : null,
@@ -1904,6 +2034,60 @@ function ChatPaneContent({
   const messageImage = useMessageImage();
   selectionCancelRef.current = selectionFlow.cancel;
   const selectionOrder = selectionFlow.order;
+  const displaySelectableOrder = useMemo(() => {
+    if (!foldProjection.groups.size) return selectionOrder;
+    const emitted = new Set<string>();
+    const order: string[] = [];
+    for (const id of selectionOrder) {
+      const groupId = foldProjection.messageToGroupId.get(id);
+      const group = groupId ? foldProjection.groups.get(groupId) : undefined;
+      if (group && !group.expanded) {
+        if (!emitted.has(group.id)) {
+          emitted.add(group.id);
+          order.push(group.id);
+        }
+        continue;
+      }
+      order.push(id);
+    }
+    return order;
+  }, [selectionOrder, foldProjection.groups, foldProjection.messageToGroupId]);
+  const visualSelectedIds = useMemo(() => {
+    if (!foldProjection.groups.size) return selectedIds;
+    const next = new Set(selectedIds);
+    for (const group of foldProjection.groups.values()) {
+      if (!group.expanded && group.memberIds.every((id) => selectedIds.has(id))) {
+        for (const memberId of group.memberIds) next.delete(memberId);
+        next.add(group.id);
+      }
+    }
+    return next;
+  }, [selectedIds, foldProjection.groups]);
+  const handleSelectionChange = useCallback(
+    (ids: Set<string>) => {
+      const expanded = expandFoldSelectionIds(ids, foldGroupsRef.current);
+      for (const id of ids) {
+        const group = foldGroupsRef.current.get(id);
+        if (group) {
+          for (const member of group.members) selection.messageCache.set(member.id, member);
+        }
+      }
+      selectionFlow.onChange(expanded);
+    },
+    [selectionFlow.onChange, selection.messageCache],
+  );
+  const handleBeforeSelect = useCallback(
+    (id: string, modifiers: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
+      if (
+        foldGroupsRef.current.has(id) ||
+        (selectionAnchor.current && foldGroupsRef.current.has(selectionAnchor.current))
+      ) {
+        return false;
+      }
+      return selectionFlow.beforeSelect(id, modifiers);
+    },
+    [selectionFlow.beforeSelect, selectionAnchor],
+  );
   const hasComposerExtensions = Boolean(composerTools || composerAttachments);
   const hasComposerParameters = Boolean(composerParameters);
   useLayoutEffect(() => {
@@ -2076,6 +2260,20 @@ function ChatPaneContent({
     messageScrollRef.current = element;
     onTimelineElement?.(element);
   });
+  useLayoutEffect(() => {
+    const pending = pendingFoldLocateRef.current;
+    if (!pending) return;
+    if (pending.scope !== foldScope) {
+      pendingFoldLocateRef.current = null;
+      return;
+    }
+    const scroll = messageScrollRef.current;
+    if (!scroll) return;
+    const viewport = timelineViewport(scroll);
+    if (viewport?.hasMessage && !viewport.hasMessage(pending.id)) return;
+    pendingFoldLocateRef.current = null;
+    if (viewport) viewport.scrollTo(pending.id, pending.options);
+  }, [foldProjection, foldScope, messageScrollRef]);
   const pagingOlder = useStableCallback((element: HTMLElement) => {
     if (hasOlder && !loading && !loadingOlder) void onLoadOlder?.(element);
   });
@@ -2427,15 +2625,15 @@ function ChatPaneContent({
     if (picked?.length) await performBatchAction(action, picked, approvedWarnings);
   }
   const multi = useMultiSelection({
-    ids: selectionOrder,
-    selected: selectedIds,
-    onChange: selectionFlow.onChange,
+    ids: displaySelectableOrder,
+    selected: visualSelectedIds,
+    onChange: handleSelectionChange,
     enabled: selectionMode,
     disabled: !tabActive || Boolean(selectionMenu) || selectionFlow.busy || recallBusy,
     onStart: () => setSelectionMode(true),
     onExit: exitSelection,
     anchorRef: selectionAnchor,
-    beforeSelect: selectionFlow.beforeSelect,
+    beforeSelect: handleBeforeSelect,
   });
   useLayoutEffect(() => {
     if (multi.focusRequest && messageScrollRef.current)
@@ -2449,10 +2647,10 @@ function ChatPaneContent({
     enabled:
       tabActive && Boolean(conversation) && !selectionMenu && !selectionFlow.busy && !recallBusy,
     selectionMode,
-    selected: selectedIds,
-    orderedIds: selectionOrder,
+    selected: visualSelectedIds,
+    orderedIds: displaySelectableOrder,
     anchorRef: selectionAnchor,
-    onChange: selectionFlow.onChange,
+    onChange: handleSelectionChange,
     onStart: () => setSelectionMode(true),
     onSelect: (id, modifiers) => multi.toggle(id, modifiers),
   });
@@ -2470,7 +2668,13 @@ function ChatPaneContent({
   );
   const displayedGapSelected = (gap: SelectionGap) =>
     previewGapIndex ? previewGapIndex.containsGap(gap) : selectionFlow.gapSelected(gap);
-  const displayedSelectedIds = marquee.previewIds ?? selectedIds;
+  const displayedSelectedIds = useMemo(
+    () =>
+      marquee.previewIds
+        ? expandFoldSelectionIds(marquee.previewIds, foldProjection.groups)
+        : selectedIds,
+    [marquee.previewIds, selectedIds, foldProjection.groups],
+  );
   const copySelectedMessagesText = useCallback(async () => {
     if (!conversation) return;
     if (selectionBlockedReason) {
@@ -5615,9 +5819,31 @@ function ChatPaneContent({
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const focused = timelineFocusedRow();
     if (event.target !== event.currentTarget && event.target !== focused) return;
-    const ids = visibleMessages.map((message) => message.id);
+    const ids = foldProjection.focusOrder;
     if (!ids.length) return;
     const currentId = focused?.dataset.messageId;
+
+    if (event.key === 'ArrowRight' && focused?.dataset.weqFoldRole === 'collapsed') {
+      const groupId = focused.dataset.weqFoldId;
+      if (groupId) {
+        event.preventDefault();
+        expandFoldGroup(groupId);
+        focusTimelineRow(`${groupId}:header`);
+        return;
+      }
+    }
+    if (event.key === 'ArrowLeft' && focused) {
+      const foldRole = focused.dataset.weqFoldRole;
+      const groupId =
+        focused.dataset.weqFoldId ||
+        focused.closest<HTMLElement>('[data-weq-fold-id]')?.dataset.weqFoldId;
+      if (groupId && foldRole !== 'collapsed') {
+        event.preventDefault();
+        collapseFoldGroup(groupId);
+        focusTimelineRow(groupId);
+        return;
+      }
+    }
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -5764,6 +5990,23 @@ function ChatPaneContent({
     selection.messageCache.set(message.id, message);
     setSelectedIds((previous) => new Set([...previous, message.id]));
     selectionAnchor.current = message.id;
+  }
+
+  function toggleSelectFoldGroup(group: GrayTipFoldGroup, event?: ReactMouseEvent) {
+    window.getSelection()?.removeAllRanges();
+    multi.toggle(group.id, event);
+  }
+
+  function openFoldContextMenu(event: ReactMouseEvent, group: GrayTipFoldGroup) {
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu(null);
+    setFoldMenu({
+      group,
+      x: event.clientX,
+      y: event.clientY,
+      anchor: (event.currentTarget as HTMLElement) ?? null,
+    });
   }
 
   function toggleSelectMessage(message: Message, event?: ReactMouseEvent) {
@@ -6744,12 +6987,48 @@ function ChatPaneContent({
       standalone: (message) => deletedKeys.has(deletionIdentity(message.id)),
       breakBefore: (message) => timelineGaps.has(message.id) || message.id === unreadBoundaryId,
     });
+    const layoutByMessageId = new Map(picked.map((message, index) => [message.id, layout[index]!]));
+    const imageItems = buildLongImageItems(picked, foldProjection);
     try {
-      const incomplete = await messageImage.copy(source, picked.length, (start, end) => (
+      const incomplete = await messageImage.copy(source, imageItems.length, (start, end) => (
         <div className="weq-virtual-timeline">
-          {picked.slice(start, end).map((message, batchIndex) => {
+          {imageItems.slice(start, end).map((item, batchIndex) => {
             const index = start + batchIndex;
-            const { groupPosition, showTime } = layout[index]!;
+            if (item.kind === 'fold-summary') {
+              const previousItem = imageItems[index - 1];
+              const previousTime =
+                previousItem?.kind === 'message'
+                  ? previousItem.message.createdAt
+                  : previousItem?.group.members[0]?.createdAt;
+              const firstTime = item.group.members[0]?.createdAt;
+              return (
+                <div
+                  className="weq-virtual-timeline-row"
+                  data-weq-message-image-row
+                  key={item.group.id}
+                  style={{
+                    paddingBlockEnd: messageTimelineSpacing(
+                      undefined,
+                      index === imageItems.length - 1,
+                    ),
+                  }}
+                >
+                  {firstTime ? (
+                    <MessageTimeDivider
+                      value={firstTime}
+                      visible={!previousTime || shouldShowMessageTime(previousTime, firstTime)}
+                      precision="second"
+                    />
+                  ) : null}
+                  <GrayTipFoldRow mode="collapsed" group={item.group} forImage />
+                </div>
+              );
+            }
+            const message = item.message;
+            const { groupPosition, showTime } = layoutByMessageId.get(message.id) ?? {
+              groupPosition: undefined,
+              showTime: false,
+            };
             return (
               <div
                 className="weq-virtual-timeline-row"
@@ -6758,7 +7037,7 @@ function ChatPaneContent({
                 style={{
                   paddingBlockEnd: messageTimelineSpacing(
                     groupPosition,
-                    index === picked.length - 1,
+                    index === imageItems.length - 1,
                   ),
                 }}
               >
@@ -7176,9 +7455,11 @@ function ChatPaneContent({
       >
         <ChatTimeline
           messages={visibleMessages}
+          displayRows={foldEnabled ? foldProjection.rows : undefined}
+          onMissingScrollTarget={foldEnabled ? onMissingScrollTarget : undefined}
           gaps={timelineGaps}
           groupPositions={groupPositions}
-          orderedIds={selectionOrder}
+          orderedIds={displaySelectableOrder}
           scrollRef={messageScrollRef}
           contentRef={timelineContentRef}
           scope={`${user.id}:${conversation.id}`}
@@ -7240,13 +7521,71 @@ function ChatPaneContent({
                   // 预览用的是同一份实现，所以三处的画法不会再各写一套。
                   const out: React.ReactNode[] = [];
                   timeline.items.forEach((virtualRow) => {
-                    const index = virtualRow.index;
-                    const cached = rowCache.get(index);
+                    const rowPosition = virtualRow.index;
+                    const cached = rowCache.get(rowPosition);
                     if (cached?.key === virtualRow.key) {
                       out.push(cached.node);
                       return;
                     }
-                    const message = visibleMessages[index];
+                    const displayRow = foldEnabled ? foldProjection.rows[rowPosition] : undefined;
+                    if (displayRow && displayRow.kind !== 'message') {
+                      const selectionInfo =
+                        displayRow.kind === 'fold-collapsed'
+                          ? resolveFoldSelectionState(displayRow.group, displayedSelectedIds)
+                          : { state: 'none' as const, selectedCount: 0 };
+                      const previousRow = foldProjection.rows[rowPosition - 1];
+                      const previousTime =
+                        previousRow?.kind === 'message'
+                          ? previousRow.message.createdAt
+                          : previousRow?.kind === 'fold-collapsed'
+                            ? previousRow.group.members.at(-1)?.createdAt
+                            : undefined;
+                      const firstMember = displayRow.group.members[0];
+                      const node = (
+                        <div
+                          className="weq-virtual-timeline-row"
+                          role="listitem"
+                          aria-posinset={rowPosition + 1}
+                          aria-setsize={foldProjection.rows.length}
+                          key={virtualRow.key}
+                          data-index={rowPosition}
+                          data-weq-motion-key={virtualRow.key}
+                          data-weq-fold-id={displayRow.group.id}
+                          style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
+                          ref={timeline.measure}
+                        >
+                          {displayRow.kind !== 'fold-footer' && firstMember ? (
+                            <MessageTimeDivider
+                              value={firstMember.createdAt}
+                              visible={shouldShowMessageTime(previousTime, firstMember.createdAt)}
+                              precision="second"
+                            />
+                          ) : null}
+                          <GrayTipFoldRow
+                            mode={
+                              displayRow.kind === 'fold-collapsed'
+                                ? 'collapsed'
+                                : displayRow.kind === 'fold-header'
+                                  ? 'header'
+                                  : 'footer'
+                            }
+                            group={displayRow.group}
+                            selectionMode={selectionMode}
+                            selectionState={selectionInfo.state}
+                            selectedCount={selectionInfo.selectedCount}
+                            onExpand={expandFoldGroup}
+                            onCollapse={collapseFoldGroup}
+                            onToggleSelect={toggleSelectFoldGroup}
+                            onContextMenu={openFoldContextMenu}
+                          />
+                        </div>
+                      );
+                      rowCache.set(rowPosition, { key: virtualRow.key, node });
+                      out.push(node);
+                      return;
+                    }
+                    const index = displayRow ? displayRow.messageIndex : rowPosition;
+                    const message = displayRow ? displayRow.message : visibleMessages[index];
                     if (!message) return;
                     const deleted = deletedKeys.has(deletionIdentity(message.id));
                     const layoutState = message.qqElements?.some(
@@ -7436,19 +7775,22 @@ function ChatPaneContent({
                             jumpRequest?.messageId === message.id && 'is-search-hit',
                           )}
                           role="listitem"
-                          aria-posinset={index + 1}
-                          aria-setsize={visibleMessages.length}
+                          aria-posinset={rowPosition + 1}
+                          aria-setsize={
+                            foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                          }
                           key={virtualRow.key}
-                          data-index={index}
+                          data-index={rowPosition}
                           data-weq-motion-key={virtualRow.key}
                           data-weq-motion-state={layoutState}
-                          style={{ paddingBlockEnd: rowSpacing(index) }}
+                          data-weq-fold-id={displayRow?.foldGroupId}
+                          style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
                           ref={timeline.measure}
                         >
                           {children}
                         </div>
                       );
-                      rowCache.set(index, { key: virtualRow.key, node });
+                      rowCache.set(rowPosition, { key: virtualRow.key, node });
                       out.push(node);
                     }
                   });
@@ -7458,7 +7800,9 @@ function ChatPaneContent({
                       className={cn('weq-virtual-timeline', timeline.enabled && 'is-windowed')}
                       role="list"
                       aria-label="聊天消息"
-                      data-total-items={visibleMessages.length}
+                      data-total-items={
+                        foldEnabled ? foldProjection.rows.length : visibleMessages.length
+                      }
                       data-prewarm-enabled={timeline.prewarmEnabled || undefined}
                     >
                       {preview}
@@ -9027,6 +9371,25 @@ function ChatPaneContent({
               },
             },
           ]}
+        />
+      ) : null}
+      {foldMenu && foldProjection.groups.has(foldMenu.group.id) ? (
+        <GrayTipFoldContextMenu
+          state={{ ...foldMenu, group: foldProjection.groups.get(foldMenu.group.id)! }}
+          selectionState={
+            resolveFoldSelectionState(
+              foldProjection.groups.get(foldMenu.group.id)!,
+              displayedSelectedIds,
+            ).state
+          }
+          onClose={() => setFoldMenu(null)}
+          onExpand={expandFoldGroup}
+          onCollapse={collapseFoldGroup}
+          onToggleSelectGroup={(group) => {
+            if (!selectionMode) setSelectionMode(true);
+            toggleSelectFoldGroup(group);
+          }}
+          onDisableFolding={() => void changePreference('collapseConsecutiveGrayTips', false)}
         />
       ) : null}
       {avatarMenu ? (

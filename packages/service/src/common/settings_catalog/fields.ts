@@ -180,6 +180,18 @@ export const CLIENT_SETTING_FIELDS = (
     ['unread-jumps', 'combinedChatJumpMode', 'combined-chat-jump-mode', '合并入口'],
     ['quote-replies', 'swipeToQuote', 'swipe-to-quote', '左滑引用消息'],
     ['message-content', 'groupConsecutiveMessages', 'group-consecutive-messages', '合并连续发言'],
+    [
+      'message-content',
+      'collapseConsecutiveGrayTips',
+      'collapse-consecutive-gray-tips',
+      '自动折叠连续灰条',
+    ],
+    [
+      'message-content',
+      'collapseGrayTipsThreshold',
+      'collapse-gray-tips-threshold',
+      '连续灰条折叠阈值',
+    ],
     ['message-content', 'showEmptyMessages', 'show-empty-messages', '显示无正文消息'],
     ['message-content', 'showReactionEvents', 'show-reaction-events', '显示他人表情回应动态'],
     [

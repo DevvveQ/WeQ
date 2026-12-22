@@ -1824,10 +1824,11 @@ function weekStartDate(seconds: number): string {
 function rowToGroupMsg(row: SqlRow): GroupMsg {
   const msgType = toBigint(row[8]);
   const subType = toBigint(row[9]);
+  const isSyncPlaceholder = row[5] == null && msgType === 1n && subType === 1n;
   const raw40801 = row[10] instanceof Uint8Array ? row[10] : undefined;
   const sendTypeRaw = row.length > 14 && row[14] != null ? Number(toBigint(row[14])) : null;
   const offlineDeviceCluster =
-    raw40801 && sendTypeRaw !== null
+    !isSyncPlaceholder && raw40801 && sendTypeRaw !== null
       ? inferOfflineClientClusterFromBlob(
           'group',
           raw40801,
@@ -1851,7 +1852,7 @@ function rowToGroupMsg(row: SqlRow): GroupMsg {
     ...(offlineDeviceCluster ? { offlineDeviceCluster } : {}),
     msgRandom: toBigint(row[11]),
     ...(sendTypeRaw !== null ? { sendType: BigInt(sendTypeRaw) } : {}),
-    ...(row[5] == null && msgType === 1n && subType === 1n ? { syncPlaceholder: true } : {}),
+    ...(isSyncPlaceholder ? { syncPlaceholder: true } : {}),
   };
   if (row.length > SELECT_COLUMN_NAMES.length) {
     const sender = senderNameAtTime(row[12], row[13]);

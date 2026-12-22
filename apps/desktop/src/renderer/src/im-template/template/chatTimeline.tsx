@@ -15,11 +15,13 @@ import { estimateTimelinePrewarmBytes } from '../../lib/timelinePrewarm';
 import { IS_ELECTRON } from '../../lib/target.shared';
 import { deletionIdentity } from '../../lib/messageDeletion';
 import type { Message } from './types';
+import type { TimelineDisplayRow } from './grayTipFold';
 import { messageTimelineSpacing, type MessageGroupPosition } from './chatTimelineModel';
 import {
   messageElement,
   timelineViewport,
   TIMELINE_MESSAGE_SELECTOR,
+  type TimelineLocationSettled,
 } from '../../lib/timelineViewport';
 import { restoreReadingPosition } from '../../lib/conversationReadingPosition';
 import { allowsLayoutMotion, RowLayoutMotion, visibleLayoutRows } from '../../lib/layoutMotion';
@@ -34,6 +36,16 @@ type TimelineRowCache = Map<number, { key: Key; node: ReactNode }>;
 
 type ChatTimelineProps = {
   messages: Message[];
+  displayRows?: readonly TimelineDisplayRow[];
+  onMissingScrollTarget?: (
+    id: string,
+    options?: {
+      align?: 'start' | 'center' | 'end';
+      flash?: boolean;
+      focus?: boolean;
+      onSettled?: TimelineLocationSettled;
+    },
+  ) => boolean;
   gaps: ReadonlyMap<string, { id: string }>;
   groupPositions?: readonly (MessageGroupPosition | undefined)[];
   orderedIds: string[];
@@ -241,6 +253,7 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
       !previous.loading &&
       jumpRevision === previous.jumpRevision &&
       (messages !== previous.messages ||
+        this.props.displayRows !== previous.displayRows ||
         deleted !== previous.deleted ||
         isHidden !== previous.isHidden ||
         unreadBoundary !== previous.unreadBoundary);
@@ -294,6 +307,8 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
     const atEnd = live && pinnedToLatest.current;
     const viewport = timelineViewport(scroll);
     let tail: readonly Message[] = [];
+    const currentRowCount = this.props.displayRows?.length ?? this.props.messages.length;
+    const previousRowCount = previous.displayRows?.length ?? previous.messages.length;
     if (
       edits &&
       live &&
@@ -309,8 +324,14 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
         ? messages.findLastIndex((message) => messageKey(message) === messageKey(last))
         : -1;
       const appended = messages.length - index - 1;
-      // 不把大批同步、整窗切换或解除隐藏当作新的实时气泡。
-      if ((!last || index >= 0) && appended > 0 && appended <= 3)
+      const appendedDisplay = currentRowCount - previousRowCount;
+      // 不把大批同步、整窗切换、解除隐藏或连续灰条折叠成组当作新的实时气泡入场。
+      if (
+        (!last || index >= 0) &&
+        appended > 0 &&
+        appended <= 3 &&
+        (!this.props.displayRows || appendedDisplay === appended)
+      )
         tail = messages.slice(index + 1).filter(({ id }) => !previous.isHidden(id));
     }
     return {
@@ -570,6 +591,7 @@ const PREVIEW_ROWS_PER_SIDE = 256;
 function renderScrollPreview(
   timeline: ReturnType<typeof useVirtualTimeline>,
   messages: readonly Message[],
+  displayRows: readonly TimelineDisplayRow[] | undefined,
   deleted: ReadonlySet<string>,
   ownSenderId: string,
 ) {
@@ -583,6 +605,7 @@ function renderScrollPreview(
   if (!origin) return null;
   const shift = first.start - origin.start - margin;
   const distance = height * PREVIEW_VIEWPORTS;
+  const totalCount = displayRows ? displayRows.length : messages.length;
   const start = Math.max(
     range.startIndex - PREVIEW_ROWS_PER_SIDE,
     virtualizer.getVirtualItemForOffset(geometry[range.startIndex]!.start - distance)?.index ?? 0,
@@ -590,7 +613,7 @@ function renderScrollPreview(
   const end = Math.min(
     range.endIndex + PREVIEW_ROWS_PER_SIDE,
     virtualizer.getVirtualItemForOffset(geometry[range.endIndex]!.end + distance)?.index ??
-      messages.length - 1,
+      totalCount - 1,
   );
   const firstPreview = geometry[start];
   const lastPreview = geometry[end];
@@ -600,8 +623,24 @@ function renderScrollPreview(
   for (let index = start; index <= end; index++) {
     if (mounted.has(index)) continue;
     const row = geometry[index];
-    const message = messages[index];
-    if (!row || !message) continue;
+    if (!row) continue;
+    const displayRow = displayRows?.[index];
+    if (displayRow && displayRow.kind === 'fold-collapsed') {
+      previews.push(
+        <div
+          key={row.key}
+          className="weq-timeline-scroll-preview-row"
+          data-privacy-sensitive
+          style={{ top: row.start - firstPreview.start, maxHeight: Math.min(32, row.size) }}
+        >
+          {displayRow.group.summary.text}
+        </div>,
+      );
+      continue;
+    }
+    if (displayRow && displayRow.kind !== 'message') continue;
+    const message = displayRow ? displayRow.message : messages[index];
+    if (!message) continue;
     const text =
       message.deletedKind || deleted.has(deletionIdentity(message.id))
         ? '已删除消息'
@@ -635,6 +674,8 @@ function renderScrollPreview(
 
 function ChatTimelineContent({
   messages,
+  displayRows,
+  onMissingScrollTarget,
   groupPositions,
   orderedIds,
   scrollRef,
@@ -647,16 +688,35 @@ function ChatTimelineContent({
   observeMessageVisibility,
   children,
 }: ChatTimelineProps) {
-  const ids = useMemo(() => messages.map(({ id }) => id), [messages]);
-  const keys = useMemo(() => messages.map(messageKey), [messages]);
+  const ids = useMemo(
+    () => (displayRows ? displayRows.map((row) => row.id) : messages.map(({ id }) => id)),
+    [displayRows, messages],
+  );
+  const keys = useMemo(
+    () => (displayRows ? displayRows.map((row) => row.key) : messages.map(messageKey)),
+    [displayRows, messages],
+  );
+  const totalCount = displayRows ? displayRows.length : messages.length;
   const rowSpacing = useCallback(
-    (index: number) =>
-      messageTimelineSpacing(groupPositions?.[index], index === messages.length - 1),
-    [groupPositions, messages.length],
+    (index: number) => {
+      if (!displayRows)
+        return messageTimelineSpacing(groupPositions?.[index], index === messages.length - 1);
+      const row = displayRows[index];
+      const position = row?.kind === 'message' ? groupPositions?.[row.messageIndex] : undefined;
+      return messageTimelineSpacing(position, index === displayRows.length - 1);
+    },
+    [displayRows, groupPositions, messages.length],
   );
   const estimatedHeights = useMemo(
-    () => messages.map((message, index) => estimateTimelineRowHeight(message) + rowSpacing(index)),
-    [messages, rowSpacing],
+    () =>
+      displayRows
+        ? displayRows.map((row, index) =>
+            row.kind === 'message'
+              ? estimateTimelineRowHeight(row.message) + rowSpacing(index)
+              : 32 + rowSpacing(index),
+          )
+        : messages.map((message, index) => estimateTimelineRowHeight(message) + rowSpacing(index)),
+    [displayRows, messages, rowSpacing],
   );
   const estimateSize = useCallback(
     (index: number) => estimatedHeights[index] ?? 96,
@@ -668,11 +728,17 @@ function ChatTimelineContent({
     return (index: number) => {
       const cached = sizes.get(index);
       if (cached !== undefined) return cached;
-      const bytes = estimateTimelinePrewarmBytes(messages[index]!, pixelRatio);
+      const row = displayRows?.[index];
+      const message = displayRows
+        ? row?.kind === 'message'
+          ? row.message
+          : undefined
+        : messages[index];
+      const bytes = message ? estimateTimelinePrewarmBytes(message, pixelRatio) : 0;
       sizes.set(index, bytes);
       return bytes;
     };
-  }, [messages, pixelRatio]);
+  }, [displayRows, messages, pixelRatio]);
   const timeline = useVirtualTimeline({
     ids,
     keys,
@@ -683,7 +749,9 @@ function ChatTimelineContent({
     estimateSize,
     warmBytesAt,
     warmBudgetBytes: normalizeChatMessagePrewarmMiB(prewarmBudgetMiB) * 1024 * 1024,
+    onMissingScrollTarget,
   });
+  void totalCount;
   // 纯滚动只改变列表范围。完整行的布局和内容沿用父组件这次生成的节点。
   const rowCache = useMemo<TimelineRowCache>(
     () => new Map(),
@@ -728,7 +796,7 @@ function ChatTimelineContent({
   // 记录这段有界滤镜层中的正文，快速滚动时不至于来不及绘制。
   const preview =
     IS_ELECTRON && active && timeline.enabled && timeline.virtualizer.isScrolling
-      ? renderScrollPreview(timeline, messages, deleted, ownSenderId)
+      ? renderScrollPreview(timeline, messages, displayRows, deleted, ownSenderId)
       : null;
   return children(timeline, captureContent, rowSpacing, preview, rowCache);
 }

@@ -114,6 +114,8 @@ export const preferenceDefaults = {
   showInputStatusEvents: 'off' as InputStatusDisplayMode,
   animateInlineFaces: true,
   groupConsecutiveMessages: false,
+  collapseConsecutiveGrayTips: false,
+  collapseGrayTipsThreshold: 5,
   showUnreadDivider: false,
   showReadingPositionButton: true,
   mergeChatJumpButtons: true,
@@ -258,6 +260,8 @@ export function validatePreferencePatch(value: unknown): asserts value is Prefer
       valid = typeof entry === 'number' && Number.isFinite(entry) && entry >= 280 && entry <= 560;
     else if (key === 'missingMessageContextCount')
       valid = typeof entry === 'number' && Number.isInteger(entry) && entry >= 1 && entry <= 500;
+    else if (key === 'collapseGrayTipsThreshold')
+      valid = typeof entry === 'number' && Number.isInteger(entry) && entry >= 2 && entry <= 50;
     else if (key === 'contactOrder')
       valid =
         isRecord(entry) &&
