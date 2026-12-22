@@ -122,7 +122,7 @@ function Fixture() {
     useViewState.setState({ openedUin: qa.account });
   }, [qa.account]);
   const [view, setView] = useState(
-    new URLSearchParams(location.search).has('history-speech')
+    new URLSearchParams(location.search).has('person-history')
       ? 'page'
       : grayTip || gestures
         ? 'closed'

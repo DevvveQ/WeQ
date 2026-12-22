@@ -1,4 +1,4 @@
-import { ContactDevices } from './contactProfile/ContactDevices';
+import { PersonHistory } from './contactProfile/PersonHistory';
 import type { ProfilePoint } from '../lib/profileCardMotion';
 import { useContext, useEffect, type ReactNode } from 'react';
 import type { User } from '../im-template/template/types';
@@ -127,7 +127,14 @@ export function MemberProfileCard({
                     }
                   />
                 ) : null}
-                {!localClone ? <ContactDevices person={person} /> : null}
+                {!localClone ? (
+                  <PersonHistory
+                    person={person}
+                    groupCode={person.profileContext?.groupCode}
+                    settings={settings}
+                    onNavigate={onClose}
+                  />
+                ) : null}
               </ProfileCardBody>
               <ContactActions
                 key={`actions:${identityKey}`}

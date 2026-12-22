@@ -365,39 +365,62 @@ try {
   const url = `http://127.0.0.1:${server.httpServer.address().port}/test/browser/contact-card.html`;
   if (!baseline) {
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto(`${url}?history-speech`);
+    await page.goto(`${url}?person-history`);
     const history = page.getByRole('button', { name: '历史称呼', exact: true });
-    await history.click();
-    await page.getByRole('button', { name: '查看使用时段' }).click();
-    const speech = page.getByRole('button', { name: '查看本群发言' });
-    await speech.scrollIntoViewIfNeeded();
-    const entry = await speech.boundingBox();
-    await speech.press('Enter');
-    const popover = page.getByRole('dialog', { name: '本群发言', exact: true });
-    await popover.getByText('合成本群发言').waitFor();
-    const box = await popover.boundingBox();
-    assert.ok(box.width <= 390 && box.x >= 0 && box.x + box.width <= 390);
-    assert.ok(box.height <= 362 && box.y >= 0 && box.y + box.height <= 800);
-    assert.ok(box.y + box.height <= entry.y || box.y >= entry.y + entry.height);
-    const call = await page.evaluate(() =>
-      window.contactCardQa.calls.find(({ path }) => path === 'account.browseConversation'),
+    await history.waitFor();
+    assert.ok(
+      await page.evaluate(
+        () =>
+          !window.contactCardQa.calls.some(({ path }) => path.startsWith('account.personHistory.')),
+      ),
     );
-    assert.equal(call.input.conv, '10003');
-    assert.equal(call.input.filter.sender, 'u_sample');
-    if (output) await page.screenshot({ path: resolve(output, 'history-speech-popover.png') });
+    await history.click();
+    const names = page.getByRole('radio', { name: '历史称呼', exact: true });
+    const devices = page.getByRole('radio', { name: '使用过的客户端', exact: true });
+    const scope = (name) => page.getByRole('radio', { name, exact: true });
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    assert.equal(await names.getAttribute('aria-checked'), 'true');
+    assert.equal(await scope('全部').getAttribute('aria-checked'), 'true');
+    await scope('群聊').click();
+    await devices.click();
+    assert.equal(await scope('群聊').getAttribute('aria-checked'), 'true');
+    await names.click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    const box = await page.getByRole('dialog').filter({ has: names }).boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 800);
+    if (output) await page.screenshot({ path: resolve(output, 'history-names.png') });
     await page.keyboard.press('Escape');
-    await popover.waitFor({ state: 'detached' });
-    assert.ok(await speech.evaluate((node) => node === document.activeElement));
-    assert.equal((await speech.boundingBox()).y, entry.y);
-    assert.equal(await history.getAttribute('aria-expanded'), 'true');
-    await page.getByRole('button', { name: '收起使用时段' }).waitFor();
-    await speech.click();
-    await popover.waitFor();
-    await page.getByText('联系人资料', { exact: true }).click();
-    await popover.waitFor({ state: 'detached' });
-    assert.equal(await history.getAttribute('aria-expanded'), 'true');
-    report.push({ kind: 'history-speech-popover', calls: [call] });
+    await names.waitFor({ state: 'detached' });
+    await history.waitFor();
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole('button', { name: '打开名片', exact: true }).click();
+    const card = page.getByRole('dialog', { name: '用户资料', exact: true });
+    await card.waitFor();
+    assert.equal(await card.getByRole('button', { name: '使用过的客户端' }).count(), 0);
+    await page.evaluate(() => {
+      const qa = window.contactCardQa;
+      qa.configure({ ...qa.settings, visible: { ...qa.settings.visible, clientHistory: true } });
+    });
+    await card.getByRole('button', { name: '使用过的客户端' }).click();
+    assert.equal(await devices.getAttribute('aria-checked'), 'true');
+    assert.equal(await scope('本群').getAttribute('aria-checked'), 'true');
+    await names.click();
+    await page.getByText('旧群昵称', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await names.waitFor({ state: 'detached' });
+    await card.waitFor();
+    const calls = await page.evaluate(() =>
+      window.contactCardQa.calls.filter(({ path }) => path === 'account.personHistory.summary'),
+    );
+    assert.equal(calls[0].input.target.scope, 'all');
+    assert.equal(calls[0].input.target.uid, 'u_sample');
+    assert.ok(
+      calls.some(
+        ({ input: { target } }) =>
+          target.tab === 'devices' && target.scope === 'current' && target.groupCode === '10003',
+      ),
+    );
+    report.push({ kind: 'person-history', calls });
   }
   await page.goto(`${url}?slow=1`);
   await page.locator('.weq-member-pop').waitFor();
@@ -843,6 +866,7 @@ try {
           '个性展示',
           'QQ 账号',
           '机器人信息',
+          '聊天记录',
         ]);
         assert.deepEqual(
           await settings
@@ -867,6 +891,7 @@ try {
           ['contact-card-display-sort', 'order'],
           ['contact-card-account-sort', 'order'],
           ['contact-card-bot-sort', 'order'],
+          ['contact-card-history-sort', 'order'],
           ['contact-card-group-sort', 'groupOrder'],
         ]) {
           const list = page.locator(`#${id}`);

@@ -105,17 +105,30 @@ function value(path: string, input: Record<string, unknown>) {
       hasMore: false,
       cursor: null,
     };
-  if (path === 'account.groupSenderNames') {
-    const point = {
-      groupCode: '10003',
-      groupName: '合成群',
-      msgId: '102',
-      msgSeq: '52',
-      sendTime: 1725217445,
-    };
+  if (path === 'account.personHistory.summary') {
+    const target = input.target as { tab: string; scope: string };
+    const point = { kind: 'group', conv: '10003', id: '102', seq: '52', time: 1725217445 };
+    const rows =
+      target.tab === 'names' && target.scope !== 'c2c'
+        ? [
+            {
+              field: 'card',
+              groupCode: '10003',
+              groupName: '合成群',
+              value: '旧群昵称',
+              first: point,
+              last: point,
+              count: 1,
+              inferred: 0,
+            },
+          ]
+        : [];
     return {
-      rows: [{ ...point, kind: 'card', name: '旧群昵称', first: point, last: point }],
-      indexPending: false,
+      task: { status: 'idle', background: false },
+      count: rows.length,
+      complete: false,
+      rows,
+      hints: [],
     };
   }
   const uin = String(input.uin || '10002');

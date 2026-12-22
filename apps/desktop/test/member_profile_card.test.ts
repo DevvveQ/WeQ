@@ -16,7 +16,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const preferences = vi.hoisted(() => ({
-  devices: vi.fn(),
   friendClue: false,
   extraDetails: false,
   uid: false,
@@ -32,7 +31,6 @@ const preferences = vi.hoisted(() => ({
 vi.mock('@renderer/trpc/client', () => ({
   client: {
     account: {
-      contactDevices: { query: preferences.devices },
       getProfile: { query: async () => null },
       qqActions: {
         qzoneSpaceProfile: { query: async () => ({ name: '', description: '', personal: {} }) },
@@ -269,33 +267,19 @@ function layer(): HTMLElement {
 }
 
 describe('群成员资料卡浮层', () => {
-  it('展开客户端记录时才读取当前账号和所在群，展示样本和交替线索', async () => {
-    preferences.devices.mockResolvedValue({
-      entries: [
-        { kind: 'android', label: 'Android', count: 8, first: 1700000000, last: 1700000080 },
-      ],
-      hints: [{ platform: 'Android', labels: [], start: 1700000000, end: 1700000080 }],
+  it.each([true, false])('本人和他人名片共用聊天记录开关及顺序（本人 %s）', async (self) => {
+    preferences.visible = { senderNameHistory: true, clientHistory: true };
+    preferences.order = ['clientHistory', 'senderNameHistory'];
+    await mountCard(vi.fn(), undefined, MEMBER, self ? undefined : '70001', {
+      selfUid: self ? MEMBER.id : 'u_other',
+      friends: new Map(),
+      friendsComplete: true,
+      groups: new Map(),
     });
-    await mountCard(vi.fn(), undefined, MEMBER, '70001');
-    expect(preferences.devices).not.toHaveBeenCalled();
-    const trigger = layer().querySelector<HTMLButtonElement>('.weq-profile-disclosure-trigger')!;
-    expect(trigger.textContent).toContain('使用过的客户端');
-    await act(async () => trigger.click());
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-    expect(preferences.devices).toHaveBeenCalledWith(
-      expect.objectContaining({
-        uid: 'u_fixture',
-        groupCode: '70001',
-        expectedAccountConfigId: 'source',
-      }),
-      expect.anything(),
-    );
-    expect(layer().textContent).toContain('8 条消息');
-    expect(layer().textContent).toContain('两组消息序号交替递增');
-    await act(async () => trigger.click());
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    const entries = [...layer().querySelectorAll('button')]
+      .map((button) => button.textContent?.trim())
+      .filter((label) => label === '历史称呼' || label === '使用过的客户端');
+    expect(entries).toEqual(['使用过的客户端', '历史称呼']);
   });
   it('放大按钮进入同一联系人的完整资料页并先关闭名片', async () => {
     const close = vi.fn();
@@ -815,7 +799,9 @@ describe('群成员资料卡浮层', () => {
     expect(section.textContent).toContain('Lv.8');
     expect(labels.slice(-2)).toEqual(['最后群发言', '禁言截止']);
     expect(section.querySelector('[title="解除禁言"]')).toBeNull();
-    expect(section.textContent).toContain('历史称呼');
+    expect(section.textContent).not.toContain('历史称呼');
+    expect(layer().textContent).toContain('历史称呼');
+    expect(layer().textContent).not.toContain('使用过的客户端');
   });
   it('禁言截止、历史称呼和群身份可隐藏，最后发言仍显示', async () => {
     preferences.visible = {
@@ -845,8 +831,16 @@ describe('群成员资料卡浮层', () => {
       node.querySelector('h3')?.textContent?.startsWith('群内资料'),
     );
     expect(section?.textContent).toContain('最后群发言');
-    for (const hidden of ['群昵称', '专属头衔', '群角色', '已退出这个群', '禁言截止', '历史称呼'])
-      expect(section?.textContent).not.toContain(hidden);
+    for (const hidden of [
+      '群昵称',
+      '专属头衔',
+      '群角色',
+      '已退出这个群',
+      '禁言截止',
+      '历史称呼',
+      '使用过的客户端',
+    ])
+      expect(layer().textContent).not.toContain(hidden);
   });
   it('各入口补全资料后以真实昵称为主标题，不使用备注或群昵称', async () => {
     vi.spyOn(client.account.getProfile, 'query').mockResolvedValueOnce({

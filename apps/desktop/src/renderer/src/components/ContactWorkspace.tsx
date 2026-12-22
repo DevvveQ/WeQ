@@ -1,4 +1,4 @@
-import { ContactDevices } from './contactProfile/ContactDevices';
+import { PersonHistory } from './contactProfile/PersonHistory';
 import { useState, type ReactNode } from 'react';
 import { DEFAULT_CONTACT_CARD, type ContactCardContent } from '@weq/service/contact-card';
 import type { Contact } from '../im-template/template/types';
@@ -15,7 +15,6 @@ import { IntentProfileDialog } from './intentSense/IntentProfileDialog';
 import { useIntentSenseStatus } from './intentSense/context.shared';
 import { usePersonRelationship } from '../lib/contactRelationship';
 import { ContactContent } from './contactProfile/ContactContent';
-import { GroupSenderNameHistory } from './contactProfile/GroupSenderNameHistory';
 import { ContactGroupWorkspace } from './contactProfile/ContactGroupWorkspace';
 import { ProfileDisclosure } from './contactProfile/ProfileDisclosure';
 import { ContactSection } from './contactProfile/ContactRow';
@@ -120,8 +119,7 @@ export function ContactWorkspace({
             'botDescription',
             'botFeatures',
           ])}
-          <ContactDevices person={contact} />
-          <GroupSenderNameHistory person={contact} />
+          <PersonHistory person={contact} />
         </>
       );
     if (key === 'marks')
