@@ -13,11 +13,7 @@ import {
   type MessageDeviceSourceWire,
   type OfflineClientClusterKind,
 } from '../shared/message_device_source';
-import {
-  alternatingVersions,
-  neighborPlatform,
-  type SequenceSample,
-} from '../shared/device_sequences';
+import { neighborPlatform, type SequenceSample } from '../shared/device_sequences';
 import { privateSequenceSample, sequenceEvidence } from './contact_devices';
 import {
   accountRuntimeCacheRoot,
@@ -246,7 +242,11 @@ function observations(services: AccountServices, rows: PersonHistoryRow[]) {
       }
       const m = matches.get(key);
       const row: Observation = { ...r, cluster: sample?.cluster };
-      if (m?.iconKind && m.iconKind !== 'official' && m.menuLabel) {
+      if (m?.menuLabel === '机器人' || m?.iconKind === 'official') {
+        row.platform = m.platformLabel;
+        row.icon = m.iconKind ?? undefined;
+        row.inferred = m.matchKind !== 'app-id';
+      } else if (m?.iconKind && m.menuLabel) {
         const form = deviceFormOf(m);
         const channel = deviceChannelOf(m);
         row.icon = m.iconKind;
@@ -348,34 +348,18 @@ async function readRecent(services: AccountServices, target: HistoryTarget) {
 }
 
 function deviceHints(recent: Record<string, unknown>[], self: boolean) {
-  const versions = new Map<string, { time: number; label: string }[]>();
-  const privateSamples: SequenceSample[] = [];
-  for (const r of recent) {
-    const time = Number(r.time);
-    if (!self && r.kind === 'c2c')
-      privateSamples.push({
-        time,
-        clientSeq: Number(r.clientSeq),
-        cluster: r.cluster as OfflineClientClusterKind | undefined,
-      });
-    if (!r.verified) continue;
-    const platform = String(r.platform);
-    const list = versions.get(platform) ?? [];
-    list.push({ time, label: String(r.version) });
-    versions.set(platform, list);
-  }
-  const hints = sequenceEvidence(privateSamples).map(({ cluster, start, end, groupCount }) => ({
+  if (self) return [];
+  const privateSamples = recent.map((r) => ({
+    time: Number(r.time),
+    clientSeq: Number(r.clientSeq),
+    cluster: r.cluster as OfflineClientClusterKind | undefined,
+  }));
+  return sequenceEvidence(privateSamples).map(({ cluster, start, end, groupCount }) => ({
     platform: resolveDeviceSourcePresentation(null, undefined, undefined, cluster)?.menuLabel ?? '',
     start,
     end,
     groupCount,
-    labels: [] as string[],
   }));
-  for (const [platform, list] of versions) {
-    const pair = alternatingVersions(list);
-    if (pair) hints.push({ platform, ...pair, groupCount: pair.labels.length });
-  }
-  return hints;
 }
 
 export async function historySummary(
@@ -405,5 +389,12 @@ export async function historySummary(
   }
   for (const row of summary.rows) if (row.groupCode) row.groupName = names.get(row.groupCode);
   const self = sources(services, target)[0]!.self;
-  return { ...summary, hints: deviceHints(samples, self) };
+  const hints = deviceHints(samples, self);
+  for (const h of hints) {
+    const root = summary.rows.find(
+      (row) => row.value === (h.platform === 'iOS / iPad' ? 'iOS' : h.platform),
+    );
+    if (root) root.detail = `私聊中有 ${h.groupCount} 组消息序号交替递增，无法据此确定设备数量`;
+  }
+  return { ...summary, hints };
 }

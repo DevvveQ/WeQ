@@ -99,10 +99,16 @@ it('版本和平台筛选复用同一批来源，推测记录可排除，分页�
   await db.call('write', target, [{ kind: 'group', rows: data }]);
   const devices = { ...target, tab: 'devices' as const };
   const summary = await db.call('summary', devices, true);
-  expect(summary.rows.find((r) => r.value === 'Windows QQ')?.count).toBe(63);
+  expect(summary.rows.find((r) => r.value === 'Windows')?.count).toBe(63);
   const selected = {
     target: devices,
-    filter: { field: 'version' as const, platform: 'Windows QQ', value: '9.9', confirmed: true },
+    filter: {
+      field: 'version' as const,
+      platform: 'Windows',
+      device: '电脑',
+      value: '9.9',
+      confirmed: true,
+    },
   };
   expect(await db.call('messages', selected, 'group', '10003', 0)).toHaveLength(51);
   expect((await db.call('messages', selected, 'group', '10003', 50)).at(-1)?.id).toBe('3');
@@ -159,8 +165,8 @@ it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ
   const summary = await historySummary(fixture.services, current, false, true);
   expect(summary.complete).toBe(true);
   expect(summary.rows.filter((r) => r.field === 'platform').map((r) => r.value)).toEqual([
-    '本机 QQ',
-    'macOS QQ',
+    '桌面端',
+    'macOS',
   ]);
 });
 
@@ -184,7 +190,12 @@ it('旧索引中的 WeQ 平台行打开时迁移为本机 QQ 并合并计数', a
   try {
     const summary = await migrated.call('summary', { ...target, tab: 'devices' }, false, []);
     expect(summary.rows.filter((r) => r.field === 'platform')).toEqual([
-      expect.objectContaining({ value: '本机 QQ', icon: 'desktop', count: 2, inferred: 0 }),
+      expect.objectContaining({
+        value: '桌面端',
+        children: [
+          expect.objectContaining({ value: '本机 QQ', icon: 'desktop', count: 2, inferred: 0 }),
+        ],
+      }),
     ]);
   } finally {
     migrated.close();
@@ -362,65 +373,35 @@ it('保留手机/平板形态与分发渠道，24 小时内回跳的 L1/L2 小�
   } as unknown as AccountServices;
   const req = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'group' as const };
   const summary = await historySummary(fixture.services, req, true, false);
-  expect(summary.rows.filter((r) => r.field === 'platform')).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        value: 'Android 小米手机',
-        form: 'phone',
-        channel: '小米',
-        count: 5,
-        inferred: 2,
-      }),
-      expect.objectContaining({
-        value: 'Android 小米平板',
-        form: 'pad',
-        channel: '小米',
-        count: 1,
-        inferred: 0,
-      }),
-      expect.objectContaining({
-        value: 'Android QQ',
-        form: undefined,
-        channel: undefined,
-        count: 1,
-        inferred: 1,
-      }),
-    ]),
-  );
-  expect(
-    summary.rows.filter((r) => r.field === 'version' && r.platform === 'Android 小米手机'),
-  ).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        value: '9.5.0.44475',
-        count: 2,
-        inferred: 2,
-        form: 'phone',
-        channel: '小米',
-      }),
-      expect.objectContaining({
-        value: '9.3.95.44050',
-        count: 3,
-        inferred: 0,
-        form: 'phone',
-        channel: '小米',
-      }),
-    ]),
-  );
-  expect(summary.hints).toEqual([
+  expect(summary.rows).toMatchObject([{ value: 'Android', count: 7, inferred: 3 }]);
+  const children = summary.rows[0]!.children!;
+  expect(children).toMatchObject([
+    { value: '小米平板', form: 'pad', channel: '小米', count: 1, inferred: 0 },
     {
-      platform: 'Android 小米手机',
-      start: 1797948142,
-      end: 1797954950,
-      groupCount: 2,
-      labels: ['9.5.0.44475', '9.3.95.44050'],
+      value: '小米手机 1',
+      form: 'phone',
+      channel: '小米',
+      count: 2,
+      inferred: 2,
+      children: [{ value: '9.5.0.44475', count: 2, inferred: 2 }],
     },
+    {
+      value: '小米手机 2',
+      form: 'phone',
+      channel: '小米',
+      count: 3,
+      inferred: 0,
+      children: [{ value: '9.3.95.44050', count: 3, inferred: 0 }],
+    },
+    { value: '未识别设备', count: 1, inferred: 1 },
   ]);
+  expect(children.at(-1)?.children).toBeUndefined();
   const confirmed = await historySummary(fixture.services, req, false, true);
-  expect(confirmed.hints).toEqual([]);
-  expect(
-    confirmed.rows.filter((r) => r.field === 'version' && r.platform === 'Android 小米手机'),
-  ).toEqual([expect.objectContaining({ value: '9.3.95.44050', count: 3, inferred: 0 })]);
+  expect(confirmed.count).toBe(4);
+  expect(confirmed.rows[0]?.children).toMatchObject([
+    { value: '小米平板', count: 1 },
+    { value: '小米手机', count: 3, inferred: 0, children: [{ value: '9.3.95.44050', count: 3 }] },
+  ]);
 });
 
 it('手动标注 TIM 和 QQ HD 的手机形态统一展示手机标识且不混入自动渠道', async () => {
@@ -459,16 +440,16 @@ it('手动标注 TIM 和 QQ HD 的手机形态统一展示手机标识且不混�
   } as unknown as AccountServices;
   const req = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'group' as const };
   const summary = await historySummary(fixture.services, req, true, false);
-  expect(summary.rows.filter((r) => r.field === 'platform')).toEqual(
+  expect(summary.rows[0]?.children).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        value: 'Android 手机 TIM',
+        value: '手机 TIM',
         form: 'phone',
         channel: undefined,
         inferred: 0,
       }),
       expect.objectContaining({
-        value: 'Android 手机 QQ HD',
+        value: '手机 QQ HD',
         form: 'phone',
         channel: undefined,
         inferred: 0,
@@ -493,10 +474,171 @@ it('未识别的客户端按构建号汇总，可回到原消息，仅看已确�
   } as unknown as AccountServices;
   const req = { ...target, uid: 'u_peer', tab: 'devices' as const, scope: 'group' as const };
   const summary = await historySummary(fixture.services, req, true, false);
-  expect(summary.rows.filter((r) => r.field === 'platform')).toMatchObject([
+  expect(summary.rows[0]?.children).toMatchObject([
+    { value: '无来源信息', count: 1 },
     { value: '未知端 900000001', icon: 'unknown', count: 2, first: { id: '1' }, last: { id: '3' } },
     { value: '未知端 900000002', count: 1 },
   ]);
   expect(summary.hints).toEqual([]);
   expect((await historySummary(fixture.services, req, false, true)).rows).toEqual([]);
+});
+
+function phone(id: number, version: string, extra: Partial<Observation> = {}) {
+  return row(id, {
+    platform: 'Android 小米手机',
+    icon: 'android',
+    form: 'phone',
+    channel: '小米',
+    version,
+    verifiedVersion: true,
+    ...extra,
+  });
+}
+
+it('两台设备各自升级，保留旧版本和所有预览，无法分配的记录单列。增量写入与重扫一致', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  const rows = ['old', 'A', 'B', 'A', 'C', 'B', 'C', 'D', 'C', '?'].map((v, i) => phone(i + 1, v));
+  rows.push(
+    row(11, { platform: 'Android QQ', icon: 'android', version: '版本未知', inferred: true }),
+    row(12),
+  );
+  await db.call('write', t, [{ kind: 'group', rows: rows.slice(0, 4) }]);
+  expect((await db.call('summary', t, false)).rows[0]?.children).toHaveLength(2);
+  await db.call('write', t, [{ kind: 'group', rows: rows.slice(4) }]);
+  const result = await db.call('summary', t, false);
+  expect(result.rows).toMatchObject([
+    {
+      value: 'Android',
+      count: 11,
+      children: [
+        {
+          value: '小米手机 1',
+          count: 6,
+          children: [{ value: 'C' }, { value: 'A' }, { value: 'old' }],
+        },
+        { value: '小米手机 2', count: 3, children: [{ value: 'D' }, { value: 'B' }] },
+        { value: '未识别设备', count: 2, children: [{ value: '版本未知' }, { value: '?' }] },
+      ],
+    },
+    { value: '未识别客户端', count: 1 },
+  ]);
+  for (const platform of result.rows) {
+    for (const filter of [
+      platform,
+      ...(platform.children ?? []).flatMap((r) => [r, ...(r.children ?? [])]),
+    ]) {
+      const selection = { target: t, filter };
+      expect(await db.call('conversations', selection)).toEqual([
+        { count: filter.count, last: filter.last },
+      ]);
+      const page = await db.call('messages', selection, 'group', '10003', 0);
+      expect(page).toHaveLength(filter.count);
+      expect(page[0]).toEqual(filter.last);
+      expect(page.at(-1)).toEqual(filter.first);
+    }
+  }
+  await db.call('write', t, [{ kind: 'group', rows: rows.reverse(), restart: true }]);
+  expect(await db.call('summary', t, false)).toEqual(result);
+});
+
+it('在最近 4096 条之前的来回切换仍能拆分，切换范围或隐藏证据后重新判定', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: [
+        phone(1, 'A'),
+        phone(2, 'B', { conv: '10004' }),
+        phone(3, 'A'),
+        ...Array.from({ length: 4100 }, (_, i) =>
+          row(i + 4, { icon: 'ios', platform: 'iOS / iPad', version: '版本未知' }),
+        ),
+      ],
+    },
+  ]);
+  const result = await db.call('summary', t, false);
+  expect(result.rows[1]?.children).toHaveLength(2);
+  const local = { ...t, scope: 'current' as const, groupCode: '10003' };
+  const hidden = await db.call('summary', t, false, ['2']);
+  expect(hidden.rows).toEqual((await db.call('summary', local, false)).rows);
+  expect(hidden.rows[1]?.children).toMatchObject([{ value: '小米手机', count: 2 }]);
+  const filter = hidden.rows[1]!.children![0]!;
+  expect(
+    (await db.call('messages', { target: t, filter, hidden: ['2'] }, 'group', '10003', 0)).map(
+      (r) => r.id,
+    ),
+  ).toEqual(['3', '1']);
+  expect(await db.call('summary', t, false)).toEqual(result);
+});
+
+it('相同版本不串手机、平板和平台，长间隔回退不拆分，三台交替能分别定位', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: [
+        ...['A', 'B', 'C', 'A', 'B', 'C'].map((v, i) => phone(i + 1, v)),
+        phone(7, 'A', { platform: 'Android 小米平板', form: 'pad' }),
+        phone(8, 'A', { platform: 'iPhone QQ', icon: 'ios', channel: undefined }),
+        phone(9, 'B', { platform: 'iPhone QQ', icon: 'ios', channel: undefined }),
+        phone(10, 'A', { platform: 'iPhone QQ', icon: 'ios', channel: undefined, time: 90000 }),
+      ],
+    },
+  ]);
+  const result = await db.call('summary', t, false);
+  expect(result.rows[0]?.children).toMatchObject([{ value: 'iPhone', count: 3 }]);
+  const children = result.rows[1]!.children!;
+  expect(children.map((d) => d.value)).toEqual([
+    '小米平板',
+    '小米手机 3',
+    '小米手机 2',
+    '小米手机 1',
+  ]);
+  const filter = children[3]!.children![0]!;
+  expect(
+    (await db.call('messages', { target: t, filter }, 'group', '10003', 0)).map((r) => r.id),
+  ).toEqual(['4', '1']);
+});
+
+it('不同渠道交错和仅知平台的记录不会触发回跳，也不会借用唯一手机的渠道', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: [
+        phone(1, 'A'),
+        phone(2, 'B', { platform: 'Android 华为手机', channel: '华为' }),
+        phone(3, 'C', { platform: 'Android QQ', channel: undefined, form: undefined }),
+        phone(4, 'A'),
+        phone(5, 'A', { platform: 'Android 华为手机', channel: '华为' }),
+      ],
+    },
+  ]);
+  const data = await db.call('summary', t, false);
+  expect(data.rows[0]?.children).toMatchObject([
+    { value: '华为手机', count: 2 },
+    { value: '小米手机', count: 2 },
+    { value: '未识别设备', count: 1, children: [{ value: 'C' }] },
+  ]);
+  const filter = data.rows[0]!.children![1]!.children![0]!;
+  expect(
+    (await db.call('messages', { target: t, filter }, 'group', '10003', 0)).map((p) => p.id),
+  ).toEqual(['4', '1']);
+});
+
+it('三台并存后，新版本只与一台交替时无法确定另外两台中谁升级', async () => {
+  const t = { ...target, tab: 'devices' as const };
+  await db.call('write', t, [
+    {
+      kind: 'group',
+      rows: ['A', 'B', 'C', 'A', 'B', 'C', 'D', 'C'].map((v, i) => phone(i + 1, v)),
+    },
+  ]);
+  const data = await db.call('summary', t, false);
+  expect(data.rows[0]?.children).toMatchObject([
+    { value: '小米手机 3', count: 3 },
+    { value: '小米手机 2', count: 2 },
+    { value: '小米手机 1', count: 2 },
+    { value: '未识别设备', count: 1, children: [{ value: 'D' }] },
+  ]);
 });
