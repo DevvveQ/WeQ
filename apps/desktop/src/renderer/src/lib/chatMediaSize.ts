@@ -67,10 +67,14 @@ export function messageMediaSize(kind: MediaKind, data: MediaData, decoded?: Med
     (emoji ? IMAGE_EMOJI_MAX_EDGE : 400) / intrinsic.height,
     1,
   );
+  const width = Math.max(1, Math.round(intrinsic.width * scale));
+  // QQ 会把超宽图截成 3:1 的缩略图。按原图比例再次居中裁切，可能只剩文字行间的空白。
+  const minHeight = kind === 'pic' && !flash && !emoji ? Math.round(width / 3) : 1;
   return {
-    width: Math.max(1, Math.round(intrinsic.width * scale)),
+    width,
     height: Math.max(
       1,
+      minHeight,
       Math.min(Math.round(intrinsic.height * scale), image && !flash && !emoji ? 360 : 400),
     ),
   };
