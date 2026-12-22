@@ -111,6 +111,7 @@ type Props = {
   deleteLabel?: string;
   onDownloadImage?: (url: string, message: Message) => void;
   onSaveMedia?: () => void;
+  onSaveRawVoice?: () => void;
   downloadDisabled?: boolean;
   reactionCatalog?: readonly ReactionItem[];
   onSetReaction?: (message: Message, code: string, isSet: boolean) => void;
@@ -567,6 +568,17 @@ export function MessageContextMenu(props: Props) {
                             save,
                             props.downloadDisabled ? '正在准备媒体保存，请稍候' : null,
                           ),
+                      ...(media?.kind === 'ptt' && props.onSaveRawVoice
+                        ? [
+                            action(
+                              'save-raw-voice',
+                              '保存语音原件',
+                              <Download {...icon} />,
+                              props.onSaveRawVoice,
+                              props.downloadDisabled ? '正在准备媒体保存，请稍候' : null,
+                            ),
+                          ]
+                        : []),
                     ])}
                   </div>
                   <div className="message-reveal-action">{props.revealAction}</div>

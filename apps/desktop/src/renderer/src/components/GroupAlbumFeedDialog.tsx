@@ -212,8 +212,11 @@ function GroupAlbumFeedBody({ target, binding, groupName, onClose, onOpenAlbum }
           key: item.id,
           kind: item.kind === 'video' && item.url ? 'video' : 'image',
           saveLabel: item.kind === 'video' && !item.url ? '保存视频封面' : undefined,
-          src: albumMediaUrl(item.url || item.previewUrl),
-          poster: item.previewUrl ? albumMediaUrl(item.previewUrl) : undefined,
+          src: albumMediaUrl(
+            item.url || item.previewUrl,
+            item.kind === 'video' && item.url ? 'video' : 'image',
+          ),
+          poster: item.previewUrl ? albumMediaUrl(item.previewUrl, 'image') : undefined,
           title:
             item.kind === 'video' && !item.url
               ? '视频本体未返回，仅封面'

@@ -294,7 +294,7 @@ export function QzoneAlbumDestination({
           if (detail.picKey !== media.picKey) throw new Error('相册详情与当前媒体不匹配。');
           const src = media.kind === 'video' ? detail.videoUrl : detail.imageUrl;
           if (!src && !media.src) throw new Error('相册未返回媒体地址。');
-          return { kind: media.kind, src: src ? albumMediaUrl(src) : media.src };
+          return { kind: media.kind, src: src ? albumMediaUrl(src, media.kind) : media.src };
         },
       },
     ];
@@ -1463,8 +1463,8 @@ export function MediaView({
       photos.map((photo) => ({
         key: photoKey(photo),
         kind: photo.isVideo ? 'video' : 'image',
-        src: albumMediaUrl(photo.url || photo.thumbUrl),
-        poster: albumMediaUrl(photo.thumbUrl || photo.url),
+        src: albumMediaUrl(photo.url || photo.thumbUrl, photo.isVideo ? 'video' : 'image'),
+        poster: albumMediaUrl(photo.thumbUrl || photo.url, 'image'),
         title: photo.name,
         progressTarget: albumMediaTransferTarget(hostUin, topicId, photoKey(photo)),
         load: photo.picKey
@@ -1491,6 +1491,7 @@ export function MediaView({
                     photo.isVideo
                       ? detail.videoUrl
                       : detail.imageUrl || photo.url || photo.thumbUrl,
+                    photo.isVideo ? 'video' : 'image',
                   ),
                   kind: photo.isVideo ? ('video' as const) : ('image' as const),
                 };

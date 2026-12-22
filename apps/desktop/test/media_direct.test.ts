@@ -22,14 +22,16 @@ const state = vi.hoisted(() => ({
         elements: [{ kind: 'video', fileToken: 'movie', videoToken: 'poster' }],
       }),
     },
-    mediaUrl: { resolveVideoUrl: vi.fn(), resolveVideoCoverUrl: vi.fn() },
+    mediaUrl: { resolveVideoUrl: vi.fn(), resolveVideoCoverUrl: vi.fn(), resolvePttUrl: vi.fn() },
   },
+  avatarCache: { getCached: vi.fn(), getLocal: vi.fn(), get: vi.fn() },
 }));
 vi.mock('../src/main/context/app_context', () => ({
   getAppContext: () => ({
     account: { context: { uin: 1 } },
     services: state.services,
     bootstrap: {
+      avatarCache: state.avatarCache,
       userConfig: {
         cacheDir: () => state.root,
         getSettings: () => ({ preferRemoteCdn: state.enabled }),
@@ -127,6 +129,76 @@ it('原片 Range 和封面分别换链，宿主不取正文，命中本地原片
       const response = await handleMediaRequest(request(movie));
       expect(response.status).toBe(206);
       expect(await response.text()).toBe('loca');
+      expect(fetcher).not.toHaveBeenCalled();
+    }),
+  );
+});
+
+it('第二批闪照、相册（含 photo.store HTTPS 升级与视频标识）及原件语音直连协商正确', async () => {
+  const token = '/1707889225-1108524972-91CFB712BCDAB31C397F4CB5F226B718';
+  const fetcher = vi.fn<typeof fetch>();
+  state.avatarCache.getCached.mockResolvedValueOnce(null);
+  state.avatarCache.getLocal.mockResolvedValue(null);
+  state.services.msgs.getRawElements = async () => ({
+    kind: 'group',
+    elements: [{ kind: 'ptt', fileToken: 'voice-tok' } as never],
+  });
+  state.services.mediaUrl.resolvePttUrl.mockResolvedValue(
+    'https://multimedia.nt.qq.com.cn/download?appid=1408&fileid=voice-tok&rkey=fixture',
+  );
+  await withHost(remote, () =>
+    withNetworkTransport(fetcher, async () => {
+      const flash = await handleMediaRequest(
+        request(`flashpic?token=${encodeURIComponent(token)}&spec=0`),
+      );
+      expect(await flash.json()).toEqual({
+        kind: 'image',
+        url: `https://c2cpicdw.qpic.cn/offpic_new/${token}/0`,
+      });
+      state.avatarCache.getCached.mockResolvedValueOnce({
+        data: Buffer.from('cached-flash'),
+        contentType: 'image/gif',
+        fromCache: true,
+      });
+      const flashHit = await handleMediaRequest(
+        request(`flashpic?token=${encodeURIComponent(token)}&spec=0`),
+      );
+      expect(flashHit.status).toBe(200);
+      expect(await flashHit.text()).toBe('cached-flash');
+
+      const qzoneImg = await handleMediaRequest(
+        request(
+          `album?src=${encodeURIComponent('http://photogzmaz.photo.store.qq.com/psc?ek=1#sce=1-2-3')}&kind=image`,
+        ),
+      );
+      expect(await qzoneImg.json()).toEqual({
+        kind: 'image',
+        url: 'https://photogzmaz.photo.store.qq.com/psc?ek=1',
+      });
+      const albumVid = await handleMediaRequest(
+        request(
+          `album?src=${encodeURIComponent('https://groupvideo.photo.qq.com/clip.mp4?dis_k=1')}&kind=video`,
+        ),
+      );
+      expect(await albumVid.json()).toEqual({
+        kind: 'video',
+        url: 'https://groupvideo.photo.qq.com/clip.mp4?dis_k=1',
+      });
+      const httpOther = await resolveDirectMedia(
+        new Request(
+          `weq-media://album?src=${encodeURIComponent('http://ugc.qpic.cn/a.jpg')}&kind=image`,
+        ),
+        () => {},
+      );
+      expect(httpOther).toBeNull();
+
+      const rawVoice = await handleMediaRequest(
+        request('ptt?t=1&name=a.amr&token=voice-tok&msgId=41&conv=123&format=raw'),
+      );
+      expect(await rawVoice.json()).toEqual({
+        kind: 'voice',
+        url: 'https://multimedia.nt.qq.com.cn/download?appid=1408&fileid=voice-tok&rkey=fixture',
+      });
       expect(fetcher).not.toHaveBeenCalled();
     }),
   );

@@ -1,4 +1,4 @@
-import { tryRemoteDirect } from '../lib/remoteDirect';
+import { remoteDirectMinVersion, tryRemoteDirect } from '../lib/remoteDirect';
 import { downloadTaskFile } from '../lib/taskDownload';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MediaSaveSource } from '../../../shared/media_save';
@@ -207,6 +207,7 @@ export function useMediaSave({
           (await tryRemoteDirect(
             () => client.account.mediaSave.direct.mutate({ ...op.expected, source: selected }),
             op.controller.signal,
+            remoteDirectMinVersion(selected),
           ))
         ) {
           return { taskId: null };

@@ -93,7 +93,11 @@ import { QQMessageEssenceAction } from '../../components/QQMessageEssenceAction'
 import { MessageTodoAction, TypingStatus } from '../../components/qq-actions/ChatActions';
 import { MessageFavoriteEmojiAction } from '../../components/qq-actions/MessageFavoriteEmojiAction';
 import { MessageMediaRevealAction } from '../../components/MessageMediaRevealAction';
-import { messageMediaTarget, messageMediaSaveSource } from '../../lib/messageMediaTarget';
+import {
+  messageMediaTarget,
+  messageMediaSaveSource,
+  messageRawVoiceSaveSource,
+} from '../../lib/messageMediaTarget';
 import { quickReactions, reactionItems } from '../../lib/reactionItems';
 import { messageFavoriteEmojiUrl } from '../../lib/messageFavoriteEmoji';
 import { ConversationDirectoryContext } from '../../lib/conversationDirectory';
@@ -9363,6 +9367,16 @@ function ChatPaneContent({
             activeContextMenu.mediaTarget && messageMediaSaveSource(activeContextMenu.mediaTarget)
               ? () => {
                   const source = messageMediaSaveSource(activeContextMenu.mediaTarget!);
+                  setContextMenu(null);
+                  if (source) void mediaSave.run(source);
+                }
+              : undefined
+          }
+          onSaveRawVoice={
+            activeContextMenu.mediaTarget &&
+            messageRawVoiceSaveSource(activeContextMenu.mediaTarget)
+              ? () => {
+                  const source = messageRawVoiceSaveSource(activeContextMenu.mediaTarget!);
                   setContextMenu(null);
                   if (source) void mediaSave.run(source);
                 }

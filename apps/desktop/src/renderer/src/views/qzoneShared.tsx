@@ -458,7 +458,7 @@ export function QzoneMediaGrid({
       return {
         key: imageKey(entry.url),
         kind: 'image',
-        src: albumMediaUrl(entry.url),
+        src: albumMediaUrl(entry.url, 'image'),
       };
     const video = entry.video;
     const src = qzoneMediaSource(video.videoUrl);
@@ -466,8 +466,8 @@ export function QzoneMediaGrid({
     return {
       key: `video:${video.videoId || video.videoUrl || video.coverUrl}`,
       kind: src ? 'video' : 'image',
-      src: src ? albumMediaUrl(src) : poster ? albumMediaUrl(poster) : '',
-      poster: poster ? albumMediaUrl(poster) : undefined,
+      src: src ? albumMediaUrl(src, 'video') : poster ? albumMediaUrl(poster, 'image') : '',
+      poster: poster ? albumMediaUrl(poster, 'image') : undefined,
       isLivePhoto: video.isLivePhoto,
     };
   });

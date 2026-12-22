@@ -50,7 +50,11 @@ import {
 } from '../lib/messageClipboard';
 import { originalMessageClipboard } from '../lib/originalMessageClipboard';
 import { writeMentionClipboard } from '../lib/mentionClipboard';
-import { messageMediaSaveSource, messageMediaTarget } from '../lib/messageMediaTarget';
+import {
+  messageMediaSaveSource,
+  messageMediaTarget,
+  messageRawVoiceSaveSource,
+} from '../lib/messageMediaTarget';
 import { messageForwardTarget } from '../lib/messageForwardTarget';
 import { selectMessageIds, type SelectionModifiers } from '../lib/messageSelection';
 import { exportMedia } from '../lib/mediaExport';
@@ -607,6 +611,7 @@ export function ForwardRecordList({
 
   const media = menu?.state.mediaTarget;
   const save = media ? messageMediaSaveSource(media) : null;
+  const rawVoice = media ? messageRawVoiceSaveSource(media) : null;
   const canExport = Boolean(
     requestExport && win.exportSource && !win.exportSource.carrierId.startsWith('optimistic-'),
   );
@@ -908,6 +913,14 @@ export function ForwardRecordList({
               ? () => {
                   closeMenu();
                   void mediaSave.run(save);
+                }
+              : undefined
+          }
+          onSaveRawVoice={
+            rawVoice
+              ? () => {
+                  closeMenu();
+                  void mediaSave.run(rawVoice);
                 }
               : undefined
           }
