@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   openFlashDownloadOutput,
+  prepareFlashDownload,
   registerFlashDownloadOutput,
   startFlashDownloads,
 } from '../src/main/ipc/routers/flash_save';
@@ -220,4 +221,49 @@ it('下载到设备只授权当前任务的已完成文件，批量打包保留�
   await rm(second.targetPath);
   await expect(take()).rejects.toThrow('已移动或删除');
   expect(host.registerArchiveDownload).toHaveBeenCalledOnce();
+});
+
+it('闪传单文件复用仍完整的宿主成品，缺失时现取直链并重新校验账号', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'weq-flash-direct-'));
+  roots.push(root);
+  const item = input.selections[0]!;
+  const targetPath = join(root, item.name);
+  await writeFile(targetPath, 'a');
+  const file: FlashDownloadTask = {
+    ...item,
+    id: 'file',
+    targetPath,
+    relativePath: item.name,
+    filesetName: '资料',
+    downloadedBytes: 1,
+    status: 'done',
+    createdAt: 0,
+  };
+  const manager = {
+    load: vi.fn(async () => {}),
+    list: (match?: (task: FlashDownloadTask) => boolean) =>
+      match?.(file) ? [{ ...file, files: [file] }] : [],
+  };
+  const client = { getDownloadUrl: vi.fn(async () => 'https://fixture.invalid/download') };
+  const host = { registerDownload: vi.fn(() => ({ url: '/_download/sample' })) };
+  const current = vi.fn();
+  const prepare = () => prepareFlashDownload(item, manager, client, host, current);
+  expect(await prepare()).toEqual({ kind: 'cached', url: '/_download/sample' });
+  expect(client.getDownloadUrl).not.toHaveBeenCalled();
+  await writeFile(targetPath, 'truncated');
+  expect(await prepare()).toEqual({
+    kind: 'flash',
+    name: item.name,
+    size: 1,
+    url: 'https://fixture.invalid/download',
+  });
+  file.physicalId = 'other';
+  client.getDownloadUrl.mockImplementationOnce(async () => {
+    current.mockImplementation(() => {
+      throw new Error('切换账号');
+    });
+    return 'https://fixture.invalid/download';
+  });
+  await expect(prepare()).rejects.toThrow('切换账号');
+  expect(host.registerDownload).toHaveBeenCalledOnce();
 });

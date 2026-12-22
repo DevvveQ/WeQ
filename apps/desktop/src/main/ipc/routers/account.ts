@@ -69,10 +69,13 @@ import {
   qqDatabaseReadOnly,
   measureDatabaseStartup,
 } from '@weq/db';
+import { networkScope } from '@weq/service/network-scope';
+import { hostDataSaver } from '../../data_saver';
 import { cardDisplayNames } from './card_display_names';
 import { readContactSpecialCare } from './contact_special_care';
 import {
   openFlashDownloadOutput,
+  prepareFlashDownload,
   registerFlashDownloadOutput,
   startFlashDownloads,
 } from './flash_save';
@@ -9132,6 +9135,25 @@ export const accountRouter = router({
     const svc = requireServices().flashTransferFiles;
     return svc.listFiles(input.filesetId, input.parentId, input.zipFileId);
   }),
+
+  flashPrepareDownload: procedure
+    .input(generatedAccountInput.extend({ selection: flashSelectionSchema }))
+    .mutation(async ({ input }) => {
+      const host = getHost();
+      if (
+        !host.remoteClient ||
+        !requireBootstrap().userConfig.getSettings().preferRemoteCdn ||
+        (await hostDataSaver(networkScope.getStore()?.restricted))
+      )
+        return null;
+      const current = () =>
+        requireExpectedAccount(input.expectedAccountUin, input.expectedAccountConfigId);
+      const services = current();
+      const { downloads, client } = services.flashTransferFiles;
+      return prepareFlashDownload(input.selection, downloads, client, host, () => {
+        if (current() !== services) throw new DOMException('账号已切换，已停止操作', 'AbortError');
+      });
+    }),
 
   /** 把勾选条目解析成下载任务并入队（目录解析在调用内完成，下载后台并发跑）。 */
   flashStartDownloads: procedure

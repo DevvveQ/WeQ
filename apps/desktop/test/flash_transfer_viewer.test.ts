@@ -5,6 +5,11 @@ import { FlashTransferViewer } from '../src/renderer/src/components/FlashTransfe
 import { useWorkspaceMenu } from '../src/renderer/src/state/workspaceMenu';
 
 const fixture = vi.hoisted(() => ({
+  direct: vi.fn(async (resolve: () => Promise<unknown>, _signal: AbortSignal) =>
+    Boolean(await resolve()),
+  ),
+  cached: vi.fn(async () => {}),
+  prepare: vi.fn(async (_input: unknown): Promise<unknown> => null),
   start: vi.fn(
     async (
       _input: unknown,
@@ -20,6 +25,7 @@ const fixture = vi.hoisted(() => ({
     files: ['a.txt', 'b.txt'].map((name) => ({
       name,
       fileId: name,
+      physicalId: name,
       status: 2,
       fileSize: 100,
       isDir: false,
@@ -29,6 +35,8 @@ const fixture = vi.hoisted(() => ({
   pause: vi.fn(async (_input: unknown) => true),
   toast: vi.fn(),
 }));
+vi.mock('../src/renderer/src/lib/taskDownload', () => ({ downloadTaskFile: fixture.cached }));
+vi.mock('../src/renderer/src/lib/remoteDirect', () => ({ tryRemoteDirect: fixture.direct }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
   Modal: ({ children }: { children: ReactNode }) => children,
 }));
@@ -52,6 +60,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       flashBackgroundDownload: { mutate: fixture.background },
       flashPauseDownloadTask: { mutate: fixture.pause },
       flashListFiles: { query: fixture.directory },
+      flashPrepareDownload: { mutate: fixture.prepare },
       flashStartDownloads: { mutate: fixture.start },
     },
   },
@@ -76,6 +85,7 @@ it('取消保存目录后保留勾选，不关闭浏览弹窗或打开任务面�
     );
     act(() => host.querySelector<HTMLInputElement>('.weq-ft-select-all input')!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('.weq-ft-btn-primary')!.click());
+    expect(fixture.direct).not.toHaveBeenCalled();
     expect(host.textContent).toContain('已选 2 项');
     expect(onClose).not.toHaveBeenCalled();
     expect(useWorkspaceMenu.getState().taskOpenRequest).toBe(before);
@@ -212,5 +222,48 @@ it('返回已读目录立即显示缓存，刷新失败保留旧文件', async (
     expect(host.textContent).toContain('下级目录');
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it.each(['direct', 'fallback', 'cancel', 'cached'])('单选闪传按手机结果处理 %s', async (mode) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(FlashTransferViewer, { filesetId: 'fixture', title: '合成资料', onClose: vi.fn() }),
+      ),
+    );
+    if (mode === 'cached')
+      fixture.prepare.mockResolvedValueOnce({ kind: 'cached', url: '/_download/sample' });
+    if (mode === 'direct')
+      fixture.prepare.mockResolvedValueOnce({
+        kind: 'flash',
+        url: 'https://fixture.invalid',
+        name: 'a.txt',
+      });
+    if (mode === 'cancel') {
+      fixture.direct.mockImplementationOnce(
+        async (_, signal) =>
+          new Promise((resolve) => signal.addEventListener('abort', () => resolve(false))),
+      );
+    }
+    act(() => host.querySelector<HTMLInputElement>('[aria-label="选择 a.txt"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.weq-ft-btn-primary')!.click());
+    if (mode === 'cancel') {
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click());
+      expect(fixture.direct.mock.calls[0]![1].aborted).toBe(true);
+    } else {
+      expect(fixture.prepare.mock.calls[0]![0]).toMatchObject({
+        expectedAccountUin: '10001',
+        expectedAccountConfigId: 'source',
+        selection: { physicalId: 'a.txt', filesetId: 'fixture' },
+      });
+    }
+    expect(fixture.cached).toHaveBeenCalledTimes(mode === 'cached' ? 1 : 0);
+    expect(fixture.start).toHaveBeenCalledTimes(mode === 'fallback' ? 1 : 0);
+  } finally {
+    act(() => root.unmount());
   }
 });

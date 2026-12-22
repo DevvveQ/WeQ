@@ -47,6 +47,8 @@ import { useToast } from './Toast.shared';
 import { TransferRing } from './TransferRing';
 import { useTransferProgress } from '../lib/transferActivity';
 import { IS_WEB } from '../lib/target.shared';
+import { tryRemoteDirect } from '../lib/remoteDirect';
+import { downloadTaskFile } from '../lib/taskDownload';
 import { downloadFlashToDevice } from '../lib/flashDownload';
 import { flashResult } from '../../../shared/task_archive';
 import { TaskProgressBar } from './tasks/TaskProgressBar';
@@ -252,6 +254,7 @@ export function FlashTransferViewer({
   const [binding, setBinding] = useState<DownloadBinding | null>(null);
   const [batches, setBatches] = useState<DownloadBatch[]>([]);
   const [busyBatch, setBusyBatch] = useState<string | null>(null);
+  const directRequest = useRef<AbortController | null>(null);
   const active = useRef(false);
   const leaving = useRef(false);
   const busy = useRef(false);
@@ -299,6 +302,7 @@ export function FlashTransferViewer({
       });
     return () => {
       active.current = false;
+      directRequest.current?.abort();
       disposed = true;
       const scope = liveBinding.current;
       queueMicrotask(() => {
@@ -330,6 +334,7 @@ export function FlashTransferViewer({
   async function close() {
     if (busy.current || leaving.current) return;
     leaving.current = true;
+    directRequest.current?.abort();
     try {
       if (binding) await stopOwned(binding);
       if (active.current) onClose();
@@ -555,7 +560,28 @@ export function FlashTransferViewer({
     const items = Array.from(selected.values());
     if (items.length === 0 || !binding || starting || leaving.current) return;
     setStarting(true);
+    const item = items.length === 1 ? items[0] : null;
+    const controller = new AbortController();
+    directRequest.current = controller;
     try {
+      if (item && !item.isDir && item.physicalId) {
+        let cachedUrl: string | undefined;
+        const direct = await tryRemoteDirect(async () => {
+          const result = await client.account.flashPrepareDownload.mutate(
+            { ...binding, selection: item },
+            { signal: controller.signal },
+          );
+          if (result?.kind !== 'cached') return result;
+          cachedUrl = result.url;
+          return null;
+        }, controller.signal);
+        if (controller.signal.aborted || !active.current || liveBinding.current !== binding) return;
+        if (cachedUrl) await downloadTaskFile(cachedUrl, binding);
+        if (direct || cachedUrl) {
+          setSelected(new Map());
+          return;
+        }
+      }
       const res = await client.account.flashStartDownloads.mutate({
         ...binding,
         viewFilesetId: filesetId,
@@ -599,12 +625,14 @@ export function FlashTransferViewer({
         });
       }
     } catch (e) {
+      if (controller.signal.aborted || (e instanceof Error && e.name === 'AbortError')) return;
       pushToast({
         tone: 'error',
         message: '启动下载失败',
         detail: e instanceof Error ? e.message : String(e),
       });
     } finally {
+      directRequest.current = null;
       setStarting(false);
     }
   };
@@ -997,7 +1025,7 @@ export function FlashTransferViewer({
               ) : (
                 <Download size={15} strokeWidth={2} aria-hidden />
               )}
-              <span>{starting ? '解析中…' : '下载'}</span>
+              <span>{starting ? '下载中…' : '下载'}</span>
             </button>
           </footer>
         </div>
