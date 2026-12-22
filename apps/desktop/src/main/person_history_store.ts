@@ -10,6 +10,28 @@ import type {
 import type { DeviceSourceIconKind } from '../shared/message_device_source';
 
 export interface Observation extends PersonHistoryRow {
+  subAppId?: string;
+  platform?: string;
+  version?: string;
+  icon?: DeviceSourceIconKind;
+  form?: HistoryStat['form'];
+  channel?: string;
+  inferred?: boolean;
+  verifiedVersion?: boolean;
+}
+export interface SubAppIdMessageRow {
+  uid: string;
+  kind: Kind;
+  conv: string;
+  id: string;
+  seq: string;
+  cluster: string | null;
+}
+export interface DeviceFieldUpdate {
+  uid: string;
+  kind: Kind;
+  conv: string;
+  id: string;
   platform?: string;
   version?: string;
   icon?: DeviceSourceIconKind;
@@ -39,7 +61,7 @@ function openIndex(load: NodeRequire, path: string, build: typeof buildDeviceTre
     CREATE TABLE IF NOT EXISTS messages(
       uid TEXT,kind TEXT,conv TEXT,id TEXT,seq TEXT,time INTEGER,stamp TEXT,
       nickname TEXT,card TEXT,platform TEXT,version TEXT,icon TEXT,form TEXT,channel TEXT,inferred INTEGER,
-      clientSeq INTEGER,cluster TEXT,verified INTEGER,
+      clientSeq INTEGER,cluster TEXT,verified INTEGER,subAppId TEXT,
       PRIMARY KEY(uid,kind,conv,id));
     CREATE INDEX IF NOT EXISTS timeline ON messages(uid,stamp DESC);
     CREATE INDEX IF NOT EXISTS conversation ON messages(uid,kind,conv,stamp DESC);
@@ -55,14 +77,19 @@ function openIndex(load: NodeRequire, path: string, build: typeof buildDeviceTre
     (db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name),
   );
   if (!cols.has('channel')) db.exec('ALTER TABLE messages ADD COLUMN channel TEXT');
+  if (!cols.has('subAppId')) db.exec('ALTER TABLE messages ADD COLUMN subAppId TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS sub_app_id ON messages(subAppId) WHERE subAppId IS NOT NULL');
   const upsert = db.prepare(`INSERT INTO messages(
-      uid,kind,conv,id,seq,time,stamp,nickname,card,platform,version,icon,form,channel,inferred,clientSeq,cluster,verified
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      uid,kind,conv,id,seq,time,stamp,nickname,card,platform,version,icon,form,channel,inferred,clientSeq,cluster,verified,subAppId
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(uid,kind,conv,id) DO UPDATE SET
       seq=excluded.seq,time=excluded.time,stamp=excluded.stamp,nickname=excluded.nickname,
       card=excluded.card,platform=excluded.platform,version=excluded.version,icon=excluded.icon,form=excluded.form,
       channel=excluded.channel,inferred=excluded.inferred,clientSeq=excluded.clientSeq,cluster=excluded.cluster,
-      verified=excluded.verified`);
+      verified=excluded.verified,subAppId=excluded.subAppId`);
+  const updateDevice = db.prepare(`UPDATE messages SET
+      platform=?,version=?,icon=?,form=?,channel=?,inferred=?,verified=?
+    WHERE uid=? AND kind=? AND conv=? AND id=?`);
   function cursor(target: HistoryTarget, kind: Kind): Cursor {
     const row = db
       .prepare('SELECT data FROM cursors WHERE uid=? AND kind=? AND grp=?')
@@ -199,6 +226,7 @@ function openIndex(load: NodeRequire, path: string, build: typeof buildDeviceTre
               r.clientSeq,
               r.cluster ?? null,
               Number(!!r.verifiedVersion),
+              r.subAppId ?? null,
             );
           }
           if (next)
@@ -290,6 +318,46 @@ function openIndex(load: NodeRequire, path: string, build: typeof buildDeviceTre
         )
         .all(...args, kind, conv, offset)
         .map((row) => point(row.stamp));
+    },
+    messagesBySubAppId(subAppId: string): SubAppIdMessageRow[] {
+      return db
+        .prepare('SELECT uid,kind,conv,id,seq,cluster FROM messages WHERE subAppId=?')
+        .all(subAppId)
+        .map((row) => ({
+          uid: String(row.uid),
+          kind: row.kind as Kind,
+          conv: String(row.conv),
+          id: String(row.id),
+          seq: String(row.seq),
+          cluster: row.cluster == null ? null : String(row.cluster),
+        }));
+    },
+    updateDeviceFields(rows: DeviceFieldUpdate[]) {
+      if (!rows.length) return 0;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const r of rows) {
+          updateDevice.run(
+            r.platform ?? null,
+            r.version ?? null,
+            r.icon ?? null,
+            r.form ?? null,
+            r.channel ?? null,
+            Number(!!r.inferred),
+            Number(!!r.verifiedVersion),
+            r.uid,
+            r.kind,
+            r.conv,
+            r.id,
+          );
+        }
+        db.exec('COMMIT');
+        cached = undefined;
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      return rows.length;
     },
   };
 }

@@ -245,6 +245,7 @@ import { mediaSaveRouter } from './media_save';
 import { resourceCleanupRouter } from './resource_cleanup';
 import { conversationCalendarRouter } from './conversation_calendar';
 import { personHistoryRouter } from './person_history';
+import { refreshHistoryDeviceOverride } from '../../person_history';
 import { roamingMsgToWire } from '../roaming_message_wire';
 import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
@@ -6541,7 +6542,7 @@ export const accountRouter = router({
         label: z.string().max(80),
       }),
     )
-    .mutation(({ input }) => {
+    .mutation(async ({ input }) => {
       const services = requireExpectedAccount(
         input.expectedAccountUin,
         input.expectedAccountConfigId,
@@ -6554,6 +6555,11 @@ export const accountRouter = router({
         label: input.label,
       });
       services.annualReport.clearCache();
+      try {
+        await refreshHistoryDeviceOverride(services, input.subAppId);
+      } catch (error) {
+        console.warn('[设备标注] 刷新客户端历史索引失败', input.subAppId, error);
+      }
       return saved;
     }),
 
@@ -6563,7 +6569,7 @@ export const accountRouter = router({
         subAppId: z.string().regex(/^\d{1,12}$/),
       }),
     )
-    .mutation(({ input }) => {
+    .mutation(async ({ input }) => {
       const services = requireExpectedAccount(
         input.expectedAccountUin,
         input.expectedAccountConfigId,
@@ -6572,6 +6578,11 @@ export const accountRouter = router({
         input.subAppId,
       );
       services.annualReport.clearCache();
+      try {
+        await refreshHistoryDeviceOverride(services, input.subAppId);
+      } catch (error) {
+        console.warn('[设备标注] 清除标注后刷新客户端历史索引失败', input.subAppId, error);
+      }
       return deleted;
     }),
 

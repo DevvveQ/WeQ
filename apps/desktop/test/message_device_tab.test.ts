@@ -15,12 +15,17 @@ const trpcState = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+
 vi.mock('../src/renderer/src/trpc/client', () => ({
   trpc: {
     useUtils: () => ({
       account: {
         deviceSourceDetails: { invalidate: vi.fn() },
         deviceBuildDirectory: { invalidate: vi.fn() },
+        personHistory: { invalidate: vi.fn() },
       },
     }),
     account: {

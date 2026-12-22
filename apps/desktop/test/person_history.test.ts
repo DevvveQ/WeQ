@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { expect, it, afterEach, vi } from 'vitest';
 import { PersonHistoryStore, type Observation } from '../src/main/person_history_store';
 import type { HistoryTarget } from '../src/shared/person_history';
-import { scanHistoryBatch, historySummary } from '../src/main/person_history';
+import {
+  scanHistoryBatch,
+  historySummary,
+  refreshHistoryDeviceOverride,
+} from '../src/main/person_history';
 import { emitAccountClosing } from '../src/main/context/account_runtime';
 import type { AccountSession } from '@weq/account';
 import type { AccountServices } from '../src/main/context/app_context';
@@ -727,6 +731,105 @@ it('手机缺渠道时只匹配同产品同形态，多个渠道不猜归属', a
     value: '未识别设备',
     count: 1,
   });
+});
+
+it('修改或清除构建号手动标注后，已扫描的名片与客户端历史原地刷新', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-override-'));
+  fixture.account.msgDbPath = fixture.root;
+  const groupRow = {
+    kind: 'group' as const,
+    conv: '10003',
+    msgId: '10',
+    seq: '10',
+    time: 2000,
+    clientSeq: 0,
+    card: '甲',
+    nickname: '小明',
+    isSelf: false,
+  };
+  const deviceSource = { fromAppId: 1001, fromInstId: 537499999 };
+  const services = {
+    accountConfig: { getRecord: () => ({ configId: 'cfg-override' }) },
+    msgs: {
+      personHistoryPage: vi.fn(async () => ({
+        rows: [groupRow],
+        nextCursor: undefined,
+        highWater: '10',
+        scanned: 1,
+      })),
+      personHistoryRecent: vi.fn(async () => []),
+      hiddenNativeMessageIds: () => [],
+    },
+    deviceSources: {
+      lookupBatch: vi.fn(() => new Map([['10', deviceSource]])),
+      recentGroupSources: () => [],
+    },
+    groupInfo: { listAllGroups: async () => [] },
+  } as unknown as AccountServices;
+  fixture.services = services;
+
+  const t: HistoryTarget = { uid: 'u_peer', name: '好友', tab: 'devices', scope: 'group' };
+  await scanHistoryBatch(services, t, true);
+  const before = await historySummary(services, t, false, false);
+  expect(before.rows[0]?.value).toBe('未识别客户端');
+
+  fixture.overrides = {
+    '537499999': {
+      subAppId: '537499999',
+      platform: 'ios',
+      form: 'pad',
+      label: '9.5.0 自定义',
+      updatedAt: 1,
+    },
+  };
+  expect(await refreshHistoryDeviceOverride(services, '537499999')).toBe(1);
+  const afterSet = await historySummary(services, t, false, false);
+  expect(afterSet.rows[0]).toMatchObject({
+    value: 'iOS',
+    count: 1,
+    children: [{ value: 'iPad', children: [{ value: '9.5.0 自定义', count: 1 }] }],
+  });
+
+  fixture.overrides = {};
+  expect(await refreshHistoryDeviceOverride(services, '537499999')).toBe(1);
+  const afterClear = await historySummary(services, t, false, false);
+  expect(afterClear.rows[0]?.value).toBe('未识别客户端');
+});
+
+it('不同 uid 共享相同群消息 ID 时，原地更新只命中目标 uid 且不互相覆盖', async () => {
+  const peerA: HistoryTarget = { uid: 'u_a', name: '甲', tab: 'devices', scope: 'group' };
+  const peerB: HistoryTarget = { uid: 'u_b', name: '乙', tab: 'devices', scope: 'group' };
+  await db.call('write', peerA, [
+    {
+      kind: 'group',
+      rows: [row(99, { platform: '未知客户端', icon: 'unknown', subAppId: '537499998' })],
+    },
+  ]);
+  await db.call('write', peerB, [
+    {
+      kind: 'group',
+      rows: [row(99, { platform: 'Windows QQ', icon: 'windows', version: '9.9.1' })],
+    },
+  ]);
+  const hits = await db.call('messagesBySubAppId', '537499998');
+  expect(hits).toHaveLength(1);
+  expect(hits[0]?.uid).toBe('u_a');
+  await db.call('updateDeviceFields', [
+    {
+      uid: 'u_a',
+      kind: 'group',
+      conv: '10003',
+      id: '99',
+      platform: 'iPhone QQ',
+      version: '9.5.0',
+      icon: 'ios',
+      form: 'phone',
+      inferred: false,
+      verifiedVersion: false,
+    },
+  ]);
+  expect((await db.call('summary', peerA, false)).rows[0]?.value).toBe('iOS');
+  expect((await db.call('summary', peerB, false)).rows[0]?.value).toBe('Windows');
 });
 
 it('桌面端跨官方标签的版本交替仍拆分，未知版本不分给任一台', async () => {
