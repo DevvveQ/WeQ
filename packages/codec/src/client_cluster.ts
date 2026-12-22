@@ -67,6 +67,7 @@ const LIVE_ELEM_KEY_TO_TAG: Readonly<Record<string, number>> = {
   commonElem: 53,
 };
 const LIVE_PLAIN_TEXT_ALLOWED_KEYS = new Set(['text', 'bubble', 'generalFlags']);
+const LIVE_C2C_DESKTOP_ALLOWED_KEYS = new Set(['text', 'bubble', 'generalFlags', 'replyElement']);
 
 type OfflineMatchMode = 'full' | 'partial' | 'c2c-voice';
 
@@ -512,7 +513,7 @@ export function inferOfflineClientClusterFromBlob(
         label: 'iOS / iPad 特征',
         originLabel: ORIGIN_LABEL,
         basis: '含 40800.45424（32 位 hex），缺 41519..41525 与 41532',
-        note: baseNote,
+        note: `${baseNote}注意：实测 Windows 桌面端转发 iOS/iPad 原图会透传该字段，仅供参考。`,
         scope,
         sampleLabel,
       };
@@ -577,9 +578,11 @@ export function inferLiveClientClusterFromElems(
   const elemTags: number[] = [];
   let generalFlags: Record<string, unknown> | null = null;
   let onlyPlainTextElems = true;
+  let onlyC2cDesktopElems = true;
   for (const elem of elems) {
     if (!elem || typeof elem !== 'object') {
       onlyPlainTextElems = false;
+      onlyC2cDesktopElems = false;
       continue;
     }
     const keys = Object.keys(elem).filter((key) => hasDefinedField(elem, key));
@@ -590,6 +593,9 @@ export function inferLiveClientClusterFromElems(
       )
     ) {
       onlyPlainTextElems = false;
+    }
+    if (keys.some((key) => !LIVE_C2C_DESKTOP_ALLOWED_KEYS.has(key))) {
+      onlyC2cDesktopElems = false;
     }
     for (const [key, tag] of Object.entries(LIVE_ELEM_KEY_TO_TAG)) {
       if (hasDefinedField(elem, key)) {
@@ -663,7 +669,7 @@ export function inferLiveClientClusterFromElems(
     !hasFlag16 &&
     !hasFlag96 &&
     font &&
-    onlyPlainTextElems &&
+    onlyC2cDesktopElems &&
     textIndex >= 0 &&
     textIndex < gfIndex
   ) {
@@ -677,7 +683,7 @@ export function inferLiveClientClusterFromElems(
     return {
       cluster: 'ios-ipad',
       elemTags,
-      basis: 'commonElem.extBizInfo.1.11.31 为 32 位 hex，缺 41/51..72',
+      basis: 'commonElem.extBizInfo.1.11.31 为 32 位 hex，缺 41/51..72（转发移动端原图可能透传）',
     };
   }
   return { cluster: null, elemTags, basis: null };

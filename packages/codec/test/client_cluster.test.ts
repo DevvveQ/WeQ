@@ -341,6 +341,16 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
       cluster: 'desktop',
       elemTags: [1, 9, 37],
     });
+    const desktopReply = [
+      { replyElement: { replayMsgSeq: 1 } },
+      { text: { str: 'hi' } },
+      { bubble: { id: 0 } },
+      { generalFlags: { bubbleDiyTextId: 0, widgetId: 0, font: { fontId2: 0, flag25: 0 } } },
+    ];
+    expect(inferLiveClientClusterFromElems('c2c', desktopReply)).toMatchObject({
+      cluster: 'desktop',
+      elemTags: [45, 1, 9, 37],
+    });
 
     // 非纯文本（含 commonElem 或 face 等额外元素）缺 41/55/16/96 时不猜测桌面端，仍保留 elemTags 供排障
     const unknownImage = [
@@ -408,7 +418,11 @@ describe('40801 离线端簇推断（合并重复分项）', () => {
     // 离线 40800.45424：仅私聊 2/2、2/4096 且 sendType=0/2 生效；空串、缺失、非 32-hex 保持 null
     expect(
       inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 2, 0, wrap40800Pic(md5Lower)),
-    ).toMatchObject({ kind: 'ios-ipad', shortLabel: 'iOS / iPad' });
+    ).toMatchObject({
+      kind: 'ios-ipad',
+      shortLabel: 'iOS / iPad',
+      note: expect.stringContaining('转发'),
+    });
     expect(
       inferOfflineClientClusterFromBlob('c2c', nonAndroid40801, 2, 2, 2, wrap40800Pic(md5Lower)),
     ).toMatchObject({ kind: 'ios-ipad' });

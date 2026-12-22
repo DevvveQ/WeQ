@@ -276,7 +276,17 @@ export function importQqntPatcher(raw, previous = {}) {
     for (const v of row.versions)
       add(entries, key, row.platform, v, { product: row.product, source: row.sources[0] });
     const entry = entries[key];
-    entry.architectures.push(...(row.architectures ?? []));
+    // 已有 weq 确证架构时，避免 qqnt-patcher 历史误标（如 537403760 的 LoongArch）混入。
+    if (
+      !(
+        old?.sources?.includes('weq') &&
+        old.architectures?.length &&
+        row.architectures?.length &&
+        !row.architectures.some((arch) => old.architectures.includes(arch))
+      )
+    ) {
+      entry.architectures.push(...(row.architectures ?? []));
+    }
     entry.forms.push(...(row.forms ?? []));
     entry.channels.push(...(row.channels ?? []));
     entry.packages.push(...(row.packages ?? []));
@@ -362,6 +372,7 @@ export function importWeqAnchors(previous = {}) {
   const entries = structuredClone(previous);
   const anchors = [
     [537403759, 'linux', '3.2.35-54395', 'x64'],
+    [537403760, 'linux', '3.2.35-54395', 'arm64', 'official'],
     [537404659, 'linux', '3.2.36-55123'],
     [537404842, 'linux', '3.2.36-55173'],
     [537410844, 'linux', '3.2.36-55723', 'x64', 'official'],
@@ -369,10 +380,13 @@ export function importWeqAnchors(previous = {}) {
     [537404076, 'macos', '7.0.4-54985'],
     [537410832, 'macos', '7.0.6-55723', 'universal', 'official'],
     [537391628, 'windows', '9.9.36-53644', 'x64'],
+    [537403723, 'windows', '9.9.37-54395', 'x64', 'official'],
     [537410808, 'windows', '9.9.38-55723', 'x64', 'official'],
   ];
   for (const [key, platform, v, arch, channel] of anchors)
     add(entries, key, platform, v, { architecture: arch, channel, source: 'weq' });
+  // 2026-12-22 实测 iPad QQ 9.3.95.616 群消息 MsgPush from_instid=537408679（9.3.95 - 957）。
+  add(entries, 537408679, 'ios', '9.3.95.616', { form: 'pad', source: 'weq' });
   // 2026-12-22 实测 iPhone QQ 9.5.0.610 群消息 MsgPush from_instid=537412119（9.5.0 - 968）。
   add(entries, 537412119, 'ios', '9.5.0.610', { form: 'phone', source: 'weq' });
   // Android 实时端簇与公开 QQNT-Patcher 历史版本对上；同版本 Pad 是另一 ID。

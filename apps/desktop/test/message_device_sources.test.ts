@@ -354,6 +354,38 @@ describe('resolveDeviceSourcePresentation', () => {
       iconKind: 'official',
       menuLabel: '公众号',
     });
+    expect(resolveDeviceSourcePresentation({ fromAppId: 1, fromInstId: 1 })).toMatchObject({
+      iconKind: 'windows',
+      menuLabel: 'Windows 经典端',
+      platformLabel: '经典 Windows 桌面端（PCQQ / TIM）',
+      matchKind: 'app-id',
+      fromInstId: '1',
+      fromAppId: 1,
+    });
+    expect(resolveDeviceSourcePresentation({ fromAppId: 1, liveCluster: 'desktop' })).toMatchObject(
+      {
+        iconKind: 'windows',
+        menuLabel: 'Windows 经典端',
+        matchKind: 'app-id',
+        fromInstId: null,
+        fromAppId: 1,
+      },
+    );
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1, fromInstId: 1 }, undefined, {
+        '1': {
+          subAppId: '1',
+          platform: 'windows',
+          product: 'tim',
+          label: 'TIM PC 3.5',
+          updatedAt: 1,
+        },
+      }),
+    ).toMatchObject({
+      iconKind: 'tim',
+      menuLabel: 'TIM PC 3.5',
+      matchKind: 'override',
+    });
 
     // 机器人仅保留发言者行 .bot-badge，设备来源位留空
     expect(resolveDeviceSourcePresentation({ fromAppId: 3091 })).toMatchObject({

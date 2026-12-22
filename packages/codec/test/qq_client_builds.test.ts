@@ -33,6 +33,22 @@ describe('QQ 发送端构建表', () => {
       versions: ['9.3.95.616'],
       sources: ['weq'],
     });
+    expect(lookupQqClientBuild(537408679)).toMatchObject({
+      platform: 'ios',
+      forms: ['pad'],
+      versions: ['9.3.95.616'],
+      sources: ['weq'],
+    });
+    expect(lookupQqClientBuild(537403760)).toMatchObject({
+      platform: 'linux',
+      architectures: ['arm64'],
+      versions: ['3.2.35-54395'],
+    });
+    expect(lookupQqClientBuild(537403723)).toMatchObject({
+      platform: 'windows',
+      architectures: ['x64'],
+      versions: ['9.9.37-54395'],
+    });
     expect(lookupQqClientBuild(537412119)).toMatchObject({
       platform: 'ios',
       forms: ['phone'],
@@ -300,6 +316,7 @@ describe('QQ 发送端构建表', () => {
 
   it('来源 app ID 和客户端 SubID 分开，机器人与公众号不会被误认系统', () => {
     expect(classifyQqMessageSource(1001, undefined)).toEqual({ kind: 'human', client: null });
+    expect(classifyQqMessageSource(1, 1)).toMatchObject({ kind: 'human', client: null });
     expect(classifyQqMessageSource(1001, 537401671).kind).toBe('human');
     expect(classifyQqMessageSource(3091, 537401671)).toEqual({ kind: 'bot', client: null });
     expect(classifyQqMessageSource(1016, 537401671)).toEqual({

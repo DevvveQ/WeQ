@@ -353,6 +353,20 @@ test('NapCat 只取 QUA 可核实的值，同一 ID 多版本保留而不推断�
     forms: ['phone'],
     sources: ['weq'],
   });
+  assert.deepEqual(weq['537408679'], {
+    platform: 'ios',
+    versions: ['9.3.95.616'],
+    forms: ['pad'],
+    sources: ['weq'],
+  });
+  assert.deepEqual(weq['537403760'].architectures, ['arm64']);
+  const mergedPatcher = importQqntPatcher(
+    {
+      537403760: { platform: 'Linux', arch: 'LoongArch', version: '3.2.35-54395' },
+    },
+    importWeqAnchors(),
+  );
+  assert.deepEqual(mergedPatcher['537403760'].architectures, ['arm64']);
 });
 
 test('序列化与旧数据保留，来源可读且不存签名链接', () => {

@@ -521,6 +521,22 @@ function resolveDirectSource(
     };
   }
 
+  // 实测经典版 PCQQ 9.7.25 群聊固定发出 from_appid=1 / from_instid=1、私聊仅 from_appid=1；暂未排除 TIM PC 同用该标识。
+  if (fromAppId === 1 && (!fromInstId || fromInstId === '1')) {
+    return {
+      iconKind: 'windows',
+      iconLabel: 'Windows 经典端',
+      menuLabel: 'Windows 经典端',
+      platformLabel: '经典 Windows 桌面端（PCQQ / TIM）',
+      versionLabel: null,
+      originLabel: '实时来源标识',
+      matchKind: 'app-id',
+      fromInstId,
+      fromAppId,
+      ...(fromInstId ? { autoBuild: null, autoMatchKind: 'unknown' as const } : {}),
+    };
+  }
+
   if (fromAppId === 1001 || (auto && auto.matchKind !== 'unknown')) {
     if (auto?.matchKind === 'verified') {
       const b = auto.build;

@@ -619,7 +619,7 @@ export function classifyQqMessageSource(
   if (fromAppId === 1016) return { kind: 'official-account' as const, client: null };
   const inferred =
     options.allowInference && !client ? inferQqClientBuild(fromInstId, catalog) : null;
-  if (fromAppId === 1001 || client || inferred) {
+  if (fromAppId === 1001 || fromAppId === 1 || client || inferred) {
     if (inferred) {
       return { kind: 'human' as const, client: null, matchKind: 'inferred' as const, inferred };
     }
