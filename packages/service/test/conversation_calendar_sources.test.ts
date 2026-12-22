@@ -463,3 +463,47 @@ it('带发送者过滤时仅群聊过滤指定成员，私聊保留双方往来�
   const page2 = await group.page(time - 1, time + 60, page1.cursor, 50);
   expect(page2.rows.map((row) => row.anchor.seq)).toEqual(['91']);
 });
+
+it('来源返回 reset 时透传重置标记且不累加旧扫描计数', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'weq-calendar-reset-'));
+  roots.push(root);
+  const path = join(root, 'nt_msg.db');
+  const time = Date.parse('2026-12-23T12:00:00+08:00') / 1000;
+  fixtureDb(path).exec(
+    `CREATE TABLE c2c_msg_table("40001" INTEGER PRIMARY KEY,"40003" INTEGER,"40002" INTEGER,"40020" TEXT,"40050" INTEGER,"40021" TEXT,"40013" INTEGER);
+     CREATE INDEX weq_annual_sendtime_src_c2c ON c2c_msg_table("40050","40013");
+     INSERT INTO c2c_msg_table VALUES(1,1,0,'u_peer',${time},'u_peer',0);`,
+  );
+  const source = createCalendarSources(
+    {
+      session: {
+        msgDbPath: path,
+        context: { dbKey: '', algos: {} },
+        uidMap: { sortNoByUid: () => undefined },
+      } as unknown as AccountSession,
+      services: {
+        msgs: { getHiddenDeletedMsgIds: () => [] },
+        gapHistory: {
+          hasCalendarCache: () => false,
+          calendarConversations: async () => [],
+          calendarPage: async () => [],
+        },
+        agentLab: {} as CalendarSourceServices['agentLab'],
+      },
+      targets: [{ kind: 'c2c', conv: 'u_peer', name: '朋友', avatar: null, ancestors: [] }],
+      readers: new Map(),
+    },
+    createSqliteStub(),
+    () => {},
+  )[0]!;
+  const reset = await source.page(
+    time - 60,
+    time + 60,
+    { phase: 'native', native: { id: '1', time: time - 1000, source: null }, scanned: 400000 },
+    50,
+  );
+  expect(reset).toEqual({ rows: [], cursor: undefined, done: false, reset: true });
+  const fresh = await source.page(time - 60, time + 60, reset.cursor, 50);
+  expect(fresh.rows).toHaveLength(1);
+  expect(fresh.done).toBe(true);
+});

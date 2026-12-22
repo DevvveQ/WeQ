@@ -18,6 +18,16 @@ export interface CalendarCursor {
   source: string | null;
   id: string;
   conv?: string;
+  /** 生成该游标时使用的排序键：'40013' / '40040' / '40050' / 'rowid'；缺省视作来源不明的旧游标，须重置一次。 */
+  indexCol?: string;
+}
+type TimeIndexSpec = { kind: 'compound'; secondCol: '40013' | '40040' } | { kind: 'single' };
+function timeIndexKey(spec: TimeIndexSpec | null): string {
+  if (!spec) return 'rowid';
+  return spec.kind === 'compound' ? spec.secondCol : '40050';
+}
+function cursorMatchesIndex(cursor: CalendarCursor, spec: TimeIndexSpec): boolean {
+  return cursor.indexCol !== undefined && cursor.indexCol === timeIndexKey(spec);
 }
 export interface CalendarSenderFilter {
   uid?: string;
@@ -60,27 +70,36 @@ const columns: Record<CalendarTable, string> = {
 
 /** 只读取计数/定位元数据；卡片专用源须验证其现有 ARK-only 展示条件。 */
 export class CalendarMetadataDb {
-  private indexed: Promise<boolean> | undefined;
-  private conversationIndexed: Promise<boolean> | undefined;
+  private indexed: Promise<TimeIndexSpec | null> | undefined;
+  private conversationIndexed: Promise<TimeIndexSpec | null> | undefined;
   constructor(
     private readonly qq: QqDb,
     readonly table: CalendarTable,
   ) {}
 
-  private timeIndex(): Promise<boolean> {
+  private timeIndex(): Promise<TimeIndexSpec | null> {
     if (this.indexed) return this.indexed;
-    this.indexed = (async () => {
+    this.indexed = (async (): Promise<TimeIndexSpec | null> => {
+      // 优先匹配现行年度覆盖索引 (40050,40013)，兼容旧版 (40050,40040) 与任意非部分 40050 前缀索引。
       const indexes = await this.qq.query(
-        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=?",
+        'SELECT i.name FROM pragma_index_list(?) i WHERE i.partial=0',
         [this.table],
       );
+      let legacy = false;
+      let single = false;
       for (const [name] of indexes) {
         const info = await this.qq.query('SELECT name FROM pragma_index_info(?) ORDER BY seqno', [
           String(name),
         ]);
-        if (info[0]?.[0] === '40050' && info[1]?.[0] === '40040') return true;
+        if (info[0]?.[0] !== '40050') continue;
+        const second = info[1]?.[0];
+        if (second === '40013') return { kind: 'compound', secondCol: '40013' };
+        if (second === '40040') legacy = true;
+        else single = true;
       }
-      return false;
+      if (legacy) return { kind: 'compound', secondCol: '40040' };
+      if (single) return { kind: 'single' };
+      return null;
     })().catch((error: unknown) => {
       this.indexed = undefined;
       throw error;
@@ -88,13 +107,19 @@ export class CalendarMetadataDb {
     return this.indexed;
   }
 
-  private conversationTimeIndex(): Promise<boolean> {
-    this.conversationIndexed ??= this.qq
-      .hasIndexPrefix(this.table, [columns[this.table], '40050', '40040'])
-      .catch((error: unknown) => {
-        this.conversationIndexed = undefined;
-        throw error;
-      });
+  private conversationTimeIndex(): Promise<TimeIndexSpec | null> {
+    this.conversationIndexed ??= (async (): Promise<TimeIndexSpec | null> => {
+      const convCol = columns[this.table];
+      if (await this.qq.hasIndexPrefix(this.table, [convCol, '40050', '40013']))
+        return { kind: 'compound', secondCol: '40013' };
+      if (await this.qq.hasIndexPrefix(this.table, [convCol, '40050', '40040']))
+        return { kind: 'compound', secondCol: '40040' };
+      if (await this.qq.hasIndexPrefix(this.table, [convCol, '40050'])) return { kind: 'single' };
+      return null;
+    })().catch((error: unknown) => {
+      this.conversationIndexed = undefined;
+      throw error;
+    });
     return this.conversationIndexed;
   }
 
@@ -147,7 +172,7 @@ export class CalendarMetadataDb {
     sender?: CalendarSenderFilter,
   ): Promise<number | null> {
     if (convs.length + hidden.length > 2048) return null;
-    const scoped = convs.length === 1 && (await this.conversationTimeIndex());
+    const scoped = convs.length === 1 && Boolean(await this.conversationTimeIndex());
     if (!scoped && !(await this.timeIndex())) return null;
     const filter = this.filter(convs, start, end, hidden, scoped, sender);
     const extra = await this.groupExtraWhere();
@@ -171,13 +196,40 @@ export class CalendarMetadataDb {
     cursor: CalendarCursor | undefined;
     done: boolean;
     scanned: number;
+    reset?: boolean;
   }> {
-    // 仅在已有匹配索引时收窄 SQL；旧游标沿用原扫描路径，不能中途切换导致漏计或重计。
-    const scoped =
-      conv !== undefined &&
-      (!cursor || cursor.conv === conv) &&
-      (await this.conversationTimeIndex());
-    const indexed = scoped || (await this.timeIndex());
+    // 仅在已有匹配索引时收窄 SQL；索引变更或旧游标失配时通知上层从头按当前索引重查，避免漏计或重计。
+    const scopedIndex =
+      conv !== undefined && (!cursor || cursor.conv === conv)
+        ? await this.conversationTimeIndex()
+        : null;
+    const globalIndex = await this.timeIndex();
+    let activeIndex: TimeIndexSpec | null = null;
+    let scoped = false;
+    if (!cursor) {
+      if (scopedIndex) {
+        activeIndex = scopedIndex;
+        scoped = true;
+      } else {
+        activeIndex = globalIndex;
+      }
+    } else if (
+      cursor.conv !== undefined &&
+      conv === cursor.conv &&
+      scopedIndex &&
+      cursorMatchesIndex(cursor, scopedIndex)
+    ) {
+      activeIndex = scopedIndex;
+      scoped = true;
+    } else if (globalIndex && cursorMatchesIndex(cursor, globalIndex)) {
+      activeIndex = globalIndex;
+    } else if (cursor.indexCol === 'rowid') {
+      activeIndex = null;
+    } else {
+      return { items: [], cursor: undefined, done: false, scanned: 0, reset: true };
+    }
+    const compoundCol = activeIndex?.kind === 'compound' ? activeIndex.secondCol : null;
+    const indexed = activeIndex !== null;
     const normalized =
       this.table === 'group_msg_table' ? normalizeCalendarSender(sender) : undefined;
     const hasSender = Boolean(normalized);
@@ -185,10 +237,10 @@ export class CalendarMetadataDb {
     const batchLimit = hasSender ? baseLimit * 8 : baseLimit;
     const params: SqlValue[] = [];
     let where = '';
-    if (indexed) {
-      if (cursor && cursor.source !== null && cursor.time >= start) {
+    if (activeIndex) {
+      if (compoundCol && cursor && cursor.source !== null && cursor.time >= start) {
         // 显式声明可寻址的索引前缀；仅用三元组条件会让 SQLite 从当天开头反复过滤。
-        where = '("40050","40040")>=(?,?) AND "40050"<?';
+        where = `("40050","${compoundCol}")>=(?,?) AND "40050"<?`;
         params.push(BigInt(cursor.time), BigInt(cursor.source), BigInt(end));
       } else {
         where = '"40050">=? AND "40050"<?';
@@ -199,12 +251,14 @@ export class CalendarMetadataDb {
         params.unshift(conv!);
       }
       if (cursor) {
-        if (cursor.source === null) {
-          where +=
-            ' AND ("40050">? OR ("40050"=? AND ("40040" IS NOT NULL OR ("40040" IS NULL AND rowid>?))))';
+        if (!compoundCol) {
+          where += ' AND ("40050">? OR ("40050"=? AND rowid>?))';
+          params.push(BigInt(cursor.time), BigInt(cursor.time), BigInt(cursor.id));
+        } else if (cursor.source === null) {
+          where += ` AND ("40050">? OR ("40050"=? AND ("${compoundCol}" IS NOT NULL OR ("${compoundCol}" IS NULL AND rowid>?))))`;
           params.push(BigInt(cursor.time), BigInt(cursor.time), BigInt(cursor.id));
         } else {
-          where += ' AND ("40050","40040",rowid)>(?,?,?)';
+          where += ` AND ("40050","${compoundCol}",rowid)>(?,?,?)`;
           params.push(BigInt(cursor.time), BigInt(cursor.source), BigInt(cursor.id));
         }
       }
@@ -214,13 +268,18 @@ export class CalendarMetadataDb {
     }
     const extra = await this.groupExtraWhere();
     const combinedWhere = where && extra ? `${where} AND ${extra}` : where || extra;
-    const order = indexed ? '"40050","40040",rowid' : 'rowid';
+    const order = compoundCol
+      ? `"40050","${compoundCol}",rowid`
+      : indexed
+        ? '"40050",rowid'
+        : 'rowid';
     const senderOffset = ark ? 6 : 5;
     const rows = await this.qq.query(
-      `SELECT rowid,"40003","40050","${columns[this.table]}",${indexed ? '"40040"' : 'NULL'}${ark ? ',"40800"' : ''}${hasSender ? ',"40020","40033"' : ''} FROM ${this.table}${combinedWhere ? ` WHERE ${combinedWhere}` : ''} ORDER BY ${order} LIMIT ?`,
+      `SELECT rowid,"40003","40050","${columns[this.table]}",${compoundCol ? `"${compoundCol}"` : 'NULL'}${ark ? ',"40800"' : ''}${hasSender ? ',"40020","40033"' : ''} FROM ${this.table}${combinedWhere ? ` WHERE ${combinedWhere}` : ''} ORDER BY ${order} LIMIT ?`,
       [...params, BigInt(batchLimit)],
     );
     const last = rows.at(-1);
+    const indexCol = timeIndexKey(activeIndex);
     return {
       scanned: rows.length,
       items: rows
@@ -242,7 +301,8 @@ export class CalendarMetadataDb {
         ? {
             id: String(last[0]),
             time: Number(last[2]),
-            source: last[4] === null ? null : String(last[4]),
+            source: compoundCol && last[4] !== null ? String(last[4]) : null,
+            indexCol,
             ...(scoped ? { conv } : {}),
           }
         : cursor,

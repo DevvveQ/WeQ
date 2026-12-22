@@ -393,6 +393,7 @@ export function createCalendarSources(
           convs.length === 1 ? convs[0] : undefined,
           groupSender,
         );
+        if (page.reset) return { rows: [], cursor: undefined, done: false, reset: true };
         const scanned = (state?.phase === 'native' ? (state.scanned ?? 0) : 0) + page.scanned;
         return {
           cursor:

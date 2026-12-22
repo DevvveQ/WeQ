@@ -705,3 +705,35 @@ it('仅有快速计数时不冒称当天会话列表完整，空来源也不冒�
       .every((row) => row.complete),
   ).toBe(false);
 });
+
+it('来源返回 reset 时清空已提交行与旧游标，并从头使用新索引完成统计', async () => {
+  const cursors: unknown[] = [];
+  let stage = 0;
+  const job = new ConversationCalendarJob(
+    '2026-11',
+    [target],
+    [
+      {
+        kind: 'c2c',
+        count: async () => 0,
+        page: async (_from, _to, cursor) => {
+          cursors.push(cursor);
+          stage++;
+          if (stage === 1) {
+            return { rows: [message('old-1')], cursor: { legacy: true }, done: false };
+          }
+          if (stage === 2) {
+            return { rows: [], cursor: undefined, done: false, reset: true };
+          }
+          return { rows: [{ ...message('fresh-1'), count: 3 }], done: true };
+        },
+      },
+    ],
+  );
+  job.keepAlive(day);
+  await finish(job);
+  expect(cursors).toEqual([undefined, { legacy: true }, undefined]);
+  expect(job.snapshot(day).complete).toBe(true);
+  expect(job.snapshot(day).rows).toMatchObject([{ target, count: 3, anchor: { id: 'fresh-1' } }]);
+  job.cancel();
+});
