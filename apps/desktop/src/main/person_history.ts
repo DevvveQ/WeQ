@@ -164,10 +164,14 @@ export async function scanHistoryBatch(
   services: AccountServices,
   target: HistoryTarget,
   restart = false,
+  skipKinds?: ReadonlySet<HistoryPoint['kind']>,
 ) {
   const store = historyStore(services);
+  const active = sources(services, target).filter(
+    (request) => restart || !skipKinds?.has(request.kind),
+  );
   const batches = await Promise.all(
-    sources(services, target).map(async (request) => {
+    active.map(async (request) => {
       const { kind } = request;
       const previous = await store.call('cursor', target, kind);
       const progress = restart ? {} : previous;
@@ -176,18 +180,40 @@ export async function scanHistoryBatch(
         limit: 1024,
         after: progress.after,
         cursor: progress.cursor,
+        indexed: progress.indexed,
       });
       sessionFor(services);
-      const high = progress.high ?? page.highWater ?? progress.after ?? '0';
+      const resetFromIndexed = Boolean(progress.indexed && page.indexed === false);
+      const indexed = resetFromIndexed ? false : (page.indexed ?? progress.indexed);
+      const prevHigh = resetFromIndexed ? undefined : progress.high;
+      const prevAfter = resetFromIndexed ? undefined : progress.after;
+      const high = prevHigh ?? page.highWater ?? prevAfter ?? (indexed ? '0:0' : '0');
       const next = page.nextCursor
-        ? { after: progress.after, cursor: page.nextCursor, high }
-        : { after: high };
-      return { kind, restart, previous, next, rows: observations(services, page.rows) };
+        ? {
+            after: prevAfter,
+            cursor: page.nextCursor,
+            high,
+            ...(indexed ? { indexed: true } : {}),
+          }
+        : { after: high, ...(indexed ? { indexed: true } : {}) };
+      return {
+        batch: { kind, restart, previous, next, rows: observations(services, page.rows) },
+        progress: {
+          kind,
+          scanned: page.scanned,
+          ...(page.scannedTime !== undefined ? { scannedTime: page.scannedTime } : {}),
+          done: !page.nextCursor,
+        },
+      };
     }),
   );
-  const done = batches.every((b) => !b.next.cursor);
-  const count = await store.call('write', target, batches);
-  return { done, count };
+  const done = batches.every((b) => b.progress.done);
+  const count = await store.call(
+    'write',
+    target,
+    batches.map((b) => b.batch),
+  );
+  return { done, count, scanned: batches.map((b) => b.progress) };
 }
 
 async function readRecent(services: AccountServices, target: HistoryTarget) {

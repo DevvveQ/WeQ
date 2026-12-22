@@ -8,9 +8,11 @@ export interface PersonHistoryRequest {
   self: boolean;
   kind: 'group' | 'c2c';
   groupCode?: string;
-  /** 上页的末行，向前续读；after 则是上一轮已读的最高行号。 */
+  /** 上页的末行，向前续读；after 则是上一轮已读的最高行号或 (seq:rowid) 游标。 */
   cursor?: string;
   after?: string;
+  /** 为 true 时沿用 (40027, 40003) 单群复合索引游标；为 false 时强制 rowid 游标。 */
+  indexed?: boolean;
   limit: number;
   signal?: AbortSignal;
 }
@@ -37,8 +39,12 @@ export interface PersonHistoryPage {
   rows: PersonHistoryRow[];
   scanned: number;
   nextCursor?: string;
-  /** 首批的最高行号仅在整轮完成后用作下轮 after，包括没有匹配消息的首批。 */
+  /** 首批的最高行号（或 seq:rowid）仅在整轮完成后用作下轮 after，包括没有匹配消息的首批。 */
   highWater?: string;
+  /** 本批已扫到的最早有效消息时间戳（秒），供界面显示扫描进度。 */
+  scannedTime?: number;
+  /** 本批是否使用单群 (40027, 40003) 复合索引游标。 */
+  indexed?: boolean;
 }
 
 export function readPersonHistoryPage(
@@ -106,7 +112,19 @@ export function readPersonHistoryRecent(
   );
 }
 
-function sourceWindow(table: string, request: PersonHistoryRequest, sample?: Sample) {
+function parseIndexedCursor(value: string): [bigint, bigint] {
+  const sep = value.indexOf(':');
+  if (sep < 0) return [BigInt(value), 0n];
+  return [BigInt(value.slice(0, sep)), BigInt(value.slice(sep + 1))];
+}
+
+function sourceWindow(
+  table: string,
+  request: PersonHistoryRequest,
+  timeCol: string,
+  indexed: boolean,
+  sample?: Sample,
+) {
   const { uid, kind, groupCode, cursor, after } = request;
   if (sample && 'pairs' in sample) {
     return {
@@ -118,6 +136,8 @@ function sourceWindow(table: string, request: PersonHistoryRequest, sample?: Sam
         uid,
         JSON.stringify(sample.pairs.slice(sample.offset, sample.offset + request.limit)),
       ],
+      summaryCols: 'min(rid),max(rid),count(*),NULL',
+      summaryFrom: 'page',
     };
   }
   if (sample) {
@@ -126,6 +146,32 @@ function sourceWindow(table: string, request: PersonHistoryRequest, sample?: Sam
            ORDER BY "40003" DESC LIMIT ?,?`,
       match: 'm.rowid=page.rid AND m."40020"=page.uid',
       params: [uid, sample.partition, sample.offset],
+      summaryCols: 'min(rid),max(rid),count(*),NULL',
+      summaryFrom: 'page',
+    };
+  }
+  if (indexed && groupCode) {
+    const params: SqlValue[] = [uid, groupCode];
+    const bounds = ['"40027"=?'];
+    if (cursor !== undefined) {
+      bounds.push('("40003",rowid)<(?,?)');
+      params.push(...parseIndexedCursor(cursor));
+    }
+    if (after !== undefined) {
+      bounds.push('("40003",rowid)>(?,?)');
+      params.push(...parseIndexedCursor(after));
+    }
+    return {
+      sql: `SELECT rowid AS rid, "40020"=? AS wanted, "40003" AS seq, ${timeCol} AS time
+         FROM ${table} WHERE ${bounds.join(' AND ')}
+         ORDER BY "40003" DESC, rowid DESC LIMIT ?`,
+      match: 'page.wanted AND m.rowid=page.rid',
+      params,
+      summaryCols: `(SELECT seq || ':' || rid FROM page ORDER BY seq ASC, rid ASC LIMIT 1),
+        (SELECT seq || ':' || rid FROM page ORDER BY seq DESC, rid DESC LIMIT 1),
+        (SELECT count(*) FROM page),
+        (SELECT min(CASE WHEN time>0 THEN time END) FROM page)`,
+      summaryFrom: '',
     };
   }
   const group = kind === 'group';
@@ -141,11 +187,13 @@ function sourceWindow(table: string, request: PersonHistoryRequest, sample?: Sam
     params.push(BigInt(after));
   }
   return {
-    sql: `SELECT rowid AS rid, "40020"=? ${group && groupCode ? 'AND "40027"=?' : ''} AS wanted
+    sql: `SELECT rowid AS rid, "40020"=? ${group && groupCode ? 'AND "40027"=?' : ''} AS wanted, ${timeCol} AS time
        FROM ${table} NOT INDEXED ${bounds.length ? `WHERE ${bounds.join(' AND ')}` : ''}
        ORDER BY rowid DESC LIMIT ?`,
     match: 'page.wanted AND m.rowid=page.rid',
     params,
+    summaryCols: 'min(rid),max(rid),count(*),min(CASE WHEN time>0 THEN time END)',
+    summaryFrom: 'page',
   };
 }
 
@@ -154,14 +202,34 @@ async function readPage(
   request: PersonHistoryRequest,
   sample?: Sample,
 ): Promise<PersonHistoryPage> {
-  const { self, kind, limit } = request;
+  const { self, kind, limit, groupCode } = request;
   databaseRequestSignal()?.throwIfAborted();
   const group = kind === 'group';
   const table = group ? 'group_msg_table' : 'c2c_msg_table';
   const columns = await qq.tableColumns(table);
   if (!columns.size) return { rows: [], scanned: 0 };
   const field = (column: string) => (columns.has(column) ? `m."${column}"` : 'NULL');
-  const window = sourceWindow(table, request, sample);
+  const timeCol = columns.has('40050') ? '"40050"' : 'NULL';
+  const wantIndex =
+    !sample &&
+    group &&
+    Boolean(groupCode) &&
+    (request.indexed ?? (request.cursor === undefined && request.after === undefined));
+  let canUseIndex = wantIndex && (await qq.hasIndexPrefix(table, ['40027', '40003']));
+  if (canUseIndex && groupCode) {
+    // SQLite 行值比较遇到 NULL 序号会跳过，单群存在空序号时退回 rowid 游标避免漏扫。
+    const hasNullSeq = await qq.queryPage(
+      `SELECT 1 FROM ${table} WHERE "40027"=? AND "40003" IS NULL LIMIT ?`,
+      [groupCode],
+      1,
+    );
+    if (hasNullSeq.rows.length > 0) canUseIndex = false;
+  }
+  const resetFromIndexed = Boolean(request.indexed && !canUseIndex);
+  const effectiveRequest = resetFromIndexed
+    ? { ...request, cursor: undefined, after: undefined, indexed: false }
+    : request;
+  const window = sourceWindow(table, effectiveRequest, timeCol, canUseIndex, sample);
   const conversation = group ? '40027' : '40021';
   const valid = group ? 'CAST(m."40027" AS INTEGER)>0' : `m."40021" GLOB 'u_?*'`;
   // 与称呼索引一样先限定本批物理行数。只为命中的消息回表读 40801，避免冷门成员一次读穿整库。
@@ -173,12 +241,13 @@ async function readPage(
        ${!group && columns.has('40800') ? `CASE WHEN m."40011"=2 AND ${field('40012')} IN (2,4096) THEN m."40800" END` : 'NULL'}
      FROM page CROSS JOIN ${table} m ON ${window.match}
      WHERE m."40011">1 AND m."40011"<>5 AND m."40050">0 AND ${valid}
-     UNION ALL SELECT min(rid),max(rid),count(*),NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM page`,
+     UNION ALL SELECT ${window.summaryCols},NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL${window.summaryFrom ? ` FROM ${window.summaryFrom}` : ''}`,
     window.params,
     limit,
   );
-  const [low, high, count] = page.rows.pop()!;
+  const [low, high, count, rawTime] = page.rows.pop()!;
   const scanned = Number(count);
+  const scannedTime = rawTime == null ? undefined : Number(rawTime) || undefined;
   const rows = page.rows.map(
     ([id, seq, time, conv, nickname, card, clientSeq, send, type, sub, blob, body]) => {
       const sendType = send == null ? undefined : Number(send);
@@ -210,7 +279,9 @@ async function readPage(
   return {
     rows,
     scanned,
-    nextCursor: scanned === page.limit ? String(low) : undefined,
+    nextCursor: scanned === page.limit && low != null ? String(low) : undefined,
     highWater: high == null ? undefined : String(high),
+    ...(scannedTime !== undefined ? { scannedTime } : {}),
+    ...(canUseIndex ? { indexed: true } : resetFromIndexed ? { indexed: false } : {}),
   };
 }

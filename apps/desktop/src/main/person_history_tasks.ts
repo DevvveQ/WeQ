@@ -1,8 +1,14 @@
 import { setImmediate } from 'node:timers/promises';
 import type { AccountSession } from '@weq/account';
 import { withDatabasePriority } from '@weq/db';
+import { formatDate } from '@weq/time';
 import type { BackgroundTask, BackgroundTaskScope } from '../shared/background_task';
-import { historyTargetInput, type HistoryTarget } from '../shared/person_history';
+import {
+  historyTargetInput,
+  type HistoryPoint,
+  type HistoryScanProgress,
+  type HistoryTarget,
+} from '../shared/person_history';
 import { recordAccountTask, restoreRecordedTasks } from './account_task_receipts';
 import { backgroundTasks, taskError } from './background_tasks';
 import { getAppContext, type AccountServices } from './context/app_context';
@@ -20,6 +26,8 @@ type Job = {
   taskId?: string;
   pageId?: string;
   count?: number;
+  scanned?: Partial<Record<HistoryPoint['kind'], HistoryScanProgress>>;
+  pausedByUser?: boolean;
   error?: string;
   busy?: boolean;
   restart?: boolean;
@@ -68,12 +76,29 @@ function actions(job: Job) {
   }
 }
 
+function scannedList(job: Job): HistoryScanProgress[] {
+  return (['c2c', 'group'] as const).flatMap((kind) =>
+    job.scanned?.[kind] ? [job.scanned[kind]!] : [],
+  );
+}
+
 function progress(job: Job) {
-  return job.count === undefined
-    ? job.status === 'paused'
-      ? '继续时将从上次进度开始'
-      : '正在读取本地消息'
-    : `已读取 ${job.count.toLocaleString('zh-CN')} 条消息`;
+  const list = scannedList(job);
+  const parts: string[] = [];
+  if (job.status !== 'completed') {
+    const active = list.filter((item) => !item.done);
+    const items = active.length ? active : list;
+    const labelKinds = job.target.scope === 'all';
+    for (const item of items) {
+      const prefix = labelKinds ? (item.kind === 'c2c' ? '私聊' : '群聊') : '';
+      if (item.scannedTime) parts.push(`${prefix}已扫到 ${formatDate(item.scannedTime * 1000)}`);
+      else if (item.scanned > 0)
+        parts.push(`${prefix}已扫 ${item.scanned.toLocaleString('zh-CN')} 条`);
+    }
+  }
+  if (job.count !== undefined) parts.push(`找到 ${job.count.toLocaleString('zh-CN')} 条消息`);
+  if (parts.length) return parts.join(' · ');
+  return job.status === 'paused' ? '继续时将从上次进度开始' : '正在读取本地消息';
 }
 
 function detachPage(job: Job) {
@@ -156,17 +181,39 @@ async function run(job: Job) {
   let updatedAt = 0;
   try {
     while (job.status === 'running' && !job.signal.aborted) {
+      const restart = Boolean(job.restart);
+      const skipKinds = restart
+        ? undefined
+        : new Set((['c2c', 'group'] as const).filter((kind) => Boolean(job.scanned?.[kind]?.done)));
       const result = await withDatabasePriority(
         'background',
-        () => scanHistoryBatch(job.services, job.target, Boolean(job.restart)),
+        () => scanHistoryBatch(job.services, job.target, restart, skipKinds),
         job.signal,
       );
       job.restart = false;
-      if (job.signal.aborted || job.status !== 'running') return;
+      if (job.signal.aborted) return;
       job.count = result.count;
+      if (result.scanned?.length) {
+        const next = { ...job.scanned };
+        for (const item of result.scanned) {
+          const prev = next[item.kind];
+          next[item.kind] = {
+            kind: item.kind,
+            scanned: (prev?.scanned ?? 0) + item.scanned,
+            scannedTime: item.scannedTime ?? prev?.scannedTime,
+            done: item.done,
+          };
+        }
+        job.scanned = next;
+      }
       if (result.done) {
         job.status = 'completed';
+        job.pausedByUser = false;
         publish(job);
+        return;
+      }
+      if (job.status !== 'running') {
+        if (job.taskId) backgroundTasks.update(job.taskId, { note: progress(job) });
         return;
       }
       if (job.taskId && Date.now() - updatedAt >= 500) {
@@ -190,7 +237,13 @@ export function manageHistoryTask(
   target: HistoryTarget,
   action: 'start' | 'restart' | 'pause' | 'background' | 'close' | 'status',
   pageId?: string,
-): { status: Status | 'idle'; background: boolean; error?: string } {
+): {
+  status: Status | 'idle';
+  background: boolean;
+  pausedByUser: boolean;
+  error?: string;
+  scanned: HistoryScanProgress[];
+} {
   const ctx = getAppContext();
   const record = services.accountConfig.getRecord();
   if (
@@ -235,18 +288,22 @@ export function manageHistoryTask(
       }
     } else {
       job.status = 'running';
+      job.pausedByUser = false;
       job.error = undefined;
       publish(job);
     }
-    if (action === 'restart') job.restart = true;
+    if (action === 'restart') {
+      job.restart = true;
+      job.scanned = undefined;
+    }
     if (!job.taskId && pageId) attachPage(job, pageId);
     void run(job);
   }
-  if (!job) return { status: 'idle', background: false };
-  if (
-    action === 'pause' ||
-    (action === 'close' && !job.taskId && (!job.pageId || job.pageId === pageId))
-  )
+  if (!job) return { status: 'idle', background: false, pausedByUser: false, scanned: [] };
+  if (action === 'pause') {
+    job.pausedByUser = true;
+    pause(job);
+  } else if (action === 'close' && !job.taskId && (!job.pageId || job.pageId === pageId))
     pause(job);
   if (action === 'background' && !job.taskId && job.status === 'running') {
     job.target = target;
@@ -266,5 +323,11 @@ export function manageHistoryTask(
     });
     publish(job);
   }
-  return { status: job.status, background: Boolean(job.taskId), error: job.error };
+  return {
+    status: job.status,
+    background: Boolean(job.taskId),
+    pausedByUser: Boolean(job.pausedByUser),
+    error: job.error,
+    scanned: scannedList(job),
+  };
 }

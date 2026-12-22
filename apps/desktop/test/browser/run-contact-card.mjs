@@ -386,6 +386,7 @@ try {
     assert.equal(await scope('群聊').getAttribute('aria-checked'), 'true');
     await names.click();
     await page.getByText('旧群昵称', { exact: true }).waitFor();
+    await page.getByText(/已扫到 2024-09-02/).waitFor();
     const box = await page.getByRole('dialog').filter({ has: names }).boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 800);
     if (output) await page.screenshot({ path: resolve(output, 'history-names.png') });
@@ -396,6 +397,20 @@ try {
     await page.keyboard.press('Escape');
     await names.waitFor({ state: 'detached' });
     await history.waitFor();
+    assert.ok(
+      await page.evaluate(() =>
+        window.contactCardQa.calls.some(
+          (c) => c.path === 'account.personHistory.control' && c.input.action === 'start',
+        ),
+      ),
+    );
+    assert.ok(
+      await page.evaluate(() =>
+        window.contactCardQa.calls.some(
+          (c) => c.path === 'account.personHistory.control' && c.input.action === 'close',
+        ),
+      ),
+    );
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('button', { name: '打开名片', exact: true }).click();
     const card = page.getByRole('dialog', { name: '用户资料', exact: true });
@@ -408,6 +423,7 @@ try {
     await card.getByRole('button', { name: '使用过的客户端' }).click();
     assert.equal(await devices.getAttribute('aria-selected'), 'true');
     assert.equal(await scope('本群').getAttribute('aria-checked'), 'true');
+    await page.getByText(/已扫到 2024-09-02/).waitFor();
     await page.getByRole('button', { name: '查看版本' }).click();
     await page.getByText('9.9.26', { exact: true }).click();
     await page.getByLabel('匹配消息预览').waitFor();
@@ -424,8 +440,15 @@ try {
     await page.getByRole('button', { name: '收起预览' }).click();
     await names.click();
     await page.getByText('旧群昵称', { exact: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '后台进行' }).click();
     await names.waitFor({ state: 'detached' });
+    assert.ok(
+      await page.evaluate(() =>
+        window.contactCardQa.calls.some(
+          (c) => c.path === 'account.personHistory.control' && c.input.action === 'background',
+        ),
+      ),
+    );
     await card.waitFor();
     const calls = await page.evaluate(() =>
       window.contactCardQa.calls.filter(({ path }) => path === 'account.personHistory.summary'),

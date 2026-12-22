@@ -16,7 +16,7 @@ export interface Observation extends PersonHistoryRow {
   inferred?: boolean;
   verifiedVersion?: boolean;
 }
-type Cursor = { after?: string; cursor?: string; high?: string };
+type Cursor = { after?: string; cursor?: string; high?: string; indexed?: boolean };
 type Kind = HistoryPoint['kind'];
 type Write = {
   restart?: boolean;
@@ -59,11 +59,12 @@ function openIndex(load: NodeRequire, path: string) {
       .prepare('SELECT data FROM cursors WHERE uid=? AND kind=? AND grp=?')
       .get(target.uid, kind, target.scope === 'current' ? target.groupCode! : '');
     const local: Cursor = row ? JSON.parse(String(row.data)) : {};
-    if (target.scope === 'current' && !local.cursor) {
+    if (target.scope === 'current' && !local.cursor && !local.indexed) {
       const all = cursor({ ...target, scope: 'group' }, kind);
       if (
         all.after !== undefined &&
         !all.cursor &&
+        !all.indexed &&
         (!local.after || BigInt(all.after) > BigInt(local.after))
       )
         return all;

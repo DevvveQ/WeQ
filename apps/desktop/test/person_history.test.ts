@@ -110,9 +110,19 @@ it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ
   fixture.account.msgDbPath = fixture.root;
   const page = vi
     .fn()
-    .mockResolvedValueOnce({ rows: [row(3)], highWater: '9', nextCursor: '5' })
-    .mockResolvedValueOnce({ rows: [row(2, { cluster: 'android-main' })], highWater: '4' })
-    .mockResolvedValueOnce({ rows: [row(5, { sendType: 1 })], highWater: '10' });
+    .mockResolvedValueOnce({
+      rows: [row(3)],
+      highWater: '9',
+      nextCursor: '5',
+      scanned: 1024,
+      scannedTime: 1700000000,
+    })
+    .mockResolvedValueOnce({
+      rows: [row(2, { cluster: 'android-main' })],
+      highWater: '4',
+      scanned: 2,
+    })
+    .mockResolvedValueOnce({ rows: [row(5, { sendType: 1 })], highWater: '10', scanned: 1 });
   fixture.services = {
     accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
     msgs: { personHistoryPage: page, hiddenNativeMessageIds: () => [] },
@@ -126,11 +136,23 @@ it('重启后接续未完批次，再从整轮高位增量读取，自己的 WeQ
     groupCode: '10003',
     tab: 'devices' as const,
   };
-  expect(await scanHistoryBatch(fixture.services, current)).toEqual({ done: false, count: 1 });
+  expect(await scanHistoryBatch(fixture.services, current)).toEqual({
+    done: false,
+    count: 1,
+    scanned: [{ kind: 'group', scanned: 1024, scannedTime: 1700000000, done: false }],
+  });
   emitAccountClosing(fixture.account as unknown as AccountSession);
-  expect(await scanHistoryBatch(fixture.services, current)).toEqual({ done: true, count: 2 });
+  expect(await scanHistoryBatch(fixture.services, current)).toEqual({
+    done: true,
+    count: 2,
+    scanned: [{ kind: 'group', scanned: 2, done: true }],
+  });
   expect(page.mock.calls[1]?.[0]).toMatchObject({ cursor: '5', self: true, groupCode: '10003' });
-  expect(await scanHistoryBatch(fixture.services, current)).toEqual({ done: true, count: 3 });
+  expect(await scanHistoryBatch(fixture.services, current)).toEqual({
+    done: true,
+    count: 3,
+    scanned: [{ kind: 'group', scanned: 1, done: true }],
+  });
   expect(page.mock.calls[2]?.[0]).toMatchObject({ after: '9' });
   const summary = await historySummary(fixture.services, current, false, true);
   expect(summary.complete).toBe(true);
@@ -269,4 +291,44 @@ it('重新扫描只替换所选范围，保留其他群的观察记录和进度'
   expect(await db.call('cursor', { ...current, groupCode: '10004' }, 'group')).toEqual({
     after: '9',
   });
+});
+
+it('单群索引游标不继承全群 rowid 游标，并支持跳过已完成来源', async () => {
+  fixture.root = await mkdtemp(join(tmpdir(), 'weq-history-idx-'));
+  fixture.account.msgDbPath = fixture.root;
+  const page = vi.fn().mockResolvedValueOnce({
+    rows: [row(1, { kind: 'group', conv: '10003' })],
+    highWater: '50:10',
+    indexed: true,
+    scanned: 1,
+    scannedTime: 1700000000,
+  });
+  fixture.services = {
+    accountConfig: { getRecord: () => ({ configId: 'fixture' }) },
+    msgs: { personHistoryPage: page, hiddenNativeMessageIds: () => [] },
+    deviceSources: { lookupBatch: () => new Map() },
+  } as unknown as AccountServices;
+  const current = { ...target, scope: 'current' as const, groupCode: '10003' };
+  const store = (await import('../src/main/person_history')).historyStore(fixture.services);
+  await store.call('write', { ...target, scope: 'group' }, [
+    { kind: 'group', next: { after: '99' }, rows: [] },
+  ]);
+  await store.call('write', current, [
+    { kind: 'group', next: { after: '10:2', indexed: true }, rows: [] },
+  ]);
+  expect(await store.call('cursor', current, 'group')).toEqual({ after: '10:2', indexed: true });
+  const batch = await scanHistoryBatch(fixture.services, target, false, new Set(['c2c']));
+  expect(batch.scanned).toEqual([
+    { kind: 'group', scanned: 1, scannedTime: 1700000000, done: true },
+  ]);
+  expect(page).toHaveBeenCalledTimes(1);
+  page.mockResolvedValueOnce({
+    rows: [row(2, { kind: 'group', conv: '10003' })],
+    highWater: '88',
+    indexed: false,
+    scanned: 1,
+    scannedTime: 1700000100,
+  });
+  await scanHistoryBatch(fixture.services, current);
+  expect(await store.call('cursor', current, 'group')).toEqual({ after: '88' });
 });

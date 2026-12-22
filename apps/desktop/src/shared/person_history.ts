@@ -39,6 +39,12 @@ export interface HistoryPoint {
   seq: string;
   time: number;
 }
+export interface HistoryScanProgress {
+  kind: HistoryPoint['kind'];
+  scanned: number;
+  scannedTime?: number;
+  done: boolean;
+}
 export interface HistoryStat extends HistoryFilter {
   count: number;
   inferred: number;

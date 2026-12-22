@@ -701,6 +701,83 @@ it('资料历史按来源群隔离并跳过同步占位，缺少客户端、昵�
   expect((await missingTable.personHistoryPage({ ...input, kind: 'c2c' })).rows).toEqual([]);
 });
 
+it('单群历史分页走复合索引，处理重复序号、空命中时间戳和增量翻页', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_msg_table (
+      "40001" INTEGER PRIMARY KEY, "40003" INTEGER, "40020" TEXT, "40027" INTEGER,
+      "40011" INTEGER, "40050" INTEGER, "40090" TEXT
+    );
+    INSERT INTO group_msg_table VALUES
+      (1,0,'u_member',111,2,100,'零一'),
+      (2,0,'u_member',111,2,101,'零二'),
+      (3,50,'u_other',111,2,200,'他人一'),
+      (4,50,'u_other',111,2,201,'他人二'),
+      (5,51,'u_member',111,2,202,'甲'),
+      (6,99,'u_member',222,2,999,'外群');
+    CREATE INDEX group_part ON group_msg_table("40027","40003")`);
+  const db = new GroupMsgDb(nt, opts);
+  const base = { kind: 'group' as const, self: false, uid: 'u_member', groupCode: '111', limit: 2 };
+  const p1 = await db.personHistoryPage(base);
+  expect(p1).toMatchObject({
+    indexed: true,
+    scanned: 2,
+    scannedTime: 201,
+    highWater: '51:5',
+    nextCursor: '50:4',
+  });
+  expect(p1.rows.map((r) => r.msgId)).toEqual(['5']);
+  const p2 = await db.personHistoryPage({ ...base, indexed: true, cursor: p1.nextCursor });
+  expect(p2).toMatchObject({
+    indexed: true,
+    scanned: 2,
+    scannedTime: 101,
+    nextCursor: '0:2',
+  });
+  expect(p2.rows.map((r) => r.msgId)).toEqual(['2']);
+  const empty = await db.personHistoryPage({ ...base, uid: 'u_nobody' });
+  expect(empty).toMatchObject({
+    indexed: true,
+    rows: [],
+    scanned: 2,
+    scannedTime: 201,
+    highWater: '51:5',
+    nextCursor: '50:4',
+  });
+  const p3 = await db.personHistoryPage({ ...base, indexed: true, cursor: p2.nextCursor });
+  expect(p3).toMatchObject({ indexed: true, scanned: 1, scannedTime: 100 });
+  expect(p3.nextCursor).toBeUndefined();
+  expect(p3.rows.map((r) => r.msgId)).toEqual(['1']);
+  sql.exec(`INSERT INTO group_msg_table VALUES
+    (7,52,'u_member',111,2,300,'新甲'),
+    (8,52,'u_member',111,2,301,'新乙'),
+    (9,53,'u_member',111,2,302,'新丙')`);
+  const inc1 = await db.personHistoryPage({ ...base, indexed: true, after: p1.highWater });
+  expect(inc1).toMatchObject({ indexed: true, scanned: 2, scannedTime: 301, nextCursor: '52:8' });
+  expect(inc1.rows.map((r) => r.msgId)).toEqual(['9', '8']);
+  const inc2 = await db.personHistoryPage({
+    ...base,
+    indexed: true,
+    after: p1.highWater,
+    cursor: inc1.nextCursor,
+  });
+  expect(inc2).toMatchObject({ indexed: true, scanned: 1, scannedTime: 300 });
+  expect(inc2.nextCursor).toBeUndefined();
+  expect(inc2.rows.map((r) => r.msgId)).toEqual(['7']);
+  sql.exec(`INSERT INTO group_msg_table VALUES (10,NULL,'u_member',111,2,400,'空序号')`);
+  const withNull = await db.personHistoryPage(base);
+  expect(withNull.indexed).toBeUndefined();
+  expect(withNull.rows.map((r) => r.msgId)).toEqual(['10', '9']);
+  sql.exec('DROP INDEX group_part');
+  const dropped = await db.personHistoryPage({
+    ...base,
+    indexed: true,
+    cursor: '50:4',
+    after: '51:5',
+  });
+  expect(dropped.indexed).toBe(false);
+  expect(dropped.rows.map((r) => r.msgId)).toEqual(['10', '9']);
+});
+
 it('资料历史按会话索引取近况，按群号和序号批量回查时仍核对发言人并分批去重', async () => {
   const { sql, nt, opts } = fixture();
   sql.exec(`CREATE TABLE group_msg_table (

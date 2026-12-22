@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AccountSession } from '@weq/account';
-import type { HistoryTarget } from '../src/shared/person_history';
+import type { HistoryScanProgress, HistoryTarget } from '../src/shared/person_history';
 import { backgroundTasks } from '../src/main/background_tasks';
 import type { AccountServices } from '../src/main/context/app_context';
 import { emitAccountClosing } from '../src/main/context/account_runtime';
@@ -15,7 +15,14 @@ const fixture = vi.hoisted(() => ({
   root: '',
   account: { context: { uin: '12345' }, msgDbPath: '/fixture/msg.db' },
   services: {} as AccountServices,
-  scan: vi.fn<() => Promise<{ done: boolean; count: number }>>(),
+  scan: vi.fn<
+    (
+      services: AccountServices,
+      target: HistoryTarget,
+      restart: boolean,
+      skipKinds?: ReadonlySet<'c2c' | 'group'>,
+    ) => Promise<{ done: boolean; count: number; scanned?: HistoryScanProgress[] }>
+  >(),
 }));
 vi.mock('../src/main/context/app_context', () => ({
   accountRuntimeCacheRoot: () => fixture.root,
@@ -114,7 +121,84 @@ it('转入后台时保留当前页签和群，支持暂停、重启恢复、重�
     }),
   );
   expect(fixture.scan).toHaveBeenCalledTimes(3);
-  expect(fixture.scan).toHaveBeenLastCalledWith(fixture.services, { ...target, ...handoff }, false);
+  expect(fixture.scan).toHaveBeenLastCalledWith(
+    fixture.services,
+    { ...target, ...handoff },
+    false,
+    expect.any(Set),
+  );
+});
+
+it('累计扫描进度与日期写入任务摘要，并跳过本轮已完成的来源', async () => {
+  const gate = Promise.withResolvers<{
+    done: boolean;
+    count: number;
+    scanned: HistoryScanProgress[];
+  }>();
+  fixture.scan
+    .mockResolvedValueOnce({
+      done: false,
+      count: 2,
+      scanned: [
+        { kind: 'c2c', scanned: 300, scannedTime: 1725217445, done: true },
+        { kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false },
+      ],
+    })
+    .mockReturnValueOnce(gate.promise);
+  control('start');
+  control('background');
+  await vi.waitFor(() => expect(fixture.scan).toHaveBeenCalledTimes(2));
+  expect([...(fixture.scan.mock.calls[1]?.[3] ?? [])]).toEqual(['c2c']);
+  expect(control('status').scanned).toEqual([
+    { kind: 'c2c', scanned: 300, scannedTime: 1725217445, done: true },
+    { kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false },
+  ]);
+  gate.resolve({
+    done: true,
+    count: 5,
+    scanned: [{ kind: 'group', scanned: 512, scannedTime: 1700000000, done: true }],
+  });
+  await vi.waitFor(() => expect(control('status').status).toBe('completed'));
+  expect(control('status').scanned).toEqual([
+    { kind: 'c2c', scanned: 300, scannedTime: 1725217445, done: true },
+    { kind: 'group', scanned: 1536, scannedTime: 1700000000, done: true },
+  ]);
+});
+
+it('区分关闭暂停与手动暂停，并在暂停期间保留在途批次的进度', async () => {
+  const gate = Promise.withResolvers<{
+    done: boolean;
+    count: number;
+    scanned: HistoryScanProgress[];
+  }>();
+  fixture.scan.mockReturnValueOnce(gate.promise);
+  control('start');
+  expect(control('close')).toMatchObject({ status: 'paused', pausedByUser: false });
+  expect(control('pause')).toMatchObject({ status: 'paused', pausedByUser: true });
+  gate.resolve({
+    done: false,
+    count: 4,
+    scanned: [{ kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false }],
+  });
+  await vi.waitFor(() =>
+    expect(control('status')).toMatchObject({
+      status: 'paused',
+      pausedByUser: true,
+      scanned: [{ kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false }],
+    }),
+  );
+  fixture.scan.mockResolvedValueOnce({
+    done: true,
+    count: 6,
+    scanned: [{ kind: 'group', scanned: 120, scannedTime: 1700000000, done: true }],
+  });
+  control('start');
+  await vi.waitFor(() =>
+    expect(control('status')).toMatchObject({ status: 'completed', pausedByUser: false }),
+  );
+  expect(control('status').scanned).toEqual([
+    { kind: 'group', scanned: 1144, scannedTime: 1700000000, done: true },
+  ]);
 });
 
 it('断开页面只暂停所属前台任务，交后台后仍能完成', async () => {

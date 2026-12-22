@@ -6,6 +6,7 @@ import type { CalendarTarget } from '@weq/service/conversation-calendar';
 import type {
   HistoryFilter,
   HistoryPoint,
+  HistoryScanProgress,
   HistoryStat,
   HistoryTarget,
 } from '../../../../shared/person_history';
@@ -16,7 +17,7 @@ import {
   CalendarPreviewContextProvider,
   type CalendarNavigate,
 } from '../../lib/calendarNavigation';
-import { client } from '../../trpc/client';
+import { client, trpc } from '../../trpc/client';
 import { Modal } from '../Dialog';
 import { AutoPageSentinel } from '../AutoPageSentinel';
 import { FormSelect } from '../FormSelect';
@@ -141,6 +142,7 @@ export default function PersonHistoryDialog({
             binding={binding}
             target={target}
             locate={locate}
+            onClose={onClose}
           />
         ) : (
           <ContactEmptyState>暂时无法读取聊天记录</ContactEmptyState>
@@ -150,7 +152,28 @@ export default function PersonHistoryDialog({
   );
 }
 
-function Results({ binding, target, locate }: Request & { locate: CalendarNavigate }) {
+function formatScanPosition(scanned: HistoryScanProgress[] | undefined, scope: Scope) {
+  if (!scanned?.length) return '';
+  const active = scanned.filter((item) => !item.done);
+  const items = active.length ? active : scanned;
+  const labelKinds = scope === 'all';
+  const parts: string[] = [];
+  for (const item of items) {
+    const prefix = labelKinds ? (item.kind === 'c2c' ? '私聊' : '群聊') : '';
+    if (item.scannedTime) parts.push(`${prefix}已扫到 ${formatDate(item.scannedTime * 1000)}`);
+    else if (item.scanned > 0)
+      parts.push(`${prefix}已扫 ${item.scanned.toLocaleString('zh-CN')} 条`);
+  }
+  return parts.join(' · ');
+}
+
+function Results({
+  binding,
+  target,
+  locate,
+  onClose,
+}: Request & { locate: CalendarNavigate; onClose: () => void }) {
+  const utils = trpc.useUtils?.();
   const active = useTabActive();
   const [confirmed, setConfirmed] = useState(false);
   const [search, setSearch] = useState('');
@@ -170,6 +193,7 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
   const owner = useRef<string | undefined>(undefined);
   const live = useRef(false);
   const foreground = useRef<(() => void) | undefined>(undefined);
+  const autoStarted = useRef(false);
   const key = ['person-history', binding, target, confirmed && !names];
   const [sampled, setSampled] = useState(false);
   const cached = useQuery({
@@ -205,6 +229,7 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
     live.current = active;
     return () => {
       live.current = false;
+      autoStarted.current = false;
       foreground.current?.();
       foreground.current = undefined;
     };
@@ -231,6 +256,11 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
       }
       await api.control.mutate({ ...binding, target, action, pageId: owner.current });
       if (action === 'pause' || action === 'background') foreground.current = undefined;
+      if (action === 'background') {
+        void utils?.backgroundTasks?.list?.invalidate?.();
+        if (live.current) onClose();
+        return;
+      }
       await query.refetch();
     } catch (e) {
       setError(e instanceof Error ? e.message : '操作失败');
@@ -238,6 +268,23 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
       setBusy(false);
     }
   }
+  const controlRef = useRef(control);
+  controlRef.current = control;
+  const loaded = Boolean(query.data);
+  const taskStatus = query.data?.task.status;
+  const taskBackground = query.data?.task.background;
+  const taskPausedByUser = query.data?.task.pausedByUser;
+  useEffect(() => {
+    if (!active || !loaded || autoStarted.current) return;
+    autoStarted.current = true;
+    if (
+      taskStatus === 'idle' ||
+      taskStatus === 'completed' ||
+      (taskStatus === 'paused' && !taskBackground && !taskPausedByUser)
+    ) {
+      void controlRef.current('start');
+    }
+  }, [active, loaded, taskStatus, taskBackground, taskPausedByUser]);
   const groups = useMemo(() => {
     const result = new Map<string, { name: string; items: HistoryStat[] }>();
     const q = search.trim().toLocaleLowerCase();
@@ -283,29 +330,41 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
   }
   const more = groups.reduce((sum, g) => sum + g.items.length, 0) > size[tab];
   let remaining = size[tab];
+  const scanPos = formatScanPosition(task?.scanned, target.scope);
+  const statusLabel = data
+    ? running
+      ? task.background
+        ? '后台扫描中'
+        : data.complete && !scanPos
+          ? '正在检查新增消息'
+          : '扫描中'
+      : task?.status === 'paused'
+        ? '已暂停'
+        : task?.status === 'failed'
+          ? '扫描中断'
+          : data.complete
+            ? '已扫描本地记录'
+            : error
+              ? '近期及已扫描记录'
+              : '正在准备扫描'
+    : '';
+  const statusText = data
+    ? [
+        statusLabel,
+        running || task?.status === 'paused' || task?.status === 'failed' ? scanPos : '',
+        `${count.toLocaleString()} 条消息`,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
   return (
     <>
       <div className="weq-history-status">
         <span role="status" data-privacy-sensitive>
           {target.scope === 'current' ? `${target.groupName || target.groupCode} · ` : null}
-          {data ? (
-            <>
-              {running
-                ? task.background
-                  ? '后台扫描中'
-                  : '扫描中'
-                : task?.status === 'paused'
-                  ? '已暂停'
-                  : task?.status === 'failed'
-                    ? '扫描中断'
-                    : data.complete
-                      ? '已扫描本地记录'
-                      : '近期及已扫描记录'}{' '}
-              · {count.toLocaleString()} 条消息
-            </>
-          ) : null}
+          {statusText}
         </span>
-        {data?.complete && !running && task?.status !== 'paused' ? (
+        {data?.complete && !running && task?.status !== 'paused' && task?.status !== 'failed' ? (
           <button
             className={actionClass}
             type="button"
@@ -330,22 +389,26 @@ function Results({ binding, target, locate }: Request & { locate: CalendarNaviga
             后台进行
           </button>
         ) : null}
-        <button
-          type="button"
-          disabled={busy || !data}
-          className={actionClass}
-          onClick={() => void control(running ? 'pause' : 'start')}
-        >
-          {running
-            ? '暂停'
-            : task?.status === 'paused'
-              ? '继续扫描'
-              : task?.status === 'failed'
-                ? '重试扫描'
-                : data?.complete
-                  ? '扫描新增消息'
-                  : '扫描全部历史'}
-        </button>
+        {running ||
+        task?.status === 'paused' ||
+        task?.status === 'failed' ||
+        data?.complete ||
+        error ? (
+          <button
+            type="button"
+            disabled={busy || !data}
+            className={actionClass}
+            onClick={() => void control(running ? 'pause' : 'start')}
+          >
+            {running
+              ? '暂停'
+              : task?.status === 'paused'
+                ? '继续扫描'
+                : task?.status === 'failed' || (!data?.complete && error)
+                  ? '重试扫描'
+                  : '扫描新增消息'}
+          </button>
+        ) : null}
       </div>
       {error || task?.error ? (
         <div className="weq-history-alert" role="alert">

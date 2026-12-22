@@ -108,6 +108,49 @@ function value(path: string, input: Record<string, unknown>) {
   if (path === 'account.qqActions.qzoneSpaceProfile') return null;
   if (path === 'account.listGroupEssenceSeqs') return [];
   const anchor = { kind: 'group', conv: '10003', id: '102', seq: '52', time: 1725217445 };
+  const qaRecord = qa as unknown as Record<string, unknown>;
+  let historyState = qaRecord.historyState as
+    | Map<string, { status: string; background: boolean; pausedByUser?: boolean }>
+    | undefined;
+  if (!historyState) {
+    historyState = new Map();
+    qaRecord.historyState = historyState;
+  }
+  if (path === 'account.personHistory.control') {
+    const target = input.target as { uid: string; scope: string; groupCode?: string };
+    const key = `${target.uid}:${target.scope}:${target.groupCode ?? ''}`;
+    const action = input.action as string;
+    const prev = historyState.get(key) ?? {
+      status: 'idle',
+      background: false,
+      pausedByUser: false,
+    };
+    const next =
+      action === 'start' || action === 'restart'
+        ? { status: 'running', background: false, pausedByUser: false }
+        : action === 'pause'
+          ? { status: 'paused', background: prev.background, pausedByUser: true }
+          : action === 'background'
+            ? { status: 'running', background: true, pausedByUser: false }
+            : action === 'close' && !prev.background && prev.status === 'running'
+              ? { status: 'paused', background: false, pausedByUser: false }
+              : prev;
+    historyState.set(key, next);
+    return {
+      ...next,
+      scanned:
+        next.status === 'idle'
+          ? []
+          : [
+              ...(target.scope === 'all' || target.scope === 'c2c'
+                ? [{ kind: 'c2c', scanned: 256, scannedTime: 1725217445, done: false }]
+                : []),
+              ...(target.scope !== 'c2c'
+                ? [{ kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false }]
+                : []),
+            ],
+    };
+  }
   if (path === 'account.personHistory.conversations') return [{ last: anchor, count: 1 }];
   if (path === 'account.personHistory.periods')
     return { rows: [{ first: anchor, last: anchor, count: 1 }] };
@@ -171,8 +214,29 @@ function value(path: string, input: Record<string, unknown>) {
               },
             ]
           : [];
+    const fullTarget = input.target as {
+      uid: string;
+      tab: string;
+      scope: string;
+      groupCode?: string;
+    };
+    const key = `${fullTarget.uid}:${fullTarget.scope}:${fullTarget.groupCode ?? ''}`;
+    const state = historyState.get(key) ?? { status: 'idle', background: false };
     return {
-      task: { status: 'idle', background: false },
+      task: {
+        ...state,
+        scanned:
+          state.status === 'idle'
+            ? []
+            : [
+                ...(fullTarget.scope === 'all' || fullTarget.scope === 'c2c'
+                  ? [{ kind: 'c2c', scanned: 256, scannedTime: 1725217445, done: false }]
+                  : []),
+                ...(fullTarget.scope !== 'c2c'
+                  ? [{ kind: 'group', scanned: 1024, scannedTime: 1725217445, done: false }]
+                  : []),
+              ],
+      },
       count: rows.length ? 1 : 0,
       complete: false,
       rows,
@@ -557,20 +621,23 @@ function rpc(path: string[] = []): unknown {
           record(name, input);
           let closed = false;
           queueMicrotask(() => {
-            if (!closed) {
-              handlers.onData({
-                kind: 'item',
-                item: {
-                  revision: 101,
-                  url: 'https://fixture.invalid/qqshow.png',
-                  md5: 'fixture',
-                  bytes: 100,
-                },
-                scanned: 101,
-                ceiling: 101,
-              });
-              handlers.onData({ kind: 'done', scanned: 101, ceiling: 101, truncated: false });
+            if (closed) return;
+            if (name === 'backgroundTasks.onTaskPage') {
+              handlers.onData('qa-page');
+              return;
             }
+            handlers.onData({
+              kind: 'item',
+              item: {
+                revision: 101,
+                url: 'https://fixture.invalid/qqshow.png',
+                md5: 'fixture',
+                bytes: 100,
+              },
+              scanned: 101,
+              ceiling: 101,
+            });
+            handlers.onData({ kind: 'done', scanned: 101, ceiling: 101, truncated: false });
           });
           return {
             unsubscribe() {
@@ -578,7 +645,11 @@ function rpc(path: string[] = []): unknown {
             },
           };
         };
-      if (key === 'mutate') return async () => {};
+      if (key === 'mutate')
+        return async (input: Record<string, unknown> = {}) => {
+          record(name, input);
+          if (name === 'account.personHistory.control') return value(name, input);
+        };
       if (key === 'getData') return () => undefined;
       return rpc([...path, String(key)]);
     },

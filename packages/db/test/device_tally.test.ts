@@ -184,7 +184,13 @@ it('按人跨私聊读取本人消息，保留原消息、客户端和称呼，�
   const db = new C2cMsgDb(createSqliteStub(), { dbPath });
   const input = { kind: 'c2c' as const, self: true, uid: 'u_me', limit: 2 };
   const first = await db.personHistoryPage(input);
-  expect(first).toEqual({ rows: [], scanned: 2, nextCursor: '3', highWater: '4' });
+  expect(first).toEqual({
+    rows: [],
+    scanned: 2,
+    nextCursor: '3',
+    highWater: '4',
+    scannedTime: 41,
+  });
   sql.exec(`INSERT INTO c2c_msg_table VALUES (1,0,40,'u_me','u_me',2,1,1,20,'漫游',NULL)`);
   const second = await db.personHistoryPage({ ...input, cursor: first.nextCursor });
   expect(second.rows).toMatchObject([

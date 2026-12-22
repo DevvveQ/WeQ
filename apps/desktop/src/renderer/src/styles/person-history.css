@@ -187,6 +187,7 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
   color: var(--weq-danger-ink);
   font-size: 12px;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 桌面端固定双栏，选中前后零跳宽。 */
@@ -573,6 +574,12 @@ html[data-theme='dark'] .weq-person-history-toolbar > .weq-segmented > button[ar
 }
 
 @media (max-width: 760px) {
+  .weq-history-status {
+    justify-content: flex-end;
+  }
+  .weq-history-status > span {
+    flex-basis: 100%;
+  }
   .weq-person-history-toolbar {
     align-items: stretch;
     gap: 10px;
