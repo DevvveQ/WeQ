@@ -102,9 +102,11 @@ export interface AntiRecallTriggerInfo {
 
 export interface AntiRecallInstalledTrigger extends AntiRecallTriggerInfo {
   sql: string;
+  missingTimeIndex?: true;
 }
 
 export interface AntiRecallRuleStatus {
+  missingTimeIndex?: true;
   state: 'none' | 'installed' | 'missing' | 'partial' | 'mismatch' | 'residual';
   byKind: Record<AntiRecallKind, 'none' | 'installed' | 'missing' | 'mismatch' | 'residual'>;
 }
@@ -153,6 +155,7 @@ export interface RecallBaseline {
   seen: Set<string>;
 }
 
+const RECALL_TIME_INDEX = 'weq_recall_by_time';
 export const RECALL_UNREAD_INDEX = 'weq_recall_by_conversation_seq';
 
 /**
@@ -295,16 +298,21 @@ const RECALL_LOG_TABLE = 'weq_recall_log';
  * 3 连击 UPDATE**（body 逐步 52→88→…），每击都命中 trigger，靠 msgid 主键天然去重，
  * 同一条被撤消息只留一行。recall_ts 用首次记下的时刻，后续写入可以补齐撤回者。
  */
+const RECALL_LOG_COLUMNS = {
+  conv: 'TEXT', // group=40027，c2c/dataline=40021
+  table_kind: 'TEXT',
+  sender_uid: 'TEXT', // OLD.40020
+  revoke_uid: 'TEXT', // NEW.40800 的 baa517(47703)
+  orig_seq: 'INTEGER', // OLD.40003
+  recall_ts: 'INTEGER', // Unix 秒
+  orig_body: 'BLOB', // OLD.40800
+  graytip_done: 'INTEGER DEFAULT 0',
+};
 const RECALL_LOG_DDL = `CREATE TABLE IF NOT EXISTS ${RECALL_LOG_TABLE} (
-  msgid       INTEGER PRIMARY KEY,   -- 被撤消息 40001（去重键）
-  conv        TEXT,      -- 会话标识: group=40027 / c2c·dataline=40021
-  table_kind  TEXT,      -- 'c2c' | 'group' | 'dataline'
-  sender_uid  TEXT,      -- 原作者 OLD.40020
-  revoke_uid  TEXT,      -- 操作者(谁撤的)，从 NEW.40800 的 baa517(47703) 提取；自撤=sender，他撤=管理员
-  orig_seq    INTEGER,   -- OLD.40003
-  recall_ts   INTEGER,   -- 撤回发生时刻(unix秒)
-  orig_body   BLOB,      -- OLD.40800 原文(无损保底)
-  graytip_done INTEGER DEFAULT 0     -- WeQ JS 是否已补插灰条（0=待补插，轮询游标用）
+  msgid INTEGER PRIMARY KEY,
+  ${Object.entries(RECALL_LOG_COLUMNS)
+    .map(([name, type]) => `${name} ${type}`)
+    .join(', ')}
 )`;
 
 /**
@@ -544,7 +552,11 @@ export function compareAntiRecallRules(
   if (states.includes('mismatch') || (residual && (matched || missing))) state = 'mismatch';
   else if (residual) state = 'residual';
   else if (missing) state = matched ? 'partial' : 'missing';
-  else if (matched) state = 'installed';
+  else if (matched) {
+    if (installed.some((rule) => rule.missingTimeIndex))
+      return { state: 'partial', byKind, missingTimeIndex: true };
+    state = 'installed';
+  }
   return { state, byKind };
 }
 
@@ -568,15 +580,19 @@ export class AntiRecallDb {
   async status(): Promise<AntiRecallInstalledTrigger[]> {
     const names = TABLE_SPECS.map((spec) => spec.trigger);
     const rows = await this.qq.query(
-      `SELECT name, tbl_name, sql FROM sqlite_master
+      `SELECT name, tbl_name, sql,
+              EXISTS(SELECT 1 FROM sqlite_master WHERE type='index'
+                     AND tbl_name='${RECALL_LOG_TABLE}' AND name='${RECALL_TIME_INDEX}')
+         FROM sqlite_master
         WHERE type = 'trigger' AND name COLLATE NOCASE IN (${names.map(() => '?').join(', ')})
         ORDER BY tbl_name`,
       names,
     );
-    return rows.map(([name, table, sql]) => ({
+    return rows.map(([name, table, sql, hasTimeIndex]) => ({
       name: String(name),
       table: String(table),
       sql: String(sql),
+      ...(Number(hasTimeIndex) === 0 ? { missingTimeIndex: true as const } : {}),
     }));
   }
 
@@ -775,41 +791,26 @@ export class AntiRecallDb {
       if (sql) await this.qq.write(sql);
       changed = true;
     }
-    return { changed, installed: changed ? await this.status() : installed };
+    // 旧触发器定义可能已匹配，仅补建索引时无需重装触发器或提示重启 QQ。
+    const refresh = changed || installed.some((rule) => rule.missingTimeIndex);
+    return { changed, installed: refresh ? await this.status() : installed };
   }
 
-  /**
-   * 确保记录表存在**且结构最新**。
-   *
-   * 陷阱：`CREATE TABLE IF NOT EXISTS` 对一张**已存在但结构陈旧**的表是无操作 ——
-   * 早期版本建的 weq_recall_log 可能缺 `graytip_done` 等列，直接用会让 trigger 的
-   * INSERT 因列不存在而失败（在 QQ 撤回时静默炸）。所以这里先探列：缺任一必需列就
-   * DROP 重建。记录表是我们自己的增量辅助数据，重建丢历史无伤（撤回记录本就是往后
-   * 累积的），换取 schema 一定正确。
-   */
+  /** 仅在明确安装时补齐旧表缺列与索引，保留已有撤回记录和原文。 */
   private async ensureRecallLogSchema(): Promise<void> {
-    const required = [
-      'msgid',
-      'conv',
-      'table_kind',
-      'sender_uid',
-      'revoke_uid',
-      'orig_seq',
-      'recall_ts',
-      'orig_body',
-      'graytip_done',
-    ];
     const info = await this.qq.query(`PRAGMA table_info("${RECALL_LOG_TABLE}")`);
-    if (info.length > 0) {
-      const have = new Set(info.map((r) => String(r[1])));
-      const missing = required.some((c) => !have.has(c));
-      if (missing) {
-        await this.qq.write(`DROP TABLE IF EXISTS ${RECALL_LOG_TABLE}`);
+    if (!info.length) {
+      await this.qq.write(RECALL_LOG_DDL);
+    } else {
+      const have = new Set(info.map((r) => String(r[1]).toLowerCase()));
+      if (!have.has('msgid')) throw new Error('撤回记录表缺少消息 ID，无法安全更新。');
+      for (const [name, type] of Object.entries(RECALL_LOG_COLUMNS)) {
+        if (!have.has(name))
+          await this.qq.write(`ALTER TABLE ${RECALL_LOG_TABLE} ADD COLUMN ${name} ${type}`);
       }
     }
-    await this.qq.write(RECALL_LOG_DDL);
     await this.qq.write(
-      `CREATE INDEX IF NOT EXISTS weq_recall_by_time ON ${RECALL_LOG_TABLE}(recall_ts)`,
+      `CREATE INDEX IF NOT EXISTS ${RECALL_TIME_INDEX} ON ${RECALL_LOG_TABLE}(recall_ts)`,
     );
     await this.qq.write(
       `CREATE INDEX IF NOT EXISTS ${RECALL_UNREAD_INDEX}

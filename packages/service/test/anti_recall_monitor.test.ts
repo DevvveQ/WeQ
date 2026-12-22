@@ -9,6 +9,7 @@ import {
   QqDb,
   configureQqDatabaseReadOnly,
   scheduleDatabase,
+  databaseRequestPriority,
   type RecallBaseline,
   type RecallLogRow,
 } from '@weq/db';
@@ -140,6 +141,105 @@ it('缺少灰条与本人自撤开关的配置默认开启，明确保存的关�
     recallTip: false,
     exemptSelfRecall: false,
   });
+});
+
+it('关闭时不读撤回基线，开启后及时取基线，仅将增量监听放入后台', async () => {
+  const { service, nt } = fixture(undefined, false, false);
+  const priorities: string[] = [];
+  const execute = nt.executeSql;
+  vi.spyOn(nt, 'executeSql').mockImplementation((...args) => {
+    priorities.push(databaseRequestPriority());
+    return execute.apply(nt, args);
+  });
+  service.startMonitor();
+  await poll();
+  expect(priorities).toEqual([]);
+  await service.setScope('all');
+  await turn();
+  expect(priorities.length).toBeGreaterThan(0);
+  expect(new Set(priorities.splice(0))).toEqual(new Set(['interactive']));
+  await poll();
+  expect(new Set(priorities)).toEqual(new Set(['background']));
+  await service.listRecalls('group', '123456');
+  expect(priorities.at(-1)).toBe('interactive');
+});
+
+it.each([
+  [350, 3500],
+  [700, 5000],
+])('耗时 %i ms 的监听合并变化，停用后取消补查', async (duration, cooldown) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { service, observed } = fixture();
+  const first = deferred<RecallLogRow[]>();
+  const second = deferred<RecallLogRow[]>();
+  const page = vi
+    .spyOn(AntiRecallDb.prototype, 'listRecallsSince')
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValue([]);
+  service.startMonitor();
+  await turn();
+  const initial = poll();
+  await vi.advanceTimersByTimeAsync(duration);
+  await poll();
+  first.resolve([]);
+  await initial;
+  await poll();
+  await poll();
+  await vi.advanceTimersByTimeAsync(cooldown - 1);
+  expect(page).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(page).toHaveBeenCalledTimes(2);
+  await poll();
+  await vi.advanceTimersByTimeAsync(duration);
+  second.resolve(rows(1));
+  await turn();
+  expect(observed).toHaveBeenCalledOnce();
+  await service.setScope('off');
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(page).toHaveBeenCalledTimes(2);
+});
+
+it('旧版撤回表缺索引时只读提示，明确安装后补齐索引并保留记录', async () => {
+  const { service, path, nt, resolveQqPid } = fixture(undefined, false, true, false, {
+    recallTip: false,
+  });
+  for (const kind of ['group', 'c2c', 'dataline']) {
+    fixtureDb(path).exec(`CREATE TABLE ${kind}_msg_table(
+      [40001],[40002],[40003],[40011],[40012],[40020],[40021],[40027],[40800])`);
+  }
+  await service.applyTriggers('install');
+  fixtureDb(path).exec(`
+    DROP INDEX weq_recall_by_time;
+    ALTER TABLE weq_recall_log DROP COLUMN graytip_done;
+    INSERT INTO weq_recall_log (msgid, recall_ts, orig_body) VALUES (7,1,X'FE');`);
+  const writes = vi.spyOn(nt, 'executeSqlWrite');
+  resolveQqPid.mockReturnValue(123);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 61_000);
+  expect(await service.getStatus()).toMatchObject({
+    databaseRules: { state: 'partial', missingTimeIndex: true },
+    triggerNotice: { action: 'install' },
+  });
+  clock.mockRestore();
+  expect(writes).not.toHaveBeenCalled();
+  expect(await service.applyTriggers('install')).toMatchObject({
+    databaseRules: { state: 'installed' },
+    triggerNotice: null,
+    restartSuggested: false,
+  });
+  const db = fixtureDb(path);
+  expect(
+    db.prepare('SELECT hex(orig_body) AS body FROM weq_recall_log WHERE msgid=7').get(),
+  ).toMatchObject({ body: 'FE' });
+  expect(
+    db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT msgid, conv FROM weq_recall_log WHERE recall_ts >= 1 ORDER BY recall_ts, msgid LIMIT 200',
+      )
+      .all(),
+  ).toContainEqual(
+    expect.objectContaining({ detail: expect.stringContaining('weq_recall_by_time') }),
+  );
 });
 
 it('连续落库只触发一次补查，停止监听会取消冷却期内的补查', async () => {

@@ -40,6 +40,7 @@ import { DEFAULT_NOTIFICATION_EVENTS } from '../common/notification_settings';
 
 const logger = getLogger().child({ scope: 'anti-recall' });
 const SNAPSHOT_SCAN_INTERVAL_MS = 5_000;
+const RECALL_DRAIN_BACKOFF_MS = 5_000;
 /** Multiple windows and the settings page share the same per-source schema read. */
 const TRIGGER_CHECK_INTERVAL_MS = 60_000;
 const TRIGGER_READ_COALESCE_MS = 2_000;
@@ -186,6 +187,7 @@ export class AntiRecallService {
   private monitor: Pick<DbWatchService, 'mount'> | null = null;
   private monitorHandle: DbWatchHandle | null = null;
   private monitorReads: AbortController | null = null;
+  private requestRecallDrain?: () => Promise<void>;
   private monitorGeneration = 0;
   private lifetimeAbort = new AbortController();
   private recallBaseline: Promise<void> | null = null;
@@ -481,7 +483,7 @@ export class AntiRecallService {
     const enabled = scope !== 'off';
     const wasEnabled = this.config.enabled;
     this.saveProtection({ ...this.config, enabled, ...(scope === 'off' ? {} : { mode: scope }) });
-    if (enabled && !wasEnabled) this.resetRecallBaseline();
+    if (enabled !== wasEnabled) this.resetRecallBaseline();
     return this.statusSnapshot();
   }
 
@@ -567,10 +569,9 @@ export class AntiRecallService {
       dbPath: this.session.msgDbPath,
       dispose: () => snapshotHook?.dispose?.(),
       onDbFileChangeHook: (file) => {
-        const reads = this.monitorReads;
-        if (generation !== this.monitorGeneration || !reads) return;
-        if (this.config.enabled) snapshotHook?.onDbFileChangeHook(file);
-        return withDatabaseSignal(reads.signal, () => this.drainRecalls(reads));
+        if (generation !== this.monitorGeneration || !this.config.enabled) return;
+        snapshotHook?.onDbFileChangeHook(file);
+        return this.requestRecallDrain?.();
       },
     };
     this.monitorHandle = this.monitor.mount(task);
@@ -709,6 +710,7 @@ export class AntiRecallService {
     this.nextSnapshotScanAt = 0;
     this.monitorReads?.abort();
     this.monitorReads = null;
+    this.requestRecallDrain = undefined;
     this.recallBaseline = null;
     this.lastRecall = null;
     this.monitorHandle?.unmount();
@@ -922,15 +924,59 @@ export class AntiRecallService {
     this.lastRecall = null;
     this.monitorReads?.abort();
     this.monitorReads = null;
+    this.requestRecallDrain = undefined;
     this.recallBaseline = null;
-    if (!this.monitorHandle) return;
+    if (!this.monitorHandle || !this.config.enabled) return;
     const reads = new AbortController();
     this.monitorReads = reads;
+    this.requestRecallDrain = this.createRecallDrain(reads);
+    // 首次水位不能排在长批量任务后，否则刚到的撤回也会被当成历史记录。
     const baseline = withDatabaseSignal(reads.signal, () => this.initRecallBaseline(reads));
     this.recallBaseline = baseline;
     void baseline.finally(() => {
       if (this.recallBaseline === baseline) this.recallBaseline = null;
     });
+  }
+
+  // 旧库缺时间索引时，每次普通消息写入都可能触发全表扫描。慢读后合并变化，
+  // 最后一次仍补查；等待期间不占用文件监听，保留新消息原文的采集时机。
+  private createRecallDrain(reads: AbortController) {
+    let running = false;
+    let pending = false;
+    let nextReadAt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    reads.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    const request = async () => {
+      if (!this.monitorCurrent(reads) || timer) return;
+      if (running) {
+        pending = true;
+        return;
+      }
+      const delay = nextReadAt - performance.now();
+      if (delay > 0) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          void request();
+        }, Math.ceil(delay)).unref();
+        return;
+      }
+      running = true;
+      const started = performance.now();
+      try {
+        await withDatabasePriority('background', () => this.drainRecalls(reads), reads.signal);
+      } finally {
+        running = false;
+        const now = performance.now();
+        // 超过文件事件合并窗口后，按读取耗时退避，避免持续落库占满一个读连接。
+        const elapsed = now - started;
+        if (elapsed >= 100) nextReadAt = now + Math.min(RECALL_DRAIN_BACKOFF_MS, elapsed * 10);
+        if (pending) {
+          pending = false;
+          void request();
+        }
+      }
+    };
+    return request;
   }
 
   private monitorCurrent(reads: AbortController): boolean {
@@ -952,13 +998,7 @@ export class AntiRecallService {
     }
   }
 
-  /**
-   * Drain newly-recorded recalls and raise the notification hook for the ones
-   * whose conversation opted in. Cheap no-op when protection AND notifications
-   * are both off (no trigger can have written anything). Always advances the
-   * cursor so enabling a conversation's notification later does not dump the
-   * backlog.
-   */
+  /** 即使未订阅提醒也推进游标，避免稍后开启时推送历史撤回。 */
   private async drainRecalls(reads: AbortController): Promise<void> {
     if (!this.monitorCurrent(reads)) return;
     const config = this.config;

@@ -75,6 +75,18 @@ function insertRow(
 }
 
 describe('AntiRecallDb recall log (offline fixture)', () => {
+  it('旧表缺少消息 ID 时停止安装，原记录保持不变', async () => {
+    createFixture(false);
+    fixtureDb(dbPath).exec(`CREATE TABLE weq_recall_log(orig_body BLOB);
+      INSERT INTO weq_recall_log VALUES (X'FF')`);
+    const write = vi.spyOn(nt, 'executeSqlWrite');
+    await expect(db.reconcile([], true)).rejects.toThrow('缺少消息 ID');
+    expect(write).not.toHaveBeenCalled();
+    expect(
+      fixtureDb(dbPath).prepare('SELECT hex(orig_body) AS body FROM weq_recall_log').get(),
+    ).toMatchObject({ body: 'FF' });
+  });
+
   it('按实际触发器定义核对覆盖，识别部分安装、旧范围与残留规则', async () => {
     createFixture(false);
     fixtureDb(dbPath).exec(`

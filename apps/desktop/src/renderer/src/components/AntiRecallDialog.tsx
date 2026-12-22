@@ -410,7 +410,9 @@ export function AntiRecallDialog({
                     : '切换到可写档位后可安装触发器。'
                   : triggerNotice.action === 'remove'
                     ? '旧规则仍可能拦截本机 QQ 的撤回。'
-                    : '按当前保护范围安装数据库规则。'}
+                    : status.data?.databaseRules?.missingTimeIndex
+                      ? '旧版撤回记录缺少时间索引，重新安装可补齐索引，减少后台查询耗时。'
+                      : '按当前保护范围安装数据库规则。'}
               </p>
             </div>
           </div>
