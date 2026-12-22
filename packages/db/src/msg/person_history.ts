@@ -1,4 +1,5 @@
 import { inferOfflineClientClusterFromBlob, type OfflineClientClusterKind } from '@weq/codec';
+import { privateDeviceBody } from './device_tally';
 import type { SqlValue } from '@weq/native';
 import type { QqDb } from '../qq_db';
 import { withDatabasePriority, databaseRequestSignal } from '../query_schedule';
@@ -238,7 +239,7 @@ async function readPage(
      SELECT m."40001",m."40003",m."40050",m."${conversation}",${field('40093')},
        ${group ? field('40090') : 'NULL'},${group ? 'NULL' : field('40005')},
        ${field('40013')},m."40011",${field('40012')},${field('40801')},
-       ${!group && columns.has('40800') ? `CASE WHEN m."40011"=2 AND ${field('40012')} IN (2,4096) THEN m."40800" END` : 'NULL'}
+       ${!group && columns.has('40800') && columns.has('40012') ? privateDeviceBody : 'NULL'}
      FROM page CROSS JOIN ${table} m ON ${window.match}
      WHERE m."40011">1 AND m."40011"<>5 AND m."40050">0 AND ${valid}
      UNION ALL SELECT ${window.summaryCols},NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL${window.summaryFrom ? ` FROM ${window.summaryFrom}` : ''}`,
@@ -271,6 +272,7 @@ async function readPage(
                 sub == null ? null : Number(sub),
                 sendType ?? null,
                 body instanceof Uint8Array ? body : undefined,
+                { seq: Number(seq), clientSeq: Number(clientSeq) },
               )?.kind
             : undefined,
       };

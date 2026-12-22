@@ -1,3 +1,5 @@
+import { specialFallbackKind } from '@weqbot/protocol/message-fallbacks';
+
 export type OfflineClientClusterKind = 'android-main' | 'desktop' | 'ios-ipad' | 'bot';
 
 export type OfflineClientClusterScope = 'c2c' | 'group';
@@ -198,6 +200,25 @@ function firstLenField(bytes: Uint8Array, targetTag: number): Uint8Array | null 
     offset = next;
   }
   return null;
+}
+
+interface PrivateTextContext {
+  seq?: number | null;
+  clientSeq?: number | null;
+  text?: string;
+}
+
+// 好友验证可能带自定义文本。会话和发送方序号同时从 1 开始时，装扮不足以证明用了电脑。
+function ambiguousPrivateText(context?: PrivateTextContext, body?: Uint8Array | null): boolean {
+  if (context?.seq === 1 && context.clientSeq === 1) return true;
+  let text = context?.text;
+  if (text == null && body?.length && body.length <= 512) {
+    const entry = firstLenField(body, 40800);
+    if (!entry || entry.byteOffset + entry.length !== body.byteOffset + body.length) return false;
+    const content = firstLenField(entry, 45101);
+    if (content) text = new TextDecoder().decode(content);
+  }
+  return !!text && (text.trim() === '请求添加你为好友' || !!specialFallbackKind(text));
 }
 
 function has40800PicMd532Hex(bytes: Uint8Array): boolean {
@@ -413,6 +434,7 @@ export function inferOfflineClientClusterFromBlob(
   subType: number | null,
   sendType: number | null,
   body40800?: Uint8Array | null,
+  context?: PrivateTextContext,
 ): OfflineClientClusterHint | null {
   if (!blob || blob.byteLength === 0) return null;
   const { tags, botType, entryCount } = parse40801MergedFields(blob);
@@ -474,6 +496,7 @@ export function inferOfflineClientClusterFromBlob(
       };
     }
     if (typeRule.mode === 'full' && has41511 && !has41512 && presentExtra.length === 0) {
+      if (msgType === 2 && subType === 1 && ambiguousPrivateText(context, body40800)) return null;
       return {
         kind: 'desktop',
         shortLabel: '桌面端',
@@ -573,6 +596,7 @@ export function inferOfflineClientClusterFromBlob(
 export function inferLiveClientClusterFromElems(
   scope: OfflineClientClusterScope,
   elems: readonly Record<string, unknown>[] | null | undefined,
+  context?: PrivateTextContext,
 ): LiveWireClientClusterHint {
   if (!elems?.length) return { cluster: null, elemTags: [], basis: null };
   const elemTags: number[] = [];
@@ -673,6 +697,17 @@ export function inferLiveClientClusterFromElems(
     textIndex >= 0 &&
     textIndex < gfIndex
   ) {
+    if (!elemTags.includes(45) && elemTags.lastIndexOf(1) === textIndex) {
+      const text = elems.find((elem) => elem?.text)?.text as { str?: unknown } | undefined;
+      if (
+        ambiguousPrivateText({
+          ...context,
+          text: typeof text?.str === 'string' ? text.str : undefined,
+        })
+      ) {
+        return { cluster: null, elemTags, basis: null };
+      }
+    }
     return {
       cluster: 'desktop',
       elemTags,
@@ -707,5 +742,6 @@ export function inferOfflineClientCluster(
     recordIntColumn(columns['40012']),
     recordIntColumn(columns['40013']),
     body40800,
+    { seq: recordIntColumn(columns['40003']), clientSeq: recordIntColumn(columns['40005']) },
   );
 }

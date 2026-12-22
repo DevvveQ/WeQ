@@ -618,6 +618,9 @@ importers:
       '@weq/network':
         specifier: workspace:*
         version: link:../network
+      '@weqbot/protocol':
+        specifier: workspace:*
+        version: link:../../vendor/weqbot/packages/protocol
       pinyin-pro:
         specifier: 3.26.0
         version: 3.26.0

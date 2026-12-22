@@ -46,6 +46,7 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
     sql.exec(`
       CREATE TABLE c2c_msg_table (
         "40021" TEXT,
+        "40003" INTEGER, "40005" INTEGER, "40800" BLOB,
         "40011" INTEGER,
         "40012" INTEGER,
         "40013" INTEGER,
@@ -76,6 +77,18 @@ describe('tallyClientClusters 离线 40801 参考端簇聚合', () => {
     insertC2c.run('u_a', 2, 1, 0, 1010, c2cAndroid);
     insertC2c.run('u_a', 2, 1, 0, 1020, c2cDesktop);
     insertC2c.run('u_b', 2, 1, 0, 1030, c2cIos);
+    // 与普通文本共享完全相同的装扮，聚合时也必须单独判断。
+    const special = sql.prepare('INSERT INTO c2c_msg_table VALUES (?,?,?,?,2,1,0,1031,?)');
+    special.run('u_a', 1, 1, null, c2cDesktop);
+    special.run(
+      'u_a',
+      42,
+      56,
+      Uint8Array.from(
+        fieldLen(40800, fieldLen(45101, [...Buffer.from('[闪照]请使用新版手机QQ查看闪照。')])),
+      ),
+      c2cDesktop,
+    );
     // 本人发送、图片和超窗行必须排除
     insertC2c.run('u_a', 2, 1, 1, 1040, c2cAndroid);
     insertC2c.run('u_a', 2, 2, 0, 1050, c2cAndroid);

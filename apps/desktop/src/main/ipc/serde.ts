@@ -1044,6 +1044,12 @@ export function forwardRecordToWire(
           record.msgType ?? null,
           record.msgSubType ?? null,
           record.sendType ?? null,
+          undefined,
+          {
+            seq: record.msgSeq,
+            clientSeq: record.flag40005,
+            text: record.elements?.length === 1 ? record.elements[0]?.textContent : undefined,
+          },
         )
       : null;
   return {
