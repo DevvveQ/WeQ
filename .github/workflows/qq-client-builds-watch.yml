@@ -36,8 +36,8 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add packages/codec/src/qq_client_builds.json
-          git commit -m 'chore(qq-client-builds): 更新 QQ 发送端构建表'
+          git add packages/codec/src/qq_client_builds.json versions/ios-appstore.json
+          git commit -m 'chore(qq-client-builds): 更新 QQ 发送端构建表与 iOS 发版观测'
           for attempt in 1 2 3; do
             if git pull --rebase origin dev && git push origin HEAD:dev; then exit 0; fi
             sleep 3

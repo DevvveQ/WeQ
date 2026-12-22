@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
@@ -18,6 +18,9 @@ import {
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CATALOG = join(ROOT, 'packages/codec/src/qq_client_builds.json');
+const IOS_WATCH = join(ROOT, 'versions/ios-appstore.json');
+export const IOS_APP_STORE_LOOKUP_URL = 'https://itunes.apple.com/lookup?id=444934666&country=cn';
+const IOS_APP_STORE_TRACK_ID = 444934666;
 const PUBLIC_DATA =
   'https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/qq_subid_map.json';
 const SUPPLEMENT_DESKTOP =
@@ -529,6 +532,84 @@ export function parseTelegramUpdates(html) {
   return { android, desktop };
 }
 
+export function parseIosAppStoreLookup(raw) {
+  const item = Array.isArray(raw?.results) ? raw.results[0] : null;
+  if (!item || typeof item !== 'object') throw new Error('App Store Lookup 响应缺少结果');
+  if (item.trackId !== undefined && Number(item.trackId) !== IOS_APP_STORE_TRACK_ID)
+    throw new Error(`App Store Lookup trackId 不符：${String(item.trackId)}`);
+  const version = typeof item.version === 'string' ? item.version.trim() : '';
+  if (!/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version))
+    throw new Error(`App Store Lookup 版本号无效：${version}`);
+  const releaseTimestamp =
+    typeof item.currentVersionReleaseDate === 'string' ? item.currentVersionReleaseDate.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(releaseTimestamp))
+    throw new Error(`App Store Lookup 发布时间无效：${releaseTimestamp}`);
+  const release = {
+    version,
+    releaseDate: releaseTimestamp.slice(0, 10),
+    releaseTimestamp,
+  };
+  if (typeof item.minimumOsVersion === 'string' && /^\d+(?:\.\d+)*$/.test(item.minimumOsVersion))
+    release.minimumOsVersion = item.minimumOsVersion;
+  const bytes = Number(item.fileSizeBytes);
+  if (Number.isSafeInteger(bytes) && bytes > 0) release.fileSizeBytes = bytes;
+  return release;
+}
+
+export async function fetchIosAppStoreRelease(fetchImpl = fetch) {
+  const raw = await fetchJson(IOS_APP_STORE_LOOKUP_URL, fetchImpl);
+  return parseIosAppStoreLookup(raw);
+}
+
+export function mergeIosAppStoreWatch(previous, observed) {
+  const byKey = new Map();
+  for (const row of Array.isArray(previous?.releases) ? previous.releases : []) {
+    if (
+      row &&
+      typeof row.version === 'string' &&
+      typeof row.releaseTimestamp === 'string' &&
+      typeof row.releaseDate === 'string'
+    ) {
+      byKey.set(`${row.version}@${row.releaseTimestamp}`, {
+        version: row.version,
+        releaseDate: row.releaseDate,
+        releaseTimestamp: row.releaseTimestamp,
+        ...(row.minimumOsVersion ? { minimumOsVersion: row.minimumOsVersion } : {}),
+        ...(Number.isSafeInteger(row.fileSizeBytes) && row.fileSizeBytes > 0
+          ? { fileSizeBytes: row.fileSizeBytes }
+          : {}),
+      });
+    }
+  }
+  const key = `${observed.version}@${observed.releaseTimestamp}`;
+  if (!byKey.has(key)) byKey.set(key, observed);
+  const releases = [...byKey.values()].sort(
+    (a, b) =>
+      compareQqClientVersions(b.version, a.version) ||
+      b.releaseTimestamp.localeCompare(a.releaseTimestamp),
+  );
+  return {
+    schemaVersion: 1,
+    source: IOS_APP_STORE_LOOKUP_URL,
+    latest: releases[0] ?? observed,
+    releases,
+  };
+}
+
+export function serializeIosAppStoreWatch(watch) {
+  return `${JSON.stringify(watch, null, 2)}\n`;
+}
+
+export function findUnmatchedIosReleases(iosWatch, entries) {
+  const iosVersions = Object.values(entries ?? {})
+    .filter((entry) => entry?.platform === 'ios')
+    .flatMap((entry) => entry.versions ?? []);
+  return (iosWatch?.releases ?? []).filter(
+    (release) =>
+      !iosVersions.some((v) => v === release.version || v.startsWith(`${release.version}.`)),
+  );
+}
+
 export async function fetchOfficialAndroid(fetchImpl = fetch) {
   const configs = await Promise.allSettled(MOBILE_CONFIG.map((url) => fetchJson(url, fetchImpl)));
   const candidates = [];
@@ -781,24 +862,60 @@ async function main() {
     }
   }
 
+  const previousIosText = existsSync(IOS_WATCH) ? readFileSync(IOS_WATCH, 'utf8') : null;
+  const previousIos = previousIosText ? JSON.parse(previousIosText) : null;
+  let nextIos = previousIos;
+  let iosChanged = false;
+  let unmatchedIos = [];
+  if (!args.includes('--skip-ios')) {
+    try {
+      const observedIos = await fetchIosAppStoreRelease();
+      nextIos = mergeIosAppStoreWatch(previousIos, observedIos);
+      const nextIosText = serializeIosAppStoreWatch(nextIos);
+      iosChanged = nextIosText !== previousIosText;
+      if (write && iosChanged) {
+        mkdirSync(dirname(IOS_WATCH), { recursive: true });
+        writeFileSync(IOS_WATCH, nextIosText);
+      }
+      unmatchedIos = findUnmatchedIosReleases(nextIos, entries);
+      if (unmatchedIos.length) {
+        console.warn(
+          `iOS App Store 新版待补 SubID：${unmatchedIos.map((item) => `${item.version} (${item.releaseDate})`).join(', ')}`,
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `iOS App Store 巡检未更新：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
   const next = serializeCatalog(entries, previous);
   const text = serialize(next);
   if (write) {
     if (text !== readFileSync(CATALOG, 'utf8')) writeFileSync(CATALOG, text);
   } else if (!check) process.stdout.write(text);
-  const changed =
+  const catalogChanged =
     JSON.stringify(previous.entries) !== JSON.stringify(next.entries) ||
     JSON.stringify(previous.sources) !== JSON.stringify(next.sources);
-  if (process.env.GITHUB_OUTPUT)
+  const changed = catalogChanged || iosChanged;
+  if (process.env.GITHUB_OUTPUT) {
+    const iosLines = nextIos?.latest
+      ? `ios_version=${nextIos.latest.version}\nios_release_date=${nextIos.latest.releaseDate}\nios_unmatched=${unmatchedIos.map((item) => item.version).join(',')}\n`
+      : '';
     writeFileSync(
       process.env.GITHUB_OUTPUT,
-      `changed=${changed}\nentries=${Object.keys(next.entries).length}\n`,
+      `changed=${changed}\ncatalog_changed=${catalogChanged}\nios_changed=${iosChanged}\nentries=${Object.keys(next.entries).length}\n${iosLines}`,
       { flag: 'a' },
     );
+  }
   if (check && changed) {
-    console.error(
-      `QQ 构建目录落后，新增或变化 ${Object.keys(next.entries).length - Object.keys(previous.entries).length} 个 ID`,
-    );
+    if (catalogChanged)
+      console.error(
+        `QQ 构建目录落后，新增或变化 ${Object.keys(next.entries).length - Object.keys(previous.entries).length} 个 ID`,
+      );
+    if (iosChanged)
+      console.error(`iOS App Store 巡检记录落后，最新版本为 ${nextIos?.latest?.version ?? '未知'}`);
     process.exitCode = 1;
   }
   if (check && !changed)

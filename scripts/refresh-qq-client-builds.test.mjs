@@ -4,6 +4,7 @@ import { deflateRawSync } from 'node:zlib';
 import { extractDesktopBuildFromBuffer } from './extract-qq-desktop-build.mjs';
 import {
   fetchOfficialAndroid,
+  findUnmatchedIosReleases,
   importNapcat,
   importOfficialAndroid,
   importQqDecoder,
@@ -13,12 +14,15 @@ import {
   importSupplementDesktop,
   importSupportedDesktop,
   importWeqAnchors,
+  mergeIosAppStoreWatch,
+  parseIosAppStoreLookup,
   parseJni,
   parseJniZip,
   parseTelegramUpdates,
   readCatalog,
   serialize,
   serializeCatalog,
+  serializeIosAppStoreWatch,
 } from './refresh-qq-client-builds.mjs';
 
 const row = (platform, version, arch, extra = {}) => ({ platform, version, arch, ...extra });
@@ -374,5 +378,57 @@ test('序列化与旧数据保留，来源可读且不存签名链接', () => {
   assert.deepEqual(
     serializeCatalog(importQqDecoder(raw, readCatalog(first)), first).entries,
     first.entries,
+  );
+});
+
+test('iOS App Store Lookup 哨兵解析、去重合并与未匹配版本检测（不写入 L1 构建表）', () => {
+  const observed = parseIosAppStoreLookup({
+    resultCount: 1,
+    results: [
+      {
+        trackId: 444934666,
+        version: '9.5.0',
+        currentVersionReleaseDate: '2026-12-18T03:11:13Z',
+        minimumOsVersion: '15.0',
+        fileSizeBytes: '970831872',
+      },
+    ],
+  });
+  assert.deepEqual(observed, {
+    version: '9.5.0',
+    releaseDate: '2026-12-18',
+    releaseTimestamp: '2026-12-18T03:11:13Z',
+    minimumOsVersion: '15.0',
+    fileSizeBytes: 970831872,
+  });
+  assert.throws(
+    () =>
+      parseIosAppStoreLookup({
+        results: [
+          {
+            trackId: 999999,
+            version: '9.5.0',
+            currentVersionReleaseDate: '2026-12-18T03:11:13Z',
+          },
+        ],
+      }),
+    /trackId/,
+  );
+  const first = mergeIosAppStoreWatch(null, {
+    version: '9.3.95',
+    releaseDate: '2026-12-08',
+    releaseTimestamp: '2026-12-08T02:00:00Z',
+  });
+  const second = mergeIosAppStoreWatch(first, observed);
+  assert.equal(second.latest.version, '9.5.0');
+  assert.equal(second.releases.length, 2);
+  const idempotent = mergeIosAppStoreWatch(second, observed);
+  assert.equal(serializeIosAppStoreWatch(idempotent), serializeIosAppStoreWatch(second));
+  const unmatched = findUnmatchedIosReleases(second, {
+    537408668: { platform: 'ios', versions: ['9.3.95.616'] },
+  });
+  assert.deepEqual(
+    unmatched.map((item) => item.version),
+    ['9.5.0'],
   );
 });
