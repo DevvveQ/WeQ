@@ -32,6 +32,13 @@ describe('QQ 发送端构建表', () => {
       versions: ['9.3.95.616'],
       sources: ['weq'],
     });
+    expect(lookupQqClientBuild(537260041)).toMatchObject({
+      platform: 'android',
+      forms: ['phone'],
+      versions: ['9.1.25.21820'],
+      sources: ['qqnt-patcher', 'weq'],
+    });
+    expect(lookupQqClientBuild(537260069)).toBeNull();
     expect(lookupQqClientBuild(537405222)).toBeNull();
     expect(lookupQqClientBuild(537401672)).toBeNull();
     expect(lookupQqClientBuild('constructor')).toBeNull();

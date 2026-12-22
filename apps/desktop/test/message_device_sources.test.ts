@@ -182,6 +182,15 @@ describe('MessageDeviceSourceStore 与共享 ClientBuildOverrideStore', () => {
 
 describe('resolveDeviceSourcePresentation', () => {
   it('覆盖已核验、推断、独立图标、机器人留空、未知占位、离线端簇回落与简洁菜单格式', () => {
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537260041 }),
+    ).toMatchObject({
+      iconKind: 'android',
+      menuLabel: 'Android QQ 9.1.25.21820',
+      originLabel: '已核验记录',
+      matchKind: 'verified',
+      fromInstId: '537260041',
+    });
     const verified = resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537391628 });
     expect(verified).toMatchObject({
       iconKind: 'windows',

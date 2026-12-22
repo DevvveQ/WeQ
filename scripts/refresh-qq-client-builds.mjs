@@ -245,7 +245,7 @@ export function importSupplementAndroidGray(raw, previous = {}) {
  * 仅导入平台明确且无冲突的 QQNT-Patcher 条目：
  * - Watch → platform: 'android', product: 'watch'
  * - Android 4.x → product: 'tim'；其他 Android / macOS 正常导入
- * - 跳过无 platform 的 342 条历史条目（含与 Linux 3.2.12 冲突的 537246140 QQ(HD)）及未标 OS 的 TIM 条目。
+ * - 无 platform 的历史条目默认跳过；仅在 WeQ 已核验 Android 手机/平板、版本与 QQ/QQ(Pad) 一致且形态匹配时补来源。
  */
 export function importQqntPatcher(raw, previous = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
@@ -254,7 +254,25 @@ export function importQqntPatcher(raw, previous = {}) {
   for (const [key, row] of Object.entries(raw)) {
     if (!normalizeQqClientId(key) || !row || typeof row !== 'object') continue;
     const plat = row.platform;
-    if (!plat || plat === 'TIM') continue;
+    if (!plat) {
+      const known = entries[key];
+      const legacy =
+        typeof row.version === 'string'
+          ? row.version.match(/^QQ(\(Pad\))? (\d+\.\d+\.\d+\.\d+)$/i)
+          : null;
+      if (
+        legacy &&
+        known?.platform === 'android' &&
+        (known.product ?? 'qq') === 'qq' &&
+        known.sources?.includes('weq') &&
+        known.forms?.includes(legacy[1] ? 'pad' : 'phone') &&
+        known.versions?.includes(legacy[2])
+      ) {
+        add(entries, key, 'android', legacy[2], { source: 'qqnt-patcher' });
+      }
+      continue;
+    }
+    if (plat === 'TIM') continue;
     if (plat === 'Watch') {
       add(entries, key, 'android', row.version, { product: 'watch', source: 'qqnt-patcher' });
       continue;
@@ -376,6 +394,8 @@ export function importWeqAnchors(previous = {}) {
   ];
   for (const [key, platform, v, arch] of anchors)
     add(entries, key, platform, v, { architecture: arch, source: 'weq' });
+  // Android 实时端簇与公开 QQNT-Patcher 历史版本对上；同版本 Pad 是另一 ID。
+  add(entries, 537260041, 'android', '9.1.25.21820', { form: 'phone', source: 'weq' });
   return entries;
 }
 

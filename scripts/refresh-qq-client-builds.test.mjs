@@ -238,6 +238,46 @@ test('补充源：GuZhi223、QQNT-Patcher、ShiroBot 与 desktop supported.json 
   assert.equal(entries['537410808'].platform, 'windows');
 });
 
+test('QQNT-Patcher 无平台历史条目仅给 WeQ 已核验的 Android 同版本同形态补来源', () => {
+  const known = importWeqAnchors();
+  const initial = structuredClone(known['537260041']);
+  assert.equal(initial.platform, 'android');
+  assert.deepEqual(initial.versions, ['9.1.25.21820']);
+  assert.deepEqual(initial.forms, ['phone']);
+  const imported = importQqntPatcher(
+    {
+      537260041: { version: 'QQ 9.1.25.21820' },
+      537260030: { version: 'QQ 9.1.25.21820' },
+      537260069: { version: 'QQ(Pad) 9.1.25.21820' },
+      537246140: { version: 'QQ(HD) 3.2.12-28060' },
+    },
+    known,
+  );
+  assert.deepEqual(imported['537260041'].sources, ['weq', 'qqnt-patcher']);
+  assert.equal(imported['537260030'], undefined);
+  assert.equal(imported['537260069'], undefined);
+  assert.equal(imported['537246140'], undefined);
+  assert.deepEqual(known['537260041'], initial);
+  const mismatch = importQqntPatcher(
+    {
+      537260041: { version: 'QQ(Pad) 9.1.25.21820' },
+    },
+    known,
+  );
+  assert.deepEqual(mismatch['537260041'].sources, ['weq']);
+  const differentVersion = importQqntPatcher(
+    {
+      537260041: { version: 'QQ 9.1.25.21821' },
+    },
+    known,
+  );
+  assert.deepEqual(differentVersion['537260041'].sources, ['weq']);
+  const unverified = importQqntPatcher({
+    537260041: { version: 'QQ 9.1.25.21820' },
+  });
+  assert.equal(unverified['537260041'], undefined);
+});
+
 test('desktop major.node 提取 QQAppId 与 QUA', () => {
   const buf = Buffer.from(
     'prefix\0QQAppId/537382843\0mid\0V1_MAC_NQ_7.0.1_52892_GW_B\0suffix',

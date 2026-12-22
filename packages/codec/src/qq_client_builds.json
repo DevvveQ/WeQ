@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-21T08:52:00Z",
+  "updatedAt": "2026-12-22T02:16:38Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "napcat-reference": "https://github.com/DevvveQ/napcat_fork/blob/main/packages%2Fnapcat-core%2Fexternal%2Fappid.json",
@@ -48,6 +48,7 @@
     "537258439": {"platform":"windows","versions":["9.9.17-30483","9.9.17-30594"],"sources":["napcat-reference"]},
     "537258463": {"platform":"macos","versions":["6.9.62-30483","6.9.62-30594"],"sources":["napcat-reference"]},
     "537258474": {"platform":"linux","versions":["3.2.15-30483","3.2.15-30594"],"sources":["napcat-reference"]},
+    "537260041": {"platform":"android","versions":["9.1.25.21820"],"forms":["phone"],"sources":["qqnt-patcher","weq"]},
     "537263796": {"platform":"windows","versions":["9.9.17-30851","9.9.17-30899"],"sources":["napcat-reference"]},
     "537263820": {"platform":"macos","versions":["6.9.63-30851","6.9.63-30899"],"sources":["napcat-reference"]},
     "537263831": {"platform":"linux","versions":["3.2.15-30851","3.2.15-30899"],"sources":["napcat-reference"]},
