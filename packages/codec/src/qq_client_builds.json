@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-22T06:29:58Z",
+  "updatedAt": "2026-12-22T07:38:00Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "napcat-reference": "https://github.com/DevvveQ/napcat_fork/blob/main/packages%2Fnapcat-core%2Fexternal%2Fappid.json",
@@ -762,6 +762,7 @@
     "537410844": {"platform":"linux","versions":["3.2.36-55723"],"architectures":["x64"],"channels":["official"],"releaseDates":["2026-12-17"],"sources":["qqdecoder","qqnt-patcher","weq"]},
     "537410845": {"platform":"linux","versions":["3.2.36-55723"],"architectures":["arm64"],"channels":["official"],"releaseDates":["2026-12-17"],"sources":["qqdecoder","qqnt-patcher"]},
     "537410846": {"platform":"linux","versions":["3.2.36-55723"],"architectures":["loongarch64"],"channels":["official"],"releaseDates":["2026-12-17"],"sources":["qqdecoder","qqnt-patcher"]},
+    "537412119": {"platform":"ios","versions":["9.5.0.610"],"forms":["phone"],"sources":["weq"]},
     "537412625": {"platform":"android","versions":["9.5.0.44370"],"forms":["phone"],"channels":["GrayOne","official"],"beta":true,"releaseDates":["2026-12-15"],"sources":["qq-subid-supplement","qqdecoder","qqnt-patcher"]},
     "537412636": {"platform":"android","versions":["9.5.0.44370"],"forms":["pad"],"channels":["GrayOne","official"],"beta":true,"releaseDates":["2026-12-15"],"sources":["qq-subid-supplement","qqdecoder","qqnt-patcher"]},
     "537413087": {"platform":"android","versions":["9.5.0.44475"],"forms":["phone"],"channels":["official"],"sources":["official-android"]},

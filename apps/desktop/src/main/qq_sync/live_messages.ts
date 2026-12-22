@@ -380,7 +380,11 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
       liveDeviceSource &&
       validDeviceRoute &&
       msgSeqRaw &&
-      (head.msgType === 82 || head.msgType === 141 || head.msgType === 166 || head.msgType === 529)
+      (head.msgType === 82 ||
+        head.msgType === 141 ||
+        head.msgType === 166 ||
+        head.msgType === 208 ||
+        head.msgType === 529)
     ) {
       const msgTimeMs = head.timestamp && head.timestamp > 0 ? head.timestamp * 1000 : now;
       deviceSources.push({

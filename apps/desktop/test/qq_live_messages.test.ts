@@ -719,3 +719,39 @@ it('实时设备来源覆盖未入预览白名单的富媒体、私聊特征推�
     },
   ]);
 });
+
+it('私聊语音 msgType=208 也采集实时设备来源', () => {
+  const voiceIos = {
+    contentHead: { msgType: 208, sequence: 33070, ntMsgSeq: 818, timestamp: now / 1000, msgId: 21 },
+    responseHead: {
+      fromUid: 'u_peer',
+      fromUin: 10002,
+      fromAppId: 1001,
+      toUid: self,
+      toUin: Number(account),
+    },
+    body: {
+      richText: {
+        elems: [
+          { generalFlags: { bubbleDiyTextId: 0, flag16: 0, widgetId: 0, font: { flag96: 0 } } },
+          { bubble: { id: 0 } },
+          { commonElem: { serviceType: 48, businessType: 12, pbElem: Uint8Array.of(1) } },
+        ],
+      },
+    },
+  };
+  const result = decodeLivePush(body(voiceIos), self, account, now);
+  expect(result.deviceSources).toEqual([
+    {
+      kind: 'c2c',
+      conv: 'u_peer',
+      msgSeq: '818',
+      msgRandom: '21',
+      fromAppId: 1001,
+      liveCluster: 'ios-ipad',
+      elemTags: [37, 9, 53],
+      clientSeq: 33070,
+      capturedAt: now,
+    },
+  ]);
+});

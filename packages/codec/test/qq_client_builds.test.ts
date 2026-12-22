@@ -33,6 +33,12 @@ describe('QQ 发送端构建表', () => {
       versions: ['9.3.95.616'],
       sources: ['weq'],
     });
+    expect(lookupQqClientBuild(537412119)).toMatchObject({
+      platform: 'ios',
+      forms: ['phone'],
+      versions: ['9.5.0.610'],
+      sources: ['weq'],
+    });
     expect(lookupQqClientBuild(537260041)).toMatchObject({
       platform: 'android',
       forms: ['phone'],
@@ -191,6 +197,10 @@ describe('QQ 发送端构建表', () => {
     expect(resolveQqClientBuild(537408668)).toMatchObject({
       matchKind: 'verified',
       build: { platform: 'ios', versions: ['9.3.95.616'], forms: ['phone'] },
+    });
+    expect(resolveQqClientBuild(537412119)).toMatchObject({
+      matchKind: 'verified',
+      build: { platform: 'ios', versions: ['9.5.0.610'], forms: ['phone'] },
     });
 
     // iOS 11 槽区间推断：-968/-957 为高置信，其余 11 倍数落在 [base-1100, base-550] 为中高置信候选

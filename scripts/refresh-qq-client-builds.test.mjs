@@ -347,6 +347,12 @@ test('NapCat 只取 QUA 可核实的值，同一 ID 多版本保留而不推断�
   assert.deepEqual(weq['537298410'].forms, ['pad']);
   assert.deepEqual(weq['537298415'].channels, ['vivo']);
   assert.deepEqual(weq['537063883'].versions, ['2.5.4']);
+  assert.deepEqual(weq['537412119'], {
+    platform: 'ios',
+    versions: ['9.5.0.610'],
+    forms: ['phone'],
+    sources: ['weq'],
+  });
 });
 
 test('序列化与旧数据保留，来源可读且不存签名链接', () => {
@@ -420,5 +426,12 @@ test('iOS App Store Lookup 哨兵解析、去重合并与未匹配版本检测�
   assert.deepEqual(
     unmatched.map((item) => item.version),
     ['9.5.0'],
+  );
+  assert.deepEqual(
+    findUnmatchedIosReleases(second, {
+      537408668: { platform: 'ios', versions: ['9.3.95.616'] },
+      537412119: { platform: 'ios', versions: ['9.5.0.610'] },
+    }),
+    [],
   );
 });
