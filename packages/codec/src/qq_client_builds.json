@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-22T08:35:00Z",
+  "updatedAt": "2026-12-22T08:58:00Z",
   "sources": {
     "qqdecoder": "https://github.com/CattaFish/qqDecoder/blob/main/data/qq_subid_map.json",
     "napcat-reference": "https://github.com/DevvveQ/napcat_fork/blob/main/packages%2Fnapcat-core%2Fexternal%2Fappid.json",
@@ -218,8 +218,10 @@
     "537297311": {"platform":"android","versions":["9.1.95"],"forms":["pad"],"releaseDates":["2025-06-17"],"sources":["qqdecoder","qqnt-patcher"]},
     "537297350": {"platform":"android","versions":["9.1.95"],"forms":["phone"],"releaseDates":["2025-06-17"],"sources":["qqdecoder","qqnt-patcher"]},
     "537297389": {"platform":"android","versions":["9.1.95"],"forms":["pad"],"releaseDates":["2025-06-17"],"sources":["qqdecoder","qqnt-patcher"]},
+    "537298312": {"platform":"ios","product":"tim","versions":["4.1.0.81"],"sources":["weq"]},
     "537298352": {"platform":"android","product":"tim","versions":["4.1.0"],"forms":["phone"],"channels":["应用宝","应用汇"],"sources":["weq"]},
     "537298353": {"platform":"android","product":"tim","versions":["4.1.0"],"forms":["phone"],"releaseDates":["2025-05-27"],"sources":["qqdecoder","qqnt-patcher","weq"]},
+    "537298354": {"platform":"android","product":"tim","versions":["4.1.0"],"forms":["phone"],"channels":["小米"],"sources":["weq"]},
     "537298355": {"platform":"android","product":"tim","versions":["4.1.0"],"forms":["phone"],"channels":["华为"],"sources":["weq"]},
     "537298357": {"platform":"android","product":"tim","versions":["4.1.0"],"forms":["phone"],"channels":["vivo"],"sources":["weq"]},
     "537298410": {"platform":"android","product":"tim","versions":["4.1.0"],"forms":["pad"],"channels":["应用宝","应用汇"],"sources":["weq"]},

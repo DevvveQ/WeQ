@@ -343,6 +343,20 @@ test('NapCat 只取 QUA 可核实的值，同一 ID 多版本保留而不推断�
   assert.equal(weq['537404659'].platform, 'linux');
   assert.deepEqual(weq['537410832'].channels, ['official']);
   assert.deepEqual(weq['537298352'].channels, ['应用宝', '应用汇']);
+  assert.deepEqual(weq['537298354'], {
+    platform: 'android',
+    product: 'tim',
+    versions: ['4.1.0'],
+    forms: ['phone'],
+    channels: ['小米'],
+    sources: ['weq'],
+  });
+  assert.deepEqual(weq['537298312'], {
+    platform: 'ios',
+    product: 'tim',
+    versions: ['4.1.0.81'],
+    sources: ['weq'],
+  });
   assert.equal(weq['537298410'].product, 'tim');
   assert.deepEqual(weq['537298410'].forms, ['pad']);
   assert.deepEqual(weq['537298415'].channels, ['vivo']);

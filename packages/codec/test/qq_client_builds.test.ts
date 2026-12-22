@@ -55,6 +55,20 @@ describe('QQ 发送端构建表', () => {
       versions: ['9.5.0.610'],
       sources: ['weq'],
     });
+    expect(lookupQqClientBuild(537298312)).toMatchObject({
+      platform: 'ios',
+      product: 'tim',
+      versions: ['4.1.0.81'],
+      sources: ['weq'],
+    });
+    expect(lookupQqClientBuild(537298354)).toMatchObject({
+      platform: 'android',
+      product: 'tim',
+      forms: ['phone'],
+      channels: ['小米'],
+      versions: ['4.1.0'],
+      sources: ['weq'],
+    });
     expect(lookupQqClientBuild(537260041)).toMatchObject({
       platform: 'android',
       forms: ['phone'],
