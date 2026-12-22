@@ -32,10 +32,15 @@ function makeGroup(expanded = false): GrayTipFoldGroup {
     id: 'fold:s1',
     members,
     memberIds: members.map((m) => m.id),
+    firstMemberIndex: 0,
+    effectiveCount: 5,
+    syncPlaceholderCount: 5,
     summary: {
       parts: [{ kind: 'text', text: '5 条同步水位占位' }],
       text: '5 条同步水位占位',
       count: 5,
+      effectiveCount: 5,
+      syncPlaceholderCount: 5,
     },
     expanded,
   };
@@ -206,7 +211,11 @@ describe('GrayTipFoldRow 与 syncPlaceholder 设备图标 DOM 契约', () => {
         text: '小明 用 👍 回应了你的消息（14:00–14:15）',
         timeSpan: { startMs: 1, endMs: 2, label: '14:00–14:15' },
         count: 5,
+        effectiveCount: 5,
+        syncPlaceholderCount: 0,
       },
+      effectiveCount: 5,
+      syncPlaceholderCount: 0,
     };
     act(() => {
       root.render(
@@ -239,5 +248,112 @@ describe('GrayTipFoldRow 与 syncPlaceholder 设备图标 DOM 契约', () => {
     expect(host.textContent).toContain('👍');
     expect(host.textContent).toContain('14:00–14:15');
     expect(host.querySelector('button')).toBeNull();
+  });
+
+  it('混合组折叠态显示有效条数与轻量占位附注，展开态组首采用对称细线分隔并显示有效计数', () => {
+    const members: Message[] = Array.from({ length: 8 }, (_, index) => ({
+      id: `m${index + 1}`,
+      msgId: `m${index + 1}`,
+      msgSeq: String(index + 1),
+      conversationId: '88888',
+      senderId: 'u_alice',
+      body: '',
+      createdAt: '2026-12-22T06:38:53.000Z',
+      ...(index % 2 === 0 ? { emptyKind: 'syncPlaceholder' as const } : {}),
+    }));
+    const mixedGroup: GrayTipFoldGroup = {
+      id: 'fold:m1',
+      members,
+      memberIds: members.map((m) => m.id),
+      firstMemberIndex: 2,
+      effectiveCount: 4,
+      syncPlaceholderCount: 4,
+      summary: {
+        parts: [{ kind: 'text', text: '小明等 2 人回应了你的消息' }],
+        text: '小明等 2 人回应了你的消息（含 4 条同步水位占位）',
+        count: 8,
+        effectiveCount: 4,
+        syncPlaceholderCount: 4,
+      },
+      expanded: false,
+    };
+    const onExpand = vi.fn();
+    const onCollapse = vi.fn();
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldRow, { mode: 'collapsed', group: mixedGroup, onExpand }),
+      );
+    });
+    expect(host.querySelector('.weq-graytip-fold-pill')).not.toBeNull();
+    expect(host.textContent).toContain('含 4 条占位');
+    expect(host.textContent).toContain('展开 4 条');
+
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldRow, {
+          mode: 'header',
+          group: { ...mixedGroup, expanded: true },
+          onCollapse,
+        }),
+      );
+    });
+    expect(host.querySelector('.weq-graytip-fold-divider')).not.toBeNull();
+    expect(host.textContent).toContain('已展开 4 条提示');
+    expect(host.textContent).toContain('含 4 条占位');
+    expect(host.textContent).toContain('收起');
+  });
+
+  it('多段摘要逐段成行且不渲染 · 拼接符，展开按钮位于摘要容器之后独占末行', () => {
+    const onExpand = vi.fn();
+    const base = makeGroup(false);
+    const multiGroup: GrayTipFoldGroup = {
+      ...base,
+      summary: {
+        parts: [{ kind: 'text', text: '第一段；第二段' }],
+        segments: [
+          [
+            { kind: 'person', name: '小明', identities: ['u_alice'], isSelf: false },
+            { kind: 'text', text: '用 ' },
+            { kind: 'face', key: 'unicode:128077', unicode: '👍', label: '👍' },
+            { kind: 'text', text: '回应了小红的消息' },
+          ],
+          [
+            { kind: 'person', name: '小红', identities: ['u_bob'], isSelf: false },
+            { kind: 'text', text: '用 ' },
+            { kind: 'face', key: 'unicode:128514', unicode: '😂', label: '😂' },
+            { kind: 'text', text: '回应了小明的消息' },
+          ],
+        ],
+        text: '小明用 👍回应了小红的消息；小红用 😂回应了小明的消息',
+        count: 5,
+        effectiveCount: 5,
+        syncPlaceholderCount: 0,
+      },
+      effectiveCount: 5,
+      syncPlaceholderCount: 0,
+    };
+
+    act(() => {
+      root.render(
+        createElement(GrayTipFoldRow, { mode: 'collapsed', group: multiGroup, onExpand }),
+      );
+    });
+    const pill = host.querySelector<HTMLElement>('.weq-graytip-fold-pill')!;
+    expect(pill.classList.contains('is-multiline')).toBe(true);
+    const segs = pill.querySelectorAll('.weq-graytip-fold-segment');
+    expect(segs).toHaveLength(2);
+    expect(pill.textContent).not.toContain(' · ');
+    expect(pill.children).toHaveLength(2);
+    expect(pill.children[0]?.classList.contains('weq-graytip-fold-summary')).toBe(true);
+    expect(pill.children[1]?.hasAttribute('data-weq-fold-toggle')).toBe(true);
+
+    // 单段对照：不加 is-multiline，维持单行可并排形态
+    act(() => {
+      root.render(createElement(GrayTipFoldRow, { mode: 'collapsed', group: base, onExpand }));
+    });
+    const singlePill = host.querySelector<HTMLElement>('.weq-graytip-fold-pill')!;
+    expect(singlePill.classList.contains('is-multiline')).toBe(false);
+    expect(singlePill.querySelectorAll('.weq-graytip-fold-segment')).toHaveLength(0);
+    expect(singlePill.children).toHaveLength(2);
   });
 });

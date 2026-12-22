@@ -7074,8 +7074,9 @@ function ChatPaneContent({
               const previousTime =
                 previousItem?.kind === 'message'
                   ? previousItem.message.createdAt
-                  : previousItem?.group.members[0]?.createdAt;
-              const firstTime = item.group.members[0]?.createdAt;
+                  : previousItem?.group.members.at(-1)?.createdAt;
+              const firstMember = item.group.members[0];
+              const firstTime = firstMember?.createdAt;
               return (
                 <div
                   className="weq-virtual-timeline-row"
@@ -7094,6 +7095,17 @@ function ChatPaneContent({
                       visible={!previousTime || shouldShowMessageTime(previousTime, firstTime)}
                       precision="second"
                     />
+                  ) : null}
+                  {firstMember?.id === visibleUnreadBoundaryId ? (
+                    <div
+                      className="weq-unread-divider"
+                      role="separator"
+                      aria-label="以下为未读消息"
+                    >
+                      <div className="weq-unread-divider-content" aria-hidden>
+                        以下为未读消息
+                      </div>
+                    </div>
                   ) : null}
                   <GrayTipFoldRow
                     mode="collapsed"
@@ -7600,6 +7612,87 @@ function ChatPaneContent({
                 (() => {
                   // 灰条分流 + 气泡组装统一走 messageRow 的 MessageRow —— 转发窗口与合成转发
                   // 预览用的是同一份实现，所以三处的画法不会再各写一套。
+                  const renderLeadingDecorations = (
+                    anchorMessage: Message,
+                    previousMessage: Message | undefined,
+                  ) => {
+                    const gap = timelineGaps.get(anchorMessage.id);
+                    return (
+                      <>
+                        {gap ? (
+                          <MessageGapDivider
+                            key={`gap-${anchorMessage.id}`}
+                            id={gap.id}
+                            selectionMode={selectionMode}
+                            selected={displayedGapSelected(gap)}
+                            selectionProps={multi.itemProps(gap.id)}
+                            count={gap.count}
+                            autoFetch={gap.autoFetch}
+                            onOpen={
+                              conversation && onOpenGapMessages
+                                ? (automatic) =>
+                                    onOpenGapMessages(
+                                      {
+                                        conversation,
+                                        previousSeq: gap.previousSeq,
+                                        currentSeq: gap.currentSeq,
+                                        count: gap.count,
+                                      },
+                                      automatic,
+                                    )
+                                : undefined
+                            }
+                          />
+                        ) : null}
+                        <MessageTimeDivider
+                          value={anchorMessage.createdAt}
+                          visible={shouldShowMessageTime(
+                            previousMessage?.createdAt,
+                            anchorMessage.createdAt,
+                          )}
+                          animate={Boolean(anchorMessage.optimistic || anchorMessage.outgoingId)}
+                          precision={
+                            conversation.generated || anchorMessage.optimistic
+                              ? 'millisecond'
+                              : 'second'
+                          }
+                        />
+                        {anchorMessage.id === displayedUnreadBoundaryId ? (
+                          <div
+                            className="weq-unread-divider"
+                            role="separator"
+                            aria-label="以下为未读消息"
+                            aria-hidden={unreadDividerDismissed || undefined}
+                            data-closing={unreadDividerDismissed || undefined}
+                          >
+                            <div className="weq-unread-divider-content">
+                              <button
+                                className="weq-unread-divider-dismiss"
+                                type="button"
+                                aria-label="以下为未读消息，关闭未读分界线"
+                                disabled={unreadDividerDismissed}
+                                onClick={(event) => {
+                                  if (event.detail === 0)
+                                    messageScrollRef.current?.focus({ preventScroll: true });
+                                  setDismissedUnreadDivider({
+                                    scope: unreadDividerScope,
+                                    messageId: anchorMessage.id,
+                                  });
+                                }}
+                              >
+                                以下为未读消息
+                                <X
+                                  className="weq-unread-divider-close-icon"
+                                  size={12}
+                                  aria-hidden
+                                />
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </>
+                    );
+                  };
                   const out: React.ReactNode[] = [];
                   timeline.items.forEach((virtualRow) => {
                     const rowPosition = virtualRow.index;
@@ -7614,14 +7707,9 @@ function ChatPaneContent({
                         displayRow.kind === 'fold-collapsed'
                           ? resolveFoldSelectionState(displayRow.group, displayedSelectedIds)
                           : { state: 'none' as const, selectedCount: 0 };
-                      const previousRow = foldProjection.rows[rowPosition - 1];
-                      const previousTime =
-                        previousRow?.kind === 'message'
-                          ? previousRow.message.createdAt
-                          : previousRow?.kind === 'fold-collapsed'
-                            ? previousRow.group.members.at(-1)?.createdAt
-                            : undefined;
                       const firstMember = displayRow.group.members[0];
+                      const previousBeforeGroup =
+                        visibleMessages[displayRow.group.firstMemberIndex - 1];
                       const node = (
                         <div
                           className="weq-virtual-timeline-row"
@@ -7632,16 +7720,13 @@ function ChatPaneContent({
                           data-index={rowPosition}
                           data-weq-motion-key={virtualRow.key}
                           data-weq-fold-id={displayRow.group.id}
+                          data-weq-fold-row-kind={displayRow.kind}
                           style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
                           ref={timeline.measure}
                         >
-                          {displayRow.kind !== 'fold-footer' && firstMember ? (
-                            <MessageTimeDivider
-                              value={firstMember.createdAt}
-                              visible={shouldShowMessageTime(previousTime, firstMember.createdAt)}
-                              precision="second"
-                            />
-                          ) : null}
+                          {displayRow.kind !== 'fold-footer' && firstMember
+                            ? renderLeadingDecorations(firstMember, previousBeforeGroup)
+                            : null}
                           <GrayTipFoldRow
                             mode={
                               displayRow.kind === 'fold-collapsed'
@@ -7682,77 +7767,11 @@ function ChatPaneContent({
                           : undefined;
                     const blockStart = out.length;
                     const previous = visibleMessages[index - 1];
-                    const gap = timelineGaps.get(message.id);
-                    if (gap) {
-                      out.push(
-                        <MessageGapDivider
-                          key={`gap-${message.id}`}
-                          id={gap.id}
-                          selectionMode={selectionMode}
-                          selected={displayedGapSelected(gap)}
-                          selectionProps={multi.itemProps(gap.id)}
-                          count={gap.count}
-                          autoFetch={gap.autoFetch}
-                          onOpen={
-                            conversation && onOpenGapMessages
-                              ? (automatic) =>
-                                  onOpenGapMessages(
-                                    {
-                                      conversation,
-                                      previousSeq: gap.previousSeq,
-                                      currentSeq: gap.currentSeq,
-                                      count: gap.count,
-                                    },
-                                    automatic,
-                                  )
-                              : undefined
-                          }
-                        />,
-                      );
-                    }
                     out.push(
                       <Fragment key={virtualRow.key}>
-                        <MessageTimeDivider
-                          value={message.createdAt}
-                          visible={shouldShowMessageTime(previous?.createdAt, message.createdAt)}
-                          animate={Boolean(message.optimistic || message.outgoingId)}
-                          precision={
-                            conversation.generated || message.optimistic ? 'millisecond' : 'second'
-                          }
-                        />
-                        {message.id === displayedUnreadBoundaryId ? (
-                          <div
-                            className="weq-unread-divider"
-                            role="separator"
-                            aria-label="以下为未读消息"
-                            aria-hidden={unreadDividerDismissed || undefined}
-                            data-closing={unreadDividerDismissed || undefined}
-                          >
-                            <div className="weq-unread-divider-content">
-                              <button
-                                className="weq-unread-divider-dismiss"
-                                type="button"
-                                aria-label="以下为未读消息，关闭未读分界线"
-                                disabled={unreadDividerDismissed}
-                                onClick={(event) => {
-                                  if (event.detail === 0)
-                                    messageScrollRef.current?.focus({ preventScroll: true });
-                                  setDismissedUnreadDivider({
-                                    scope: unreadDividerScope,
-                                    messageId: message.id,
-                                  });
-                                }}
-                              >
-                                以下为未读消息
-                                <X
-                                  className="weq-unread-divider-close-icon"
-                                  size={12}
-                                  aria-hidden
-                                />
-                              </button>
-                            </div>
-                          </div>
-                        ) : null}
+                        {!displayRow?.isFirstInFold
+                          ? renderLeadingDecorations(message, previous)
+                          : null}
                         <MessageRow
                           {...timelineMessageAppearance(message, groupPositions?.[index])}
                           surface="timeline"
@@ -7867,6 +7886,13 @@ function ChatPaneContent({
                           data-weq-motion-key={virtualRow.key}
                           data-weq-motion-state={layoutState}
                           data-weq-fold-id={displayRow?.foldGroupId}
+                          data-weq-fold-member={displayRow?.foldGroupId ? '' : undefined}
+                          data-weq-fold-tail={
+                            displayRow?.isTailInFoldWithoutFooter ? '' : undefined
+                          }
+                          data-weq-sync-placeholder={
+                            message.emptyKind === 'syncPlaceholder' ? '' : undefined
+                          }
                           style={{ paddingBlockEnd: rowSpacing(rowPosition) }}
                           ref={timeline.measure}
                         >

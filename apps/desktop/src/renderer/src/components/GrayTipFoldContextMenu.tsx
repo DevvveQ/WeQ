@@ -62,6 +62,11 @@ export function GrayTipFoldContextMenu({
 
   if (!active) return null;
   const allSelected = selectionState === 'all';
+  const effectiveCount = state.group.effectiveCount ?? state.group.members.length;
+  const syncPlaceholderCount = state.group.syncPlaceholderCount ?? 0;
+  const isPureSyncPlaceholder =
+    syncPlaceholderCount > 0 && syncPlaceholderCount === state.group.members.length;
+  const countUnit = isPureSyncPlaceholder ? '条同步水位占位' : '条提示';
   return createPortal(
     <div
       ref={menuRef}
@@ -86,7 +91,9 @@ export function GrayTipFoldContextMenu({
           }}
         >
           <ChevronUp size={17} />
-          <span>收起这 {state.group.members.length} 条提示</span>
+          <span>
+            收起这 {effectiveCount} {countUnit}
+          </span>
         </button>
       ) : (
         <button
@@ -98,7 +105,9 @@ export function GrayTipFoldContextMenu({
           }}
         >
           <ChevronDown size={17} />
-          <span>展开这 {state.group.members.length} 条提示</span>
+          <span>
+            展开这 {effectiveCount} {countUnit}
+          </span>
         </button>
       )}
       <button
