@@ -384,6 +384,7 @@ export function decodeLivePush(body: Uint8Array, selfUid: string, selfUin: strin
     ) {
       const msgTimeMs = head.timestamp && head.timestamp > 0 ? head.timestamp * 1000 : now;
       deviceSources.push({
+        ...(group && !sent && peers.fromUid ? { senderUid: peers.fromUid } : {}),
         kind: group ? 'group' : 'c2c',
         conv,
         msgSeq: String(msgSeqRaw),

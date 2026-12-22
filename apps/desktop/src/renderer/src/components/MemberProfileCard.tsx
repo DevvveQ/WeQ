@@ -1,3 +1,4 @@
+import { ContactDevices } from './contactProfile/ContactDevices';
 import type { ProfilePoint } from '../lib/profileCardMotion';
 import { useContext, useEffect, type ReactNode } from 'react';
 import type { User } from '../im-template/template/types';
@@ -126,6 +127,7 @@ export function MemberProfileCard({
                     }
                   />
                 ) : null}
+                {!localClone ? <ContactDevices person={person} /> : null}
               </ProfileCardBody>
               <ContactActions
                 key={`actions:${identityKey}`}

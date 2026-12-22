@@ -293,6 +293,16 @@ export class MsgService {
     return this.session.c2cMsgs.recordedSenderNames(conv, ids);
   }
 
+  async contactDeviceSamples(uid: string, groupCode?: string) {
+    const part = await this.c2cPagePartition(uid);
+    const privateRows =
+      'sortNo' in part ? await this.session.c2cMsgs.contactDeviceSamples(part.sortNo, uid) : [];
+    const groupRows = groupCode
+      ? await this.session.groupMsgs.contactDeviceSamples(groupCode, uid)
+      : [];
+    return { privateRows, groupRows };
+  }
+
   async groupSenderNames(
     filter: Parameters<AccountSession['groupMsgs']['senderNames']>[0] & {
       profileHistory?: boolean;

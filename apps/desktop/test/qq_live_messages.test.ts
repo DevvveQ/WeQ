@@ -686,6 +686,7 @@ it('实时设备来源覆盖未入预览白名单的富媒体、私聊特征推�
       kind: 'group',
       conv: '70001',
       msgSeq: '201',
+      senderUid: 'u_peer',
       msgRandom: '11',
       fromAppId: 1001,
       fromInstId: 537391628,

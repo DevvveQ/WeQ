@@ -56,6 +56,7 @@ const requireHere = createRequire(import.meta.url);
 const LOOKUP_CHUNK_SIZE = 400;
 
 export interface LiveDeviceSourceInput {
+  senderUid?: string;
   kind: 'group' | 'c2c';
   conv: string;
   msgSeq: string;
@@ -143,6 +144,11 @@ export class MessageDeviceSourceStore {
           'ALTER TABLE message_device_sources ADD COLUMN sent_from_weq INTEGER NOT NULL DEFAULT 0',
         );
       }
+      if (!columns.has('sender_uid')) {
+        db.exec('ALTER TABLE message_device_sources ADD COLUMN sender_uid TEXT');
+      }
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_group_device_sender
+        ON message_device_sources(sender_uid, captured_at DESC) WHERE sender_uid IS NOT NULL`);
       this.db = db;
       return db;
     } catch (error) {
@@ -177,6 +183,7 @@ export class MessageDeviceSourceStore {
       return [
         {
           kind: entry.kind,
+          senderUid: entry.kind === 'group' && !isSelf ? entry.senderUid || null : null,
           conv: entry.conv,
           msgSeq: entry.msgSeq,
           msgRandom: entry.msgRandom && entry.msgRandom !== '0' ? entry.msgRandom : '',
@@ -199,9 +206,10 @@ export class MessageDeviceSourceStore {
     const db = this.open();
     const insert = db.prepare(
       `INSERT INTO message_device_sources (
-        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, sent_from_weq, captured_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        kind, conv, msg_seq, msg_random, from_app_id, from_inst_id, live_cluster, elem_tags, client_seq, is_self, sent_from_weq, captured_at, sender_uid
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(kind, conv, msg_seq) DO UPDATE SET
+        sender_uid = COALESCE(excluded.sender_uid, message_device_sources.sender_uid),
         msg_random = CASE WHEN excluded.msg_random != '' THEN excluded.msg_random ELSE message_device_sources.msg_random END,
         from_app_id = COALESCE(excluded.from_app_id, message_device_sources.from_app_id),
         from_inst_id = COALESCE(excluded.from_inst_id, message_device_sources.from_inst_id),
@@ -228,6 +236,7 @@ export class MessageDeviceSourceStore {
           row.isSelf,
           row.sentFromWeq,
           row.capturedAt,
+          row.senderUid,
         );
       }
       db.exec('COMMIT');
@@ -236,6 +245,32 @@ export class MessageDeviceSourceStore {
       throw error;
     }
     return valid.length;
+  }
+
+  recentGroupSources(uid: string): Array<{
+    conv: string;
+    seq: string;
+    time: number;
+    source: MessageDeviceSourceWire;
+  }> {
+    if (!this.hasStore()) return [];
+    const rows = this.open()
+      .prepare(`
+      SELECT conv, msg_seq, captured_at, from_app_id, from_inst_id, live_cluster
+      FROM message_device_sources
+      WHERE sender_uid=? AND kind='group' AND is_self=0 AND sent_from_weq=0
+      ORDER BY captured_at DESC LIMIT 2048`)
+      .all(uid);
+    return rows.map((row) => ({
+      conv: String(row.conv),
+      seq: String(row.msg_seq),
+      time: Math.floor(Number(row.captured_at) / 1000),
+      source: {
+        fromAppId: normalizePositiveInt(row.from_app_id),
+        fromInstId: normalizePositiveInt(row.from_inst_id),
+        liveCluster: parseLiveCluster(row.live_cluster as string | null),
+      },
+    }));
   }
 
   lookupBatch(

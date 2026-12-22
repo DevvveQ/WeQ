@@ -221,3 +221,28 @@ it('删除候选页用会话索引，按发送时间及完整 ID 续页，不读
     { msgId: '6', sendTime: '0' },
   ]);
 });
+
+it('联系人设备样本只读目标分区本人发来的纯文本，群内序号不用作客户端序号', async () => {
+  root = mkdtempSync(join(tmpdir(), 'weq-device-samples-'));
+  const dbPath = join(root, 'msg.db');
+  const db = fixtureDb(dbPath);
+  for (const table of ['c2c_msg_table', 'group_msg_table']) {
+    db.exec(`CREATE TABLE ${table} ("40001" INTEGER PRIMARY KEY,"40027" INTEGER,"40003" INTEGER,"40005" INTEGER,"40050" INTEGER,"40020" TEXT,"40013" INTEGER,"40011" INTEGER,"40012" INTEGER,"40801" BLOB);
+    INSERT INTO ${table} VALUES
+    (1,7,2,202,110,'u_peer',0,2,1,NULL),
+    (2,7,1,201,100,'u_peer',0,2,1,NULL),
+    (3,7,3,203,120,'u_other',0,2,1,NULL),
+    (4,7,4,204,130,'u_peer',2,2,1,NULL),
+    (5,8,5,205,140,'u_peer',0,2,1,NULL),
+    (6,7,6,206,150,'u_peer',0,2,2,NULL)`);
+  }
+  const nt = createSqliteStub();
+  expect(await new C2cMsgDb(nt, { dbPath }).contactDeviceSamples(7n, 'u_peer')).toMatchObject([
+    { seq: '1', clientSeq: 201, time: 100 },
+    { seq: '2', clientSeq: 202, time: 110 },
+  ]);
+  expect(await new GroupMsgDb(nt, { dbPath }).contactDeviceSamples('7', 'u_peer')).toMatchObject([
+    { seq: '1', clientSeq: 0 },
+    { seq: '2', clientSeq: 0 },
+  ]);
+});

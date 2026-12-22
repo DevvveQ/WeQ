@@ -246,6 +246,7 @@ import { proxyNoticeIdentity } from '../../../shared/message_notifications';
 import { withMessageBubbles } from '../message_bubbles';
 import { withMessageDeviceSources } from '../message_device_sources';
 import { getClientBuildOverrideStore, toDeviceSourceWire } from '../../message_device_sources';
+import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
 import {
   inferOfflineClientCluster,
@@ -6437,6 +6438,36 @@ export const accountRouter = router({
       overrides: getClientBuildOverrideStore(appDataRoot).listOverrides(),
     };
   }),
+
+  contactDevices: procedure
+    .input(
+      exportAccountBindingInput.required().extend({
+        uid: z
+          .string()
+          .regex(/^u_[\w-]+$/)
+          .max(128),
+        groupCode: z
+          .string()
+          .regex(/^[1-9]\d{0,19}$/)
+          .optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const services = requireExpectedAccount(
+        input.expectedAccountUin,
+        input.expectedAccountConfigId,
+      );
+      const samples = await services.msgs.contactDeviceSamples(input.uid, input.groupCode);
+      const root = requirePlatform().appDataRoot();
+      return contactDevices(
+        samples,
+        services.deviceSources,
+        input.uid,
+        input.groupCode,
+        getQqClientBuildCatalogCached(root, true),
+        getClientBuildOverrideStore(root).listOverrides(),
+      );
+    }),
 
   /** 消息详情「设备来源」页签：合并实时来源索引、共享手动标注、构建目录匹配与本地 40801 端簇参考。 */
   deviceSourceDetails: procedure

@@ -574,3 +574,27 @@ describe('inferOfflineClientCluster（共享 @weq/codec 解析器）', () => {
     ).toBe('desktop');
   });
 });
+
+it('群来源按发送者隔离，补推保留归属，不把本人和无归属旧消息算给好友', () => {
+  const store = new MessageDeviceSourceStore(join(makeTempDir(), 'device.sqlite'));
+  const row = {
+    kind: 'group' as const,
+    conv: '70001',
+    msgSeq: '11',
+    fromAppId: 1001,
+    fromInstId: 537391628,
+    capturedAt: 100000,
+  };
+  expect(store.recentGroupSources('u_peer')).toEqual([]);
+  store.recordBatch([
+    row,
+    { ...row, senderUid: 'u_peer', msgSeq: '12' },
+    { ...row, senderUid: 'u_other', msgSeq: '13' },
+    { ...row, senderUid: 'u_peer', isSelf: true, msgSeq: '14' },
+  ]);
+  store.recordBatch([{ ...row, msgSeq: '12' }]);
+  expect(store.recentGroupSources('u_peer')).toMatchObject([
+    { conv: '70001', seq: '12', time: 100, source: { fromInstId: 537391628 } },
+  ]);
+  store.dispose();
+});

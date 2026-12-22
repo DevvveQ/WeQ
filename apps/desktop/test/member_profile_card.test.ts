@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const preferences = vi.hoisted(() => ({
+  devices: vi.fn(),
   friendClue: false,
   extraDetails: false,
   uid: false,
@@ -31,6 +32,7 @@ const preferences = vi.hoisted(() => ({
 vi.mock('@renderer/trpc/client', () => ({
   client: {
     account: {
+      contactDevices: { query: preferences.devices },
       getProfile: { query: async () => null },
       qqActions: {
         qzoneSpaceProfile: { query: async () => ({ name: '', description: '', personal: {} }) },
@@ -267,6 +269,34 @@ function layer(): HTMLElement {
 }
 
 describe('群成员资料卡浮层', () => {
+  it('展开客户端记录时才读取当前账号和所在群，展示样本和交替线索', async () => {
+    preferences.devices.mockResolvedValue({
+      entries: [
+        { kind: 'android', label: 'Android', count: 8, first: 1700000000, last: 1700000080 },
+      ],
+      hints: [{ platform: 'Android', labels: [], start: 1700000000, end: 1700000080 }],
+    });
+    await mountCard(vi.fn(), undefined, MEMBER, '70001');
+    expect(preferences.devices).not.toHaveBeenCalled();
+    const trigger = layer().querySelector<HTMLButtonElement>('.weq-profile-disclosure-trigger')!;
+    expect(trigger.textContent).toContain('使用过的客户端');
+    await act(async () => trigger.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(preferences.devices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uid: 'u_fixture',
+        groupCode: '70001',
+        expectedAccountConfigId: 'source',
+      }),
+      expect.anything(),
+    );
+    expect(layer().textContent).toContain('8 条消息');
+    expect(layer().textContent).toContain('两组消息序号交替递增');
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
   it('放大按钮进入同一联系人的完整资料页并先关闭名片', async () => {
     const close = vi.fn();
     await mountCard(close, undefined, { ...MEMBER, nick: '放大查看的联系人' });

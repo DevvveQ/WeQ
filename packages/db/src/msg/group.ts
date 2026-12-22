@@ -30,7 +30,7 @@ import {
   type RawInteractionRow,
   type RawSentSpeechRow,
 } from './group_interactions_agg';
-import { tallyClientClustersFromTable } from './device_tally';
+import { readContactDeviceSamples, tallyClientClustersFromTable } from './device_tally';
 import type {
   ClientClusterTally,
   DressTally,
@@ -169,6 +169,10 @@ export interface GroupMsgDbOptions {
 }
 
 export class GroupMsgDb {
+  contactDeviceSamples(partition: string, uid: string) {
+    return readContactDeviceSamples(this.qq, 'group', partition, uid);
+  }
+
   private readonly qq: QqDb;
   private readonly senderNameIndexPath?: () => string;
   private senderNameIndex?: GroupSenderNameIndex;

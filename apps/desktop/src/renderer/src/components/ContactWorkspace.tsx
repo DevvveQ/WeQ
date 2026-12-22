@@ -1,3 +1,4 @@
+import { ContactDevices } from './contactProfile/ContactDevices';
 import { useState, type ReactNode } from 'react';
 import { DEFAULT_CONTACT_CARD, type ContactCardContent } from '@weq/service/contact-card';
 import type { Contact } from '../im-template/template/types';
@@ -119,6 +120,7 @@ export function ContactWorkspace({
             'botDescription',
             'botFeatures',
           ])}
+          <ContactDevices person={contact} />
           <GroupSenderNameHistory person={contact} />
         </>
       );
