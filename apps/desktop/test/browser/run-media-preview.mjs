@@ -389,6 +389,42 @@ try {
         await page.getByRole('button', { name: '下一项媒体', exact: true }).isEnabled(),
         true,
       );
+      const arrowLayout = await page.evaluate(() => {
+        const vp = document.querySelector('.weq-preview-viewport').getBoundingClientRect();
+        const read = (sel) => {
+          const btn = document.querySelector(sel).getBoundingClientRect();
+          const svg = document.querySelector(`${sel} svg`).getBoundingClientRect();
+          return {
+            svgInBtnLeft: svg.left - btn.left,
+            svgInBtnRight: btn.right - svg.right,
+            svgInBtnTop: svg.top - btn.top,
+            svgInBtnBottom: btn.bottom - svg.bottom,
+            svgVpLeft: svg.left - vp.left,
+            svgVpRight: vp.right - svg.right,
+            svgCenterY: svg.top + svg.height / 2,
+            vpCenterY: vp.top + vp.height / 2,
+          };
+        };
+        return {
+          left: read('.weq-preview-side.is-left'),
+          right: read('.weq-preview-side.is-right'),
+        };
+      });
+      for (const side of [arrowLayout.left, arrowLayout.right]) {
+        assert.ok(
+          Math.abs(side.svgInBtnLeft - side.svgInBtnRight) < 0.5,
+          JSON.stringify(arrowLayout),
+        );
+        assert.ok(
+          Math.abs(side.svgInBtnTop - side.svgInBtnBottom) < 0.5,
+          JSON.stringify(arrowLayout),
+        );
+        assert.ok(Math.abs(side.svgCenterY - side.vpCenterY) < 0.5, JSON.stringify(arrowLayout));
+      }
+      assert.ok(
+        Math.abs(arrowLayout.left.svgVpLeft - arrowLayout.right.svgVpRight) < 0.5,
+        JSON.stringify(arrowLayout),
+      );
       const viewport = await page.locator('.weq-preview-viewport').boundingBox();
       await page.mouse.click(viewport.x + 5, viewport.y + 10);
       assert.equal(await page.getByRole('dialog').count(), 1);
