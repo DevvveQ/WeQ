@@ -7,10 +7,17 @@ import {
 import { POKE_PRESS_MS, pressProfileAvatar, profileAvatarAtClick } from './profilePokeMotion';
 import { topSurface } from './surfaceEscape';
 import { runForceClick } from './forceClick';
+import { deviceLandscape } from './responsiveLayout';
+import { isRemoteClient } from './remoteClient';
 
-const PROFILE_DOUBLE_CLICK_MS = 300;
+const MOUSE_DOUBLE_CLICK_MS = 300;
+const TOUCH_DOUBLE_CLICK_MS = 380;
+const DOUBLE_CLICK_TIMER_GRACE_MS = 120;
+const TOUCH_CLICK_MAX_LAG_MS = 1000;
+const TOUCH_CLICK_SKEW_MS = 16;
 const MOUSE_RADIUS = 4;
-const TOUCH_RADIUS = 16;
+const TOUCH_RADIUS = 24;
+const TOUCH_BOUNDS_SLOP = 6;
 
 export type ProfileShortcut = {
   landscape?: () => void;
@@ -24,18 +31,23 @@ const touchReleases = new WeakMap<
 >();
 
 export function trackProfileTouch(document: Document) {
-  const remember = (event: PointerEvent) => {
+  const rememberDown = (event: PointerEvent) => {
+    if (event.isTrusted && event.pointerType !== 'touch') touchReleases.delete(document);
+  };
+  const rememberUp = (event: PointerEvent) => {
     if (event.isTrusted && event.isPrimary && event.pointerType === 'touch')
       touchReleases.set(document, {
         clientX: event.clientX,
         clientY: event.clientY,
         timeStamp: event.timeStamp,
       });
-    else touchReleases.delete(document);
+    else if (event.isTrusted && event.pointerType !== 'touch') touchReleases.delete(document);
   };
-  document.addEventListener('pointerup', remember, { capture: true, passive: true });
+  document.addEventListener('pointerdown', rememberDown, { capture: true, passive: true });
+  document.addEventListener('pointerup', rememberUp, { capture: true, passive: true });
   return () => {
-    document.removeEventListener('pointerup', remember, true);
+    document.removeEventListener('pointerdown', rememberDown, true);
+    document.removeEventListener('pointerup', rememberUp, true);
     touchReleases.delete(document);
     pendingClicks.get(document)?.();
   };
@@ -52,14 +64,19 @@ function plainPrimaryClick(event: MouseEvent) {
   );
 }
 
+function isLandscape(view: Window) {
+  // Remote 竖屏弹起软键盘时视口会变矮，用设备方向判断避免误切到横屏会话跳转。
+  return isRemoteClient() ? deviceLandscape() : view.matchMedia('(orientation: landscape)').matches;
+}
+
 function clickPointer(event: MouseEvent, document: Document, view: Window) {
-  // WebKit can synthesize a click with pointerType="mouse" for a finger tap.
+  // WebKit/旧版 WebView 会把触屏合成的 click 标为 mouse 或空串；用触控半径容忍轻触位移与渲染卡顿。
   const touch = touchReleases.get(document);
   if (
     touch &&
-    event.timeStamp >= touch.timeStamp &&
-    event.timeStamp - touch.timeStamp <= PROFILE_DOUBLE_CLICK_MS &&
-    Math.hypot(event.clientX - touch.clientX, event.clientY - touch.clientY) <= MOUSE_RADIUS
+    event.timeStamp >= touch.timeStamp - TOUCH_CLICK_SKEW_MS &&
+    event.timeStamp - touch.timeStamp <= TOUCH_CLICK_MAX_LAG_MS &&
+    Math.hypot(event.clientX - touch.clientX, event.clientY - touch.clientY) <= TOUCH_RADIUS
   )
     return 'touch';
   if ('pointerType' in event && event.pointerType) return event.pointerType;
@@ -75,11 +92,8 @@ export function activateProfile(
   const click = 'key' in event ? undefined : event;
   if (
     runForceClick(event.nativeEvent, 'profile', () => {
-      if (
-        !shortcut?.landscape ||
-        !document.defaultView?.matchMedia('(orientation: landscape)').matches
-      )
-        return false;
+      const view = document.defaultView;
+      if (!shortcut?.landscape || !view || !isLandscape(view)) return false;
       pendingClicks.get(document)?.();
       const current = topSurface(document, false);
       if (current && ownsProfileCard(current, event.currentTarget, click?.nativeEvent))
@@ -97,10 +111,11 @@ export function activateProfile(
   const closesCard = previous && ownsProfileCard(previous, event.currentTarget, click?.nativeEvent);
   if (view && click && click.detail > 0 && plainPrimaryClick(click.nativeEvent)) {
     const pointer = clickPointer(click.nativeEvent, document, view);
-    const landscape = view.matchMedia('(orientation: landscape)').matches;
+    const landscape = isLandscape(view);
     const action = landscape ? shortcut?.landscape : shortcut?.portrait;
     // 次数由 WeQ 自己的时间窗决定，鼠标 click.detail 仍可能包含更早的点击。
     if ((action || closesCard) && (pointer === 'touch' || pointer === 'mouse')) {
+      const windowMs = pointer === 'touch' ? TOUCH_DOUBLE_CLICK_MS : MOUSE_DOUBLE_CLICK_MS;
       const newCard = () => {
         const current = topSurface(document, false);
         return current !== previous ? current : undefined;
@@ -112,6 +127,7 @@ export function activateProfile(
         document,
         click,
         pointer,
+        windowMs,
         () => {
           const current = action && !closesCard ? newCard() : undefined;
           if (current) dismissProfileCard(current);
@@ -124,7 +140,7 @@ export function activateProfile(
               const finishAvatar = pressProfileAvatar(avatar, reducedMotion);
               const current = !reducedMotion && !closesCard ? newCard() : undefined;
               const fade = current
-                ? previewProfileCardDismissal(current, POKE_PRESS_MS, PROFILE_DOUBLE_CLICK_MS)
+                ? previewProfileCardDismissal(current, POKE_PRESS_MS, windowMs)
                 : undefined;
               return (confirmed) => {
                 if (!confirmed) fade?.cancel();
@@ -145,6 +161,7 @@ function captureSecondClick(
   document: Document,
   first: ReactMouseEvent,
   pointer: 'mouse' | 'touch',
+  windowMs: number,
   action: () => void,
   onPress?: () => ((confirmed: boolean) => void) | undefined,
 ) {
@@ -155,13 +172,14 @@ function captureSecondClick(
   const nearFirst = ({ clientX, clientY }: MouseEvent) =>
     Math.hypot(clientX - x, clientY - y) <= radius &&
     (!bounds ||
-      (clientX >= bounds.left &&
-        clientX <= bounds.right &&
-        clientY >= bounds.top &&
-        clientY <= bounds.bottom));
+      (clientX >= bounds.left - TOUCH_BOUNDS_SLOP &&
+        clientX <= bounds.right + TOUCH_BOUNDS_SLOP &&
+        clientY >= bounds.top - TOUCH_BOUNDS_SLOP &&
+        clientY <= bounds.bottom + TOUCH_BOUNDS_SLOP));
   const listeners = new AbortController();
   const capture = { capture: true, signal: listeners.signal };
-  let timer = view.setTimeout(cancel, PROFILE_DOUBLE_CLICK_MS);
+  // 定时器仅作兜底回收，多留余量避免首击挂载名片卡顿导致窗内事件被提前取消。
+  let timer = view.setTimeout(cancel, windowMs + DOUBLE_CLICK_TIMER_GRACE_MS);
   let pressed: PointerEvent | undefined;
   let finishPress: ((confirmed: boolean) => void) | undefined;
   // 两击之间的偏移与第二击自身的拖动分别判断，避免轻微抖动叠加后被误取消。
@@ -185,7 +203,7 @@ function captureSecondClick(
     (event) => {
       if (
         pressed ||
-        event.timeStamp - first.timeStamp > PROFILE_DOUBLE_CLICK_MS ||
+        event.timeStamp - first.timeStamp > windowMs ||
         !event.isPrimary ||
         event.pointerType !== pointer ||
         !plainPrimaryClick(event) ||
@@ -196,7 +214,7 @@ function captureSecondClick(
       }
       pressed = event;
       view.clearTimeout(timer);
-      timer = view.setTimeout(cancel, PROFILE_DOUBLE_CLICK_MS);
+      timer = view.setTimeout(cancel, windowMs + DOUBLE_CLICK_TIMER_GRACE_MS);
       finishPress = onPress?.();
       // 早于浮层的外部按下处理，保留这次手势的原生 click。
       event.stopImmediatePropagation();
@@ -208,7 +226,7 @@ function captureSecondClick(
     (event) => {
       if (
         !pressed ||
-        event.timeStamp - pressed.timeStamp > PROFILE_DOUBLE_CLICK_MS ||
+        event.timeStamp - pressed.timeStamp > windowMs ||
         event.detail === 0 ||
         !plainPrimaryClick(event) ||
         clickPointer(event, document, view) !== pointer ||
@@ -228,11 +246,17 @@ function captureSecondClick(
   view.addEventListener(
     'pointermove',
     (event) => {
-      if (pressed && !nearPress(event)) cancel();
+      if (pressed && event.pointerId === pressed.pointerId && !nearPress(event)) cancel();
     },
     capture,
   );
-  view.addEventListener('pointercancel', cancel, capture);
+  view.addEventListener(
+    'pointercancel',
+    (event) => {
+      if (pressed ? event.pointerId === pressed.pointerId : event.isPrimary) cancel();
+    },
+    capture,
+  );
   view.addEventListener('contextmenu', cancel, capture);
   view.addEventListener('keydown', cancel, capture);
   view.addEventListener('wheel', cancel, capture);
