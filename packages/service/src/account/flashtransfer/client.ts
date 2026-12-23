@@ -11,7 +11,7 @@ import { networkFetch } from '@weq/network';
  * pagination_info 分页（OpenList 只拉第一页 70 条，这里补全到 isEnd）。
  */
 import { getLogger, logErrorContext } from '../../common/logger';
-import type { FlashListFile } from './types';
+import type { FlashListFile, FlashUploader } from './types';
 
 const BASE_URL = 'https://qfile.qq.com';
 /** 匿名 QQ UIN（OpenList 同款）。 */
@@ -46,11 +46,24 @@ interface RawFileEntry {
   };
 }
 
+interface RawUploader {
+  uploader_id?: string;
+  nickname?: string;
+  avatar_url?: string;
+  is_self?: boolean;
+  is_creator?: boolean;
+}
+
+interface RawUploaderInfo {
+  uploaders?: RawUploader[];
+}
+
 interface RawFileList {
   pagination_info?: string;
   parent_id?: string;
   is_end?: boolean;
   depth?: number;
+  uploader_info?: RawUploaderInfo;
   file_list?: RawFileEntry[];
 }
 
@@ -125,6 +138,20 @@ function mapFile(raw: RawFileEntry): FlashListFile {
     status: physical.status ?? 0,
     fileSha1: raw.file_sha1,
   };
+}
+
+function mapUploaders(raw: RawUploaderInfo | undefined): FlashUploader[] {
+  return (raw?.uploaders ?? []).flatMap((uploader) => {
+    const id = uploader.uploader_id ?? '';
+    if (!id) return [];
+    return [
+      {
+        id,
+        nickname: uploader.nickname || id,
+        avatarUrl: uploader.avatar_url ?? '',
+      },
+    ];
+  });
 }
 
 function assertOk(body: { retcode?: number; message?: string }, what: string): void {
@@ -217,28 +244,39 @@ export class FlashTransferClient {
     return item;
   }
 
-  /** 拉取普通目录的完整文件列表（自动翻页到 isEnd）。 */
-  async listFiles(filesetId: string, parentId: string): Promise<FlashListFile[]> {
-    const out: FlashListFile[] = [];
+  /** 拉取普通目录的完整文件列表及上传人资料（自动翻页到 isEnd）。 */
+  async listDirectory(
+    filesetId: string,
+    parentId: string,
+  ): Promise<{ files: FlashListFile[]; uploaders: FlashUploader[] }> {
+    const files: FlashListFile[] = [];
+    let uploaders: FlashUploader[] = [];
     let pagination: string | null = null;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const list = await this.filePage(filesetId, parentId, PAGE_SIZE, pagination);
       if (!list) break;
-      out.push(...(list.file_list ?? []).map(mapFile));
+      if (!uploaders.length) uploaders = mapUploaders(list.uploader_info);
+      files.push(...(list.file_list ?? []).map(mapFile));
       if (list.is_end || !list.pagination_info) break;
       pagination = list.pagination_info;
     }
-    return out;
+    return { files, uploaders };
   }
 
-  /** 拉取压缩包内部目录的完整文件列表（自动翻页到 isEnd）。 */
-  async listCompressedFiles(
+  /** 拉取普通目录的完整文件列表（自动翻页到 isEnd）。 */
+  async listFiles(filesetId: string, parentId: string): Promise<FlashListFile[]> {
+    return (await this.listDirectory(filesetId, parentId)).files;
+  }
+
+  /** 拉取压缩包内部目录的完整文件列表及上传人资料（自动翻页到 isEnd）。 */
+  async listCompressedDirectory(
     filesetId: string,
     cliFileId: string,
     parentId: string,
-  ): Promise<FlashListFile[]> {
-    const out: FlashListFile[] = [];
+  ): Promise<{ files: FlashListFile[]; uploaders: FlashUploader[] }> {
+    const files: FlashListFile[] = [];
+    let uploaders: FlashUploader[] = [];
     let pagination: string | null = null;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -263,11 +301,21 @@ export class FlashTransferClient {
       assertOk(resp, 'GetCompressedFileFolder');
       const list = resp.data?.file_lists?.[0];
       if (!list) break;
-      out.push(...(list.file_list ?? []).map(mapFile));
+      if (!uploaders.length) uploaders = mapUploaders(list.uploader_info);
+      files.push(...(list.file_list ?? []).map(mapFile));
       if (list.is_end || !list.pagination_info) break;
       pagination = list.pagination_info;
     }
-    return out;
+    return { files, uploaders };
+  }
+
+  /** 拉取压缩包内部目录的完整文件列表（自动翻页到 isEnd）。 */
+  async listCompressedFiles(
+    filesetId: string,
+    cliFileId: string,
+    parentId: string,
+  ): Promise<FlashListFile[]> {
+    return (await this.listCompressedDirectory(filesetId, cliFileId, parentId)).files;
   }
 
   /** 按 physicalId 换下载直链（batchId 与 fileUuid 都用 physicalId，OpenList 同款）。 */

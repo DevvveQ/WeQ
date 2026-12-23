@@ -107,7 +107,6 @@ import { disposeUdpCaptures } from './ipc/routers/udp_capture';
 import { registerAnalyticsExportIpc } from './analytics_export';
 import { registerChannelIpc } from './channel';
 import { registerQzoneIpc } from './qzone';
-import { registerFlashShareIpc } from './flash_share';
 import { getMainWindow, setMainWindow } from './main_window';
 import { windowControlsStyle, type WindowControlsStyle } from '../shared/window_controls';
 import { installWindowChrome, publishWindowChrome, registerWindowChromeIpc } from './window_chrome';
@@ -1496,7 +1495,6 @@ async function startDesktop(): Promise<void> {
   registerAnalyticsExportIpc();
   registerChannelIpc();
   registerQzoneIpc();
-  registerFlashShareIpc();
   registerWeqAssistantIpc();
   registerAttachHintIpc();
   registerElevationIpc();

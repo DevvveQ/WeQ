@@ -25,7 +25,6 @@ const samples = [
   ['weq-forward-preview-foot', 'top', '转发预览'],
   ['weq-ark-footer', 'top', '分享卡片'],
   ['weq-dynamic-footer', 'top', '动态卡片'],
-  ['weq-flash-share-head', 'bottom', '闪传标题'],
   ['weq-forward-header', 'bottom', '聊天记录标题'],
   ['weq-cache-panel-head', 'bottom', '数据库浏览'],
   ['weq-cache-data-bar', 'bottom', '数据工具栏'],

@@ -33,15 +33,18 @@ const fixture = vi.hoisted(() => ({
   })),
   background: vi.fn(async (_input: unknown) => true),
   pause: vi.fn(async (_input: unknown) => true),
+  shareLink: vi.fn(
+    async (_input: unknown): Promise<{ ok: true; shareUrl: string }> => ({
+      ok: true,
+      shareUrl: 'https://qfile.qq.com/q/fixture',
+    }),
+  ),
   toast: vi.fn(),
 }));
 vi.mock('../src/renderer/src/lib/taskDownload', () => ({ downloadTaskFile: fixture.cached }));
 vi.mock('../src/renderer/src/lib/remoteDirect', () => ({ tryRemoteDirect: fixture.direct }));
 vi.mock('../src/renderer/src/components/Dialog', () => ({
   Modal: ({ children }: { children: ReactNode }) => children,
-}));
-vi.mock('../src/renderer/src/components/FlashShareDialog', () => ({
-  FlashShareDialog: () => null,
 }));
 vi.mock('../src/renderer/src/components/Toast', () => ({
   useToastApi: () => ({ push: fixture.toast }),
@@ -51,7 +54,11 @@ vi.mock('../src/renderer/src/components/Toast.shared', () => ({
   useToastApi: () => ({ push: fixture.toast }),
   useToast: () => fixture.toast,
 }));
-vi.mock('../src/renderer/src/lib/resourceUrl', () => ({ fileIconUrl: (name: string) => name }));
+vi.mock('../src/renderer/src/lib/resourceUrl', () => ({
+  fileIconUrl: (name: string) => name,
+  mediaUrl: (kind: string, params: Record<string, string>) =>
+    `/${kind}?${new URLSearchParams(params).toString()}`,
+}));
 vi.mock('../src/renderer/src/trpc/client', () => ({
   client: {
     account: {
@@ -62,6 +69,7 @@ vi.mock('../src/renderer/src/trpc/client', () => ({
       flashListFiles: { query: fixture.directory },
       flashPrepareDownload: { mutate: fixture.prepare },
       flashStartDownloads: { mutate: fixture.start },
+      getFlashShareLink: { mutate: fixture.shareLink },
     },
   },
 }));
@@ -227,6 +235,73 @@ it('过滤已删除的历史条目，不计入列表和全选', async () => {
     expect(host.textContent).toContain('1 项');
     act(() => host.querySelector<HTMLInputElement>('.weq-ft-select-all input')!.click());
     expect(host.textContent).toContain('已选 1 项');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('显示上传人头像并在悬停标题中给出昵称', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.directory.mockResolvedValueOnce({
+    files: [
+      {
+        name: '保留.txt',
+        fileId: 'keep',
+        physicalId: 'physical-keep',
+        status: 2,
+        fileSize: 100,
+        isDir: false,
+      },
+    ],
+    uploaders: [
+      {
+        id: 'uploader-1',
+        nickname: '蔗蓝',
+        avatarUrl: 'https://thirdqq.qlogo.cn/g?b=sdk&s=100&nk=10001',
+      },
+    ],
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(FlashTransferViewer, { filesetId: 'fixture', title: '合成资料', onClose: vi.fn() }),
+      ),
+    );
+    const avatar = host.querySelector('.weq-ft-uploader');
+    expect(avatar?.getAttribute('title')).toBe('蔗蓝');
+    expect(avatar?.querySelector('img')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('分享按钮复制分享链接并提示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  fixture.shareLink.mockResolvedValueOnce({
+    ok: true,
+    shareUrl: 'https://qfile.qq.com/q/share-fixture',
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        h(FlashTransferViewer, { filesetId: 'fixture', title: '合成资料', onClose: vi.fn() }),
+      ),
+    );
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="复制分享链接"]')!.click(),
+    );
+    expect(writeText).toHaveBeenCalledWith('https://qfile.qq.com/q/share-fixture');
+    expect(fixture.toast).toHaveBeenCalledWith({
+      tone: 'success',
+      message: '已复制分享链接',
+      detail: 'https://qfile.qq.com/q/share-fixture',
+    });
   } finally {
     act(() => root.unmount());
   }

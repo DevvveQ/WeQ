@@ -1194,6 +1194,7 @@ export {
 export type {
   FlashListFile,
   FlashListResult,
+  FlashUploader,
   FlashSelection,
   FlashDownloadFile,
   FlashDownloadTask,

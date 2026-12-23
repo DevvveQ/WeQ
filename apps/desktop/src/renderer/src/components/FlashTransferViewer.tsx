@@ -24,6 +24,8 @@ import {
 import { usePageDataCache } from './PageSnapshots.shared';
 import { PageDataCache } from '../lib/pageDataCache';
 import { useSearchTargetFocus } from '../hooks/useSearchTargetFocus';
+import { cachedAvatarUrl } from '../lib/avatarCache';
+import { copyTextToClipboard } from '../im-template/template/clipboard';
 import {
   ArrowLeft,
   ChevronRight,
@@ -40,7 +42,6 @@ import {
 import { Modal } from './Dialog';
 import { useMultiSelection } from '../hooks/useMultiSelection';
 import { pruneNestedSelection } from '../lib/fileSelection';
-import { FlashShareDialog } from './FlashShareDialog';
 import { client } from '../trpc/client';
 import { fileIconUrl } from '../lib/resourceUrl';
 import { useToast } from './Toast.shared';
@@ -178,6 +179,7 @@ const activeDownload = (batch: DownloadBatch) =>
   batch.status === 'pending' || batch.status === 'resolving' || batch.status === 'downloading';
 
 type FlashDirectory = Awaited<ReturnType<typeof client.account.flashListFiles.query>>;
+type FlashUploader = NonNullable<FlashDirectory['uploaders']>[number];
 
 function flashDirectoryKey(filesetId: string, parentId: string, zipFileId: string): string {
   return JSON.stringify(['flash-directory', filesetId, parentId, zipFileId]);
@@ -245,6 +247,7 @@ export function FlashTransferViewer({
   const [initialDirectory] = useState(() =>
     pageCache.read<FlashDirectory>(flashDirectoryKey(filesetId, parentId, zipFileId)),
   );
+  const [uploaders, setUploaders] = useState<FlashUploader[]>(initialDirectory?.uploaders ?? []);
   const [entries, setEntries] = useState(() =>
     initialDirectory ? flashDirectoryEntries(initialDirectory, crumbs, filesetId, zipFileId) : [],
   );
@@ -252,7 +255,6 @@ export function FlashTransferViewer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Map<string, FlashEntry>>(new Map());
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [binding, setBinding] = useState<DownloadBinding | null>(null);
@@ -402,11 +404,13 @@ export function FlashTransferViewer({
       const request = ++listRequest.current;
       const key = flashDirectoryKey(filesetId, parentId, zipFileId);
       const cached = pageCache.read<FlashDirectory>(key);
+      if (cached?.uploaders?.length) setUploaders(cached.uploaders);
       setEntries(cached ? flashDirectoryEntries(cached, pathCrumbs, filesetId, zipFileId) : []);
       setHasDirectory(cached !== undefined);
       try {
         const res = await client.account.flashListFiles.query({ filesetId, parentId, zipFileId });
         if (listRequest.current !== request) return;
+        if (res.uploaders?.length) setUploaders(res.uploaders);
         const list = flashDirectoryEntries(res, pathCrumbs, filesetId, zipFileId);
         pageCache.write(key, res);
         setHasDirectory(true);
@@ -548,7 +552,11 @@ export function FlashTransferViewer({
         });
         return;
       }
-      setShareUrl(res.shareUrl);
+      if (await copyTextToClipboard(res.shareUrl)) {
+        pushToast({ tone: 'success', message: '已复制分享链接', detail: res.shareUrl });
+      } else {
+        pushToast({ tone: 'error', message: '复制分享链接失败', detail: res.shareUrl });
+      }
     } catch (e) {
       pushToast({
         tone: 'error',
@@ -653,395 +661,398 @@ export function FlashTransferViewer({
 
   const Surface = embedded ? EmbeddedTransfer : Modal;
   return (
-    <>
-      <Surface presentation="floating" onClose={() => void close()} width={520} title="闪传文件">
-        <div
-          className="weq-ft"
-          {...multi.rootProps}
-          ref={(element) => {
-            searchRoot.current = element;
-            multi.rootProps.ref(element);
-          }}
-        >
-          <header className="weq-ft-head" data-window-drag-handle>
-            <span className="weq-ft-title" title={crumbs[0]?.name}>
-              {crumbs[0]?.name || 'QQ闪传'}
-            </span>
-            <div className="weq-ft-actions">
-              <button
-                type="button"
-                className="weq-ft-btn"
-                onClick={() => void handleShare()}
-                disabled={sharing}
-                title="分享"
-                aria-label="分享"
-              >
-                {sharing ? (
-                  <Loader2 size={15} strokeWidth={1.9} className="weq-spin" aria-hidden />
-                ) : (
-                  <Share2 size={15} strokeWidth={1.9} aria-hidden />
-                )}
-              </button>
-              <button
-                type="button"
-                className="weq-ft-close"
-                onClick={() => void close()}
-                aria-label="关闭"
-                title="关闭"
-              >
-                <X size={16} strokeWidth={1.9} aria-hidden />
-              </button>
+    <Surface presentation="floating" onClose={() => void close()} width={520} title="闪传文件">
+      <div
+        className="weq-ft"
+        {...multi.rootProps}
+        ref={(element) => {
+          searchRoot.current = element;
+          multi.rootProps.ref(element);
+        }}
+      >
+        <header className="weq-ft-head" data-window-drag-handle>
+          <span className="weq-ft-title" title={crumbs[0]?.name}>
+            {crumbs[0]?.name || 'QQ闪传'}
+          </span>
+          {uploaders.length > 0 ? (
+            <div className="weq-ft-uploaders" aria-label="上传人">
+              {uploaders.map((uploader) => {
+                const avatar = cachedAvatarUrl(uploader.avatarUrl);
+                return (
+                  <span
+                    key={uploader.id}
+                    className="weq-ft-uploader"
+                    title={uploader.nickname}
+                    aria-label={uploader.nickname}
+                  >
+                    {avatar ? (
+                      <img src={avatar} alt="" draggable={false} />
+                    ) : (
+                      uploader.nickname.slice(0, 1)
+                    )}
+                  </span>
+                );
+              })}
             </div>
-          </header>
-
-          <nav className="weq-ft-crumbs">
+          ) : null}
+          <div className="weq-ft-actions">
+            <button
+              type="button"
+              className="weq-ft-btn"
+              onClick={() => void handleShare()}
+              disabled={sharing}
+              title="复制分享链接"
+              aria-label="复制分享链接"
+            >
+              {sharing ? (
+                <Loader2 size={15} strokeWidth={1.9} className="weq-spin" aria-hidden />
+              ) : (
+                <Share2 size={15} strokeWidth={1.9} aria-hidden />
+              )}
+            </button>
             <button
               type="button"
               className="weq-ft-close"
-              disabled={crumbs.length < 2 || loading}
-              onClick={() => navTo(crumbs.length - 2)}
-              title="返回上一级"
-              aria-label="返回上一级"
+              onClick={() => void close()}
+              aria-label="关闭"
+              title="关闭"
             >
-              <ArrowLeft size={16} aria-hidden />
+              <X size={16} strokeWidth={1.9} aria-hidden />
             </button>
-            {crumbs.map((crumb, i) => (
-              <span key={`${crumb.zipFileId}::${crumb.id}::${crumb.name}`} className="weq-ft-crumb">
-                {i > 0 ? (
-                  <ChevronRight
-                    size={12}
-                    strokeWidth={2}
-                    className="weq-ft-crumb-sep"
-                    aria-hidden
-                  />
-                ) : null}
-                <button
-                  type="button"
-                  className={i === crumbs.length - 1 ? 'weq-ft-crumb-current' : 'weq-ft-crumb-link'}
-                  onClick={() => navTo(i)}
-                  disabled={i === crumbs.length - 1}
-                >
-                  {crumb.name}
-                </button>
-              </span>
-            ))}
-          </nav>
-
-          <div className="weq-ft-toolbar">
-            <label className="weq-ft-select-all">
-              <input
-                type="checkbox"
-                checked={allChecked}
-                disabled={starting || allReadyCount === 0}
-                onChange={(e) => toggleAll(e.target.checked)}
-              />
-              <span>全选</span>
-            </label>
-            <span className="weq-ft-count">
-              {loading && !hasDirectory ? (
-                '读取中'
-              ) : (
-                <NumericText>{`${entries.length} 项`}</NumericText>
-              )}
-            </span>
-            {current.zipFileId ? (
-              <span className="weq-ft-toolbar-hint">正在浏览压缩包内容</span>
-            ) : null}
-            {upload?.phase === 'failed' ? (
-              <span role="status">文件上传失败</span>
-            ) : upload ? (
-              <TransferRing progress={upload} label="闪传文件上传进度" size={18} />
-            ) : null}
           </div>
+        </header>
 
-          <div className="weq-ft-body">
-            {batches.length > 0 && (
-              <section className="weq-ft-batches" aria-label="本分享的下载">
-                {batches.map((batch) => {
-                  const running = activeDownload(batch);
-                  const policyPaused =
-                    batch.pausedByPolicy &&
-                    batch.files.every(
-                      (file) =>
-                        file.pausedByPolicy ||
-                        ['done', 'failed', 'cancelled'].includes(file.status),
-                    );
-                  const label = policyPaused
-                    ? '省流量模式已暂停'
-                    : batch.paused
-                      ? '已暂停'
-                      : downloadLabel[batch.status];
-                  const value =
-                    batch.fileSize > 0 ? (batch.downloadedBytes / batch.fileSize) * 100 : undefined;
-                  const disabled = busyBatch !== null;
-                  return (
-                    <section
-                      className="weq-ft-batch"
-                      key={batch.id}
-                      aria-label={`下载 ${batch.files[0]?.relativePath ?? ''}`}
-                    >
-                      <AnimatedDetails>
-                        <summary>
-                          <span>
-                            {batch.files[0]?.relativePath}
-                            {batch.files.length > 1 ? (
-                              <NumericText>{` 等 ${batch.files.length} 个文件`}</NumericText>
-                            ) : null}
-                          </span>
-                          <span>{batch.foreground ? label : `${label} · 后台`}</span>
-                        </summary>
-                        <ul>
-                          {batch.files.map((file) => (
-                            <li key={file.id}>
-                              {file.relativePath} ·{' '}
-                              {file.pausedByPolicy
-                                ? '省流量模式已暂停'
-                                : downloadLabel[file.status]}
-                              {IS_WEB && file.status === 'done' && batch.files.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="weq-set-btn"
-                                  disabled={disabled}
-                                  aria-label={`下载 ${file.relativePath} 到此设备`}
-                                  onClick={() => void control(batch, 'download', file.id)}
-                                >
-                                  <Download size={14} aria-hidden />
-                                </button>
-                              )}
-                              {file.status === 'downloading' && (
-                                <NumericText>{` · ${formatSize(file.downloadedBytes)} / ${formatSize(file.fileSize)}`}</NumericText>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                        {batch.error && <p className="weq-ft-batch-error">{batch.error}</p>}
-                      </AnimatedDetails>
-                      {running && <TaskProgressBar value={value} label="本批次下载进度" />}
-                      <div ref={observeCompactToolbar} className="weq-ft-batch-actions">
-                        {running && (
-                          <>
-                            <button
-                              title="暂停"
-                              type="button"
-                              className="weq-set-btn"
-                              disabled={disabled}
-                              onClick={() => void control(batch, 'pause')}
-                            >
-                              <Pause size={14} aria-hidden />
-                              <ToolbarLabel>暂停</ToolbarLabel>
-                            </button>
-                            <button
-                              title="停止"
-                              type="button"
-                              className="weq-set-btn"
-                              disabled={disabled}
-                              onClick={() => void control(batch, 'cancel')}
-                            >
-                              <Square size={14} aria-hidden />
-                              <ToolbarLabel>停止</ToolbarLabel>
-                            </button>
-                          </>
-                        )}
-                        {batch.foreground && (running || batch.paused) && (
-                          <button
-                            title="后台进行"
-                            type="button"
-                            className="weq-set-btn"
-                            disabled={disabled}
-                            onClick={() => void control(batch, 'background')}
-                          >
-                            <ListTodo size={14} aria-hidden />
-                            <ToolbarLabel>后台进行</ToolbarLabel>
-                          </button>
-                        )}
-                        {batch.canRetry && (
-                          <button
-                            title={
-                              batch.pausedByPolicy
-                                ? '本次继续'
-                                : batch.paused
-                                  ? '继续'
-                                  : '重试未完成文件'
-                            }
-                            type="button"
-                            className="weq-set-btn"
-                            disabled={disabled}
-                            onClick={() => void control(batch, 'retry')}
-                          >
-                            <RefreshCw size={14} aria-hidden />
-                            <ToolbarLabel>
-                              {batch.pausedByPolicy
-                                ? '本次继续'
-                                : batch.paused
-                                  ? '继续'
-                                  : '重试未完成文件'}
-                            </ToolbarLabel>
-                          </button>
-                        )}
-                        {IS_WEB && batch.files.some((file) => file.status === 'done') && (
-                          <button
-                            title={batch.files.length === 1 ? '下载到此设备' : '下载已完成文件'}
-                            type="button"
-                            className="weq-set-btn"
-                            disabled={disabled}
-                            onClick={() => void control(batch, 'download')}
-                          >
-                            <Download size={14} aria-hidden />
-                            <ToolbarLabel>
-                              {batch.files.length === 1 ? '下载到此设备' : '下载已完成文件'}
-                            </ToolbarLabel>
-                          </button>
-                        )}
-                        {!IS_WEB && batch.files.some((file) => file.status === 'done') && (
-                          <button
-                            title={batch.files.length === 1 ? '打开文件' : '打开下载目录'}
-                            type="button"
-                            className="weq-set-btn"
-                            disabled={disabled}
-                            onClick={() => void control(batch, 'open')}
-                          >
-                            <FolderOpen size={14} aria-hidden />
-                            <ToolbarLabel>
-                              {batch.files.length === 1 ? '打开文件' : '打开下载目录'}
-                            </ToolbarLabel>
-                          </button>
-                        )}
-                      </div>
-                    </section>
-                  );
-                })}
-              </section>
-            )}
-            {error ? (
-              <div className="weq-ft-error">
-                <p>加载失败：{error}</p>
-                <button
-                  type="button"
-                  className="weq-ft-btn"
-                  onClick={() => void fetchList(crumbs, current.id, current.zipFileId)}
-                >
-                  <RefreshCw size={14} aria-hidden />
-                  重试
-                </button>
-              </div>
-            ) : null}
+        <nav className="weq-ft-crumbs">
+          <button
+            type="button"
+            className="weq-ft-close"
+            disabled={crumbs.length < 2 || loading}
+            onClick={() => navTo(crumbs.length - 2)}
+            title="返回上一级"
+            aria-label="返回上一级"
+          >
+            <ArrowLeft size={16} aria-hidden />
+          </button>
+          {crumbs.map((crumb, i) => (
+            <span key={`${crumb.zipFileId}::${crumb.id}::${crumb.name}`} className="weq-ft-crumb">
+              {i > 0 ? (
+                <ChevronRight size={12} strokeWidth={2} className="weq-ft-crumb-sep" aria-hidden />
+              ) : null}
+              <button
+                type="button"
+                className={i === crumbs.length - 1 ? 'weq-ft-crumb-current' : 'weq-ft-crumb-link'}
+                onClick={() => navTo(i)}
+                disabled={i === crumbs.length - 1}
+              >
+                {crumb.name}
+              </button>
+            </span>
+          ))}
+        </nav>
+
+        <div className="weq-ft-toolbar">
+          <label className="weq-ft-select-all">
+            <input
+              type="checkbox"
+              checked={allChecked}
+              disabled={starting || allReadyCount === 0}
+              onChange={(e) => toggleAll(e.target.checked)}
+            />
+            <span>全选</span>
+          </label>
+          <span className="weq-ft-count">
             {loading && !hasDirectory ? (
-              <div className="weq-ft-loading" role="status" aria-label="正在读取文件">
-                <Loader2 size={22} strokeWidth={1.9} className="weq-spin" aria-hidden />
-              </div>
-            ) : !hasDirectory ? null : entries.length === 0 ? (
-              <div className="weq-ft-empty">
-                <FolderOpen size={34} strokeWidth={1.5} aria-hidden />
-                <p>这里没有文件</p>
-              </div>
+              '读取中'
             ) : (
-              <div className="weq-ft-grid">
-                {entries.map((file) => {
-                  const ready = isReady(file);
-                  const key = selectKey(file);
-                  const checked = selected.has(key) || isAncestorSelected(file.path);
-                  const icon = file.isDir
-                    ? 'folder.png'
-                    : file.name && ZIP_RE.test(file.name)
-                      ? 'rar.png'
-                      : fileExtIcon(file.name);
-                  return (
-                    <div
-                      key={key}
-                      data-flash-file-id={file.fileId}
-                      role="button"
-                      {...multi.itemProps(key, !ready && !file.isDir)}
-                      className={`weq-ft-card${!ready && !file.isDir ? ' weq-ft-card-muted' : ''}${checked ? ' weq-ft-card-checked' : ''}`}
-                      onClick={() => handleRowClick(file)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && e.target === e.currentTarget) {
-                          e.preventDefault();
-                          handleRowClick(file);
-                        }
-                      }}
-                    >
-                      <img
-                        className="weq-ft-card-icon"
-                        src={fileIconUrl(icon)}
-                        alt=""
-                        draggable={false}
-                      />
-                      <div className="weq-ft-card-main">
-                        <span className="weq-ft-card-name" title={file.name}>
-                          {file.name}
+              <NumericText>{`${entries.length} 项`}</NumericText>
+            )}
+          </span>
+          {current.zipFileId ? (
+            <span className="weq-ft-toolbar-hint">正在浏览压缩包内容</span>
+          ) : null}
+          {upload?.phase === 'failed' ? (
+            <span role="status">文件上传失败</span>
+          ) : upload ? (
+            <TransferRing progress={upload} label="闪传文件上传进度" size={18} />
+          ) : null}
+        </div>
+
+        <div className="weq-ft-body">
+          {batches.length > 0 && (
+            <section className="weq-ft-batches" aria-label="本分享的下载">
+              {batches.map((batch) => {
+                const running = activeDownload(batch);
+                const policyPaused =
+                  batch.pausedByPolicy &&
+                  batch.files.every(
+                    (file) =>
+                      file.pausedByPolicy || ['done', 'failed', 'cancelled'].includes(file.status),
+                  );
+                const label = policyPaused
+                  ? '省流量模式已暂停'
+                  : batch.paused
+                    ? '已暂停'
+                    : downloadLabel[batch.status];
+                const value =
+                  batch.fileSize > 0 ? (batch.downloadedBytes / batch.fileSize) * 100 : undefined;
+                const disabled = busyBatch !== null;
+                return (
+                  <section
+                    className="weq-ft-batch"
+                    key={batch.id}
+                    aria-label={`下载 ${batch.files[0]?.relativePath ?? ''}`}
+                  >
+                    <AnimatedDetails>
+                      <summary>
+                        <span>
+                          {batch.files[0]?.relativePath}
+                          {batch.files.length > 1 ? (
+                            <NumericText>{` 等 ${batch.files.length} 个文件`}</NumericText>
+                          ) : null}
                         </span>
-                        <span className="weq-ft-card-meta">
-                          {file.isDir ? (
-                            '文件夹'
-                          ) : (
-                            <span className="weq-number weq-number-inherit">
-                              {formatSize(file.fileSize)}
-                            </span>
-                          )}
-                          {!ready && !file.isDir ? ' · 等待上传' : ''}
-                        </span>
-                      </div>
-                      <FlashFileProgress file={file} />
-                      <label
-                        className={`weq-ft-check${!ready ? ' weq-ft-check-disabled' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
-                          toggleSelect(file);
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={starting || !ready || isAncestorSelected(file.path)}
-                          aria-label={`选择 ${file.name}`}
-                          readOnly
-                        />
-                      </label>
-                      {file.isDir || (ZIP_RE.test(file.name) && !current.zipFileId && ready) ? (
-                        <ChevronRight size={15} className="weq-ft-card-arrow" aria-hidden />
-                      ) : (
-                        <span className="weq-ft-card-arrow" />
+                        <span>{batch.foreground ? label : `${label} · 后台`}</span>
+                      </summary>
+                      <ul>
+                        {batch.files.map((file) => (
+                          <li key={file.id}>
+                            {file.relativePath} ·{' '}
+                            {file.pausedByPolicy ? '省流量模式已暂停' : downloadLabel[file.status]}
+                            {IS_WEB && file.status === 'done' && batch.files.length > 1 && (
+                              <button
+                                type="button"
+                                className="weq-set-btn"
+                                disabled={disabled}
+                                aria-label={`下载 ${file.relativePath} 到此设备`}
+                                onClick={() => void control(batch, 'download', file.id)}
+                              >
+                                <Download size={14} aria-hidden />
+                              </button>
+                            )}
+                            {file.status === 'downloading' && (
+                              <NumericText>{` · ${formatSize(file.downloadedBytes)} / ${formatSize(file.fileSize)}`}</NumericText>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      {batch.error && <p className="weq-ft-batch-error">{batch.error}</p>}
+                    </AnimatedDetails>
+                    {running && <TaskProgressBar value={value} label="本批次下载进度" />}
+                    <div ref={observeCompactToolbar} className="weq-ft-batch-actions">
+                      {running && (
+                        <>
+                          <button
+                            title="暂停"
+                            type="button"
+                            className="weq-set-btn"
+                            disabled={disabled}
+                            onClick={() => void control(batch, 'pause')}
+                          >
+                            <Pause size={14} aria-hidden />
+                            <ToolbarLabel>暂停</ToolbarLabel>
+                          </button>
+                          <button
+                            title="停止"
+                            type="button"
+                            className="weq-set-btn"
+                            disabled={disabled}
+                            onClick={() => void control(batch, 'cancel')}
+                          >
+                            <Square size={14} aria-hidden />
+                            <ToolbarLabel>停止</ToolbarLabel>
+                          </button>
+                        </>
+                      )}
+                      {batch.foreground && (running || batch.paused) && (
+                        <button
+                          title="后台进行"
+                          type="button"
+                          className="weq-set-btn"
+                          disabled={disabled}
+                          onClick={() => void control(batch, 'background')}
+                        >
+                          <ListTodo size={14} aria-hidden />
+                          <ToolbarLabel>后台进行</ToolbarLabel>
+                        </button>
+                      )}
+                      {batch.canRetry && (
+                        <button
+                          title={
+                            batch.pausedByPolicy
+                              ? '本次继续'
+                              : batch.paused
+                                ? '继续'
+                                : '重试未完成文件'
+                          }
+                          type="button"
+                          className="weq-set-btn"
+                          disabled={disabled}
+                          onClick={() => void control(batch, 'retry')}
+                        >
+                          <RefreshCw size={14} aria-hidden />
+                          <ToolbarLabel>
+                            {batch.pausedByPolicy
+                              ? '本次继续'
+                              : batch.paused
+                                ? '继续'
+                                : '重试未完成文件'}
+                          </ToolbarLabel>
+                        </button>
+                      )}
+                      {IS_WEB && batch.files.some((file) => file.status === 'done') && (
+                        <button
+                          title={batch.files.length === 1 ? '下载到此设备' : '下载已完成文件'}
+                          type="button"
+                          className="weq-set-btn"
+                          disabled={disabled}
+                          onClick={() => void control(batch, 'download')}
+                        >
+                          <Download size={14} aria-hidden />
+                          <ToolbarLabel>
+                            {batch.files.length === 1 ? '下载到此设备' : '下载已完成文件'}
+                          </ToolbarLabel>
+                        </button>
+                      )}
+                      {!IS_WEB && batch.files.some((file) => file.status === 'done') && (
+                        <button
+                          title={batch.files.length === 1 ? '打开文件' : '打开下载目录'}
+                          type="button"
+                          className="weq-set-btn"
+                          disabled={disabled}
+                          onClick={() => void control(batch, 'open')}
+                        >
+                          <FolderOpen size={14} aria-hidden />
+                          <ToolbarLabel>
+                            {batch.files.length === 1 ? '打开文件' : '打开下载目录'}
+                          </ToolbarLabel>
+                        </button>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <footer className="weq-ft-foot">
-            <span className="weq-ft-foot-summary">
-              {selectedCount > 0 ? (
-                <NumericText>{`已选 ${selectedCount} 项 · ${formatSize(selectedSize)}`}</NumericText>
-              ) : (
-                '未选择文件'
-              )}
-            </span>
-            <button
-              type="button"
-              className="weq-ft-btn-primary"
-              disabled={selectedCount === 0 || starting || !binding}
-              onClick={() => void handleStart()}
-            >
-              {starting ? (
-                <TransferRing progress={{ phase: 'preparing' }} label="闪传下载进度" size={16} />
-              ) : (
-                <Download size={15} strokeWidth={2} aria-hidden />
-              )}
-              <span>{starting ? '下载中…' : '下载'}</span>
-            </button>
-          </footer>
+                  </section>
+                );
+              })}
+            </section>
+          )}
+          {error ? (
+            <div className="weq-ft-error">
+              <p>加载失败：{error}</p>
+              <button
+                type="button"
+                className="weq-ft-btn"
+                onClick={() => void fetchList(crumbs, current.id, current.zipFileId)}
+              >
+                <RefreshCw size={14} aria-hidden />
+                重试
+              </button>
+            </div>
+          ) : null}
+          {loading && !hasDirectory ? (
+            <div className="weq-ft-loading" role="status" aria-label="正在读取文件">
+              <Loader2 size={22} strokeWidth={1.9} className="weq-spin" aria-hidden />
+            </div>
+          ) : !hasDirectory ? null : entries.length === 0 ? (
+            <div className="weq-ft-empty">
+              <FolderOpen size={34} strokeWidth={1.5} aria-hidden />
+              <p>这里没有文件</p>
+            </div>
+          ) : (
+            <div className="weq-ft-grid">
+              {entries.map((file) => {
+                const ready = isReady(file);
+                const key = selectKey(file);
+                const checked = selected.has(key) || isAncestorSelected(file.path);
+                const icon = file.isDir
+                  ? 'folder.png'
+                  : file.name && ZIP_RE.test(file.name)
+                    ? 'rar.png'
+                    : fileExtIcon(file.name);
+                return (
+                  <div
+                    key={key}
+                    data-flash-file-id={file.fileId}
+                    role="button"
+                    {...multi.itemProps(key, !ready && !file.isDir)}
+                    className={`weq-ft-card${!ready && !file.isDir ? ' weq-ft-card-muted' : ''}${checked ? ' weq-ft-card-checked' : ''}`}
+                    onClick={() => handleRowClick(file)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && e.target === e.currentTarget) {
+                        e.preventDefault();
+                        handleRowClick(file);
+                      }
+                    }}
+                  >
+                    <img
+                      className="weq-ft-card-icon"
+                      src={fileIconUrl(icon)}
+                      alt=""
+                      draggable={false}
+                    />
+                    <div className="weq-ft-card-main">
+                      <span className="weq-ft-card-name" title={file.name}>
+                        {file.name}
+                      </span>
+                      <span className="weq-ft-card-meta">
+                        {file.isDir ? (
+                          '文件夹'
+                        ) : (
+                          <span className="weq-number weq-number-inherit">
+                            {formatSize(file.fileSize)}
+                          </span>
+                        )}
+                        {!ready && !file.isDir ? ' · 等待上传' : ''}
+                      </span>
+                    </div>
+                    <FlashFileProgress file={file} />
+                    <label
+                      className={`weq-ft-check${!ready ? ' weq-ft-check-disabled' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+                        toggleSelect(file);
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={starting || !ready || isAncestorSelected(file.path)}
+                        aria-label={`选择 ${file.name}`}
+                        readOnly
+                      />
+                    </label>
+                    {file.isDir || (ZIP_RE.test(file.name) && !current.zipFileId && ready) ? (
+                      <ChevronRight size={15} className="weq-ft-card-arrow" aria-hidden />
+                    ) : (
+                      <span className="weq-ft-card-arrow" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      </Surface>
 
-      {shareUrl ? (
-        <FlashShareDialog
-          title={crumbs[0]?.name || title}
-          url={shareUrl}
-          onClose={() => setShareUrl(null)}
-        />
-      ) : null}
-    </>
+        <footer className="weq-ft-foot">
+          <span className="weq-ft-foot-summary">
+            {selectedCount > 0 ? (
+              <NumericText>{`已选 ${selectedCount} 项 · ${formatSize(selectedSize)}`}</NumericText>
+            ) : (
+              '未选择文件'
+            )}
+          </span>
+          <button
+            type="button"
+            className="weq-ft-btn-primary"
+            disabled={selectedCount === 0 || starting || !binding}
+            onClick={() => void handleStart()}
+          >
+            {starting ? (
+              <TransferRing progress={{ phase: 'preparing' }} label="闪传下载进度" size={16} />
+            ) : (
+              <Download size={15} strokeWidth={2} aria-hidden />
+            )}
+            <span>{starting ? '下载中…' : '下载'}</span>
+          </button>
+        </footer>
+      </div>
+    </Surface>
   );
 }

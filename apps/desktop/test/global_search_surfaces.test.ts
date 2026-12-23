@@ -29,9 +29,6 @@ vi.mock('../src/renderer/src/components/GroupEssenceDialog', () => ({
     return h('div', null, '精华正文');
   },
 }));
-vi.mock('../src/renderer/src/components/FlashShareDialog', () => ({
-  FlashShareDialog: () => null,
-}));
 vi.mock('../src/renderer/src/components/Toast', () => ({
   useToastApi: () => ({ push: fixture.toast }),
   useToast: () => fixture.toast,
