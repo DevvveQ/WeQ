@@ -244,7 +244,7 @@ export function createReportQueries(
       countByDirection(startTime: number, endTime: number) {
         return runShared(countCache, `${startTime}:${endTime}`, () =>
           Promise.all([
-            // 两表方向都直接读 QQ 的 40040 = 1 账号发送标记，无需 uidMap；不等于当前设备发出。
+            // 两表方向由底层按 "40013" IN (1, 2, 4, 5) 统计（缺 40013 列时回退 40040 = 1），无需 uidMap；不等于当前设备发出。
             session.c2cMsgs.countByDirection({ startTime, endTime }),
             session.groupMsgs.countByDirection({ startTime, endTime }),
           ]).then(([c2c, group]) => ({
