@@ -50,6 +50,7 @@ export class BuddyRequestDb {
    * List buddy requests, newest first.
    */
   async listRequests(limit = 100, offset = 0): Promise<BuddyRequest[]> {
+    if (!(await this.qq.hasTable('buddy_req_list_5'))) return [];
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM buddy_req_list_5 ORDER BY "21204" DESC LIMIT ? OFFSET ?`,
       [limit, offset],

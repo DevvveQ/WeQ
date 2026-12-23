@@ -72,6 +72,7 @@ export class DraftDb {
 
   /** 整表读取。这张表只有几行，不需要分页。 */
   async listDrafts(): Promise<Draft[]> {
+    if (!(await this.qq.hasTable('draft_storage_table_v1'))) return [];
     const rows = await this.qq.query(`SELECT "43001","43002" FROM draft_storage_table_v1`);
     const out: Draft[] = [];
     for (const row of rows) {
@@ -91,6 +92,8 @@ export class DraftDb {
     chatType: number,
     targetUid: string,
   ): Promise<{ draft: Draft | null; body: Uint8Array | null; exists: boolean }> {
+    if (!(await this.qq.hasTable('draft_storage_table_v1')))
+      return { draft: null, body: null, exists: false };
     const key = draftStorageKey(chatType, targetUid);
     const rows = await this.qq.query(
       `SELECT "43001","43002" FROM draft_storage_table_v1 WHERE "43001" = ?`,

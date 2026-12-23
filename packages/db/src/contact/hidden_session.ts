@@ -39,6 +39,7 @@ export class HiddenSessionDb {
 
   /** All hidden sessions. The table only ever holds a handful of rows. */
   async listHiddenSessions(): Promise<HiddenSession[]> {
+    if (!(await this.qq.hasTable('hidden_session_storage_table_v1'))) return [];
     const rows = await this.qq.query(`SELECT "43001","43002" FROM hidden_session_storage_table_v1`);
     return rows.map(rowToHiddenSession);
   }

@@ -36,6 +36,7 @@ export class CategoryDb {
    * List all categories. Parses the first row found.
    */
   async listCategories(): Promise<Category[]> {
+    if (!(await this.qq.hasTable('category_list_v2'))) return [];
     const rows = await this.qq.query(`SELECT "25011" FROM category_list_v2 LIMIT 1`, []);
     if (rows.length === 0) return [];
 

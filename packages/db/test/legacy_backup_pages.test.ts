@@ -10,6 +10,14 @@ import { GroupMemberDb } from '../src/group_info/member';
 import { GroupEssenceDb } from '../src/group_info/essence';
 import { GroupExtDb } from '../src/group_info/ext';
 import { GroupMemberLevelInfoDb } from '../src/group_info/member_level';
+import { GroupBulletinDb } from '../src/group_info/bulletin';
+import { GroupNotifyDb } from '../src/group_info/notify';
+import { RecentContactTopDb } from '../src/contact/recent_contact_top';
+import { HiddenSessionDb } from '../src/contact/hidden_session';
+import { ServiceAssistantContactDb } from '../src/contact/service_assistant_contact';
+import { DraftDb } from '../src/contact/draft';
+import { BuddyRequestDb } from '../src/profile/buddy_req';
+import { CategoryDb } from '../src/profile/category';
 import { DeletedSessionDb } from '../src/contact/deleted_session';
 import { FileAssistantDb } from '../src/file_assistant/file_assistant';
 import { GroupDetailDb } from '../src/group_info/detail';
@@ -96,6 +104,36 @@ it('旧备份没有可选功能表时返回空结果，不阻断群资料和会�
   expect(await new GroupMemberLevelInfoDb(nt, opts).getLevelInfo(777n)).toBeNull();
   expect(await new DeletedSessionDb(nt, opts).listDeletedSessions()).toEqual([]);
   expect(await new MiscDb(nt, opts).getUserOnlineStatus('u_member')).toBeNull();
+  expect(await new GroupBulletinDb(nt, opts).listBulletins(777n)).toEqual([]);
+  expect(await new GroupNotifyDb(nt, opts).listNormal()).toEqual([]);
+  expect(await new GroupNotifyDb(nt, opts).listDoubt()).toEqual([]);
+  expect(await new RecentContactTopDb(nt, opts).getTopContacts()).toEqual([]);
+  expect(await new HiddenSessionDb(nt, opts).listHiddenSessions()).toEqual([]);
+  expect(await new ServiceAssistantContactDb(nt, opts).listContacts()).toEqual([]);
+  expect(await new DraftDb(nt, opts).listDrafts()).toEqual([]);
+  expect(await new DraftDb(nt, opts).getSnapshot(2, '777')).toEqual({
+    draft: null,
+    body: null,
+    exists: false,
+  });
+  expect(await new BuddyRequestDb(nt, opts).listRequests()).toEqual([]);
+  expect(await new CategoryDb(nt, opts).listCategories()).toEqual([]);
+});
+
+it('旧群资料缺少可选 60340/60241/60242 列时仍正常读取基础群资料', async () => {
+  const { sql, nt, opts } = fixture();
+  sql.exec(`CREATE TABLE group_detail_info_ver1 (
+    "60001" INTEGER PRIMARY KEY, "60007" TEXT, "60216" TEXT, "60217" TEXT,
+    "60026" TEXT, "60002" TEXT, "60004" INTEGER, "60005" INTEGER,
+    "60006" INTEGER, "60218" TEXT, "60224" TEXT);
+    INSERT INTO group_detail_info_ver1 VALUES (777,'旧备份群','公告','简介','备注','u_owner',10,100,20,'标签','');`);
+  const detail = await new GroupDetailDb(nt, opts).getDetail(777n);
+  expect(detail).toMatchObject({
+    groupCode: 777n,
+    groupName: '旧备份群',
+    customLabels: [],
+    address: undefined,
+  });
 });
 
 it('定向群扩展读取仅返回指定群，保留零活跃度和同一行的其他资料', async () => {

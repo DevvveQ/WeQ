@@ -40,6 +40,7 @@ export class RecentContactTopDb {
    * count at a handful, so there's no limit/paging.
    */
   async getTopContacts(): Promise<RecentContactTop[]> {
+    if (!(await this.qq.hasTable('recent_contact_top_table'))) return [];
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM recent_contact_top_table ORDER BY "41103" DESC`,
     );

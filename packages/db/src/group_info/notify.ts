@@ -110,6 +110,7 @@ export class GroupNotifyDb {
     limit: number,
     offset: number,
   ): Promise<GroupNotify[]> {
+    if (!(await this.qq.hasTable(tableName))) return [];
     const rows = await this.qq.query(
       `SELECT ${SELECT_COLUMNS} FROM ${tableName} ORDER BY "61001" DESC LIMIT ? OFFSET ?`,
       [limit, offset],
