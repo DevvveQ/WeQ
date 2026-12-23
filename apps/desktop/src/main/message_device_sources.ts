@@ -103,6 +103,14 @@ export interface LiveDeviceSourceCountRow {
   count: number;
 }
 
+export interface DeviceCaptureCoverage {
+  hasRecords: boolean;
+  earliestAt: number | null;
+  latestAt: number | null;
+  prevAt: number | null;
+  nextAt: number | null;
+}
+
 const MAX_SQLITE_INT64 = (1n << 63n) - 1n;
 const FLAG_IS_SELF = 1;
 const FLAG_SENT_FROM_WEQ = 2;
@@ -637,6 +645,55 @@ export class MessageDeviceSourceStore {
       result.sendOrigin
       ? result
       : null;
+  }
+
+  /** 按捕获时间索引 O(log N) 读取最早/最新及目标时刻前后的捕获边界，供详情页解释漏捕原因。 */
+  getCaptureCoverage(targetTimeMs?: number | null): DeviceCaptureCoverage {
+    if (!this.hasStore()) {
+      return { hasRecords: false, earliestAt: null, latestAt: null, prevAt: null, nextAt: null };
+    }
+    const db = this.open();
+    const bounds = db
+      .prepare(
+        `SELECT
+           (SELECT MIN(captured_at) FROM message_device_sources_v2) AS earliest_at,
+           (SELECT MAX(captured_at) FROM message_device_sources_v2) AS latest_at`,
+      )
+      .get() as { earliest_at: number | null; latest_at: number | null } | undefined;
+    const earliestAt = bounds?.earliest_at ?? null;
+    const latestAt = bounds?.latest_at ?? null;
+    if (earliestAt === null || latestAt === null) {
+      return { hasRecords: false, earliestAt: null, latestAt: null, prevAt: null, nextAt: null };
+    }
+    if (typeof targetTimeMs !== 'number' || !Number.isFinite(targetTimeMs) || targetTimeMs <= 0) {
+      return { hasRecords: true, earliestAt, latestAt, prevAt: null, nextAt: null };
+    }
+    const target = Math.floor(targetTimeMs);
+    const prev = db
+      .prepare(
+        `SELECT captured_at
+         FROM message_device_sources_v2
+         WHERE captured_at <= ?
+         ORDER BY captured_at DESC
+         LIMIT 1`,
+      )
+      .get(target) as { captured_at: number } | undefined;
+    const next = db
+      .prepare(
+        `SELECT captured_at
+         FROM message_device_sources_v2
+         WHERE captured_at >= ?
+         ORDER BY captured_at ASC
+         LIMIT 1`,
+      )
+      .get(target) as { captured_at: number } | undefined;
+    return {
+      hasRecords: true,
+      earliestAt,
+      latestAt,
+      prevAt: prev?.captured_at ?? null,
+      nextAt: next?.captured_at ?? null,
+    };
   }
 
   /** 按捕获时间窗（unix 秒，0 表示不限）分组统计实时来源分布，供年度报告复用。 */

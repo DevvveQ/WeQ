@@ -255,8 +255,11 @@ import { getClientBuildOverrideStore, toDeviceSourceWire } from '../../message_d
 import { contactDevices } from '../../contact_devices';
 import { getQqClientBuildCatalogCached } from '../../qq_client_builds';
 import {
-  inferOfflineClientCluster,
+  ANY_CLIENT_POSSIBLE,
+  analyzeOfflineClientCluster,
   normalizePositiveInt,
+  type OfflineClientClusterDiagnostic,
+  type OfflineClientClusterHint,
 } from '../../../shared/message_device_source';
 import { resolveQqClientBuild } from '@weq/codec/qq-client-builds';
 import { dressupRouter } from './dressup';
@@ -6508,7 +6511,10 @@ export const accountRouter = router({
       const subAppId = normalizePositiveInt(live?.fromInstId);
       const override = subAppId ? (overrides[String(subAppId)] ?? null) : null;
       const autoMatch = subAppId ? resolveQqClientBuild(subAppId, catalog) : null;
-      let offlineCluster = null;
+      let offlineCluster: OfflineClientClusterHint | null = null;
+      let offlineDiagnostic: OfflineClientClusterDiagnostic | null = null;
+      let offlineReadError = false;
+      let msgTimeMs: number | null = null;
       if (input.msgId && input.msgId !== '0' && /^-?\d{1,20}$/.test(input.msgId)) {
         try {
           const details = await services.msgs.messageRecordDetails({
@@ -6517,10 +6523,50 @@ export const accountRouter = router({
             msgId: input.msgId,
           });
           if (details) {
-            offlineCluster = inferOfflineClientCluster(details.table, details.columns);
+            const rawSendTime = details.columns['40050'];
+            const sendTimeSec =
+              typeof rawSendTime === 'number'
+                ? rawSendTime
+                : typeof rawSendTime === 'bigint'
+                  ? Number(rawSendTime)
+                  : typeof rawSendTime === 'string' && /^\d+$/.test(rawSendTime)
+                    ? Number(rawSendTime)
+                    : 0;
+            if (
+              Number.isFinite(sendTimeSec) &&
+              sendTimeSec >= 1_000_000_000 &&
+              sendTimeSec < 10_000_000_000
+            ) {
+              msgTimeMs = sendTimeSec * 1000;
+            }
+            const analyzed = analyzeOfflineClientCluster(details.table, details.columns);
+            offlineCluster = analyzed.hint;
+            offlineDiagnostic = analyzed.diagnostic;
+          } else {
+            offlineDiagnostic = {
+              reason: '本地消息库未找到该条记录，无法读取 40801 装扮扩展字段。',
+              possibleClients: ANY_CLIENT_POSSIBLE,
+            };
           }
         } catch {
           // 离线端簇仅作参考，读取失败不影响实时来源展示。
+          offlineReadError = true;
+        }
+      } else {
+        offlineDiagnostic = {
+          reason: '缺少有效的本地消息 ID（msgId），未读取本地 40801 特征字段。',
+          possibleClients: ANY_CLIENT_POSSIBLE,
+        };
+      }
+      let liveCapture = null;
+      if (!live) {
+        try {
+          liveCapture = {
+            enabled: Boolean(services.qqClientSync?.status().live.enabled),
+            coverage: services.deviceSources.getCaptureCoverage(msgTimeMs),
+          };
+        } catch {
+          // 漏捕覆盖率仅作排障提示，异常时不阻断详情页展示。
         }
       }
       return {
@@ -6528,6 +6574,10 @@ export const accountRouter = router({
         override,
         autoMatch,
         offlineCluster,
+        offlineDiagnostic,
+        offlineReadError,
+        liveCapture,
+        msgTimeMs,
         catalogUpdatedAt: catalog.updatedAt,
       };
     }),

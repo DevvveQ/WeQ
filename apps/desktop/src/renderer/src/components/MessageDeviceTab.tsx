@@ -12,6 +12,10 @@ import {
   DEVICE_FORM_LABELS,
   PLATFORM_LABELS,
   SEND_ORIGIN_LABELS,
+  describeClusterPossibilities,
+  describeLiveSourceGap,
+  describeOverrideGap,
+  describePossibleClientsFallback,
   deviceBuildEvidence,
   deviceInferenceLabel,
   deviceSourceInferredKind,
@@ -113,6 +117,8 @@ export function MessageDeviceTab({
   const overrides = dirQuery.data?.overrides;
   const isSentFromWeq = Boolean(message.sentFromWeq || message.localSent || live?.sentFromWeq);
   const offline = query.data?.offlineCluster ?? offlineClusterHint ?? null;
+  const offlineDiagnostic = query.data?.offlineDiagnostic ?? null;
+  const offlineReadError = query.data?.offlineReadError === true;
   const resolved = resolveDeviceSourcePresentation(
     hint ? { ...live, sequenceHint: hint } : live,
     catalog,
@@ -275,17 +281,66 @@ export function MessageDeviceTab({
   const liveClusterLabel = liveDeviceClusterLabel(live?.liveCluster);
   const capturedAt =
     query.data?.live && 'capturedAt' in query.data.live ? query.data.live.capturedAt : null;
+  const parsedCreatedAt = message.createdAt ? Date.parse(message.createdAt) : Number.NaN;
+  const msgTimeMs =
+    query.data?.msgTimeMs ??
+    (Number.isFinite(parsedCreatedAt) && parsedCreatedAt > 0 ? parsedCreatedAt : null);
+  const isForward = isForwardSnapshot || Boolean(message.forwardSnapshot);
+  const isRoaming = message.source === 'roaming';
+  const isSelfOrOtherEnd = isSentFromWeq || message.sendType === '2';
+  const formatBeijingTime = (ms: number) => formatDateTime(new Date(ms), 'second');
+  const possibleClients = describePossibleClientsFallback({
+    liveCluster: live?.liveCluster,
+    offlineCluster: offline?.kind ?? message.offlineDeviceCluster ?? null,
+    offlineDiagnostic,
+    scope: target?.kind,
+    isSelfOrOtherEnd,
+  });
+  const liveGap = describeLiveSourceGap({
+    live: hint ? { ...live, sequenceHint: hint } : live,
+    resolved,
+    liveCapture: query.data?.liveCapture ?? null,
+    msgTimeMs,
+    scope: target?.kind,
+    hasTarget: Boolean(target),
+    isForwardSnapshot: isForward,
+    localSent: Boolean(message.localSent),
+    isRoaming,
+    isSentFromWeq,
+    isSelfOrOtherEnd,
+    detailsLoading,
+    detailsError: query.isError,
+    offlineCluster: offline?.kind ?? message.offlineDeviceCluster ?? null,
+    offlineDiagnostic,
+    formatTime: formatBeijingTime,
+  });
+  const overrideGap = describeOverrideGap({
+    canEditOverride,
+    hasTarget: Boolean(target),
+    subAppId,
+    live,
+    detailsLoading,
+    detailsError: query.isError,
+    liveGap,
+    possibleClients,
+  });
   const missingOfflineReason = detailsLoading
     ? '正在读取本地特征参考…'
-    : query.isError && target
+    : (query.isError || offlineReadError) && target
       ? '读取本地特征参考失败，请稍后重新打开详情查看。'
       : !target
-        ? isForwardSnapshot || message.forwardSnapshot
+        ? isForward
           ? '此转发快照没有可用的本地特征参考。'
           : message.localSent
             ? '此本地发送缓存消息没有可用的本地特征参考。'
             : '当前来源没有可读取的本地数据库记录，暂无本地特征参考。'
-        : '当前消息不满足本地特征参考条件，未据此推断发送端。';
+        : (offlineDiagnostic?.reason ?? '当前消息不满足本地特征参考条件，未据此推断发送端。');
+  const offlinePossibilities = offline
+    ? describeClusterPossibilities(offline.kind, offline.scope, { isSelfOrOtherEnd })
+    : !detailsLoading && !((query.isError || offlineReadError) && target)
+      ? (offlineDiagnostic?.possibleClients ??
+        (resolved ? (liveGap?.possibleClients ?? null) : possibleClients))
+      : null;
 
   return (
     <div className="weq-message-device-detail">
@@ -301,155 +356,168 @@ export function MessageDeviceTab({
       <section className="weq-message-device-section">
         <h3>{sectionTitle}</h3>
         {(resolved && resolved.matchKind !== 'offline-40801') || live ? (
-          <table className="weq-message-detail-table">
-            <tbody>
-              <tr>
-                <th scope="row">识别结果</th>
-                <td>
-                  {resolved && resolved.matchKind !== 'offline-40801' ? (
-                    <span className="weq-message-device-summary">
-                      {resolved.iconKind ? (
-                        <MessageDeviceIcon
-                          kind={resolved.iconKind}
-                          form={resolved.iconForm}
-                          inferred={deviceSourceInferredKind(resolved.matchKind)}
-                          label={resolved.iconLabel ?? resolved.platformLabel}
-                        />
-                      ) : null}
-                      <span>{resolved.menuLabel ?? resolved.platformLabel}</span>
-                    </span>
-                  ) : (
-                    <span>未据此判定发送端</span>
-                  )}
-                </td>
-              </tr>
-              {resolved && resolved.matchKind !== 'offline-40801' ? (
-                <>
-                  <tr>
-                    <th scope="row">来源说明</th>
-                    <td>{resolved.originLabel}</td>
-                  </tr>
-                  {isSentFromWeq ? (
+          <>
+            <table className="weq-message-detail-table">
+              <tbody>
+                <tr>
+                  <th scope="row">识别结果</th>
+                  <td>
+                    {resolved && resolved.matchKind !== 'offline-40801' ? (
+                      <span className="weq-message-device-summary">
+                        {resolved.iconKind ? (
+                          <MessageDeviceIcon
+                            kind={resolved.iconKind}
+                            form={resolved.iconForm}
+                            inferred={deviceSourceInferredKind(resolved.matchKind)}
+                            label={resolved.iconLabel ?? resolved.platformLabel}
+                          />
+                        ) : null}
+                        <span>{resolved.menuLabel ?? resolved.platformLabel}</span>
+                      </span>
+                    ) : (
+                      <span>未据此判定发送端</span>
+                    )}
+                  </td>
+                </tr>
+                {resolved && resolved.matchKind !== 'offline-40801' ? (
+                  <>
                     <tr>
-                      <th scope="row">发送方式</th>
-                      <td>
-                        {live?.sendOrigin
-                          ? `本机 WeQ 发送（${SEND_ORIGIN_LABELS[live.sendOrigin]}）`
-                          : '本机 WeQ 发送'}
-                      </td>
+                      <th scope="row">来源说明</th>
+                      <td>{resolved.originLabel}</td>
                     </tr>
-                  ) : null}
-                  <tr>
-                    <th scope="row">平台</th>
-                    <td>{resolved.platformLabel}</td>
-                  </tr>
-                  {resolved.versionLabel ? (
+                    {isSentFromWeq ? (
+                      <tr>
+                        <th scope="row">发送方式</th>
+                        <td>
+                          {live?.sendOrigin
+                            ? `本机 WeQ 发送（${SEND_ORIGIN_LABELS[live.sendOrigin]}）`
+                            : '本机 WeQ 发送'}
+                        </td>
+                      </tr>
+                    ) : null}
                     <tr>
-                      <th scope="row">版本</th>
-                      <td>
-                        <NumericText>{resolved.versionLabel}</NumericText>
-                      </td>
+                      <th scope="row">平台</th>
+                      <td>{resolved.platformLabel}</td>
                     </tr>
-                  ) : null}
-                </>
-              ) : null}
-              {live?.fromInstId ? (
-                <tr>
-                  <th scope="row">原始构建 ID</th>
-                  <td>
-                    <span className="weq-number weq-number-inherit">{live.fromInstId}</span>
-                  </td>
-                </tr>
-              ) : null}
-              {live?.fromAppId ? (
-                <tr>
-                  <th scope="row">来源标识（from_appid）</th>
-                  <td>
-                    <span className="weq-number weq-number-inherit">{live.fromAppId}</span>
-                  </td>
-                </tr>
-              ) : null}
-              {liveClusterLabel ? (
-                <tr>
-                  <th scope="row">实时端簇</th>
-                  <td>
-                    {liveClusterLabel}（<NumericText>{live?.liveCluster}</NumericText>）
-                  </td>
-                </tr>
-              ) : null}
-              {live?.elemTags?.length ? (
-                <tr>
-                  <th scope="row">线包元素顺序</th>
-                  <td>
-                    <NumericText>{`[${live.elemTags.join(', ')}]`}</NumericText>
-                  </td>
-                </tr>
-              ) : null}
-              {live?.clientSeq || message.clientSeq ? (
-                <tr>
-                  <th scope="row">发送端序号（clientSeq）</th>
-                  <td>
-                    <span className="weq-number weq-number-inherit">
-                      {live?.clientSeq ?? message.clientSeq}
-                    </span>
-                  </td>
-                </tr>
-              ) : null}
-              {capturedAt ? (
-                <tr>
-                  <th scope="row">捕获时间</th>
-                  <td>
-                    <NumericText>{formatDateTime(new Date(capturedAt), 'second')}</NumericText>
-                    （北京时间）
-                  </td>
-                </tr>
-              ) : null}
-              {resolved && override && autoInfo ? (
-                <tr>
-                  <th scope="row">自动匹配原值</th>
-                  <td>
-                    {PLATFORM_LABELS[autoInfo.platform]}
-                    {autoInfo.product ? ` · ${productLabel(autoInfo.product)}` : ''}
-                    {'versions' in autoInfo && autoInfo.versions?.length
-                      ? ` · ${autoInfo.versions.join(' / ')}`
-                      : ''}
-                    {resolved.autoMatchKind === 'inferred' && evidence?.inference
-                      ? `（${deviceInferenceLabel(evidence.inference)}）`
-                      : resolved.autoMatchKind === 'verified'
-                        ? '（已核验记录）'
+                    {resolved.versionLabel ? (
+                      <tr>
+                        <th scope="row">版本</th>
+                        <td>
+                          <NumericText>{resolved.versionLabel}</NumericText>
+                        </td>
+                      </tr>
+                    ) : null}
+                  </>
+                ) : null}
+                {live?.fromInstId ? (
+                  <tr>
+                    <th scope="row">原始构建 ID</th>
+                    <td>
+                      <span className="weq-number weq-number-inherit">{live.fromInstId}</span>
+                    </td>
+                  </tr>
+                ) : null}
+                {live?.fromAppId ? (
+                  <tr>
+                    <th scope="row">来源标识（from_appid）</th>
+                    <td>
+                      <span className="weq-number weq-number-inherit">{live.fromAppId}</span>
+                    </td>
+                  </tr>
+                ) : null}
+                {liveClusterLabel ? (
+                  <tr>
+                    <th scope="row">实时端簇</th>
+                    <td>
+                      {liveClusterLabel}（<NumericText>{live?.liveCluster}</NumericText>）
+                    </td>
+                  </tr>
+                ) : null}
+                {live?.elemTags?.length ? (
+                  <tr>
+                    <th scope="row">线包元素顺序</th>
+                    <td>
+                      <NumericText>{`[${live.elemTags.join(', ')}]`}</NumericText>
+                    </td>
+                  </tr>
+                ) : null}
+                {live?.clientSeq || message.clientSeq ? (
+                  <tr>
+                    <th scope="row">发送端序号（clientSeq）</th>
+                    <td>
+                      <span className="weq-number weq-number-inherit">
+                        {live?.clientSeq ?? message.clientSeq}
+                      </span>
+                    </td>
+                  </tr>
+                ) : null}
+                {capturedAt ? (
+                  <tr>
+                    <th scope="row">捕获时间</th>
+                    <td>
+                      <NumericText>{formatDateTime(new Date(capturedAt), 'second')}</NumericText>
+                      （北京时间）
+                    </td>
+                  </tr>
+                ) : null}
+                {resolved && override && autoInfo ? (
+                  <tr>
+                    <th scope="row">自动匹配原值</th>
+                    <td>
+                      {PLATFORM_LABELS[autoInfo.platform]}
+                      {autoInfo.product ? ` · ${productLabel(autoInfo.product)}` : ''}
+                      {'versions' in autoInfo && autoInfo.versions?.length
+                        ? ` · ${autoInfo.versions.join(' / ')}`
                         : ''}
-                  </td>
-                </tr>
-              ) : null}
-              <MessageDeviceBuildEvidence evidence={evidence} />
-              {channelsLabel ? (
-                <tr>
-                  <th scope="row">分发渠道</th>
-                  <td>{channelsLabel}</td>
-                </tr>
-              ) : null}
-              {autoInfo && 'forms' in autoInfo && autoInfo.forms?.length ? (
-                <tr>
-                  <th scope="row">设备形态</th>
-                  <td>
-                    {autoInfo.forms
-                      .map((form) => (form === 'pad' ? '平板' : form === 'phone' ? '手机' : form))
-                      .join(' / ')}
-                  </td>
-                </tr>
-              ) : null}
-              {autoInfo && 'architectures' in autoInfo && autoInfo.architectures?.length ? (
-                <tr>
-                  <th scope="row">架构</th>
-                  <td>{autoInfo.architectures.join(' / ')}</td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
+                      {resolved.autoMatchKind === 'inferred' && evidence?.inference
+                        ? `（${deviceInferenceLabel(evidence.inference)}）`
+                        : resolved.autoMatchKind === 'verified'
+                          ? '（已核验记录）'
+                          : ''}
+                    </td>
+                  </tr>
+                ) : null}
+                <MessageDeviceBuildEvidence evidence={evidence} />
+                {channelsLabel ? (
+                  <tr>
+                    <th scope="row">分发渠道</th>
+                    <td>{channelsLabel}</td>
+                  </tr>
+                ) : null}
+                {autoInfo && 'forms' in autoInfo && autoInfo.forms?.length ? (
+                  <tr>
+                    <th scope="row">设备形态</th>
+                    <td>
+                      {autoInfo.forms
+                        .map((form) => (form === 'pad' ? '平板' : form === 'phone' ? '手机' : form))
+                        .join(' / ')}
+                    </td>
+                  </tr>
+                ) : null}
+                {autoInfo && 'architectures' in autoInfo && autoInfo.architectures?.length ? (
+                  <tr>
+                    <th scope="row">架构</th>
+                    <td>{autoInfo.architectures.join(' / ')}</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+            {liveGap ? (
+              <p className="weq-message-device-note">
+                信息不足原因：{liveGap.reason} 可能客户端：{liveGap.possibleClients}。
+              </p>
+            ) : null}
+          </>
         ) : (
-          <p className="weq-message-device-empty">
-            未捕获到此消息的实时发送端记录（仅完整模式实时收到的消息可记录构建号）。
-          </p>
+          <>
+            <p className="weq-message-device-empty">
+              {liveGap?.reason ??
+                '未捕获到此消息的实时发送端记录（仅完整模式实时收到的消息可记录构建号）。'}
+            </p>
+            {liveGap ? (
+              <p className="weq-message-device-note">可能客户端：{liveGap.possibleClients}。</p>
+            ) : null}
+          </>
         )}
       </section>
 
@@ -593,16 +661,18 @@ export function MessageDeviceTab({
           )
         ) : !subAppId && detailsLoading ? (
           <p className="weq-message-device-empty">正在读取构建号信息…</p>
-        ) : !subAppId && query.isError && target ? (
-          <p className="weq-message-device-empty">读取构建号信息失败，请稍后重新打开详情查看。</p>
-        ) : !subAppId ? (
-          <p className="weq-message-device-empty">
-            当前消息未记录客户端构建号，暂不支持手动标注。手动标注按构建号保存在本机，所有账号共用。
-          </p>
         ) : (
-          <p className="weq-message-device-empty">
-            当前视图不支持修改构建号（{subAppId}）的手动标注，请在原会话的消息详情中操作。
-          </p>
+          <>
+            <p className="weq-message-device-empty">
+              {overrideGap?.reason ??
+                (!subAppId
+                  ? '当前消息未记录客户端构建号，暂不支持手动标注。手动标注按构建号保存在本机，所有账号共用。'
+                  : `当前视图不支持修改构建号（${subAppId}）的手动标注，请在原会话的消息详情中操作。`)}
+            </p>
+            {overrideGap?.possibleClients ? (
+              <p className="weq-message-device-note">可能客户端：{overrideGap.possibleClients}。</p>
+            ) : null}
+          </>
         )}
       </section>
 
@@ -635,9 +705,26 @@ export function MessageDeviceTab({
               </tbody>
             </table>
             <p className="weq-message-device-note">{offline.note}</p>
+            {offlinePossibilities ? (
+              <p className="weq-message-device-note">可能客户端：{offlinePossibilities}。</p>
+            ) : null}
           </>
         ) : (
-          <p className="weq-message-device-empty">{missingOfflineReason}</p>
+          <>
+            <p className="weq-message-device-empty">{missingOfflineReason}</p>
+            {offlineDiagnostic?.presentTags?.length || offlineDiagnostic?.missingTags?.length ? (
+              <p className="weq-message-device-note">
+                关键字段：
+                <NumericText>
+                  {`已出现 ${offlineDiagnostic.presentTags?.length ? offlineDiagnostic.presentTags.join(', ') : '无'}；缺失 ${offlineDiagnostic.missingTags?.length ? offlineDiagnostic.missingTags.join(', ') : '无'}`}
+                </NumericText>
+                。
+              </p>
+            ) : null}
+            {offlinePossibilities ? (
+              <p className="weq-message-device-note">可能客户端：{offlinePossibilities}。</p>
+            ) : null}
+          </>
         )}
       </section>
     </div>
