@@ -1538,7 +1538,7 @@ function buildPokeTopologySegment(
       personPart(edge.actor!),
       { kind: 'text', text: '戳了' },
       personPart(edge.target!),
-      ...timesSuffix(edge.target!.isSelf),
+      ...timesSuffix(),
     ];
     return { priority, count: total, visualParts: parts, fullParts: parts };
   }

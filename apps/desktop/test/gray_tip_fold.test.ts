@@ -543,7 +543,24 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     ][0]!;
     expect(gSplit.summary.text).not.toContain('互戳');
     expect(gSplit.summary.text).toContain('小明戳了你');
+    expect(gSplit.summary.text).not.toContain('小明戳了你 1 次');
     expect(gSplit.summary.text).toContain('你戳了小红');
+    expect(gSplit.summary.text).not.toContain('你戳了小红 1 次');
+
+    // 单人连续戳你 2 次仍保留次数
+    const twiceToSelf = [
+      pokeTip('ts1', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
+      pokeTip('ts2', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
+    ];
+    const gTwiceToSelf = [
+      ...buildGrayTipFoldProjection(twiceToSelf, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.values(),
+    ][0]!;
+    expect(gTwiceToSelf.summary.text).toBe('小明戳了你 2 次');
   });
 
   it('混合撤回保留「你」，管理员撤回区分操作者与被撤回者并保留共同后缀', () => {
