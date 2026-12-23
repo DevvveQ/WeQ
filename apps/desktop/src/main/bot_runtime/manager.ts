@@ -5,12 +5,13 @@
  * socket / named pipe 上的控制通道交互。**不使用 sidecar（stdio）形态**：daemon
  * 的设计目标是「宿主退出后 bot 继续在线」，而 sidecar 会随 stdin 关闭退出。
  *
- * 三条生命周期规则（2026-11-19 用户拍板）：
+ * 三条生命周期规则：
  *
  *   1. 账号打开 → `ensure()` + `onebot.set` 下发该账号的网络配置；
- *   2. 账号关闭 / 切号 → `shutdown()`，daemon 发 `UnRegister` 后退出；
- *   3. **WeQ 退出（关窗口 / 关进程）→ 只断开 socket，不发 `shutdown`** ——
- *      bot 继续在线，下次启动时重连。
+ *   2. 账号关闭 / 切号 → `shutdown()`，daemon 下线后退出；
+ *   3. WeQ 退出 → `shutdownAttached()`（带 `unlessMode: 'standalone'`），停止有头模式
+ *      与尚未上线的 daemon 并释放端口和 native，保留独立上线（mode 2）daemon 在线；
+ *      随后由 `disconnectAll()` 断开剩余连接。
  *
  * 残留 socket（上次崩溃）：`connectControlSocket` 连不上、但文件在 → 先探活，
  * 连不上才认为是尸体并清理。不盲删：两个 daemon 挂到同一个 uin 上比崩溃更难查。
@@ -333,17 +334,23 @@ export class BotRuntime {
     socketPath: string,
     uin: string,
     reason: string | undefined,
-    options: { swallowError: boolean; unlessMode?: 'standalone'; pid?: number },
+    options: {
+      swallowError: boolean;
+      unlessMode?: 'standalone';
+      pid?: number;
+      timeoutMs?: number;
+    },
   ): Promise<'stopped' | 'skipped-standalone'> {
     let keepOpen = false;
+    const timeoutMs = options.timeoutMs ?? 10_000;
     try {
       const params = {
         ...(reason ? { reason } : {}),
         ...(options.unlessMode ? { unlessMode: options.unlessMode } : {}),
       };
-      await peer.request('shutdown', params, { timeoutMs: 10_000 });
+      await peer.request('shutdown', params, { timeoutMs });
       // ack 先到，退出时才关闭监听；Windows 没有 socket 文件，额外等旧进程退出避免命名管道竞态。
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + timeoutMs;
       while (
         !peer.closed ||
         (process.platform !== 'win32' && existsSync(socketPath)) ||
@@ -372,9 +379,57 @@ export class BotRuntime {
   }
 
   /**
-   * WeQ 退出：只断开连接，**不杀 daemon**。
-   *
-   * 这是 `--serve` 形态的存在理由：用户关掉界面不代表想让 bot 下线。
+   * WeQ 退出：停止非独立模式（有头模式或尚未上线）的 daemon，独立上线模式（mode 2）保留在线。
+   */
+  async shutdownAttached(reason = 'app-quit', timeoutMs = 3_000): Promise<void> {
+    const uins = new Set([
+      ...this.daemons.keys(),
+      ...this.starting.keys(),
+      ...this.stopping.keys(),
+    ]);
+    await Promise.all(
+      [...uins].map(async (uin) => {
+        const pendingStop = this.stopping.get(uin);
+        if (pendingStop) {
+          await pendingStop;
+          return;
+        }
+        const stopping = (async () => {
+          const handle =
+            this.daemons.get(uin) ?? (await this.starting.get(uin)?.catch(() => undefined));
+          if (!handle) return;
+          if (handle.peer.closed) {
+            if (this.daemons.get(uin) === handle) this.daemons.delete(uin);
+            return;
+          }
+          const outcome = await this.shutdownPeer(
+            handle.peer,
+            handle.paths.socketPath,
+            uin,
+            reason,
+            {
+              swallowError: true,
+              unlessMode: 'standalone',
+              timeoutMs,
+              ...(handle.child?.pid ? { pid: handle.child.pid } : {}),
+            },
+          );
+          if (outcome === 'stopped' && this.daemons.get(uin) === handle) {
+            this.daemons.delete(uin);
+          }
+        })();
+        this.stopping.set(uin, stopping);
+        try {
+          await stopping;
+        } finally {
+          if (this.stopping.get(uin) === stopping) this.stopping.delete(uin);
+        }
+      }),
+    );
+  }
+
+  /**
+   * 仅断开当前控制连接，**不杀 daemon**（保留独立上线模式或在 `shutdownAttached` 后收尾）。
    */
   disconnectAll(): void {
     for (const handle of this.daemons.values()) handle.peer.close();
