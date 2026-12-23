@@ -1338,13 +1338,6 @@ async function startDesktop(): Promise<void> {
   );
   app.once('will-quit', stopNetwork);
   accountEventBus.on('closing', () => electronHost.setApplicationBadge?.(0));
-  if (!developmentProfile)
-    await migrateLegacyAutostart().catch((error: unknown) => {
-      logger.warn('legacy daemon migration failed', {
-        event: 'legacy-daemon-migration-failed',
-        error: error instanceof Error ? error.message : String(error),
-      });
-    });
   if (isQuitting) return;
   const statistics = startOverviewStatistics(defaultDataRoot);
   powerMonitor.on('suspend', statistics.suspend);
@@ -1395,14 +1388,19 @@ async function startDesktop(): Promise<void> {
   });
   // 固定本轮启动页，运行中修改偏好留到下次进程启动生效。
   userConfig?.getStartupPage();
-  // 旧版安卓备份的 uin 是从资料库猜的，可能猜错；纠正它会连带改 configId，
-  // 所以必须在账号打开之前、且在任何按 id 建目录的服务之前跑完。
+  // 旧版安卓备份的 uin 可能来自资料库猜测，纠正它会改写 configId 并搬迁派生目录。
+  // 建窗前仅核验本轮将要自动进入的静态目标（文件印记未变时零子进程直接跳过）；
+  // 其余静态账号的复核移至建窗后异步进行，避免无关备份拖慢冷启动。
   let startupProbe: StartupBackupProbe | undefined;
-  if (userConfig && !developmentProfile) {
+  const initialStartupTargetId =
+    primaryWindow.startupConfigId ?? userConfig?.getStartupAutoEnter()?.configId;
+  let checkedStartupTargetId: string | undefined;
+  if (userConfig && !developmentProfile && initialStartupTargetId) {
     const migration = await migrateStaticAccountIdentity(
       requirePlatform(),
       userConfig,
-      primaryWindow.startupConfigId ?? userConfig.getAutoEnter()?.configId,
+      initialStartupTargetId,
+      { onlyConfigId: initialStartupTargetId },
     ).catch((error: unknown) => {
       logger.warn('static account identity migration failed', {
         event: 'static-account-identity-migration-failed',
@@ -1410,6 +1408,13 @@ async function startDesktop(): Promise<void> {
       });
     });
     startupProbe = migration?.startupProbe;
+    if (migration?.resolvedStartupConfigId) {
+      if (primaryWindow.startupConfigId === initialStartupTargetId)
+        primaryWindow.startupConfigId = migration.resolvedStartupConfigId;
+      checkedStartupTargetId = migration.resolvedStartupConfigId;
+    } else {
+      checkedStartupTargetId = initialStartupTargetId;
+    }
   }
   if (!safeMode && userConfig?.getSettings().weqAssistant.enabled) {
     void getAppContext()
@@ -1488,8 +1493,6 @@ async function startDesktop(): Promise<void> {
   );
   registerSystemAuthIpc();
   registerTotpIpc();
-  // 启动时立即在后台探测 Windows Hello 可用性，避免 UI 首次调用时卡顿。
-  systemAuthService.warmup();
   registerCaptureIpc();
   registerMessageImageIpc(writeImageToClipboard);
   registerAnalyticsExportIpc();
@@ -1631,6 +1634,47 @@ async function startDesktop(): Promise<void> {
     }
   });
   logger.info('main window created', { event: 'create-window', autostart });
+  // 建窗后再异步执行旧后台退役核查、其余静态备份身份复核与系统认证预热，
+  // 避免在首帧之前阻塞建窗或抢占启动主线程。
+  if (!isQuitting) {
+    const schedulePostWindowMaintenance = () => {
+      if (isQuitting) return;
+      if (!developmentProfile) {
+        void migrateLegacyAutostart().catch((error: unknown) => {
+          logger.warn('legacy daemon migration failed', {
+            event: 'legacy-daemon-migration-failed',
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+        if (userConfig) {
+          void migrateStaticAccountIdentity(requirePlatform(), userConfig, undefined, {
+            excludeConfigId: checkedStartupTargetId,
+            shouldSkipConfigId: (configId) =>
+              getAppContext().services?.accountConfig.getConfigId() === configId,
+          }).catch((error: unknown) => {
+            logger.warn('background static account identity migration failed', {
+              event: 'static-account-identity-migration-failed',
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+        }
+      }
+      const appLock = userConfig?.getSettings().appLock;
+      if (appLock?.enabled && appLock.method === 'system') systemAuthService.warmup();
+    };
+    if (startupWindow) {
+      let ran = false;
+      const runOnce = () => {
+        if (ran) return;
+        ran = true;
+        setTimeout(schedulePostWindowMaintenance, 0);
+      };
+      startupWindow.once('ready-to-show', runOnce);
+      setTimeout(runOnce, 1500);
+    } else {
+      setTimeout(schedulePostWindowMaintenance, 0);
+    }
+  }
   const locale = app.getPreferredSystemLanguages()[0] ?? app.getLocale();
   if (process.platform === 'darwin') {
     installMacApplicationMenu(requestAccountPicker, restartFromMenu, locale);

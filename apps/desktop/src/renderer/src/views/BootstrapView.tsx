@@ -74,31 +74,69 @@ export function BootstrapView(): ReactElement {
   const [warmup, setWarmup] = useState<WarmupProgress | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
 
-  const nativeStatus = trpc.bootstrap.nativeStatus.useQuery(undefined, {
-    refetchOnWindowFocus: false,
-  });
-  const nativeErr = nativeStatus.data ?? null;
-  const nativeOk = nativeStatus.isSuccess && nativeStatus.data === null;
-  useEffect(() => {
-    advanceStartup(nativeOk ? 'account' : 'environment');
-  }, [nativeOk]);
-
-  const desktopStartup = trpc.bootstrap.desktopStartup.useQuery(undefined, {
-    enabled: !IS_WEB && nativeOk && homeStage === 'booting',
+  const useDesktopBootstrap = !IS_WEB && homeStage === 'booting';
+  const desktopBootstrap = trpc.startup.desktopBootstrap.useQuery(undefined, {
+    enabled: useDesktopBootstrap,
     refetchOnWindowFocus: false,
     retry: false,
     staleTime: Infinity,
   });
 
+  const nativeStatus = trpc.bootstrap.nativeStatus.useQuery(undefined, {
+    enabled: !useDesktopBootstrap,
+    refetchOnWindowFocus: false,
+  });
+  const nativeErr = useDesktopBootstrap
+    ? (desktopBootstrap.data?.native ?? null)
+    : (nativeStatus.data ?? null);
+  const nativeOk = useDesktopBootstrap
+    ? desktopBootstrap.isSuccess && desktopBootstrap.data?.native === null
+    : nativeStatus.isSuccess && nativeStatus.data === null;
+  const nativeLoading = useDesktopBootstrap ? desktopBootstrap.isLoading : nativeStatus.isLoading;
+  useEffect(() => {
+    advanceStartup(nativeOk ? 'account' : 'environment');
+  }, [nativeOk]);
+
+  const desktopStartup = trpc.bootstrap.desktopStartup.useQuery(undefined, {
+    enabled: false,
+    refetchOnWindowFocus: false,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const desktopStartupData = useDesktopBootstrap
+    ? desktopBootstrap.data?.startup
+    : desktopStartup.data;
+  const desktopStartupSuccess = useDesktopBootstrap
+    ? desktopBootstrap.isSuccess && desktopBootstrap.data?.native === null
+    : desktopStartup.isSuccess;
+  const desktopStartupError = useDesktopBootstrap
+    ? desktopBootstrap.isError
+      ? desktopBootstrap.error
+      : null
+    : desktopStartup.isError
+      ? desktopStartup.error
+      : null;
+
   const currentAccount = trpc.bootstrap.currentAccount.useQuery(undefined, {
-    enabled: nativeOk && homeStage === 'booting' && (IS_WEB || desktopStartup.isSuccess),
+    enabled: !useDesktopBootstrap && nativeOk && homeStage === 'booting' && IS_WEB,
     staleTime: initialSnapshot ? 30_000 : 0,
     refetchOnMount: initialSnapshot ? false : 'always',
     refetchOnWindowFocus: false,
     retry: false,
   });
+  const currentAccountData = useDesktopBootstrap
+    ? (desktopBootstrap.data?.current ?? null)
+    : currentAccount.data;
+  const currentAccountSuccess = useDesktopBootstrap
+    ? desktopStartupSuccess
+    : currentAccount.isSuccess;
+  const currentAccountError = useDesktopBootstrap
+    ? null
+    : currentAccount.isError
+      ? currentAccount.error
+      : null;
   const needsStartup =
-    nativeOk && (homeStage !== 'booting' || (currentAccount.isSuccess && !currentAccount.data));
+    nativeOk && (homeStage !== 'booting' || (currentAccountSuccess && !currentAccountData));
 
   const dataAccess = trpc.bootstrap.qqDataAccess.useQuery(undefined, {
     enabled: needsStartup && IS_MAC,
@@ -132,15 +170,15 @@ export function BootstrapView(): ReactElement {
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const requestedStartupPage = IS_WEB ? webSettings.data?.startupPage : desktopStartup.data?.page;
+  const requestedStartupPage = IS_WEB ? webSettings.data?.startupPage : desktopStartupData?.page;
   const startupPage =
     requestedStartupPage === 'home' || requestedStartupPage === 'messages'
       ? requestedStartupPage
       : null;
 
-  // 过期弹窗要显示构建/过期时间。注意这个 query 不看 nativeOk：构建过期时它照样能
-  // 读出来（`readNativeBuildInfo` 绕过了初始化校验）。
+  // 过期弹窗要显示构建/过期时间。健康启动时不查，避免触发原生文件读取。
   const nativeBuildInfo = trpc.bootstrap.getNativeBuildInfo.useQuery(undefined, {
+    enabled: nativeErr?.kind === 'expired',
     refetchOnWindowFocus: false,
     staleTime: 0,
   });
@@ -170,6 +208,21 @@ export function BootstrapView(): ReactElement {
   const booted = useRef(false);
   useEffect(() => {
     if (homeStage !== 'booting' || booted.current) return;
+    if (useDesktopBootstrap && desktopBootstrap.isError) {
+      booted.current = true;
+      setHomeStage('home');
+      showError('读取启动状态失败', errMsg(desktopBootstrap.error));
+      return;
+    }
+    if (useDesktopBootstrap && desktopBootstrap.isSuccess && desktopBootstrap.data) {
+      // 切到账号页前把单次握手拿到的 nativeStatus / desktopStartup / currentAccount 写入缓存，
+      // 避免切换后 nativeStatus 重拉引发 splash 闪烁或重复弹错。
+      utils.bootstrap?.nativeStatus?.setData?.(undefined, desktopBootstrap.data.native);
+      if (desktopBootstrap.data.native === null) {
+        utils.bootstrap?.desktopStartup?.setData?.(undefined, desktopBootstrap.data.startup);
+        utils.bootstrap?.currentAccount?.setData?.(undefined, desktopBootstrap.data.current);
+      }
+    }
     if (nativeErr) {
       booted.current = true;
       setHomeStage('home');
@@ -177,21 +230,21 @@ export function BootstrapView(): ReactElement {
     }
     if (nativeOk) {
       if (!IS_WEB) {
-        if (desktopStartup.isError) {
+        if (desktopStartupError) {
           booted.current = true;
           setHomeStage('home');
-          showError('读取启动状态失败', errMsg(desktopStartup.error));
+          showError('读取启动状态失败', errMsg(desktopStartupError));
           return;
         }
-        if (!desktopStartup.isSuccess) return;
+        if (!desktopStartupSuccess) return;
       }
-      if (currentAccount.isError) {
+      if (currentAccountError) {
         booted.current = true;
         setHomeStage('home');
-        showError('读取当前账号失败', errMsg(currentAccount.error));
+        showError('读取当前账号失败', errMsg(currentAccountError));
         return;
       }
-      if (!currentAccount.isSuccess) return;
+      if (!currentAccountSuccess) return;
       if (IS_WEB) {
         if (!webSettings.isFetched) return;
         if (webSettings.isError) {
@@ -201,21 +254,32 @@ export function BootstrapView(): ReactElement {
           return;
         }
       }
-      if (currentAccount.data) {
-        // 只接回实际账号，不重开数据库或切号；桌面重载保留现场，Web 新页面应用启动设置。
+      if (currentAccountData) {
+        // 只接回实际账号，不重开数据库或切号；桌面单次握手已带回配置与本人资料时直接入缓存。
         booted.current = true;
-        const uin = currentAccount.data.uin;
+        const uin = currentAccountData.uin;
+        const bootConfig = useDesktopBootstrap ? desktopBootstrap.data?.config : undefined;
+        const bootProfile = useDesktopBootstrap ? desktopBootstrap.data?.selfProfile : undefined;
+        if (bootConfig !== undefined)
+          utils.account.getAccountConfig.setData?.(undefined, bootConfig);
+        if (bootProfile !== undefined)
+          utils.account.getSelfProfile?.setData?.(undefined, bootProfile);
         void (async () => {
           advanceStartup('identity');
-          if (!initialSnapshot || utils.account.getAccountConfig.getData()?.uin !== uin)
+          if (
+            bootConfig === undefined &&
+            (!initialSnapshot || utils.account.getAccountConfig.getData()?.uin !== uin)
+          )
             await utils.account.getAccountConfig.fetch();
-          // Web 只等待挂载必需配置，身份与会话列表在工作区内异步读取。
+          // Web 只等待挂载必需配置；桌面端若单次握手尚未带回本人资料再补读。
           if (!IS_WEB) {
             setWindowLayout('chat');
-            await runDesktopStartupWarmup(utils, (progress) => {
-              setWarmup(progress);
-              advanceStartup('identity', progress.done / Math.max(1, progress.total));
-            });
+            if (bootProfile === undefined) {
+              await runDesktopStartupWarmup(utils, (progress) => {
+                setWarmup(progress);
+                advanceStartup('identity', progress.done / Math.max(1, progress.total));
+              });
+            }
           }
           useViewState.setState({ startupPage });
           setOpenedUin(uin);
@@ -234,7 +298,7 @@ export function BootstrapView(): ReactElement {
         booted.current = true;
         useViewState.setState({ startupPage });
         setHomeStage('home');
-        if (desktopStartup.data?.error) showError('自动进入失败', desktopStartup.data.error);
+        if (desktopStartupData?.error) showError('自动进入失败', desktopStartupData.error);
         return;
       }
     }
@@ -314,14 +378,17 @@ export function BootstrapView(): ReactElement {
     homeStage,
     nativeOk,
     nativeErr,
-    desktopStartup.isSuccess,
-    desktopStartup.isError,
-    desktopStartup.error,
-    desktopStartup.data,
-    currentAccount.isSuccess,
-    currentAccount.isError,
-    currentAccount.error,
-    currentAccount.data,
+    useDesktopBootstrap,
+    desktopBootstrap.data,
+    desktopBootstrap.isSuccess,
+    desktopBootstrap.isError,
+    desktopBootstrap.error,
+    desktopStartupSuccess,
+    desktopStartupError,
+    desktopStartupData,
+    currentAccountSuccess,
+    currentAccountError,
+    currentAccountData,
     autoTarget.isFetched,
     autoTarget.data,
     startupPage,
@@ -379,7 +446,7 @@ export function BootstrapView(): ReactElement {
     );
   }
 
-  if (homeStage === 'booting' || nativeStatus.isLoading) {
+  if (homeStage === 'booting' || nativeLoading) {
     return (
       <BootstrapShell>
         <WarmupSplash
@@ -387,7 +454,7 @@ export function BootstrapView(): ReactElement {
           hint={
             !nativeOk
               ? '正在检查启动环境'
-              : !IS_WEB && !desktopStartup.isSuccess
+              : !IS_WEB && !desktopStartupSuccess
                 ? '正在打开账号'
                 : '正在准备工作区'
           }

@@ -182,8 +182,10 @@ export class AppAutostart {
           await this.saveMigration(path, state);
         }
         await (this.options.stopLegacy ?? (() => retireLegacyDaemon(this.options)))();
-        state.retired = true;
-        await this.saveMigration(path, state);
+        if (!state.retired) {
+          state.retired = true;
+          await this.saveMigration(path, state);
+        }
         this.migrationError = undefined;
       } catch (error) {
         this.migrationError = error instanceof Error ? error.message : '旧后台迁移失败';

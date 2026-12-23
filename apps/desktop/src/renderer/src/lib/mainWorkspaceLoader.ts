@@ -18,8 +18,9 @@ export function loadMainWorkspace() {
   return pending;
 }
 
-/** 确认进入或切换账号后，工作区代码与身份初始化并行准备。 */
+/** 确认进入或切换账号后，工作区代码与身份初始化并行准备；桌面端首启直接并行预载。 */
 export function installMainWorkspacePreload() {
+  if (!IS_WEB) void loadMainWorkspace().catch(() => {});
   const warm = () => {
     const stage = useStartupProgress.getState().stage;
     if (stage === 'identity' || useAccountSwitch.getState().active)

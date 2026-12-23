@@ -127,8 +127,21 @@ export function MemeSuggestBar({
   const [wordsReady, setWordsReady] = useState(() => wordSet !== null);
   const [keyword, setKeyword] = useState('');
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [trackedScope, setTrackedScope] = useState(scope);
   const latestText = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  if (trackedScope !== scope) {
+    setTrackedScope(scope);
+    setKeyword('');
+    setSendingId(null);
+  }
+  useEffect(() => {
+    latestText.current = '';
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+  }, [scope]);
 
   // 词库只在第一次真正需要时加载（组件首次挂载即开始，失败静默）。
   useEffect(() => {

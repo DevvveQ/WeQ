@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   settingsFetched: true,
   settingsError: false,
   desktopReady: true,
+  desktopBootstrapError: false,
   desktopStartup: { opened: false, page: null, error: null } as {
     opened: boolean;
     page: 'home' | 'messages' | 'last' | null;
@@ -26,10 +27,19 @@ const api = vi.hoisted(() => ({
   remoteWarmup: vi.fn(async () => {}),
   error: vi.fn(),
   utils: {
+    bootstrap: {
+      nativeStatus: { setData: vi.fn() },
+      desktopStartup: { setData: vi.fn() },
+      currentAccount: { setData: vi.fn() },
+    },
     account: {
       getAccountConfig: {
         fetch: vi.fn(async () => ({})),
         getData: vi.fn(() => undefined as unknown),
+        setData: vi.fn(),
+      },
+      getSelfProfile: {
+        setData: vi.fn(),
       },
     },
   },
@@ -80,35 +90,52 @@ vi.mock('../src/renderer/src/trpc/client', () => {
           return (_input: unknown, opts?: { enabled?: boolean }) => {
             api.queries(path, opts);
             return {
-              data: path.endsWith('desktopStartup')
-                ? api.desktopStartup
-                : path.endsWith('currentAccount')
-                  ? api.current
-                  : path.endsWith('getAutoEnter')
-                    ? { configId: 'other-account' }
-                    : path.endsWith('listAccountConfigs')
-                      ? [{ configId: 'other-account', uin: '10001', dbKey: 'synthetic' }]
-                      : path.endsWith('describeInstall')
-                        ? { hasQqExe: true, hasWrapper: true }
-                        : path.endsWith('getStartupPage')
-                          ? api.startupPage
-                          : path.endsWith('getSettings')
-                            ? { startupPage: api.webStartupPage }
-                            : null,
+              data: path.endsWith('desktopBootstrap')
+                ? api.desktopReady && !api.desktopBootstrapError
+                  ? {
+                      native: null,
+                      startup: api.desktopStartup,
+                      current: api.current,
+                      config: undefined,
+                      selfProfile: undefined,
+                    }
+                  : undefined
+                : path.endsWith('desktopStartup')
+                  ? api.desktopStartup
+                  : path.endsWith('currentAccount')
+                    ? api.current
+                    : path.endsWith('getAutoEnter')
+                      ? { configId: 'other-account' }
+                      : path.endsWith('listAccountConfigs')
+                        ? [{ configId: 'other-account', uin: '10001', dbKey: 'synthetic' }]
+                        : path.endsWith('describeInstall')
+                          ? { hasQqExe: true, hasWrapper: true }
+                          : path.endsWith('getStartupPage')
+                            ? api.startupPage
+                            : path.endsWith('getSettings')
+                              ? { startupPage: api.webStartupPage }
+                              : null,
               isSuccess:
+                !(
+                  path.endsWith('desktopBootstrap') &&
+                  (!api.desktopReady || api.desktopBootstrapError)
+                ) &&
                 !(path.endsWith('desktopStartup') && !api.desktopReady) &&
                 !(path.endsWith('currentAccount') && api.currentError),
               isError:
+                (path.endsWith('desktopBootstrap') && api.desktopBootstrapError) ||
                 (path.endsWith('currentAccount') && api.currentError) ||
                 (path.endsWith('getSettings') && api.settingsError),
               isFetched:
                 opts?.enabled !== false && (!path.endsWith('getSettings') || api.settingsFetched),
-              isLoading: false,
-              error: api.settingsError
-                ? new Error('合成设置读取失败')
-                : api.currentError
-                  ? new Error('合成会话读取失败')
-                  : null,
+              isLoading: path.endsWith('desktopBootstrap') && !api.desktopReady,
+              error: api.desktopBootstrapError
+                ? new Error('合成桌面启动握手失败')
+                : api.settingsError
+                  ? new Error('合成设置读取失败')
+                  : api.currentError
+                    ? new Error('合成会话读取失败')
+                    : null,
             };
           };
         return proxy(`${path}.${String(key)}`);
@@ -129,6 +156,7 @@ beforeEach(() => {
   api.settingsFetched = true;
   api.settingsError = false;
   api.desktopReady = true;
+  api.desktopBootstrapError = false;
   api.desktopStartup = { opened: false, page: null, error: null };
   vi.clearAllMocks();
   api.remoteWarmup.mockReset().mockResolvedValue(undefined);
@@ -340,4 +368,16 @@ it.each([
   expect(api.mutate).not.toHaveBeenCalled();
   if (error) expect(api.error).toHaveBeenCalledWith('自动进入失败', error);
   else expect(api.error).not.toHaveBeenCalled();
+});
+
+it('桌面单次启动握手失败时退出启动页并提示错误，不卡在欢迎屏', async () => {
+  api.web = false;
+  api.desktopBootstrapError = true;
+  await render();
+  expect(useViewState.getState()).toMatchObject({
+    view: 'bootstrap',
+    homeStage: 'home',
+  });
+  expect(api.error).toHaveBeenCalledWith('读取启动状态失败', '合成桌面启动握手失败');
+  expect(api.mutate).not.toHaveBeenCalled();
 });

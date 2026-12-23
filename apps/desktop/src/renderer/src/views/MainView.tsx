@@ -1666,7 +1666,10 @@ function MainWorkspace(): ReactElement {
             conversationWindows.markDirty(key);
             selectedChanged ||= key === activeKey;
           }
-          if (selectedChanged) void refreshWindow();
+          if (selectedChanged) {
+            void refreshWindow();
+            setBackfillRevision((count) => count + 1);
+          }
           if (notice.targets.length) {
             if (headFileAt !== notice.at) {
               headFileAt = notice.at;
@@ -1682,7 +1685,10 @@ function MainWorkspace(): ReactElement {
         );
         conversationWindows.noteUnknownChange(activeNotified ? undefined : activeKey);
         if (activeNotified) backgroundRevision = conversationWindows.revision;
-        else void refreshWindow();
+        else {
+          void refreshWindow();
+          setBackfillRevision((count) => count + 1);
+        }
         if (notice?.notifiedTargets?.length) {
           backgroundRefresh.request();
         } else {
@@ -2320,6 +2326,7 @@ function MainWorkspace(): ReactElement {
    * key 用 `gap:前一条seq:后一条seq`，与多选里的缺口 id 同一套写法。
    */
   const [resolvedGaps, setResolvedGaps] = useState<Set<string>>(() => new Set());
+  const [backfillRevision, setBackfillRevision] = useState(0);
   const [unplacedRoaming, setUnplacedRoaming] = useState<{
     conversation: Conversation;
     messages: MessageWire[];
@@ -2762,6 +2769,7 @@ function MainWorkspace(): ReactElement {
               source: 'roaming' as const,
             }));
             setLoaded((current) => mergeRoamingTimeline(kind, current, incoming));
+            setBackfillRevision((count) => count + 1);
             const hasVisible =
               preferenceValue('showEmptyMessages') ||
               incoming.some((row) => isRenderableMessage(row));
@@ -4493,9 +4501,10 @@ function MainWorkspace(): ReactElement {
     automaticGapAttempts.current.clear();
   }, [selectedUid, isDirect, isGroup, messageScope]);
 
-  // 补拉成功会解除对应隐藏记录；只同步标记，不再触发时间线重载。
+  // 补拉成功会解除对应隐藏记录；只在会话切换或实际收到非空首批／缺口补回时同步标记，避免冷切换重复查两遍及每次翻页重查。
+  const hasLoadedMessages = loaded.length > 0;
   useEffect(() => {
-    if (!selectedUid || !(isDirect || isGroup)) return;
+    if (!selectedUid || !(isDirect || isGroup) || (!hasLoadedMessages && messagesLoading)) return;
     let alive = true;
     const revision = deletionRevision.current;
     const target = { kind: isGroup ? ('group' as const) : ('c2c' as const), conv: selectedUid };
@@ -4515,7 +4524,15 @@ function MainWorkspace(): ReactElement {
     return () => {
       alive = false;
     };
-  }, [loaded, selectedUid, isDirect, isGroup, messageScope]);
+  }, [
+    selectedUid,
+    isDirect,
+    isGroup,
+    messageScope,
+    hasLoadedMessages,
+    messagesLoading,
+    backfillRevision,
+  ]);
 
   const selectedGroupConversationForDetail = shell.selectedGroupConversation;
 
@@ -12241,8 +12258,8 @@ function MainWorkspace(): ReactElement {
   }
 
   useEffect(() => {
-    resolveProfiles(loaded.map((message) => message.senderUid));
-  }, [loaded, resolveProfiles]);
+    if (!isGroup) resolveProfiles(loaded.map((message) => message.senderUid));
+  }, [isGroup, loaded, resolveProfiles]);
 
   useEffect(() => {
     if (!privatePreview || privatePreview.scope !== messageScope) return;
@@ -13938,6 +13955,10 @@ function MainWorkspace(): ReactElement {
                                     minSeq: rows[0]?.msgSeq ?? null,
                                     anchored: true,
                                   };
+                                  loadedRef.current = rows;
+                                  verifiedWindowRowsRef.current = rows;
+                                  loadedRevisionRef.current = conversationWindows.revision;
+                                  windowVerifiedAtRef.current = Date.now();
                                   setLoaded(rows);
                                   setAnchoredToLatest(true);
                                   setHasNewer(false);

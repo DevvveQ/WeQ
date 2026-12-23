@@ -172,6 +172,28 @@ describe('会话阅读窗口缓存', () => {
     cache.clear();
     expect(cache.getPosition('expired')).toBeUndefined();
   });
+  it('后台预取不覆盖用户已翻页或留有阅读位置的已访问窗口，脏尾页仍可被刷新', () => {
+    const cache = new ConversationWindowCache<{ id: number }>();
+    const paged = { ...window(200), readingPosition: undefined };
+    cache.put('group:paged', paged);
+    cache.put('group:paged', { ...window(25), readingPosition: undefined, prefetched: true });
+    expect(cache.peek('group:paged')?.rows).toHaveLength(200);
+    expect(cache.peek('group:paged')?.prefetched).toBeUndefined();
+
+    const anchored = window(50);
+    cache.put('group:anchored', anchored);
+    cache.markDirty('group:anchored');
+    cache.put('group:anchored', { ...window(25), readingPosition: undefined, prefetched: true });
+    expect(cache.peek('group:anchored')?.rows).toHaveLength(50);
+    expect(cache.peek('group:anchored')?.readingPosition).toEqual(anchored.readingPosition);
+
+    cache.put('group:stale-tail', { ...window(25), readingPosition: undefined });
+    cache.markDirty('group:stale-tail');
+    cache.put('group:stale-tail', { ...window(25), readingPosition: undefined, prefetched: true });
+    expect(cache.peek('group:stale-tail')?.prefetched).toBe(true);
+    expect(cache.peek('group:stale-tail')?.dirty).toBe(false);
+    cache.clear();
+  });
   it('账号、数据域与会话类型分别隔离', () => {
     const keys = [
       conversationWindowKey('account-a', 'c2c', '1'),

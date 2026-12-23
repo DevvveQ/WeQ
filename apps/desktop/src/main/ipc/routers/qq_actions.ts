@@ -20,6 +20,7 @@ import {
   runFavoriteEmojiImport,
   type PanelFavItem,
 } from '@weq/service';
+import { withDatabasePriority } from '@weq/db';
 import { getAppContext, type AccountServices } from '../../context/app_context';
 import { procedure, router } from '../trpc';
 import type { QQWriteBinding } from './qq_write';
@@ -1134,13 +1135,15 @@ export function createQQActionsRouter(
       }),
     ),
     groupPermissions: procedure.input(group).query(({ input: i }) =>
-      read(i, async (s) => {
-        const permissions = await groupPermissions(s, i.groupId);
-        return {
-          ...permissions,
-          ...(await s.groupInfo.ownAdminRestrictions(i.groupId, permissions.role)),
-        };
-      }),
+      withDatabasePriority('background', () =>
+        read(i, async (s) => {
+          const permissions = await groupPermissions(s, i.groupId);
+          return {
+            ...permissions,
+            ...(await s.groupInfo.ownAdminRestrictions(i.groupId, permissions.role)),
+          };
+        }),
+      ),
     ),
     groupAdminPermissions: procedure.input(group.extend({ targetUid: uid })).query(({ input: i }) =>
       read(i, async (s) => {

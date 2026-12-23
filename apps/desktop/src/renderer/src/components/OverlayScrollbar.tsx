@@ -179,10 +179,12 @@ export function OverlayScrollbar({
     if (content && !windowed) resizeObserver.observe(content);
 
     const mutationObserver = new MutationObserver(updateVisibleScrollbar);
-    mutationObserver.observe(target, { childList: true, subtree: true });
-    // 时间线总高由虚拟列表直接写入，不再从父层 RO 反向订阅行高变化。
-    if (content && windowed)
+    if (content && windowed) {
+      // 虚拟列表总高由引擎直接写入 content.style.height，不挂 subtree 监听避免每帧虚拟行增删触发回调。
       mutationObserver.observe(content, { attributes: true, attributeFilter: ['style'] });
+    } else {
+      mutationObserver.observe(target, { childList: true, subtree: true });
+    }
 
     scheduleTrackUpdate();
 

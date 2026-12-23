@@ -97,6 +97,7 @@ export async function openStartupAccount(
       },
       ...(cfg.dbKey ? { dbKey: cfg.dbKey } : {}),
       ...(cfg.algos?.['nt_msg.db'] ? { algo: cfg.algos['nt_msg.db'] } : {}),
+      ...(cfg.algos && Object.keys(cfg.algos).length > 0 ? { algos: cfg.algos } : {}),
       ...(cfg.mobile ? { mobile: true } : {}),
     });
   } else {
@@ -107,6 +108,7 @@ export async function openStartupAccount(
       ...(cfg.uid ? { uid: cfg.uid } : {}),
       dbKey: cfg.dbKey,
       algo: test.algo,
+      ...(cfg.algos && Object.keys(cfg.algos).length > 0 ? { algos: cfg.algos } : {}),
       ...(cfg.displayName ? { displayName: cfg.displayName } : {}),
       ...(cfg.avatarUrl ? { avatarUrl: cfg.avatarUrl } : {}),
       ...(cfg.dataDir ? { dataDir: cfg.dataDir } : {}),

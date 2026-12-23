@@ -248,9 +248,20 @@ class ChatTimelineTransition extends Component<ChatTimelineProps> {
     const scroll = scrollRef.current;
     if (!active || !previous.active || scope !== previous.scope || !scroll?.clientHeight)
       return null;
+    const isPurePrepend =
+      messages !== previous.messages &&
+      previous.messages.length > 0 &&
+      messages.length > previous.messages.length &&
+      previous.messages[0]?.id !== messages[0]?.id &&
+      previous.messages.at(-1)?.id === messages.at(-1)?.id &&
+      gaps === previous.gaps &&
+      deleted === previous.deleted &&
+      isHidden === previous.isHidden &&
+      unreadBoundary === previous.unreadBoundary;
     const edits =
       !loading &&
       !previous.loading &&
+      !isPurePrepend &&
       jumpRevision === previous.jumpRevision &&
       (messages !== previous.messages ||
         this.props.displayRows !== previous.displayRows ||

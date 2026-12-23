@@ -1895,7 +1895,7 @@ export class UserConfigService {
    */
   renameAccountConfigId(
     oldConfigId: string,
-    patch: { uin: string; configId: string; uid?: string },
+    patch: { uin: string; configId: string; uid?: string; identityVerifiedStamp?: string },
   ): string | null {
     if (!oldConfigId || !patch.configId || oldConfigId === patch.configId) return null;
     if (existsSync(join(this.root, 'config', 'accounts', `${patch.configId}.json`))) return null;
@@ -1918,6 +1918,9 @@ export class UserConfigService {
       uin: patch.uin,
       configId: patch.configId,
       ...(patch.uid ? { uid: patch.uid } : {}),
+      ...(patch.identityVerifiedStamp
+        ? { identityVerifiedStamp: patch.identityVerifiedStamp }
+        : {}),
     };
     try {
       writeFileAtomicSync(
@@ -1964,6 +1967,29 @@ export class UserConfigService {
       movedDirs: moved,
     });
     return patch.configId;
+  }
+
+  /** 记录静态账号已通过权威身份核验的文件印记，后续未变动启动可跳过重复探测。 */
+  markAccountIdentityVerified(configId: string, stamp: string): void {
+    if (!configId || !stamp) return;
+    const path = join(this.root, 'config', 'accounts', `${configId}.json`);
+    if (!existsSync(path)) return;
+    try {
+      const record = normalizeAccountConfig(
+        JSON.parse(readFileSync(path, 'utf-8')) as AccountConfig,
+      );
+      if (record.identityVerifiedStamp === stamp) return;
+      writeFileAtomicSync(
+        path,
+        JSON.stringify({ ...record, identityVerifiedStamp: stamp }, null, 2),
+      );
+    } catch (error) {
+      this.logger.warn('failed to persist static identity stamp', {
+        event: 'mark-static-identity-stamp-failed',
+        configId,
+        ...logErrorContext(error),
+      });
+    }
   }
 
   /** 目录改名；源不存在或目标已存在时跳过（不覆盖已有数据）。 */

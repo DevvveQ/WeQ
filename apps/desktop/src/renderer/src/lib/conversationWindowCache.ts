@@ -23,7 +23,7 @@ export class ConversationWindowCache<T> {
       value: ConversationWindow<T>;
       speculative: boolean;
       bytes: number;
-      timer?: ReturnType<typeof setTimeout>;
+      cancelAccount?: () => void;
     }
   >();
   private bytes = 0;
@@ -80,6 +80,18 @@ export class ConversationWindowCache<T> {
   }
   put(key: string, value: ConversationWindow<T>, anchorIndex?: number): void {
     const previous = this.entries.get(key);
+    // 后台投机预取不覆盖用户已访问且含阅读位置或更完整未失效的窗口，避免回群时丢失历史与阅读锚点。
+    if (
+      value.prefetched === true &&
+      previous &&
+      !previous.speculative &&
+      (previous.value.readingPosition ||
+        (!previous.value.dirty &&
+          !this.changedSince(key, previous.value.revision) &&
+          previous.value.rows.length > value.rows.length))
+    ) {
+      return;
+    }
     const speculative = value.prefetched === true && (previous?.speculative ?? true);
     if (value.readingPosition) this.setPosition(key, value.readingPosition);
     // 直接切回未变的窗口时只更新阅读位置和版本，沿用已核算的体积或在途任务。
@@ -97,23 +109,26 @@ export class ConversationWindowCache<T> {
       Math.min((anchorIndex ?? value.rows.length - 100) - 50, value.rows.length - 200),
     );
     const end = Math.min(value.rows.length, start + 200);
+    const sliced = start > 0 || end < value.rows.length;
+    const anchorInSlice = anchorIndex !== undefined && anchorIndex >= start && anchorIndex < end;
     value = {
       ...value,
       rows: value.rows.slice(start, end),
       hasOlder: value.hasOlder || start > 0,
       hasNewer: value.hasNewer || end < value.rows.length,
       anchored: value.anchored && end === value.rows.length,
+      ...(sliced && !anchorInSlice ? { readingPosition: undefined } : {}),
     };
     const entry = {
       value,
       speculative,
       bytes: 0,
-      timer: undefined as ReturnType<typeof setTimeout> | undefined,
+      cancelAccount: undefined as (() => void) | undefined,
     };
     this.entries.set(key, entry);
-    // 切换时立即可读；体积核算移到下一轮任务，避免在 React render 中序列化消息。
-    entry.timer = setTimeout(() => {
-      entry.timer = undefined;
+    // 切换时立即可读；体积核算移到空闲期（浏览器走 requestIdleCallback，测试环境回退 setTimeout），避免抢占切会话首帧。
+    const accountBytes = () => {
+      entry.cancelAccount = undefined;
       if (this.entries.get(key) !== entry) return;
       try {
         entry.bytes = new TextEncoder().encode(
@@ -128,7 +143,14 @@ export class ConversationWindowCache<T> {
       this.bytes += entry.bytes;
       if (entry.bytes > 12 * 1024 * 1024) this.remove(key);
       this.trim();
-    }, 0);
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(accountBytes, { timeout: 500 });
+      entry.cancelAccount = () => window.cancelIdleCallback(id);
+    } else {
+      const id = setTimeout(accountBytes, 0);
+      entry.cancelAccount = () => clearTimeout(id);
+    }
     this.trim();
   }
   private trim(): void {
@@ -175,7 +197,7 @@ export class ConversationWindowCache<T> {
   }
   private remove(key: string): void {
     const entry = this.entries.get(key);
-    if (entry?.timer !== undefined) clearTimeout(entry.timer);
+    entry?.cancelAccount?.();
     if (entry) this.bytes -= entry.bytes;
     this.entries.delete(key);
   }

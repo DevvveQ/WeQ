@@ -43,6 +43,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const requireFromHere = createRequire(import.meta.url);
 
 let cached: NativeBundle | undefined;
+let cachedBuildInfo: { path: string; info: NativeBuildInfo | null } | undefined;
 const loadedPaths = new WeakMap<object, string>();
 
 /** 已实际载入的绑定路径，供只读元数据子进程复用，不重新猜测组件来源。 */
@@ -187,6 +188,17 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
   loadedPaths.set(ntHelper, ntHelperPath);
 
   cached = { ntHelper };
+  try {
+    cachedBuildInfo = {
+      path: ntHelperPath,
+      info:
+        typeof ntHelper.getBuildInfo === 'function'
+          ? { ...ntHelper.getBuildInfo(), sealActive }
+          : null,
+    };
+  } catch {
+    cachedBuildInfo = undefined;
+  }
   logToFile('[loadNative] Native module loaded and cached successfully', {
     nativeRoot,
     elapsedMs: Date.now() - startedAt,
@@ -197,6 +209,7 @@ export function loadNative(opts: LoadNativeOptions = {}): NativeBundle {
 /** Drop the cached bundle. Mostly for tests. */
 export function resetNativeCache(): void {
   cached = undefined;
+  cachedBuildInfo = undefined;
 }
 
 /**
@@ -230,6 +243,7 @@ export function readNativeBuildInfo(opts: LoadNativeOptions = {}): NativeBuildIn
     nativeRoot = opts.nativeRoot ?? resolveNativeRoot();
     const platformRoot = resolvePlatformRoot(nativeRoot);
     addonPath = join(platformRoot, 'nt_helper.node');
+    if (cachedBuildInfo && cachedBuildInfo.path === addonPath) return cachedBuildInfo.info;
     assertExists(addonPath, 'nt_helper.node');
     // Verify provenance/hash/seal BEFORE calling require() so an untrusted binary
     // can never execute DllMain/.init_array constructors via build-info probing.
@@ -239,8 +253,12 @@ export function readNativeBuildInfo(opts: LoadNativeOptions = {}): NativeBuildIn
   }
   try {
     const ntHelper = requireFromHere(addonPath) as NtHelperBinding;
-    if (typeof ntHelper.getBuildInfo !== 'function') return null;
-    return { ...ntHelper.getBuildInfo(), sealActive };
+    const info =
+      typeof ntHelper.getBuildInfo === 'function'
+        ? { ...ntHelper.getBuildInfo(), sealActive }
+        : null;
+    cachedBuildInfo = { path: addonPath, info };
+    return info;
   } catch {
     return null;
   }

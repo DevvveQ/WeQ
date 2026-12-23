@@ -16,12 +16,14 @@ export function WebBusinessCache({
   fallback: ReactNode;
 }): ReactNode {
   const client = useQueryClient();
-  const [ready, setReady] = useState(false);
+  // 桌面端 SQLite 在本机，无需用 250ms IndexedDB 恢复门禁挡住工作区挂载；
+  // 仅 Web/Remote 端先等缓存回填以加快弱网首屏。
+  const [ready, setReady] = useState(!IS_WEB);
   useEffect(() => {
     const unbind = bindRemoteDataCache(scope);
     let alive = true;
     let stop: (() => Promise<void>) | undefined;
-    let mounted = false;
+    let mounted = !IS_WEB;
     const watch = () => {
       if (!stop && alive) stop = watchBusinessCache(client, scope);
     };
@@ -30,25 +32,26 @@ export function WebBusinessCache({
       mounted = true;
       setReady(true);
     };
-    // 目录慢读可以晚到，hydrate 只填补比在线结果旧的显示状态。
-    const timeout = window.setTimeout(() => {
-      start();
-      if (!currentRemoteDataCacheStatus()) watch();
-    }, 250);
+    const timeout = IS_WEB
+      ? window.setTimeout(() => {
+          start();
+          if (!currentRemoteDataCacheStatus()) watch();
+        }, 250)
+      : undefined;
     void restoreBusinessCache(
       client,
       scope,
       undefined,
-      () => alive && (!mounted || Boolean(currentRemoteDataCacheStatus())),
+      () => alive && (!mounted || !IS_WEB || Boolean(currentRemoteDataCacheStatus())),
     ).finally(() => {
-      window.clearTimeout(timeout);
+      if (timeout !== undefined) window.clearTimeout(timeout);
       watch();
       start();
     });
     return () => {
       alive = false;
       unbind();
-      window.clearTimeout(timeout);
+      if (timeout !== undefined) window.clearTimeout(timeout);
       void stop?.();
     };
   }, [client, scope]);

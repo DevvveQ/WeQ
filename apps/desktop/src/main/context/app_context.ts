@@ -2522,20 +2522,15 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         undefined,
         (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
       );
-      const roamingBackfill = await createRoamingBackfill(
-        userConfig,
-        session,
-        accountConfig,
-        exportConfigId,
-        msgs,
-        gapHistory,
-      );
+      const [roamingBackfill] = await Promise.all([
+        createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
+        dressInstall.prepareMessageRendering(),
+      ]);
       // 只捕获本账号的服务，不在查询时读取可能已切号的 this.services。
       const contentSearch = new ContentSearchStore(
         join(userConfig.cacheDir(join('content-search', exportConfigId)), 'observed.json'),
       );
       let generatedSources: GeneratedSearchSources | undefined;
-      await dressInstall.prepareMessageRendering();
       const proxyReactions = new GroupReactionWatch(
         (group, seqs) => session.groupMsgs.listReactionStates(group, seqs),
         () => this.account === session,
@@ -3436,7 +3431,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
       // Persist credentials + metadata, keyed by data directory. Must run
       // before the monitor starts so its patches land on an existing record.
       accountConfig.save(metadata);
-      await accountConfig.refreshDisplayName();
+      void accountConfig.refreshDisplayName();
       const mail = this.services.mail;
       mail.startBackground({
         notifications:
@@ -3886,19 +3881,14 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         undefined,
         (conv) => gapHistory.cachedTimeline('c2c', conv, 0, 0, 200, true),
       );
-      const roamingBackfill = await createRoamingBackfill(
-        userConfig,
-        session,
-        accountConfig,
-        exportConfigId,
-        msgs,
-        gapHistory,
-      );
+      const [roamingBackfill] = await Promise.all([
+        createRoamingBackfill(userConfig, session, accountConfig, exportConfigId, msgs, gapHistory),
+        dressInstall.prepareMessageRendering(),
+      ]);
       const contentSearch = new ContentSearchStore(
         join(userConfig.cacheDir(join('content-search', exportConfigId)), 'observed.json'),
       );
       let generatedSources: GeneratedSearchSources | undefined;
-      await dressInstall.prepareMessageRendering();
       const unifiedSearch = new UnifiedSearchService(session, {
         searchMessageStates: (kind, conv, rows) => msgs.searchMessageStates(kind, conv, rows),
         searchContent: (category, keyword, limit, offset) =>
@@ -4548,7 +4538,7 @@ export function initAppContext(fileRoot?: string, hostRoot?: string): AppContext
         ...(selfPreview.displayName ? { displayName: selfPreview.displayName } : {}),
         ...(selfPreview.avatarUrl ? { avatarUrl: selfPreview.avatarUrl } : {}),
       });
-      await accountConfig.refreshDisplayName();
+      void accountConfig.refreshDisplayName();
       const mail = this.services.mail;
       mail.startBackground({
         notifications:

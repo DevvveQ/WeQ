@@ -105,6 +105,7 @@ export function useWorkspaceDrafts(input: DraftInput) {
    * 标记也要亮。flushDraft 是异步的（落库完成前 state 不会动），所以不能只靠它。
    */
   const syncDraftsFromPending = useCallback((): void => {
+    if (pendingDraftsRef.current.size === 0) return;
     setDrafts((current) => {
       const next = { ...current };
       for (const [id, pending] of pendingDraftsRef.current) applyDraft(next, id, pending.body);

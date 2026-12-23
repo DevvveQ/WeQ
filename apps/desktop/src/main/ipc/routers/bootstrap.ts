@@ -132,7 +132,8 @@ import {
   takeAccountSwitchRequest,
   type AccountSwitchRequest,
 } from '../../account_switch_bus';
-import { readNativeBuildInfo } from '@weq/native';
+import { readNativeBuildInfo, readSipEnabledAsync } from '@weq/native';
+import { computeStaticBackupStamp } from '../../static_account_identity_migration';
 import { procedure, router } from '../trpc';
 import { isStartupSafeMode } from '../../startup_recovery';
 import { fullModeAllowed } from '../../context/full_mode';
@@ -815,7 +816,9 @@ export const bootstrapRouter = router({
    *
    * 只提供系统状态；读取能力取决于目标和读取端的签名，不能单凭 SIP 判断。
    */
-  sipEnabled: procedure.query(() => requirePlatform().sipEnabled()),
+  sipEnabled: procedure.query(() =>
+    process.platform === 'darwin' ? readSipEnabledAsync() : requirePlatform().sipEnabled(),
+  ),
 
   /** Online-instance probe (with the single-process uin-iteration refinement). */
   probeOnline: procedure
@@ -3670,6 +3673,7 @@ export const bootstrapRouter = router({
         uid: z.string().optional(),
         dbKey: z.string(),
         algo: algoSchema.optional(),
+        algos: z.record(z.string(), algoSchema).optional(),
         displayName: z.string().optional(),
         avatarUrl: z.string().optional(),
         dataDir: z.string().optional(),
@@ -3692,10 +3696,12 @@ export const bootstrapRouter = router({
       const uid = input.uid || (await ensureUidForUin(requireBootstrap(), input.uin)) || '';
       if (uid) rememberAccountUid(input.uin, uid);
 
-      let algos: Record<string, import('@weq/native').DatabaseAlgorithms> = {};
+      const algos: Record<string, import('@weq/native').DatabaseAlgorithms> = {
+        ...(input.algos ?? {}),
+      };
       if (input.algo) {
-        algos = { 'nt_msg.db': input.algo };
-      } else {
+        algos['nt_msg.db'] = input.algo;
+      } else if (!algos['nt_msg.db']) {
         const msgDbPath = platform.ntMsgDbPath(input.uin);
         if (!msgDbPath) {
           throw new Error(`nt_msg.db not found for uin=${input.uin}`);
@@ -3704,11 +3710,9 @@ export const bootstrapRouter = router({
         if (!probe.success || !probe.pageHmacAlgorithm || !probe.kdfHmacAlgorithm) {
           throw new Error('数据库密钥不正确，无法打开。');
         }
-        algos = {
-          'nt_msg.db': {
-            pageHmacAlgorithm: probe.pageHmacAlgorithm,
-            kdfHmacAlgorithm: probe.kdfHmacAlgorithm,
-          },
+        algos['nt_msg.db'] = {
+          pageHmacAlgorithm: probe.pageHmacAlgorithm,
+          kdfHmacAlgorithm: probe.kdfHmacAlgorithm,
         };
       }
 
@@ -3727,24 +3731,26 @@ export const bootstrapRouter = router({
         ),
       );
       // 顺带把该账号在 login.db 里的 A1 payload（native 已用设备 guid 解出）记进
-      // 账号配置。`setAccount` 已经 seed 好记录，这里再 patch。整段 best-effort：
-      // 解不出来 / 没有 A1 就跳过，绝不影响开账号。
+      // 账号配置。best-effort 后台执行，避免解密 login.db 阻塞账号首屏返回。
       {
         const services = ctx.services;
-        if (services) {
-          try {
-            const accounts = await requireBootstrap().detect.listAccounts();
-            const row = accounts.find((a) => a.uin === input.uin);
-            if (row?.a1Payload) services.accountConfig.setA1Payload(row.a1Payload);
-            // 同一个 native 调用顺手带回了设备 guid；已有记录时 setGuid 自身会跳过。
-            if (row?.guid) services.accountConfig.setGuid(row.guid);
-          } catch (e) {
-            logger.warn('failed to resolve a1 payload (non-fatal)', {
-              event: 'a1-payload-resolve-failed',
-              accountUin: input.uin,
-              ...logErrorContext(e),
+        const session = ctx.account;
+        if (services && session) {
+          void requireBootstrap()
+            .detect.listAccounts()
+            .then((accounts) => {
+              if (ctx.account !== session) return;
+              const row = accounts.find((a) => a.uin === input.uin);
+              if (row?.a1Payload) services.accountConfig.setA1Payload(row.a1Payload);
+              if (row?.guid) services.accountConfig.setGuid(row.guid);
+            })
+            .catch((e) => {
+              logger.warn('failed to resolve a1 payload (non-fatal)', {
+                event: 'a1-payload-resolve-failed',
+                accountUin: input.uin,
+                ...logErrorContext(e),
+              });
             });
-          }
         }
       }
       // Must land AFTER setAccount — that's what seeds the config record the
@@ -3832,6 +3838,7 @@ export const bootstrapRouter = router({
         dirPath: z.string().min(1),
         dbKey: z.string().optional(),
         algo: algoSchema.optional(),
+        algos: z.record(z.string(), algoSchema).optional(),
         mobile: z.boolean().optional(),
         preview: z.object({
           uin: z.string().min(1),
@@ -3854,8 +3861,8 @@ export const bootstrapRouter = router({
       // 老账号会永远打不开。preview 只用来展示，`setStaticAccount` 收到的也是
       // probe 的结果，配置随之被纠正。
       const checked = await measureDatabaseStartup('backupProbe', async () => {
-        if (!input.dbKey && rpc.startupProbe) {
-          const ready = await rpc.startupProbe(dirPath, input.preview.uin);
+        if (rpc.startupProbe) {
+          const ready = await rpc.startupProbe(dirPath, input.preview.uin, input.dbKey);
           if (ready) return ready;
         }
         const loginDbPaths = (() => {
@@ -3874,17 +3881,31 @@ export const bootstrapRouter = router({
       if (checked.status === 'needKey') throw new Error('此备份需要数据库密钥，请先验证。');
       if (checked.status === 'error') throw new Error(checked.error);
       const dbKey = checked.dbKey;
-      const algos: Record<string, import('@weq/native').DatabaseAlgorithms> | undefined = input.algo
-        ? { 'nt_msg.db': input.algo }
-        : undefined;
+      const mergedAlgos: Record<string, import('@weq/native').DatabaseAlgorithms> = {
+        ...(input.algos ?? {}),
+        ...(input.algo ? { 'nt_msg.db': input.algo } : {}),
+      };
+      const algos = Object.keys(mergedAlgos).length > 0 ? mergedAlgos : undefined;
+      const isMobile = Boolean(input.mobile || checked.mobile);
 
       await measureDatabaseStartup('openAccount', () =>
         ctx.setStaticAccount(dirPath, checked.preview, {
           ...(dbKey ? { dbKey } : {}),
           ...(algos ? { algos } : {}),
-          ...(input.mobile || checked.mobile ? { mobile: true } : {}),
+          ...(isMobile ? { mobile: true } : {}),
         }),
       );
+      if (!isMobile || dbKey) {
+        const configId = ctx.services?.accountConfig.getConfigId();
+        const userConfig = ctx.bootstrap?.userConfig;
+        if (configId && userConfig) {
+          void computeStaticBackupStamp(dirPath)
+            .then((stamp) => {
+              if (stamp) userConfig.markAccountIdentityVerified(configId, stamp);
+            })
+            .catch(() => undefined);
+        }
+      }
       return ctx.account!.context;
     }),
 

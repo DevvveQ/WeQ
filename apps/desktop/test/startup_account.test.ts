@@ -162,17 +162,18 @@ it('密钥不正确不调用打开接口，错误传给启动任务', async () =
   expect(caller.openAccount).not.toHaveBeenCalled();
 });
 
-it('静态手机备份仍走正式探测入口，不依赖在线 QQ 或 Mac 数据目录', async () => {
+it('静态手机备份仍走正式探测入口并转发已存分库算法，不依赖在线 QQ 或 Mac 数据目录', async () => {
   const { config, caller, account, algo } = fixture();
-  config.listAccountConfigs.mockReturnValue([
-    { ...account, static: true, mobile: true, algos: { 'nt_msg.db': algo } },
-  ]);
+  const profileAlgo = { pageHmacAlgorithm: 'fixture-page-2', kdfHmacAlgorithm: 'fixture-kdf-2' };
+  const algos = { 'nt_msg.db': algo, 'profile_info.db': profileAlgo };
+  config.listAccountConfigs.mockReturnValue([{ ...account, static: true, mobile: true, algos }]);
   await openStartupAccount(config, caller, true);
   expect(caller.openStaticAccount).toHaveBeenCalledWith({
     dirPath: account.dataDir,
     preview: { uin: account.uin, uid: account.uid, displayName: '', avatarUrl: '' },
     dbKey: account.dbKey,
     algo,
+    algos,
     mobile: true,
   });
   expect(caller.qqDataAccess).not.toHaveBeenCalled();

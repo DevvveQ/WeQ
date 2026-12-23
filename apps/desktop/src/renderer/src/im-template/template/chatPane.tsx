@@ -1,5 +1,5 @@
 import { Languages } from 'lucide-react';
-import { useChatTimelineNavigation } from './useChatTimelineNavigation';
+import { useChatTimelineNavigation, type BottomJumpStore } from './useChatTimelineNavigation';
 import { ChatTimeline } from './chatTimeline';
 import {
   messageGroups,
@@ -849,6 +849,30 @@ export type ChatPaneProps = {
   /** 隐藏无正文消息时，已知已占位的空消息 seq，避免被误算成缺失消息。 */
   knownEmptySeqs?: ReadonlySet<string>;
 };
+
+function BottomJumpPillGate({
+  store,
+  forceShow,
+  allowScrollButton,
+  active,
+  ariaLabel,
+  children,
+}: {
+  store: BottomJumpStore;
+  forceShow: boolean;
+  allowScrollButton: boolean;
+  active: boolean;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  const showBottomJump = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  if (!forceShow && !(showBottomJump && allowScrollButton)) return null;
+  return (
+    <NewMessagePill active={active} ariaLabel={ariaLabel}>
+      {children}
+    </NewMessagePill>
+  );
+}
 
 export function ChatPane(props: ChatPaneProps) {
   const voice = useVoiceMode();
@@ -2196,7 +2220,7 @@ function ChatPaneContent({
     isActiveConversation,
     resetReadGesture,
     requestReadAtBottom,
-    showBottomJump,
+    bottomJumpStore,
     timelineEnabled,
     timelineContentRef,
     observeMessageVisibility,
@@ -2314,6 +2338,7 @@ function ChatPaneContent({
     if (!atLatest && !loading && !loadingNewer && !loadingOlder) void onLoadNewer?.(element);
   });
   const pagingEnabled = Boolean(onLoadOlder || onLoadNewer);
+  const hasVisibleMessages = visibleMessages.length > 0;
   useEffect(() => {
     const element = messageScrollRef.current;
     if (!tabActive || !pagingEnabled || !element) return;
@@ -2322,7 +2347,7 @@ function ChatPaneContent({
     tabActive,
     pagingEnabled,
     conversation?.id,
-    visibleMessages.length,
+    hasVisibleMessages,
     hasOlder,
     atLatest,
     loading,
@@ -2805,6 +2830,9 @@ function ChatPaneContent({
   useEffect(() => {
     setEmojiOpen(false);
     setToolsOpen(false);
+    setArkOpen(false);
+    setRedPacketOpen(false);
+    setFontOpen(false);
     // 切会话就关掉位置菜单与两个位置面板 —— 位置共享面板卸载会停心跳，
     // 等价于「退出上一场共享」。
     setLocationMenu(null);
@@ -8030,46 +8058,46 @@ function ChatPaneContent({
       <OverlayScrollbar
         scrollRef={messageScrollRef}
         className="weq-message-scrollbar"
-        refreshKey={`${conversation.id}:${visibleMessages.length}:${timelineEnabled}`}
+        refreshKey={`${conversation.id}:${visibleMessages.length === 0}:${timelineEnabled}`}
       />
 
-      {showNewMessagePill ||
-      (showBottomJump && mediaSettings.data?.showScrollToBottomButton !== false) ? (
-        <NewMessagePill
-          active={tabActive}
-          ariaLabel={bottomUnreadCount > 0 ? '新消息' : '定位到底部'}
-        >
-          {onPreviewLatest ? (
-            <button
-              className="new-message-preview"
-              type="button"
-              title={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
-              aria-label={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
-              onClick={() => onPreviewLatest(conversation)}
-            >
-              <Eye size={15} />
-            </button>
-          ) : null}
+      <BottomJumpPillGate
+        store={bottomJumpStore}
+        forceShow={showNewMessagePill}
+        allowScrollButton={mediaSettings.data?.showScrollToBottomButton !== false}
+        active={tabActive}
+        ariaLabel={bottomUnreadCount > 0 ? '新消息' : '定位到底部'}
+      >
+        {onPreviewLatest ? (
           <button
-            className="new-message-bottom"
+            className="new-message-preview"
             type="button"
-            title="定位到底部"
-            aria-label="定位到底部"
-            disabled={jumpingToLatest}
-            onClick={() => void jumpToBottomAndRead()}
+            title={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
+            aria-label={bottomUnreadCount > 0 ? '预览新消息' : '预览最新消息'}
+            onClick={() => onPreviewLatest(conversation)}
           >
-            {jumpingToLatest ? <Loader2 size={14} /> : <ChevronDown size={14} strokeWidth={2.8} />}
-            {bottomUnreadCount > 0 ? (
-              <span>
-                <span className="weq-number weq-number-inherit">
-                  {formatUnreadJumpCount(bottomUnreadCount)}
-                </span>{' '}
-                条新消息
-              </span>
-            ) : null}
+            <Eye size={15} />
           </button>
-        </NewMessagePill>
-      ) : null}
+        ) : null}
+        <button
+          className="new-message-bottom"
+          type="button"
+          title="定位到底部"
+          aria-label="定位到底部"
+          disabled={jumpingToLatest}
+          onClick={() => void jumpToBottomAndRead()}
+        >
+          {jumpingToLatest ? <Loader2 size={14} /> : <ChevronDown size={14} strokeWidth={2.8} />}
+          {bottomUnreadCount > 0 ? (
+            <span>
+              <span className="weq-number weq-number-inherit">
+                {formatUnreadJumpCount(bottomUnreadCount)}
+              </span>{' '}
+              条新消息
+            </span>
+          ) : null}
+        </button>
+      </BottomJumpPillGate>
 
       <ChatJumpStack slots={jumpSlots} key={`unread-dock:${conversation.type}:${conversation.id}`}>
         {joinEffectGroup && joinEffectBinding ? (
@@ -9693,7 +9721,6 @@ function ChatPaneContent({
   );
   const gallery = (
     <ChatMediaGallery
-      key={conversation?.id}
       scopeKey={conversation?.id}
       conv={
         conversation?.type === 'group'
