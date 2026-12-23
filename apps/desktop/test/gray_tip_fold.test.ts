@@ -528,7 +528,7 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
     ][0]!;
     expect(gMutual.summary.text).toBe('小明和小红互戳了 2 次');
 
-    // 混合“别人戳你”和“你戳第三人”不误说互戳；仅 2 条拆出 2 段（无压缩收益）时不折叠，凑到 3 条才折叠
+    // 混合“别人戳你”和“你戳第三人”不误说互戳；多段含底部独占按钮行（2 段 + 1 行按钮 = 3 行）无压缩收益时不折叠
     const splitSelf = [
       pokeTip('ss1', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
       pokeTip('ss2', '<gtip><qq uin="u_self"/><nor txt="戳了戳"/><qq uin="u_bob"/></gtip>'),
@@ -545,8 +545,20 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
       ...splitSelf,
       pokeTip('ss3', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
     ];
+    expect(
+      buildGrayTipFoldProjection(splitSelfThree, {
+        enabled: true,
+        threshold: 2,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.size,
+    ).toBe(0);
+    const splitSelfFour = [
+      ...splitSelfThree,
+      pokeTip('ss4', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
+    ];
     const gSplit = [
-      ...buildGrayTipFoldProjection(splitSelfThree, {
+      ...buildGrayTipFoldProjection(splitSelfFour, {
         enabled: true,
         threshold: 2,
         conversation: groupConv,
@@ -554,18 +566,30 @@ describe('两档连续灰条分类、结构化摘要与交互投影', () => {
       }).groups.values(),
     ][0]!;
     expect(gSplit.summary.text).not.toContain('互戳');
-    expect(gSplit.summary.text).toContain('小明戳了你 2 次');
+    expect(gSplit.summary.text).toContain('小明戳了你 3 次');
     expect(gSplit.summary.text).toContain('你戳了小红');
     expect(gSplit.summary.text).not.toContain('你戳了小红 1 次');
 
-    // 单次戳你 1 条 + 同组其他 2 条贴表情（共 3 条压成 2 段）：不显示「1 次」
-    const singleToSelfWithReactions = [
+    // 2 条贴表情 + 1 条戳你 = 3 条但折叠占 2 段 + 1 行按钮 = 3 行，不折叠；凑到 4 条（3 行 < 4 行）才折且不显示「1 次」
+    const singleToSelfWithTwoReactions = [
       reactionEv('sr1', { targetSeq: '201', targetSenderUid: 'u_self', operatorUid: 'u_alice' }),
       reactionEv('sr2', { targetSeq: '201', targetSenderUid: 'u_self', operatorUid: 'u_bob' }),
       pokeTip('sr3', '<gtip><qq uin="u_alice"/><nor txt="戳了戳"/><qq uin="u_self"/></gtip>'),
     ];
+    expect(
+      buildGrayTipFoldProjection(singleToSelfWithTwoReactions, {
+        enabled: true,
+        threshold: 3,
+        conversation: groupConv,
+        user: selfUser,
+      }).groups.size,
+    ).toBe(0);
+    const singleToSelfWithThreeReactions = [
+      reactionEv('sr0', { targetSeq: '201', targetSenderUid: 'u_self', operatorUid: 'u_carol' }),
+      ...singleToSelfWithTwoReactions,
+    ];
     const gSingleToSelf = [
-      ...buildGrayTipFoldProjection(singleToSelfWithReactions, {
+      ...buildGrayTipFoldProjection(singleToSelfWithThreeReactions, {
         enabled: true,
         threshold: 3,
         conversation: groupConv,

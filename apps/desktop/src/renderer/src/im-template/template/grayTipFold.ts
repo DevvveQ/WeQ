@@ -2023,8 +2023,9 @@ export function buildGrayTipFoldProjection(
     const memberIds = members.map((message) => message.id);
     const summary = summarizeGrayTipGroup(slice.map((item) => item.classified));
     const summaryLineCount = summary.segments?.length ?? 1;
-    // 摘要行数不低于实际条数（无压缩收益，含混合占位时按真实总行数计）时不套壳折叠。
-    if (summaryLineCount >= summary.count) {
+    // 多段摘要下「展开」按钮独占底部一行；总视觉行数不低于实际条数（无压缩收益，含混合占位时按真实总行数计）时不套壳折叠。
+    const foldedRowCount = summaryLineCount + (summaryLineCount > 1 ? 1 : 0);
+    if (foldedRowCount >= summary.count) {
       for (const item of slice) {
         rows.push({
           kind: 'message',
