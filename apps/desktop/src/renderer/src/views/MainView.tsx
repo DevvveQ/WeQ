@@ -897,7 +897,8 @@ function MainWorkspace(): ReactElement {
   const groupsReady = startupStage >= 2;
   const profilesReady = startupStage >= 3;
   const secondaryReady = startupStage >= 4;
-  const onlineReady = startupStage >= 5;
+  const noticesReady = startupStage >= 5;
+  const onlineReady = startupStage >= 6;
   const initialMessagesPendingRef = useRef(false);
   const directoryOptions = {
     enabled: directoryReady || contactsPageOpen,
@@ -1372,7 +1373,7 @@ function MainWorkspace(): ReactElement {
     profileOptions,
     directoryPage,
   );
-  const noticeOptions = { enabled: secondaryReady || contactsPageOpen, staleTime: 60_000 };
+  const noticeOptions = { enabled: noticesReady || contactsPageOpen, staleTime: 60_000 };
   const buddyRequests = trpc.account.listBuddyRequests.useQuery(
     { limit: CONTACT_NOTICE_LIMIT },
     noticeOptions,
@@ -1411,7 +1412,9 @@ function MainWorkspace(): ReactElement {
                 serviceAccounts,
                 guildDirectSessions,
               ]
-            : []
+            : startupStage === 5
+              ? [buddyRequests, groupNotifies]
+              : []
   ).every((query) => query.isFetched && !query.isFetching);
   const essentialReady = firstContactsReady && selfProfile.isFetched;
   useEffect(() => {

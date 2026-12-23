@@ -13,11 +13,11 @@ afterEach(() => {
 it('首屏完成后逐批放行，上一批未完成不前进，最后一批不重复启动', () => {
   expect(nextStartupQueryStage(0, false, true)).toBeNull();
   expect(nextStartupQueryStage(0, true, false)).toBe(1);
-  for (const stage of [1, 2, 3, 4] as const) {
+  for (const stage of [1, 2, 3, 4, 5] as const) {
     expect(nextStartupQueryStage(stage, true, false)).toBeNull();
     expect(nextStartupQueryStage(stage, true, true)).toBe(stage + 1);
   }
-  expect(nextStartupQueryStage(5, true, true)).toBeNull();
+  expect(nextStartupQueryStage(6, true, true)).toBeNull();
 });
 
 it('查询失败也算本批完成，不把可行的后续批次永久阻塞', async () => {

@@ -10,7 +10,7 @@
  * 会整组件重挂、缓存随之清空，所以这里无需按账号手动清理。
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { client } from '../trpc/client';
 import { reconcileResolvedRows } from '../lib/resolvedRows';
 
@@ -42,6 +42,17 @@ export function useProfileResolver<T extends { uid: string }>(
   // resolveProfiles 内即时生效，不必等 state 提交。
   const inFlightRef = useRef<Set<string>>(new Set());
   const versions = useRef(new Map<string, number>());
+  // 多个面板可在同一批首屏渲染中请求资料。只放行一批，等待期间收集的 UID 合并进下一批。
+  const pending = useRef(new Map<string, number>());
+  const reading = useRef(false);
+  useEffect(() => {
+    const queue = pending.current;
+    const attempted = inFlightRef.current;
+    return () => {
+      for (const uid of queue.keys()) attempted.delete(uid);
+      queue.clear();
+    };
+  }, []);
 
   const primedMap = useMemo(() => {
     const map = new Map<string, T>();
@@ -61,19 +72,25 @@ export function useProfileResolver<T extends { uid: string }>(
   const resolveProfiles = useCallback(
     (uids: Iterable<string>): void => {
       const inFlight = inFlightRef.current;
-      const missing: string[] = [];
-      const captured = new Map<string, number>();
+      const queue = pending.current;
       for (const uid of uids) {
         if (!uid || primedMap.has(uid) || inFlight.has(uid)) continue;
         inFlight.add(uid);
-        missing.push(uid);
-        captured.set(uid, versions.current.get(uid) ?? 0);
+        queue.set(uid, versions.current.get(uid) ?? 0);
       }
-      if (missing.length === 0) return;
-
+      if (reading.current || !queue.size) return;
+      reading.current = true;
       void (async () => {
-        for (let i = 0; i < missing.length; i += CHUNK) {
-          const chunk = missing.slice(i, i + CHUNK);
+        while (queue.size) {
+          const captured = new Map<string, number>();
+          for (const [uid, version] of queue) {
+            queue.delete(uid);
+            if (version !== (versions.current.get(uid) ?? 0)) continue;
+            captured.set(uid, version);
+            if (captured.size === CHUNK) break;
+          }
+          if (!captured.size) continue;
+          const chunk = [...captured.keys()];
           try {
             const list = await client.account.getProfilesByUids.query({ uids: chunk });
             if (list.length > 0) {
@@ -92,6 +109,7 @@ export function useProfileResolver<T extends { uid: string }>(
             for (const uid of chunk) inFlight.delete(uid);
           }
         }
+        reading.current = false;
       })();
     },
     [primedMap],
