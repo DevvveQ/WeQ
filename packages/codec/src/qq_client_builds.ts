@@ -39,8 +39,6 @@ export type QqClientBuildInferenceRule =
   | 'desktop-build-40-slot'
   | 'harmony-cross-evidence';
 
-type VersionHint = { version: string; confidence: 'medium' | 'medium-low' };
-
 export type QqClientBuildInference = {
   platform: QqClientPlatform;
   product?: QqClientProduct;
@@ -57,8 +55,6 @@ export type QqClientBuildInference = {
     | {
         rule: 'harmony-cross-evidence';
         label: string;
-        /** 只在设备详情中展示，不能用作版本统计或推断锚点。 */
-        versionHint?: VersionHint;
       }
     | {
         rule: Exclude<QqClientBuildInferenceRule, 'harmony-cross-evidence'>;
@@ -189,6 +185,11 @@ export function parseQqClientBuildCatalog(value: unknown): QqClientBuildCatalog 
 
 export const bundledQqClientBuildCatalog = parseQqClientBuildCatalog(bundled);
 
+// v1 目录要求每项至少有一个版本。只核实平台的编号先在本地精确匹配，完整记录优先。
+const platformOnlyBuilds = new Map<string, QqClientBuild>([
+  ['537404831', { platform: 'macos', versions: [], sources: ['weq-platform'] }],
+]);
+
 /** 严格 L1 查表：仅返回已核验的精确条目，不做任何推断。 */
 export function lookupQqClientBuild(
   id: string | number | bigint | null | undefined,
@@ -196,8 +197,12 @@ export function lookupQqClientBuild(
 ): QqClientBuild | null {
   if (typeof id !== 'string' && typeof id !== 'number' && typeof id !== 'bigint') return null;
   const key = normalizeQqClientId(id);
-  if (!key) return null;
-  return Object.hasOwn(catalog.entries, key) ? (catalog.entries[key] ?? null) : null;
+  return key ? verifiedBuild(key, catalog) : null;
+}
+
+function verifiedBuild(key: string, catalog: QqClientBuildCatalog): QqClientBuild | null {
+  if (Object.hasOwn(catalog.entries, key)) return catalog.entries[key] ?? null;
+  return platformOnlyBuilds.get(key) ?? null;
 }
 
 function getProduct(entry: { product?: QqClientProduct }): QqClientProduct {
@@ -262,41 +267,21 @@ export function mergeQqClientBuildCatalog(
 }
 
 // 限定到有多项证据的编号。相差 11 也见于 iOS 和 Android 灰度版，不能向相邻编号外推。
-const harmonyCandidates = new Map<
-  string,
-  {
-    form: 'phone' | 'pad';
-    confidence: 'high' | 'medium';
-    versionHint?: VersionHint;
-  }
->([
-  [
-    '537405211',
-    { form: 'phone', confidence: 'high', versionHint: { version: '9.2.90', confidence: 'medium' } },
-  ],
-  [
-    '537405222',
-    {
-      form: 'pad',
-      confidence: 'medium',
-      versionHint: { version: '9.2.90', confidence: 'medium-low' },
-    },
-  ],
-  ['537405563', { form: 'phone', confidence: 'medium' }],
-  ['537405574', { form: 'pad', confidence: 'medium' }],
+const harmonyCandidates = new Map<string, 'phone' | 'pad'>([
+  ['537405563', 'phone'],
+  ['537405574', 'pad'],
 ]);
 
 function inferHarmonyBuild(key: string): QqClientBuildInference | null {
-  const record = harmonyCandidates.get(key);
-  if (!record) return null;
+  const form = harmonyCandidates.get(key);
+  if (!form) return null;
   return {
     platform: 'harmonyos',
-    forms: [record.form],
-    confidence: record.confidence,
+    forms: [form],
+    confidence: 'medium',
     inference: {
       rule: 'harmony-cross-evidence',
       label: '群消息特征和同一账号交替使用的两个编号，与鸿蒙 QQ 手机和平板的规律相符。',
-      ...(record.versionHint ? { versionHint: record.versionHint } : {}),
     },
   };
 }
@@ -314,7 +299,7 @@ export function inferQqClientBuild(
 ): QqClientBuildInference | null {
   if (typeof id !== 'string' && typeof id !== 'number' && typeof id !== 'bigint') return null;
   const key = normalizeQqClientId(id);
-  if (!key || Object.hasOwn(catalog.entries, key)) return null;
+  if (!key || verifiedBuild(key, catalog)) return null;
   const target = Number(key);
   const allEntries = Object.entries(catalog.entries).map(([k, entry]) => ({
     id: Number(k),

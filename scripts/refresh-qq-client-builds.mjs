@@ -415,6 +415,9 @@ export function importWeqAnchors(previous = {}) {
   // 公开配置分别列出手机和平板的编号，不能仅凭 +11 补齐其他版本。
   add(entries, 537390531, 'harmonyos', '9.2.71', { form: 'phone', source: 'harmony-profiles' });
   add(entries, 537390542, 'harmonyos', '9.2.71', { form: 'pad', source: 'harmony-profiles' });
+  // 手机版本页提供完整版本，平板只核对到 9.2.90。
+  add(entries, 537405211, 'harmonyos', '9.2.90.7735', { form: 'phone', source: 'weq' });
+  add(entries, 537405222, 'harmonyos', '9.2.90', { form: 'pad', source: 'weq' });
   // 2026-12-22 实测 iPad QQ 9.3.95.616 群消息 MsgPush from_instid=537408679（9.3.95 - 957）。
   add(entries, 537408679, 'ios', '9.3.95.616', { form: 'pad', source: 'weq' });
   // 2026-12-22 实测 iPhone QQ 9.5.0.610 群消息 MsgPush from_instid=537412119（9.5.0 - 968）。

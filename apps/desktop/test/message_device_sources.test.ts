@@ -501,14 +501,21 @@ describe('resolveDeviceSourcePresentation', () => {
     expect(harmony).toMatchObject({
       iconKind: 'harmonyos',
       iconForm: 'pad',
-      menuLabel: 'HarmonyOS 平板 QQ',
-      versionLabel: null,
-      matchKind: 'inferred',
-      originLabel: '根据多项证据推断',
+      menuLabel: 'HarmonyOS 平板 QQ 9.2.90',
+      versionLabel: '9.2.90',
+      matchKind: 'verified',
     });
     expect(deviceBuildEvidence(harmony?.autoBuild)).toMatchObject({
-      versions: [],
-      inference: { versionHint: { version: '9.2.90' } },
+      versions: ['9.2.90'],
+      inference: null,
+    });
+    expect(
+      resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537404831 }),
+    ).toMatchObject({
+      iconKind: 'macos',
+      menuLabel: 'macOS',
+      versionLabel: null,
+      matchKind: 'verified',
     });
     expect(
       resolveDeviceSourcePresentation({ fromAppId: 1001, fromInstId: 537390542 }),

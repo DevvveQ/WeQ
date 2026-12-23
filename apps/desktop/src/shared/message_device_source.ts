@@ -675,6 +675,7 @@ export function productLabel(product?: QqClientProduct): string {
 
 export const DEVICE_BUILD_SOURCE_LABELS: Readonly<Record<string, string>> = {
   weq: 'WeQ 核验锚点',
+  'weq-platform': 'WeQ 已核实平台',
   qqdecoder: 'CattaFish/qqDecoder',
   'qqnt-patcher': 'CattaFish/QQNT-Patcher',
   'qqnt-patcher-android': 'CattaFish/QQNT-Patcher（明确标注 Android）',

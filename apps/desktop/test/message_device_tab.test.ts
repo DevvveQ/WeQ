@@ -186,8 +186,13 @@ describe('设备来源的结果和依据', () => {
     expect(versions.details).toContain('9.9.26-44563');
     expect(render({ deviceSource: { fromInstId: 537406179 } }).summary).toContain('同批次推测');
     const harmony = render({ deviceSource: { fromInstId: 537405211 } });
-    expect(harmony.summary).not.toContain('9.2.90');
-    expect(harmony.details).toContain('推测版本');
+    expect(harmony.summary).toContain('9.2.90.7735');
+    expect(harmony.details).toContain('已知版本');
+    expect(render({ deviceSource: { fromInstId: 537405563 } }).summary).toContain('多项证据推测');
+    const mac = render({ deviceSource: { fromInstId: 537404831 } });
+    expect(mac.summary).toContain('macOS');
+    expect(mac.details).toContain('WeQ 已核实平台');
+    expect(mac.details).not.toMatch(/已知版本|App Store|55173/);
     expect(render({ deviceSource: { fromInstId: 537401671 } }).details).toContain('App Store');
     expect(render({ deviceSource: build }).summary).toContain('官方渠道');
   });

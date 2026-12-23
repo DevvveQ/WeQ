@@ -77,34 +77,49 @@ describe('QQ 发送端构建表', () => {
     for (const id of [537383527, 537385876, 537356503]) {
       expect(lookupQqClientBuild(id)).toBeNull();
     }
-    expect(lookupQqClientBuild(537405222)).toBeNull();
     expect(lookupQqClientBuild(537401672)).toBeNull();
     expect(lookupQqClientBuild('constructor')).toBeNull();
   });
 
   it.each([
-    [537405211, 'phone', 'high', 'medium'],
-    [537405222, 'pad', 'medium', 'medium-low'],
-    [537405563, 'phone', 'medium', null],
-    [537405574, 'pad', 'medium', null],
-  ] as const)(
-    '鸿蒙候选 %i 的版本线索不进入精确表或版本列表',
-    (id, form, confidence, versionConfidence) => {
-      expect(lookupQqClientBuild(id)).toBeNull();
-      const result = resolveQqClientBuild(id);
-      expect(result.matchKind).toBe('inferred');
-      expect(result.build).toMatchObject({ platform: 'harmonyos', forms: [form], confidence });
-      expect(result.build?.versions).toBeUndefined();
-      const info = inferQqClientBuild(id)?.inference;
-      expect(info?.rule).toBe('harmony-cross-evidence');
-      expect(info).not.toHaveProperty('anchorId');
-      if (versionConfidence) {
-        expect(info).toMatchObject({
-          versionHint: { version: '9.2.90', confidence: versionConfidence },
-        });
-      } else expect(info).not.toHaveProperty('versionHint');
-    },
-  );
+    [537405211, 'phone', '9.2.90.7735'],
+    [537405222, 'pad', '9.2.90'],
+  ] as const)('按核实的版本精度识别鸿蒙 %i', (id, form, version) => {
+    expect(resolveQqClientBuild(id)).toEqual({
+      matchKind: 'verified',
+      build: { platform: 'harmonyos', forms: [form], versions: [version], sources: ['weq'] },
+    });
+    expect(inferQqClientBuild(id)).toBeNull();
+  });
+
+  it('只核实平台的 macOS 编号不继承相邻版本，后续完整记录优先', () => {
+    expect(resolveQqClientBuild('537404831')).toEqual({
+      matchKind: 'verified',
+      build: { platform: 'macos', versions: [], sources: ['weq-platform'] },
+    });
+    expect(inferQqClientBuild(537404831)).toBeNull();
+    expect(lookupQqClientBuild(537410833)).toBeNull();
+    const full = { platform: 'macos' as const, versions: ['7.0.0-50000'], sources: ['test'] };
+    const catalog = { ...bundledQqClientBuildCatalog, entries: { '537404831': full } };
+    expect(lookupQqClientBuild(537404831n, catalog)).toEqual(full);
+  });
+
+  it.each([
+    [537405563, 'phone'],
+    [537405574, 'pad'],
+  ] as const)('鸿蒙候选 %i 仍只推断平台和形态', (id, form) => {
+    expect(lookupQqClientBuild(id)).toBeNull();
+    const result = resolveQqClientBuild(id);
+    expect(result.matchKind).toBe('inferred');
+    expect(result.build).toMatchObject({
+      platform: 'harmonyos',
+      forms: [form],
+      confidence: 'medium',
+      inference: { rule: 'harmony-cross-evidence' },
+    });
+    expect(result.build?.versions).toBeUndefined();
+    expect(inferQqClientBuild(id)?.inference).not.toHaveProperty('anchorId');
+  });
 
   it('不沿鸿蒙候选外推，后续精确记录优先', () => {
     for (const id of [537405200, 537405233, 537405552, 537405585, 537405695]) {
@@ -113,10 +128,10 @@ describe('QQ 发送端构建表', () => {
     const verified = { platform: 'android' as const, versions: ['9.5.0'], sources: ['test'] };
     const catalog = mergeQqClientBuildCatalog(bundledQqClientBuildCatalog, {
       ...bundledQqClientBuildCatalog,
-      entries: { '537405211': verified },
+      entries: { '537405563': verified },
     });
-    expect(inferQqClientBuild(537405211, catalog)).toBeNull();
-    expect(resolveQqClientBuild(537405211, catalog)).toEqual({
+    expect(inferQqClientBuild(537405563, catalog)).toBeNull();
+    expect(resolveQqClientBuild(537405563, catalog)).toEqual({
       matchKind: 'verified',
       build: verified,
     });

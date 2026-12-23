@@ -54,18 +54,15 @@ describe('消息设备详情证据', () => {
     expect(html).toContain('渠道槽 7');
   });
 
-  it('鸿蒙候选版本只在详情中显示，详情不渲染虚构的同批次锚点', () => {
-    for (const fromInstId of [537405211, 537405222, 537405563, 537405574]) {
+  it('未核实的鸿蒙编号不展示版本和同批次锚点', () => {
+    for (const fromInstId of [537405563, 537405574]) {
       const source = { fromInstId, fromAppId: 1001 };
       const presentation = resolveDeviceSourcePresentation(source);
       const evidence = deviceBuildEvidence(presentation?.autoBuild);
       const detail = markup(evidence);
       expect(detail).toContain('推断依据');
       expect(detail).not.toMatch(/已知版本|同批次锚点|相对锚点/);
-      if (fromInstId === 537405211 || fromInstId === 537405222) {
-        expect(detail).toContain('推测版本');
-        expect(detail).toContain('9.2.90');
-      } else expect(detail).not.toMatch(/推测版本|9\.2\.90/);
+      expect(detail).not.toMatch(/推测版本|9\.2\.90/);
       expect(presentation?.menuLabel).not.toContain('9.2.90');
       expect(presentation?.iconLabel).not.toContain('9.2.90');
     }

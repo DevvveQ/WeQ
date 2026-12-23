@@ -9,7 +9,6 @@ export function MessageDeviceBuildEvidence({
 }) {
   if (!evidence) return null;
   const { inference } = evidence;
-  const hint = inference?.rule === 'harmony-cross-evidence' ? inference.versionHint : null;
   return (
     <>
       {evidence.versions.length ? (
@@ -68,14 +67,6 @@ export function MessageDeviceBuildEvidence({
         <tr>
           <th scope="row">推断依据</th>
           <td>{inference.label}</td>
-        </tr>
-      ) : null}
-      {hint ? (
-        <tr>
-          <th scope="row">推测版本</th>
-          <td>
-            {hint.version}（可信度{hint.confidence === 'medium' ? '中等' : '中低'}）
-          </td>
         </tr>
       ) : null}
       {inference && 'anchorId' in inference ? (

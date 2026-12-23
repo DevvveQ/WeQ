@@ -611,7 +611,7 @@ test('iOS App Store Lookup 哨兵解析、去重合并与未匹配版本检测�
   );
 });
 
-test('公开鸿蒙配置只登记 9.2.71 手机和平板，刷新不会提升候选编号', () => {
+test('刷新保留鸿蒙公开配置和核实版本，不补齐候选或缺版本的编号', () => {
   const catalog = serializeCatalog(importWeqAnchors());
   for (const [id, form] of [
     ['537390531', 'phone'],
@@ -626,6 +626,16 @@ test('公开鸿蒙配置只登记 9.2.71 手机和平板，刷新不会提升候
   }
   assert.match(catalog.sources['harmony-profiles'], /harmony\.ts/);
   assert.equal(catalog.sources['napcat-reference'], undefined);
-  for (const id of [537405211, 537405222, 537405563, 537405574])
-    assert.equal(catalog.entries[id], undefined);
+  for (const [id, form, version] of [
+    ['537405211', 'phone', '9.2.90.7735'],
+    ['537405222', 'pad', '9.2.90'],
+  ]) {
+    assert.deepEqual(catalog.entries[id], {
+      platform: 'harmonyos',
+      versions: [version],
+      forms: [form],
+      sources: ['weq'],
+    });
+  }
+  for (const id of [537404831, 537405563, 537405574]) assert.equal(catalog.entries[id], undefined);
 });
