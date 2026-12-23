@@ -255,9 +255,15 @@ test('手动全平台预检启动真实桌面宿主和 Web 包，所有发布操
   }
   for (const name of ['windows', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64', 'web']) {
     const job = jobs[name];
-    if (name !== 'windows') {
-      assert.match(job.if, /inputs\.package_candidate && inputs\.all_platforms/);
-      assert.match(job.if, /needs\.windows\.result == 'success'/);
+    const candidate = jobs[`candidate-${name}`];
+    assert.match(candidate.if, /inputs\.package_candidate && inputs\.all_platforms/);
+    assert.equal(candidate.needs, undefined);
+    assert.equal(candidate.permissions ?? 'read', 'read');
+    assert.equal(candidate.steps, job.steps);
+    if (name === 'windows') assert.match(job.if, /!inputs\.all_platforms/);
+    else {
+      assert.equal(job.if, "github.event_name == 'push'");
+      assert.deepEqual(job.needs, ['windows']);
     }
     const probe = name === 'web' ? 'test:dist' : 'verify-desktop-host.mjs';
     assert.ok(

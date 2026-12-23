@@ -16,7 +16,7 @@
 3. 桌面版 macOS 沿用固定签名身份。Windows 和 Linux 在解包目录生成后对可执行文件与 `resources/app.asar` 联合签名，再从该目录生成安装包。独立 Web 在各目标平台安装冻结依赖，用打包专用的 Node 26 构建宿主并签名，随后用原支持的 Node 版本进行启动验收。签名步骤沿用 `WEQ_RELEASE_SIGNING_KEY`。轮换公钥时需同步更新 NineBirdProtect 的宿主验签公钥。
 4. 本地按 `weq.dev.json` 的默认配置执行 `pnpm dev` 即可。配套源码会同时构建开发通道的助手。显式使用正式原生包开发时，受保护功能需要有效的设备开发授权。授权文件不随安装包分发。
 
-发布候选可在 Release 工作流手动选择 `package_candidate` 和 `all_platforms`，先运行完整 CI 与 Windows 预检，再验证其余平台和独立 Web 解压包。预检使用临时用户目录启动桌面主程序，核对密封和授权，确认脚本进程无法调用受保护接口。手动运行不创建或上传客户端 Release。
+发布候选可在 Release 工作流手动选择 `package_candidate` 和 `all_platforms`，并行执行完整 CI、五平台桌面预检和独立 Web 解压包验证。预检使用临时用户目录启动桌面主程序，核对密封和授权，确认脚本进程无法调用受保护接口。手动运行不创建或上传客户端 Release。
 
 ## 布局约定（加载器与 nt_helper 内部都按这个找文件）
 
