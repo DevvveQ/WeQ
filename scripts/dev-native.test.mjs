@@ -64,9 +64,15 @@ async function sourceFixture(t) {
   await mkdir(join(source, 'src'), { recursive: true });
   await mkdir(join(source, 'build_support'), { recursive: true });
   await mkdir(join(source, 'dress-packer/src'), { recursive: true });
+  await writeFile(
+    join(source, 'dress-packer/Cargo.toml'),
+    '[package]\nname="nt-helper-dress-pack"\n[workspace]\n',
+  );
+  await writeFile(join(source, 'dress-packer/Cargo.lock'), 'version = 4\n');
   await writeFile(join(source, 'dress-packer/src/main.rs'), 'fixture packer');
   await writeFile(join(source, 'build_support/dress.rs'), 'fixture dress packer');
   await writeFile(join(source, 'Cargo.toml'), '[package]\nname="nt-helper"');
+  await writeFile(join(source, 'Cargo.lock'), 'version = 4\n');
   await writeFile(join(source, 'src/lib.rs'), 'fixture source');
   await writeFile(join(source, '.gitignore'), 'resources/dress/*_resources\ntarget/\n');
   await mkdir(join(source, 'resources/dress'), { recursive: true });
@@ -80,7 +86,10 @@ async function sourceFixture(t) {
 }
 
 async function fakeDressPack(args, options) {
-  assert.equal(args[args.indexOf('-p') + 1], 'nt-helper-dress-pack');
+  assert(!args.includes('-p'));
+  const manifest = args[args.indexOf('--manifest-path') + 1];
+  assert(manifest?.endsWith(join('dress-packer', 'Cargo.toml')));
+  assert(args[args.indexOf('--target-dir') + 1]);
   assert(args.includes('--release'));
   const output = args.at(-1);
   await mkdir(output);
@@ -426,12 +435,19 @@ test('local 按目标编译、移除发布时间戳、保持成套验证，源�
   await writeFile(join(source, 'src/lib.rs'), 'another change');
   await prepareNative(root, config, options);
   assert.equal(packs, 1, '源码提交变化不重新打包或更换缓存密钥');
+  await writeFile(join(source, 'Cargo.toml'), '[package]\nname="nt-helper"\nversion="2.8.9"');
+  await writeFile(join(source, 'Cargo.lock'), 'version = 4\n# unrelated dep\n');
+  await prepareNative(root, config, options);
+  assert.equal(packs, 1, '根 Cargo.toml/Cargo.lock 变化不重新打包');
   await writeFile(join(source, 'resources/dress/font_resources'), 'changed raw');
   await prepareNative(root, config, options);
   assert.equal(packs, 2, '原始资源变化才重新打包');
   await writeFile(join(source, 'dress-packer/src/main.rs'), 'changed packer');
   await prepareNative(root, config, options);
   assert.equal(packs, 3, '打包工具变化重新打包');
+  await writeFile(join(source, 'dress-packer/Cargo.lock'), 'version = 4\n# packer dep\n');
+  await prepareNative(root, config, options);
+  assert.equal(packs, 4, '打包工具独立锁文件变化重新打包');
   const installedHelper = join(root, platform.directory, platform.helper);
   await writeFile(installedHelper, 'broken');
   await prepareNative(root, config, options);
